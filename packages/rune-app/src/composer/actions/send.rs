@@ -49,7 +49,7 @@ pub fn can_send(s: &State) -> bool {
         if let Some(args) = btw::parse_btw(&s.draft.text) {
             return btw::can_launch(s)
                 && (args.trim().is_empty() || !s.composer.aside.pending())
-                && !s.composer.picker.open()
+                && !s.composer.picker.blocks_send()
                 && !s.composer.device.busy()
                 && !s.composer.attachments_missing
                 && s.agent.as_ref().is_none_or(|a| !a.blocks_prompt(false));
@@ -58,7 +58,7 @@ pub fn can_send(s: &State) -> bool {
             && s.composer.picker.selected_command(&s.draft.text).is_none()
         {
             return slash_builtin::can_run(s)
-                && !s.composer.picker.open()
+                && !s.composer.picker.blocks_send()
                 && !s.composer.device.busy()
                 && !s.composer.attachments_missing
                 && s.agent.as_ref().is_none_or(|a| !a.blocks_prompt(false));
@@ -87,7 +87,7 @@ pub fn can_send(s: &State) -> bool {
             .is_none_or(|reader| !reader.blocks_send_while(s.stream_offline))
         && s.composer.sending.is_none()
         && !s.transcript_display.messages.pending()
-        && !s.composer.picker.open()
+        && !s.composer.picker.blocks_send()
         && !s.composer.device.busy()
         && !s.composer.attachments_missing
         && s.composer.unconfirmed.is_none()

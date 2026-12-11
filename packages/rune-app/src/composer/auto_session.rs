@@ -47,7 +47,8 @@ pub(crate) fn can_send_no_session(s: &State) -> bool {
     {
         return false;
     }
-    if s.composer.picker.open() || s.composer.device.busy() || s.composer.attachments_missing {
+    if s.composer.picker.blocks_send() || s.composer.device.busy() || s.composer.attachments_missing
+    {
         return false;
     }
     if s.composer.shell_mode {

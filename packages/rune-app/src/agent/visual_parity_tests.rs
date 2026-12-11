@@ -731,14 +731,14 @@ fn permission_dock_button_order_labels_primary_style_and_reject_reason_cap() {
         });
         assert_eq!(reason_input["name"], expected_placeholder);
 
-        // Verify 2000 UTF-16 code-unit cap on reject reason textarea.
+        // Verify 4096 UTF-16 code-unit cap on reject reason textarea.
         let reason_rect = rect_of("reason-perm-order").rect;
         let rx = reason_rect[0] + reason_rect[2] * 0.5;
         let ry = reason_rect[1] + reason_rect[3] * 0.5;
         rt.pointer_down(rx, ry);
         rt.pointer_up(rx, ry);
         rt.frame(0.016);
-        let oversized = "a".repeat(2_050);
+        let oversized = "a".repeat(4_150);
         rt.paste(&oversized);
         rt.frame(0.016);
         let value = rt
@@ -753,8 +753,8 @@ fn permission_dock_button_order_labels_primary_style_and_reject_reason_cap() {
             .clone();
         assert_eq!(
             value.encode_utf16().count(),
-            2_000,
-            "reject reason input must clamp at 2000 UTF-16 code units"
+            4_096,
+            "reject reason input must clamp at 4096 UTF-16 code units"
         );
     }
 }

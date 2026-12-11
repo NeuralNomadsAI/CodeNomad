@@ -141,18 +141,17 @@ pub fn overlay<S: 'static>(
                 false,
                 None,
                 Rc::new(on_cancel),
-            ),
+            )
+            .focus_return("composer-btw-question"),
         ])
         .key("composer-btw-actions")
     } else {
-        crate::button::modal_footer([window_action(
-            "composer-btw-ask",
-            props.ask_label,
-            Some(props.ask_help),
-            !props.can_ask,
-            None,
-            Rc::new(on_ask),
-        )])
+        crate::button::modal_footer([crate::button::Button::primary(props.ask_label)
+            .key("composer-btw-ask")
+            .help(props.ask_help)
+            .disabled(!props.can_ask)
+            .on_press_tx(on_ask)
+            .build()])
         .key("composer-btw-actions")
     };
 

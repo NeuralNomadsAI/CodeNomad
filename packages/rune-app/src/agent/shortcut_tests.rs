@@ -206,7 +206,7 @@ fn permission_dock_shortcuts_approve_reject_and_respect_text_field_focus() {
         "yan"
     );
 
-    // Ctrl+Enter submits even from the reason textarea.
+    // Ctrl+Enter inside the reject reason textarea submits rejection (never approval).
     rt.key(KeyEvent {
         key: Key::Enter,
         mods: Mods {
@@ -218,10 +218,10 @@ fn permission_dock_shortcuts_approve_reject_and_respect_text_field_focus() {
     match perm_rx.try_recv() {
         Ok(PendingJob::Act(Action::Permission(id, decision, msg, _, _), _)) => {
             assert_eq!(id, "perm-2");
-            assert_eq!(decision, "once");
+            assert_eq!(decision, "reject");
             assert_eq!(msg, "yan");
         }
-        _ => panic!("Ctrl+Enter from reason field must submit permission once"),
+        _ => panic!("Ctrl+Enter from reason field must submit permission reject"),
     }
 
     // Escape inside a focused reason textarea must not reject.
@@ -543,6 +543,15 @@ fn patch_with_nul_can_be_reviewed_by_paging_without_a_truncated_copy() {
         view_en,
     );
     assert!(rt.find("permission-diff-copy").is_none());
+    let review_required = crate::strings::with_locale("en", || {
+        crate::strings::t("toolCall.permission.diff.reviewRequired")
+    });
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains(review_required),
+        "paged NUL patch must still show reviewRequired notice when copy is unavailable"
+    );
     click(&mut rt, "allow_once");
     assert!(replies.try_recv().is_err());
     click(&mut rt, "permission-diff-next");
@@ -791,4 +800,138 @@ fn closed_model_picker_ime_does_not_block_agent_dock_shortcuts() {
         "p2",
         "agent dock Alt+Right must step pending requests when picker is closed even if search had IME preedit"
     );
+}
+
+#[test]
+fn approval_strips_reject_reason_diff_controls_register_focus_and_dock_returns_focus() {
+    let patch = "-old\n+new\n".repeat(1_100);
+    let (mut rt, perm_rx, _) = runtime_with_channels(
+        |ui| {
+            ui.apply_permissions(Some(vec![with_diff("perm-focus", &patch)]));
+            ui.reasons
+                .insert("perm-focus".into(), TextEdit::new("stale reject note"));
+        },
+        view_en,
+    );
+
+    // Permission diff controls are registered with focused_control_key inside pending-content.
+    for key in [
+        "permission-diff-retry",
+        "permission-diff-copy",
+        "permission-diff-previous",
+        "permission-diff-next",
+    ] {
+        assert_eq!(
+            super::focus::focused_control_key(&rt.state, Some(key)),
+            Some((key.into(), Some("pending-content-perm-focus".into()))),
+            "{key} must register its pending-content focus region"
+        );
+    }
+
+    // Collapsing the dock while focused inside pending-body restores focus to pending-toggle.
+    rt.update(|_, tx| tx.focus("reject", true));
+    rt.frame(0.02);
+    rt.update(|s, _| {
+        s.agent.as_mut().unwrap().dock_collapsed = true;
+    });
+    rt.frame(0.02);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(
+        focused.as_deref(),
+        Some("pending-toggle"),
+        "collapsing dock while focused inside body must return focus to pending-toggle"
+    );
+
+    // Expanding and approving from outside reason-* must not send the reject reason text.
+    rt.update(|s, _| {
+        let ui = s.agent.as_mut().unwrap();
+        ui.dock_collapsed = false;
+        ui.permissions = vec![permission("perm-once", true)];
+        ui.reasons
+            .insert("perm-once".into(), TextEdit::new("do not send on allow"));
+        ui.selected = "perm-once".into();
+    });
+    rt.frame(0.02);
+    rt.update(|_, tx| tx.focus("allow_once", true));
+    rt.frame(0.02);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    rt.frame(0.02);
+    match perm_rx.try_recv() {
+        Ok(PendingJob::Act(Action::Permission(id, decision, msg, _, _), _)) => {
+            assert_eq!(id, "perm-once");
+            assert_eq!(decision, "once");
+            assert!(
+                msg.is_empty(),
+                "approving a permission must never attach reject reason text: {msg:?}"
+            );
+        }
+        _ => panic!("expected once approval from allow_once"),
+    }
+
+    // Settling the last request unmounts the dock and returns focus to the composer editor.
+    rt.update(|s, _| s.agent.as_mut().unwrap().apply_permissions(Some(vec![])));
+    rt.frame(0.02);
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(
+        focused.as_deref(),
+        Some("input"),
+        "clearing the last pending request must return focus to composer"
+    );
+}
+
+#[test]
+fn numeric_form_fields_render_as_single_line_inputs() {
+    let (mut rt, _, _) = runtime_with_channels(
+        |ui| {
+            ui.forms = vec![Form {
+                id: "form-num".into(),
+                title: "Numbers".into(),
+                fields: vec![
+                    json!({"key": "count", "type": "integer", "title": "Count", "required": true}),
+                    json!({"key": "ratio", "type": "number", "title": "Ratio"}),
+                ],
+                tool: None,
+                infer_websearch: false,
+                owner: FormOwner::default(),
+            }];
+            crate::agent_forms::seed(&ui.forms, &mut ui.drafts);
+            ui.selected = "form-num".into();
+        },
+        view_en,
+    );
+    for key in ["count", "ratio"] {
+        let field_key = crate::agent_forms::field_editor_key(key);
+        let (x, y) = rt.find(&field_key).expect("numeric field");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        rt.paste("42");
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(0.02);
+        let text = rt
+            .state
+            .agent
+            .as_ref()
+            .unwrap()
+            .drafts
+            .get(&("form-num".into(), key.into()))
+            .unwrap()
+            .edit
+            .text
+            .clone();
+        assert_eq!(
+            text, "42",
+            "Enter inside single-line {key} field must not insert a newline"
+        );
+    }
 }

@@ -728,8 +728,6 @@ fn real_field_consumes_picker_keys_and_commits_the_selected_skill() {
     rt.paste("🦀 @review");
     rt.frame(0.0);
     assert!(rt.state.composer.picker.open());
-    press(&mut rt, Key::Enter, Mods::default());
-    assert_eq!(rt.state.draft.text, "🦀 @review");
     rt.update(|s, _| {
         let picker = &mut s.composer.picker;
         picker.mentions.directory = Some("D:/test".into());
@@ -1184,4 +1182,84 @@ fn changing_text_after_the_caret_reopens_a_dismissed_command() {
     press(&mut rt, Key::Delete, Mods::default());
     assert_eq!(rt.state.draft.text, "/revew argument");
     assert!(rt.state.composer.picker.open());
+}
+
+#[test]
+fn empty_picker_does_not_block_send_newline_or_tab_and_click_restores_focus() {
+    let mut rt = runtime();
+    let (out, submitted) = bounded(2);
+    rt.state.commands = Some(out);
+
+    // 1. Empty @ mention ("No matches"): Shift+Enter closes picker and inserts newline.
+    rt.paste("contact @nobody");
+    rt.frame(0.0);
+    assert!(rt.state.composer.picker.open());
+    assert!(rt.state.composer.picker.entries.is_empty());
+    press(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    assert!(!rt.state.composer.picker.open());
+    assert_eq!(rt.state.draft.text, "contact @nobody\n");
+
+    // 2. Empty @ mention: Enter closes picker and sends the prompt instead of stalling.
+    rt.update(|s, tx| {
+        s.draft.replace_text("email @nomatch");
+        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+        tx.focus("composer", false);
+    });
+    rt.frame(0.0);
+    assert!(rt.state.composer.picker.open());
+    assert!(rt.state.composer.picker.entries.is_empty());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(!rt.state.composer.picker.open());
+    let crate::transport::Command::Prompt(prompt) = submitted.try_recv().unwrap() else {
+        panic!("expected empty-picker Enter to submit prompt")
+    };
+    assert_eq!(prompt.text, "email @nomatch");
+
+    // 3. Empty @ mention: Tab closes picker without trapping keyboard focus.
+    rt.update(|s, tx| {
+        s.draft.replace_text("@stillnone");
+        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+        tx.focus("composer", false);
+    });
+    rt.frame(0.0);
+    assert!(rt.state.composer.picker.open());
+    press(&mut rt, Key::Tab, Mods::default());
+    assert!(!rt.state.composer.picker.open());
+
+    // 4. Clicking an entry in a populated prompt picker restores focus to the composer.
+    rt.update(|s, tx| {
+        s.draft.replace_text("@rev");
+        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+        s.composer.picker.mentions.directory = Some("D:/test".into());
+        s.composer
+            .picker
+            .mentions
+            .files
+            .push(Item::File(ProjectMatch {
+                path: "review.md".into(),
+                kind: EntryKind::File,
+            }));
+        s.composer.picker.refresh_entries();
+        tx.focus("composer", false);
+    });
+    for _ in 0..4 {
+        rt.frame(0.02);
+    }
+    let (rx, ry) = rt.find(&item_key(0)).expect("prompt picker row");
+    rt.pointer_down(rx, ry);
+    rt.pointer_up(rx, ry);
+    for _ in 0..4 {
+        rt.frame(0.02);
+    }
+    assert!(
+        rt.state.draft.focused,
+        "clicking a prompt picker entry must restore focus to the composer editor"
+    );
 }

@@ -310,6 +310,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if let Ok(result) = pending.replies.try_recv() {
             let valid = pending.scope.ptr_eq(&Rc::downgrade(&s.input_scope))
                 && current.as_ref() == Some(&pending.session);
+            let cancel_focused = tx.focus_within("composer-btw-cancel");
             s.composer.aside.pending = None;
             if valid {
                 match result {
@@ -334,16 +335,28 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.composer.aside.copied = false;
                 s.composer.aside.copy_failed = false;
             }
+            if s.composer.aside.open && cancel_focused {
+                let target = if !s.composer.aside.answer.is_empty() {
+                    "composer-btw-answer"
+                } else {
+                    "composer-btw-question"
+                };
+                tx.focus_when_shown(target, tx.focus_visible());
+            }
             changed = true;
         } else if pending.replies.is_closed() {
             let valid = pending.scope.ptr_eq(&Rc::downgrade(&s.input_scope))
                 && current.as_ref() == Some(&pending.session);
+            let cancel_focused = tx.focus_within("composer-btw-cancel");
             s.composer.aside.pending = None;
             if valid {
                 let err = AsideError::Failed(None);
                 let msg = err.text();
                 s.composer.aside.error = Some(err);
                 layout::announce_alert(tx, &msg);
+            }
+            if s.composer.aside.open && cancel_focused {
+                tx.focus_when_shown("composer-btw-question", tx.focus_visible());
             }
             changed = true;
         }

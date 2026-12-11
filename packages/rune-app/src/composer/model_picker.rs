@@ -464,10 +464,18 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
         current_pair,
     );
     let flat = flat_choices(&all, &groups);
+    let active_default = flat
+        .iter()
+        .position(|&model_idx| {
+            let item = &all[model_idx];
+            current_pair == Some((item.provider_id.as_str(), item.model_id.as_str()))
+                || (current_pair.is_none() && Some(&item.reference) == agent.current.as_ref())
+        })
+        .unwrap_or(0);
     let highlighted = (!flat.is_empty()).then(|| {
         s.composer
             .model_picker_active
-            .map_or(0, |idx| idx.min(flat.len() - 1))
+            .map_or(active_default, |idx| idx.min(flat.len() - 1))
     });
 
     let toggle_scope = scope.clone();
@@ -531,12 +539,19 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                                     return;
                                 }
                                 let target = &fav_models[model_idx];
+                                let was_favorites_only = crate::settings::model_favorites_only(s);
                                 crate::settings::toggle_favorite_model(
                                     s,
                                     &target.provider_id,
                                     &target.model_id,
                                 );
-                                tx.live_only();
+                                if was_favorites_only
+                                    && tx.focused().is_some_and(|k| k.starts_with("model-fav-"))
+                                {
+                                    tx.focus("model-search", tx.focus_visible());
+                                } else {
+                                    tx.live_only();
+                                }
                             },
                         )
                     });
@@ -600,13 +615,15 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
         if !s.current_scope(&key_scope) {
             return false;
         }
-        if event.key == Key::Tab
-            && !(event.mods.alt || event.mods.ctrl || event.mods.cmd || event.mods.logo)
+        let text_mods = !(event.mods.ctrl || event.mods.cmd || event.mods.alt || event.mods.logo);
+        if matches!(event.key, Key::Text(_) | Key::Backspace | Key::Delete)
+            && text_mods
+            && tx.focus_within("model-search")
         {
-            close_picker(s, false, false, tx);
+            s.composer.model_picker_active = Some(0);
             return false;
         }
-        if event.key != Key::Enter && event.mods != rune::Mods::default() {
+        if event.mods != rune::Mods::default() {
             return false;
         }
         match event.key {
@@ -617,40 +634,55 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                 true
             }
             Key::Down if !key_choices.is_empty() => {
-                let next = s
+                let len = key_choices.len();
+                let current = s
                     .composer
                     .model_picker_active
-                    .map_or(0, |cur| (cur + 1) % key_choices.len());
+                    .unwrap_or(active_default)
+                    .min(len - 1);
+                let next = (current + 1) % len;
                 s.composer.model_picker_active = Some(next);
+                if let Some(&model_idx) = key_choices.get(next) {
+                    tx.scroll_into_view_in("model-list", &key_models[model_idx].row_key);
+                }
                 true
             }
             Key::Up if !key_choices.is_empty() => {
                 let len = key_choices.len();
-                let next = s
+                let current = s
                     .composer
                     .model_picker_active
-                    .map_or(len - 1, |cur| (cur + len - 1) % len);
+                    .unwrap_or(active_default)
+                    .min(len - 1);
+                let next = (current + len - 1) % len;
                 s.composer.model_picker_active = Some(next);
+                if let Some(&model_idx) = key_choices.get(next) {
+                    tx.scroll_into_view_in("model-list", &key_models[model_idx].row_key);
+                }
                 true
             }
             Key::Home if !key_choices.is_empty() && !tx.focus_within("model-search") => {
                 s.composer.model_picker_active = Some(0);
+                if let Some(&model_idx) = key_choices.first() {
+                    tx.scroll_into_view_in("model-list", &key_models[model_idx].row_key);
+                }
                 true
             }
             Key::End if !key_choices.is_empty() && !tx.focus_within("model-search") => {
-                s.composer.model_picker_active = Some(key_choices.len() - 1);
+                let next = key_choices.len() - 1;
+                s.composer.model_picker_active = Some(next);
+                if let Some(&model_idx) = key_choices.get(next) {
+                    tx.scroll_into_view_in("model-list", &key_models[model_idx].row_key);
+                }
                 true
             }
-            Key::Text(_) | Key::Backspace | Key::Delete if tx.focus_within("model-search") => {
-                s.composer.model_picker_active = Some(0);
-                false
-            }
-            Key::Enter => {
+            Key::Enter if tx.focus_within("model-search") => {
                 if !tx.key_repeat() && !key_choices.is_empty() {
                     let idx = s
                         .composer
                         .model_picker_active
-                        .map_or(0, |cur| cur.min(key_choices.len() - 1));
+                        .unwrap_or(active_default)
+                        .min(key_choices.len() - 1);
                     if let Some(&model_idx) = key_choices.get(idx) {
                         choose_base(s, &key_models[model_idx], true, tx);
                     }
@@ -674,7 +706,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                 && let Some(agent) = s.agent.as_mut()
             {
                 *agent.search = rune::TextEdit::new("");
-                s.composer.model_picker_active = Some(0);
+                s.composer.model_picker_active = None;
                 tx.focus("model-search", tx.focus_visible());
             }
         },
@@ -687,6 +719,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
         Some(favorites_toggle),
         list,
         Some(footer),
+        Some(s.shell.width()),
         layer,
     );
 }

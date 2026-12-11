@@ -75,6 +75,16 @@ pub(crate) fn focused_control_key(
         {
             return Some((key.to_string(), None));
         }
+        if matches!(
+            key,
+            "permission-diff-retry"
+                | "permission-diff-copy"
+                | "permission-diff-previous"
+                | "permission-diff-next"
+        ) && p.diff.is_some()
+        {
+            return Some((key.to_string(), Some(format!("pending-content-{}", p.id))));
+        }
         if !p.action.is_empty() && key == rune_theme_codenomad::form_controls::FORM_FOCUS_ANCHOR {
             return Some((key.to_string(), Some(format!("pending-content-{}", p.id))));
         }

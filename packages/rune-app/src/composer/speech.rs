@@ -897,7 +897,7 @@ pub(crate) fn button(s: &State) -> El {
     }
     if s.composer.voice.is_transcribing() {
         let label = t("promptInput.voiceInput.transcribing.title");
-        let help = format!("{label} — {}", t("alertDialog.actions.cancel"));
+        let help = format!("{label} · {}", t("alertDialog.actions.cancel"));
         return theme_composer::voice_button(
             label,
             help,
@@ -950,6 +950,23 @@ pub(crate) fn button(s: &State) -> El {
         theme_composer::VoiceButtonState::Idle,
         hold_action(&s.input_scope),
     )
+}
+
+pub(crate) fn error_notice(s: &State) -> Option<El> {
+    if s.composer.voice.mode != Mode::Dictation {
+        return None;
+    }
+    let error_key = s.composer.voice.error_key?;
+    Some(theme_composer::dismissible_notice_slot(
+        "composer-voice-error-slot",
+        rune_theme_codenomad::feedback::inline_error(t(error_key)).key("composer-voice-error"),
+        "composer-voice-error-dismiss",
+        t("alertDialog.actions.close"),
+        screen::action_tx(&s.input_scope, |s, tx| {
+            s.composer.voice.error_key = None;
+            tx.focus("composer", false);
+        }),
+    ))
 }
 
 pub(super) fn select_mode(s: &mut State, requested: Mode) {

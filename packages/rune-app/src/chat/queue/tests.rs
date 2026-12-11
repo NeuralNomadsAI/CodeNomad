@@ -277,6 +277,10 @@ fn queued_prompt_gestures_guard_double_submit_recover_from_errors_and_edit_draft
             rt.find("queued-badge-q1").is_none(),
             "steering item hides QUEUED badge while retaining Move to queue control"
         );
+        assert!(
+            rt.find("steer-badge-q1").is_some(),
+            "steering item shows Steering status badge"
+        );
 
         // Keyboard Enter triggers "Move to queue" -> 500 error clears busy and shows alert.
         rt.update(|_, tx| tx.focus("queued-delivery-q1", true));
@@ -653,6 +657,7 @@ fn edit_preserves_prompt_in_recovery_slot_when_draft_changes_or_tab_suspends() {
         rt.update(|s, _| s.draft.replace_text("new draft"));
         settle(&mut rt);
         assert!(rt.find("queued-edit-recovery").is_some());
+        assert!(rt.find("queued-edit-preview").is_some());
         assert!(rt.find("queued-edit-copy").is_some());
         assert!(rt.find("queued-edit-discard").is_some());
         click(&mut rt, "queued-edit-restore");

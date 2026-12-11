@@ -9,7 +9,9 @@ mod options;
 mod tests;
 mod text_edit;
 
-pub use buttons::{actions_row, clear_choice_button, form_actions_row, primary_button};
+pub use buttons::{
+    actions_row, clear_choice_button, form_actions_row, primary_button, primary_button_tx,
+};
 pub use clamp::{MAX_FORM_EDITOR_UTF16, clamp_form_text_edit, clamp_text_edit_utf16};
 pub use fields::{
     FORM_FOCUS_ANCHOR, field_container, field_description, field_error, field_heading, form_error,

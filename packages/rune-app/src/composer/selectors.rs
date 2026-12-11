@@ -317,19 +317,35 @@ pub(super) fn agent_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -
             let current = active.min(len - 1);
             match event.key {
                 Key::Down => {
-                    s.composer.agent_picker = Some((current + 1) % len);
+                    let next = (current + 1) % len;
+                    s.composer.agent_picker = Some(next);
+                    tx.scroll_into_view_in(
+                        "agent-list",
+                        format!("agent-option-{}", items[next].id),
+                    );
                     true
                 }
                 Key::Up => {
-                    s.composer.agent_picker = Some((current + len - 1) % len);
+                    let next = (current + len - 1) % len;
+                    s.composer.agent_picker = Some(next);
+                    tx.scroll_into_view_in(
+                        "agent-list",
+                        format!("agent-option-{}", items[next].id),
+                    );
                     true
                 }
                 Key::Home => {
                     s.composer.agent_picker = Some(0);
+                    tx.scroll_into_view_in("agent-list", format!("agent-option-{}", items[0].id));
                     true
                 }
                 Key::End => {
-                    s.composer.agent_picker = Some(len - 1);
+                    let next = len - 1;
+                    s.composer.agent_picker = Some(next);
+                    tx.scroll_into_view_in(
+                        "agent-list",
+                        format!("agent-option-{}", items[next].id),
+                    );
                     true
                 }
                 Key::Escape => {
@@ -455,10 +471,12 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
         if !s.current_scope(&key_scope) {
             return false;
         }
-        if event.key == Key::Tab
-            && !(event.mods.alt || event.mods.ctrl || event.mods.cmd || event.mods.logo)
+        let text_mods = !(event.mods.ctrl || event.mods.cmd || event.mods.alt || event.mods.logo);
+        if matches!(event.key, Key::Text(_) | Key::Backspace | Key::Delete)
+            && text_mods
+            && tx.focus_within("agent-search")
         {
-            close_agent_picker(s, false, false, tx);
+            s.composer.agent_picker = Some(0);
             return false;
         }
         if event.mods != rune::Mods::default() {
@@ -477,6 +495,9 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
                     .agent_picker
                     .map_or(0, |cur| (cur + 1) % key_choices.len());
                 s.composer.agent_picker = Some(next);
+                if let Some(choice) = key_choices.get(next) {
+                    tx.scroll_into_view_in("agent-list", format!("agent-option-{}", choice.id));
+                }
                 true
             }
             Key::Up if !key_choices.is_empty() => {
@@ -486,21 +507,27 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
                     .agent_picker
                     .map_or(len - 1, |cur| (cur + len - 1) % len);
                 s.composer.agent_picker = Some(next);
+                if let Some(choice) = key_choices.get(next) {
+                    tx.scroll_into_view_in("agent-list", format!("agent-option-{}", choice.id));
+                }
                 true
             }
             Key::Home if !key_choices.is_empty() && !tx.focus_within("agent-search") => {
                 s.composer.agent_picker = Some(0);
+                if let Some(choice) = key_choices.first() {
+                    tx.scroll_into_view_in("agent-list", format!("agent-option-{}", choice.id));
+                }
                 true
             }
             Key::End if !key_choices.is_empty() && !tx.focus_within("agent-search") => {
-                s.composer.agent_picker = Some(key_choices.len() - 1);
+                let next = key_choices.len() - 1;
+                s.composer.agent_picker = Some(next);
+                if let Some(choice) = key_choices.get(next) {
+                    tx.scroll_into_view_in("agent-list", format!("agent-option-{}", choice.id));
+                }
                 true
             }
-            Key::Text(_) | Key::Backspace | Key::Delete if tx.focus_within("agent-search") => {
-                s.composer.agent_picker = Some(0);
-                false
-            }
-            Key::Enter if !key_choices.is_empty() => {
+            Key::Enter if !key_choices.is_empty() && tx.focus_within("agent-search") => {
                 let idx = s
                     .composer
                     .agent_picker
@@ -533,6 +560,7 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
             }
         },
         list,
+        Some(s.shell.width()),
         layer,
     );
 }
@@ -567,7 +595,7 @@ pub(crate) fn open_model_selector(s: &mut State, tx: &mut Tx) {
         if !agent.picker {
             agent.toggle_picker();
         }
-        s.composer.model_picker_active = Some(0);
+        s.composer.model_picker_active = None;
         tx.focus("model-search", true);
     }
 }

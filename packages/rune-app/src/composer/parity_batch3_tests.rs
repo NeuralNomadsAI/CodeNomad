@@ -759,7 +759,7 @@ fn model_picker_clears_search_on_close_and_reopen() {
         "shell-level Escape dismissal must clear search text"
     );
 
-    // Verify Tab dismissal clears search text.
+    // Verify Tab navigates internal popover controls first and clears search once focus leaves.
     click(&mut rt, "composer-model-selector");
     rt.update(|s, _| {
         if let Some(a) = s.agent.as_mut() {
@@ -768,10 +768,20 @@ fn model_picker_clears_search_on_close_and_reopen() {
     });
     rt.frame(0.02);
     press_key(&mut rt, Key::Tab);
+    assert!(
+        rt.find("composer-model-menu").is_some(),
+        "first Tab inside model popover must reach internal controls instead of closing immediately"
+    );
+    for _ in 0..16 {
+        if rt.find("composer-model-menu").is_none() {
+            break;
+        }
+        press_key(&mut rt, Key::Tab);
+    }
     assert!(rt.find("composer-model-menu").is_none());
     assert!(
         rt.state.agent.as_ref().unwrap().search.text.is_empty(),
-        "Tab dismissal must clear search text"
+        "Tabbing out of model popover must clear search text"
     );
 
     // Verify choose_model directly clears search text.
@@ -855,4 +865,104 @@ fn model_picker_clears_search_on_close_and_reopen() {
     assert!(!rt.state.agent.as_ref().unwrap().picker);
     assert!(rt.state.agent.as_ref().unwrap().search.text.is_empty());
     assert!(!rt.state.agent.as_ref().unwrap().search.is_composing());
+}
+
+#[test]
+fn model_picker_initializes_active_highlight_fences_modified_enter_and_clamps_narrow_width() {
+    let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    let (mut ui, jobs_rx, _confirm) = sample_agent_ui();
+    ui.current = Some(json!({"providerID": "openai", "id": "gpt-5"}));
+    rt.update(|s, _| s.agent = Some(ui));
+    rt.frame(0.02);
+
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(a) = s.agent.as_mut() {
+            a.fixture_ready();
+        }
+    });
+    rt.frame(0.02);
+
+    // Opening leaves model_picker_active unset so active model (index 2) is highlighted;
+    // pressing Down wraps to index 0 instead of stepping from 0 to 1.
+    assert_eq!(rt.state.composer.model_picker_active, None);
+    press_key(&mut rt, Key::Down);
+    assert_eq!(rt.state.composer.model_picker_active, Some(0));
+    press_key(&mut rt, Key::Down);
+    assert_eq!(rt.state.composer.model_picker_active, Some(1));
+
+    // Shift+Enter and Ctrl+Enter must never select a model.
+    for mods in [
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    ] {
+        let ev = KeyEvent {
+            key: Key::Enter,
+            mods,
+        };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(0.02);
+        assert!(
+            rt.find("composer-model-menu").is_some(),
+            "modified Enter must not select or close the model picker"
+        );
+    }
+
+    // Shift+Text (uppercase typing in search) resets highlight back to 0.
+    let upper = KeyEvent {
+        key: Key::Text("C".into()),
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    };
+    rt.key(upper.clone());
+    rt.key_up(upper);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.composer.model_picker_active,
+        Some(0),
+        "Shift+Text inside model-search must reset highlight to 0"
+    );
+
+    // Enter while focused on Manage Providers activates the footer instead of choosing a model.
+    rt.update(|_, tx| tx.focus("model-manage-providers", true));
+    rt.frame(0.02);
+    press_key(&mut rt, Key::Enter);
+    assert!(
+        rt.find("composer-model-menu").is_none(),
+        "Enter on model-manage-providers must activate Manage Providers"
+    );
+    assert!(
+        jobs_rx.try_recv().is_err(),
+        "Enter on model-manage-providers must not dispatch a model selection"
+    );
+
+    // Narrow viewport clamps the model popover width inside the window instead of fixed 340px.
+    let (mut narrow, _rx2) = chat_runtime((280.0, 640.0));
+    let (narrow_ui, _jobs2, _confirm2) = sample_agent_ui();
+    narrow.update(|s, tx| {
+        s.agent = Some(narrow_ui);
+        if let Some(a) = s.agent.as_mut() {
+            a.fixture_ready();
+            a.toggle_picker();
+            tx.focus("model-search", false);
+        }
+    });
+    for _ in 0..4 {
+        narrow.frame(0.02);
+    }
+    let menu_rect = rect(&narrow, "composer-model-menu");
+    assert!(
+        menu_rect[2] <= 264.5,
+        "model picker width must clamp within a 280px viewport, got {}",
+        menu_rect[2]
+    );
 }
