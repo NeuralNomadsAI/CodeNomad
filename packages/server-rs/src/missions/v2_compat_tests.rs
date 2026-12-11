@@ -666,6 +666,23 @@ fn calendar_view_round_trip_retains_lossy_schedules_and_projects_exact_ones() {
         trailing_view.get("launch").is_none(),
         "files-changed path with trailing whitespace must stay retained rather than silently trimming"
     );
+
+    // 7. `branch-commits` directory with trailing whitespace cannot round-trip literally -> retained.
+    let mut trailing_dir_doc = child_draft_doc();
+    trailing_dir_doc["schedules"] = json!([{
+        "id": "cal:cal_trail_dir",
+        "name": "Trailing space dir",
+        "kind": "mission",
+        "enabled": true,
+        "automationID": "aut_dir_ws",
+        "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "UTC" },
+        "conditions": [{ "kind": "branch-commits", "directory": "/repo/work ", "ref": "refs/heads/main" }]
+    }]);
+    let trailing_dir_view = project_calendar_view(&trailing_dir_doc, &HashMap::new()).unwrap();
+    assert!(
+        trailing_dir_view.get("launch").is_none(),
+        "branch-commits directory with trailing whitespace must stay retained rather than silently trimming"
+    );
 }
 
 #[test]

@@ -420,7 +420,6 @@ impl CalendarConfiguration {
         if require_explicit_profiles && self.template.is_none() {
             return Err("invalid Mission calendar text fields".into());
         }
-        let template = self.template.unwrap_or(Template::Custom);
         if self.parent_id.as_deref().is_some_and(|id| !panel_id(id)) {
             return Err("invalid Mission parent ID".into());
         }
@@ -441,14 +440,18 @@ impl CalendarConfiguration {
             }
             if launch.requires_calendar() {
                 if let Some(profiles) = &self.profiles {
-                    profiles.validate_explicit_for_template(template)?;
+                    if let Some(template) = self.template {
+                        profiles.validate_explicit_for_template(template)?;
+                    }
                 } else if require_explicit_profiles {
                     return Err("calendar Mission requires explicit profiles".into());
                 }
-            } else if let Some(profiles) = &self.profiles {
-                profiles.validate_for_template(template)?;
-            } else if template == Template::Compare {
-                return Err("compare playbook requires two distinct models".into());
+            } else if let Some(template) = self.template {
+                if let Some(profiles) = &self.profiles {
+                    profiles.validate_for_template(template)?;
+                } else if template == Template::Compare {
+                    return Err("compare playbook requires two distinct models".into());
+                }
             }
         } else {
             if let Some(session_id) = &self.coordinator_session_id
@@ -456,7 +459,7 @@ impl CalendarConfiguration {
             {
                 return Err("invalid coordinatorSessionID".into());
             }
-            if let Some(profiles) = &self.profiles {
+            if let (Some(profiles), Some(template)) = (&self.profiles, self.template) {
                 profiles.validate_explicit_for_template(template)?;
             }
         }

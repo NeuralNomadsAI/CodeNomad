@@ -378,6 +378,34 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
         roles: None,
     });
     assert!(partial_profiles_save.validate().is_err());
+
+    // When a save patch omits `template` (playbook unchanged), client validation must not assume
+    // `Custom` and reject non-Custom playbook roles such as Debug's roles.
+    let debug_profile = explicit_profile("build", "anthropic", "claude-sonnet");
+    let debug_roles = Template::Debug
+        .allowed_roles()
+        .iter()
+        .map(|role| ((*role).to_owned(), debug_profile.clone()))
+        .collect();
+    let debug_profiles_patch = CalendarSaveRequest {
+        configuration: CalendarConfiguration {
+            title: None,
+            objective: None,
+            notes: None,
+            template: None,
+            profiles: Some(Profiles {
+                coordinator: Some(debug_profile),
+                roles: Some(debug_roles),
+            }),
+            task_mode: None,
+            coordinator_session_id: None,
+            parent_id: None,
+            launch: None,
+        },
+        directory: None,
+        paused: None,
+    };
+    debug_profiles_patch.validate().unwrap();
 }
 
 #[test]

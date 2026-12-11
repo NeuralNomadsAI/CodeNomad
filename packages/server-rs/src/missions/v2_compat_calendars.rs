@@ -271,9 +271,15 @@ fn canonical_condition(cond: &Value, default_directory: Option<&str>) -> Option<
             continue;
         }
         let normalized = match v {
+            Value::String(s) if k == "directory" => {
+                if s.trim().is_empty() {
+                    continue;
+                }
+                Value::String(s.clone())
+            }
             Value::String(s) => {
                 let t = s.trim();
-                if t.is_empty() && matches!(k.as_str(), "author" | "directory" | "repository") {
+                if t.is_empty() && matches!(k.as_str(), "author" | "repository") {
                     continue;
                 }
                 Value::String(t.to_owned())
@@ -284,7 +290,7 @@ fn canonical_condition(cond: &Value, default_directory: Option<&str>) -> Option<
     }
     if out.get("kind").and_then(Value::as_str) == Some("branch-commits")
         && !out.contains_key("directory")
-        && let Some(dir) = default_directory.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(dir) = default_directory.filter(|s| !s.trim().is_empty())
     {
         out.insert("directory".into(), json!(dir));
     }

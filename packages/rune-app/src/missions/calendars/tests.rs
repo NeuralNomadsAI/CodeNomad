@@ -1316,4 +1316,58 @@ fn schedule_only_edit_omits_unchanged_metadata_fields() {
     assert!(clear_notes.configuration.objective.is_none());
     assert!(clear_notes.configuration.template.is_none());
     assert!(clear_notes.configuration.launch.is_none());
+
+    // Updating profiles on a Debug calendar without changing its playbook omits `template`,
+    // validates roles against Debug in Rune, and passes client save validation.
+    use codenomad_client::missions::{ExecutionProfile, ModelRef, Profiles, Template};
+    let make_exec = |model: &str| ExecutionProfile {
+        agent: Some("build".into()),
+        model: Some(ModelRef {
+            provider_id: "anthropic".into(),
+            id: model.into(),
+            variant: None,
+        }),
+    };
+    let debug_profiles = |model: &str| {
+        let p = make_exec(model);
+        Profiles {
+            coordinator: Some(p.clone()),
+            roles: Some(
+                Template::Debug
+                    .allowed_roles()
+                    .iter()
+                    .map(|r| ((*r).to_owned(), p.clone()))
+                    .collect(),
+            ),
+        }
+    };
+    let mut debug_json = calendar_json(
+        "cal_debug_prof",
+        "Debug mission",
+        false,
+        Some("msn_dbg"),
+        Some(json!({"when": [{"kind": "cron", "expression": "0 9 * * *", "zone": "UTC"}]})),
+        None,
+    );
+    debug_json["mission"]["template"] = json!("debug");
+    debug_json["mission"]["profiles"] = serde_json::to_value(debug_profiles("sonnet")).unwrap();
+    let debug_view = decode_calendar(debug_json);
+    let mut debug_ed = CalendarEditor::from_view(&debug_view);
+    debug_ed.profiles = Some(debug_profiles("opus"));
+    let debug_req = debug_ed.build_request().unwrap();
+    assert!(debug_req.configuration.template.is_none());
+    assert!(debug_req.configuration.profiles.is_some());
+
+    // Supplying Custom-only roles for a Debug calendar is still rejected locally by Rune.
+    debug_ed.profiles = Some(Profiles {
+        coordinator: Some(make_exec("opus")),
+        roles: Some(std::collections::BTreeMap::from([(
+            "specialist".into(),
+            make_exec("opus"),
+        )])),
+    });
+    assert_eq!(
+        debug_ed.build_request().unwrap_err(),
+        "missions.recurrence.profilesRequired"
+    );
 }
