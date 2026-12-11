@@ -374,6 +374,31 @@ pub fn card(
     footer: Option<El>,
     scrollable: bool,
 ) -> El {
+    card_with_toolbar(
+        key,
+        aria_label,
+        title,
+        count,
+        header_right,
+        None,
+        body,
+        footer,
+        scrollable,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn card_with_toolbar(
+    key: &str,
+    aria_label: &str,
+    title: &str,
+    count: Option<String>,
+    header_right: Option<El>,
+    toolbar: Option<El>,
+    body: El,
+    footer: Option<El>,
+    scrollable: bool,
+) -> El {
     let t = tokens(dark());
     let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
@@ -396,6 +421,12 @@ pub fn card(
         .fill(t.color("surface-secondary"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
         .child(header_content);
+    let toolbar_el = toolbar.map(|toolbar| {
+        col()
+            .key(format!("{key}-toolbar"))
+            .full_width()
+            .child(toolbar)
+    });
     let body_wrap = if scrollable {
         crate::layout::thin_scroll_bar(
             col()
@@ -425,6 +456,7 @@ pub fn card(
         .no_gap()
         .min_height_px(0.0)
         .child(header)
+        .maybe_child(toolbar_el)
         .child(body_wrap)
         .maybe_child(footer_el)
         .build()
@@ -558,7 +590,11 @@ pub fn browse_row<S: 'static>(
         .padding(pad_x, pad_y)
         .gap(t.space(Space::Sm).px())
         .disabled(disabled)
-        .child(icon(glyph, icon_size).color(t.color("text-muted")))
+        .child(
+            icon(glyph, icon_size)
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+        )
         .child(crate::list_row::row_title(
             label,
             t.text(TextRole::Body),

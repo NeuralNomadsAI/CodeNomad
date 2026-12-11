@@ -198,6 +198,14 @@ fn host_install_revokes_consent_on_sse_and_handles_unsupported_code() {
             .reply(200, json!({ "state": "none" }))
             .await;
         settle_next(&mut rt, 0.1).await;
+        assert!(
+            rt.find("integration-line-action-blender").is_some(),
+            "absent host must expose the state-line install button"
+        );
+        assert!(
+            rt.find("integration-host-install-blender").is_none(),
+            "absent host must not render a duplicate host install button"
+        );
 
         rt.state.panel.request_host_install("blender");
         assert!(matches!(
@@ -298,6 +306,10 @@ fn attach_single_multiple_detach_and_fail_closed_binding() {
         assert_eq!(
             rt.state.panel.bindings.get("blender"),
             Some(&BindingState::Unknown)
+        );
+        assert!(
+            rt.find("integration-host-install-blender").is_some(),
+            "installed host must keep its secondary reinstall action button"
         );
 
         rt.state.panel.request_attach("blender", None);

@@ -243,6 +243,7 @@ impl Editor {
                 layout::textarea(&self.text)
                     .rows(8)
                     .label(body)
+                    .invalid(!text_valid)
                     .disabled(disabled)
                     .on_edit(move |s| &mut access(s).text)
                     .build(&field_kit(dark))
@@ -278,7 +279,7 @@ impl Editor {
                             }
                         },
                     ))
-                    .child(layout::button(
+                    .child(layout::danger_button(
                         t("settings.memory.forget"),
                         disabled,
                         move |s| {
@@ -308,12 +309,17 @@ impl Editor {
                             }),
                     ),
             );
+        use rune_theme_codenomad::window_control::{CloseKind, close_button_with_disabled};
         Some(chrome::embedded_section(
             &edit.entry.title,
             form,
-            layout::button(t("settings.memory.cancel"), self.submitted, move |s| {
-                access(s).dismiss()
-            }),
+            close_button_with_disabled(
+                CloseKind::Window,
+                t("settings.memory.cancel"),
+                self.submitted,
+                move |s, _| access(s).dismiss(),
+            )
+            .key("memory-editor-close"),
             move |s| access(s).dismiss(),
         ))
     }

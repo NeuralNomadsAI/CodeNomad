@@ -58,6 +58,19 @@ thread_local! {
         })
     };
     static SCOPE_CACHE: RefCell<Vec<(ScopeKey, CachedScope)>> = const { RefCell::new(Vec::new()) };
+    static WINDOW_SIZE: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+}
+
+struct RestoreWindowSize((f32, f32));
+
+impl Drop for RestoreWindowSize {
+    fn drop(&mut self) {
+        WINDOW_SIZE.with(|cell| cell.set(self.0));
+    }
+}
+
+pub(crate) fn window_size() -> (f32, f32) {
+    WINDOW_SIZE.with(std::cell::Cell::get)
 }
 
 struct RestoreOverrides(LocalOverrides);
@@ -195,6 +208,8 @@ pub(crate) fn render_with_scope<S, T>(
     build: impl FnOnce(&mut Cx<S>) -> T,
 ) -> T {
     let touch = cx.touch_controls() || cx.hover_none();
+    let prev_size = WINDOW_SIZE.with(|cell| cell.replace(cx.window_size()));
+    let _restore_size = RestoreWindowSize(prev_size);
     let source = source_palette();
     let entry = cached_scope(ThemeScope {
         dark,

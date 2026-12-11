@@ -224,6 +224,21 @@ impl DataProfiles {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn submit_create(&mut self, wake: Option<rune::Waker>) {
+        if self.busy || self.listing.as_ref().is_some_and(|l| l.pinned) {
+            return;
+        }
+        let Some(name) = data_profiles::normalize_profile_input(&self.draft.text) else {
+            self.draft_invalid = true;
+            return;
+        };
+        self.creating = false;
+        self.draft = TextEdit::default();
+        self.draft_invalid = false;
+        self.start_choose(name, wake);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn dismiss_overlay(&mut self) -> bool {
         if self.confirm_delete.take().is_some() {
             return true;
@@ -356,11 +371,12 @@ impl DataProfiles {
             let id = target.id.clone();
             let del_wake = wake.clone();
             body = body.child(
-                col()
+                rune_theme_codenomad::card::Card::inset()
                     .key("data-profile-confirm-delete")
-                    .full_width()
+                    .role("alertdialog")
+                    .label(&title)
                     .separate(Space::Xs)
-                    .child(rune_theme_codenomad::feedback::inline_alert(title))
+                    .child(rune_theme_codenomad::feedback::inline_alert(&title))
                     .child(text(note).text_role(TextRole::Small).wrap())
                     .child(rune_theme_codenomad::button::confirm_footer(
                         chrome::secondary_action(
@@ -374,7 +390,18 @@ impl DataProfiles {
                             self.busy,
                             move |s: &mut S| access(s).start_delete(id.clone(), del_wake.clone()),
                         ),
-                    )),
+                    ))
+                    .build()
+                    .on_key(move |s: &mut S, event, tx| {
+                        if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
+                            if !tx.key_repeat() && !access(s).busy {
+                                access(s).confirm_delete = None;
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }),
             );
         }
 
@@ -382,35 +409,43 @@ impl DataProfiles {
         let mut actions = layout::action_row();
         if self.creating {
             let save_wake = wake.clone();
+            let submit_wake = wake.clone();
+            let new_name_label = t("settings.appearance.startup.profiles.newName");
+            let submit_disabled = self.busy || listing.pinned;
             actions = chrome::input_with_actions(
-                chrome::text_field(
-                    &self.draft,
-                    "data-profile-new-input",
-                    t("settings.appearance.startup.profiles.newName"),
-                    t("settings.appearance.startup.profiles.newName"),
-                    true,
-                    self.busy || listing.pinned,
-                    move |s: &mut S| {
+                layout::hinted_literal_field(&self.draft, new_name_label)
+                    .label(new_name_label)
+                    .invalid(self.draft_invalid)
+                    .disabled(submit_disabled)
+                    .on_edit(move |s: &mut S| {
                         let p = access(s);
                         p.draft_invalid = false;
                         &mut p.draft
-                    },
-                ),
+                    })
+                    .on_submit(move |s: &mut S, _| {
+                        access(s).submit_create(submit_wake.clone());
+                    })
+                    .on_key(move |s: &mut S, event, tx| {
+                        if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
+                            if !tx.key_repeat() {
+                                let p = access(s);
+                                p.creating = false;
+                                p.draft = TextEdit::default();
+                                p.draft_invalid = false;
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .build(&rune_theme_codenomad::field_kit(layout::dark()))
+                    .key("data-profile-new-input"),
                 [
-                    chrome::secondary_action(
+                    chrome::primary_action(
                         t("settings.appearance.startup.profiles.create"),
-                        self.busy || listing.pinned,
+                        submit_disabled,
                         move |s: &mut S| {
-                            let p = access(s);
-                            let Some(name) = data_profiles::normalize_profile_input(&p.draft.text)
-                            else {
-                                p.draft_invalid = true;
-                                return;
-                            };
-                            p.creating = false;
-                            p.draft = TextEdit::default();
-                            p.draft_invalid = false;
-                            p.start_choose(name, save_wake.clone());
+                            access(s).submit_create(save_wake.clone());
                         },
                     ),
                     chrome::secondary_action(

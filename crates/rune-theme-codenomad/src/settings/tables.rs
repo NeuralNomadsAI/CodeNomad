@@ -46,7 +46,7 @@ pub fn shortcut_row<S: 'static>(
         .min_w(128.0)
         .min_h(30.0)
         .center_y()
-        .fill(t.color("surface-field"))
+        .fill(t.color("surface-inset"))
         .border(1.0, t.color("border-base"))
         .pl(t.space(Space::Sm).px())
         .pr(2.0)
@@ -198,6 +198,39 @@ fn table_header(label: &str, role: &'static str) -> El {
 
 pub fn checkbox_table_header_with_info(sr_label: &str, columns: [(&str, El); 3]) -> El {
     let t = tokens(layout::dark());
+    if super::stacked_controls() {
+        let mut cols = row().full_width().min_w(0.0).center_y().separate(Space::Xs);
+        for (title, info) in columns {
+            cols = cols.child(
+                row()
+                    .role("columnheader")
+                    .label(title)
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .center()
+                    .separate(Space::Xxs)
+                    .child(
+                        text(title)
+                            .text_role(TextRole::Label)
+                            .color(t.color("text-secondary"))
+                            .shrink()
+                            .truncate()
+                            .a11y_hidden(),
+                    )
+                    .child(info),
+            );
+        }
+        return col()
+            .role("row")
+            .full_width()
+            .min_w(0.0)
+            .min_h(34.0)
+            .pb(t.space(Space::Xs).px())
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+            .child(el().role("columnheader").label(sr_label).h(0.0))
+            .child(cols);
+    }
     let mut header = row()
         .role("row")
         .full_width()
@@ -236,6 +269,32 @@ pub fn checkbox_table_header_with_info(sr_label: &str, columns: [(&str, El); 3])
 
 pub fn checkbox_table_row(label: &str, cells: [El; 3]) -> El {
     let t = tokens(layout::dark());
+    if super::stacked_controls() {
+        return col()
+            .role("row")
+            .full_width()
+            .min_w(0.0)
+            .py(6.0)
+            .separate(Space::Xs)
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-row"))
+            .child(table_header(label, "rowheader").full_width().min_w(0.0))
+            .child(
+                row()
+                    .full_width()
+                    .min_w(0.0)
+                    .center_y()
+                    .separate(Space::Xs)
+                    .children(cells.map(|cell| {
+                        col()
+                            .role("cell")
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
+                            .center()
+                            .child(cell)
+                    })),
+            );
+    }
     row()
         .role("row")
         .full_width()

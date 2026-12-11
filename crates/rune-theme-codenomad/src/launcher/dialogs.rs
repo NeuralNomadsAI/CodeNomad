@@ -7,7 +7,7 @@ use crate::{
     selection_controls::Checkbox,
     tokens,
 };
-use rune::{El, KeyEvent, TextStyle, Tx, col, text};
+use rune::{El, KeyEvent, ScrollSpec, TextStyle, Tx, col, text};
 use std::rc::Rc;
 
 pub const CLONE_DIALOG: &str = "clone-repository-dialog";
@@ -37,15 +37,27 @@ fn centered_modal<S: 'static>(
     let vh = if viewport.1 > 0.0 { viewport.1 } else { 800.0 };
     let width = crate::window_frame::clamped_modal_width(viewport.0, max_width, 1280.0);
     let max_h = (vh - inset * 2.0).max(160.0);
+    let scroll_body = col()
+        .full_width()
+        .min_h(0.0)
+        .shrink()
+        .max_h((max_h - 2.0).max(120.0))
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .pad(Space::Lg)
+        .separate(Space::Md)
+        .child(body);
 
     let card = crate::window_frame::WindowFrame::new(title)
         .key(key)
         .role(role)
         .width_px(width)
+        .min_height_px(0.0)
         .max_height_px(max_h)
-        .pad_style(crate::card::CardPadding::Comfortable)
-        .separate(Space::Md)
-        .child(body)
+        .pad_style(crate::card::CardPadding::None)
+        .no_gap()
+        .child(scroll_body)
         .build_surface()
         .focus_group()
         .focusable(true)
@@ -56,6 +68,7 @@ fn centered_modal<S: 'static>(
         card.modal_tx(true, move |s, tx| dismiss(s, tx))
     } else {
         card.modal_tx(true, |_: &mut S, _| {})
+            .modal_click_outside(false)
     };
     crate::window_frame::centered_backdrop(format!("{key}-backdrop"), card)
 }
@@ -155,7 +168,7 @@ pub fn clone_dialog<S: 'static>(
     content = content.child(confirm_footer(cancel_btn, submit_btn));
 
     let backdrop: Option<Rc<dyn Fn(&mut S, &mut Tx)>> =
-        Some(cancel_action as Rc<dyn Fn(&mut S, &mut Tx)>);
+        (!busy).then_some(cancel_action as Rc<dyn Fn(&mut S, &mut Tx)>);
     centered_modal(
         CLONE_DIALOG,
         "dialog",
@@ -191,7 +204,7 @@ pub fn disconnected_dialog<S: 'static>(
         .lh(small_size * t.number("line-height-normal").px())
         .mono();
 
-    let mut details = crate::card::Card::secondary()
+    let mut details = crate::card::Card::inset()
         .pad_style(crate::card::CardPadding::Regular)
         .separate(Space::Xs)
         .child(
@@ -265,4 +278,105 @@ pub fn disconnected_dialog<S: 'static>(
         on_key,
         None,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout;
+    use rune::{Env, Runtime, el};
+
+    #[test]
+    fn clone_dialog_blocks_backdrop_dismiss_while_busy_and_scrolls_on_short_viewport() {
+        #[derive(Default)]
+        struct CloneState {
+            busy: bool,
+            cancelled: usize,
+        }
+        let mut rt = Runtime::new(
+            CloneState {
+                busy: true,
+                cancelled: 0,
+            },
+            |s, cx| {
+                layout::render(cx, |_| {
+                    clone_dialog::<CloneState>(
+                        "Clone repository",
+                        "Repository URL",
+                        el().h(32.0).w_full(),
+                        "Destination",
+                        el().h(32.0).w_full(),
+                        "Browse",
+                        "Clean up on failure",
+                        false,
+                        None,
+                        "Cancel",
+                        "Clone",
+                        s.busy,
+                        (640.0, 220.0),
+                        |_, _, _| false,
+                        |_, _| {},
+                        |_, _| {},
+                        |s, _| s.cancelled += 1,
+                        |_, _| {},
+                    )
+                })
+            },
+            (640.0, 220.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(
+            rt.elements().iter().any(|n| n.scroll_axes[1]),
+            "clone dialog body must be vertically scrollable on short viewports"
+        );
+        rt.pointer_down(8.0, 8.0);
+        rt.pointer_up(8.0, 8.0);
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.cancelled, 0,
+            "backdrop click must not close clone dialog while busy"
+        );
+        rt.update(|s, _| s.busy = false);
+        rt.frame(0.02);
+        rt.pointer_down(8.0, 8.0);
+        rt.pointer_up(8.0, 8.0);
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.cancelled, 1,
+            "backdrop click must close clone dialog when idle"
+        );
+    }
+
+    #[test]
+    fn disconnected_dialog_details_card_uses_inset_surface() {
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render_with_dark(cx, true, |_| {
+                    disconnected_dialog::<()>(
+                        "Disconnected",
+                        "The instance stopped.",
+                        "Details",
+                        "Process exited",
+                        Some(("Folder", "/repo")),
+                        "Close",
+                        (640.0, 480.0),
+                        |_, _, _| false,
+                        |_, _| {},
+                    )
+                })
+            },
+            (640.0, 480.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let t = tokens(true);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|n| n.fill == t.color("surface-inset")),
+            "disconnected_dialog details card must use surface-inset"
+        );
+    }
 }

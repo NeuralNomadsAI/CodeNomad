@@ -36,6 +36,16 @@ fn escape(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if sidecars::back(s, tx) {
         return true;
     }
+    if let Some(l) = s.screen.launcher_mut()
+        && !remote::needs_inline_panel(l)
+        && !l.recent_query.text.is_empty()
+    {
+        if !tx.key_repeat() {
+            l.recent_query = rune::TextEdit::new("");
+            tx.focus("recent-filter", tx.focus_visible());
+        }
+        return true;
+    }
     launcher::saved_server::escape(s, event, tx)
 }
 
@@ -702,8 +712,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         info_btn,
     ));
 
-    let (recent_count, recent_body) = if let Some(selected) = remote_inline {
-        (None, remote::panel(s, l, selected, busy))
+    let (recent_count, recent_toolbar, recent_body) = if let Some(selected) = remote_inline {
+        (None, None, remote::panel(s, l, selected, busy))
     } else {
         let all_recents = recent::collect_recent_entries(s);
         let has_recents = !all_recents.is_empty();
@@ -739,6 +749,24 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                                 &mut s.rejected_edit
                             }
                         }
+                    })
+                    .on_key({
+                        let scope = scope.clone();
+                        move |s: &mut State, event, tx| {
+                            if event.key == rune::Key::Escape
+                                && event.mods == rune::Mods::default()
+                                && s.current_scope(&scope)
+                                && let Some(l) = s.screen.launcher_mut()
+                                && !l.recent_query.text.is_empty()
+                            {
+                                if !tx.key_repeat() {
+                                    l.recent_query = rune::TextEdit::new("");
+                                    tx.focus("recent-filter", tx.focus_visible());
+                                }
+                                return true;
+                            }
+                            false
+                        }
                     }),
                 "recent-filter",
             )
@@ -768,12 +796,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             );
             theme::recent_empty_state(t("newInstanceLauncher.empty"), Some(browse_btn))
         } else if recents.is_empty() {
-            col().full_width().children(recent_filter).child(
-                rune_theme_codenomad::feedback::EmptyState::row(t("newInstanceLauncher.noMatch"))
-                    .pad(Space::Lg)
-                    .centered()
-                    .build(),
-            )
+            rune_theme_codenomad::feedback::EmptyState::row(t("newInstanceLauncher.noMatch"))
+                .pad(Space::Lg)
+                .centered()
+                .build()
         } else {
             let mut list = col().full_width().role("list");
             for entry in &recents {
@@ -854,22 +880,23 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 };
                 list = list.child(row);
             }
-            col().full_width().children(recent_filter).child(list)
+            list
         };
         let body = if let Some(err) = remote_err {
             col().full_width().child(err).child(content)
         } else {
             content
         };
-        (count, body)
+        (count, recent_filter, body)
     };
 
-    let recent_card = theme::card(
+    let recent_card = theme::card_with_toolbar(
         theme::RECENT_CARD_KEY,
         t("newInstanceLauncher.recentTitle"),
         t("newInstanceLauncher.recentTitle"),
         recent_count,
         recent_header_right,
+        recent_toolbar,
         recent_body,
         None,
         true,

@@ -44,7 +44,7 @@ impl Manager {
             focus_target,
             self.op_counter,
         ));
-        tx.focus("provider-auth-close", true);
+        tx.focus("provider-auth-close", tx.focus_visible());
     }
 
     pub(in crate::settings::providers) fn close_connect_modal(&mut self, tx: &mut Tx) {

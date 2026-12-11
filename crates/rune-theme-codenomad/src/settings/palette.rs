@@ -181,6 +181,14 @@ pub fn color_editor<S: 'static>(
     let t = tokens(dark);
     let kit = crate::kit(dark);
     let field_kit = crate::field_kit(dark);
+    let width = crate::window_frame::clamped_modal_width(
+        crate::theme_context::window_size().0,
+        EDITOR_WIDTH,
+        1100.0,
+    );
+    let slider_width =
+        (width - 2.0 * t.space(Space::Md).px() - 16.0 - 28.0 - 2.0 * t.space(Space::Xs).px() - 2.0)
+            .clamp(80.0, SLIDER_WIDTH);
     let preview = el()
         .w(PREVIEW_SIZE)
         .h(PREVIEW_SIZE)
@@ -206,7 +214,7 @@ pub fn color_editor<S: 'static>(
                 Slider::new(format!("palette-channel-{name}"), f32::from(value))
                     .range(0.0..=255.0)
                     .step(1.0)
-                    .width(SLIDER_WIDTH)
+                    .width(slider_width)
                     .label(format!("{title} {name}"))
                     .hide_label()
                     .value_text(value.to_string())
@@ -231,14 +239,15 @@ pub fn color_editor<S: 'static>(
         .build_for(dark);
     let dialog = WindowFrame::new(title)
         .key("palette-color-editor")
-        .width_px(EDITOR_WIDTH)
+        .width_px(width)
         .frame_border(CardBorder::Strong)
         .pad_style(CardPadding::Regular)
         .separate(Space::Sm)
         .header(header)
         .child(hex_field)
         .children(channels)
-        .build_surface_for(dark)
+        .elevation(crate::window_frame::WindowElevation::Overlay)
+        .build_for(dark)
         .modal(true, close_modal)
         .modal_click_outside(true);
     centered_backdrop("palette-color-editor-layer", dialog)

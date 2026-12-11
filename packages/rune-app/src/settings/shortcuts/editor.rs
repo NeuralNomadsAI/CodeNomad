@@ -88,6 +88,23 @@ pub(in crate::settings) fn view<S: 'static>(
                             *recording = false;
                             capture.refused = false;
                         }
+                    })
+                    .on_key(move |s: &mut S, event, tx| {
+                        if event.key == Key::Escape
+                            && event.mods == rune::Mods::default()
+                            && !filter_edit(s).text.is_empty()
+                        {
+                            if !tx.key_repeat() {
+                                *filter_edit(s) = TextEdit::new("");
+                                if let Some((recording, capture)) = access(s) {
+                                    *recording = false;
+                                    capture.refused = false;
+                                }
+                                tx.focus("hotkey-filter", tx.focus_visible());
+                            }
+                            return true;
+                        }
+                        false
                     }),
                 "hotkey-filter",
             )
@@ -368,6 +385,21 @@ fn shortcuts_toolbar_expands_filter_beside_reset_in_both_themes() {
         assert!(
             (filter_rect[1] - reset_rect[1]).abs() < 12.0,
             "dark={dark}: expected filter and reset on one toolbar row"
+        );
+
+        rt.update(|s, tx| {
+            s.filter = TextEdit::new("send");
+            tx.focus("hotkey-filter", true);
+        });
+        rt.frame(0.02);
+        rt.key(rune::KeyEvent {
+            key: Key::Escape,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.state.filter.text.is_empty(),
+            "Escape inside non-empty hotkey-filter must clear the query"
         );
     }
 }
