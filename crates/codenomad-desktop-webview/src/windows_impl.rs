@@ -8,6 +8,8 @@ mod comment;
 mod diagnostics;
 mod mobile;
 mod page;
+#[cfg(test)]
+mod reparent_test;
 
 use crate::{
     Bounds, CookieSeed, CreateConfig, ParentWindow, PendingOps, ViewKind, Wake, WebViewError,
@@ -619,6 +621,36 @@ impl PlatformWebView {
             mobile,
             comment_world: Rc::default(),
         })
+    }
+
+    pub(crate) fn reparent(&mut self, parent: ParentWindow) -> Result<(), WebViewError> {
+        let ParentWindow::Win32(handle) = parent else {
+            return Err(WebViewError::InvalidWindowHandle);
+        };
+        let hwnd = HWND(handle as *mut c_void);
+        // SAFETY: IsWindow only queries the supplied handle.
+        if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)) }.as_bool() {
+            return Err(WebViewError::InvalidWindowHandle);
+        }
+        let controller = self
+            .inner
+            .try_borrow()
+            .ok()
+            .filter(|inner| !inner.is_disposed())
+            .and_then(|inner| inner.controller.clone())
+            .ok_or(WebViewError::RuntimeInitFailed)?;
+        // SAFETY: both windows and the controller belong to this STA. No borrow
+        // crosses a COM call. Only the parent change commits the transfer.
+        unsafe {
+            controller
+                .SetParentWindow(hwnd)
+                .map_err(|_| WebViewError::InvalidWindowHandle)?;
+            let _ = controller.NotifyParentWindowPositionChanged();
+        }
+        if let Ok(mut inner) = self.inner.try_borrow_mut() {
+            inner.last_bounds = None;
+        }
+        Ok(())
     }
 
     pub(crate) fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError> {

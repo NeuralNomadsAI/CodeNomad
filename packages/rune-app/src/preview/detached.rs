@@ -26,6 +26,9 @@ pub(crate) struct Detached {
     visible: bool,
     bounds: Option<[f32; 4]>,
     pub(super) platform: PlatformHost,
+    /// The new Rune window is asynchronous. Until it is ready the hidden guest
+    /// still belongs to the main native window.
+    awaiting_parent: bool,
     /// The tab's connection when detaching: navigation and proxying keep using it whatever tab
     /// the main window shows.
     connection: Option<Backend>,
@@ -97,14 +100,19 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         return;
     }
     redock(s, tx);
+    if s.preview.detached.is_some() {
+        return; // The previous floating guest could not return to the main window.
+    }
     let backend = native_browser_hold::target(s).filter(|b| b.session == session_id);
     s.preview
         .shown
         .remove(&(tab_key.clone(), session_id.clone()));
-    if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.clone())) {
-        s.preview.platform.close();
-    }
-    s.preview.parked.close_and_remove(&session_id);
+    let mut platform = if s.preview.is_target(ViewKind::WebPreview, &session_id) {
+        std::mem::take(&mut s.preview.platform)
+    } else {
+        s.preview.parked.remove(&session_id).unwrap_or_default()
+    };
+    platform.hide();
     s.preview.viewport_bounds = None;
     let locale = crate::settings::app_locale(s);
     let connection = active_backend(s);
@@ -115,12 +123,12 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         .or_else(|| backend.as_ref().map(|b| b.workspace.clone()))
         .or_else(|| connection.as_ref().map(|b| b.workspace.clone()));
     let (window, title_locale) = match &s.preview.detached_window {
-        Some(window) => {
+        Some(window) if !window.is_closed() => {
             window.open();
             window.focus();
             (window.clone(), None)
         }
-        None => {
+        _ => {
             let title =
                 crate::strings::with_locale(locale, || t("sessionPreview.title").to_owned());
             let wake = s.wake.clone();
@@ -170,7 +178,8 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         window,
         visible: true,
         bounds: None,
-        platform: PlatformHost::default(),
+        awaiting_parent: platform.webview().is_some(),
+        platform,
         connection,
         hold_live: backend.is_some(),
         backend,
@@ -184,17 +193,38 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
 /// Returns the floating preview to its tab in the main window (the pressed toggle, or the
 /// session header's preview toggle).
 pub(crate) fn redock(s: &mut State, tx: &mut Tx) {
-    let Some(detached) = take(s) else {
+    let Some(detached) = s.preview.detached.as_mut() else {
         return;
     };
-    s.preview
-        .shown
-        .insert((detached.tab_key.clone(), detached.session_id.clone()));
+    if !detached.awaiting_parent
+        && detached
+            .platform
+            .transfer_to(s.preview.window.as_ref())
+            .is_err()
+    {
+        return;
+    }
+    return_to_tab(s);
     if let Some(main) = &s.preview.window {
         main.focus();
     }
     super::sync(s);
     tx.instant();
+}
+
+/// Park by owner, not by whatever session happens to be selected. Main-window
+/// sync promotes the guest immediately only when its tab is actually showing.
+fn return_to_tab(s: &mut State) {
+    let Some(detached) = s.preview.detached.take() else {
+        return;
+    };
+    detached.window.hide();
+    s.preview
+        .shown
+        .insert((detached.tab_key, detached.session_id.clone()));
+    s.preview
+        .parked
+        .insert(detached.session_id, detached.platform);
 }
 
 /// Removes the floating preview without touching ownership, and hides its window.
@@ -268,6 +298,22 @@ pub(super) fn sync(s: &mut State) {
     let Some(detached) = &mut s.preview.detached else {
         return;
     };
+    if detached.awaiting_parent {
+        if detached.window.is_closed() || detached.window.failure().is_some() {
+            return return_to_tab(s);
+        }
+        if !detached.window.is_ready() {
+            return;
+        }
+        if detached
+            .platform
+            .transfer_to(Some(&detached.window))
+            .is_err()
+        {
+            return return_to_tab(s);
+        }
+        detached.awaiting_parent = false;
+    }
     let target = s
         .preview
         .sessions

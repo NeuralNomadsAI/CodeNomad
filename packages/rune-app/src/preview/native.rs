@@ -141,6 +141,28 @@ pub(crate) fn storage_for_kind(kind: ViewKind) -> Result<ResolvedStorage, WebVie
 }
 
 impl PlatformHost {
+    /// Keep the renderer, document witness, uploads and callbacks together.
+    /// Geometry is relative to the parent and must be applied again even at the same size.
+    pub(super) fn transfer_to(
+        &mut self,
+        window: Option<&WindowHandle>,
+    ) -> Result<(), WebViewError> {
+        let Some(view) = self.view.as_mut() else {
+            return Ok(());
+        };
+        let parent = parent_window(window.ok_or(WebViewError::InvalidWindowHandle)?)?;
+        let visible = self.document.visible;
+        view.set_visible(false);
+        if let Err(error) = view.reparent(parent) {
+            view.set_visible(visible);
+            return Err(error);
+        }
+        self.document.visible = false;
+        self.last_geometry = None;
+        self.profile = None;
+        Ok(())
+    }
+
     pub(super) fn is_native_active(&self) -> bool {
         self.view.is_some() && self.unavailable_key.is_none()
     }

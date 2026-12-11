@@ -603,8 +603,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     s.preview.parked.set_eviction_suspended(true);
-    for work in bridge.sessions.values_mut() {
-        if let Some(flight) = work.flight.take() {
+    for (session, work) in &mut bridge.sessions {
+        // The native guest can move during an outstanding page operation or navigation.
+        // Routing still checks the binding, registration and document at completion.
+        let view = if super::detached::is_detached(s, session) {
+            View::Floating
+        } else {
+            View::Main
+        };
+        if let Some(mut flight) = work.flight.take() {
+            flight.view = view;
             work.flight = confirm(s, flight);
             if let Some(pending) = &work.flight {
                 tx.wake_after(
@@ -615,7 +623,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 );
             }
         }
-        if let Some(lease) = work.lease.take() {
+        if let Some(mut lease) = work.lease.take() {
+            lease.view = view;
             work.lease = poll_lease(s, tx, lease);
         }
     }
@@ -1549,6 +1558,66 @@ mod tests {
         s.composer.picker.bind(backend.clone());
         let tab = super::super::active_tab_key(&s);
         (s, backend, tab)
+    }
+
+    #[test]
+    fn a_live_agent_lease_follows_detach_and_redock_behind_another_conversation() {
+        use super::super::{MAIN_WINDOW_ID, detached, native_browser_views};
+        let (mut s, backend, tab) = connected_project_state();
+        let mut bridge = isolated_bridge(s.wake.clone());
+        let session = &backend.session;
+        let (lease_id, closes) = parked_held_session(
+            &mut s,
+            &mut bridge,
+            &tab,
+            &backend,
+            session,
+            "https://example.test/one",
+        );
+        s.preview
+            .owners
+            .request(session, MAIN_WINDOW_ID, &tab, None);
+        s.preview.shown.insert((tab.clone(), session.clone()));
+        native_browser_views::select(&mut s, ViewKind::WebPreview, session);
+        s.preview.native_browser_bridge = Some(bridge);
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        let check = |s: &State, view: View| {
+            let bridge = s.preview.native_browser_bridge.as_ref().unwrap();
+            let lease = bridge.sessions[session].lease.as_ref().unwrap();
+            assert_eq!(lease.id, lease_id);
+            assert!(lease.view == view && lease_valid(s, lease, false));
+            assert_eq!(closes.get(), 0);
+        };
+        rt.update(|s, tx| {
+            detached::detach_active(s, tx);
+            poll(s, tx);
+        });
+        check(&rt.state, View::Floating);
+        let other = Backend {
+            session: "ses_other".into(),
+            ..backend.clone()
+        };
+        crate::workspace::bound(&mut rt.state, &other);
+        rt.state.composer.picker.bind(other.clone());
+        rt.update(|s, tx| {
+            super::super::open_session_preview(s, &other.session, &tab, None, None, tx);
+            detached::redock(s, tx);
+            poll(s, tx);
+        });
+        assert!(
+            rt.state
+                .preview
+                .is_target(ViewKind::WebPreview, &other.session)
+        );
+        assert!(rt.state.preview.parked.contains_key(session));
+        check(&rt.state, View::Main);
+        native_browser_views::select(&mut rt.state, ViewKind::WebPreview, session);
+        check(&rt.state, View::Main);
     }
 
     #[test]

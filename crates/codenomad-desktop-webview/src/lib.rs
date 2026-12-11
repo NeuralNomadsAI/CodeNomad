@@ -408,6 +408,13 @@ impl EmbeddedWebView {
         }
     }
 
+    /// Move the existing child to another live Rune window on the same UI thread.
+    /// The caller hides the child during the move and supplies fresh bounds before showing it.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn reparent(&mut self, parent: ParentWindow) -> Result<(), WebViewError> {
+        self.inner.reparent(parent)
+    }
+
     pub fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError> {
         bounds.validate().map_err(|_| WebViewError::InvalidBounds)?;
         if !scale.is_finite() || scale <= 0.0 {

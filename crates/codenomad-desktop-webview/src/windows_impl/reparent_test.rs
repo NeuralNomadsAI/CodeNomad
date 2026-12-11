@@ -1,0 +1,163 @@
+use super::*;
+use serde_json::{Value, json};
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows_core::w;
+
+struct Parent(HWND);
+
+impl Parent {
+    fn new() -> Self {
+        // Two unshown top-level windows with a system-provided window class on this STA.
+        Self(unsafe {
+            CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                800,
+                600,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        })
+    }
+
+    fn handle(&self) -> ParentWindow {
+        ParentWindow::Win32(self.0.0 as isize)
+    }
+}
+
+impl Drop for Parent {
+    fn drop(&mut self) {
+        // SAFETY: this test owns both windows and releases the guest first.
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
+}
+
+fn pump_until(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ready() {
+        assert!(Instant::now() < deadline, "WebView2 timed out");
+        let mut msg = MSG::default();
+        // SAFETY: pump the current test thread's COM and child window messages.
+        unsafe {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn evaluate(host: &PlatformWebView, expression: &str) -> Value {
+    let view = host.inner.borrow().webview.clone().unwrap();
+    let result = Rc::new(RefCell::new(None));
+    let slot = result.clone();
+    assert!(cdp::send(
+        &view,
+        "Runtime.evaluate",
+        json!({
+            "expression": expression, "returnByValue": true, "awaitPromise": true
+        }),
+        move |value| *slot.borrow_mut() = value
+    ));
+    pump_until(|| result.borrow().is_some());
+    let response = result.take().unwrap();
+    assert!(response.get("exceptionDetails").is_none(), "{response}");
+    response["result"]["value"].clone()
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and the WebView2 runtime"]
+fn live_page_survives_round_trip_between_native_parents() {
+    let (main, floating) = (Parent::new(), Parent::new());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let _ = socket.read(&mut [0; 4096]).unwrap();
+        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
+            <!doctype html><body style='height:5000px'><input id='field'><input id='check' type='checkbox'><input id='upload' type='file'>").unwrap();
+    });
+    let dir = std::env::temp_dir().join(format!("cn-reparent-{}", std::process::id()));
+    let mut guest = PlatformWebView::create(
+        CreateConfig {
+            parent: main.handle(),
+            kind: ViewKind::WebPreview,
+            storage_directory: dir.clone(),
+            data_store_identifier: [0; 16],
+            initial_url: url,
+            initial_mobile: None,
+            restricted: false,
+            initial_cookies: vec![],
+            allowed_path_prefix: None,
+        },
+        Arc::new(|| {}),
+    )
+    .unwrap();
+    let bounds = Bounds {
+        x: 0,
+        y: 0,
+        width: 640,
+        height: 480,
+    };
+    guest.set_bounds(bounds, 1.0).unwrap();
+    guest.set_visible(true);
+    pump_until(|| {
+        guest
+            .poll_events()
+            .iter()
+            .any(|e| matches!(e, WebViewEvent::NavigationCompleted { success: true, .. }))
+    });
+    let token = evaluate(
+        &guest,
+        r#"(() => {
+        field.value = 'draft'; check.checked = true;
+        const dt = new DataTransfer();
+        dt.items.add(new File(['payload'], 'notes.txt')); upload.files = dt.files;
+        history.pushState({step: 2}, '', '/two'); scrollTo(0, 420);
+        return window.liveToken = crypto.randomUUID();
+    })()"#,
+    );
+    assert!(token.is_string());
+    assert!(guest.reparent(ParentWindow::Win32(0)).is_err());
+    for (parent, scale) in [(&main, 1.0), (&floating, 1.5), (&main, 1.0)] {
+        guest.set_visible(false);
+        guest.reparent(parent.handle()).unwrap();
+        guest.set_bounds(bounds, scale).unwrap();
+        guest.set_visible(true);
+        let controller = guest.inner.borrow().controller.clone().unwrap();
+        let mut actual = HWND::default();
+        // SAFETY: the live STA controller writes to a stack-owned HWND.
+        unsafe { controller.ParentWindow(&mut actual).unwrap() };
+        assert_eq!(actual, parent.0);
+        assert_eq!(
+            evaluate(
+                &guest,
+                r#"(async () => [window.liveToken, field.value, check.checked,
+            upload.files[0].name, await upload.files[0].text(), scrollY, location.pathname, history.state.step])()"#
+            ),
+            json!([token, "draft", true, "notes.txt", "payload", 420, "/two", 2])
+        );
+        assert!(
+            !guest
+                .poll_events()
+                .iter()
+                .any(|e| matches!(e, WebViewEvent::NavigationStarting(_)))
+        );
+    }
+    guest.close();
+    let _ = fs::remove_dir_all(dir);
+}

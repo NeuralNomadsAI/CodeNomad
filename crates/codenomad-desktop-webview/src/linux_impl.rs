@@ -357,6 +357,28 @@ impl PlatformWebView {
         })
     }
 
+    pub(crate) fn reparent(&mut self, parent: ParentWindow) -> Result<(), WebViewError> {
+        let parent = match parent {
+            ParentWindow::X11(id) if id != 0 => id as c_ulong,
+            ParentWindow::Wayland => return Err(WebViewError::UnsupportedPlatform),
+            _ => return Err(WebViewError::InvalidWindowHandle),
+        };
+        let host = self.x11.as_ref().ok_or(WebViewError::RuntimeInitFailed)?;
+        let display = ensure_gtk_x11()?;
+        // Move the entire GTK container, keeping WebKit's widget tree intact.
+        // X errors are asynchronous: wait for the server before committing ownership.
+        display.error_trap_push();
+        // SAFETY: the GTK-owned XID and its display live until close on this thread.
+        unsafe {
+            (host.xlib.XReparentWindow)(host.x11_display.cast(), host.child_window, parent, 0, 0);
+        }
+        if display.error_trap_pop() != 0 {
+            return Err(WebViewError::InvalidWindowHandle);
+        }
+        self.inner.borrow_mut().last_bounds = None;
+        Ok(())
+    }
+
     pub(crate) fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError> {
         let (Some(x11), Some(webview)) = (&self.x11, &self.webview) else {
             return Ok(());

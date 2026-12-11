@@ -778,6 +778,35 @@ impl PlatformWebView {
         })
     }
 
+    pub(crate) fn reparent(&mut self, parent: ParentWindow) -> Result<(), WebViewError> {
+        let _main = MainThreadMarker::new().ok_or(WebViewError::RuntimeInitFailed)?;
+        let ParentWindow::AppKit(address) = parent else {
+            return Err(WebViewError::InvalidWindowHandle);
+        };
+        let parent =
+            NonNull::new(address as *mut NSView).ok_or(WebViewError::InvalidWindowHandle)?;
+        let view = self
+            .webview
+            .as_ref()
+            .ok_or(WebViewError::RuntimeInitFailed)?;
+        // SAFETY: Rune supplies a live content view on the AppKit thread. Keep
+        // both the WKWebView and its old superview retained across the move.
+        unsafe {
+            let old = view.superview().ok_or(WebViewError::InvalidWindowHandle)?;
+            let destination = parent.as_ref();
+            destination.addSubview(view);
+            if !view
+                .superview()
+                .is_some_and(|v| std::ptr::eq(&*v, destination))
+            {
+                old.addSubview(view);
+                return Err(WebViewError::InvalidWindowHandle);
+            }
+        }
+        self.inner.borrow_mut().last_frame = None;
+        Ok(())
+    }
+
     pub(crate) fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError> {
         let Some(webview) = self.webview.clone() else {
             return Ok(());
