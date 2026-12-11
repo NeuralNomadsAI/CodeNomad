@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, File, Metadata},
     io::Read,
-    path::{Path as FsPath, PathBuf},
+    path::Path as FsPath,
 };
 
 use axum::{
@@ -14,7 +14,7 @@ use axum::{
     response::Response,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -56,15 +56,7 @@ fn is_symlink_or_reparse(meta: &Metadata) -> bool {
 #[cfg(unix)]
 fn open_nofollow(path: &FsPath) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
-    #[cfg(target_os = "linux")]
-    const NOFOLLOW: i32 = 0o400000;
-    #[cfg(not(target_os = "linux"))]
-    const NOFOLLOW: i32 = 0x100;
-    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
-    const NONBLOCK: i32 = 0x0004;
-    #[cfg(not(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
-    const NONBLOCK: i32 = 0x0800;
-    fs::OpenOptions::new().read(true).custom_flags(NOFOLLOW | NONBLOCK).open(path)
+    fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
 }
 
 #[cfg(windows)]
@@ -358,7 +350,8 @@ pub(super) async fn dev_folder(
 mod tests {
     use super::*;
     use axum::http::StatusCode;
-    use std::{sync::Arc, time::Duration};
+    use serde_json::Value;
+    use std::{path::PathBuf, sync::Arc, time::Duration};
 
     fn sample_manifest(permissions: &[&str]) -> Value {
         json!({

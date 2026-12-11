@@ -176,21 +176,24 @@ impl Drop for FloatingState {
 
 fn setup_floating(state: &mut FloatingState, wake: rune::Waker) {
     let floating_wake: codenomad_client::Wake = Arc::new(move || wake());
-    let initial_dark = {
+    let (initial_dark, initial_locale) = {
         let mut b = lock_bridge(&state.bridge);
         b.window_wake = Some(floating_wake.clone());
-        b.dark
+        let locale = if b.locale.is_empty() { "en" } else { b.locale };
+        (b.dark, locale)
     };
     if let Some((backend, package, modules)) = state.pending.take() {
-        let (panel, lent) = build_panel::<FloatingState>(
-            backend,
-            &package,
-            modules,
-            state.session_cell.clone(),
-            initial_dark,
-            &floating_wake,
-            |s: &mut FloatingState| &mut s.fields,
-        );
+        let (panel, lent) = strings::with_locale(initial_locale, || {
+            build_panel::<FloatingState>(
+                backend,
+                &package,
+                modules,
+                state.session_cell.clone(),
+                initial_dark,
+                &floating_wake,
+                |s: &mut FloatingState| &mut s.fields,
+            )
+        });
         state.panel = Some(panel);
         state.lent = Some(lent);
     }
@@ -392,9 +395,7 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
                             super::runtime::open_work_item::<FloatingState>(&url, done, tx)
                         }
                         Request::CopyText(text, done) => {
-                            crate::chat::tools::children::note_clipboard_write();
-                            tx.copy(text);
-                            done.complete("copied");
+                            super::runtime::copy_text::<FloatingState>(text, done, tx)
                         }
                         Request::OpenLink(LinkTarget::Url(url), done) => {
                             super::runtime::open_work_item::<FloatingState>(&url, done, tx)

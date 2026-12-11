@@ -193,6 +193,20 @@ pub(super) fn open_panel_link(s: &mut State, target: LinkTarget, done: Completer
     }
 }
 
+pub(super) fn copy_text<S: 'static>(text: String, done: Completer, tx: &mut Tx) {
+    crate::chat::tools::children::note_clipboard_write();
+    let slot = Arc::new(Mutex::new(Some(done)));
+    tx.copy_then(text, move |_: &mut S, result, _| {
+        if let Some(done) = slot.lock().unwrap().take() {
+            done.complete(if result.is_ok() {
+                "copied"
+            } else {
+                "unavailable"
+            });
+        }
+    });
+}
+
 pub(super) fn open_work_item<S: 'static>(url: &str, done: Completer, tx: &mut Tx) {
     let slot = Arc::new(Mutex::new(Some(done)));
     let callback_slot = slot.clone();
@@ -508,10 +522,16 @@ impl Services for Lent {
                 platform::spawn(async move {
                     match codenomad_client::sidecars::list(&backend).await {
                         Ok(list) => {
-                            let found = list.into_iter().find(|sc| {
-                                sc.status.is_running()
-                                    && (sc.id == query || sc.name.eq_ignore_ascii_case(&query))
-                            });
+                            let found = list
+                                .iter()
+                                .find(|sc| sc.status.is_running() && sc.id == query)
+                                .or_else(|| {
+                                    list.iter().find(|sc| {
+                                        sc.status.is_running()
+                                            && sc.name.eq_ignore_ascii_case(&query)
+                                    })
+                                })
+                                .cloned();
                             if let Some(sidecar) = found {
                                 if !shared.closed.load(std::sync::atomic::Ordering::SeqCst) {
                                     shared.requests.lock().unwrap().push(Request::OpenLink(
@@ -1533,11 +1553,7 @@ pub(super) fn poll_panels(
                 crate::launcher::choose_mission_conversation(s, session, None, None, tx)
             }
             Request::OpenWorkItem(url, done) => open_work_item::<State>(&url, done, tx),
-            Request::CopyText(text, done) => {
-                crate::chat::tools::children::note_clipboard_write();
-                tx.copy(text);
-                done.complete("copied");
-            }
+            Request::CopyText(text, done) => copy_text::<State>(text, done, tx),
             Request::OpenLink(target, done) => open_panel_link(s, target, done, tx),
             Request::ConfirmWorktree(pending) => super::confirmation::offer(s, pending, tx),
         }

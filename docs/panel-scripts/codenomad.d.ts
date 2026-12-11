@@ -2,7 +2,8 @@
  * Ambient TypeScript definitions for CodeNomad right-panel extensions (`@rune/ui` and `@codenomad`).
  *
  * Include this file in your panel project's `tsconfig.json` (`"files"` / `"include"`) or via
- * `/// <reference path="..." />` for editor autocomplete and `tsc --noEmit` checking.
+ * `/// <reference path="..." />` for editor autocomplete and `tsc --noEmit` checking (install
+ * `@types/node` if your panel uses CommonJS `require(...)` and `module.exports`).
  * CodeNomad transpiles `.ts`/`.tsx` modules directly inside its sandboxed PsychoScript runtime.
  */
 
@@ -360,7 +361,7 @@ declare module "@codenomad" {
       query?: string;
       page?: number;
     }): Promise<Record<string, unknown> | null>;
-    open(target: WorkItemTarget): Promise<"opened" | "busy" | "unavailable">;
+    open(target: WorkItemTarget): Promise<"opened" | "unavailable" | Record<string, unknown> | null>;
   };
 
   export type WorktreeOpenStatus =
