@@ -523,6 +523,7 @@
   "instanceServiceStatus.mcp.empty": "Keine MCP-Server erkannt.",
   "instanceServiceStatus.mcp.loading": "MCP-Server werden geladen...",
   "instanceServiceStatus.mcp.toggleAriaLabel": "{name} MCP-Server umschalten",
+  "instanceServiceStatus.mcp.toggleError": "MCP-Server {name} konnte nicht aktualisiert werden. Aktualisieren Sie, um den Status zu prüfen.",
   "instanceServiceStatus.plugins.empty": "Keine Plugins zur Aktivierung verfügbar.",
   "instanceServiceStatus.plugins.errors.conflict": "Das Projekt oder die Konfiguration wurde während des Speicherns der Regel für {name} im Bereich „{scope}“ geändert. Aktualisieren und erneut versuchen.",
   "instanceServiceStatus.plugins.errors.forbidden": "Keine Berechtigung, {name} in {scope} zu ändern.",

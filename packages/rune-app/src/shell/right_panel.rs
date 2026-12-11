@@ -386,8 +386,14 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
     } else {
         Vec::new()
     };
-    let popover =
-        right_panel_customize::popover_view(s, width, touch, &available_tabs, &popover_sections);
+    let popover = right_panel_customize::popover_view(
+        s,
+        width,
+        floating,
+        touch,
+        &available_tabs,
+        &popover_sections,
+    );
 
     #[cfg(not(target_arch = "wasm32"))]
     let detach_btn = active_script_id.map(|_| {

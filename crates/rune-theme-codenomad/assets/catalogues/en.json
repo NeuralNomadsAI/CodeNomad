@@ -523,6 +523,7 @@
   "instanceServiceStatus.mcp.empty": "No MCP servers detected.",
   "instanceServiceStatus.mcp.loading": "Loading MCP servers...",
   "instanceServiceStatus.mcp.toggleAriaLabel": "Toggle {name} MCP server",
+  "instanceServiceStatus.mcp.toggleError": "Could not update MCP server {name}. Refresh to check its status.",
   "instanceServiceStatus.plugins.empty": "No plugins available for activation.",
   "instanceServiceStatus.plugins.errors.conflict": "The project or configuration changed while saving the {scope} rule for {name}. Refresh and try again.",
   "instanceServiceStatus.plugins.errors.forbidden": "Permission denied to change {name} in {scope}.",

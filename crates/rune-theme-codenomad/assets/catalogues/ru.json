@@ -523,6 +523,7 @@
   "instanceServiceStatus.mcp.empty": "MCP-серверы не обнаружены.",
   "instanceServiceStatus.mcp.loading": "Загрузка MCP-серверов…",
   "instanceServiceStatus.mcp.toggleAriaLabel": "Переключить MCP-сервер {name}",
+  "instanceServiceStatus.mcp.toggleError": "Не удалось обновить MCP-сервер {name}. Обновите, чтобы проверить его состояние.",
   "instanceServiceStatus.plugins.empty": "Нет плагинов, доступных для активации.",
   "instanceServiceStatus.plugins.errors.conflict": "Проект или конфигурация изменились во время сохранения правила для {name} в области «{scope}». Обновите данные и повторите попытку.",
   "instanceServiceStatus.plugins.errors.forbidden": "Нет разрешения изменять {name} в области {scope}.",

@@ -1289,6 +1289,8 @@ fn chrome_controls_and_geometry_match_solid() {
                         .child(status_panel::customization_popover::<()>(
                             "Customize right panel",
                             320.0,
+                            false,
+                            false,
                             Vec::new(),
                             "Reset",
                             |_, _| {},

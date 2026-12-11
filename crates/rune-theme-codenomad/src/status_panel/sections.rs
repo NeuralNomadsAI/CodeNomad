@@ -214,6 +214,8 @@ pub fn status_section_header_with_extra<S: 'static>(
     let on_press = action.clone();
     let has_inline_chips = inline_chips.is_some();
     let section_left = row()
+        .shrink()
+        .min_w(0.0)
         .min_h(22.0)
         .items_center()
         .gap(t.space(Space::Xs).px())

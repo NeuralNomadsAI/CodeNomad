@@ -836,3 +836,156 @@ fn detached_preview_follows_project_lifetime_and_localizes_errors() {
         "leaving the owning project must close the detached preview"
     );
 }
+
+#[test]
+fn direct_navigation_events_preserve_active_webview_and_proxy_loading() {
+    let mut s = test_state();
+    let session = "direct-session";
+    s.preview.sessions.insert(
+        session.into(),
+        SessionPreview::new("https://example.test/start".into(), false),
+    );
+    let sidecar = SideCar {
+        id: "docs".into(),
+        name: "Docs".into(),
+        port: 4000,
+        insecure: true,
+        prefix_mode: PrefixMode::Preserve,
+        status: SideCarStatus::Running,
+        created_at: "t".into(),
+        updated_at: "t".into(),
+    };
+    let backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+    let sidecar_preview = SideCarPreview::new(sidecar, backend);
+    let sidecar_key = sidecar_preview.platform_key();
+    s.preview.active_sidecar = Some(sidecar_preview);
+
+    let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(true, 1.0));
+    rt.update(|s, tx| {
+        with_locale("en", || {
+            // Direct WebView navigation events must not overload `entry.loading` (owned by proxy
+            // flights) or mask the active WebView behind a persistent error banner.
+            apply_session_events(
+                s,
+                session,
+                vec![
+                    WebViewEvent::NavigationStarting("https://example.test/404".into()),
+                    WebViewEvent::NavigationCompleted {
+                        success: false,
+                        can_go_back: true,
+                        can_go_forward: false,
+                    },
+                    WebViewEvent::NavigationBlocked,
+                ],
+                tx,
+            );
+            let entry = &s.preview.sessions[session];
+            assert!(!entry.loading);
+            assert!(entry.error.is_none());
+            assert!(entry.native_can_back);
+            assert!(entry.native_history_known);
+
+            apply_sidecar_events(
+                s,
+                &sidecar_key,
+                vec![
+                    WebViewEvent::NavigationStarting(
+                        "http://127.0.0.1:9898/sidecars/docs/missing".into(),
+                    ),
+                    WebViewEvent::NavigationCompleted {
+                        success: false,
+                        can_go_back: true,
+                        can_go_forward: false,
+                    },
+                    WebViewEvent::NavigationBlocked,
+                ],
+                tx,
+            );
+            assert!(
+                s.preview
+                    .active_sidecar
+                    .as_ref()
+                    .is_some_and(|sc| sc.error.is_none() && sc.native_can_back)
+            );
+        });
+    });
+}
+
+#[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn detached_preview_exposes_viewport_picker_and_tracks_compact_width() {
+    let mut s = test_state();
+    s.preview.sessions.insert(
+        "direct-session".into(),
+        SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.update(toggle_active_session);
+    rt.update(detached::detach_active);
+    let state = std::mem::replace(&mut rt.state, test_state());
+
+    let mut floating = Runtime::new(
+        state,
+        |s, cx| with_locale("en", || detached::view(s, cx)),
+        (480.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    floating.frame(0.0);
+    floating.frame(0.01);
+    let elements = floating.elements();
+    let back = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("web-preview-back"))
+        .expect("back button");
+    let address = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("web-preview-address"))
+        .expect("address field");
+    assert!(
+        address.rect[1] >= back.rect[1] + back.rect[3] - 1.0,
+        "480px detached preview must stack the address row below navigation controls in compact mode: back={:?} address={:?}",
+        back.rect,
+        address.rect
+    );
+    let (x, y) = floating
+        .find("web-preview-viewport-picker-trigger")
+        .expect("detached preview must expose viewport picker");
+    floating.pointer_down(x, y);
+    floating.pointer_up(x, y);
+    floating.frame(0.02);
+    assert!(
+        floating
+            .state
+            .preview
+            .detached
+            .as_ref()
+            .is_some_and(|d| d.viewport_picker_open)
+    );
+    let label = with_locale("en", || crate::strings::t("browserFrame.viewport.mobile"));
+    let option = floating
+        .elements()
+        .into_iter()
+        .find(|el| el.role == "option" && el.label.as_deref() == Some(label))
+        .expect("mobile viewport option");
+    let [ox, oy, ow, oh] = option.rect;
+    floating.pointer_down(ox + ow / 2.0, oy + oh / 2.0);
+    floating.pointer_up(ox + ow / 2.0, oy + oh / 2.0);
+    floating.frame(0.03);
+    assert_eq!(
+        floating.state.preview.sessions["direct-session"].viewport,
+        viewport_picker::Preset::Mobile
+    );
+    assert!(
+        floating
+            .state
+            .preview
+            .detached
+            .as_ref()
+            .is_some_and(|d| !d.viewport_picker_open)
+    );
+}

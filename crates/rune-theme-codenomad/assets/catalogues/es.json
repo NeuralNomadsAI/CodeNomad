@@ -523,6 +523,7 @@
   "instanceServiceStatus.mcp.empty": "No se detectaron servidores MCP.",
   "instanceServiceStatus.mcp.loading": "Cargando servidores MCP...",
   "instanceServiceStatus.mcp.toggleAriaLabel": "Alternar servidor MCP {name}",
+  "instanceServiceStatus.mcp.toggleError": "No se pudo actualizar el servidor MCP {name}. Actualiza para comprobar su estado.",
   "instanceServiceStatus.plugins.empty": "No hay plugins disponibles para activar.",
   "instanceServiceStatus.plugins.errors.conflict": "El proyecto o la configuración cambió mientras se guardaba la regla de {name} en el ámbito «{scope}». Actualiza e inténtalo de nuevo.",
   "instanceServiceStatus.plugins.errors.forbidden": "Permiso denegado para cambiar {name} en {scope}.",
