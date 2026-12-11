@@ -113,7 +113,9 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             host.failed_loads.clear();
         }
         host.revalidate();
-        host.list(&wake);
+        if ready_to_list {
+            host.list(&wake);
+        }
         changed = true;
     }
     if customizing && host.section_open && ready_to_list {
@@ -133,6 +135,10 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         let locale = crate::settings::app_locale(s);
         changed |= super::detached::poll_detached(s, session.clone(), locale, dark, tx);
     }
-    changed |= super::runtime::poll_panels(s, session, followed, dark, now, tx);
+    if super::confirmation::blocked_by_higher_modal(s) {
+        changed |= super::runtime::pause_panels(s);
+    } else {
+        changed |= super::runtime::poll_panels(s, session, followed, dark, now, tx);
+    }
     changed
 }

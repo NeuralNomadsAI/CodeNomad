@@ -91,7 +91,7 @@ use crate::{backend::Backend, platform};
 pub(crate) use confirmation::fixture_open as fixture_open_worktree_confirmation;
 pub(crate) use confirmation::overlay as worktree_overlay;
 pub(crate) fn worktree_confirmation_open(s: &crate::State) -> bool {
-    s.panel_scripts.worktree_confirmation.is_some()
+    s.panel_scripts.worktree_confirmation.is_some() && !confirmation::blocked_by_higher_modal(s)
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use detached::{detach_active, focus_if_detached};

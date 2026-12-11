@@ -62,88 +62,95 @@ const patchCalls = []
 const streams = new Set()
 
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://127.0.0.1')
-  const p = url.pathname
-  const json = (value, status = 200) => {
-    res.writeHead(status, {'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify(value))
-  }
-  const bodyJson = async () => {
-    let raw = ''
-    for await (const chunk of req) raw += chunk
-    return raw ? JSON.parse(raw) : {}
-  }
+  try {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    const p = url.pathname
+    const json = (value, status = 200) => {
+      res.writeHead(status, {'content-type':'application/json','cache-control':'no-store'}).end(JSON.stringify(value))
+    }
+    const bodyJson = async () => {
+      let raw = ''
+      for await (const chunk of req) raw += chunk
+      return raw ? JSON.parse(raw) : {}
+    }
 
-  if (p === '/api/meta') {
-    return json({apiContract:1,serverId:'web-fixture',capabilities:[],localRequest:true})
-  }
-  if (p === '/api/auth/status') return json({authenticated:true})
-  if (p === '/api/workspaces' && req.method === 'GET') return json([project])
-  if (p === '/api/workspaces' && req.method === 'POST') {
-    const body = await bodyJson()
-    return json({...project,requestId:body.requestId})
-  }
-  if (p === '/api/events') {
-    res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache'})
-    res.write(': ready\n\n')
-    streams.add(res)
-    res.on('close', () => streams.delete(res))
-    return
-  }
-  if (p === '/api/storage/config/ui') return json({settings:{locale:'en'}})
-  if (p === '/api/storage/state/ui') {
-    return json({appearancePreferences:{mode:'dark'},recentFolders:[{path:directory,lastAccessed:Date.now()}]})
-  }
-  if (p.startsWith('/api/storage/')) return json({})
-  if (p === '/api/workspaces/catalogue/worktrees') return json({repository:'uninitialized',worktrees:[]})
-  if (p === '/api/workspaces/catalogue/session-history/window' && req.method === 'POST') {
-    return json({status:'window',messages:[],older:null,newer:null,resume:{kind:'latest'},latest:true})
-  }
-  if (p === `${base}session`) {
-    return json({data:[{id:sessionId,title:'Web Panel Test',location:{directory},time:{created:1796800000000,updated:1796800000000}}],cursor:{}})
-  }
-  if (p === `${base}session/${sessionId}`) {
-    return json({data:{id:sessionId,title:'Web Panel Test',location:{directory},time:{created:1796800000000,updated:1796800000000}}})
-  }
-  if (p.startsWith(base)) return json({location:{directory},data:[]})
-  if (p === '/api/panel-scripts' && req.method === 'GET') {
-    return json([{
-      id:'demo.docs',
-      digest,
-      enabled,
-      manifest:{
+    if (p === '/api/meta') {
+      return json({apiContract:1,serverId:'web-fixture',capabilities:[],localRequest:true})
+    }
+    if (p === '/api/auth/status') return json({authenticated:true})
+    if (p === '/api/workspaces' && req.method === 'GET') return json([project])
+    if (p === '/api/workspaces' && req.method === 'POST') {
+      const body = await bodyJson()
+      return json({...project,requestId:body.requestId})
+    }
+    if (p === '/api/events') {
+      res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache'})
+      res.write(': ready\n\n')
+      streams.add(res)
+      res.on('close', () => streams.delete(res))
+      return
+    }
+    if (p === '/api/storage/config/ui') return json({settings:{locale:'en'}})
+    if (p === '/api/storage/state/ui') {
+      return json({appearancePreferences:{mode:'dark'},recentFolders:[{path:directory,lastAccessed:Date.now()}]})
+    }
+    if (p.startsWith('/api/storage/')) return json({})
+    if (p === '/api/workspaces/catalogue/worktrees') return json({repository:'uninitialized',worktrees:[]})
+    if (p === '/api/workspaces/catalogue/session-history/window' && req.method === 'POST') {
+      return json({status:'window',messages:[],older:null,newer:null,resume:{kind:'latest'},latest:true})
+    }
+    if (p === `${base}session`) {
+      return json({data:[{id:sessionId,title:'Web Panel Test',location:{directory},time:{created:1796800000000,updated:1796800000000}}],cursor:{}})
+    }
+    if (p === `${base}session/${sessionId}`) {
+      return json({data:{id:sessionId,title:'Web Panel Test',location:{directory},time:{created:1796800000000,updated:1796800000000}}})
+    }
+    if (p.startsWith(base)) return json({location:{directory},data:[]})
+    if (p === '/api/panel-scripts' && req.method === 'GET') {
+      return json([{
         id:'demo.docs',
-        name:'Session Docs',
-        version:'1.0.0',
-        author:'Fixture',
-        license:'MIT',
-        repository:'https://github.com/NeuralNomadsAI/CodeNomad',
-        apiVersion:1,
-        permissions:['session.context','panel.preferences'],
-      },
-    }])
+        digest,
+        enabled,
+        manifest:{
+          id:'demo.docs',
+          name:'Session Docs',
+          version:'1.0.0',
+          author:'Fixture',
+          license:'MIT',
+          repository:'https://github.com/NeuralNomadsAI/CodeNomad',
+          apiVersion:1,
+          permissions:['session.context','panel.preferences'],
+        },
+      }])
+    }
+    if (p === '/api/panel-scripts/demo.docs/sources' && req.method === 'GET') {
+      assert.equal(url.searchParams.get('digest'), digest)
+      return json({files:{'init.tsx': tsxSource}})
+    }
+    if (p === '/api/panel-scripts/demo.docs/call' && req.method === 'POST') {
+      const body = await bodyJson()
+      assert.equal(body.digest, digest)
+      calls.push(body)
+      return json('saved')
+    }
+    if (p === '/api/panel-scripts/demo.docs' && req.method === 'PATCH') {
+      const body = await bodyJson()
+      assert.equal(body.digest, digest)
+      patchCalls.push(body)
+      enabled = body.enabled
+      return json({changed:true})
+    }
+    if (p === '/api/speech/capabilities') return json({available:false})
+    if (p.startsWith('/api/workspaces/catalogue/')) return json({})
+    if (files.has(p)) {
+      const filename = p === '/' ? '/index.html' : p
+      const bytes = await readFile(path.join(bundle, filename))
+      return res.writeHead(200,{'content-type':mime[path.extname(filename)] ?? 'application/octet-stream'}).end(bytes)
+    }
+    res.writeHead(404).end()
+  } catch {
+    if (!res.headersSent) res.writeHead(500).end()
   }
-  if (p === '/api/panel-scripts/demo.docs/sources' && req.method === 'GET') {
-    return json({files:{'init.tsx': tsxSource}})
-  }
-  if (p === '/api/panel-scripts/demo.docs/call' && req.method === 'POST') {
-    const body = await bodyJson()
-    calls.push(body)
-    return json('saved')
-  }
-  if (p === '/api/panel-scripts/demo.docs' && req.method === 'PATCH') {
-    const body = await bodyJson()
-    patchCalls.push(body)
-    enabled = body.enabled
-    return json({ok:true})
-  }
-  if (p === '/api/speech/capabilities') return json({available:false})
-  if (p.startsWith('/api/workspaces/catalogue/')) return json({})
-  if (files.has(p)) {
-    const filename = p === '/' ? '/index.html' : p
-    const bytes = await readFile(path.join(bundle, filename))
-    return res.writeHead(200,{'content-type':mime[path.extname(filename)] ?? 'application/octet-stream'}).end(bytes)
-  }
-  res.writeHead(404).end()
 })
 
 await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))

@@ -1208,8 +1208,18 @@ pub(super) fn poll_panels(
     changed | super::confirmation::revoke_stale(s)
 }
 
+pub(super) fn pause_panels(s: &mut State) -> bool {
+    for running in s.panel_scripts.panels.values() {
+        running.drain_cancelled_requests();
+    }
+    super::confirmation::revoke_stale(s)
+}
+
 /// The active panel, when a script covers the right panel's own tabs.
 pub(crate) fn view(s: &State) -> Option<El> {
+    if super::confirmation::blocked_by_higher_modal(s) {
+        return None;
+    }
     let running = s.panel_scripts.active_panel()?;
     Some(
         running

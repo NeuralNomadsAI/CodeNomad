@@ -58,7 +58,7 @@ impl Pending {
     }
 }
 
-fn blocked_by_higher_modal(s: &State) -> bool {
+pub(super) fn blocked_by_higher_modal(s: &State) -> bool {
     #[cfg(target_arch = "wasm32")]
     if crate::platform::pairing::required(s) {
         return true;
