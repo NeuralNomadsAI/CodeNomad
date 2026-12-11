@@ -1716,6 +1716,8 @@
   "panelExtensions.api4.panel.notes": "为此项目的每个对话保存一条笔记，列出和删除笔记，并打开其对话。移除此扩展会删除这些笔记。",
   "panelExtensions.api4.panel.preferences": "记住此面板自身的设置。",
   "panelExtensions.api4.permissions": "权限（除当前会话标识符、语言和外观外）：",
+  "panelExtensions.api4.plugin.actions": "调用此扩展的 OpenCode 插件上声明的操作。",
+  "panelExtensions.api4.plugin.data": "读取此扩展的 OpenCode 插件为当前会话或全局发布的数据快照。",
   "panelExtensions.api4.repository.workItems.read": "读取此项目的仓库名称及其在 GitHub、GitLab 或 Gitea/Forgejo 上的 issue 和 pull request(通过已登录的 gh、glab 或 tea,公开仓库可匿名读取),并在浏览器中打开。",
   "panelExtensions.api4.repository.worktrees.read": "查看哪些 issue 和 pull request 拥有 CodeNomad 创建的本地分支,以及是否有 worktree 使用该分支。",
   "panelExtensions.api4.repository.worktrees.write": "请求为 issue 或 pull request 创建分支和 worktree(从仓库获取 pull request),并将当前显示的对话移到那里。CodeNomad 每次都会询问你。",

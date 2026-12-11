@@ -126,7 +126,10 @@ pub(super) fn parse_panel_bundle(value: &Value) -> Result<(Record, String), Fail
     }
     let digest_hex = format!("{:x}", hasher.finalize());
 
-    Ok((Record { manifest, files, digest: digest_hex, enabled: false, preferences: json!({}) }, description))
+    Ok((
+        Record { manifest, files, digest: digest_hex, enabled: false, preferences: json!({}), plugin_id: None },
+        description,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -342,11 +345,19 @@ pub(super) async fn follow_integration_panels(
     let Ok(Ok(installed)) = tokio::task::spawn_blocking(move || super::scripts::installed(&store)).await else {
         return;
     };
-    // Only integrations whose own panel is installed and active (when known) are asked.
+    // Only plugins/integrations whose own panel is installed and active (when known) are asked.
     let wanted: HashSet<String> = installed
         .iter()
-        .filter_map(|row| row.manifest.id.strip_prefix("neuralnomads."))
-        .filter(|id| active_ids.as_ref().is_none_or(|ids| ids.contains(*id)))
+        .filter_map(|row| {
+            if let Some(plugin_id) = row.plugin_id.as_deref() {
+                Some(plugin_id.strip_prefix("neuralnomads.").unwrap_or(plugin_id))
+            } else {
+                row.manifest.id.strip_prefix("neuralnomads.")
+            }
+        })
+        .filter(|id| {
+            active_ids.as_ref().is_none_or(|ids| ids.contains(*id) || ids.contains(&format!("neuralnomads.{id}")))
+        })
         .map(str::to_owned)
         .collect();
     if wanted.is_empty() {
@@ -396,7 +407,11 @@ fn may_follow(integration_id: &str, current: &Record, update: &Record) -> bool {
             (Ok(current), Ok(update)) => update > current,
             _ => false,
         };
-    update.manifest.id == format!("neuralnomads.{integration_id}")
+    let same_plugin = update.manifest.id == current.manifest.id
+        && (update.manifest.id == format!("neuralnomads.{integration_id}")
+            || current.plugin_id.as_deref() == Some(integration_id)
+            || current.plugin_id.as_deref() == Some(&format!("neuralnomads.{integration_id}")));
+    same_plugin
         && newer
         && current.manifest.author == update.manifest.author
         && current.manifest.repository == update.manifest.repository
@@ -404,8 +419,8 @@ fn may_follow(integration_id: &str, current: &Record, update: &Record) -> bool {
         && super::scripts::runnable(update)
 }
 
-/// The panel bundles of the active integrations at `location` (by default the workspace's root), each
-/// validated and hashed; only those named in `only` when given.
+/// The panel bundles of active RPC-capable OpenCode plugins at `location` (by default the
+/// workspace's root), each validated and hashed; only those named in `only` when given.
 async fn integration_bundles(
     app: &Shared,
     principal: &Principal,
@@ -431,22 +446,32 @@ async fn integration_bundles(
     // The location as the read validated and normalized it, so bundles come from the instance it read.
     let dir = snapshot.location.directory.clone();
     let mut seen = HashSet::new();
-    let integration_ids: Vec<String> = snapshot
+    let targets: Vec<(String, String)> = snapshot
         .runtime
         .iter()
         .filter(|entry| matches!(entry.state, RuntimeState::Active))
-        .filter_map(|entry| entry.id.as_deref()?.strip_prefix("neuralnomads."))
-        .filter(|id| valid_integration_id(id) && only.is_none_or(|only| only.contains(*id)))
-        .filter(|id| seen.insert((*id).to_owned()))
+        .filter_map(|entry| {
+            let raw_id = entry.id.as_deref()?;
+            if let Some(short) = raw_id.strip_prefix("neuralnomads.") {
+                valid_integration_id(short).then(|| (short.to_owned(), raw_id.to_owned()))
+            } else if entry.features.rpc == Some(true) && super::script_plugin_data::valid_plugin_id(raw_id) {
+                Some((raw_id.to_owned(), raw_id.to_owned()))
+            } else {
+                None
+            }
+        })
+        .filter(|(integration_id, rpc_id)| {
+            only.is_none_or(|only| only.contains(integration_id) || only.contains(rpc_id))
+        })
+        .filter(|(_, rpc_id)| seen.insert(rpc_id.clone()))
         .take(MAX_INTEGRATION_PROBES)
-        .map(str::to_owned)
         .collect();
 
-    let probes = integration_ids.into_iter().map(|integration_id| {
+    let probes = targets.into_iter().map(|(integration_id, rpc_id)| {
         let (app, endpoint, dir) = (app.clone(), endpoint.clone(), dir.clone());
         async move {
-            let route = format!("neuralnomads.{integration_id}/panelBundle");
-            // The whole answer within the probe's time, so one slow integration never holds the others.
+            let route = format!("{rpc_id}/panelBundle");
+            // The whole answer within the probe's time, so one slow plugin never holds the others.
             let out = tokio::time::timeout(BUNDLE_PROBE_TIMEOUT, async {
                 let resp = app.native.rpc(&endpoint, &route, &dir, &json!({})).send().await.ok()?;
                 if !resp.status().is_success() {
@@ -456,7 +481,8 @@ async fn integration_bundles(
             })
             .await
             .ok()??;
-            let (record, description) = parse_panel_bundle(out.get("output").unwrap_or(&out)).ok()?;
+            let (mut record, description) = parse_panel_bundle(out.get("output").unwrap_or(&out)).ok()?;
+            record.plugin_id = Some(rpc_id);
             Some((integration_id, record, description))
         }
     });
@@ -503,21 +529,38 @@ async fn fetch_panel_bundle(
     dir: &str,
     deadline: Instant,
 ) -> Result<(Record, String), Failure> {
-    let route = format!("neuralnomads.{integration_id}/panelBundle");
-    let body = tokio::time::timeout_at(deadline, async {
-        let resp = app.native.rpc(endpoint, &route, dir, &json!({})).send().await.map_err(|_| UNAVAILABLE)?;
+    let candidates: Vec<String> = if valid_integration_id(integration_id) {
+        vec![format!("neuralnomads.{integration_id}"), integration_id.to_owned()]
+    } else {
+        vec![integration_id.to_owned()]
+    };
+    let mut last_err = UNAVAILABLE;
+    for rpc_id in candidates {
+        let route = format!("{rpc_id}/panelBundle");
+        let resp =
+            match tokio::time::timeout_at(deadline, app.native.rpc(endpoint, &route, dir, &json!({})).send()).await {
+                Ok(Ok(resp)) => resp,
+                _ => {
+                    last_err = UNAVAILABLE;
+                    continue;
+                }
+            };
         if !resp.status().is_success() {
-            return Err(UNAVAILABLE);
+            last_err = UNAVAILABLE;
+            continue;
         }
-        read_json_bounded(resp, 4 * 1024 * 1024).await
-    })
-    .await
-    .map_err(|_| UNAVAILABLE)??;
-    let out = body.get("output").unwrap_or(&body);
-    parse_panel_bundle(out)
+        let body = tokio::time::timeout_at(deadline, read_json_bounded(resp, 4 * 1024 * 1024))
+            .await
+            .map_err(|_| UNAVAILABLE)??;
+        let out = body.get("output").unwrap_or(&body);
+        let (mut record, description) = parse_panel_bundle(out)?;
+        record.plugin_id = Some(rpc_id);
+        return Ok((record, description));
+    }
+    Err(last_err)
 }
 
-/// Installs an explicitly reviewed panel bundled by an active OpenCode integration (disabled).
+/// Installs an explicitly reviewed panel bundled by an active OpenCode plugin (disabled).
 pub(super) async fn integration_install(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -535,7 +578,7 @@ pub(super) async fn integration_install_with_timeout(
     let work = async {
         let p: IntegrationInstall = payload(req, 16 * 1024).await?;
         if !p.acknowledged
-            || !valid_integration_id(&p.integration_id)
+            || !super::script_plugin_data::valid_plugin_id(&p.integration_id)
             || !digest(&p.digest)
             || p.installed.as_deref().is_some_and(|value| !digest(value))
         {
@@ -820,7 +863,7 @@ mod tests {
             },
             {
                 "id": "vendor.other",
-                "features": { "rpc": true },
+                "features": { "rpc": false },
                 "source": { "type": "package", "target": "@vendor/other@0.1.0", "version": "0.1.0" },
                 "state": { "status": "active" }
             },
@@ -966,5 +1009,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(res.err(), Some(UNAVAILABLE));
         assert!(elapsed < Duration::from_secs(2), "stalled response body must respect deadline, elapsed={elapsed:?}");
+    }
+
+    #[tokio::test]
+    async fn discovers_and_follows_third_party_rpc_plugin_bundles_while_skipping_non_rpc_plugins() {
+        let third_party_bundle = |version: &str| {
+            json!({
+                "manifest": {
+                    "id": "acemarke.session-docs",
+                    "name": "Session Docs",
+                    "version": version,
+                    "apiVersion": 1,
+                    "author": "Mark Erikson",
+                    "license": "MIT",
+                    "repository": "https://github.com/markerikson/session-docs",
+                    "permissions": ["session.context", "plugin.data", "plugin.actions"]
+                },
+                "description": "Tracks handoffs and docs touched per session",
+                "files": {
+                    "init.tsx": format!("module.exports = {{ render() {{ return '{version}'; }} }};")
+                }
+            })
+        };
+        let runtime = json!([
+            {
+                "id": "acemarke.session-docs",
+                "features": { "rpc": true },
+                "source": { "type": "package", "target": "acemarke-session-docs@0.2.0", "version": "0.2.0" },
+                "state": { "status": "active" }
+            },
+            {
+                "id": "plain.no-rpc",
+                "features": { "rpc": false },
+                "source": { "type": "package", "target": "plain-no-rpc@1.0.0", "version": "1.0.0" },
+                "state": { "status": "active" }
+            }
+        ]);
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (app, ws_id, task, root) =
+            mock_panel_app(runtime, Some(third_party_bundle("0.2.0")), false, hits, routes.clone()).await;
+
+        let principal = Principal(tokio_util::sync::CancellationToken::new());
+        let discovered = discover_integration_panels(&app, &principal, Some(&ws_id)).await;
+        assert_eq!(discovered.len(), 1);
+        assert_eq!(discovered[0]["integrationId"], "acemarke.session-docs");
+        assert_eq!(discovered[0]["manifest"]["id"], "acemarke.session-docs");
+        let seen_routes = routes.lock().unwrap().clone();
+        assert_eq!(seen_routes, vec!["/api/rpc/acemarke.session-docs/panelBundle"]);
+
+        // An installed older version from the same third-party plugin follows automatically.
+        let (mut old_record, _) = parse_panel_bundle(&third_party_bundle("0.1.0")).unwrap();
+        old_record.plugin_id = Some("acemarke.session-docs".into());
+        store(&app, old_record, None).unwrap();
+
+        let location = ControlLocation::new(root.join("project").to_string_lossy().into_owned(), None);
+        follow_integration_panels(app.clone(), principal, (ws_id, location, None)).await;
+
+        let installed = super::super::scripts::installed(&app).unwrap();
+        task.abort();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].manifest.version, "0.2.0");
+        assert_eq!(installed[0].plugin_id.as_deref(), Some("acemarke.session-docs"));
     }
 }

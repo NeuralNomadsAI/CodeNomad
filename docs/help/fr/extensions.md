@@ -61,6 +61,8 @@ Les paquets Rune utilisent `apiVersion: 1` et déclarent `session.context`. La r
 | `repository.worktrees.read` (nécessite `repository.workItems.read`) | Voir quelles issues et pull requests ont une branche locale créée par CodeNomad, et si un worktree l’utilise. |
 | `repository.worktrees.write` (nécessite `repository.worktrees.read`) | Demander de créer une branche et un worktree pour une issue ou une pull request (en récupérant la pull request depuis le dépôt) et d’y déplacer la conversation affichée. CodeNomad vous le demande à chaque fois. |
 | `integration.viewport` | Afficher et piloter le viewport en direct d’une intégration OpenCode attachée. |
+| `plugin.data` | Lire les instantanés de données publiés par le plugin OpenCode de cette extension pour la session en cours ou globalement. |
+| `plugin.actions` | Appeler des actions déclarées sur le plugin OpenCode de cette extension. |
 
 Dans les applications de bureau, une extension de panneau Rune active peut être sortie du panneau droit avec **Détacher en fenêtre flottante** et ramenée avec **Rattacher au panneau** ; les intégrations OpenCode actives qui embarquent un panneau apparaissent dans **Extensions** pour la même revue explicite et installation désactivée par défaut.
 

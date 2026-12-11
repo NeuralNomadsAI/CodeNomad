@@ -54,6 +54,8 @@ impl Services for StandIn {
             Method::NotesList => "notes.list",
             Method::NotesDelete => "notes.delete",
             Method::NotesOpen => "notes.open",
+            Method::PluginGetData => "plugin.getData",
+            Method::PluginAction => "plugin.action",
         };
         eprintln!("panel-preview: {name} {input:?}");
         done.complete(data(&self.calls[name]));

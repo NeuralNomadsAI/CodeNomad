@@ -274,6 +274,8 @@ fn name(method: Method) -> &'static str {
         Method::NotesList => "notes.list",
         Method::NotesDelete => "notes.delete",
         Method::NotesOpen => "notes.open",
+        Method::PluginGetData => "plugin.getData",
+        Method::PluginAction => "plugin.action",
     }
 }
 
@@ -865,6 +867,7 @@ pub(super) struct Running {
     pending_resume: Cell<bool>,
     suspended_worktrees_changed: Cell<bool>,
     suspended_notes_changed: Cell<bool>,
+    suspended_plugin_data: RefCell<Vec<(String, Option<String>)>>,
     suspended_viewports: RefCell<Vec<String>>,
 }
 
@@ -920,6 +923,17 @@ impl Running {
         self.suspended_notes_changed.set(true);
     }
 
+    pub(super) fn note_suspended_plugin_data(&self, scope: &str, session_id: Option<&str>) {
+        let mut pending = self.suspended_plugin_data.borrow_mut();
+        let entry = (scope.to_owned(), session_id.map(str::to_owned));
+        if !pending.contains(&entry) {
+            if pending.len() >= 16 {
+                pending.remove(0);
+            }
+            pending.push(entry);
+        }
+    }
+
     /// Marks the docked copy to resume on the next `poll_panels` pass, after `set_context` updates
     /// the displayed session.
     #[cfg(not(target_arch = "wasm32"))]
@@ -940,6 +954,11 @@ impl Running {
         }
         if self.suspended_notes_changed.replace(false) {
             self.panel.notes_changed();
+        }
+        let plugin_updates = std::mem::take(&mut *self.suspended_plugin_data.borrow_mut());
+        for (scope, session_id) in plugin_updates {
+            self.panel
+                .plugin_data_changed(&scope, session_id.as_deref());
         }
         let viewports = std::mem::take(&mut *self.suspended_viewports.borrow_mut());
         for integration in viewports {
@@ -1070,6 +1089,7 @@ impl Host {
                 pending_resume: Cell::new(false),
                 suspended_worktrees_changed: Cell::new(false),
                 suspended_notes_changed: Cell::new(false),
+                suspended_plugin_data: RefCell::new(Vec::new()),
                 suspended_viewports: RefCell::new(Vec::new()),
             },
         );
@@ -1373,6 +1393,7 @@ mod image_cache_tests {
                 permissions: vec!["session.context".into(), "integration.viewport".into()],
                 enabled: true,
                 integration_id: None,
+                plugin_id: None,
             };
             let script = r#"
                 const ui = require('@rune/ui');

@@ -43,7 +43,7 @@ pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(19);
 pub(super) const MANIFEST: Failure = (Status::BAD_REQUEST, "manifest");
 const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Panels/main/catalog.json";
 const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Panels/releases/download";
-const PERMISSIONS: [&str; 12] = [
+const PERMISSIONS: [&str; 14] = [
     "session.context",
     "session.images.read",
     "session.images.prompts",
@@ -56,6 +56,8 @@ const PERMISSIONS: [&str; 12] = [
     "repository.worktrees.write",
     "panel.notes",
     "integration.viewport",
+    "plugin.data",
+    "plugin.actions",
 ];
 const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
 pub(super) static MODULE: LazyLock<Regex> =
@@ -109,7 +111,7 @@ struct CatalogueSource {
 }
 
 fn routes_from(source: CatalogueSource) -> axum::Router<Shared> {
-    use axum::routing::{any, get, post};
+    use axum::routing::{any, get, post, put};
     axum::Router::new()
         .route("/api/panel-scripts", get(root).post(root))
         .route("/api/panel-scripts/inspect", post(inspect))
@@ -120,6 +122,7 @@ fn routes_from(source: CatalogueSource) -> axum::Router<Shared> {
         .route("/api/panel-scripts/{id}", any(change))
         .route("/api/panel-scripts/{id}/sources", get(sources))
         .route("/api/panel-scripts/{id}/call", post(call))
+        .route("/api/panel-scripts/{id}/data", put(super::script_plugin_data::put_data))
         .route("/api/panel-scripts/{id}/worktree", post(confirm_worktree))
         .route("/api/panel-scripts/{id}/viewport-frame", post(super::scripts_integration::viewport_frame))
         .layer(Extension(source))
@@ -134,6 +137,14 @@ pub(super) struct Record {
     pub(super) enabled: bool,
     #[serde(default)]
     pub(super) preferences: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) plugin_id: Option<String>,
+}
+
+impl Record {
+    pub(super) fn effective_plugin_id(&self) -> &str {
+        self.plugin_id.as_deref().unwrap_or(&self.manifest.id)
+    }
 }
 
 pub(super) fn valid_manifest(m: &Manifest) -> bool {
@@ -221,6 +232,7 @@ fn archive(bytes: Vec<u8>) -> Result<Record, Failure> {
         digest: format!("{:x}", Sha256::digest(&bytes)),
         enabled: false,
         preferences: json!({}),
+        plugin_id: None,
     })
 }
 
@@ -559,7 +571,13 @@ pub(crate) fn follow_integrations(app: &Shared, principal: &Principal, target: F
 fn listed(rows: &[Record]) -> Value {
     json!(
         rows.iter()
-            .map(|row| json!({"manifest":&row.manifest,"digest":&row.digest,"enabled":row.enabled}))
+            .map(|row| {
+                let mut item = json!({"manifest":&row.manifest,"digest":&row.digest,"enabled":row.enabled});
+                if let Some(plugin_id) = &row.plugin_id {
+                    item["pluginId"] = json!(plugin_id);
+                }
+                item
+            })
             .collect::<Vec<_>>()
     )
 }
@@ -642,14 +660,22 @@ async fn change(
                 if data[position].digest != p.digest {
                     return Err(CONFLICT);
                 }
-                match p.enabled {
-                    Some(enabled) => data[position].enabled = enabled,
-                    None => _ = data.remove(position),
-                }
+                let removed_plugin = match p.enabled {
+                    Some(enabled) => {
+                        data[position].enabled = enabled;
+                        None
+                    }
+                    None => Some(data.remove(position).effective_plugin_id().to_owned()),
+                };
                 save(app, &data)?;
                 if removal {
-                    // Its notes go with it, best effort once the store no longer lists it.
+                    // Its notes and pushed snapshots go with it, best effort once the store no longer lists it.
                     let _ = std::fs::remove_dir_all(super::script_notes::folder(app, &id));
+                    if let Some(plugin_key) = removed_plugin.as_deref() {
+                        app.panel_plugin_data.clear(&[id.as_str(), plugin_key]);
+                    } else {
+                        app.panel_plugin_data.clear(&[id.as_str()]);
+                    }
                 }
                 Ok(json!({"changed":true}))
             })
@@ -738,6 +764,8 @@ fn permission(method: &str) -> Option<&'static str> {
         "worktrees.prepare" => "repository.worktrees.write",
         "notes.get" | "notes.set" | "notes.list" | "notes.delete" | "notes.open" => "panel.notes",
         "viewport.state" | "viewport.frame" | "viewport.input" => "integration.viewport",
+        "plugin.getData" => "plugin.data",
+        "plugin.action" => "plugin.actions",
         _ => return None,
     })
 }
@@ -770,10 +798,15 @@ async fn call(
         let bytes = payload_bytes(req, super::script_notes::SET_REQUEST_BYTES).await?;
         let p: Call =
             serde_json::from_slice(&bytes).map_err(|_| if bytes.len() > 16 * 1024 { LIMIT } else { INVALID })?;
-        if bytes.len() > 16 * 1024 && p.method != "notes.set" {
+        let limit = match p.method.as_str() {
+            "notes.set" => super::script_notes::SET_REQUEST_BYTES,
+            "plugin.action" => super::script_plugin_data::MAX_ACTION_REQUEST_BYTES + 4096,
+            _ => 16 * 1024,
+        };
+        if bytes.len() > limit {
             return Err(LIMIT);
         }
-        let (needed, prompts, cached_prefs) = with_granted(&app, &id, &p.digest, |record| {
+        let (needed, prompts, cached_prefs, plugin_record) = with_granted(&app, &id, &p.digest, |record| {
             let needed = permission(&p.method).ok_or(INVALID)?;
             if !record.manifest.permissions.iter().any(|held| held == needed) {
                 return Err(DISABLED);
@@ -782,13 +815,18 @@ async fn call(
                 && record.manifest.permissions.iter().any(|held| held == "session.images.prompts");
             let prefs = (p.method == "preferences.get")
                 .then(|| if record.preferences.is_object() { record.preferences.clone() } else { json!({}) });
-            Ok((needed, prompts, prefs))
+            let plugin_record = p.method.starts_with("plugin.").then(|| record.clone());
+            Ok((needed, prompts, prefs, plugin_record))
         })?;
         if let Some(prefs) = cached_prefs {
             return Ok(prefs);
         }
         if p.method == "preferences.set" {
             return preferences_set(&app, id, p.digest, p.input).await;
+        }
+        if p.method == "plugin.getData" && p.input.get("scope").and_then(Value::as_str) == Some("global") {
+            let record = plugin_record.as_ref().ok_or(UNAVAILABLE)?;
+            return super::script_plugin_data::get_global(&app, &id, record);
         }
         let workspace = app.workspace(&p.instance_id).map_err(|_| MISSING)?;
         let deadline = Instant::now() + CALL_TIMEOUT;
@@ -885,6 +923,15 @@ async fn call(
                 tokio::time::timeout_at(deadline, super::script_notes::call(&app, &endpoint, &workspace, &id, &p))
                     .await
                     .map_err(|_| UNAVAILABLE)??
+            }
+            method if method.starts_with("plugin.") => {
+                let record = plugin_record.as_ref().ok_or(UNAVAILABLE)?;
+                tokio::time::timeout_at(
+                    deadline,
+                    super::script_plugin_data::call(&app, &endpoint, &workspace, &id, record, &p, deadline),
+                )
+                .await
+                .map_err(|_| UNAVAILABLE)??
             }
             "viewport.state" | "viewport.frame" | "viewport.input" => {
                 let Some(sid) = session else {

@@ -61,6 +61,8 @@ Rune 软件包使用 `apiVersion: 1` 并声明 `session.context`。审查会列�
 | `repository.worktrees.read`(需要 `repository.workItems.read`) | 查看哪些 issue 和 pull request 拥有 CodeNomad 创建的本地分支,以及是否有 worktree 使用该分支。 |
 | `repository.worktrees.write`(需要 `repository.worktrees.read`) | 请求为 issue 或 pull request 创建分支和 worktree(从仓库获取 pull request),并将当前显示的对话移到那里。CodeNomad 每次都会询问你。 |
 | `integration.viewport` | 显示并与已连接的 OpenCode 集成的实时视口交互。 |
+| `plugin.data` | 读取此扩展的 OpenCode 插件为当前会话或全局发布的数据快照。 |
+| `plugin.actions` | 调用此扩展的 OpenCode 插件上声明的操作。 |
 
 在桌面应用中，已启用的 Rune 面板扩展可通过**分离为浮动窗口**移出右侧面板，并通过**重新停靠到面板**放回；附带面板的活跃 OpenCode 集成会出现在**扩展**中，遵循同样的显式审查与默认停用安装流程。
 

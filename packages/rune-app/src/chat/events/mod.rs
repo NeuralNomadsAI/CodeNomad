@@ -149,6 +149,21 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
                 s.panel_scripts.notes_changed(&id);
             }
             Event::Workspace(
+                codenomad_client::transport::WorkspaceEvent::PanelPluginDataChanged {
+                    id,
+                    plugin_id,
+                    scope,
+                    session_id,
+                },
+            ) => {
+                s.panel_scripts.plugin_data_changed(
+                    id.as_deref(),
+                    &plugin_id,
+                    &scope,
+                    session_id.as_deref(),
+                );
+            }
+            Event::Workspace(
                 event @ (codenomad_client::transport::WorkspaceEvent::PluginsChanged { .. }
                 | codenomad_client::transport::WorkspaceEvent::SessionGoalChanged { .. }
                 | codenomad_client::transport::WorkspaceEvent::IntegrationsChanged {

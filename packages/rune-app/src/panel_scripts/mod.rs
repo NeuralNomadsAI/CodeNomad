@@ -285,6 +285,34 @@ impl Host {
         }
     }
 
+    /// An OpenCode plugin pushed or invalidated data: notify matching mounted/floating panels.
+    pub(crate) fn plugin_data_changed(
+        &self,
+        id: Option<&str>,
+        plugin_id: &str,
+        scope: &str,
+        session_id: Option<&str>,
+    ) {
+        for package in &self.packages {
+            let matches_package = id.is_some_and(|target| target == package.id)
+                || package.plugin_id.as_deref().unwrap_or(&package.id) == plugin_id;
+            if !matches_package {
+                continue;
+            }
+            if let Some(running) = self.panels.get(&package.id) {
+                if self.is_detached_panel(&package.id) {
+                    running.note_suspended_plugin_data(scope, session_id);
+                } else {
+                    running.panel.plugin_data_changed(scope, session_id);
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(window) = self.detached.get(&package.id) {
+                window.plugin_data_changed(scope, session_id);
+            }
+        }
+    }
+
     pub(crate) fn installed(&self) -> &[Package] {
         &self.packages
     }

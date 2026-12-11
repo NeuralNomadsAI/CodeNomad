@@ -23,10 +23,12 @@ pub enum Permission {
     RepositoryWorktreesWrite,
     PanelNotes,
     IntegrationViewport,
+    PluginData,
+    PluginActions,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 12] = [
+    pub const ALL: [Permission; 14] = [
         Permission::SessionContext,
         Permission::SessionImagesRead,
         Permission::SessionImagesPrompts,
@@ -39,6 +41,8 @@ impl Permission {
         Permission::RepositoryWorktreesWrite,
         Permission::PanelNotes,
         Permission::IntegrationViewport,
+        Permission::PluginData,
+        Permission::PluginActions,
     ];
 
     pub fn name(self) -> &'static str {
@@ -55,6 +59,8 @@ impl Permission {
             Permission::RepositoryWorktreesWrite => "repository.worktrees.write",
             Permission::PanelNotes => "panel.notes",
             Permission::IntegrationViewport => "integration.viewport",
+            Permission::PluginData => "plugin.data",
+            Permission::PluginActions => "plugin.actions",
         }
     }
 
@@ -86,10 +92,12 @@ pub enum Method {
     NotesList,
     NotesDelete,
     NotesOpen,
+    PluginGetData,
+    PluginAction,
 }
 
 /// Where each method lives in `@codenomad` and the permission that puts it there.
-const METHODS: [(Permission, &str, &str, Method); 20] = [
+const METHODS: [(Permission, &str, &str, Method); 22] = [
     (
         Permission::SessionImagesRead,
         "images",
@@ -190,6 +198,18 @@ const METHODS: [(Permission, &str, &str, Method); 20] = [
         Method::NotesDelete,
     ),
     (Permission::PanelNotes, "notes", "open", Method::NotesOpen),
+    (
+        Permission::PluginData,
+        "plugin",
+        "getData",
+        Method::PluginGetData,
+    ),
+    (
+        Permission::PluginActions,
+        "plugin",
+        "action",
+        Method::PluginAction,
+    ),
 ];
 
 /// What every panel reads: `codenomad.context()`.
@@ -294,6 +314,7 @@ pub trait Services {
 const CONTEXT_CHANGED: &str = "codenomad.contextChanged";
 const IMAGES_CHANGED: &str = "codenomad.images.changed";
 const NOTES_CHANGED: &str = "codenomad.notes.changed";
+const PLUGIN_CHANGED: &str = "codenomad.plugin.changed";
 const VIEWPORT_CHANGED: &str = "codenomad.viewport.changed";
 const WORKTREES_CHANGED: &str = "codenomad.worktrees.changed";
 const REDRAW: &str = "codenomad.redraw";
@@ -786,6 +807,10 @@ impl Panel {
                 .contains(&Permission::PanelNotes)
                 .then(|| host.signal(NOTES_CHANGED))
                 .transpose()?;
+            let plugin_changed = held
+                .contains(&Permission::PluginData)
+                .then(|| host.signal(PLUGIN_CHANGED))
+                .transpose()?;
 
             let mut bound: Vec<(&'static str, &'static str, Val)> = Vec::new();
             for (permission, table, function, method) in METHODS {
@@ -869,6 +894,11 @@ impl Panel {
                 && let Some(notes) = ctx.obj_get_str(module, "notes")
             {
                 ctx.obj_set_str(notes, "changed", changed);
+            }
+            if let Some(changed) = plugin_changed
+                && let Some(plugin) = ctx.obj_get_str(module, "plugin")
+            {
+                ctx.obj_set_str(plugin, "changed", changed);
             }
 
             host.register_module("@codenomad", module);
@@ -957,6 +987,20 @@ impl Panel {
             [map([
                 ("integration", Data::String(integration.to_owned())),
                 ("state", state),
+            ])],
+        );
+    }
+
+    /// Tells a panel with `plugin.data` that its bound OpenCode plugin pushed new data.
+    pub fn plugin_data_changed(&self, scope: &str, session_id: Option<&str>) {
+        self.script.fire(
+            PLUGIN_CHANGED,
+            [map([
+                ("scope", Data::String(scope.to_owned())),
+                (
+                    "sessionId",
+                    session_id.map_or(Data::Nil, |id| Data::String(id.to_owned())),
+                ),
             ])],
         );
     }
@@ -1262,7 +1306,7 @@ mod tests {
         );
         assert_eq!(
             text(&panel(&Permission::ALL, Rc::default()), "tables"),
-            "composer conversation images notes preferences viewport workItems worktrees"
+            "composer conversation images notes plugin preferences viewport workItems worktrees"
         );
     }
 
@@ -1623,6 +1667,66 @@ mod tests {
             (valid[2], valid[3]),
             (64.0, 64.0),
             "valid size must render at 64x64, got {valid:?}"
+        );
+    }
+
+    #[test]
+    fn plugin_data_and_actions_respect_permissions_and_signal_updates() {
+        let lent = Rc::new(Lent::default());
+        let src = r#"
+            const codenomad = require("@codenomad");
+            let events = [];
+            codenomad.plugin.changed.Connect((e) => {
+                events.push(`${e.scope}:${e.sessionId ?? "none"}`);
+            });
+            module.exports = {
+                trigger() {
+                    codenomad.plugin.getData({ scope: "session" });
+                    codenomad.plugin.action({ action: "refresh", payload: { force: true } });
+                },
+                seen() { return events.join(","); },
+                render() { return null; },
+            };
+        "#;
+        let panel = Panel::new::<Panel>(
+            "plugin-bridge",
+            Sources::single(src),
+            &[
+                Permission::SessionContext,
+                Permission::PluginData,
+                Permission::PluginActions,
+            ],
+            Context::default(),
+            lent.clone(),
+        );
+        panel.plugin_data_changed("session", Some("ses_1"));
+        panel.plugin_data_changed("global", None);
+        panel.script().call("trigger", []).unwrap();
+        assert_eq!(
+            panel.script().query("seen", []).unwrap(),
+            Data::from("session:ses_1,global:none")
+        );
+        let calls = lent.calls.borrow();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].0, Method::PluginGetData);
+        assert_eq!(calls[1].0, Method::PluginAction);
+
+        // Without PluginData/PluginActions, `codenomad.plugin` is not exposed.
+        let ungranted = Panel::new::<Panel>(
+            "plugin-denied",
+            Sources::single(
+                r#"
+                const codenomad = require("@codenomad");
+                module.exports = { hasPlugin() { return codenomad.plugin !== undefined; }, render() { return null; } };
+                "#,
+            ),
+            &[Permission::SessionContext],
+            Context::default(),
+            Rc::new(Lent::default()),
+        );
+        assert_eq!(
+            ungranted.script().query("hasPlugin", []).unwrap(),
+            Data::Bool(false)
         );
     }
 }

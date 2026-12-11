@@ -32,6 +32,7 @@ struct Bridge {
     shows: Vec<String>,
     worktrees_changed: bool,
     notes_changed: bool,
+    plugin_data_changed: Vec<(String, Option<String>)>,
     window_wake: Option<codenomad_client::Wake>,
 }
 
@@ -67,6 +68,20 @@ impl DetachedWindow {
     pub(super) fn notes_changed(&self) {
         let mut bridge = lock_bridge(&self.bridge);
         bridge.notes_changed = true;
+        if let Some(wake) = &bridge.window_wake {
+            wake();
+        }
+    }
+
+    pub(super) fn plugin_data_changed(&self, scope: &str, session_id: Option<&str>) {
+        let mut bridge = lock_bridge(&self.bridge);
+        let entry = (scope.to_owned(), session_id.map(str::to_owned));
+        if !bridge.plugin_data_changed.contains(&entry) {
+            if bridge.plugin_data_changed.len() >= 16 {
+                bridge.plugin_data_changed.remove(0);
+            }
+            bridge.plugin_data_changed.push(entry);
+        }
         if let Some(wake) = &bridge.window_wake {
             wake();
         }
@@ -254,10 +269,10 @@ fn render_floating(state: &FloatingState, cx: &mut Cx<FloatingState>) -> El {
 }
 
 fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
-    let (closed, session, locale, dark, worktrees_changed, notes_changed) = {
+    let (closed, session, locale, dark, worktrees_changed, notes_changed, plugin_data_changed) = {
         let mut b = lock_bridge(&state.bridge);
         if b.closed || b.reattach {
-            (true, None, "en", b.dark, false, false)
+            (true, None, "en", b.dark, false, false, Vec::new())
         } else {
             (
                 false,
@@ -266,6 +281,7 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
                 b.dark,
                 std::mem::take(&mut b.worktrees_changed),
                 std::mem::take(&mut b.notes_changed),
+                std::mem::take(&mut b.plugin_data_changed),
             )
         }
     };
@@ -302,6 +318,9 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
         }
         if notes_changed {
             panel.notes_changed();
+        }
+        for (scope, session_id) in plugin_data_changed {
+            panel.plugin_data_changed(&scope, session_id.as_deref());
         }
         if let Some(lent) = &state.lent {
             for (integration, pushed) in lent.drain_pushed_states() {
@@ -422,6 +441,7 @@ fn open_detached_window(
         prefills: Vec::new(),
         shows: Vec::new(),
         notes_changed: false,
+        plugin_data_changed: Vec::new(),
         window_wake: None,
         worktrees_changed: false,
     }));
@@ -586,6 +606,7 @@ mod tests {
             permissions: vec!["session.context".into(), "integration.viewport".into()],
             enabled: true,
             integration_id: None,
+            plugin_id: None,
         }
     }
 

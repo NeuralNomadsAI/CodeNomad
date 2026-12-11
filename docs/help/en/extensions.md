@@ -61,6 +61,8 @@ Rune packages use `apiVersion: 1` and declare `session.context`. The review list
 | `repository.worktrees.read` (needs `repository.workItems.read`) | See which issues and pull requests have a local branch created by CodeNomad, and whether a worktree checks it out. |
 | `repository.worktrees.write` (needs `repository.worktrees.read`) | Ask to create a branch and a worktree for an issue or pull request (fetching the pull request from the repository) and move the displayed conversation there. CodeNomad asks you each time. |
 | `integration.viewport` | Render and interact with the live viewport of an attached OpenCode integration. |
+| `plugin.data` | Read data snapshots published by this extension’s OpenCode plugin for the current session or globally. |
+| `plugin.actions` | Invoke declared actions on this extension’s OpenCode plugin. |
 
 In desktop apps, active Rune panel extensions can be moved out of the right panel with **Detach to floating window** and brought back with **Reattach to panel**; active OpenCode integrations that bundle a panel appear in **Extensions** for the same explicit review and disabled-by-default install.
 
