@@ -472,7 +472,7 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
     const expectConverted = async () => {
       const doc = (await store.get("msn_r"))!
       assert.deepEqual(doc.nodes.map(n => [n.key, n.status, n.blockedBy]), [["old", "cancelled", []], ["next", "completed", []]])
-      assert.deepEqual(doc.reports[0]!.evidence, ["log", `artifact: {"kind":"diagnosis","evidence":"x"}`])
+      assert.deepEqual([doc.reports[0]!.evidence, doc.reports[0]!.artifact], [["log"], { kind: "diagnosis", evidence: "x" }])
     }
     await expectConverted()
 
@@ -483,7 +483,7 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
     storage.data.set(key, {
       ...stored,
       nodes: stored.nodes.map((n: any) => (n.key === "old" ? { ...n, status: "ready" } : { ...n, blockedBy: ["old"] })),
-      reports: stored.reports.map((r: any) => ({ ...r, evidence: ["log"] })),
+      reports: stored.reports.map(({ artifact: _dropped, ...r }: any) => r),
     })
     await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => 3000)
     await expectConverted()

@@ -65,8 +65,15 @@ function repairMigratedDoc(current: MissionDocV3, fresh: MissionDocV3, migratedB
     const v2 = freshNodes.get(node.key)
     return v2 && node.kind === "task" && node.updatedAt <= migratedBefore ? v2 : undefined
   }
-  const withDeps = current.nodes.map(node => { const v2 = untouchedV2(node); return v2 ? { ...node, blockedBy: v2.blockedBy } : node })
-  const nodes = (hasBlockedByCycle(withDeps) ? current.nodes : withDeps).map(node =>
+  // Each node's v2 dependencies apply on their own, unless they close a cycle with the graph so far.
+  let withDeps = current.nodes
+  for (const [index, node] of current.nodes.entries()) {
+    const v2 = untouchedV2(node)
+    if (!v2 || JSON.stringify(v2.blockedBy) === JSON.stringify(node.blockedBy)) continue
+    const candidate = withDeps.map((n, i) => (i === index ? { ...n, blockedBy: v2.blockedBy } : n))
+    if (!hasBlockedByCycle(candidate)) withDeps = candidate
+  }
+  const nodes = withDeps.map(node =>
     untouchedV2(node)?.status === "cancelled" ? { ...node, status: "cancelled" as const } : node)
   const freshRun = fresh.runs.at(-1)
   const runs = current.status === "running" && current.runs.at(-1)?.status !== "running" && freshRun?.status === "running"
@@ -74,7 +81,7 @@ function repairMigratedDoc(current: MissionDocV3, fresh: MissionDocV3, migratedB
   const freshReports = new Map(fresh.reports.map(r => [r.id, r]))
   const reports = current.reports.map(r => {
     const v2 = freshReports.get(r.id)
-    return v2 && v2.evidence.length > r.evidence.length ? { ...r, evidence: v2.evidence } : r
+    return v2?.artifact !== undefined && r.artifact === undefined ? { ...r, artifact: v2.artifact } : r
   })
   const repaired = { ...current, ...(profiles ? { profiles } : {}), nodes: recomputeNodeReadiness(nodes), reports, runs }
   if (JSON.stringify(repaired) === JSON.stringify(current)) return undefined
@@ -244,7 +251,7 @@ function breakBlockedByCycles(nodes: readonly MissionNodeV3[]): MissionNodeV3[] 
 
 interface ReplayedJournal {
   id: string; deleted: boolean; title?: string; objective?: string; notes?: string; template?: MissionTemplateId
-  profiles?: MissionProfilesV3; sessionID?: string; preparedByMissionID?: string; status?: MissionStatus; runState?: string; summary?: string
+  profiles?: MissionProfilesV3; reopenedAt?: number; sessionID?: string; preparedByMissionID?: string; status?: MissionStatus; runState?: string; summary?: string
   createdAt?: number; updatedAt?: number; nodes: Map<string, MissionNodeV3>; reports: MissionReportV3[]
 }
 
@@ -304,11 +311,8 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
         id: str(r.id) ?? `rpt_${stableToken(`${missionID}\0${ts}\0${st.reports.length}`, 16)}`,
         ...(taskKey ? { nodeKey: taskKey } : {}), sessionID: str(r.sessionId) ?? st.sessionID ?? "unknown",
         outcome, summary: str(r.summary) ?? "",
-        // A role's structured deliverable (its report contract artifact) is kept as the last evidence item.
-        evidence: [
-          ...(Array.isArray(r.evidence) ? r.evidence.filter((x): x is string => typeof x === "string") : []),
-          ...(r.artifact != null ? [`artifact: ${JSON.stringify(r.artifact)}`] : []),
-        ],
+        evidence: Array.isArray(r.evidence) ? r.evidence.filter((x): x is string => typeof x === "string") : [],
+        ...(r.artifact != null ? { artifact: r.artifact } : {}),
         next: Array.isArray(r.next) ? r.next.filter((x): x is string => typeof x === "string") : [],
         createdAt: num(r.createdAt) ?? ts,
       })
@@ -334,7 +338,7 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
       st.status = evt.outcome === "failed" ? "failed" : "completed"
       if (str(evt.summary)) st.summary = str(evt.summary)
     } else if (type === "mission.reopened") {
-      st.status = "running"; st.runState = "running"
+      st.status = "running"; st.runState = "running"; st.reopenedAt = ts
     }
   }
   return st
@@ -576,7 +580,9 @@ async function convertLegacy(
     let status: MissionStatus
     if (calendar) {
       const launch = isObj(calendar.slot?.launched) ? calendar.slot.launched : undefined
-      const settled = str(launch?.outcome) || journal?.status === "completed" || journal?.status === "failed"
+      // A coordinator that reopened the launch after its recorded outcome is still running it.
+      const reopened = journal?.reopenedAt !== undefined && journal.reopenedAt > (num(launch?.at) ?? 0)
+      const settled = !reopened && (str(launch?.outcome) || journal?.status === "completed" || journal?.status === "failed")
       const activeLaunch = pending || (launch && launch.placeholder !== true && rawDocState === "running"
         && journal?.runState !== "paused" && journal?.runState !== "stopped")
       status = calendarPaused ? "paused" : activeLaunch && !settled ? "running" : "idle"
@@ -584,6 +590,8 @@ async function convertLegacy(
       status = schedules.some(s => s.enabled) && journal.status === "completed" ? "idle" : journal.status
     } else if (journal?.runState === "stopped" || rawDocState === "stopped") status = "stopped"
     else if (journal?.runState === "paused" || rawDocState === "paused") status = "paused"
+    // An admitted, unsettled launch is running, even once v2 marked its schedule finished for that last launch.
+    else if (pending) status = "running"
     else if (rawDocState === "finished") status = "completed"
     else if (schedules.length > 0 && !pending) status = schedulesEnabled ? "idle" : "paused"
     else status = journal?.status ?? (rawDocState === "running" ? "running" : "draft")
@@ -595,7 +603,7 @@ async function convertLegacy(
       // An active v2 launch or one-time Mission keeps its running pass, which then settles like any other.
       const launchedAt = isObj(calSlot?.launched) ? num(calSlot.launched.at) : undefined
       runs.push({
-        id: `run_${stableToken(`${id}\0active`, 16)}`, trigger: calendar ? "schedule" : "manual", status: "running",
+        id: `run_${stableToken(`${id}\0active`, 16)}`, trigger: calendar || pending ? "schedule" : "manual", status: "running",
         startedAt: launchedAt ?? updatedAt,
       })
     }
