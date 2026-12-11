@@ -204,7 +204,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
     let between = latest_state.is_some_and(|(status, run_state, _)| {
         status != Status::Active || run_state == Some(RunState::Prepared)
     });
-    let form_open = ui.one_time.is_open() || ui.calendars.editor.is_some();
+    let form_open = ui.inline_form_open();
     let cal_busy = ui.calendars.busy_mutation();
 
     // 1. Primary Play / Pause / Resume / Check button
@@ -582,7 +582,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
             &mtheme::PLUS,
             t("missions.action.newSubMission"),
             None,
-            ui.one_time.busy || form_open || ui.briefs.mode.is_some(),
+            ui.one_time.busy || form_open,
             move |state, tx| {
                 if let Some(panel) = sub_owner.get(state).0 {
                     panel.open_create_sub_mission(&sub_id);
@@ -597,7 +597,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
             &mtheme::BOOK_OPEN,
             t("missions.create.brief.saveAs"),
             None,
-            form_open || ui.briefs.mode.is_some() || ui.recorded_brief(&save_id).is_none(),
+            form_open || ui.recorded_brief(&save_id).is_none(),
             move |state, tx| {
                 if let Some(panel) = save_owner.get(state).0 {
                     panel.save_selected_brief(&save_id);

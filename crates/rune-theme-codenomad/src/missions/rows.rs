@@ -210,6 +210,6 @@ pub fn task_row<S: 'static>(
     .label(title)
     .description(description)
     .child(leading)
-    .children(unseen_mark)
+    .children(unseen_mark.map(El::self_center))
     .child(select_btn)
 }

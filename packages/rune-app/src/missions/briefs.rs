@@ -180,6 +180,10 @@ pub(super) struct Briefs {
 }
 
 impl Briefs {
+    pub fn is_composing(&self) -> bool {
+        matches!(&self.mode, Some(Mode::Save(save)) if save.name.is_composing())
+    }
+
     pub fn busy(&self) -> bool {
         self.flight.is_some()
     }

@@ -199,7 +199,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
             row_flag,
             name,
             &desc,
-            None,
+            Some(name),
             row_tone,
             None,
             move |state, tx| {
@@ -266,7 +266,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
     let selected_on_page = ui
         .selected
         .as_deref()
-        .is_some_and(|sel| ui.shown_rows().any(|row| row.id == sel));
+        .is_some_and(|sel| ui.summaries.iter().any(|row| row.id == sel));
     if !selected_mounted && ui.selected.is_some() {
         if !selected_on_page {
             body = body.child(mtheme::selected_detail_shell().child(detail(
@@ -356,13 +356,33 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         body = body.child(page_footer(ui, scoped.clone(), Kind::Cleanups));
     }
     if ui.calendars.failed {
+        let retry_cal = scoped.clone();
         body = body.child(
-            mtheme::callout(
-                t("missions.control.reader.unavailable"),
-                CalloutTone::Warning,
-                "alert",
-            )
-            .key("mission-calendars-error"),
+            mtheme::column()
+                .child(
+                    mtheme::callout(
+                        t("missions.control.reader.unavailable"),
+                        CalloutTone::Warning,
+                        "alert",
+                    )
+                    .key("mission-calendars-error"),
+                )
+                .child(
+                    layout::action_row().pad(Space::Sm).child(
+                        theme::button(
+                            t("missionsPanel.reader.retry"),
+                            Flat,
+                            ui.calendars.busy_read(),
+                            move |s, tx| {
+                                if let Some(panel) = retry_cal.get(s).0 {
+                                    panel.refresh_calendars();
+                                    tx.instant();
+                                }
+                            },
+                        )
+                        .key("mission-calendars-retry"),
+                    ),
+                ),
         );
     }
     let refresh = scoped.clone();
@@ -404,7 +424,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         &mtheme::PLUS,
         t("missions.control.create"),
         ActionTone::Neutral,
-        ui.one_time.busy || ui.one_time.is_open() || ui.calendars.editor.is_some(),
+        ui.one_time.busy || ui.inline_form_open(),
         false,
         None,
         move |s, tx| {
@@ -466,7 +486,13 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
             search_field,
         ))
         .child(body);
-    mtheme::panel_with_overlay(panel, editor_layers.pop().or(overflow_overlay))
+    let mut overlays =
+        Vec::with_capacity(editor_layers.len() + usize::from(overflow_overlay.is_some()));
+    if let Some(overlay) = overflow_overlay {
+        overlays.push(overlay);
+    }
+    overlays.extend(editor_layers);
+    mtheme::panel_with_overlays(panel, overlays)
 }
 
 fn page_footer<S: 'static>(ui: &Panel, owner: Scoped<S>, kind: Kind) -> El {

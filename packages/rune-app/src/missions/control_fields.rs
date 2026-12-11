@@ -206,12 +206,23 @@ pub(super) fn view<S: 'static>(
         .key(key)
     };
     let mut toggles = layout::action_row();
-    for (part, name, count) in [
-        (ControlPart::Receipts, "control.receipts", control.receipts),
-        (ControlPart::Pending, "control.pending", control.pending),
+    for (part, key, label_key, count) in [
+        (
+            ControlPart::Receipts,
+            "control.receipts",
+            "missionsPanel.pages.controlReceipts",
+            control.receipts,
+        ),
+        (
+            ControlPart::Pending,
+            "control.pending",
+            "missionsPanel.pages.controlPending",
+            control.pending,
+        ),
     ] {
         toggles = toggles.child(
-            button(format!("{name} ({count})"), part, 0, name).expanded(fields.part == Some(part)),
+            button(format!("{} ({count})", t(label_key)), part, 0, key)
+                .expanded(fields.part == Some(part)),
         );
     }
     let mut out = col()

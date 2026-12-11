@@ -352,6 +352,14 @@ fn boundary_pagination_keeps_keyboard_focus_and_non_authoritative_disables_contr
     rt.update(|s, _| s.ready = false);
     rt.frame(1.0 / 60.0);
     let tree = rt.accessibility_json();
+    assert_eq!(
+        find_a11y(&tree, "control.receipts").unwrap()["name"],
+        "Control receipts (2)"
+    );
+    assert_eq!(
+        find_a11y(&tree, "control.pending").unwrap()["name"],
+        "Pending actions (2)"
+    );
     for key in [
         "control.receipts",
         "control.pending",

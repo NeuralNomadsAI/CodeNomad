@@ -10,14 +10,16 @@ use codenomad_client::missions::{
 };
 use rune::{El, col, edit::TextEdit, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, field_kit,
+    Space, TextRole, button, catalogue, field_kit,
     file_row_actions::icons as row_icons,
     git_panel::{
         self as theme,
         ButtonLook::{Flat, Submit, WithIcon},
     },
+    icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout},
-    settings as chrome,
+    missions as mtheme, settings as chrome,
+    window_control::{CloseKind, close_button_with_disabled},
 };
 
 const ALL_PROVIDERS: [RepositoryProvider; 3] = [
@@ -97,67 +99,106 @@ pub(super) fn editor_view<S: 'static>(
         .build(&field_kit(dark))
         .key("mission-calendar-edit-notes");
 
-    let mut form = col()
-        .full_width()
-        .pad(Space::Sm)
-        .separate(Space::Sm)
-        .key("mission-calendar-editor")
-        .role("region")
-        .label(t("missions.control.edit"))
+    let close_owner = owner.clone();
+    let close_btn = close_button_with_disabled(
+        CloseKind::Window,
+        t("missions.control.cancel"),
+        busy,
+        move |state: &mut S, tx| {
+            if let Some(panel) = close_owner.get(state).0 {
+                panel.calendars.close_editor();
+                panel.briefs.close();
+                tx.instant();
+            }
+        },
+    )
+    .key("mission-calendar-close");
+
+    let mut body = mtheme::editor_body()
         .child(briefs_view::choose_button(
             brief_target.clone(),
             busy,
             owner.clone(),
         ))
+        .child(mtheme::editor_field_label(t("missions.create.title")))
         .child(title_field)
+        .child(mtheme::editor_field_label(t("missions.create.objective")))
         .child(objective_field)
+        .child(mtheme::editor_field_label(t("missions.control.notes")))
         .child(notes_field)
         .child(schedule_view(&editor.schedule, busy, owner.clone(), layers));
 
     if let Some(error_key) = editor.validation_error {
-        form = form.child(theme::note(t(error_key), "alert").key("mission-calendar-edit-error"));
+        body = body.child(theme::note(t(error_key), "alert").key("mission-calendar-edit-error"));
     }
 
-    let save_owner = owner.clone();
+    let cancel_owner = owner.clone();
+    let cancel_btn = theme::button(
+        t("missions.control.cancel"),
+        Flat,
+        busy,
+        move |state, tx| {
+            if let Some(panel) = cancel_owner.get(state).0 {
+                panel.calendars.close_editor();
+                panel.briefs.close();
+                tx.instant();
+            }
+        },
+    )
+    .key("mission-calendar-cancel");
     let save_brief = briefs_view::save_button(
         brief_target,
         busy || editor.objective.text.trim().is_empty(),
         owner.clone(),
     );
-    let cancel_owner = owner;
-    form.child(
-        layout::action_row()
-            .child(save_brief)
-            .child(
-                theme::button(
-                    t("missions.control.save"),
-                    Submit,
-                    busy,
-                    move |state, tx| {
-                        if let Some(panel) = save_owner.get(state).0 {
-                            panel.save_calendar_editor();
-                            tx.instant();
-                        }
-                    },
-                )
-                .key("mission-calendar-save"),
-            )
-            .child(
-                theme::button(
-                    t("missions.control.cancel"),
-                    Flat,
-                    busy,
-                    move |state, tx| {
-                        if let Some(panel) = cancel_owner.get(state).0 {
-                            panel.calendars.close_editor();
-                            panel.briefs.close();
-                            tx.instant();
-                        }
-                    },
-                )
-                .key("mission-calendar-cancel"),
-            ),
+    let save_owner = owner.clone();
+    let save_btn = theme::button(
+        t("missions.control.save"),
+        Submit,
+        busy || editor.objective.text.trim().is_empty(),
+        move |state, tx| {
+            if let Some(panel) = save_owner.get(state).0 {
+                panel.save_calendar_editor();
+                tx.instant();
+            }
+        },
     )
+    .key("mission-calendar-save");
+    let footer = button::modal_footer([cancel_btn, save_brief, save_btn]);
+    let escape_owner = owner;
+
+    mtheme::editor_card(t("missions.control.edit"), close_btn)
+        .key("mission-calendar-editor")
+        .role("region")
+        .label(t("missions.control.edit"))
+        .on_key(move |state: &mut S, key, tx| {
+            if key.key != rune::Key::Escape || key.mods != rune::Mods::default() {
+                return false;
+            }
+            if tx.key_repeat() {
+                return true;
+            }
+            let Some(panel) = escape_owner.get(state).0 else {
+                return false;
+            };
+            if panel.calendars.busy_mutation()
+                || panel.briefs.mode.is_some()
+                || panel.calendars.is_composing()
+            {
+                return false;
+            }
+            if let Some(ed) = panel.calendars.editor.as_mut()
+                && ed.schedule.open_picker.take().is_some()
+            {
+                tx.instant();
+                return true;
+            }
+            panel.calendars.close_editor();
+            panel.briefs.close();
+            tx.instant();
+            true
+        })
+        .child(body.child(footer))
 }
 
 pub(in crate::missions) fn schedule_view<S: 'static>(
@@ -337,28 +378,34 @@ fn criterion_card<S: 'static>(
         );
         header_actions = header_actions
             .child(
-                layout::button_tx("↑", busy || index == 0, move |state, tx| {
-                    if let Some(panel) = up_owner.get(state).0
-                        && let Some(ed) = panel.calendar_criteria_mut()
-                    {
-                        ed.move_criterion(index, -1);
-                        tx.instant();
-                    }
-                })
-                .label(format!("{move_label} ↑"))
-                .key(format!("mission-calendar-criterion-up-{index}")),
+                IconButton::action(&mtheme::ARROW_UP, format!("{move_label} ↑"))
+                    .profile(IconButtonProfile::Toolbar)
+                    .key(format!("mission-calendar-criterion-up-{index}"))
+                    .disabled(busy || index == 0)
+                    .on_press_tx(move |state: &mut S, tx| {
+                        if let Some(panel) = up_owner.get(state).0
+                            && let Some(ed) = panel.calendar_criteria_mut()
+                        {
+                            ed.move_criterion(index, -1);
+                            tx.instant();
+                        }
+                    })
+                    .build(),
             )
             .child(
-                layout::button_tx("↓", busy || index + 1 >= total, move |state, tx| {
-                    if let Some(panel) = down_owner.get(state).0
-                        && let Some(ed) = panel.calendar_criteria_mut()
-                    {
-                        ed.move_criterion(index, 1);
-                        tx.instant();
-                    }
-                })
-                .label(format!("{move_label} ↓"))
-                .key(format!("mission-calendar-criterion-down-{index}")),
+                IconButton::action(&mtheme::ARROW_DOWN, format!("{move_label} ↓"))
+                    .profile(IconButtonProfile::Toolbar)
+                    .key(format!("mission-calendar-criterion-down-{index}"))
+                    .disabled(busy || index + 1 >= total)
+                    .on_press_tx(move |state: &mut S, tx| {
+                        if let Some(panel) = down_owner.get(state).0
+                            && let Some(ed) = panel.calendar_criteria_mut()
+                        {
+                            ed.move_criterion(index, 1);
+                            tx.instant();
+                        }
+                    })
+                    .build(),
             );
     }
 
@@ -385,7 +432,7 @@ fn criterion_card<S: 'static>(
         .key(format!("mission-calendar-criterion-remove-{index}")),
     );
 
-    let card = theme::context()
+    let card = mtheme::inset_box()
         .key(format!("mission-calendar-criterion-{index}"))
         .child(text(title_line).text_role(TextRole::Small).wrap_anywhere())
         .child(kind_picker)
@@ -424,7 +471,7 @@ fn criterion_fields<S: 'static>(
                 busy,
                 |row| &mut row.secondary,
             )),
-        CriterionKind::FilesChanged => card.child(criterion_field(
+        CriterionKind::FilesChanged => card.child(criterion_textarea(
             &draft.primary,
             t("missions.scheduling.files"),
             format!("mission-calendar-criterion-primary-{index}"),
@@ -511,7 +558,7 @@ fn criterion_fields<S: 'static>(
                 .child(event_picker)
                 .child(criterion_field(
                     &draft.host,
-                    t("missions.scheduling.repository.git"),
+                    t("missions.scheduling.repository.host"),
                     format!("mission-calendar-criterion-host-{index}"),
                     owner.clone(),
                     index,
@@ -549,7 +596,7 @@ fn criterion_fields<S: 'static>(
             card.child(provider_picker)
                 .child(criterion_field(
                     &draft.host,
-                    t("missions.scheduling.repository.git"),
+                    t("missions.scheduling.repository.host"),
                     format!("mission-calendar-criterion-host-{index}"),
                     owner.clone(),
                     index,
@@ -628,7 +675,11 @@ fn build_provider_picker<S: 'static>(
             }
         }
     });
-    chrome::build_picker(control, layers)
+    mtheme::column()
+        .child(mtheme::editor_field_label(t(
+            "missions.scheduling.repository.git",
+        )))
+        .child(chrome::build_picker(control, layers))
 }
 
 fn build_event_picker<S: 'static>(
@@ -651,7 +702,7 @@ fn build_event_picker<S: 'static>(
     let choose_owner = owner;
     let control = chrome::full_picker(
         &format!("mission-calendar-criterion-event-{index}"),
-        t("missions.scheduling.condition.repository-activity"),
+        t("missions.scheduling.repository.eventLabel"),
         &labels,
     )
     .current(Some(t(repository_event_key(provider, current))))
@@ -682,7 +733,11 @@ fn build_event_picker<S: 'static>(
             }
         }
     });
-    chrome::build_picker(control, layers)
+    mtheme::column()
+        .child(mtheme::editor_field_label(t(
+            "missions.scheduling.repository.eventLabel",
+        )))
+        .child(chrome::build_picker(control, layers))
 }
 
 fn criterion_field<S: 'static>(
@@ -694,7 +749,7 @@ fn criterion_field<S: 'static>(
     busy: bool,
     select: fn(&mut CriterionDraft) -> &mut TextEdit,
 ) -> El {
-    layout::hinted_field(edit, label)
+    let field = layout::hinted_field(edit, label)
         .label(label)
         .disabled(busy)
         .on_edit(move |state: &mut S| {
@@ -705,7 +760,46 @@ fn criterion_field<S: 'static>(
                 .map_or(fallback, select)
         })
         .build(&field_kit(layout::dark()))
-        .key(key)
+        .key(key);
+    mtheme::column()
+        .child(mtheme::editor_field_label(label))
+        .child(field)
+}
+
+fn criterion_textarea<S: 'static>(
+    edit: &TextEdit,
+    label: &'static str,
+    key: String,
+    owner: Scoped<S>,
+    index: usize,
+    busy: bool,
+    select: fn(&mut CriterionDraft) -> &mut TextEdit,
+) -> El {
+    let edit_owner = owner.clone();
+    let submit_owner = owner;
+    let field = layout::hinted_textarea(edit, label)
+        .label(label)
+        .disabled(busy)
+        .on_edit(move |state: &mut S| {
+            let (panel, fallback) = edit_owner.get(state);
+            panel
+                .and_then(|panel| panel.calendar_criteria_mut())
+                .and_then(|ed| ed.criteria.get_mut(index))
+                .map_or(fallback, select)
+        })
+        .on_submit(move |state: &mut S, _| {
+            if let Some(panel) = submit_owner.get(state).0
+                && let Some(ed) = panel.calendar_criteria_mut()
+                && let Some(row) = ed.criteria.get_mut(index)
+            {
+                select(row).insert("\n");
+            }
+        })
+        .build(&field_kit(layout::dark()))
+        .key(key);
+    mtheme::column()
+        .child(mtheme::editor_field_label(label))
+        .child(field)
 }
 
 fn provider_label_key(provider: RepositoryProvider) -> &'static str {
