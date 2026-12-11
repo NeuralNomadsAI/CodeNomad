@@ -72,7 +72,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         },
         "ses_worker_store",
       )
-      assert.equal(workerReport.notifiedParent, true)
+      assert.equal(workerReport.mission, undefined)
       assert.equal(h.prompts.some(p => p.sessionID === child.sessionID && p.text.includes("[Task · Write MissionStoreV3]")), true)
 
       const childReport = await h.callTool(
@@ -506,10 +506,11 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         outcome: "blocked",
         summary: "Need API credentials",
       }, "ses_worker_t2")
-      assert.equal(reportRes.mission.status, "running")
-      const t2 = reportRes.mission.nodes.find((n: any) => n.key === "t2")
-      assert.equal(t2.status, "blocked")
-      assert.equal(reportRes.notifiedParent, true)
+      assert.equal(reportRes.report.nodeKey, "t2")
+      const afterBlocked = (await h.callRpc("get", { missionID: root.id })).mission
+      assert.equal(afterBlocked.status, "running")
+      assert.equal(afterBlocked.nodes.find((n: any) => n.key === "t2").status, "blocked")
+      assert.equal(h.prompts.some(p => p.sessionID === root.sessionID && p.text.includes("Need API credentials")), true)
 
       // Worker reporting completed with explicit missionID also completes only t2, not the whole Mission
       const doneRes = await h.callTool("mission_report", {
@@ -517,8 +518,10 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         outcome: "completed",
         summary: "Task t2 finished",
       }, "ses_worker_t2")
-      assert.equal(doneRes.mission.status, "running")
-      assert.equal(doneRes.mission.nodes.find((n: any) => n.key === "t2").status, "completed")
+      assert.equal(doneRes.report.nodeKey, "t2")
+      const afterDone = (await h.callRpc("get", { missionID: root.id })).mission
+      assert.equal(afterDone.status, "running")
+      assert.equal(afterDone.nodes.find((n: any) => n.key === "t2").status, "completed")
     } finally {
       await h.dispose()
     }
@@ -638,7 +641,9 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
     const h = await createMockPluginHarness({ failPrompt: () => refuse, failGoalCommand: () => refuse })
     try {
       const compare: MissionDocV3 = await h.callRpc("create", { title: "Secret title", objective: "Secret objective", template: "compare" })
-      await h.callTool("mission_task", { action: "create", key: "judge", title: "Judge", role: "comparator", status: "running", sessionID: "ses_judge" }, compare.sessionID!)
+      const judgeTask = await h.callTool("mission_task", { action: "create", key: "judge", title: "Judge", role: "comparator", status: "running", sessionID: "ses_judge" }, compare.sessionID!)
+      assert.doesNotMatch(judgeTask.assignment, /Secret/)
+      assert.match(judgeTask.assignment, /<mission-objective>Judge the anonymized protocol and outputs in your brief\.<\/mission-objective>/)
       h.sessions.set("ses_judge", { id: "ses_judge", title: "Judge", parentID: compare.sessionID!, projectID: "prj_demo" })
       const system: Array<{ type: "text"; text: string }> = []
       await Effect.runPromise(h.contextHooks[0]!({ sessionID: "ses_judge", system }))
@@ -649,6 +654,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       await h.callTool("mission_task", { action: "update", key: "judge", status: "cancelled" }, compare.sessionID!)
       const late = await h.callTool("mission_report", { taskKey: "judge", outcome: "completed", summary: "Late." }, compare.sessionID!)
       assert.equal(late.mission.nodes.find((n: any) => n.key === "judge").status, "cancelled")
+      await assert.rejects(h.callTool("mission_task", { action: "update", key: "judge", status: "running" }, compare.sessionID!), /cancelled/)
 
       // Neither goal nor prompt reached the coordinator: the launch fails and the Mission waits for the next one.
       const daily: MissionDocV3 = await h.callRpc("create", {
@@ -1068,7 +1074,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       )
       const workerReport = await h.callTool("mission_report", { outcome: "progress", summary: "Own task progress" }, "ses_task_worker")
       assert.equal(workerReport.report.nodeKey, "worker_1")
-      assert.equal(workerReport.mission.id, root.id)
+      assert.equal(workerReport.mission, undefined)
 
       // - execution-time fail-closed on storage/session.get error
       failScan = true

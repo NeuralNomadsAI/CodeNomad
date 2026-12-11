@@ -18,6 +18,8 @@ export interface ScheduleTickContext {
   readonly now: () => number
   readonly emit: (doc: Pick<MissionDocV3, "id" | "rootID" | "revision">) => void
   readonly onGoalArmed?: (missionID: string) => void
+  /** Readies the coordinator before a launch (an earlier sub-Mission gets its root conversation). */
+  readonly prepareLaunch?: (mission: MissionDocV3) => Promise<MissionDocV3>
   readonly eventDeps?: EventEvaluatorDeps
   readonly runShell: (command: string, cwd: string) => Promise<{ exitCode: number; output: string }>
 }
@@ -99,6 +101,21 @@ export async function settleIdlePassLocked(
   return closeIdlePass(ctx, mission, end, ts)
 }
 
+/**
+ * A launch whose opening prompt OpenCode refused runs nothing, even with its goal queued: it fails at once, and a
+ * programmed Mission waits for its next launch. Only that launch's run is closed.
+ */
+export function failUndeliveredLaunch(
+  ctx: Pick<ScheduleTickContext, "store" | "native" | "emit">, missionID: string, runID: string | undefined, ts: number,
+): Promise<void> {
+  return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
+    const current = await ctx.store.get(missionID)
+    const run = current?.runs.at(-1)
+    if (current?.status !== "running" || run?.status !== "running" || (runID !== undefined && run.id !== runID)) return
+    await closeIdlePass(ctx, current, { status: "failed", summary: LAUNCH_NOT_DELIVERED }, ts)
+  })
+}
+
 function closeMissedIdlePass(ctx: ScheduleTickContext, missionID: string, ts: number): Promise<MissionDocV3 | undefined> {
   return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
     const current = await ctx.store.get(missionID)
@@ -130,6 +147,7 @@ async function runScheduleTickLocked(
     return { outcome: "skipped", reason: `mission-${mission.status}` }
   }
   if (mission.status === "running") mission = await closeMissedIdlePass(ctx, missionID, ts) ?? mission
+  if (mission.status !== "running" && ctx.prepareLaunch) mission = await ctx.prepareLaunch(mission)
   if (mission.status === "running") {
     try {
       const skipped = await ctx.store.update(missionID, undefined, cur => {
@@ -252,7 +270,7 @@ async function runScheduleTickLocked(
     const armed = await ctx.native.armGoal(transitioned)
     if (armed.armed) ctx.onGoalArmed?.(armed.mission.id)
     ctx.emit(armed.mission)
-    return { kind: "fired" as const, mission: armed.mission, armed: armed.armed }
+    return { kind: "fired" as const, mission: armed.mission }
   })
   if (transition.kind === "skipped") {
     return { outcome: "skipped", reason: transition.reason }
@@ -264,16 +282,8 @@ async function runScheduleTickLocked(
       ? `${activeSchedule.prompt}${eventSummary ? `\n\nEvent: ${eventSummary}` : ""}`
       : buildOpeningPrompt(mission, `Schedule "${activeSchedule.name}"${eventSummary ? ` (${eventSummary})` : ""}`)
     await ctx.native.applyExecution(mission.sessionID, mission.profiles?.coordinator)
-    const delivered = await ctx.native.promptSession(mission.sessionID, text)
-    // Neither the goal nor the prompt reached the coordinator: nothing will run, so the launch fails at once.
-    if (!delivered && !transition.armed) {
-      const failedID = mission.id
-      await withMissionLifecycleLock(ctx.store.projectToken, failedID, async () => {
-        const current = await ctx.store.get(failedID)
-        if (current?.status === "running" && current.runs.at(-1)?.id === runID) {
-          await closeIdlePass(ctx, current, { status: "failed", summary: LAUNCH_NOT_DELIVERED }, ctx.now())
-        }
-      })
+    if (!(await ctx.native.promptSession(mission.sessionID, text))) {
+      await failUndeliveredLaunch(ctx, mission.id, runID, ctx.now())
       return { outcome: "failed", reason: "not-delivered", runID }
     }
   }

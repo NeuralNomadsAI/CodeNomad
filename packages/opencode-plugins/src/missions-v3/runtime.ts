@@ -13,7 +13,9 @@ import {
 } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
 import { getPlaybook } from "./playbooks"
-import { closeIdlePass, idlePassEnd, isScheduledPass, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult } from "./runtime-schedule"
+import {
+  closeIdlePass, failUndeliveredLaunch, idlePassEnd, isScheduledPass, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult,
+} from "./runtime-schedule"
 import {
   MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
   isTerminalMissionStatus, makeId, ownedByProject, trimText,
@@ -172,16 +174,23 @@ export class MissionRuntimeV3 {
 
   /**
    * Sub-Missions created before coordinators became root conversations kept a child session, which cannot delegate
-   * at OpenCode's default depth: an idle one gets a root conversation. A running one keeps its session until it ends.
+   * at OpenCode's default depth. Between launches (idle or draft) one gets a root conversation; a running or paused
+   * one keeps its conversation, and is upgraded before its next start or launch.
+   * Ticks must run in the coordinator session, so the Automations move with it: they are deleted first, then the new
+   * session and the cleared IDs land in one write. A restart in between leaves either the old child session (upgraded
+   * again) or no Automation IDs (recreated by `syncAutomations`).
    */
   private async ensureRootCoordinator(doc: MissionDocV3): Promise<MissionDocV3> {
-    if (!doc.parentID || !doc.sessionID || doc.status === "running") return doc
+    if (!doc.parentID || !doc.sessionID || (doc.status !== "idle" && doc.status !== "draft")) return doc
     const info = await this.native.runSafe(
       this.ctx.session.get({ sessionID: Session.ID.make(doc.sessionID) }).pipe(Effect.map(v => v as Session.Info | undefined)), undefined)
     if (!info?.parentID) return doc
     const sessionID = await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, undefined, doc.profiles?.coordinator)
-    // Ticks run in the coordinator session: the Automations move with it, and the parent's node follows.
-    const updated = await this.native.rebindAutomations(await this.store.update(doc.id, doc.revision, cur => ({ ...cur, sessionID })))
+    await this.native.deleteAutomations(doc)
+    const switched = await this.store.update(doc.id, doc.revision, cur => ({
+      ...cur, sessionID, schedules: cur.schedules.map(({ automationID: _moved, ...schedule }) => schedule),
+    }))
+    const updated = await this.native.syncAutomations(switched)
     await this.syncParentNode(updated, this.now())
     this.emit(updated)
     return updated
@@ -291,7 +300,10 @@ export class MissionRuntimeV3 {
     if (shouldStart && created.sessionID) {
       // A given conversation with an already active goal was not switched by armGoal.
       await this.native.applyExecution(created.sessionID, created.profiles?.coordinator)
-      await this.native.promptSession(created.sessionID, buildOpeningPrompt(created))
+      if (!(await this.native.promptSession(created.sessionID, buildOpeningPrompt(created)))) {
+        await failUndeliveredLaunch(this.passContext, created.id, created.runs.at(-1)?.id, this.now())
+        return (await this.store.get(created.id)) ?? created
+      }
     }
     return created
   }
@@ -368,7 +380,12 @@ export class MissionRuntimeV3 {
         }
         return { ...cur, nodes: [...cur.nodes, nextNode] }
       }
-      if (!cur.nodes.some(n => n.key === input.key && n.kind === "task")) throw new MissionStoreError("not-found", `Task ${input.key} not found`)
+      const task = cur.nodes.find(n => n.key === input.key && n.kind === "task")
+      if (!task) throw new MissionStoreError("not-found", `Task ${input.key} not found`)
+      // A cancelled task never comes back: its replacement is a new task.
+      if (task.status === "cancelled" && input.status !== undefined && input.status !== "cancelled") {
+        throw new MissionStoreError("invalid", `Task ${input.key} is cancelled; create a replacement task instead`)
+      }
       return {
         ...cur,
         nodes: cur.nodes.map(n => n.key !== input.key || n.kind !== "task" ? n : {
@@ -487,6 +504,7 @@ export class MissionRuntimeV3 {
       directory: this.ctx.location.directory, store: this.store, native: this.native,
       now: this.now, emit: doc => this.emit(doc),
       onGoalArmed: id => { this.armedInThisProcess.add(id) },
+      prepareLaunch: doc => this.ensureRootCoordinator(doc).catch(() => doc),
       eventDeps: this.options.eventDeps, runShell: this.runShell,
     }, missionID, scheduleID)
   }
@@ -629,7 +647,10 @@ export class MissionRuntimeV3 {
     }
     if (startResult.mission.sessionID) {
       await this.native.applyExecution(startResult.mission.sessionID, startResult.mission.profiles?.coordinator)
-      await this.native.promptSession(startResult.mission.sessionID, buildOpeningPrompt(startResult.mission))
+      if (!(await this.native.promptSession(startResult.mission.sessionID, buildOpeningPrompt(startResult.mission)))) {
+        await failUndeliveredLaunch(this.passContext, startResult.mission.id, startResult.mission.runs.at(-1)?.id, this.now())
+        return { affectedIDs: [startResult.mission.id], mission: (await this.store.get(startResult.mission.id)) ?? startResult.mission }
+      }
     }
     return { affectedIDs: [startResult.mission.id], mission: startResult.mission }
   }

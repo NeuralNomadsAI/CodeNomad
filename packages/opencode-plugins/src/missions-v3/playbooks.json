@@ -1,6 +1,7 @@
 {
   "shared": {
     "coordinator": [
+      "Call tools.mission.task, tools.mission.manage, tools.mission.read and tools.mission.report through Code Mode (`execute`).",
       "Only this coordinator conversation plans the Mission: it declares tasks with tools.mission.task (key, title, self-contained brief, role from this playbook, blockedBy for real prerequisites), runs them, records their results and finishes the Mission. Read the tree with tools.mission.read before acting.",
       "Run a task by calling the native subagent tool with the task's `assignment` text returned by tools.mission.task, using its role's agent and model when the Mission context lists one; mark it running first (tools.mission.task update: status running) and, once its subagent session is known, link it (sessionID) so it can be interrupted. The assignment is context, not proof of execution.",
       "The subagent returns its result to you; it does not report to the Mission. Read each actual returned result and record it with tools.mission.report (taskKey, outcome, a summary for the human, evidence, and the role's deliverable as artifact when its contract asks for one).",
@@ -237,7 +238,7 @@
           "id": "comparator",
           "title": "Blind comparator",
           "purpose": "Judge X and Y on every criterion without knowing the models.",
-          "blind": true,
+          "objective": "Judge the anonymized protocol and outputs in your brief.",
           "instructions": "Always judge both anonymized outputs X and Y, including failed or missing outputs. Use only the coordinator's fixed task, inputs and criteria. Never inspect profiles, infer identities, ask which model produced an output, or privilege order or reputation. Score each criterion exactly once for both on the same 0-10 scale, with evidence for every observation. Verdict is a, b, equivalent or inconclusive: a denotes X and b denotes Y. Return only the comparison, never a lesson or approval request.",
           "deliverable": "Return the artifact {\"version\":1,\"kind\":\"comparison\",\"runRefs\":[\"<X taskKey>\",\"<Y taskKey>\"],\"results\":[{\"criterion\":\"...\",\"a\":0,\"b\":0,\"observation\":\"...\",\"evidence\":[{\"kind\":\"file\",\"path\":\"...\",\"sha256\":\"...\"} or {\"kind\":\"native\",\"sessionID\":\"...\",\"messageID\":\"...\",\"partID\":\"...\"}]}],\"verdict\":\"a\"|\"b\"|\"equivalent\"|\"inconclusive\"}."
         }

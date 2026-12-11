@@ -153,8 +153,6 @@ export function buildOpeningPrompt(doc: MissionDocV3, triggerNote?: string): str
       scheduled: doc.schedules.some(s => s.enabled),
     }),
     ...(formatRoleProfiles(doc.profiles) ? ["", formatRoleProfiles(doc.profiles)] : []),
-    "",
-    "Call tools.mission.task, tools.mission.manage, tools.mission.read and tools.mission.report through Code Mode (`execute`).",
   ].join("\n")
 }
 
@@ -358,15 +356,9 @@ export class MissionNativeBridge {
     )
   }
 
-  /** Moves the Mission's Automations to its current coordinator session, where each tick must run. */
-  async rebindAutomations(mission: MissionDocV3): Promise<MissionDocV3> {
-    const bound = mission.schedules.filter(s => s.automationID)
-    if (bound.length === 0) return mission
-    for (const schedule of bound) await this.deleteAutomation(schedule.automationID!)
-    const cleared = await this.store.update(mission.id, undefined, cur => ({
-      ...cur, schedules: cur.schedules.map(({ automationID: _unbound, ...schedule }) => schedule),
-    }))
-    return this.syncAutomations(cleared)
+  /** Deletes the Mission's registered Automations; the caller clears their IDs. */
+  async deleteAutomations(mission: MissionDocV3): Promise<void> {
+    for (const schedule of mission.schedules) if (schedule.automationID) await this.deleteAutomation(schedule.automationID)
   }
 
   private deleteAutomation(automationID: string) {

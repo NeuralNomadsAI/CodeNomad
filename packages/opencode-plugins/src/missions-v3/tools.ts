@@ -251,7 +251,8 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             if (input.taskKey !== undefined && input.taskKey !== caller.taskKey) {
               throw new Error("Task worker sessions can only report on their assigned task")
             }
-            return runtime.report({
+            // A task gets a receipt only: the Mission document (objective, models) stays with the coordinator.
+            const { report } = await runtime.report({
               callerSessionID: toolCtx.sessionID,
               missionID: caller.missionID,
               taskKey: caller.taskKey,
@@ -261,6 +262,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
               ...(input.next !== undefined ? { next: input.next } : {}),
               ...(input.artifact !== undefined ? { artifact: input.artifact } : {}),
             })
+            return { report }
           }
           return runtime.report({
             callerSessionID: toolCtx.sessionID,
