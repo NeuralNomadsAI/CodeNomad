@@ -21,8 +21,43 @@ import pruningPlugin from "../session-pruning/plugin"
 
 import { missionsV3Plugin } from "../../missions-v3/plugin"
 
-export function missionsPlugin(_presenceDirectory?: string | readonly string[]) {
-  return missionsV3Plugin()
+export function missionsPlugin(presenceDirectory?: string | readonly string[]) {
+  const inner = missionsV3Plugin()
+  const primaryDirectory = typeof presenceDirectory === "string"
+    ? presenceDirectory
+    : presenceDirectory?.find(Boolean)
+  if (!primaryDirectory) return inner
+  return Plugin.define({
+    id: inner.id,
+    effect: (ctx) => Effect.gen(function* () {
+      const context = yield* Effect.context<Scope.Scope>()
+      // Headless autonomy: Missions stays active without CodeNomad leases; entering
+      // followPresence before inner.effect joins the shared follower barrier first so
+      // concurrent Locations hold `<lease>.ready` until every Location finishes setup.
+      yield* Effect.acquireRelease(
+        Effect.promise(() => followPresence(
+          primaryDirectory,
+          async () => {
+            const scope = await Effect.runPromise(Scope.make())
+            const run = Effect.runPromiseWith(Context.add(context, Scope.Scope, scope))
+            const close = () => Effect.runPromise(Scope.close(scope, Exit.void))
+            try {
+              await run(inner.effect(ctx))
+            } catch (error) {
+              await close().catch(() => {})
+              throw error
+            }
+            return close
+          },
+          undefined,
+          async () => true,
+          undefined,
+          () => true,
+        )),
+        (stop) => Effect.promise(stop),
+      )
+    }),
+  })
 }
 
 function createUnifiedPromisePlugin(
