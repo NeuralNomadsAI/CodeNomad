@@ -455,6 +455,11 @@ pub(crate) fn detach_active(s: &mut State, _tx: &mut Tx) {
     {
         pending.refuse("changed");
     }
+    let initial_badge = s
+        .panel_scripts
+        .panels
+        .get(&id)
+        .and_then(|running| running.badge.borrow().clone());
     if let Some(running) = s.panel_scripts.panels.get(&id) {
         running.suspend();
     }
@@ -464,7 +469,15 @@ pub(crate) fn detach_active(s: &mut State, _tx: &mut Tx) {
     let shared = s.settings.shared.clone();
     let wake = s.wake.clone();
     let detached = open_detached_window(
-        backend, package, modules, session, locale, dark, shared, wake,
+        backend,
+        package,
+        modules,
+        session,
+        locale,
+        dark,
+        initial_badge,
+        shared,
+        wake,
     );
     s.panel_scripts.detached.insert(id, detached);
 }
@@ -488,6 +501,7 @@ fn open_detached_window(
     session: Option<String>,
     locale: &'static str,
     dark: bool,
+    initial_badge: Option<String>,
     shared: Rc<RefCell<crate::settings::Preferences>>,
     main_wake: codenomad_client::Wake,
 ) -> DetachedWindow {
@@ -500,7 +514,7 @@ fn open_detached_window(
         prefs_revision,
         reattach: false,
         closed: false,
-        badge: None,
+        badge: initial_badge,
         prefills: Vec::new(),
         shows: Vec::new(),
         links: Vec::new(),

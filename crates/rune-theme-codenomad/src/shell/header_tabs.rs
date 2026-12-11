@@ -425,6 +425,7 @@ pub fn panel_tabs_interactive_with_badges<S: 'static>(
             tab = tab.child(
                 crate::chip::Chip::new(badge)
                     .tone(crate::chip::ChipTone::AccentSoft)
+                    .hide_inner_text()
                     .build(),
             );
         }

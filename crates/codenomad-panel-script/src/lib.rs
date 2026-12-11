@@ -454,6 +454,8 @@ pub struct Panel {
     context: Rc<RefCell<Context>>,
     /// With fields: the panel's name, the key of its fields in `Fields`, and what it showed.
     fields: Option<(String, Shown)>,
+    /// Cached false once `badge()` returns `ErrorKind::Missing` so badge-less panels skip VM entry.
+    has_badge: std::cell::Cell<bool>,
 }
 
 impl Panel {
@@ -912,9 +914,15 @@ impl Panel {
                 let Some(time) = args.get(0).as_f64() else {
                     return Err(ctx.type_error("formatTime expects a numeric timestamp"));
                 };
+                if !time.is_finite() {
+                    return Ok(ctx.new_str(""));
+                }
                 let style = ctx.as_str(args.get(1));
-                let formatted =
-                    format.format_time(time as i64, style.as_deref().unwrap_or("medium"));
+                let style = style.as_deref().unwrap_or("medium");
+                if style == "relative" && time <= 0.0 {
+                    return Ok(ctx.new_str(""));
+                }
+                let formatted = format.format_time(time as i64, style);
                 Ok(ctx.new_str(&formatted))
             });
             ctx.obj_set_str(module, "formatTime", format_time);
@@ -963,6 +971,7 @@ impl Panel {
             script: Script::with_options(name, sources, options),
             context,
             fields: lens.map(|_| (name.to_owned(), shown)),
+            has_badge: std::cell::Cell::new(true),
         }
     }
 
@@ -1062,7 +1071,18 @@ impl Panel {
 
     /// Optional short tab badge (at most 8 characters) returned by `module.exports.badge()`.
     pub fn tab_badge(&self) -> Option<String> {
-        let value = self.script.query("badge", []).ok()?;
+        if !self.has_badge.get() {
+            return None;
+        }
+        let value = match self.script.query("badge", []) {
+            Ok(value) => value,
+            Err(err) => {
+                if matches!(err.kind, rune_psychoscript::ErrorKind::Missing) {
+                    self.has_badge.set(false);
+                }
+                return None;
+            }
+        };
         let raw = match value {
             Data::String(text) => text,
             Data::Integer(n) if n > 0 => n.to_string(),

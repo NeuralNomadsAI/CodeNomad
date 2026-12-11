@@ -113,7 +113,6 @@ declare module "@rune/ui" {
     /** Accessible name when the visible label is a symbol (for example an icon glyph). */
     label?: string;
     disabled?: boolean;
-    primary?: boolean;
     onPress?: () => void;
   }
 
@@ -128,12 +127,14 @@ declare module "@rune/ui" {
   export type BadgeTone = "neutral" | "muted" | "accent" | "success" | "warning" | "danger";
 
   export interface BadgeProps {
+    label?: string;
     tone?: BadgeTone;
   }
 
   export interface SectionProps {
+    title?: string;
     open?: boolean;
-    count?: string;
+    count?: string | number;
     onToggle?: () => void;
   }
 
@@ -154,18 +155,31 @@ declare module "@rune/ui" {
   export interface ImageProps {
     target: ImageTarget;
     thumbnail?: boolean;
+    contain?: boolean;
     label: string;
     size?: number;
-    width?: number;
-    height?: number;
+  }
+
+  export interface ViewportPointerEvent {
+    x: number;
+    y: number;
+    button?: number;
+    dx?: number;
+    dy?: number;
+    delta?: number;
+    shift?: boolean;
+    ctrl?: boolean;
+    alt?: boolean;
+    meta?: boolean;
   }
 
   export interface ViewportProps {
     integration: string;
     label: string;
-    width?: number;
-    height?: number;
-    onInput?: (event: Record<string, unknown>) => void;
+    aspect?: number;
+    onPress?: (event: ViewportPointerEvent) => void;
+    onDrag?: (event: ViewportPointerEvent) => void;
+    onZoom?: (event: ViewportPointerEvent) => void;
   }
 
   export function col(children?: UiChildren): UiNode;
@@ -184,7 +198,9 @@ declare module "@rune/ui" {
   export function button(label: string, props?: ButtonProps): UiNode;
   export function choice(props: ChoiceProps): UiNode;
   export function badge(label: string, props?: BadgeProps): UiNode;
+  export function badge(props: BadgeProps): UiNode;
   export function section(title: string, props?: SectionProps, children?: UiChildren): UiNode;
+  export function section(props: SectionProps, children?: UiChildren): UiNode;
   export function field(props: FieldProps): UiNode;
   export function image(props: ImageProps, fallback?: UiChildren): UiNode;
   export function viewport(props: ViewportProps, fallback?: UiChildren): UiNode;
@@ -203,24 +219,26 @@ declare module "@codenomad" {
     wide: boolean;
   }
 
-  export type TimeFormatStyle = "time" | "date" | "relative";
+  export type TimeFormatStyle = "time" | "date" | "relative" | "medium";
 
   /** Current session context, language, appearance and layout. */
   export function context(): PanelContext;
   /** Fires whenever `context()` changes (session switch, theme, language, layout). */
   export const contextChanged: Signal<PanelContext>;
-  /** Localizes a Unix timestamp (ms) into `"time"`, `"date"`, or `"relative"` text. */
-  export function formatTime(ms: number, style?: TimeFormatStyle): string | null;
+  /** Localizes a Unix timestamp (ms) into `"time"`, `"date"`, `"relative"`, or `"medium"` text. */
+  export function formatTime(ms: number, style?: TimeFormatStyle): string;
 
   /** Available with `"panel.preferences"` permission. */
   export const preferences: {
-    get(): Promise<Record<string, unknown>>;
-    set(values: Record<string, unknown>): Promise<Record<string, unknown>>;
+    get(): Promise<Record<string, unknown> | null>;
+    set(values: Record<string, unknown>): Promise<"saved" | "invalid" | "too-large" | null>;
   };
 
   /** Available with `"panel.clipboard"` permission. */
   export const clipboard: {
-    writeText(text: string): Promise<"copied" | "invalid" | "too-large" | "unavailable">;
+    writeText(
+      input: string | { text: string },
+    ): Promise<"copied" | "invalid" | "too-large" | "unavailable">;
   };
 
   export type LinkTarget =
@@ -236,16 +254,16 @@ declare module "@codenomad" {
 
   /** Available with `"composer.prefill"` permission. */
   export const composer: {
-    prefill(input: { text: string }): Promise<"added" | "cancelled">;
+    prefill(input: { text: string; refs?: readonly Record<string, unknown>[] }): Promise<"added" | "invalid" | "cancelled">;
   };
 
   /** Available with `"panel.notes"` permission. */
   export const notes: {
-    get(): Promise<Record<string, unknown>>;
-    set(input: { text: string; revision: number }): Promise<Record<string, unknown>>;
-    list(input?: { cursor?: string }): Promise<Record<string, unknown>>;
-    delete(input: { sessionId: string; revision: number }): Promise<Record<string, unknown>>;
-    open(sessionId: string): Promise<void>;
+    get(): Promise<{ note: { text: string; revision: number } | null } | null>;
+    set(input: { text: string; revision: number; sessionID?: string }): Promise<Record<string, unknown> | null>;
+    list(cursor?: string): Promise<Record<string, unknown> | null>;
+    delete(input: { sessionID: string; revision: number }): Promise<{ status: "deleted" | "conflict" } | null>;
+    open(sessionID: string): Promise<{ opened: boolean; sessionID?: string } | null>;
     changed: Signal<void>;
   };
 
@@ -268,42 +286,60 @@ declare module "@codenomad" {
   }
 
   export const plugin: {
-    getData<T = unknown>(input?: { scope?: "session" | "global" }): Promise<PluginDataResponse<T>>;
-    action<T = unknown>(input: { action: string; payload?: unknown }): Promise<PluginActionResponse<T>>;
+    getData<T = unknown>(input?: { scope?: "session" | "global" }): Promise<PluginDataResponse<T> | null>;
+    action<T = unknown>(input: { action: string; payload?: unknown }): Promise<PluginActionResponse<T> | null>;
     changed: Signal<PluginChangedEvent>;
   };
 
   /** Available with `"session.images.read"` permission. */
   export const images: {
-    status(): Promise<Record<string, unknown>>;
-    list(): Promise<Record<string, unknown>>;
+    status(): Promise<Record<string, unknown> | null>;
+    list(cursor?: string): Promise<Record<string, unknown> | null>;
+    changed: Signal<void>;
   };
 
   /** Available with `"images.conversation"` permission. */
   export const conversation: {
-    status(): Promise<Record<string, unknown>>;
-    open(): Promise<Record<string, unknown>>;
-    startNew(): Promise<Record<string, unknown>>;
+    status(): Promise<Record<string, unknown> | null>;
+    open(): Promise<{ opened: boolean; created: boolean; sessionID: string | null } | null>;
+    startNew(): Promise<{ opened: boolean; created: boolean; sessionID: string | null } | null>;
   };
+
+  export interface WorkItemTarget {
+    kind: "issue" | "pullRequest";
+    number: number;
+    /** `"host/path"` string formed from `repository.host + "/" + repository.path`. */
+    repository: string;
+  }
 
   /** Available with `"repository.workItems.read"` permission. */
   export const workItems: {
-    list(input?: Record<string, unknown>): Promise<Record<string, unknown>>;
-    open(url: string): Promise<"opened" | "busy" | "unavailable">;
+    list(input: { kind: "issue" | "pullRequest"; query?: string; page?: number }): Promise<Record<string, unknown> | null>;
+    open(target: WorkItemTarget): Promise<"opened" | "busy" | "unavailable">;
   };
+
+  export type WorktreeOpenStatus =
+    | "opened"
+    | "current"
+    | "cancelled"
+    | "conflict"
+    | "no-session"
+    | "busy"
+    | "changed"
+    | "unavailable";
 
   /** Available with `"repository.worktrees.read"` / `"repository.worktrees.write"` permissions. */
   export const worktrees: {
-    list(): Promise<Record<string, unknown>>;
-    open(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+    list(): Promise<Record<string, unknown> | null>;
+    open(target: WorkItemTarget): Promise<WorktreeOpenStatus>;
     changed: Signal<void>;
   };
 
   /** Available with `"integration.viewport"` permission. */
   export const viewport: {
-    state(input: { integration: string }): Promise<Record<string, unknown>>;
-    frame(input: { integration: string; width?: number; height?: number }): Promise<Record<string, unknown>>;
-    input(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+    state(input: { integration: string }): Promise<Record<string, unknown> | null>;
+    frame(input: { integration: string; width?: number; height?: number }): Promise<Record<string, unknown> | null>;
+    input(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
     changed: Signal<{ integration: string; state?: Record<string, unknown> }>;
   };
 }

@@ -23,9 +23,15 @@ pub(super) type Modules = std::result::Result<Vec<(String, String)>, ()>;
 /// What a running panel asked that only the window can do.
 pub(super) enum LinkTarget {
     Url(String),
-    File { path: String, line: Option<u32> },
+    File {
+        path: String,
+        line: Option<u32>,
+    },
     Preview(String),
-    Sidecar(String),
+    Sidecar {
+        sidecar: codenomad_client::sidecars::SideCar,
+        backend: Backend,
+    },
 }
 
 pub(super) enum Request {
@@ -39,6 +45,35 @@ pub(super) enum Request {
 
 const MAX_CLIPBOARD_BYTES: usize = 64 * 1024;
 const LINK_OPEN_COOLDOWN_MS: u64 = 1_000;
+
+/// Monotonic milliseconds for link rate-limiting (immune to wall-clock steps backwards).
+fn monotonic_ms() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let perf = js_sys::Reflect::get(&js_sys::global(), &"performance".into()).ok();
+        let ms = perf
+            .and_then(|p| {
+                let now_fn = js_sys::Reflect::get(&p, &"now".into()).ok()?;
+                let func: js_sys::Function = now_fn.dyn_into().ok()?;
+                func.call0(&p).ok()?.as_f64()
+            })
+            .unwrap_or_else(js_sys::Date::now);
+        if ms.is_finite() && ms >= 0.0 {
+            ms as u64
+        } else {
+            0
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        EPOCH
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis() as u64
+    }
+}
 
 fn now_unix_ms() -> u64 {
     #[cfg(target_arch = "wasm32")]
@@ -123,37 +158,29 @@ pub(super) fn open_panel_link(s: &mut State, target: LinkTarget, done: Completer
             done.complete(if opened { "opened" } else { "unavailable" });
         }
         LinkTarget::Preview(url) => {
-            let sid = s.panel_scripts.session.borrow().clone();
-            let tab_key = s
-                .workspace
-                .as_ref()
-                .map(|ui| ui.active_key().to_owned())
-                .unwrap_or_default();
-            if let Some(sid) = sid {
-                crate::preview::open_session_preview(s, &sid, &tab_key, Some(&url), None, tx);
-                done.complete("opened");
-            } else {
+            let Some(sid) = crate::preview::active_session_id(s) else {
                 done.complete("unavailable");
-            }
-        }
-        LinkTarget::Sidecar(query) => {
-            if !crate::settings::can_pick_sidecar(s) {
+                return;
+            };
+            if crate::preview::active_backend(s).is_some_and(|b| b.client.pinned_transport()) {
                 done.complete("unavailable");
                 return;
             }
-            crate::settings::ensure_sidecars_loaded(s);
-            let found = crate::settings::sidecars_snapshot(s)
-                .into_iter()
-                .find(|sc| {
-                    sc.status.is_running()
-                        && (sc.id == query || sc.name.eq_ignore_ascii_case(&query))
-                });
-            if let Some(sidecar) = found {
-                let opened = crate::preview::open_sidecar(s, sidecar, tx);
-                done.complete(if opened { "opened" } else { "unavailable" });
-            } else {
-                done.complete("not-found");
+            if codenomad_client::previews::normalize_url(&url).is_err() {
+                done.complete("invalid");
+                return;
             }
+            let tab_key = crate::preview::active_tab_key(s);
+            crate::preview::open_session_preview(s, &sid, &tab_key, Some(&url), None, tx);
+            done.complete(if crate::preview::is_showing_for_active_session(s) {
+                "opened"
+            } else {
+                "unavailable"
+            });
+        }
+        LinkTarget::Sidecar { sidecar, backend } => {
+            let opened = crate::workspace::open_sidecar_in_tab(s, sidecar, Some(backend), tx);
+            done.complete(if opened { "opened" } else { "unavailable" });
         }
     }
 }
@@ -451,24 +478,57 @@ impl Services for Lent {
             return;
         }
         if method == Method::LinksOpen {
-            let url_arg = input.get("url").as_str();
-            let file_arg = input.get("file").as_str();
-            let preview_arg = input.get("preview").as_str();
-            let sidecar_arg = input.get("sidecar").as_str();
-            let present = usize::from(url_arg.is_some())
-                + usize::from(file_arg.is_some())
-                + usize::from(preview_arg.is_some())
-                + usize::from(sidecar_arg.is_some());
+            let url_val = input.get("url");
+            let file_val = input.get("file");
+            let preview_val = input.get("preview");
+            let sidecar_val = input.get("sidecar");
+            let present = usize::from(!matches!(url_val, Data::Nil))
+                + usize::from(!matches!(file_val, Data::Nil))
+                + usize::from(!matches!(preview_val, Data::Nil))
+                + usize::from(!matches!(sidecar_val, Data::Nil));
             if present != 1 {
                 done.complete("invalid");
                 return;
             }
-            let target = if let Some(raw_url) = url_arg {
+            if let Some(raw_sidecar) = sidecar_val.as_str() {
+                let query = raw_sidecar.trim();
+                if query.is_empty() || query.len() > 128 {
+                    done.complete("invalid");
+                    return;
+                }
+                let query = query.to_owned();
+                platform::spawn(async move {
+                    match codenomad_client::sidecars::list(&backend).await {
+                        Ok(list) => {
+                            let found = list.into_iter().find(|sc| {
+                                sc.status.is_running()
+                                    && (sc.id == query || sc.name.eq_ignore_ascii_case(&query))
+                            });
+                            if let Some(sidecar) = found {
+                                if !shared.closed.load(std::sync::atomic::Ordering::SeqCst) {
+                                    shared.requests.lock().unwrap().push(Request::OpenLink(
+                                        LinkTarget::Sidecar { sidecar, backend },
+                                        done,
+                                    ));
+                                } else {
+                                    done.complete("unavailable");
+                                }
+                            } else {
+                                done.complete("not-found");
+                            }
+                        }
+                        Err(_) => done.complete("unavailable"),
+                    }
+                    wake();
+                });
+                return;
+            }
+            let target = if let Some(raw_url) = url_val.as_str() {
                 let Some(url) = valid_http_url(raw_url) else {
                     done.complete("invalid");
                     return;
                 };
-                let now = now_unix_ms();
+                let now = monotonic_ms();
                 let mut last = shared.last_external_link_ms.lock().unwrap();
                 if last.is_some_and(|prev| now.saturating_sub(prev) < LINK_OPEN_COOLDOWN_MS) {
                     done.complete("rate-limited");
@@ -476,7 +536,7 @@ impl Services for Lent {
                 }
                 *last = Some(now);
                 LinkTarget::Url(url)
-            } else if let Some(raw_file) = file_arg {
+            } else if let Some(raw_file) = file_val.as_str() {
                 let Some(path) = valid_workspace_rel_path(raw_file) else {
                     done.complete("invalid");
                     return;
@@ -495,19 +555,12 @@ impl Services for Lent {
                     }
                 };
                 LinkTarget::File { path, line }
-            } else if let Some(raw_preview) = preview_arg {
+            } else if let Some(raw_preview) = preview_val.as_str() {
                 let Some(url) = valid_http_url(raw_preview) else {
                     done.complete("invalid");
                     return;
                 };
                 LinkTarget::Preview(url)
-            } else if let Some(raw_sidecar) = sidecar_arg {
-                let query = raw_sidecar.trim();
-                if query.is_empty() || query.len() > 128 {
-                    done.complete("invalid");
-                    return;
-                }
-                LinkTarget::Sidecar(query.to_owned())
             } else {
                 done.complete("invalid");
                 return;

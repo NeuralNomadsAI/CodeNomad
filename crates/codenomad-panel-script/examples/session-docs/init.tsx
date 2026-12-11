@@ -67,9 +67,11 @@ const openSections: Record<string, boolean> = {
 let copiedPath: string | null = null;
 let lastUpdatedAt = Date.now() - 17 * 60 * 1000;
 
-function copyPath(path: string) {
-  copiedPath = path;
-  codenomad.clipboard.writeText(path);
+async function copyPath(path: string) {
+  const result = await codenomad.clipboard.writeText(path);
+  if (result === "copied") {
+    copiedPath = path;
+  }
 }
 
 function openFile(path: string) {

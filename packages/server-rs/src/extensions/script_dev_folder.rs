@@ -3,9 +3,9 @@
 
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
+    fs::{self, File, Metadata},
     io::Read,
-    path::{Component, Path as FsPath, PathBuf},
+    path::{Path as FsPath, PathBuf},
 };
 
 use axum::{
@@ -23,7 +23,7 @@ use super::{
         AGENTS, MANIFEST, MODULE, MODULES, OPENCODE, Record, read, save, valid_files, valid_manifest, with_store_lock,
     },
 };
-use crate::{Shared, auth::Principal};
+use crate::{Shared, auth::Principal, files::paths};
 
 const REQUEST_LIMIT: usize = 4096;
 const MANIFEST_LIMIT: usize = 4096;
@@ -37,15 +37,35 @@ struct DevFolderRequest {
     enabled: Option<bool>,
 }
 
+fn is_symlink_or_reparse(meta: &Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT (0x400) catches NTFS directory junctions and mount points.
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 fn read_regular_utf8(path: &FsPath, limit: usize, utf8_err: Failure) -> Result<String, Failure> {
     let meta = fs::symlink_metadata(path).map_err(|_| INVALID)?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
+    if is_symlink_or_reparse(&meta) || !meta.is_file() {
         return Err(INVALID);
     }
     if meta.len() > limit as u64 {
         return Err(LIMIT);
     }
     let file = File::open(path).map_err(|_| INVALID)?;
+    let handle_meta = file.metadata().map_err(|_| INVALID)?;
+    if is_symlink_or_reparse(&handle_meta) || !handle_meta.is_file() {
+        return Err(INVALID);
+    }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     file.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| INVALID)?;
     if bytes.len() > limit {
@@ -55,59 +75,102 @@ fn read_regular_utf8(path: &FsPath, limit: usize, utf8_err: Failure) -> Result<S
 }
 
 fn collect_opencode_files(
-    dir: &FsPath,
-    prefix: &str,
-    depth: usize,
+    opencode_dir: &FsPath,
     files: &mut BTreeMap<String, String>,
     total: &mut usize,
+    budget: &mut usize,
 ) -> Result<(), Failure> {
-    if depth > 2 {
-        return Ok(());
-    }
-    let entries = fs::read_dir(dir).map_err(|_| INVALID)?;
-    let mut seen = 0usize;
-    for entry in entries {
-        seen += 1;
-        if seen > MAX_DIR_ENTRIES {
-            return Err(LIMIT);
-        }
+    let push_file =
+        |path: &FsPath, rel: String, files: &mut BTreeMap<String, String>, total: &mut usize| -> Result<(), Failure> {
+            if !OPENCODE.is_match(&rel) {
+                return Ok(());
+            }
+            if files.len() >= MODULES {
+                return Err(LIMIT);
+            }
+            let remaining = ZIP_LIMIT.saturating_sub(*total);
+            let text = read_regular_utf8(path, remaining, INVALID)?;
+            *total = total.saturating_add(text.len());
+            if *total > ZIP_LIMIT {
+                return Err(LIMIT);
+            }
+            files.insert(rel, text);
+            Ok(())
+        };
+
+    for entry in fs::read_dir(opencode_dir).map_err(|_| INVALID)? {
+        *budget = budget.checked_sub(1).ok_or(LIMIT)?;
         let entry = entry.map_err(|_| INVALID)?;
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
         let path = entry.path();
         let meta = fs::symlink_metadata(&path).map_err(|_| INVALID)?;
-        if meta.file_type().is_symlink() {
+        if is_symlink_or_reparse(&meta) {
             return Err(INVALID);
         }
-        let rel = format!("{prefix}/{name}");
-        if meta.is_dir() {
-            collect_opencode_files(&path, &rel, depth + 1, files, total)?;
-        } else if meta.is_file() && OPENCODE.is_match(&rel) {
-            if files.len() >= MODULES {
-                return Err(LIMIT);
+        if meta.is_file() {
+            push_file(&path, format!("opencode/{name}"), files, total)?;
+        } else if meta.is_dir() && name == "agents" {
+            for agent in fs::read_dir(&path).map_err(|_| INVALID)? {
+                *budget = budget.checked_sub(1).ok_or(LIMIT)?;
+                let agent = agent.map_err(|_| INVALID)?;
+                let Some(agent_name) = agent.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                let agent_path = agent.path();
+                let agent_meta = fs::symlink_metadata(&agent_path).map_err(|_| INVALID)?;
+                if is_symlink_or_reparse(&agent_meta) {
+                    return Err(INVALID);
+                }
+                if agent_meta.is_file() {
+                    push_file(&agent_path, format!("opencode/agents/{agent_name}"), files, total)?;
+                }
             }
-            let remaining = ZIP_LIMIT.saturating_sub(*total);
-            let text = read_regular_utf8(&path, remaining, INVALID)?;
-            *total = total.saturating_add(text.len());
-            if *total > ZIP_LIMIT {
-                return Err(LIMIT);
+        } else if meta.is_dir() && name == "skills" {
+            for skill in fs::read_dir(&path).map_err(|_| INVALID)? {
+                *budget = budget.checked_sub(1).ok_or(LIMIT)?;
+                let skill = skill.map_err(|_| INVALID)?;
+                let Some(skill_name) = skill.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                let skill_dir = skill.path();
+                let skill_meta = fs::symlink_metadata(&skill_dir).map_err(|_| INVALID)?;
+                if is_symlink_or_reparse(&skill_meta) {
+                    return Err(INVALID);
+                }
+                if skill_meta.is_dir() {
+                    let skill_file = skill_dir.join("SKILL.md");
+                    if let Ok(file_meta) = fs::symlink_metadata(&skill_file) {
+                        if is_symlink_or_reparse(&file_meta) || !file_meta.is_file() {
+                            return Err(INVALID);
+                        }
+                        push_file(&skill_file, format!("opencode/skills/{skill_name}/SKILL.md"), files, total)?;
+                    }
+                }
             }
-            files.insert(rel, text);
         }
     }
     Ok(())
 }
 
-pub(super) fn read_dev_folder(root: &FsPath) -> Result<Record, Failure> {
-    if !root.is_absolute() || root.components().any(|c| matches!(c, Component::ParentDir)) {
+pub(super) fn read_dev_folder(scope: &FsPath, raw_path: &str) -> Result<Record, Failure> {
+    if !paths::local_absolute(raw_path) {
+        return Err(INVALID);
+    }
+    let root = FsPath::new(raw_path);
+    if !paths::under(scope, root) {
         return Err(INVALID);
     }
     let root_meta = fs::symlink_metadata(root).map_err(|_| INVALID)?;
-    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+    if is_symlink_or_reparse(&root_meta) || !root_meta.is_dir() {
         return Err(INVALID);
     }
-    let manifest_raw = read_regular_utf8(&root.join("manifest.json"), MANIFEST_LIMIT, MANIFEST)?;
+    let canonical = paths::canonical(scope, root).ok_or(INVALID)?;
+    if !paths::under(scope, &canonical) {
+        return Err(INVALID);
+    }
+    let manifest_raw = read_regular_utf8(&canonical.join("manifest.json"), MANIFEST_LIMIT, MANIFEST)?;
     let mut manifest: Manifest = serde_json::from_str(&manifest_raw).map_err(|_| MANIFEST)?;
     manifest.name = manifest.name.trim().into();
     manifest.author = manifest.author.trim().into();
@@ -118,14 +181,10 @@ pub(super) fn read_dev_folder(root: &FsPath) -> Result<Record, Failure> {
 
     let mut files = BTreeMap::new();
     let mut total = manifest_raw.len();
-    let entries = fs::read_dir(root).map_err(|_| INVALID)?;
-    let mut seen = 0usize;
+    let mut budget = MAX_DIR_ENTRIES;
     let wants_agents = manifest.permissions.iter().any(|p| p == AGENTS);
-    for entry in entries {
-        seen += 1;
-        if seen > MAX_DIR_ENTRIES {
-            return Err(LIMIT);
-        }
+    for entry in fs::read_dir(&canonical).map_err(|_| INVALID)? {
+        budget = budget.checked_sub(1).ok_or(LIMIT)?;
         let entry = entry.map_err(|_| INVALID)?;
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
@@ -136,7 +195,7 @@ pub(super) fn read_dev_folder(root: &FsPath) -> Result<Record, Failure> {
         let path = entry.path();
         let meta = fs::symlink_metadata(&path).map_err(|_| INVALID)?;
         if MODULE.is_match(&name) {
-            if meta.file_type().is_symlink() || !meta.is_file() {
+            if is_symlink_or_reparse(&meta) || !meta.is_file() {
                 return Err(INVALID);
             }
             if files.len() >= MODULES {
@@ -150,10 +209,10 @@ pub(super) fn read_dev_folder(root: &FsPath) -> Result<Record, Failure> {
             }
             files.insert(name, text);
         } else if name == "opencode" && wants_agents {
-            if meta.file_type().is_symlink() || !meta.is_dir() {
+            if is_symlink_or_reparse(&meta) || !meta.is_dir() {
                 return Err(INVALID);
             }
-            collect_opencode_files(&path, "opencode", 0, &mut files, &mut total)?;
+            collect_opencode_files(&path, &mut files, &mut total, &mut budget)?;
         }
     }
 
@@ -174,7 +233,7 @@ pub(super) fn read_dev_folder(root: &FsPath) -> Result<Record, Failure> {
     }
     let digest = format!("{:x}", hasher.finalize());
 
-    Ok(Record { manifest, files, digest, enabled: false, preferences: json!({}) })
+    Ok(Record { manifest, files, digest, enabled: false, preferences: json!({}), plugin_id: None })
 }
 
 pub(super) async fn dev_folder(
@@ -189,15 +248,15 @@ pub(super) async fn dev_folder(
                 return Err(DISABLED);
             }
             let body: DevFolderRequest = payload(req, REQUEST_LIMIT).await?;
-            let path = body.path.trim();
+            let path = body.path.trim().to_owned();
             if path.is_empty() {
                 return Err(INVALID);
             }
-            let folder = PathBuf::from(path);
+            let scope = app.scope.clone();
             let permit = app.extension_jobs.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?;
             let record = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                read_dev_folder(&folder)
+                read_dev_folder(&scope, &path)
             })
             .await
             .map_err(|_| UNAVAILABLE)??;
@@ -268,7 +327,7 @@ mod tests {
         })
     }
 
-    fn make_test_app(data_dir: &FsPath) -> Shared {
+    fn make_test_app(data_dir: &FsPath, scope: &FsPath) -> Shared {
         let auth = crate::auth::Auth::new(crate::auth::Settings {
             username: crate::auth::DEFAULT_USERNAME.into(),
             password: None,
@@ -289,7 +348,7 @@ mod tests {
             auth,
             0,
             data_dir.to_path_buf(),
-            data_dir.to_path_buf(),
+            scope.to_path_buf(),
             false,
             settings,
             Value::Null,
@@ -301,31 +360,44 @@ mod tests {
     }
 
     #[test]
-    fn reads_unpacked_folder_ignores_non_module_files_and_rejects_relative_path() {
+    fn reads_unpacked_folder_and_enforces_local_absolute_and_scope() {
         let root = crate::shared::test_dir("dev-folder-read");
-        fs::create_dir_all(&root).unwrap();
-        fs::write(
-            root.join("manifest.json"),
-            serde_json::to_string_pretty(&sample_manifest(&["session.context", "panel.clipboard", "panel.links"]))
-                .unwrap(),
-        )
-        .unwrap();
-        fs::write(
-            root.join("init.tsx"),
-            "const ui = require('@rune/ui'); module.exports = { render() { return ui.text('ok'); } };",
-        )
-        .unwrap();
+        let panel_dir = root.join("panel");
+        let outside_dir = crate::shared::test_dir("dev-folder-outside");
+        fs::create_dir_all(&panel_dir).unwrap();
+        fs::create_dir_all(&outside_dir).unwrap();
+        for dir in [&panel_dir, &outside_dir] {
+            fs::write(
+                dir.join("manifest.json"),
+                serde_json::to_string_pretty(&sample_manifest(&["session.context", "panel.clipboard", "panel.links"]))
+                    .unwrap(),
+            )
+            .unwrap();
+            fs::write(
+                dir.join("init.tsx"),
+                "const ui = require('@rune/ui'); module.exports = { render() { return ui.text('ok'); } };",
+            )
+            .unwrap();
+        }
         // Extra dev files beside modules (e.g. preview.json, README.md) are ignored cleanly.
-        fs::write(root.join("preview.json"), "{\"context\":{\"sessionId\":\"ses_1\"}}").unwrap();
-        fs::write(root.join("README.md"), "# Dev Panel").unwrap();
+        fs::write(panel_dir.join("preview.json"), "{\"context\":{\"sessionId\":\"ses_1\"}}").unwrap();
+        fs::write(panel_dir.join("README.md"), "# Dev Panel").unwrap();
 
-        let record = read_dev_folder(&root).unwrap();
-        let _ = fs::remove_dir_all(&root);
+        let canonical_scope = dunce::canonicalize(&root).unwrap();
+        let record = read_dev_folder(&canonical_scope, panel_dir.to_str().unwrap()).unwrap();
         assert_eq!(record.manifest.id, "demo.devpanel");
         assert!(record.files.contains_key("init.tsx"));
         assert!(!record.files.contains_key("preview.json"));
         assert!(!record.files.contains_key("README.md"));
-        assert!(read_dev_folder(FsPath::new("relative/path")).is_err());
+
+        // Rejects relative paths, UNC/device paths, and folders outside app.scope.
+        assert!(read_dev_folder(&canonical_scope, "relative/path").is_err());
+        assert!(read_dev_folder(&canonical_scope, r"\\server\share\panel").is_err());
+        assert!(read_dev_folder(&canonical_scope, r"\\.\pipe\panel").is_err());
+        assert!(read_dev_folder(&canonical_scope, outside_dir.to_str().unwrap()).is_err());
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside_dir);
     }
 
     #[tokio::test]
@@ -342,7 +414,8 @@ mod tests {
         .unwrap();
         fs::write(panel_dir.join("init.tsx"), "module.exports = { render() { return null; } };").unwrap();
 
-        let app = make_test_app(&data_dir);
+        let canonical_root = dunce::canonicalize(&root).unwrap();
+        let app = make_test_app(&data_dir, &canonical_root);
         let principal = Principal(tokio_util::sync::CancellationToken::new());
         let router = super::super::scripts::routes().layer(Extension(principal)).with_state(app.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

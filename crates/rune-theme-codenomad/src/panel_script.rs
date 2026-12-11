@@ -41,9 +41,15 @@ pub fn section<S: 'static>(
     let click = toggle.clone();
     let key_toggle = toggle;
 
+    let count = count.map(str::trim).filter(|c| !c.is_empty());
+    let a11y_label = match count {
+        Some(count) => format!("{title} ({count})"),
+        None => title.to_owned(),
+    };
+
     let mut header = row()
         .role("button")
-        .label(title)
+        .label(a11y_label)
         .expanded(open)
         .focusable(true)
         .items_center()
@@ -63,8 +69,13 @@ pub fn section<S: 'static>(
                 .a11y_hidden(),
         );
 
-    if let Some(count) = count.filter(|c| !c.trim().is_empty()) {
-        header = header.child(Chip::new(count).tone(ChipTone::Metadata).build());
+    if let Some(count) = count {
+        header = header.child(
+            Chip::new(count)
+                .tone(ChipTone::Metadata)
+                .hide_inner_text()
+                .build(),
+        );
     }
 
     let mut container = col().gap(t.space(Space::Xs).px()).child(header);

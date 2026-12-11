@@ -1,8 +1,7 @@
 {
   "context": {
     "sessionId": "ses_preview_demo",
-    "locale": "en",
-    "dark": true
+    "locale": "en"
   },
   "calls": {
     "clipboard.writeText": "copied",
