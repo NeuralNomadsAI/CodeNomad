@@ -16,6 +16,7 @@ use std::{
 };
 
 const CHILD_CONCURRENCY: usize = 6;
+const PENDING_CONCURRENCY: usize = CHILD_CONCURRENCY / 2;
 const COORDINATOR_PAGE_LIMIT: usize = 4;
 
 async fn join_all<T, F: Future<Output = T>>(futures: Vec<F>) -> Vec<T> {
@@ -277,21 +278,38 @@ pub(in crate::missions) async fn observe(
         .await
         .and_then(std::result::Result::ok)
         .unwrap_or_default();
+    let mut linked = Vec::with_capacity(links.len());
+    for task in tasks {
+        if let Some((_, id)) = links.remove(&task.key) {
+            linked.push((task.key.clone(), id));
+        }
+    }
+    let mut seen_probe = HashSet::new();
+    let to_probe: Vec<&str> = linked
+        .iter()
+        .filter_map(|(_, id)| {
+            let child = children[id];
+            (child.request.is_none() && !child.requests_observed && seen_probe.insert(*id))
+                .then_some(*id)
+        })
+        .collect();
+    let observed_pending = pending_all(backend, &to_probe, reads, signal).await;
     let mut evidence = Evidence::default();
-    for (key, (_, id)) in links {
+    for (key, id) in linked {
         evidence.links.insert(key.clone(), id.to_owned());
         let child = children[id];
         let mut state = child.request;
-        if state.is_none() && !child.requests_observed {
-            if let Some((observed, request)) = pending(backend, id, reads, signal).await {
-                state = Some(observed);
-                evidence.questions.push(MissionQuestion {
-                    request,
-                    actor_session_id: coordinator.to_owned(),
-                    coordinator_child: Some(id.to_owned()),
-                    decision_tasks: Vec::new(),
-                });
-            }
+        if state.is_none()
+            && !child.requests_observed
+            && let Some((observed, request)) = observed_pending.get(id)
+        {
+            state = Some(*observed);
+            evidence.questions.push(MissionQuestion {
+                request: request.clone(),
+                actor_session_id: coordinator.to_owned(),
+                coordinator_child: Some(id.to_owned()),
+                decision_tasks: Vec::new(),
+            });
         }
         if let Some(state) = state.or_else(|| {
             (!active["data"][id].is_null() && active["data"][id] != false)
@@ -311,7 +329,8 @@ pub(in crate::missions) async fn fill_unknown_actors(
     reads: &Reads,
     signal: &CancelSignal,
 ) {
-    let missing: HashSet<_> = marks
+    let mut seen = HashSet::new();
+    let missing: Vec<&str> = marks
         .iter()
         .filter(|task| task.live())
         .filter_map(|task| task.actor_session_id.as_deref())
@@ -322,6 +341,7 @@ pub(in crate::missions) async fn fill_unknown_actors(
                 && actors
                     .get(*id)
                     .is_none_or(|state| *state == ActorState::Unknown)
+                && seen.insert(*id)
         })
         .collect();
     if missing.is_empty() {
@@ -332,10 +352,11 @@ pub(in crate::missions) async fn fill_unknown_actors(
         .await
         .and_then(std::result::Result::ok)
         .unwrap_or_default();
+    let observed_pending = pending_all(backend, &missing, reads, signal).await;
     for id in missing {
-        let state = pending(backend, id, reads, signal)
-            .await
-            .map(|(state, _)| state)
+        let state = observed_pending
+            .get(id)
+            .map(|(state, _)| *state)
             .or_else(|| {
                 (!active["data"][id].is_null() && active["data"][id] != false)
                     .then_some(ActorState::Running)
@@ -344,6 +365,44 @@ pub(in crate::missions) async fn fill_unknown_actors(
             actors.insert(id.to_owned(), state);
         }
     }
+}
+
+async fn pending_all<'a>(
+    backend: &Backend,
+    children: &[&'a str],
+    reads: &Reads,
+    signal: &CancelSignal,
+) -> HashMap<&'a str, (ActorState, RequestIdentity)> {
+    if children.is_empty() || signal.is_cancelled() {
+        return HashMap::new();
+    }
+    let workers = PENDING_CONCURRENCY.min(children.len());
+    let next = AtomicUsize::new(0);
+    let batches = join_all(
+        (0..workers)
+            .map(|_| {
+                let next = &next;
+                async move {
+                    let mut found = Vec::new();
+                    loop {
+                        if signal.is_cancelled() {
+                            break;
+                        }
+                        let idx = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&id) = children.get(idx) else {
+                            break;
+                        };
+                        if let Some(observed) = pending(backend, id, reads, signal).await {
+                            found.push((id, observed));
+                        }
+                    }
+                    found
+                }
+            })
+            .collect(),
+    )
+    .await;
+    batches.into_iter().flatten().collect()
 }
 
 async fn pending(
@@ -359,22 +418,49 @@ async fn pending(
         id,
         form,
     };
-    if let Some(first) = signal
-        .with_background(reads, binding.permissions_snapshot())
-        .await
-        .flatten()
-        .and_then(|permissions| permissions.into_iter().next())
-    {
-        return Some((ActorState::Permission, identity(first.id, false)));
-    }
-    let path = format!("session/{child}/form");
-    let response = signal
-        .with_background(reads, backend.control_get(&path))
-        .await?
-        .ok()?;
-    let forms = codenomad_client::agent_api::forms(&response, child).ok()?;
-    let first = forms.into_iter().next()?;
-    Some((ActorState::Form, identity(first.id, true)))
+    let mut permissions = std::pin::pin!(async {
+        signal
+            .with_background(reads, binding.permissions_snapshot())
+            .await
+            .flatten()
+            .and_then(|permissions| permissions.into_iter().next())
+            .map(|first| (ActorState::Permission, identity(first.id, false)))
+    });
+    let mut form = std::pin::pin!(async {
+        let path = format!("session/{child}/form");
+        let response = signal
+            .with_background(reads, backend.control_get(&path))
+            .await?
+            .ok()?;
+        let forms = codenomad_client::agent_api::forms(&response, child).ok()?;
+        let first = forms.into_iter().next()?;
+        Some((ActorState::Form, identity(first.id, true)))
+    });
+    let mut permissions_done = false;
+    let mut form_result: Option<Option<(ActorState, RequestIdentity)>> = None;
+    poll_fn(|cx| {
+        if !permissions_done {
+            if let Poll::Ready(result) = permissions.as_mut().poll(cx) {
+                if let Some(permission) = result {
+                    return Poll::Ready(Some(permission));
+                }
+                permissions_done = true;
+                if let Some(form) = form_result.take() {
+                    return Poll::Ready(form);
+                }
+            }
+        }
+        if form_result.is_none() {
+            if let Poll::Ready(result) = form.as_mut().poll(cx) {
+                if permissions_done {
+                    return Poll::Ready(result);
+                }
+                form_result = Some(result);
+            }
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 fn created_at(message: &Value) -> u64 {
@@ -845,6 +931,300 @@ mod tests {
             assert_eq!(evidence.links.len(), 8);
             assert_eq!(evidence.states.get("t1"), Some(&ActorState::Running));
             server.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn pending_reads_overlap_and_run_with_bounded_concurrency_preserving_order_and_errors() {
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let backend = http.backend.clone();
+            let in_flight = Arc::new(AtomicUsize::new(0));
+            let max_in_flight = Arc::new(AtomicUsize::new(0));
+            let in_flight_srv = Arc::clone(&in_flight);
+            let max_in_flight_srv = Arc::clone(&max_in_flight);
+
+            let server = tokio::spawn(async move {
+                loop {
+                    let req = http.accept().await;
+                    let in_flight = Arc::clone(&in_flight_srv);
+                    let max_in_flight = Arc::clone(&max_in_flight_srv);
+                    tokio::spawn(async move {
+                        if req.header.contains("/ses_coord/message?limit=100") {
+                            let _ = req.try_reply(200, json!({"data": []})).await;
+                            return;
+                        }
+                        if req.header.contains("/session/active ") {
+                            let _ = req.try_reply(200, json!({"data": {"ses_t3": true}})).await;
+                            return;
+                        }
+                        let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_in_flight.fetch_max(current, Ordering::SeqCst);
+
+                        let (delay_ms, status, body) = if req.header.contains("/ses_t1/permission")
+                        {
+                            (
+                                100,
+                                200,
+                                json!({"data":[{"id":"perm_1","sessionID":"ses_t1","action":"edit","resources":["a.rs"]}]}),
+                            )
+                        } else if req.header.contains("/ses_t1/form") {
+                            (
+                                10,
+                                200,
+                                json!({"data":[{"id":"form_1","sessionID":"ses_t1","title":"Q1","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                            )
+                        } else if req.header.contains("/ses_t2/permission") {
+                            (100, 500, json!({"error":"boom"}))
+                        } else if req.header.contains("/ses_t2/form") {
+                            (
+                                100,
+                                200,
+                                json!({"data":[{"id":"form_2","sessionID":"ses_t2","title":"Q2","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                            )
+                        } else if req.header.contains("/ses_t3/permission") {
+                            (100, 200, json!({"data":[]}))
+                        } else if req.header.contains("/ses_t3/form") {
+                            (100, 500, json!({"error":"boom"}))
+                        } else if req.header.contains("/ses_t4/permission") {
+                            (120, 200, json!({"data":[]}))
+                        } else if req.header.contains("/ses_t4/form") {
+                            (
+                                120,
+                                200,
+                                json!({"data":[{"id":"form_4","sessionID":"ses_t4","title":"Q4","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                            )
+                        } else if req.header.contains("/ses_t5/permission")
+                            || req.header.contains("/ses_t5/form")
+                        {
+                            (100, 200, json!({"data":[]}))
+                        } else if req.header.contains("/ses_t6/permission") {
+                            (
+                                20,
+                                200,
+                                json!({"data":[{"id":"perm_6","sessionID":"ses_t6","action":"bash","resources":["ls"]}]}),
+                            )
+                        } else if req.header.contains("/ses_t6/form") {
+                            (120, 200, json!({"data":[]}))
+                        } else {
+                            panic!("unexpected request: {}", req.header);
+                        };
+
+                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                        let _ = req.try_reply(status, body).await;
+                        in_flight.fetch_sub(1, Ordering::SeqCst);
+                    });
+                }
+            });
+
+            let tasks: Vec<TaskMark> = (1..=6)
+                .map(|i| {
+                    serde_json::from_value(
+                        json!({"id":format!("id_{i}"),"key":format!("t{i}"),"status":"ready","updatedAt":1}),
+                    )
+                    .unwrap()
+                })
+                .collect();
+            let children: Vec<NativeChild> = (1..=6)
+                .map(|i| NativeChild {
+                    session_id: format!("ses_t{i}"),
+                    request: None,
+                    requests_observed: false,
+                })
+                .collect();
+            let prior: HashMap<String, String> = (1..=6)
+                .map(|i| (format!("t{i}"), format!("ses_t{i}")))
+                .collect();
+
+            let (_cancel, signal) = CancelToken::new();
+            let started = Instant::now();
+            let evidence = observe(
+                &backend,
+                "msn",
+                "ses_coord",
+                &tasks,
+                &children,
+                &prior,
+                &Reads::default(),
+                &signal,
+            )
+            .await;
+            let elapsed = started.elapsed();
+            server.abort();
+
+            let observed_max = max_in_flight.load(Ordering::SeqCst);
+            assert!(
+                observed_max >= 2 && observed_max <= CHILD_CONCURRENCY,
+                "expected bounded pending concurrency (2..={CHILD_CONCURRENCY}), observed {observed_max}"
+            );
+            assert!(
+                elapsed < Duration::from_millis(850),
+                "expected concurrent pending reads faster than sequential (~960ms), took {elapsed:?}"
+            );
+
+            assert_eq!(evidence.states.get("t1"), Some(&ActorState::Permission));
+            assert_eq!(evidence.states.get("t2"), Some(&ActorState::Form));
+            assert_eq!(evidence.states.get("t3"), Some(&ActorState::Running));
+            assert_eq!(evidence.states.get("t4"), Some(&ActorState::Form));
+            assert_eq!(evidence.states.get("t5"), None);
+            assert_eq!(evidence.states.get("t6"), Some(&ActorState::Permission));
+
+            let question_sessions: Vec<&str> = evidence
+                .questions
+                .iter()
+                .map(|q| q.request.session_id.as_str())
+                .collect();
+            assert_eq!(
+                question_sessions,
+                vec!["ses_t1", "ses_t2", "ses_t4", "ses_t6"],
+                "evidence.questions must preserve exact task order despite out-of-order completion"
+            );
+            let question_ids: Vec<&str> = evidence
+                .questions
+                .iter()
+                .map(|q| q.request.id.as_str())
+                .collect();
+            assert_eq!(question_ids, vec!["perm_1", "form_2", "form_4", "perm_6"]);
+        });
+    }
+
+    #[test]
+    fn fill_unknown_actors_runs_pending_reads_concurrently_within_reads_budget_and_cancels() {
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let backend = http.backend.clone();
+            let in_flight = Arc::new(AtomicUsize::new(0));
+            let max_in_flight = Arc::new(AtomicUsize::new(0));
+            let in_flight_srv = Arc::clone(&in_flight);
+            let max_in_flight_srv = Arc::clone(&max_in_flight);
+
+            let server = tokio::spawn(async move {
+                loop {
+                    let req = http.accept().await;
+                    let in_flight = Arc::clone(&in_flight_srv);
+                    let max_in_flight = Arc::clone(&max_in_flight_srv);
+                    tokio::spawn(async move {
+                        if req.header.contains("/session/active ") {
+                            let _ = req.try_reply(200, json!({"data": {"ses_a3": true}})).await;
+                            return;
+                        }
+                        let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_in_flight.fetch_max(current, Ordering::SeqCst);
+
+                        let (delay_ms, status, body) = if req.header.contains("/ses_a1/permission")
+                        {
+                            (
+                                80,
+                                200,
+                                json!({"data":[{"id":"p1","sessionID":"ses_a1","action":"edit","resources":["a.rs"]}]}),
+                            )
+                        } else if req.header.contains("/ses_a1/form") {
+                            (
+                                10,
+                                200,
+                                json!({"data":[{"id":"f1","sessionID":"ses_a1","title":"Q1","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                            )
+                        } else if req.header.contains("/ses_a2/permission") {
+                            (80, 500, json!({"error":"err"}))
+                        } else if req.header.contains("/ses_a2/form") {
+                            (
+                                80,
+                                200,
+                                json!({"data":[{"id":"f2","sessionID":"ses_a2","title":"Q","fields":[{"type":"text","name":"n","label":"N"}]}]}),
+                            )
+                        } else if req.header.contains("/ses_a3/form") {
+                            (80, 500, json!({"error":"err"}))
+                        } else {
+                            (80, 200, json!({"data":[]}))
+                        };
+
+                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                        let _ = req.try_reply(status, body).await;
+                        in_flight.fetch_sub(1, Ordering::SeqCst);
+                    });
+                }
+            });
+
+            let marks: Vec<TaskMark> = (1..=6)
+                .map(|i| {
+                    serde_json::from_value(json!({
+                        "id": format!("id_{i}"),
+                        "key": format!("k{i}"),
+                        "status": "ready",
+                        "updatedAt": 1,
+                        "actorSessionId": format!("ses_a{i}")
+                    }))
+                    .unwrap()
+                })
+                .collect();
+            let mut actors = HashMap::new();
+            let (_cancel, signal) = CancelToken::new();
+            let reads = Reads::with_shared_limit(4);
+            let started = Instant::now();
+            fill_unknown_actors(&backend, "ses_coord", &marks, &mut actors, &reads, &signal).await;
+            let elapsed = started.elapsed();
+            server.abort();
+
+            let observed_max = max_in_flight.load(Ordering::SeqCst);
+            assert!(
+                observed_max >= 2 && observed_max <= 4,
+                "expected bounded concurrency within Reads budget (2..=4), observed {observed_max}"
+            );
+            assert!(
+                elapsed < Duration::from_millis(750),
+                "expected concurrent fill_unknown_actors faster than sequential (~880ms), took {elapsed:?}"
+            );
+            assert_eq!(actors.get("ses_a1"), Some(&ActorState::Permission));
+            assert_eq!(actors.get("ses_a2"), Some(&ActorState::Form));
+            assert_eq!(actors.get("ses_a3"), Some(&ActorState::Running));
+            assert_eq!(actors.get("ses_a4"), None);
+            assert_eq!(actors.get("ses_a5"), None);
+            assert_eq!(actors.get("ses_a6"), None);
+
+            // Verify cancellation aborts in-flight pending reads promptly.
+            let stalled_http = Http::new().await;
+            let stalled_backend = stalled_http.backend.clone();
+            let stalled_server = tokio::spawn(async move {
+                let mut held = Vec::new();
+                loop {
+                    let req = stalled_http.accept().await;
+                    if req.header.contains("/session/active ") {
+                        let _ = req.try_reply(200, json!({"data": {}})).await;
+                    } else {
+                        held.push(req);
+                    }
+                }
+            });
+            let (cancel, cancel_signal) = CancelToken::new();
+            let cancel_task = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                cancel.cancel();
+            });
+            let mut cancelled_actors = HashMap::new();
+            let cancel_started = Instant::now();
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                fill_unknown_actors(
+                    &stalled_backend,
+                    "ses_coord",
+                    &marks,
+                    &mut cancelled_actors,
+                    &Reads::default(),
+                    &cancel_signal,
+                ),
+            )
+            .await
+            .expect("fill_unknown_actors must stop promptly when cancelled");
+            assert!(cancel_started.elapsed() < Duration::from_secs(1));
+            assert!(cancelled_actors.is_empty());
+            cancel_task.await.unwrap();
+            stalled_server.abort();
         });
     }
 }
