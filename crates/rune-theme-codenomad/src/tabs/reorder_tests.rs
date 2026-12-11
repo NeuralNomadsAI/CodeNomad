@@ -15,6 +15,7 @@ struct StripApp {
     locale: &'static str,
     touch: bool,
     dark: bool,
+    busy: bool,
     strip: TabStripState,
 }
 
@@ -31,6 +32,7 @@ impl StripApp {
             locale,
             touch: false,
             dark,
+            busy: false,
             strip: TabStripState::new(),
         }
     }
@@ -70,6 +72,7 @@ fn view(s: &StripApp, cx: &mut Cx<StripApp>) -> El {
                 state: &s.strip,
                 state_mut: |s: &mut StripApp| &mut s.strip,
                 can_reorder: !s.touch && descriptors.len() > 1,
+                can_select: |s: &StripApp| !s.busy,
                 on_move: Rc::new(|s: &mut StripApp, from, target, after, tx| {
                     let Some(from_idx) = s.tabs.iter().position(|(id, _)| id == from) else {
                         return;
@@ -468,6 +471,42 @@ fn keyboard_alt_shift_arrows_reorder_tabs_in_ltr_and_rtl() {
     });
     rtl.frame(1.0 / 60.0);
     assert_eq!(rtl.state.order(), ["tab-1", "tab-0", "tab-2"]);
+}
+
+#[test]
+fn arrow_navigation_preserves_focus_when_selection_is_blocked() {
+    let focused_key = |rt: &Runtime<StripApp>| {
+        rt.elements()
+            .iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key.clone())
+    };
+    let mut app = StripApp::new("en", false, 3);
+    app.busy = true;
+    let mut rt = runtime(app, 800.0);
+    rt.update(|_, tx| tx.focus("t-tab-0", true));
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent {
+        key: Key::Right,
+        mods: Mods::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.active, "tab-0");
+    assert_eq!(
+        focused_key(&rt).as_deref(),
+        Some("t-tab-0"),
+        "focus must stay on the active tab when selection is blocked"
+    );
+
+    rt.state.busy = false;
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent {
+        key: Key::Right,
+        mods: Mods::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.active, "tab-1");
+    assert_eq!(focused_key(&rt).as_deref(), Some("t-tab-1"));
 }
 
 #[test]

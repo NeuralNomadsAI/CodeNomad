@@ -143,6 +143,7 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         state: &s.shell.tab_strip,
         state_mut: |s: &mut State| &mut s.shell.tab_strip,
         can_reorder: !touch && !busy(s) && ui.entries.len() > 1,
+        can_select: |s: &State| !busy(s),
         on_move: std::rc::Rc::new(|s: &mut State, tab_id, target_id, after, tx| {
             super::tabs::move_tab(s, tab_id, target_id, after, tx);
         }),

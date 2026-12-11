@@ -19,6 +19,7 @@ pub struct StripInteraction<'a, S> {
     pub state: &'a scroll::TabStripState,
     pub state_mut: fn(&mut S) -> &mut scroll::TabStripState,
     pub can_reorder: bool,
+    pub can_select: fn(&S) -> bool,
     pub on_move: Rc<dyn Fn(&mut S, &str, &str, bool, &mut Tx)>,
     pub on_tab_context: Option<(&'a [&'a str], TabContext<S>)>,
     pub on_new_context: Option<fn(&mut S, &mut Tx)>,
@@ -261,6 +262,7 @@ pub(super) fn strip_inner<S: 'static>(
         .filter(|ix| ix.can_reorder)
         .map(|ix| (ix.state_mut, ix.on_move.clone()));
     let key_cancel = interaction.as_ref().map(|ix| ix.state_mut);
+    let key_can_select = interaction.as_ref().map(|ix| ix.can_select);
     let list = rune::row()
         .key("project-tabs-list")
         .role("tablist")
@@ -303,6 +305,9 @@ pub(super) fn strip_inner<S: 'static>(
                     true
                 }
                 scroll::TabKeyAction::Select { index, .. } => {
+                    if key_can_select.is_some_and(|can| !can(s)) {
+                        return true;
+                    }
                     select(s, &ids[index], tx);
                     let key = format!("t-{}", ids[index]);
                     tx.focus(key.clone(), true);

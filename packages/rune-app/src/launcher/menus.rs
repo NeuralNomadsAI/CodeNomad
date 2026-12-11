@@ -167,6 +167,94 @@ pub(crate) fn current_recent_rows(s: &State) -> Option<Vec<serde_json::Value>> {
         })
 }
 
+fn same_recent_path(left: &str, right: &str) -> bool {
+    codenomad_client::same_server_path(left, right) || left == right
+}
+
+fn merge_recent_folders_diff(
+    expected: &[serde_json::Value],
+    next_rows: &[serde_json::Value],
+    mut current: Vec<serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    fn row_path(row: &serde_json::Value) -> Option<&str> {
+        row.get("path").and_then(serde_json::Value::as_str)
+    }
+    // 1. Propagate removals (present in expected, absent in next_rows).
+    for old in expected {
+        let Some(old_path) = row_path(old) else {
+            continue;
+        };
+        let still_present = next_rows
+            .iter()
+            .any(|row| row_path(row).is_some_and(|p| same_recent_path(p, old_path)));
+        if !still_present {
+            current.retain(|row| !row_path(row).is_some_and(|p| same_recent_path(p, old_path)));
+        }
+    }
+    // 2. Propagate projectName edits and newly added rows.
+    let mut additions = Vec::new();
+    for next in next_rows {
+        let Some(next_path) = row_path(next) else {
+            continue;
+        };
+        let prev = expected
+            .iter()
+            .find(|row| row_path(row).is_some_and(|p| same_recent_path(p, next_path)));
+        match prev {
+            Some(old) => {
+                if old.get("projectName") != next.get("projectName") {
+                    for target in current
+                        .iter_mut()
+                        .filter(|row| row_path(row).is_some_and(|p| same_recent_path(p, next_path)))
+                    {
+                        if let Some(obj) = target.as_object_mut() {
+                            match next.get("projectName") {
+                                Some(name) => {
+                                    obj.insert("projectName".into(), name.clone());
+                                }
+                                None => {
+                                    obj.remove("projectName");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            None => {
+                let mut matched_current = false;
+                for target in current
+                    .iter_mut()
+                    .filter(|row| row_path(row).is_some_and(|p| same_recent_path(p, next_path)))
+                {
+                    matched_current = true;
+                    if let Some(obj) = target.as_object_mut() {
+                        if let Some(name) = next.get("projectName").filter(|v| !v.is_null()) {
+                            obj.insert("projectName".into(), name.clone());
+                        }
+                        if let Some(next_ts) =
+                            next.get("lastAccessed").and_then(serde_json::Value::as_u64)
+                            && obj
+                                .get("lastAccessed")
+                                .and_then(serde_json::Value::as_u64)
+                                .is_none_or(|current_ts| next_ts > current_ts)
+                        {
+                            obj.insert("lastAccessed".into(), next_ts.into());
+                        }
+                    }
+                }
+                if !matched_current {
+                    additions.push(next.clone());
+                }
+            }
+        }
+    }
+    if !additions.is_empty() {
+        current.splice(0..0, additions);
+    }
+    current.truncate(MAX_RECENT_FOLDERS);
+    current
+}
+
 fn spawn_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) {
     let Some(l) = s.screen.launcher_mut() else {
         return;
@@ -187,16 +275,19 @@ fn spawn_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) 
         let owner = codenomad_client::settings::Owner::State;
         let outcome = if let Some(expected) = remote_rows {
             match owner.read(&backend).await {
-                Ok(current)
-                    if current["recentFolders"]
+                Ok(current) => {
+                    let current_rows = current["recentFolders"]
                         .as_array()
                         .cloned()
-                        .unwrap_or_default()
-                        != expected =>
-                {
-                    codenomad_client::settings::PatchOutcome::Applied(current)
+                        .unwrap_or_default();
+                    if current_rows != expected {
+                        let merged = merge_recent_folders_diff(&expected, &next_rows, current_rows);
+                        let merged_patch = serde_json::json!({ "recentFolders": merged });
+                        owner.patch(&backend, &merged_patch, false).await
+                    } else {
+                        owner.patch(&backend, &patch, false).await
+                    }
                 }
-                Ok(_) => owner.patch(&backend, &patch, false).await,
                 Err(_) => codenomad_client::settings::PatchOutcome::Uncertain,
             }
         } else {
@@ -663,4 +754,139 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
         }
     }
     save_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_RECENT_FOLDERS, merge_recent_folders_diff};
+    use serde_json::json;
+
+    #[test]
+    fn merge_recent_folders_diff_preserves_concurrent_remote_edits_and_applies_local_changes() {
+        let expected = vec![
+            json!({"path": "/srv/alpha", "lastAccessed": 100}),
+            json!({"path": "/srv/beta", "lastAccessed": 90}),
+        ];
+        // Local user renamed alpha and removed beta.
+        let next =
+            vec![json!({"path": "/srv/alpha", "lastAccessed": 100, "projectName": "Alpha Prime"})];
+        // Concurrently, another client opened gamma on the same saved server.
+        let current = vec![
+            json!({"path": "/srv/gamma", "lastAccessed": 200}),
+            json!({"path": "/srv/alpha", "lastAccessed": 100}),
+            json!({"path": "/srv/beta", "lastAccessed": 90}),
+        ];
+        let merged = merge_recent_folders_diff(&expected, &next, current);
+        assert_eq!(
+            merged,
+            vec![
+                json!({"path": "/srv/gamma", "lastAccessed": 200}),
+                json!({"path": "/srv/alpha", "lastAccessed": 100, "projectName": "Alpha Prime"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_recent_folders_diff_handles_non_canonical_paths_without_duplication() {
+        let expected = vec![
+            json!({"path": r"\\?\C:\repo", "lastAccessed": 100}),
+            json!({"path": "~/edited", "lastAccessed": 90}),
+            json!({"path": "~/removed", "lastAccessed": 80}),
+        ];
+        let next = vec![
+            json!({"path": r"\\?\C:\repo", "lastAccessed": 100}),
+            json!({"path": "~/edited", "lastAccessed": 90, "projectName": "Home"}),
+        ];
+        let current = vec![
+            json!({"path": "/srv/concurrent", "lastAccessed": 200}),
+            json!({"path": r"\\?\C:\repo", "lastAccessed": 100}),
+            json!({"path": "~/edited", "lastAccessed": 90}),
+            json!({"path": "~/removed", "lastAccessed": 80}),
+        ];
+        let merged = merge_recent_folders_diff(&expected, &next, current);
+        assert_eq!(
+            merged,
+            vec![
+                json!({"path": "/srv/concurrent", "lastAccessed": 200}),
+                json!({"path": r"\\?\C:\repo", "lastAccessed": 100}),
+                json!({"path": "~/edited", "lastAccessed": 90, "projectName": "Home"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_recent_folders_diff_updates_and_clears_project_name_across_windows_spellings() {
+        // Rename applies to every equivalent Windows spelling in current.
+        let expected_set = vec![json!({"path": r"C:\Work\Repo", "lastAccessed": 100})];
+        let next_set =
+            vec![json!({"path": r"C:\Work\Repo", "lastAccessed": 100, "projectName": "Custom"})];
+        let current_set = vec![
+            json!({"path": r"C:\Work\Repo", "lastAccessed": 100}),
+            json!({"path": "c:/work/repo/", "lastAccessed": 95}),
+        ];
+        let merged_set = merge_recent_folders_diff(&expected_set, &next_set, current_set);
+        assert_eq!(
+            merged_set,
+            vec![
+                json!({"path": r"C:\Work\Repo", "lastAccessed": 100, "projectName": "Custom"}),
+                json!({"path": "c:/work/repo/", "lastAccessed": 95, "projectName": "Custom"}),
+            ]
+        );
+
+        // Clearing projectName (Some -> None) clears every equivalent spelling in current.
+        let next_clear = vec![json!({"path": r"C:\Work\Repo", "lastAccessed": 100})];
+        let merged_clear = merge_recent_folders_diff(&next_set, &next_clear, merged_set);
+        assert_eq!(
+            merged_clear,
+            vec![
+                json!({"path": r"C:\Work\Repo", "lastAccessed": 100}),
+                json!({"path": "c:/work/repo/", "lastAccessed": 95}),
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_recent_folders_diff_preserves_multi_addition_order_and_enforces_cap() {
+        let expected = vec![json!({"path": "/srv/existing-0", "lastAccessed": 100})];
+        let next = vec![
+            json!({"path": "/srv/new-first", "lastAccessed": 500}),
+            json!({"path": "/srv/new-second", "lastAccessed": 499}),
+            json!({"path": "/srv/new-third", "lastAccessed": 498}),
+            json!({"path": "/srv/existing-0", "lastAccessed": 100}),
+        ];
+        let current: Vec<serde_json::Value> = (0..MAX_RECENT_FOLDERS)
+            .map(|i| json!({"path": format!("/srv/existing-{i}"), "lastAccessed": 100 + i as u64}))
+            .collect();
+        let merged = merge_recent_folders_diff(&expected, &next, current);
+        assert_eq!(merged.len(), MAX_RECENT_FOLDERS);
+        assert_eq!(merged[0]["path"], "/srv/new-first");
+        assert_eq!(merged[1]["path"], "/srv/new-second");
+        assert_eq!(merged[2]["path"], "/srv/new-third");
+        assert_eq!(merged[3]["path"], "/srv/existing-0");
+        assert_eq!(
+            merged[MAX_RECENT_FOLDERS - 1]["path"],
+            format!("/srv/existing-{}", MAX_RECENT_FOLDERS - 4)
+        );
+    }
+
+    #[test]
+    fn merge_recent_folders_diff_merges_concurrent_same_path_additions() {
+        let expected = vec![];
+        let next = vec![
+            json!({"path": "/srv/shared", "lastAccessed": 300, "projectName": "Local Name"}),
+            json!({"path": "/srv/remote-newer", "lastAccessed": 150}),
+        ];
+        let current = vec![
+            json!({"path": "/srv/shared", "lastAccessed": 200}),
+            json!({"path": "/srv/remote-newer", "lastAccessed": 250, "projectName": "Remote Name"}),
+        ];
+        let merged = merge_recent_folders_diff(&expected, &next, current);
+        assert_eq!(
+            merged,
+            vec![
+                json!({"path": "/srv/shared", "lastAccessed": 300, "projectName": "Local Name"}),
+                json!({"path": "/srv/remote-newer", "lastAccessed": 250, "projectName": "Remote Name"}),
+            ]
+        );
+    }
 }
