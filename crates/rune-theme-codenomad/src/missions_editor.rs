@@ -19,7 +19,7 @@ pub fn editor_card(title: &str, close_button: El) -> El {
         .separate(Space::Xs)
         .close_control(close_button)
         .build_for(is_dark);
-    Card::overlay()
+    Card::canvas()
         .pad_style(CardPadding::None)
         .no_gap()
         .child(header)
@@ -28,19 +28,18 @@ pub fn editor_card(title: &str, close_button: El) -> El {
 
 /// Inner padded body for the one-time Mission editor card.
 pub fn editor_body() -> El {
-    let t = tokens(dark());
     col()
         .full_width()
         .min_w(0.0)
         .pad(Space::Sm)
         .separate(Space::Sm)
-        .fill(t.color("surface-overlay"))
 }
 
 /// Truncated single-line small label filling remaining space inside an inline action row.
 pub fn truncated_small(label: &str) -> El {
     text(label)
         .text_role(TextRole::Small)
+        .color(tokens(dark()).color("text-secondary"))
         .truncate()
         .remaining()
         .min_w(0.0)

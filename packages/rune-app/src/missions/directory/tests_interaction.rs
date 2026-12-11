@@ -455,6 +455,16 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     rt.pointer_up(ox, oy);
     rt.frame(0.02);
     assert_eq!(rt.state.opened_sessions, vec!["ses_worker_spec"]);
+    rt.click("mission-task-select-tsk-impl");
+    rt.frame(0.02);
+    assert!(rt.state.panel.follow_conversation);
+    assert!(rt.state.panel.take_pending_conversation().is_none());
+    rt.click("mission-task-select-tsk-spec");
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.panel.take_pending_conversation().as_deref(),
+        Some("ses_worker_spec")
+    );
 
     // Clicking the single Eye button opens the Task Reader for the selected task.
     let (ex, ey) = rt.find("mission-toolbar-overview").unwrap();

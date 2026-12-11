@@ -1448,10 +1448,28 @@ fn content_response_matches_codenomad_client_envelope_and_refusals() {
         "sessionID": "ses_worker_1",
         "outcome": "completed",
         "summary": "Real v3 report summary",
+        "artifact": {"kind":"comparison","verdict":"a"},
         "evidence": ["proof-1"],
         "next": ["step-2"],
         "createdAt": 1600
     }]);
+    let (tasks, reports, _, _) = project_tasks_and_reports(&with_v3_reports);
+    let task = tasks.iter().find(|task| task["key"] == "api").unwrap();
+    assert_eq!(task["report"]["id"], "rpt_real_1");
+    let report = reports.iter().find(|rep| rep["id"] == task["report"]["id"]).unwrap();
+    for field in ["summary", "evidence", "next", "artifact"] {
+        let response = build_content_response(
+            "proj_1",
+            "msn_root",
+            &with_v3_reports,
+            &HashMap::from([
+                ("kind".into(), "report".into()),
+                ("reportId".into(), report["id"].as_str().unwrap().into()),
+                ("field".into(), field.into()),
+            ]),
+        );
+        assert_eq!(report["bodies"][field], body_descriptor(response["content"]["text"].as_str().unwrap()));
+    }
     let v3_task_reports = build_content_response(
         "proj_1",
         "msn_root",

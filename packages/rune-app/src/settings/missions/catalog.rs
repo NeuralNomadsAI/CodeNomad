@@ -16,7 +16,7 @@ use codenomad_client::{
     settings::missions::{
         MissionCatalog, MissionDefaultScope, MissionExecution, MissionModelRef, MissionProfiles,
         MissionTaskMode, MissionTemplate, ProfileModel, execution_label, legal_profile_agents,
-        read_mission_catalog, role_profile, summary_groups,
+        read_mission_catalog, summary_groups,
     },
 };
 use rune::{El, col, text};
@@ -225,7 +225,6 @@ impl State {
         reset_profiles: impl Fn(&mut S) + Clone + 'static,
         reload_catalog: impl Fn(&mut S) + Clone + 'static,
     ) -> El {
-        let template = scope.template();
         let all_roles: Vec<&'static str> = std::iter::once("coordinator")
             .chain(scope.roles().iter().copied())
             .collect();
@@ -256,8 +255,6 @@ impl State {
             let customized = own.is_some();
             let selected = if inherited.is_some() && !customized {
                 inherited.and_then(|p| p.role(role)).cloned()
-            } else if template == MissionTemplate::Compare && role == "comparator" {
-                role_profile(template, own_profiles, role)
             } else {
                 own.cloned()
             };
@@ -275,6 +272,8 @@ impl State {
                     .key(format!("mission-revert-{role}"))
                     .label(revert_label.clone())
                     .help(revert_label)
+                } else if role == "comparator" {
+                    text(role_label("coordinator")).text_role(TextRole::Small)
                 } else {
                     text(t("missions.defaults.fromGlobal")).text_role(TextRole::Small)
                 };

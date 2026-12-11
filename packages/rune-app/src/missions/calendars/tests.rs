@@ -1500,7 +1500,8 @@ fn editor_validation_targets_zone_and_source_and_files_changed_is_multiline() {
     );
     let tree = rt.accessibility_json();
     let host_node = find_node(&tree, "mission-calendar-criterion-host-1").expect("host field");
-    assert_eq!(host_node["name"], "Host");
+    let input = find_node(host_node, "input").expect("editable host");
+    assert_eq!(input["name"], "Host");
 
     // FilesChanged field accepts multiline input via Enter.
     rt.update(|s, _| {

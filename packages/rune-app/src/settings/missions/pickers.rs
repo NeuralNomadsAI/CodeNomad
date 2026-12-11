@@ -127,7 +127,11 @@ pub(super) fn build_model_picker<S: 'static>(
     set_picker: impl Fn(&mut S, Option<Picker>) + Copy + 'static,
     change_role: impl Fn(&mut S, &'static str, Option<MissionExecution>) + Clone + 'static,
 ) -> El {
-    let native = t("missions.control.execution.nativeDefault");
+    let native = if role == "comparator" {
+        role_label("coordinator")
+    } else {
+        t("missions.control.execution.nativeDefault")
+    };
     let unavailable = t("missions.control.profiles.unavailable");
     let mut models: Vec<&ProfileModel> = shown_models.to_vec();
     if let Some(saved) = selected_model

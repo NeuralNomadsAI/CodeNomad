@@ -15,14 +15,14 @@ use super::{
 };
 use crate::strings::{locale, t};
 use codenomad_client::missions::Template;
-use rune::{El, Tx, text};
+use rune::{El, Tx};
 use rune_theme_codenomad::{
-    TextRole, button, catalogue, field_kit,
+    button, catalogue, field_kit,
     git_panel::{
         self as theme,
         ButtonLook::{Neutral, Submit},
     },
-    layout::{self, Layout},
+    layout,
     missions::{self as mtheme, ActionTone, CalloutTone},
     settings as chrome,
 };
@@ -352,11 +352,9 @@ fn create_view<S: 'static>(
         .child(notes_field)
         .child(mtheme::editor_field_label(t("missions.control.template")))
         .child(template_row)
-        .child(
-            text(t(template_description_key(draft.template)))
-                .text_role(TextRole::Small)
-                .wrap_anywhere(),
-        )
+        .child(mtheme::editor_field_label(t(template_description_key(
+            draft.template,
+        ))))
         .child(mtheme::action_bar().child(playbook_btn))
         .child(profiles_toggle);
 
@@ -513,7 +511,7 @@ fn create_view<S: 'static>(
         .key("mission-one-time-editor")
         .role("region")
         .label(t("missions.control.create"))
-        .on_key(move |state: &mut S, key, tx| {
+        .on_key_preview(move |state: &mut S, key, tx| {
             if key.key != rune::Key::Escape || key.mods != rune::Mods::default() {
                 return false;
             }

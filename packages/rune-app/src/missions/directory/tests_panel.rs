@@ -744,6 +744,19 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
     rt.pointer_up(ox, oy);
     rt.frame(0.02);
     assert_eq!(rt.state.opened_sessions, vec!["ses_offpage"]);
+    assert!(rt.state.panel.follow_conversation);
+    rt.click("mission-toolbar-overview");
+    rt.frame(0.02);
+    assert!(!rt.state.panel.follow_conversation);
+    assert!(rt.state.panel.has_reader());
+    rt.click("mission-toolbar-open-conversation");
+    rt.frame(0.02);
+    assert!(!rt.state.panel.has_reader());
+    assert_eq!(rt.state.opened_sessions.len(), 2);
+    rt.click("mission-toolbar-open-conversation");
+    rt.frame(0.02);
+    assert!(!rt.state.panel.follow_conversation);
+    assert_eq!(rt.state.opened_sessions.len(), 2);
 
     let (mx, my) = rt.find("mission-toolbar-more").unwrap();
     rt.pointer_down(mx, my);
@@ -770,6 +783,18 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
         ),
         "clicking Edit on an off-page selected Mission must open EditDraft from loaded detail"
     );
+
+    rt.update(|h, _| h.panel.one_time.close());
+    rt.frame(0.02);
+    rt.click("mission-toolbar-open-conversation");
+    rt.frame(0.02);
+    rt.click("mission-row-m-onpage");
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.panel.take_pending_conversation().as_deref(),
+        Some("ses_fixture")
+    );
+    assert!(rt.state.panel.take_pending_conversation().is_none());
 
     // 3. When selected_summary has a strictly newer revision than detail.snapshot, one-time Edit
     // stays disabled and open_edit_mission refuses to stamp the newer summary revision onto stale

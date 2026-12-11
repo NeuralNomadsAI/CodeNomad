@@ -213,7 +213,7 @@ pub(super) fn edit_view<S: 'static>(
         .key("mission-one-time-editor")
         .role("region")
         .label(t("missions.control.edit"))
-        .on_key(move |state: &mut S, key, tx| {
+        .on_key_preview(move |state: &mut S, key, tx| {
             if key.key != rune::Key::Escape || key.mods != rune::Mods::default() {
                 return false;
             }

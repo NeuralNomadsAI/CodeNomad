@@ -192,6 +192,9 @@ pub(super) fn detail<S: 'static>(
                     let question = (panel.selected.as_deref() == Some(mission_id.as_str()))
                         .then(|| panel.selected_question())
                         .flatten();
+                    if question.is_none() {
+                        panel.follow_selected_conversation();
+                    }
                     if followed {
                         on_reader_open(s, tx);
                     }

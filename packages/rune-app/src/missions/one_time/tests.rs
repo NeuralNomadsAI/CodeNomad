@@ -1186,6 +1186,7 @@ fn create_notes_multiline_unschedule_escape_and_footer_order() {
     // Scheduling and then returning to one-time keeps title, objective, and notes intact.
     rt.update(|s, _| s.0.schedule_new_mission());
     rt.frame(0.02);
+    assert!(!rt.state.0.one_time.create_draft_mut().unwrap().profiles_open);
     assert!(rt.find("mission-create-unschedule").is_some());
     rt.click("mission-create-unschedule");
     rt.frame(0.02);

@@ -429,6 +429,7 @@ impl Panel {
                             changed = true;
                         }
                     } else if !has_more || self.detail.lookup_settled(&st.task_id, &st.task_key) {
+                        self.pending_conversation = None;
                         self.selected_task = None;
                         self.selected_task_lookup_failed = None;
                         changed = true;

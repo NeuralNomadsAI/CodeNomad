@@ -210,6 +210,8 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
                             (&open_row_question, panel.selected_question())
                     {
                         open(state, question, tx);
+                    } else if panel.selected.as_deref() == Some(id.as_str()) {
+                        panel.follow_selected_conversation();
                     }
                     tx.instant();
                 }

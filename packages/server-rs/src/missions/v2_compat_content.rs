@@ -108,6 +108,15 @@ fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
     if items.is_empty() { None } else { serde_json::to_string(&items).ok() }
 }
 
+pub(super) fn report_field(rep: &Value, field: &str) -> Option<(String, bool)> {
+    match field {
+        "summary" => rep[field].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
+        "evidence" | "next" => rep[field].as_array().map(|_| (rep[field].to_string(), true)),
+        "artifact" if !rep[field].is_null() => Some((rep[field].to_string(), true)),
+        _ => None,
+    }
+}
+
 fn resolve_body(
     doc: &Value,
     kind: &str,
@@ -140,17 +149,7 @@ fn resolve_body(
             let rid = report_id.filter(|s| !s.is_empty())?;
             if let Some(rep) = doc["reports"].as_array().and_then(|arr| arr.iter().find(|r| r["id"].as_str() == Some(rid)))
             {
-                return match field {
-                    "summary" => rep["summary"].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
-                    "evidence" => rep["evidence"].as_array().and_then(|a| serde_json::to_string(a).ok()).map(|s| (s, true)),
-                    "next" => rep["next"].as_array().and_then(|a| serde_json::to_string(a).ok()).map(|s| (s, true)),
-                    "artifact" => rep
-                        .get("artifact")
-                        .filter(|v| !v.is_null())
-                        .and_then(|v| serde_json::to_string(v).ok())
-                        .map(|s| (s, true)),
-                    _ => None,
-                };
+                return report_field(rep, field);
             }
             if field == "summary"
                 && let Some(nodes) = doc["nodes"].as_array()

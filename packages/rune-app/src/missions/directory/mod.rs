@@ -125,6 +125,8 @@ pub(crate) struct Panel {
     pub(super) filter: TextEdit,
     pub(crate) selected: Option<String>,
     pub(super) selected_task: Option<SelectedTask>,
+    pub(super) follow_conversation: bool,
+    pending_conversation: Option<(u64, u64)>,
     selected_task_lookup_failed: Option<(String, String)>,
     navigation_epoch: u64,
     pub(super) detail: Detail,
@@ -203,6 +205,8 @@ impl Panel {
             filter: TextEdit::new(""),
             selected: None,
             selected_task: None,
+            follow_conversation: false,
+            pending_conversation: None,
             selected_task_lookup_failed: None,
             navigation_epoch: 0,
             detail: Detail::default(),
@@ -480,6 +484,7 @@ impl Panel {
                 self.project.as_deref(),
             );
         } else {
+            self.pending_conversation = None;
             self.overflow_menu_open = false;
             let keep_reader = self.reader.is_open();
             self.mark_panel_flights(!keep_reader, true, false);

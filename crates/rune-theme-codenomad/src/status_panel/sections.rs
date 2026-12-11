@@ -147,8 +147,7 @@ pub fn permissions_toggle<S: 'static>(
 pub enum SectionDrag {
     Start,
     Move {
-        indicator_y: Option<f32>,
-        ghost_y: f32,
+        preview: section_drag::SectionDropPreview,
         pointer: [f32; 2],
     },
     Step(i8),
@@ -328,7 +327,7 @@ pub fn status_section_header_with_extra<S: 'static>(
     }
 
     let grip_key = format!("status-grip-{section_id}");
-    let dragged_key = grip_key.clone();
+    let dragged_key = section_id.to_owned();
     let on_drag = Rc::new(on_drag);
     let (grip_w, grip_h) = if layout::touch_controls() {
         let side = t.length(Length::TouchTarget).px();
@@ -359,8 +358,7 @@ pub fn status_section_header_with_extra<S: 'static>(
                             on_drag(
                                 s,
                                 SectionDrag::Move {
-                                    indicator_y: preview.indicator_y,
-                                    ghost_y: preview.ghost_y,
+                                    preview,
                                     pointer: point,
                                 },
                                 tx,
@@ -377,8 +375,7 @@ pub fn status_section_header_with_extra<S: 'static>(
                             on_drag(
                                 s,
                                 SectionDrag::Move {
-                                    indicator_y: preview.indicator_y,
-                                    ghost_y: preview.ghost_y,
+                                    preview,
                                     pointer: point,
                                 },
                                 tx,
@@ -441,28 +438,11 @@ pub fn status_section_header_with_extra<S: 'static>(
     } else {
         bar.items_center()
     };
-    if dragging {
-        // Paint the drag outline without `.border_layout()` so dragging never grows the source
-        // section or shifts sibling drop boundaries.
-        bar = bar
-            .fill(t.color("surface-hover"))
-            .border(1.0, t.color("accent-primary").alpha(0.45));
-    }
     bar
 }
 
 /// Accordion item container matching Solid `.right-panel-accordion-item` + `.right-panel-accordion-content`.
 pub fn status_section_item(section_key: &'static str, header: El, body: Option<El>) -> El {
-    status_section_item_dragging(section_key, header, body, false)
-}
-
-/// Accordion item container with visual dim while being dragged to reorder.
-pub fn status_section_item_dragging(
-    section_key: &'static str,
-    header: El,
-    body: Option<El>,
-    dragging: bool,
-) -> El {
     let t = tokens(layout::dark());
     let mut item = col()
         .key(section_key)
@@ -480,64 +460,7 @@ pub fn status_section_item_dragging(
                 .child(body),
         );
     }
-    if dragging {
-        item = item.opacity(0.42);
-    }
     item
-}
-
-/// Out-of-flow horizontal accent insertion line pinned at `top` during Status section drag.
-pub fn status_section_drop_indicator(top: f32) -> El {
-    let t = tokens(layout::dark());
-    let accent = t.color("accent-primary");
-    row()
-        .key("status-section-drop-indicator")
-        .pin(Some(0.0), Some(top), Some(0.0), None)
-        .h(2.0)
-        .items_center()
-        .fill(accent)
-        .inert()
-        .a11y_hidden()
-        .child(el().size(6.0, 6.0).fill(accent).inert().a11y_hidden())
-}
-
-/// Floating lifted section preview following the pointer vertically during Status section drag.
-pub fn status_section_drag_ghost(title: &str, top: f32) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = kit(dark);
-    let inset = t.space(Space::Xs).px();
-    let title_font = TextStyle::new(
-        t.number("font-size-xs").px(),
-        t.number("font-weight-semibold").px(),
-    );
-    let card = row()
-        .key("status-section-drag-ghost")
-        .pin(Some(inset), Some(top), Some(inset), None)
-        .h(30.0)
-        .px(t.space(Space::Sm).px())
-        .gap(t.space(Space::Sm).px())
-        .items_center()
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("accent-primary"))
-        .border_layout()
-        .opacity(0.94)
-        .inert()
-        .a11y_hidden()
-        .child(
-            icon(&GRIP_VERTICAL, 12.0)
-                .color(t.color("accent-primary"))
-                .a11y_hidden(),
-        )
-        .child(
-            text(title)
-                .font(title_font)
-                .color(t.color("text-primary"))
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        );
-    k.elevate(card, &k.elevation.floating)
 }
 
 /// Flush-left gray italic empty-state copy matching Solid `.right-panel-empty-text` (no card).

@@ -6,9 +6,67 @@ use codenomad_client::missions::{Status, TaskStatus};
 use std::collections::{HashMap, HashSet};
 
 impl Panel {
+    pub(in crate::missions) fn selected_conversation(&self) -> Option<String> {
+        let id = self.selected.as_deref()?;
+        let snapshot = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == id);
+        if let Some(selected) = self.selected_task.as_ref().filter(|t| t.mission_id == id) {
+            let snap = snapshot?;
+            let task = snap
+                .tasks
+                .find_by_id_or_key(&selected.task_id, &selected.task_key)?;
+            return task_rows::task_conversation_with_actors(
+                snap.header.root.coordinator_session_id(),
+                &self.observation.current_actors(),
+                task,
+            );
+        }
+        let summary = self.summaries.iter().find(|r| r.id == id);
+        let root = snapshot.map(|s| &s.header.root);
+        root.filter(|r| summary.is_none_or(|s| r.revision >= s.revision))
+            .map(|r| r.coordinator_session_id())
+            .or_else(|| summary.map(|s| s.coordinator_session_id.as_str()))
+            .filter(|sid| !sid.is_empty() && *sid != "global" && !sid.starts_with("pending:"))
+            .map(str::to_owned)
+    }
+
+    pub(in crate::missions) fn toggle_conversation(&mut self) -> Option<String> {
+        self.follow_conversation = !self.follow_conversation;
+        self.overflow_menu_open = false;
+        self.close_reader();
+        if self.follow_conversation {
+            self.selected_conversation()
+        } else {
+            None
+        }
+    }
+
+    pub(in crate::missions) fn follow_selected_conversation(&mut self) {
+        self.pending_conversation = self.follow_conversation.then(|| self.navigation_epoch());
+        if self.follow_conversation {
+            (self.wake)();
+        }
+    }
+
+    pub(crate) fn take_pending_conversation(&mut self) -> Option<String> {
+        if self.pending_conversation? != self.navigation_epoch() || !self.visible {
+            self.pending_conversation = None;
+            return None;
+        }
+        let id = self.selected_conversation()?;
+        self.pending_conversation = None;
+        Some(id)
+    }
+
     /// Re-verifies that `session_id` is still the exact destination of the active task or mission
     /// before completing an asynchronous Open conversation switch.
     pub(crate) fn matches_active_conversation_target(&self, session_id: &str) -> bool {
+        if self.follow_conversation && !self.reader.is_open() {
+            return self.selected_conversation().as_deref() == Some(session_id);
+        }
         let active_task = match self.reader.target() {
             Some(ReaderTarget::Task {
                 mission_id,
@@ -48,6 +106,9 @@ impl Panel {
     }
 
     pub(crate) fn owns_conversation_target(&self, session_id: &str) -> bool {
+        if self.selected_conversation().as_deref() == Some(session_id) {
+            return true;
+        }
         if self.calendars.owns_conversation(session_id) {
             return true;
         }
@@ -61,6 +122,7 @@ impl Panel {
     }
 
     pub(in crate::missions) fn toggle_overview(&mut self, id: &str) -> bool {
+        self.follow_conversation = false;
         self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         if self.reader.is_overview_open(id) {
             self.reader.close();
@@ -82,6 +144,7 @@ impl Panel {
         task_id: &str,
         task_key: &str,
     ) -> bool {
+        self.follow_conversation = false;
         self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         if self.reader.is_task_open(mission_id, task_id) {
             self.reader.close();
@@ -291,6 +354,7 @@ impl Panel {
         }
         self.expanded_missions.insert(id.to_owned());
         self.select(id);
+        self.follow_selected_conversation();
     }
 
     pub(crate) fn has_eye_trigger(&self, key: &str) -> bool {
