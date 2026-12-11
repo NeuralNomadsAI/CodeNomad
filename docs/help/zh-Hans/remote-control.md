@@ -42,7 +42,7 @@ codenomad-rs serve --remote-control
 
 ## 通过直接 HTTPS 配对 {#direct-https}
 
-即使隧道已停止，也可以通过局域网或 Tailscale 直接配对。在 Rune 中粘贴链接，或在 Android 版 Rune 中扫描配对二维码。Rune 会通过链接验证生成的证书。证书更改后，请使用新链接重新配对。在 **浏览** 中选择已保存的服务器，然后在 **新配对链接** 中粘贴链接。使用固定证书的连接不支持网页预览和嵌入式 SideCar。浏览器不信任证书时会显示警告。[已配置的 DNS 别名和反向代理](remote-access.md#upgrading)使用[受信任的 TLS](remote-access.md#tls)。
+即使隧道已停止，也可以通过局域网或 Tailscale 直接配对。在 Rune 中粘贴链接，或在 Android 版 Rune 中扫描配对二维码。Rune 会通过链接验证生成的证书。证书更改后，请使用新链接重新配对。在 **浏览** 中选择已保存的服务器，然后在 **新配对链接** 中粘贴链接。浏览器不信任证书时会显示警告。[已配置的 DNS 别名和反向代理](remote-access.md#upgrading)使用[受信任的 TLS](remote-access.md#tls)。
 
 要在同一浏览器配置文件中保留多个配对，请使用不同的主机名。同一主机名下的各个端口共享 Cookie，因此改用另一个端口配对会替换该浏览器原有的配对 Cookie。
 

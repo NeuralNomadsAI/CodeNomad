@@ -42,7 +42,7 @@ Nur ein auf derselben Verbindung gekoppeltes Gerät kann zustimmen: Verwenden Si
 
 ## Über direktes HTTPS koppeln {#direct-https}
 
-Geräte lassen sich bei gestopptem Tunnel direkt über LAN oder Tailscale koppeln. Fügen Sie den Link in Rune ein oder scannen Sie den QR-Code in Rune für Android. Rune prüft das generierte Zertifikat anhand des Links. Koppeln Sie mit einem neuen Link, wenn sich das Zertifikat ändert. Wählen Sie einen gespeicherten Server unter **Durchsuchen** aus und fügen Sie den neuen Link in **Neuer Kopplungslink** ein. Web-Vorschauen und eingebettete SideCars sind bei Verbindungen mit fest hinterlegtem Zertifikat nicht verfügbar. Browser zeigen eine Warnung, solange sie dem Zertifikat nicht vertrauen. [Konfigurierte DNS-Aliasse und Reverse-Proxys](remote-access.md#upgrading) verwenden [vertrauenswürdiges TLS](remote-access.md#tls).
+Geräte lassen sich bei gestopptem Tunnel direkt über LAN oder Tailscale koppeln. Fügen Sie den Link in Rune ein oder scannen Sie den QR-Code in Rune für Android. Rune prüft das generierte Zertifikat anhand des Links. Koppeln Sie mit einem neuen Link, wenn sich das Zertifikat ändert. Wählen Sie einen gespeicherten Server unter **Durchsuchen** aus und fügen Sie den neuen Link in **Neuer Kopplungslink** ein. Browser zeigen eine Warnung, solange sie dem Zertifikat nicht vertrauen. [Konfigurierte DNS-Aliasse und Reverse-Proxys](remote-access.md#upgrading) verwenden [vertrauenswürdiges TLS](remote-access.md#tls).
 
 Verwenden Sie unterschiedliche Hostnamen, um mehrere Kopplungen im selben Browserprofil zu behalten. Cookies gelten für alle Ports eines Hostnamens. Eine Kopplung an einem anderen Port ersetzt daher das bisherige Kopplungs-Cookie des Browsers.
 

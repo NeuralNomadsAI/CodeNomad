@@ -144,10 +144,6 @@ pub(super) fn open_panel_link(s: &mut State, target: LinkTarget, done: Completer
                 done.complete("unavailable");
                 return;
             };
-            if crate::preview::active_backend(s).is_some_and(|b| b.client.pinned_transport()) {
-                done.complete("unavailable");
-                return;
-            }
             if codenomad_client::previews::normalize_url(&url).is_err() {
                 done.complete("invalid");
                 return;
