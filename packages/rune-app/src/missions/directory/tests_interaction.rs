@@ -331,7 +331,7 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
                 let panel_el = panel_body(
                     &s.panel,
                     |h: &mut Harness| (Some(&mut h.panel), &mut h.fallback),
-                    rune::el(),
+                    None,
                     Some(open_conv.clone()),
                     None,
                     false,

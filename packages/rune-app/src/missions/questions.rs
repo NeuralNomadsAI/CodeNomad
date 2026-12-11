@@ -223,7 +223,7 @@ mod tests {
                             |s: &mut (Panel, TextEdit, Vec<RequestIdentity>)| {
                                 (Some(&mut s.0), &mut s.1)
                             },
-                            rune::el(),
+                            None,
                             None,
                             Some(Rc::new(
                                 |state: &mut (Panel, TextEdit, Vec<RequestIdentity>),

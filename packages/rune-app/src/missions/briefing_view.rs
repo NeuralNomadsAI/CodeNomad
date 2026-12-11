@@ -28,10 +28,10 @@ pub(crate) fn controls(
     occurrence: &str,
     act: BriefingAct,
     open: OpenConversation,
-) -> El {
+) -> Option<El> {
     panel.toolbar_staging.borrow_mut().request_update = None;
     let Some((key, header)) = panel.briefing_source() else {
-        return rune::el();
+        return None;
     };
     let available = header.accepts_coordinator_message();
     let phase = owner.visible_phase(&key, header);
@@ -83,15 +83,10 @@ fn feedback_body<S: 'static>(
     occurrence: &str,
     act: fn(&mut S, &str, &BriefingKey, BriefingGesture),
     open: fn(&mut S, String, &mut Tx),
-) -> El {
+) -> Option<El> {
     let available = header.accepts_coordinator_message();
-    let phase = owner.visible_phase(key, header);
-    let Some(phase) = phase else {
-        return rune::el();
-    };
-    let Some(msg_key) = phase.message_key() else {
-        return rune::el();
-    };
+    let phase = owner.visible_phase(key, header)?;
+    let msg_key = phase.message_key()?;
     let coordinator = header.root.coordinator_session_id().to_owned();
     let role = if phase.is_alert() { "alert" } else { "status" };
     let tone = if phase.is_alert() {
@@ -146,7 +141,7 @@ fn feedback_body<S: 'static>(
             );
         view = view.child(followup);
     }
-    view
+    Some(view)
 }
 
 pub(crate) fn confirmation(owner: &BriefingRequests, act: BriefingAct) -> Option<El> {
@@ -230,6 +225,7 @@ mod tests {
                         },
                         |s: &mut Fixture, id, _| s.opened.push(id),
                     )
+                    .unwrap_or_else(rune::el)
                 })
             },
             (480.0, 480.0),
