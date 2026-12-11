@@ -361,7 +361,7 @@ impl Groups {
 
     pub(super) fn tool_group_keys_for(&self, tool_key: &str) -> Option<&[String]> {
         self.chunks.values().find_map(|chunk| {
-            (chunk.first && chunk.summary.kind != Kind::Reasoning)
+            (chunk.first && chunk.summary.kind != Kind::Reasoning && !chunk.summary.search_hit)
                 .then_some(chunk.summary.keys.as_slice())
                 .filter(|keys| {
                     keys.iter()
@@ -1146,5 +1146,71 @@ fn collapsing_inner_card_in_default_expanded_group_keeps_group_open() {
     assert!(
         !chunk.expanded(&s),
         "opening and closing a member inside a default-expanded group must not pin the group open"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn toggling_inner_card_during_search_hit_does_not_pin_collapsed_group_open() {
+    use codenomad_client::search::Hit;
+    use serde_json::json;
+
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id": "m0",
+            "type": "assistant",
+            "content": [
+                {"type": "tool", "id": "r0", "name": "read", "state": {"status": "completed", "input": {"filePath": "a.rs"}}},
+                {"type": "tool", "id": "r1", "name": "read", "state": {"status": "completed", "input": {"filePath": "b.rs"}}}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    );
+
+    let r0 = tools::tool_key("m0", "r0");
+    let r1 = tools::tool_key("m0", "r1");
+    let group_keys = vec![format!("group-{r0}"), format!("group-{r1}")];
+    Display::set_group_expanded(&mut s, &group_keys, false);
+
+    s.transcript_display.search_highlight = Some(crate::chat::search_hit::SearchHit::new(
+        &Hit {
+            session: "s1".into(),
+            message: "m0".into(),
+            role: "assistant".into(),
+            kind: SearchKind::Tool,
+            part: 0,
+            excerpt: "a.rs".into(),
+        },
+        "a.rs",
+        false,
+    ));
+    s.revision += 1;
+
+    let during_search = Groups::project(&s);
+    assert!(
+        during_search
+            .get(0, 0)
+            .expect("group during search")
+            .expanded(&s),
+        "search hit must temporarily reveal the collapsed group"
+    );
+
+    // Open and close a sibling card while search holds the group open.
+    Display::set_expanded(&mut s, &r1, true);
+    Display::set_expanded(&mut s, &r1, false);
+
+    // Clearing the search highlight must return the group to its collapsed state.
+    s.transcript_display.search_highlight = None;
+    s.revision += 1;
+    let after_search = Groups::project(&s);
+    assert!(
+        !after_search
+            .get(0, 0)
+            .expect("group after search")
+            .expanded(&s),
+        "toggling a sibling card during search must not pin a collapsed group open"
     );
 }
