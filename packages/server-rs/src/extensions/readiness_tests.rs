@@ -105,13 +105,15 @@ fn readiness_directories_follow_the_reference() {
 #[tokio::test]
 async fn owner_wakes_immediately_on_ack_write_and_releases_watcher_on_close() {
     let (dir, lease) = presence();
-    let owner = Owner::new(lease.clone());
+    // Set the polling fallback far above the elapsed budget so even a single missed
+    // filesystem notification fails the test, while tolerating busy CI scheduling jitter.
+    let owner = Owner::new(lease.clone()).with_fallback_delay(Duration::from_secs(3));
     let lease_for_follower = lease.clone();
     let follower = std::thread::spawn(move || {
         let folder = PathBuf::from(format!("{}.prepare", lease_for_follower.display()));
         let incarnation = uuid::Uuid::new_v4().to_string();
         let mut answered = 0usize;
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while answered < 3 && std::time::Instant::now() < deadline {
             if let Ok(entries) = fs::read_dir(&folder) {
                 for entry in entries.flatten() {
@@ -126,6 +128,9 @@ async fn owner_wakes_immediately_on_ack_write_and_releases_watcher_on_close() {
                     if let Ok(text) = fs::read_to_string(&path)
                         && let Ok(mut value) = serde_json::from_str::<Value>(&text)
                     {
+                        // Let `prepare_while` enter `tokio::select!` before answering so the
+                        // wakeup exercises the watcher rather than the initial read pass.
+                        std::thread::sleep(Duration::from_millis(20));
                         let directory = value["directory"].as_str().unwrap().to_owned();
                         value["incarnation"] = json!(incarnation);
                         fs::write(
@@ -149,12 +154,17 @@ async fn owner_wakes_immediately_on_ack_write_and_releases_watcher_on_close() {
     }
     let elapsed = started.elapsed();
     assert_eq!(follower.join().unwrap(), 3);
-    assert!(elapsed < Duration::from_millis(500), "3 sequential challenges took {elapsed:?}");
+    assert!(owner.watcher_active(), "readiness owner must keep an active watcher");
+    assert!(
+        elapsed < Duration::from_millis(2_500),
+        "3 sequential challenges took {elapsed:?} (expected watcher wakeup before 3s fallback)"
+    );
     let folder = PathBuf::from(format!("{}.prepare", lease.display()));
     for entry in fs::read_dir(&folder).unwrap().flatten() {
         fs::remove_file(entry.path()).unwrap();
     }
     owner.close().await.unwrap();
+    assert!(!owner.watcher_active(), "close must release the readiness watcher");
     assert!(!folder.exists());
     fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
