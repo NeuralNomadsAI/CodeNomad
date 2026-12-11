@@ -93,11 +93,10 @@ export function buildGoalObjective(mission: Pick<MissionDocV3, "title" | "object
  * characters, roles from the template's playbook, and two distinct models for Compare.
  */
 export function assertProfilesFit(profiles: MissionProfilesV3 | undefined, template: MissionTemplateId): void {
-  if (!profiles) return
-  const roles = profiles.roles ?? {}
+  const roles = profiles?.roles ?? {}
   const badID = (value: string | undefined) => value !== undefined && (!value.trim() || value.length > 240)
   const fail = (why: string) => { throw new MissionStoreError("invalid", `Mission profiles: ${why}`) }
-  for (const e of [profiles.coordinator, ...Object.values(roles)]) {
+  for (const e of [profiles?.coordinator, ...Object.values(roles)]) {
     if (e && (badID(e.agent) || badID(e.model?.providerID) || badID(e.model?.id) || badID(e.model?.variant))) fail("invalid agent or model ID")
   }
   const allowed = getPlaybook(template).roles
@@ -105,6 +104,13 @@ export function assertProfilesFit(profiles: MissionProfilesV3 | undefined, templ
   if (unknown.length) fail(`roles ${unknown.join(", ")} are not in the ${template} playbook (${allowed.join(", ")})`)
   const a = roles["model-a"]?.model, b = roles["model-b"]?.model
   if (template === "compare" && (!a || !b || (a.providerID === b.providerID && a.id === b.id))) fail("compare needs two distinct models")
+}
+
+/** A `prompt` schedule launches its own text, so it needs some. */
+export function assertSchedulesFit(schedules: readonly { kind: string; prompt?: string }[] | undefined): void {
+  if (schedules?.some(s => s.kind === "prompt" && !s.prompt?.trim())) {
+    throw new MissionStoreError("invalid", "A prompt schedule needs a prompt")
+  }
 }
 
 /** A goal OpenCode paused for a server restart that the runtime still resumes on this boot. */

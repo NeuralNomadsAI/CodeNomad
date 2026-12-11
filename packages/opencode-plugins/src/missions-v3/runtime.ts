@@ -6,7 +6,7 @@ import { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
 import type { EventEvaluatorDeps } from "./events"
 import {
-  MISSION_GOAL_ARMING_GRACE_MS, assertProfilesFit, isRestartResumable,
+  MISSION_GOAL_ARMING_GRACE_MS, assertProfilesFit, assertSchedulesFit, isRestartResumable,
   MISSION_SESSION_PERMISSIONS, MissionNativeBridge, buildOpeningPrompt, defaultRunShell, executionCreateFields,
   formatUpwardNotice, mapMissionStatusToNodeStatus, mapReportToNodeStatus, renderDescendantContext,
   renderMissionContext, stripScheduleServerFields, type MissionScheduleInput,
@@ -175,7 +175,7 @@ export class MissionRuntimeV3 {
   /**
    * Sub-Missions created before coordinators became root conversations kept a child session, which cannot delegate
    * at OpenCode's default depth. Between launches (idle or draft) one gets a root conversation; a running or paused
-   * one keeps its conversation, and is upgraded before its next start or launch.
+   * one keeps its conversation, and is upgraded before its next start or launch. Callers hold the lifecycle lock.
    * Ticks must run in the coordinator session, so the Automations move with it: they are deleted first, then the new
    * session and the cleared IDs land in one write. A restart in between leaves either the old child session (upgraded
    * again) or no Automation IDs (recreated by `syncAutomations`).
@@ -185,9 +185,11 @@ export class MissionRuntimeV3 {
     const info = await this.native.runSafe(
       this.ctx.session.get({ sessionID: Session.ID.make(doc.sessionID) }).pipe(Effect.map(v => v as Session.Info | undefined)), undefined)
     if (!info?.parentID) return doc
-    const sessionID = await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, undefined, doc.profiles?.coordinator)
+    // The replacement keeps the old conversation's checkout, whichever worktree runs this reconciliation.
+    const sessionID = await this.createMissionSession(
+      doc.id, doc.rootID, doc.parentID, doc.title, info.location?.directory, doc.profiles?.coordinator)
     await this.native.deleteAutomations(doc)
-    const switched = await this.store.update(doc.id, doc.revision, cur => ({
+    const switched = await this.store.update(doc.id, undefined, cur => ({
       ...cur, sessionID, schedules: cur.schedules.map(({ automationID: _moved, ...schedule }) => schedule),
     }))
     const updated = await this.native.syncAutomations(switched)
@@ -237,6 +239,7 @@ export class MissionRuntimeV3 {
     const parent = parentID ? await this.store.get(parentID) : undefined
     if (parentID && !parent) throw new MissionStoreError("not-found", `Parent mission ${parentID} not found`)
     assertProfilesFit(input.profiles, input.template ?? "custom")
+    assertSchedulesFit(input.schedules)
     if (input.sessionID) {
       // The Mission switches its coordinator's agent and model: only this project's conversations can be adopted.
       const info = await this.native.runSafe(
@@ -267,6 +270,7 @@ export class MissionRuntimeV3 {
       ? [{ id: makeId("run"), trigger: parent ? "parent" : "manual", status: "running", startedAt: ts }]
       : []
 
+    let goalQueued = false
     const created = await withMissionLifecycleLock(this.store.projectToken, id, async () => {
       let doc = await this.store.create({
         version: MISSION_V3_VERSION, id, projectID: this.store.projectID, projectCanonical: this.store.projectCanonical,
@@ -292,6 +296,7 @@ export class MissionRuntimeV3 {
       if (shouldStart) {
         const armed = await this.native.armGoal(doc)
         doc = armed.mission
+        goalQueued = armed.armed
         if (armed.armed) this.armedInThisProcess.add(doc.id)
       }
       this.emit(doc)
@@ -300,7 +305,8 @@ export class MissionRuntimeV3 {
     if (shouldStart && created.sessionID) {
       // A given conversation with an already active goal was not switched by armGoal.
       await this.native.applyExecution(created.sessionID, created.profiles?.coordinator)
-      if (!(await this.native.promptSession(created.sessionID, buildOpeningPrompt(created)))) {
+      // A queued goal runs the Mission even without its brief: only a start with nothing delivered fails.
+      if (!(await this.native.promptSession(created.sessionID, buildOpeningPrompt(created))) && !goalQueued) {
         await failUndeliveredLaunch(this.passContext, created.id, created.runs.at(-1)?.id, this.now())
         return (await this.store.get(created.id)) ?? created
       }
@@ -315,6 +321,7 @@ export class MissionRuntimeV3 {
         if (input.profiles !== undefined || input.template !== undefined) {
           assertProfilesFit(input.profiles ?? cur.profiles, input.template ?? cur.template)
         }
+        assertSchedulesFit(input.schedules)
         previousSchedules = cur.schedules
         let nextSchedules = cur.schedules
         if (input.schedules !== undefined) {
@@ -504,7 +511,10 @@ export class MissionRuntimeV3 {
       directory: this.ctx.location.directory, store: this.store, native: this.native,
       now: this.now, emit: doc => this.emit(doc),
       onGoalArmed: id => { this.armedInThisProcess.add(id) },
-      prepareLaunch: doc => this.ensureRootCoordinator(doc).catch(() => doc),
+      prepareLaunch: doc => withMissionLifecycleLock(this.store.projectToken, doc.id, async () => {
+        const latest = await this.store.get(doc.id)
+        return latest ? this.ensureRootCoordinator(latest) : doc
+      }).catch(() => doc),
       eventDeps: this.options.eventDeps, runShell: this.runShell,
     }, missionID, scheduleID)
   }
@@ -615,6 +625,7 @@ export class MissionRuntimeV3 {
       return { affectedIDs: treeTopDown.map(d => d.id), mission: await this.store.get(missionID) }
     }
 
+    let startGoalQueued = false
     const startResult = await withMissionLifecycleLock(this.store.projectToken, missionID, async () => {
       const stored = await this.store.get(missionID)
       if (!stored) throw new MissionStoreError("not-found", `Mission ${missionID} not found`)
@@ -637,6 +648,7 @@ export class MissionRuntimeV3 {
       started = await this.native.syncAutomations(started)
       const armed = await this.native.armGoal(started)
       started = armed.mission
+      startGoalQueued = armed.armed
       if (armed.armed) this.armedInThisProcess.add(started.id)
       await this.syncParentNode(started, ts)
       this.emit(started)
@@ -647,7 +659,7 @@ export class MissionRuntimeV3 {
     }
     if (startResult.mission.sessionID) {
       await this.native.applyExecution(startResult.mission.sessionID, startResult.mission.profiles?.coordinator)
-      if (!(await this.native.promptSession(startResult.mission.sessionID, buildOpeningPrompt(startResult.mission)))) {
+      if (!(await this.native.promptSession(startResult.mission.sessionID, buildOpeningPrompt(startResult.mission))) && !startGoalQueued) {
         await failUndeliveredLaunch(this.passContext, startResult.mission.id, startResult.mission.runs.at(-1)?.id, this.now())
         return { affectedIDs: [startResult.mission.id], mission: (await this.store.get(startResult.mission.id)) ?? startResult.mission }
       }

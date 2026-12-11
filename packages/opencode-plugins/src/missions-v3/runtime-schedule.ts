@@ -102,17 +102,21 @@ export async function settleIdlePassLocked(
 }
 
 /**
- * A launch whose opening prompt OpenCode refused runs nothing, even with its goal queued: it fails at once, and a
- * programmed Mission waits for its next launch. Only that launch's run is closed.
+ * A launch for which OpenCode refused both the goal command and the opening prompt runs nothing: it fails at once,
+ * and a programmed Mission waits for its next launch. Only that launch's run is closed, and its schedule records it.
  */
 export function failUndeliveredLaunch(
   ctx: Pick<ScheduleTickContext, "store" | "native" | "emit">, missionID: string, runID: string | undefined, ts: number,
+  scheduleID?: string,
 ): Promise<void> {
   return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
     const current = await ctx.store.get(missionID)
     const run = current?.runs.at(-1)
     if (current?.status !== "running" || run?.status !== "running" || (runID !== undefined && run.id !== runID)) return
-    await closeIdlePass(ctx, current, { status: "failed", summary: LAUNCH_NOT_DELIVERED }, ts)
+    const marked = scheduleID === undefined ? current : await ctx.store.update(missionID, undefined, cur => ({
+      ...cur, schedules: cur.schedules.map(s => (s.id === scheduleID ? { ...s, lastOutcome: "failed" as const } : s)),
+    }))
+    await closeIdlePass(ctx, marked, { status: "failed", summary: LAUNCH_NOT_DELIVERED }, ts)
   })
 }
 
@@ -270,7 +274,7 @@ async function runScheduleTickLocked(
     const armed = await ctx.native.armGoal(transitioned)
     if (armed.armed) ctx.onGoalArmed?.(armed.mission.id)
     ctx.emit(armed.mission)
-    return { kind: "fired" as const, mission: armed.mission }
+    return { kind: "fired" as const, mission: armed.mission, armed: armed.armed }
   })
   if (transition.kind === "skipped") {
     return { outcome: "skipped", reason: transition.reason }
@@ -282,8 +286,10 @@ async function runScheduleTickLocked(
       ? `${activeSchedule.prompt}${eventSummary ? `\n\nEvent: ${eventSummary}` : ""}`
       : buildOpeningPrompt(mission, `Schedule "${activeSchedule.name}"${eventSummary ? ` (${eventSummary})` : ""}`)
     await ctx.native.applyExecution(mission.sessionID, mission.profiles?.coordinator)
-    if (!(await ctx.native.promptSession(mission.sessionID, text))) {
-      await failUndeliveredLaunch(ctx, mission.id, runID, ctx.now())
+    // A queued goal runs the pass even without its brief, and the pass then settles at idle: only a launch with
+    // nothing delivered fails at once.
+    if (!(await ctx.native.promptSession(mission.sessionID, text)) && !transition.armed) {
+      await failUndeliveredLaunch(ctx, mission.id, runID, ctx.now(), scheduleID)
       return { outcome: "failed", reason: "not-delivered", runID }
     }
   }

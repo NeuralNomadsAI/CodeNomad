@@ -640,7 +640,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
     let refuse = false
     const h = await createMockPluginHarness({ failPrompt: () => refuse, failGoalCommand: () => refuse })
     try {
-      const compare: MissionDocV3 = await h.callRpc("create", { title: "Secret title", objective: "Secret objective", template: "compare" })
+      const compare: MissionDocV3 = await h.callRpc("create", { title: "Secret title", objective: "Secret objective", template: "compare", profiles: { roles: { "model-a": { model: { providerID: "openai", id: "gpt-6.2-sol" } }, "model-b": { model: { providerID: "anthropic", id: "claude-opus-5-5" } } } } })
       const judgeTask = await h.callTool("mission_task", { action: "create", key: "judge", title: "Judge", role: "comparator", status: "running", sessionID: "ses_judge" }, compare.sessionID!)
       assert.doesNotMatch(judgeTask.assignment, /Secret/)
       assert.match(judgeTask.assignment, /<mission-objective>Judge the anonymized protocol and outputs in your brief\.<\/mission-objective>/)
@@ -707,6 +707,11 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       // CodeNomad rejects a whole Missions list over one profile outside its playbook, so such a profile is refused.
       await assert.rejects(h.callRpc("update", { missionID: m.id, profiles: { roles: { worker: specialist } } }), /not in the custom playbook/)
       await assert.rejects(h.callRpc("update", { missionID: m.id, template: "compare" }), /not in the compare playbook/)
+      await assert.rejects(h.callRpc("create", { title: "Cmp", objective: "Compare", template: "compare" }), /two distinct models/)
+      await assert.rejects(h.callRpc("create", {
+        title: "Ping", objective: "Ping",
+        schedules: [{ id: "sch_p", name: "Ping", kind: "prompt", enabled: true, trigger: { type: "every", every: "1 hour" } }],
+      }), /prompt schedule needs a prompt/)
     } finally {
       await h.dispose()
     }
