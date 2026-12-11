@@ -58,7 +58,24 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     let captured = seen.clone();
     let installation_id = Arc::new(Mutex::new("pinned-peer"));
     let observed_id = installation_id.clone();
+    let preview = uuid::Uuid::new_v4();
     let upstream = Router::new()
+        .route(
+            "/api/previews",
+            post(move || async move {
+                Json(json!({
+                    "token": preview, "sessionId": "ses_preview", "targetUrl": "http://localhost:3000/",
+                    "proxyUrl": format!("/previews/{preview}/"), "createdAt": "now"
+                }))
+            }),
+        )
+        .route(
+            &format!("/previews/{preview}/"),
+            get(|headers: HeaderMap| async move {
+                assert!(!headers.contains_key(header::COOKIE));
+                "pinned content"
+            }),
+        )
         .route(
             "/api/remote-control/server-pair",
             post({
@@ -124,6 +141,7 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
     let address = listener.local_addr().unwrap();
     let app = relay_app(directory.clone(), settings, address.port());
     let router = routes()
+        .merge(super::super::remote::routes())
         .layer(axum::middleware::from_fn(move |request, next: axum::middleware::Next| {
             super::super::proxy::TEST_ROOT_CERTIFICATE.scope(ca.clone(), next.run(request))
         }))
@@ -160,7 +178,27 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
         client.get(format!("{base}/api/backends/pinned/api/workspaces")).header(PROOF, &connected.headers()[PROOF]);
     assert_eq!(request.try_clone().unwrap().send().await.unwrap().status(), Status::OK);
 
+    let issued: Value = client
+        .post(format!("{base}/api/backends/pinned/preview-capabilities"))
+        .header(header::ORIGIN, &base)
+        .header(PROOF, &connected.headers()[PROOF])
+        .json(&json!({"sessionId":"ses_preview","url":"http://localhost:3000/"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let content = Url::parse(issued["contentUrl"].as_str().unwrap()).unwrap();
+    let preview_request = client
+        .get(format!("http://127.0.0.1:{}{}", content.port().unwrap(), content.path()))
+        .header(header::HOST, &content[url::Position::BeforeHost..url::Position::AfterPort]);
+    assert_eq!(preview_request.try_clone().unwrap().send().await.unwrap().text().await.unwrap(), "pinned content");
     rotate.send(replacement).unwrap();
+    assert!(!preview_request.send().await.unwrap().status().is_success());
+    app.previews.remote.close();
     for rejected in [
         request.try_clone().unwrap().send().await.unwrap(),
         connect.try_clone().unwrap().json(&json!({"expected":profile})).send().await.unwrap(),
