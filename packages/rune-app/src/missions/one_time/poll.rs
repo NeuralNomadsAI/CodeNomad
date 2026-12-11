@@ -1,6 +1,6 @@
 use super::{
     Event, Mode, OneTimeController, PollEffect, ReadFieldError,
-    wire::{create_error_key, default_task_mode, delete_error_key, to_settings_template},
+    wire::{create_error_key, delete_error_key, to_settings_template},
 };
 use crate::platform;
 use codenomad_client::{
@@ -309,9 +309,6 @@ impl OneTimeController {
                                         to_settings_template(d.template),
                                         true,
                                     );
-                                }
-                                if !d.task_mode_custom && self.prefs.defaults_valid {
-                                    d.task_mode = default_task_mode(&self.prefs, d.template);
                                 }
                             }
                             Some(Mode::Delete(d)) if !d.attempted => {

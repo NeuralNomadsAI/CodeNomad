@@ -1,6 +1,4 @@
 //! Read-only Mission views owned by a project occurrence.
-mod briefing;
-mod briefing_view;
 mod briefs;
 mod briefs_panel;
 mod briefs_view;
@@ -25,12 +23,6 @@ mod task_rows;
 pub(crate) mod task_seen;
 mod view;
 
-#[cfg(test)]
-pub(crate) use briefing::BriefingPhase;
-pub(crate) use briefing::{ActiveBriefing, BriefingGesture, BriefingKey, BriefingRequests};
-pub(crate) use briefing_view::{
-    confirmation as briefing_confirmation, controls as briefing_controls,
-};
 pub(crate) use calendars::delete_confirmation as calendar_delete_confirmation;
 pub(crate) use directory::Panel;
 pub(crate) use lifecycle::{Gesture, Lifecycle, Source};

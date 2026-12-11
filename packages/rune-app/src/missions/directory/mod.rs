@@ -92,7 +92,6 @@ pub(super) struct ToolbarStaging {
     pub stop: Option<StagedAction>,
     pub interrupt: Option<StagedAction>,
     pub replay: Option<StagedAction>,
-    pub request_update: Option<StagedAction>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

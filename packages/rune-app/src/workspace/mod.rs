@@ -94,7 +94,7 @@ pub(crate) use state::{
     mission_event, mission_has_reader, mission_navigation_still_valid, mission_observation_project,
     mission_panel, mission_reader, mission_supported, missions_composing,
     reconcile_detached_online, restore_mission_reader_focus, right_panel_tab, set_detached_online,
-    set_right_panel_tab, stop_unlisted_detached, suspend_mission_briefing, suspend_missions,
+    set_right_panel_tab, stop_unlisted_detached, suspend_missions,
 };
 #[cfg(test)]
 pub(crate) use state::{fixture_confirm_session_absent, fixture_session_marker};

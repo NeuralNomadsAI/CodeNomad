@@ -232,7 +232,6 @@ pub(super) fn handle_reconnecting(s: &mut State, stream_lost: bool) {
     if stream_lost {
         s.conversation_stream_connected = false;
     }
-    workspace::suspend_mission_briefing(s);
     s.transcript_display.messages.offline();
     s.transcript_display.queue.offline();
     s.transcript_display.tool_clock.pause();

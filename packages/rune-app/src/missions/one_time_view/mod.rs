@@ -14,13 +14,13 @@ use super::{
     view::{Scoped, display_row_title, template_label},
 };
 use crate::strings::{locale, t};
-use codenomad_client::missions::{TaskMode, Template};
+use codenomad_client::missions::Template;
 use rune::{El, Tx, text};
 use rune_theme_codenomad::{
     TextRole, catalogue, field_kit,
     git_panel::{
         self as theme,
-        ButtonLook::{Flat, Submit},
+        ButtonLook::{Neutral, Submit},
     },
     layout::{self, Layout},
     missions::{self as mtheme, ActionTone, CalloutTone},
@@ -239,7 +239,7 @@ fn create_view<S: 'static>(
         false,
         move |state: &mut S, tx| {
             if let Some(panel) = playbook_owner.get(state).0 {
-                panel.open_playbook(pb_tpl, TaskMode::Native, "mission-editor-playbook");
+                panel.open_playbook(pb_tpl, "mission-editor-playbook");
                 on_reader_open(state, tx);
                 tx.focus("mission-reader-close", tx.focus_visible());
                 tx.instant();
@@ -275,7 +275,7 @@ fn create_view<S: 'static>(
 
     let start_owner = owner.clone();
     let start_label = t("missions.scheduling.startOnCreation");
-    let start_checkbox = rune_theme_codenomad::selection_controls::Checkbox::cell(
+    let start_checkbox = rune_theme_codenomad::selection_controls::Checkbox::setting_row(
         start_label,
         draft.start_on_creation,
     )
@@ -305,7 +305,7 @@ fn create_view<S: 'static>(
         let clear_owner = owner.clone();
         let clear_btn = theme::button(
             t("missions.create.parentNone"),
-            Flat,
+            Neutral,
             locked,
             move |state: &mut S, tx| {
                 if let Some(panel) = clear_owner.get(state).0
@@ -355,11 +355,7 @@ fn create_view<S: 'static>(
         ));
     }
 
-    body = body.child(chrome::setting_row_with_info(
-        start_label,
-        None,
-        start_checkbox,
-    ));
+    body = body.child(start_checkbox);
     if let Some(calendar) = programmed {
         body = body
             .child(mtheme::editor_field_label(t("missions.scheduling.when")))
@@ -383,7 +379,7 @@ fn create_view<S: 'static>(
                 mtheme::action_bar().child(
                     theme::button(
                         t("missions.scheduling.group.schedule"),
-                        Flat,
+                        Neutral,
                         locked || ui.calendars.busy_mutation(),
                         move |state, tx| {
                             if let Some(panel) = schedule_owner.get(state).0 {
@@ -467,7 +463,7 @@ fn create_view<S: 'static>(
     footer = footer.child(
         theme::button(
             t("missions.control.cancel"),
-            Flat,
+            Neutral,
             busy,
             move |state: &mut S, tx| {
                 if let Some(panel) = cancel_owner.get(state).0 {

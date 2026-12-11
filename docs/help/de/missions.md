@@ -22,11 +22,11 @@ Agenten können aus jeder zugehörigen Unterhaltung alle Missionen des Projekts 
 
 Agenten können die Zeitplanung prüfen, ihre Einstellungen unter Beibehaltung eines ausdrücklichen OFF vorbereiten und bestätigte Teiländerungen mit der ursprünglichen Anfrage fortsetzen.
 
-Bei einmaligen Missions können Agenten starten, fortsetzen, sanft pausieren, sofort unterbrechen, stoppen, bearbeiten, löschen, die Koordination nach einem Fehler fortsetzen, einen fehlenden Bericht oder einen Zwischenstand anfordern. Das gilt auch für Ihre Missions, mit denselben Zulassungs- und Revisionsprüfungen wie im Panel. Beim Löschen gilt Ihre Einstellung für verwaltete Sitzungen, sofern Sie nichts anderes angeben. Unbestätigte Aktionen und Bereinigungen behalten ihre ursprüngliche Identität; vor dem ausdrücklichen Fortsetzen einer bestätigten Teilaktion lesen Agenten den gespeicherten Status.
+Bei einmaligen Missions können Agenten starten, fortsetzen, sanft pausieren, sofort unterbrechen, stoppen, bearbeiten, löschen, die Koordination nach einem Fehler fortsetzen oder einen fehlenden Bericht anfordern. Das gilt auch für Ihre Missions, mit denselben Zulassungs- und Revisionsprüfungen wie im Panel. Beim Löschen gilt Ihre Einstellung für verwaltete Sitzungen, sofern Sie nichts anderes angeben. Unbestätigte Aktionen und Bereinigungen behalten ihre ursprüngliche Identität; vor dem ausdrücklichen Fortsetzen einer bestätigten Teilaktion lesen Agenten den gespeicherten Status.
 
-**Konfiguration** lädt gespeichertes Ziel, Notizen, Playbook, Profile und Aufgabensitzungen. Der Name wird zum bearbeitbaren Titel. Prüfen Sie die Felder.
+**Konfiguration** lädt gespeichertes Ziel, Notizen, Playbook und Profile. Der Name wird zum bearbeitbaren Titel. Prüfen Sie die Felder.
 
-Agenten können Konfigurationen lesen, speichern, ersetzen oder umbenennen, entfernen und reparieren sowie die Anweisungen einer bestehenden Mission speichern. Sie können globale oder Playbook-spezifische Profil- und Aufgabensitzungsstandards ändern, Vererbung wiederherstellen, ungültige Einstellungen zurücksetzen und die Einstellung zum Löschen von Aufgabenunterhaltungen ändern. Bibliothek und Einstellungen gelten für alle Projekte des CodeNomad-Profils. Die Unteragententiefe des Projekts unterstützt 1–10 oder **Erben**, einschließlich der Reparatur eines leeren Konfigurationsblocks. Jede Änderung prüft den zuletzt gelesenen Wert und bewahrt zwischenzeitliche menschliche Änderungen.
+Agenten können Konfigurationen lesen, speichern, ersetzen oder umbenennen, entfernen und reparieren sowie die Anweisungen einer bestehenden Mission speichern. Sie können globale oder Playbook-spezifische Profilstandards ändern, Vererbung wiederherstellen, ungültige Einstellungen zurücksetzen und die Einstellung zum Löschen von Aufgabenunterhaltungen ändern. Bibliothek und Einstellungen gelten für alle Projekte des CodeNomad-Profils. Die Unteragententiefe des Projekts unterstützt 1–10 oder **Erben**, einschließlich der Reparatur eines leeren Konfigurationsblocks. Jede Änderung prüft den zuletzt gelesenen Wert und bewahrt zwischenzeitliche menschliche Änderungen.
 
 **Konfiguration speichern** unten neben **Abbrechen** und **Erstellen** benennt und speichert eine wiederverwendbare Konfiguration. Zeitplanung und **Automatisch starten** sind getrennte Optionen. Öffnen Sie über das Zahnrad der Missionsansicht die **Einstellungen** und wählen Sie **Missionen** für die Konfigurationsbibliothek. Beim Entfernen einer Konfiguration bleiben bestehende Missionen und Unterhaltungen erhalten.
 
@@ -44,9 +44,7 @@ Um eine gespeicherte Konfiguration zu ersetzen, verwenden Sie ihren Namen und w�
 
 Native Berechtigungen gelten weiterhin. Commits, Pushes, Pull Requests und Änderungen an Tickets benötigen einen ausdrücklichen Auftrag für diese Handlung im Ziel oder in den Notizen.
 
-### Delegation und Tiefe {#profiles}
-
-Unter **Aufgabensitzungen** wählen Sie **Native Unteragenten** unter dem Koordinator oder **Unabhängige Sitzungen**. Beide folgen den OpenCode-Berechtigungen und Verschachtelungsgrenzen.
+### Tiefe der Unteragenten {#profiles}
 
 **Tiefe der Unteragenten** gilt für alle OpenCode-Unterhaltungen des Projekts. **Erben** oder 1–10 wird sofort gespeichert. Das **ⓘ** zeigt beobachtete effektive Tiefe, Berechtigungen und Konfigurationspfade. Wenn die wirksame geerbte Tiefe bekannt ist, zeigt die Auswahl **Erben ({depth})**.
 
@@ -80,11 +78,11 @@ Eine Mission mit wiederkehrendem Zeitplan oder Ereignis bleibt eine einzige Zeil
 
 ### Kriterien {#native-scheduling}
 
-Wählen Sie im Erstellungsformular unter **Starten, wenn** die Schaltfläche **Zeitplan**. Das erste Kriterium ist **Erweitert (cron)** mit `0 9 * * *` unter **Cron-Ausdruck** (täglich um 09:00 Uhr).
+Wählen Sie im Erstellungsformular unter **Starten, wenn** die Schaltfläche **Zeitplan**. Das erste Kriterium ist **Zeitplan** und startet mit **Jeden Tag** um `09:00` (`0 9 * * *` unter **Cron-Ausdruck**).
 
-Bearbeiten Sie **Cron-Ausdruck** für den gewünschten Zeitplan. **Gespeicherte Zeitzone (IANA)** wird bei Cron immer angezeigt und verwendet zunächst die erkannte lokale Zeitzone oder `UTC`, falls keine erkannt wird.
+Wählen Sie eine Wiederholungsvorlage (**Jeden Tag**, **Alle N Stunden**, **Ausgewählte Wochentage** oder **Tag jedes Monats**), um **Cron-Ausdruck** auszufüllen, oder bearbeiten Sie **Cron-Ausdruck** direkt (**Erweitert (cron)**). **Gespeicherte Zeitzone (IANA)** wird bei einem Zeitplan immer angezeigt und verwendet zunächst die erkannte lokale Zeitzone oder `UTC`, falls keine erkannt wird.
 
-**Kriterium hinzufügen** fügt eine Cron-Zeile hinzu. Drücken Sie die Typ-Schaltfläche einer Zeile, um die Kriterienarten durchzugehen. Ein Typwechsel setzt die Felder der Zeile zurück. Mit ↑ und ↓ sortieren Sie die Zeilen, mit dem Papierkorb entfernen Sie eine Zeile. Behalten Sie mindestens ein Kriterium.
+**Kriterium hinzufügen** fügt eine weitere Zeitplan-Zeile hinzu. Über die Typauswahl einer Zeile wechseln Sie zwischen **Zeitplan** und Ereigniskriterien; ein Typwechsel setzt die Felder der Zeile zurück. Mit ↑ und ↓ sortieren Sie die Zeilen, mit dem Papierkorb entfernen Sie eine Zeile. Behalten Sie mindestens ein Kriterium.
 
 Die Zeitplanung läuft, solange der OpenCode-Dienst und sein Ausführungshost verfügbar sind.
 
@@ -119,7 +117,7 @@ Die Prüfung eines Remote-Branches liest das eingegebene Repository direkt, ohne
 
 Der Pfeil klappt die Aufgaben einer Mission ein oder aus. Ein Klick auf eine Zeile wählt die Mission oder Aufgabe aus; ihre Aktionen bleiben in der Kopfzeile. Eine Mission ohne Aufgaben hat keinen Pfeil. **Missionen filtern** filtert das geladene Verzeichnis. Einmalige und wiederkehrende Missionen teilen eine Liste, neueste Aktivität zuerst; ein laufender geplanter Durchlauf steht ganz oben.
 
-Das Auge schaltet **Zusammenfassung** im zentralen Lesebereich um und folgt bei aktivierter Ansicht Ihrer Auswahl. Wählen Sie die Mission und **Unterhaltung öffnen**, um zum Koordinator zu wechseln. Wählen Sie eine Aufgabe und, sofern verfügbar, **Unterhaltung der Aufgabe öffnen**, um zu ihrer Unterhaltung zu wechseln. **Weitere Aktionen** (⋯) enthält die verfügbaren Befehle zum Anfordern neuer Berichte, Unterbrechen, Speichern der Konfiguration und Bearbeiten.
+Das Auge schaltet **Zusammenfassung** im zentralen Lesebereich um und folgt bei aktivierter Ansicht Ihrer Auswahl. Wählen Sie die Mission und **Unterhaltung öffnen**, um zum Koordinator zu wechseln. Wählen Sie eine Aufgabe und, sofern verfügbar, **Unterhaltung der Aufgabe öffnen**, um zu ihrer Unterhaltung zu wechseln. **Weitere Aktionen** (⋯) enthält die verfügbaren Befehle zum Unterbrechen, Speichern der Konfiguration und Bearbeiten.
 
 Auswahl, aufgeklappte Abschnitte und Leseansicht gehören zu jedem Projekt-Tab und werden mit ihm wiederhergestellt. Mehrere Tabs desselben Projekts können unterschiedliche Berichte lesen oder in einem einen Bericht und im anderen die Unterhaltung, eine Datei oder eine Webvorschau bereithalten. Das Öffnen oder Schließen einer Leseansicht ändert nur diesen Tab; Missionsarbeit und Lesebestätigungen abgeschlossener Ergebnisse bleiben innerhalb des Fensters gemeinsam.
 
@@ -146,11 +144,11 @@ Zurückgezogene Aufgaben bleiben im Verlauf.
 
 ### Fragen und Entscheidungen {#questions}
 
-Der Koordinator soll selbst klären, was er kann, und Sie nur um noch nötige Entscheidungen, Einwilligungen oder Zugangsdaten bitten. Antworten Sie im Unterbrechungsdock. Wählen Sie bei **Native Unteragenten** die Entscheidungsaufgabe, um den Ausgang und die **Zusammenfassung** sowie gegebenenfalls **Empfohlene nächste Schritte** und **Nachweise** zu lesen. Eine abgeschlossene Aufgabe ohne aktuellen Bericht zeigt **Erledigt** und, falls vorhanden, **Hinweis des Koordinators**. Bei **Unabhängige Sitzungen** hält der Koordinator die Entscheidungen in den **Notizen** fest. Siehe [Playbooks](playbooks.md).
+Der Koordinator soll selbst klären, was er kann, und Sie nur um noch nötige Entscheidungen, Einwilligungen oder Zugangsdaten bitten. Antworten Sie im Unterbrechungsdock. Wählen Sie eine Entscheidungsaufgabe, um den Ausgang und die **Zusammenfassung** sowie gegebenenfalls **Empfohlene nächste Schritte** und **Nachweise** zu lesen. Eine abgeschlossene Aufgabe ohne aktuellen Bericht zeigt **Erledigt** und, falls vorhanden, **Hinweis des Koordinators**. Siehe [Playbooks](playbooks.md).
 
-### Fortschrittsberichte {#briefings}
+### Fortschritt und Zusammenfassung {#briefings}
 
-Der Koordinator soll an wichtigen Meilensteinen seine Einschätzung veröffentlichen. Wählen Sie für einen weiteren Bericht unter **Weitere Aktionen** die Option **Update anfordern** und lesen Sie ihn unter **Zusammenfassung**.
+Öffnen Sie **Zusammenfassung** im zentralen Lesebereich, um erfasste Ergebnisse, gemeldete Hindernisse und die Abschlusszusammenfassung des Koordinators zu lesen, oder wählen Sie **Unterhaltung öffnen**, um dem Koordinator direkt zu schreiben.
 
 ## Kontext und Ergebnisse {#context-flow}
 

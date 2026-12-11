@@ -77,7 +77,7 @@ impl Recorded {
                 notes: String::new(),
                 template: root.template(),
                 profiles: root.profiles(),
-                task_mode: root.task_mode(),
+                task_mode: None,
             },
         })
     }

@@ -305,19 +305,90 @@ fn calendar_create_and_view_preserve_parent_id_and_match_client_schema() {
     assert!(view.get("available").is_none());
     assert!(view.get("state").is_none());
 
-    let event_only_req = json!({
+    let unsupported_event_req = json!({
         "configuration": {
-            "title": "Event Only",
-            "objective": "Watch PRs",
+            "title": "Unsupported Event",
+            "objective": "Watch mission completion",
             "launch": {
-                "when": [{ "kind": "github-pull-request", "repository": "org/repo" }]
+                "when": [{ "kind": "mission-completed", "missionID": "msn_other" }]
             }
         }
     });
-    let err = build_calendar_create_input(&event_only_req, Some("cal_event")).unwrap_err();
+    let err = build_calendar_create_input(&unsupported_event_req, Some("cal_event")).unwrap_err();
     assert_eq!(err.0, Status::UNPROCESSABLE_ENTITY);
     assert_eq!(err.1.0["code"], "calendar-unsupported");
     assert_eq!(err.1.0["reason"], "event");
+}
+
+#[test]
+fn calendar_create_maps_event_conditions_with_polling_and_cron_triggers() {
+    let event_only_req = json!({
+        "configuration": {
+            "title": "Watch PRs",
+            "objective": "Review incoming pull requests",
+            "launch": {
+                "when": [
+                    { "kind": "github-pull-request", "repository": "org/repo", "author": "octocat" },
+                    {
+                        "kind": "repository-activity",
+                        "provider": "github",
+                        "host": "github.com",
+                        "repository": "org/repo",
+                        "event": "pull-request-created",
+                        "author": "dependabot[bot]"
+                    }
+                ]
+            }
+        }
+    });
+    let input = build_calendar_create_input(&event_only_req, Some("cal_evt_1")).unwrap();
+    let schedules = input["schedules"].as_array().unwrap();
+    assert_eq!(schedules.len(), 1);
+    assert_eq!(schedules[0]["id"], "cal:cal_evt_1");
+    assert_eq!(schedules[0]["trigger"], json!({ "type": "every", "every": "15 minutes" }));
+    assert_eq!(
+        schedules[0]["conditions"],
+        json!([
+            { "kind": "github-pull-request", "repository": "org/repo", "author": "octocat" },
+            {
+                "kind": "repository-activity",
+                "provider": "github",
+                "host": "github.com",
+                "repository": "org/repo",
+                "event": "pull-request-opened",
+                "author": "dependabot[bot]"
+            }
+        ])
+    );
+
+    let cron_with_condition_req = json!({
+        "configuration": {
+            "title": "Morning check",
+            "objective": "Run when files changed",
+            "launch": {
+                "when": [
+                    { "kind": "cron", "expression": "0 9 * * *", "zone": "Europe/Paris" },
+                    { "kind": "files-changed", "paths": ["Cargo.toml"] }
+                ]
+            }
+        }
+    });
+    let gated = build_calendar_create_input(&cron_with_condition_req, Some("cal_evt_2")).unwrap();
+    let gated_schedules = gated["schedules"].as_array().unwrap();
+    assert_eq!(gated_schedules.len(), 1);
+    assert_eq!(
+        gated_schedules[0]["trigger"],
+        json!({ "type": "cron", "cron": "0 9 * * *", "tz": "Europe/Paris" })
+    );
+    assert_eq!(
+        gated_schedules[0]["conditions"],
+        json!([{ "kind": "files-changed", "paths": ["Cargo.toml"] }])
+    );
+
+    let mut roundtrip_doc = child_draft_doc();
+    roundtrip_doc["schedules"] = Value::Array(schedules.clone());
+    let view = project_calendar_view(&roundtrip_doc, &HashMap::new()).unwrap();
+    assert_eq!(view["launch"]["when"], event_only_req["configuration"]["launch"]["when"]);
 }
 
 #[test]

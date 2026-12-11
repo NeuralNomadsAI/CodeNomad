@@ -1,4 +1,4 @@
-use super::wire::{default_task_mode, from_wire_profiles, to_settings_template, to_wire_profiles};
+use super::wire::{from_wire_profiles, to_settings_template, to_wire_profiles};
 use crate::missions::briefs::DraftLibrary;
 use codenomad_client::{
     missions::{
@@ -26,10 +26,8 @@ pub(in crate::missions) struct CreateDraft {
     pub(in crate::missions) objective: TextEdit,
     pub(in crate::missions) notes: TextEdit,
     pub(in crate::missions) template: Template,
-    pub(in crate::missions) task_mode: TaskMode,
     pub(in crate::missions) profiles: Option<MissionProfiles>,
     pub(in crate::missions) profiles_custom: bool,
-    pub(in crate::missions) task_mode_custom: bool,
     pub(in crate::missions) profiles_open: bool,
     pub(in crate::missions) open_picker: Option<CreatePicker>,
     pub(in crate::missions) start_on_creation: bool,
@@ -48,17 +46,14 @@ impl CreateDraft {
             .defaults_valid
             .then(|| mission_defaults_for(&prefs.defaults, to_settings_template(template), true))
             .flatten();
-        let task_mode = default_task_mode(prefs, template);
         Self {
             parent_id: None,
             title: TextEdit::new(""),
             objective: TextEdit::new(""),
             notes: TextEdit::new(""),
             template,
-            task_mode,
             profiles,
             profiles_custom: false,
-            task_mode_custom: false,
             profiles_open: false,
             open_picker: None,
             start_on_creation: false,
@@ -95,9 +90,6 @@ impl CreateDraft {
         if !self.profiles_custom && prefs.defaults_valid {
             self.profiles = mission_defaults_for(&prefs.defaults, to_settings_template(next), true);
         }
-        if !self.task_mode_custom && prefs.defaults_valid {
-            self.task_mode = default_task_mode(prefs, next);
-        }
         if next == Template::Compare {
             self.profiles_open = true;
         }
@@ -130,11 +122,6 @@ impl CreateDraft {
                     })
                     .flatten()
             });
-        self.task_mode_custom = model.brief.task_mode.is_some();
-        self.task_mode = model
-            .brief
-            .task_mode
-            .unwrap_or_else(|| default_task_mode(prefs, self.template));
         self.profiles_open |= self.template == Template::Compare;
         self.open_picker = None;
         self.validation_error = None;
@@ -152,7 +139,7 @@ impl CreateDraft {
                     .and_then(|profiles| to_wire_profiles(self.template, profiles))
                     .unwrap_or_default()
             }),
-            task_mode: self.task_mode_custom.then_some(self.task_mode),
+            task_mode: None,
         }
     }
 
@@ -299,7 +286,6 @@ pub(in crate::missions) struct EditDraft {
     pub(in crate::missions) title: String,
     pub(in crate::missions) expected_revision: u64,
     pub(in crate::missions) template: Template,
-    pub(in crate::missions) task_mode: TaskMode,
     pub(in crate::missions) objective: TextEdit,
     pub(in crate::missions) notes: TextEdit,
     pub(in crate::missions) fetch_objective: bool,
@@ -325,7 +311,7 @@ impl EditDraft {
             notes: self.notes.text.clone(),
             template: self.template,
             profiles: self.profiles.clone(),
-            task_mode: Some(self.task_mode),
+            task_mode: None,
         }
     }
 

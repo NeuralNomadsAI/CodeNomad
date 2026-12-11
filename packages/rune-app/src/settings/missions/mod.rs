@@ -28,7 +28,6 @@ use std::{cell::RefCell, rc::Rc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Picker {
     Scope,
-    TaskMode,
     RoleAgent(usize),
     RoleModel(usize),
     RoleVariant(usize),
@@ -39,7 +38,6 @@ pub(super) enum Picker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InfoTip {
     Defaults,
-    TaskMode,
     Depth,
 }
 

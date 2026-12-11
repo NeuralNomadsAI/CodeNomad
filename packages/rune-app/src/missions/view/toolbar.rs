@@ -433,7 +433,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         more_open,
         MENU_TRIGGER,
         MENU_SURFACE,
-        Some("mission-menu-request".into()),
+        Some("mission-menu-interrupt".into()),
         Some("mission-menu-save-brief".into()),
         move |state, toggle, tx| {
             if let Some(panel) = more_scoped.get(state).0 {
@@ -460,37 +460,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
 
     let overlay = more_open.then(|| {
         let mut items = Vec::new();
-        // Menu item 1: Request an update
-        if let Some(req) = staged.request_update {
-            let press = req.press;
-            let owner = scoped.clone();
-            items.push(mission_menu_item(
-                "mission-menu-request",
-                req.glyph,
-                req.label,
-                req.help,
-                req.disabled,
-                move |state: &mut S, tx| {
-                    if let Some(panel) = owner.get(state).0 {
-                        panel.overflow_menu_open = false;
-                    }
-                    if let Some(app_state) = (state as &mut dyn Any).downcast_mut::<crate::State>()
-                    {
-                        press(app_state, tx);
-                    }
-                },
-            ));
-        } else {
-            items.push(mission_menu_item(
-                "mission-menu-request",
-                &mtheme::REFRESH_CW,
-                t("missionsPanel.action.requestUpdate"),
-                None,
-                true,
-                |_: &mut S, _: &mut Tx| {},
-            ));
-        }
-        // Menu item 2: Interrupt now
+        // Menu item 1: Interrupt now
         if let Some(interrupt) = staged.interrupt {
             let press = interrupt.press;
             let owner = scoped.clone();

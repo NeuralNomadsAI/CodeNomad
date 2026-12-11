@@ -47,6 +47,19 @@ impl Panel {
         self.owns_conversation_target(session_id)
     }
 
+    pub(crate) fn owns_conversation_target(&self, session_id: &str) -> bool {
+        if self.calendars.owns_conversation(session_id) {
+            return true;
+        }
+        let Some(snapshot) = &self.detail.snapshot else {
+            return false;
+        };
+        if snapshot.header.root.coordinator_session_id() == session_id {
+            return true;
+        }
+        session_id != "global" && self.observation.includes_actor(session_id)
+    }
+
     pub(in crate::missions) fn toggle_overview(&mut self, id: &str) -> bool {
         self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         if self.reader.is_overview_open(id) {

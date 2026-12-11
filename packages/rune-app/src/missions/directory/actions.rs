@@ -1,6 +1,6 @@
 use super::{Panel, delete_target};
 use crate::missions::{calendars, one_time};
-use codenomad_client::missions::{Cleanup, TaskMode, Template};
+use codenomad_client::missions::{Cleanup, Template};
 
 impl Panel {
     #[cfg(test)]
@@ -186,7 +186,6 @@ impl Panel {
             .to_owned();
         let revision = snap_root.revision.max(1);
         let template = snap_root.template();
-        let task_mode = snap_root.task_mode().unwrap_or(TaskMode::Native);
         let profiles = snap_root.profiles();
         let fetch_obj = snap_root.body("objective").is_none_or(|b| b.characters > 0);
         let notes_known_empty = snap_root.body("notes").is_none_or(|b| b.characters == 0);
@@ -209,7 +208,6 @@ impl Panel {
             &mission_title,
             revision,
             template,
-            task_mode,
             fetch_obj,
             fetch_notes,
             false,
@@ -311,14 +309,9 @@ impl Panel {
         }
     }
 
-    pub(in crate::missions) fn open_playbook(
-        &mut self,
-        template: Template,
-        task_mode: TaskMode,
-        trigger: &str,
-    ) {
+    pub(in crate::missions) fn open_playbook(&mut self, template: Template, trigger: &str) {
         self.reader.set_return_focus(trigger.to_owned());
-        self.reader.open_playbook(template, task_mode);
+        self.reader.open_playbook(template);
         (self.wake)();
     }
 

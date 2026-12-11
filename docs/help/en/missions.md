@@ -22,11 +22,11 @@ Agents can read every Mission in the project, including yours, from any owned co
 
 Agents can also diagnose scheduling, prepare its settings while preserving explicit OFF, and resume a confirmed partial edit with its original request.
 
-For one-time Missions, agents can start, resume, pause gracefully, interrupt immediately, stop, edit, delete, resume coordination after failure, request a missing report or ask for an update. This includes Missions you created, with the same admission and revision checks as the panel. Deletion follows your managed-session deletion preference unless explicitly overridden. Unconfirmed controls and cleanup keep their original identity; agents read the saved status before explicitly continuing a confirmed partial action.
+For one-time Missions, agents can start, resume, pause gracefully, interrupt immediately, stop, edit, delete, resume coordination after failure or request a missing report. This includes Missions you created, with the same admission and revision checks as the panel. Deletion follows your managed-session deletion preference unless explicitly overridden. Unconfirmed controls and cleanup keep their original identity; agents read the saved status before explicitly continuing a confirmed partial action.
 
-**Configuration** optionally loads a saved objective, notes, playbook, agents/models and task-session choices. Its name supplies the editable title. Check the filled fields before creating.
+**Configuration** optionally loads a saved objective, notes, playbook and agents/models choices. Its name supplies the editable title. Check the filled fields before creating.
 
-Agents can read, save, replace or rename, remove and repair saved configurations, including saving an existing Mission's instructions. They can also change global or playbook-specific profile and task-session defaults, restore inheritance, reset invalid preferences, and change the task-conversation deletion preference. The library and these preferences apply across the CodeNomad profile's projects. Project subagent depth supports 1–10 or **Inherit**, including repair of an empty configuration block. Each change checks the last-read value and preserves intervening human edits.
+Agents can read, save, replace or rename, remove and repair saved configurations, including saving an existing Mission's instructions. They can also change global or playbook-specific profile defaults, restore inheritance, reset invalid preferences, and change the task-conversation deletion preference. The library and these preferences apply across the CodeNomad profile's projects. Project subagent depth supports 1–10 or **Inherit**, including repair of an empty configuration block. Each change checks the last-read value and preserves intervening human edits.
 
 **Save configuration**, in the footer beside **Cancel** and **Create**, names and saves a reusable configuration. Scheduling and **Start automatically** are separate choices. Use the Missions gear to open **Settings**, then choose **Missions** for the saved-configuration library. Removing a configuration keeps existing missions and conversations.
 
@@ -44,9 +44,7 @@ To replace a saved configuration, use its name and choose **Replace**. If severa
 
 The playbook guides the agents within their native permissions. Commits, pushes, pull requests and issue-tracker changes require an explicit request for that action in the objective or Notes.
 
-### Delegation and depth {#profiles}
-
-**Task sessions** selects **Native subagents** under the coordinator, or **Independent sessions**. Both remain subject to OpenCode permissions and nesting limits.
+### Subagent depth {#profiles}
 
 **Subagent depth** is a project setting for all its OpenCode conversations. Choose **Inherit** or a depth from 1 to 10; this choice is saved immediately. The picker shows **Inherit ({depth})** when the effective inherited depth is known. Its **ⓘ** shows the observed effective depth, nesting permissions and configuration paths.
 
@@ -80,11 +78,11 @@ A Mission with a repeating schedule or an event stays one row in the list: each 
 
 ### Criteria {#native-scheduling}
 
-In the creation form, choose **Schedule** under **Launch when**. The first criterion is **Advanced (cron)**, with `0 9 * * *` in **Cron expression** (daily at 09:00).
+In the creation form, choose **Schedule** under **Launch when**. The first criterion is **Schedule**, starting on **Every day** at `09:00` (`0 9 * * *` in **Cron expression**).
 
-Edit **Cron expression** for the schedule you want. **Saved time zone (IANA)** is always shown for cron. It starts with the detected local time zone, or `UTC` if detection fails.
+Choose a recurrence shortcut (**Every day**, **Every N hours**, **Selected weekdays** or **Day of each month**) to fill **Cron expression**, or edit **Cron expression** directly (**Advanced (cron)**). **Saved time zone (IANA)** is always shown for a schedule and starts with the detected local time zone, or `UTC` if detection fails.
 
-**Add a criterion** adds another cron row. Press a row’s type button to cycle through criterion types; switching types resets that row’s fields. Use ↑ and ↓ to reorder rows and the trash button to remove a row. Keep at least one criterion.
+**Add a criterion** adds another schedule row. Use a row’s type selector to choose between **Schedule** and event criteria; switching types resets that row’s fields. Use ↑ and ↓ to reorder rows and the trash button to remove a row. Keep at least one criterion.
 
 Scheduling runs while its OpenCode service and execution host are available.
 
@@ -119,7 +117,7 @@ A remote branch check reads the repository you entered directly, without a local
 
 The chevron expands or collapses a Mission's tasks. Clicking a row selects the Mission or task; actions for that selection stay in the header. A Mission without tasks has no chevron. **Filter missions** filters the loaded directory. One-time and recurring Missions share one list, latest activity first; a running scheduled run comes first.
 
-The eye toggles **Summary** in the central reader and follows your selection while pressed. Select the mission and choose **Open conversation** for its coordinator, or select a task and choose **Open the task's conversation** when available. **More actions** (⋯) contains the applicable update, interruption, save-configuration and edit commands.
+The eye toggles **Summary** in the central reader and follows your selection while pressed. Select the mission and choose **Open conversation** for its coordinator, or select a task and choose **Open the task's conversation** when available. **More actions** (⋯) contains the applicable interruption, save-configuration and edit commands.
 
 Selection, expanded sections and the reader belong to each project tab and restore with it. Duplicate tabs can read different reports or keep a report in one and the conversation, a file or a web preview in another. Opening or closing a reader changes only that tab; Mission work and completion acknowledgements remain shared within the window.
 
@@ -146,11 +144,11 @@ Retiring a task keeps its history.
 
 ### Questions and decisions {#questions}
 
-The coordinator is instructed to resolve what it can and ask you only for remaining decisions, consent or credentials. Answer through the interruption dock. With **Native subagents**, select the decision task to read its report outcome and **Summary**, plus **Recommended next moves** and **Evidence** when provided. A completed task without a current report shows **Done** and, if available, a **Coordinator note**. With **Independent sessions**, the coordinator records the decisions in **Notes**. [Playbooks](playbooks.md) explains those workflows.
+The coordinator is instructed to resolve what it can and ask you only for remaining decisions, consent or credentials. Answer through the interruption dock. Select a decision task to read its report outcome and **Summary**, plus **Recommended next moves** and **Evidence** when provided. A completed task without a current report shows **Done** and, if available, a **Coordinator note**. [Playbooks](playbooks.md) explains those workflows.
 
-### Briefings and update requests {#briefings}
+### Progress and summary {#briefings}
 
-The coordinator is asked to publish its assessment at key milestones. To ask for another briefing, choose **Request an update** under **More actions** and read it in **Summary**.
+Open **Summary** in the central reader to follow recorded achievements, reported obstacles and the coordinator's final summary, or choose **Open conversation** to message the coordinator directly.
 
 ## Context and results {#context-flow}
 

@@ -149,10 +149,17 @@ fn missions_without_project_context_makes_no_project_reads_and_persists_global_d
         })
         .await;
 
-        // Changing Task sessions to Independent sends conditional PATCH and handles 409 conflict
+        // Changing a default role profile sends conditional PATCH and handles 409 conflict
         // by reloading read-only without replaying the write.
-        click(&mut rt, "mission-task-mode-trigger");
-        click_option(&mut rt, "mission-task-mode", "Independent sessions");
+        shared.borrow_mut().missions.queue_role_edit(
+            codenomad_client::settings::missions::MissionDefaultScope::All,
+            "coordinator",
+            None,
+            Some(codenomad_client::settings::missions::MissionExecution {
+                agent: Some("lead".into()),
+                model: None,
+            }),
+        );
         tick(&mut rt);
         let mode_patch = request(&listener).await;
         assert_eq!(
@@ -160,8 +167,8 @@ fn missions_without_project_context_makes_no_project_reads_and_persists_global_d
             "PATCH /api/storage/config/ui?conditional=missions-v1 HTTP/1.1"
         );
         assert_eq!(
-            mode_patch.body["patch"]["settings"]["missionProfileDefaults"][0]["taskMode"],
-            "independent"
+            mode_patch.body["patch"]["settings"]["missionProfileDefaults"][0]["profiles"]["coordinator"]["agent"],
+            "lead"
         );
         mode_patch.reply(409, json!({"error": "conflict"})).await;
 

@@ -1373,28 +1373,147 @@ fn tag_calendar_schedules(mut schedules: Vec<Value>, calendar_id: Option<&str>) 
     schedules
 }
 
+fn parse_launch_condition(item: &Value) -> Option<Value> {
+    let kind = item["kind"].as_str()?;
+    match kind {
+        "files-changed" => {
+            let raw_paths = item["paths"].as_array()?;
+            let mut paths = Vec::with_capacity(raw_paths.len());
+            for entry in raw_paths {
+                let p = entry.as_str().map(str::trim).filter(|s| !s.is_empty())?;
+                paths.push(Value::String(p.to_owned()));
+            }
+            if paths.is_empty() || paths.len() > 128 {
+                return None;
+            }
+            Some(json!({ "kind": "files-changed", "paths": paths }))
+        }
+        "branch-commits" => {
+            let git_ref = item["ref"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let mut obj = serde_json::Map::new();
+            obj.insert("kind".into(), json!("branch-commits"));
+            obj.insert("ref".into(), json!(git_ref));
+            if let Some(dir) = item["directory"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                obj.insert("directory".into(), json!(dir));
+            }
+            Some(Value::Object(obj))
+        }
+        "remote-branch-commits" => {
+            let provider = item["provider"].as_str().filter(|p| matches!(*p, "github" | "gitlab" | "gitea"))?;
+            let host = item["host"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let repo = item["repository"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let git_ref = item["ref"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            Some(json!({
+                "kind": "remote-branch-commits",
+                "provider": provider,
+                "host": host,
+                "repository": repo,
+                "ref": git_ref,
+            }))
+        }
+        "repository-activity" => {
+            let provider = item["provider"].as_str().filter(|p| matches!(*p, "github" | "gitlab" | "gitea"))?;
+            let host = item["host"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let repo = item["repository"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let mut obj = serde_json::Map::new();
+            obj.insert("kind".into(), json!("repository-activity"));
+            obj.insert("provider".into(), json!(provider));
+            obj.insert("host".into(), json!(host));
+            obj.insert("repository".into(), json!(repo));
+            if let Some(raw_event) = item.get("event").filter(|v| !v.is_null()) {
+                let mapped = match raw_event.as_str() {
+                    Some("pull-request-created" | "pull-request-opened") => "pull-request-opened",
+                    Some("pull-request-merged") => "pull-request-merged",
+                    Some("issue-created") => "issue-created",
+                    _ => return None,
+                };
+                obj.insert("event".into(), json!(mapped));
+            } else {
+                let activity = item["activity"]
+                    .as_str()
+                    .filter(|a| matches!(*a, "issues" | "pull-requests" | "releases" | "all"))?;
+                obj.insert("activity".into(), json!(activity));
+            }
+            if let Some(author) = item["author"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                obj.insert("author".into(), json!(author));
+            }
+            Some(Value::Object(obj))
+        }
+        "github-notification" => {
+            let mut obj = serde_json::Map::new();
+            obj.insert("kind".into(), json!("github-notification"));
+            if let Some(repo) = item["repository"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                obj.insert("repository".into(), json!(repo));
+            }
+            Some(Value::Object(obj))
+        }
+        "github-security-alert" => {
+            let repo = item["repository"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            Some(json!({ "kind": "github-security-alert", "repository": repo }))
+        }
+        "github-pull-request" | "github-issue" => {
+            let repo = item["repository"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let mut obj = serde_json::Map::new();
+            obj.insert("kind".into(), json!(kind));
+            obj.insert("repository".into(), json!(repo));
+            if let Some(author) = item["author"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                obj.insert("author".into(), json!(author));
+            }
+            Some(Value::Object(obj))
+        }
+        _ => None,
+    }
+}
+
 fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&str>) -> Vec<Value> {
-    if when.iter().any(|item| item["kind"].as_str() != Some("cron")) {
+    if when.is_empty() {
         return Vec::new();
     }
-    let schedules: Vec<Value> = when
-        .iter()
+    let mut triggers: Vec<Value> = Vec::new();
+    let mut conditions: Vec<Value> = Vec::new();
+    for item in when {
+        match item["kind"].as_str() {
+            Some("cron") => {
+                if !conditions.is_empty() {
+                    return Vec::new();
+                }
+                let Some(cron) = item["expression"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                    return Vec::new();
+                };
+                let tz = item["zone"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
+                triggers.push(json!({ "type": "cron", "cron": cron, "tz": tz }));
+            }
+            _ => {
+                let Some(cond) = parse_launch_condition(item) else {
+                    return Vec::new();
+                };
+                conditions.push(cond);
+            }
+        }
+    }
+    if triggers.is_empty() && !conditions.is_empty() {
+        triggers.push(json!({ "type": "every", "every": "15 minutes" }));
+    }
+    if triggers.is_empty() || triggers.len() > 16 {
+        return Vec::new();
+    }
+    let schedules: Vec<Value> = triggers
+        .into_iter()
         .enumerate()
-        .filter_map(|(index, item)| {
-            let cron = item["expression"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
-            let tz = item["zone"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("UTC");
-            Some(json!({
+        .map(|(index, trigger)| {
+            let mut sched = json!({
                 "id": format!("sch_{index}"),
                 "name": format!("Schedule {}", index + 1),
                 "kind": "mission",
                 "enabled": true,
-                "trigger": { "type": "cron", "cron": cron, "tz": tz },
-            }))
+                "trigger": trigger,
+            });
+            if !conditions.is_empty() {
+                sched["conditions"] = Value::Array(conditions.clone());
+            }
+            sched
         })
         .collect();
-    if schedules.len() != when.len() {
-        return Vec::new();
-    }
     tag_calendar_schedules(schedules, calendar_id)
 }
 

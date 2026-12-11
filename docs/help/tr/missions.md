@@ -22,11 +22,11 @@ Ajanlar, projeye ait her konuşmadan sizin oluşturduklarınız dahil tüm Göre
 
 Ajanlar ayrıca zamanlamayı tanılayabilir, açık OFF durumunu koruyarak ayarları hazırlayabilir ve doğrulanmış kısmi düzenlemeyi özgün istekle sürdürebilir.
 
-Tek seferlik Missions için ajanlar başlatabilir, sürdürebilir, mevcut adımdan sonra duraklatabilir, hemen kesebilir, durdurabilir, düzenleyebilir, silebilir, hata sonrası koordinasyonu sürdürebilir ve eksik rapor veya güncelleme isteyebilir. Sizin oluşturduğunuz Missions da panelle aynı kabul ve revizyon kontrollerine tabidir. Açıkça başka bir seçenek belirtilmedikçe silme işlemi, yönetilen oturumları silme tercihinizi kullanır. Onaylanmamış kontroller ve temizlik özgün kimliklerini korur; ajanlar, doğrulanmış kısmi bir işlemi açıkça sürdürmeden önce kayıtlı durumu okur.
+Tek seferlik Missions için ajanlar başlatabilir, sürdürebilir, mevcut adımdan sonra duraklatabilir, hemen kesebilir, durdurabilir, düzenleyebilir, silebilir, hata sonrası koordinasyonu sürdürebilir veya eksik rapor isteyebilir. Sizin oluşturduğunuz Missions da panelle aynı kabul ve revizyon kontrollerine tabidir. Açıkça başka bir seçenek belirtilmedikçe silme işlemi, yönetilen oturumları silme tercihinizi kullanır. Onaylanmamış kontroller ve temizlik özgün kimliklerini korur; ajanlar, doğrulanmış kısmi bir işlemi açıkça sürdürmeden önce kayıtlı durumu okur.
 
-**Yapılandırma**, kayıtlı hedefi, notları, rehberi, profilleri ve görev oturumlarını yükler; adı düzenlenebilir başlık olur. Alanları kontrol edin.
+**Yapılandırma**, kayıtlı hedefi, notları, rehberi ve profilleri yükler; adı düzenlenebilir başlık olur. Alanları kontrol edin.
 
-Ajanlar yapılandırmaları okuyabilir, kaydedebilir, değiştirebilir veya yeniden adlandırabilir, kaldırabilir ve onarabilir; mevcut bir Görevin talimatlarını da kaydedebilir. Ayrıca genel veya rehbere özel profil ve görev oturumu varsayılanlarını değiştirebilir, devralmayı geri getirebilir, geçersiz tercihleri sıfırlayabilir ve görev konuşmalarını silme tercihini değiştirebilir. Kitaplık ve bu tercihler CodeNomad profilinin tüm projelerinde geçerlidir. Projenin alt ajan derinliği, boş yapılandırma bloğunun onarımı dahil 1–10 veya **Devral** seçeneğini destekler. Her değişiklik son okunan değeri denetler ve sonradan yapılan insan düzenlemelerini korur.
+Ajanlar yapılandırmaları okuyabilir, kaydedebilir, değiştirebilir veya yeniden adlandırabilir, kaldırabilir ve onarabilir; mevcut bir Görevin talimatlarını da kaydedebilir. Ayrıca genel veya rehbere özel profil varsayılanlarını değiştirebilir, devralmayı geri getirebilir, geçersiz tercihleri sıfırlayabilir ve görev konuşmalarını silme tercihini değiştirebilir. Kitaplık ve bu tercihler CodeNomad profilinin tüm projelerinde geçerlidir. Projenin alt ajan derinliği, boş yapılandırma bloğunun onarımı dahil 1–10 veya **Devral** seçeneğini destekler. Her değişiklik son okunan değeri denetler ve sonradan yapılan insan düzenlemelerini korur.
 
 Altta **İptal** ve **Oluştur** yanındaki **Yapılandırmayı kaydet**, yeniden kullanılabilir bir yapılandırmayı adlandırır ve kaydeder. Zamanlama ve **Otomatik başlat** ayrı seçimlerdir. Görevler görünümündeki dişliyle **Ayarlar** bölümünü açın, ardından kayıtlı yapılandırma kitaplığı için **Görevler** seçeneğini seçin. Yapılandırmayı kaldırmak mevcut görevleri ve konuşmaları korur.
 
@@ -44,9 +44,7 @@ Kayıtlı bir yapılandırmayı değiştirmek için adını kullanıp **Değişt
 
 Yerel izinler geçerlidir. Commit, push, pull request ve iş takip sistemi değişiklikleri için Hedef veya Notlar içinde o eylem açıkça istenmelidir.
 
-### Yetkilendirme ve derinlik {#profiles}
-
-**Görev oturumları** altında koordinatörün **Yerel alt ajanlar** seçeneğini veya **Bağımsız oturumlar** seçeneğini kullanın. İkisi de OpenCode izinlerine ve iç içe geçme sınırlarına tabidir.
+### Alt ajan derinliği {#profiles}
 
 **Alt ajan derinliği**, projenin tüm OpenCode konuşmalarını etkiler. **Devral** veya 1–10 seçimi hemen kaydedilir. Etkin derinlik ve izinler gözlenen yapılandırmaya bağlıdır. Devralınan etkin derinlik biliniyorsa seçici **Devral ({depth})** gösterir.
 
@@ -80,11 +78,11 @@ Yinelenen bir zamanlaması veya olayı olan görev listede tek satır olarak kal
 
 ### Ölçütler {#native-scheduling}
 
-Oluşturma formunda **Şu durumda başlat** altında **Zamanlama** seçeneğini seçin. İlk ölçüt **Gelişmiş (cron)** olur; **Cron ifadesi** alanında `0 9 * * *` (her gün 09:00) yazar.
+Oluşturma formunda **Şu durumda başlat** altında **Zamanlama** seçeneğini seçin. İlk ölçüt **Zamanlama** olur ve başlangıçta **Her gün** `09:00` (**Cron ifadesi** alanında `0 9 * * *`) ayarlanır.
 
-İstediğiniz zamanlama için **Cron ifadesi** alanını düzenleyin. Cron için **Kayıtlı saat dilimi (IANA)** her zaman gösterilir. Başlangıçta algılanan yerel saat dilimi, algılanamazsa `UTC` kullanılır.
+**Cron ifadesi** alanını doldurmak için bir yineleme kısayolu (**Her gün**, **Her N saatte**, **Seçilen hafta günleri** veya **Her ayın belirli günü**) seçin ya da **Cron ifadesi** alanını doğrudan düzenleyin (**Gelişmiş (cron)**). Zamanlama için **Kayıtlı saat dilimi (IANA)** her zaman gösterilir; başlangıçta algılanan yerel saat dilimi, algılanamazsa `UTC` kullanılır.
 
-**Ölçüt ekle** yeni bir cron satırı ekler. Ölçüt türleri arasında sırayla geçmek için satırın tür düğmesine basın; tür değişince o satırın alanları sıfırlanır. Satırları ↑ ve ↓ ile sıralayın, çöp kutusu düğmesiyle kaldırın. En az bir ölçüt bırakın.
+**Ölçüt ekle** yeni bir zamanlama satırı ekler. **Zamanlama** ile olay ölçütleri arasında seçim yapmak için satırın tür seçicisini kullanın; tür değişince o satırın alanları sıfırlanır. Satırları ↑ ve ↓ ile sıralayın, çöp kutusu düğmesiyle kaldırın. En az bir ölçüt bırakın.
 
 OpenCode hizmeti ve yürütme makinesi kullanılabilir olduğu sürece zamanlama çalışır.
 
@@ -119,7 +117,7 @@ Uzak dal denetimi, yerel fetch yapmadan girdiğiniz depoyu doğrudan okur. Denet
 
 Şevron, görevin alt işlerini açar veya daraltır. Satıra tıklamak görevi veya işi seçer; seçimle ilgili eylemler başlıkta kalır. İşi olmayan görevde şevron yoktur. **Görevleri filtrele** yüklenen dizini filtreler. Tek seferlik ve yinelenen görevler aynı listede, en yeni etkinlik başta olacak şekilde yer alır; süren zamanlanmış çalıştırma en üsttedir.
 
-Göz simgesi orta okuyucuda **Özet** görünümünü açıp kapatır ve açıkken seçiminizi izler. Koordinatöre gitmek için görevi seçip **Konuşmayı aç** seçeneğini kullanın. Alt iş için o işi seçip varsa **Görevin konuşmasını aç** seçeneğini kullanın. **Diğer eylemler** (⋯) menüsünde kullanılabilir güncelleme, kesme, yapılandırma kaydetme ve düzenleme komutları yer alır.
+Göz simgesi orta okuyucuda **Özet** görünümünü açıp kapatır ve açıkken seçiminizi izler. Koordinatöre gitmek için görevi seçip **Konuşmayı aç** seçeneğini kullanın. Alt iş için o işi seçip varsa **Görevin konuşmasını aç** seçeneğini kullanın. **Diğer eylemler** (⋯) menüsünde kullanılabilir kesme, yapılandırma kaydetme ve düzenleme komutları yer alır.
 
 Seçim, genişletilmiş bölümler ve okuyucu her proje sekmesine aittir ve onunla birlikte geri yüklenir. Aynı projeye ait sekmeler farklı raporları okuyabilir veya birinde raporu, diğerinde konuşmayı, dosyayı ya da web önizlemesini tutabilir. Okuyucuyu açmak veya kapatmak yalnızca o sekmeyi değiştirir; Görev çalışmaları ve tamamlanan sonuçların okundu onayları pencere içinde ortak kalır.
 
@@ -146,11 +144,11 @@ Geri çekilen işin geçmişi tutulur.
 
 ### Sorular ve kararlar {#questions}
 
-Koordinatörden yapabildiği işleri çözmesi ve yalnızca kalan kararlar, onaylar veya kimlik bilgileri için size başvurması istenir. Kesinti panelinden yanıtlayın. **Yerel alt ajanlar** ile raporun sonucunu ve **Özet** bölümünü okumak için karar görevini seçin. Varsa **Önerilen sonraki adımlar** ve **Kanıt** bölümlerini de okuyabilirsiniz. Güncel raporu olmayan tamamlanmış bir görevde **Tamamlandı** ve varsa **Koordinatör notu** görünür. **Bağımsız oturumlar** ile koordinatör kararları **Notlar** bölümüne kaydeder. Bkz. [Rehberler](playbooks.md).
+Koordinatörden yapabildiği işleri çözmesi ve yalnızca kalan kararlar, onaylar veya kimlik bilgileri için size başvurması istenir. Kesinti panelinden yanıtlayın. Raporun sonucunu ve **Özet** bölümünü okumak için karar görevini seçin. Varsa **Önerilen sonraki adımlar** ve **Kanıt** bölümlerini de okuyabilirsiniz. Güncel raporu olmayan tamamlanmış bir görevde **Tamamlandı** ve varsa **Koordinatör notu** görünür. Bkz. [Rehberler](playbooks.md).
 
-### İlerleme raporları {#briefings}
+### İlerleme ve özet {#briefings}
 
-Koordinatörden önemli aşamalarda değerlendirmesini yayımlaması istenir. Yeni bir rapor için **Diğer eylemler** menüsünde **Güncelleme iste** seçeneğini kullanın ve raporu **Özet** bölümünde okuyun.
+Kaydedilen başarıları, bildirilen engelleri ve koordinatörün son özetini izlemek için orta okuyucuda **Özet** görünümünü açın ya da koordinatöre doğrudan yazmak için **Konuşmayı aç** seçeneğini seçin.
 
 ## Bağlam ve sonuçlar {#context-flow}
 

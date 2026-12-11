@@ -133,12 +133,8 @@ pub(crate) fn view_with_open<S: 'static>(
             },
         ));
     }
-    if let ReaderTarget::Playbook {
-        template,
-        task_mode,
-    } = target
-    {
-        content = content.child(render_playbook(panel, &scoped, *template, *task_mode));
+    if let ReaderTarget::Playbook { template } = target {
+        content = content.child(render_playbook(panel, &scoped, *template));
     } else if let Some(snapshot) = snapshot {
         let project_id = snapshot.header.root.project_id();
         match target {
@@ -275,15 +271,7 @@ fn header_meta(
         ReaderTarget::Overview { mission_id } => {
             if let Some(snap) = snapshot {
                 let root = &snap.header.root;
-                let has_summary = root.body("summary").is_some_and(|b| b.characters > 0);
-                let has_briefing =
-                    !has_summary && root.body("briefing").is_some_and(|b| b.characters > 0);
-                let heading = t(if has_briefing {
-                    "missions.briefing.title"
-                } else {
-                    "missions.control.overview"
-                })
-                .to_owned();
+                let heading = t("missions.control.overview").to_owned();
                 let name = root.title.as_deref().filter(|s| !s.is_empty()).or_else(|| {
                     panel
                         .summaries
@@ -331,25 +319,11 @@ fn header_meta(
                 (task_key.clone(), None, None, None)
             }
         }
-        ReaderTarget::Playbook {
-            template,
-            task_mode,
-        } => {
+        ReaderTarget::Playbook { template } => {
             let name = template_label(*template);
             let title_text =
                 catalogue::format(locale(), "missions.playbook.title", &[("name", name)]);
-            let mode_label = t(match task_mode {
-                codenomad_client::missions::TaskMode::Native => "missions.taskMode.native",
-                codenomad_client::missions::TaskMode::Independent => {
-                    "missions.taskMode.independent"
-                }
-            });
-            (
-                title_text,
-                Some((mode_label.to_owned(), StatusTone::Neutral)),
-                None,
-                None,
-            )
+            (title_text, None, None, None)
         }
     }
 }

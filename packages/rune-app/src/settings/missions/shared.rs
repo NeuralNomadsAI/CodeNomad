@@ -212,6 +212,22 @@ impl Shared {
     }
 
     #[cfg(test)]
+    pub(in crate::settings) fn queue_role_edit(
+        &mut self,
+        scope: MissionDefaultScope,
+        role: &'static str,
+        basis: Option<codenomad_client::settings::missions::MissionExecution>,
+        next: Option<codenomad_client::settings::missions::MissionExecution>,
+    ) {
+        self.defaults.queue(defaults::DefaultsEdit::Role {
+            scope,
+            role,
+            basis,
+            next,
+        });
+    }
+
+    #[cfg(test)]
     pub(in crate::settings) fn set_pre_depth_put_gate(&mut self, gate: Receiver<()>) {
         self.pre_depth_put_gate = Some(gate);
     }

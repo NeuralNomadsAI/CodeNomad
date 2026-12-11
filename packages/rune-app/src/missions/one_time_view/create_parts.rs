@@ -1,17 +1,19 @@
 use crate::{
     missions::{
         directory::Panel,
-        one_time::{CreateDraft, CreatePicker, Mode, to_settings_task_mode},
+        one_time::{CreateDraft, CreatePicker, Mode},
         task_rows::role_label,
         view::Scoped,
     },
     settings::missions::{preferred_models, push_unique_label},
     strings::t,
 };
-use codenomad_client::settings::missions::{MissionModelRef, ProfileModel, legal_profile_agents};
+use codenomad_client::settings::missions::{
+    MissionModelRef, MissionTaskMode, ProfileModel, legal_profile_agents,
+};
 use rune::El;
 use rune_theme_codenomad::{
-    git_panel::{self as theme, ButtonLook::Flat},
+    git_panel::{self as theme, ButtonLook::Neutral},
     layout,
     missions::{self as mtheme, CalloutTone},
     settings as chrome,
@@ -123,7 +125,7 @@ pub(super) fn coordinator_picker<S: 'static>(
         };
         group = group.child(layout::action_row().child(theme::button(
             t(label),
-            Flat,
+            Neutral,
             locked,
             move |state, tx| {
                 if let Some(panel) = owner.get(state).0 {
@@ -161,7 +163,7 @@ pub(super) fn profiles_section<S: 'static>(
                 layout::action_row().child(
                     theme::button(
                         t("missionsPanel.reader.retry"),
-                        Flat,
+                        Neutral,
                         false,
                         move |state: &mut S, tx| {
                             if let Some(panel) = retry_owner.get(state).0 {
@@ -175,7 +177,7 @@ pub(super) fn profiles_section<S: 'static>(
             );
     }
 
-    let settings_mode = to_settings_task_mode(codenomad_client::missions::TaskMode::Native);
+    let settings_mode = MissionTaskMode::Native;
     let default_label = t("missions.control.execution.nativeDefault");
     let unavailable_label = t("missions.control.profiles.unavailable");
     let catalog_models: &[ProfileModel] = ctrl

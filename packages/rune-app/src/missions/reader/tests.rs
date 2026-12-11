@@ -447,40 +447,17 @@ fn unauthorized_content_surfaces_auth_expired_and_parks() {
 }
 
 #[test]
-fn runtime_renders_stale_briefing_navigates_to_task_and_closes() {
+fn runtime_renders_overview_navigates_to_task_and_closes() {
     crate::platform::block_on(async {
-        let briefing_json = json!({
-            "basedOnRevision": 1,
-            "summary": "Briefing summary text",
-            "achieved": [{ "text": "Finished step one", "taskKeys": ["task-a"] }],
-            "ongoing": [],
-            "obstacles": [],
-            "next": []
-        })
-        .to_string();
-        let briefing_len = briefing_json.encode_utf16().count();
-        let briefing_digest = content_digest(&briefing_json);
         let objective_digest = content_digest("Mission objective markdown");
         let brief_requests = Arc::new(AtomicUsize::new(0));
         let artifact_requests = Arc::new(AtomicUsize::new(0));
         let brief_c = brief_requests.clone();
         let artifact_c = artifact_requests.clone();
-        let b_c = briefing_json.clone();
         let backend = spawn_http(move |params| {
             let kind = params.get("kind").map(String::as_str).unwrap_or_default();
             let field = params.get("field").map(String::as_str).unwrap_or_default();
             match (kind, field) {
-                ("mission", "briefing") => slice_reply(
-                    5,
-                    "mission",
-                    "briefing",
-                    json!({}),
-                    &content_digest(&b_c),
-                    &b_c,
-                    0,
-                    60_000,
-                    true,
-                ),
                 ("mission", "objective") => slice_reply(
                     5,
                     "mission",
@@ -587,7 +564,6 @@ fn runtime_renders_stale_briefing_navigates_to_task_and_closes() {
             5,
             json!({
                 "objective": { "characters": 26, "digest": objective_digest },
-                "briefing": { "characters": briefing_len, "digest": briefing_digest },
             }),
             vec![task_a, task_b],
             vec![rep_a, rep_b],
@@ -622,9 +598,7 @@ fn runtime_renders_stale_briefing_navigates_to_task_and_closes() {
                     rt.frame(1.0 / 60.0);
                 }
                 let tree = rt.accessibility_json().to_string();
-                if tree.contains("Briefing summary text")
-                    && tree.contains("Mission objective markdown")
-                {
+                if tree.contains("All passed!") && tree.contains("Mission objective markdown") {
                     break;
                 }
                 wake_rx.recv().await.unwrap();
@@ -632,17 +606,9 @@ fn runtime_renders_stale_briefing_navigates_to_task_and_closes() {
         })
         .await;
 
-        let overview_tree = rt.accessibility_json().to_string();
-        assert!(overview_tree.contains("Finished step one"));
-        assert!(
-            overview_tree.contains(crate::strings::with_locale("en", || {
-                crate::strings::t("missions.briefing.changed")
-            }))
-        );
-
         let (x, y) = rt
-            .find("mission-reader-briefing-achieved-task-a")
-            .expect("briefing task link");
+            .find("mission-reader-progress-recorded-task-a")
+            .expect("progress task link");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         for _ in 0..4 {

@@ -113,7 +113,7 @@ pub(crate) use panel_state::{
     mission_has_reader, mission_navigation_still_valid, mission_observation_project, mission_panel,
     mission_reader, mission_supported, missions_composing, reconcile_detached_online,
     restore_mission_reader_focus, right_panel_tab, set_detached_online, set_right_panel_tab,
-    stop_unlisted_detached, suspend_mission_briefing, suspend_missions,
+    stop_unlisted_detached, suspend_missions,
 };
 pub use polling::{file_draft_status, poll, poll_file_drafts, status};
 pub use strip::strip;
@@ -258,7 +258,6 @@ impl ProjectScope {
 pub struct Ui {
     pub(super) openings: super::opening::Openings,
     mission_lifecycle: Box<crate::missions::Lifecycle>,
-    mission_briefing: Box<crate::missions::BriefingRequests>,
     mission_recovery: Box<crate::missions::Recovery>,
     mission_task_seen: Option<crate::missions::task_seen::SeenProjects>,
     entries: Vec<Entry>,
@@ -582,7 +581,6 @@ impl Ui {
         Self {
             openings: Default::default(),
             mission_lifecycle: Default::default(),
-            mission_briefing: Default::default(),
             mission_recovery: Default::default(),
             mission_task_seen: None,
             entries: vec![initial],

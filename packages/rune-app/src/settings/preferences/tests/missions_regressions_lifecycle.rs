@@ -301,8 +301,15 @@ fn failed_config_get_unblocks_queued_missions_edits_and_exposes_reload() {
         );
 
         // While the GET is in flight, queue a Defaults edit and confirm a Library removal.
-        click(&mut rt, "mission-task-mode-trigger");
-        click_option(&mut rt, "mission-task-mode", "Independent sessions");
+        shared.borrow_mut().missions.queue_role_edit(
+            codenomad_client::settings::missions::MissionDefaultScope::All,
+            "coordinator",
+            None,
+            Some(codenomad_client::settings::missions::MissionExecution {
+                agent: Some("lead".into()),
+                model: None,
+            }),
+        );
         click(&mut rt, "mission-model-library-trigger");
         click_option(&mut rt, "mission-model-library", "Alpha");
         click(&mut rt, "mission-models-remove");
@@ -571,8 +578,15 @@ fn native_flush_revalidates_sse_invalidated_config_before_queued_missions_edit()
             held_get.first,
             "GET /api/storage/config/ui?authoritative=1 HTTP/1.1"
         );
-        click(&mut rt, "mission-task-mode-trigger");
-        click_option(&mut rt, "mission-task-mode", "Independent sessions");
+        shared.borrow_mut().missions.queue_role_edit(
+            codenomad_client::settings::missions::MissionDefaultScope::All,
+            "specialist",
+            None,
+            Some(codenomad_client::settings::missions::MissionExecution {
+                agent: Some("worker".into()),
+                model: None,
+            }),
+        );
         tick(&mut rt);
         assert!(shared.borrow().missions.defaults_writing());
 
@@ -621,8 +635,9 @@ fn native_flush_revalidates_sse_invalidated_config_before_queued_missions_edit()
                 "PATCH /api/storage/config/ui?conditional=missions-v1 HTTP/1.1"
             );
             assert_eq!(
-                patch.body["patch"]["settings"]["missionProfileDefaults"][0]["taskMode"],
-                json!("independent")
+                patch.body["patch"]["settings"]["missionProfileDefaults"][0]["profiles"]["roles"]["specialist"]
+                    ["agent"],
+                json!("worker")
             );
             assert_eq!(
                 patch.body["patch"]["settings"]["missionProfileDefaults"][0]["profiles"]["coordinator"]

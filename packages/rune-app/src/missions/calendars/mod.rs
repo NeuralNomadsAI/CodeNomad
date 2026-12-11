@@ -2,6 +2,8 @@
 //! Consumes `codenomad_client::missions::{calendars, launch, model}` for scheduled launch criteria,
 //! pre-first-launch matching, and repeated-passage history.
 mod coordinator;
+mod cron_shortcut;
+mod cron_shortcut_view;
 mod editor;
 mod editor_view;
 pub(super) mod summary;

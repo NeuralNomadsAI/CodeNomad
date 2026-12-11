@@ -858,7 +858,6 @@ fn new_calendar_build_request_preserves_parent_id_and_uses_native_task_mode() {
     draft.title = TextEdit::new("Nightly child");
     draft.objective = TextEdit::new("Run scheduled child check");
     draft.template = Template::Custom;
-    draft.task_mode = TaskMode::Independent;
     let exec = MissionExecution {
         agent: Some("build".into()),
         model: Some(MissionModelRef {
@@ -884,4 +883,97 @@ fn new_calendar_build_request_preserves_parent_id_and_uses_native_task_mode() {
     let wire = serde_json::to_value(&req).unwrap();
     assert_eq!(wire["configuration"]["parentID"], "msn_parent_42");
     assert_eq!(wire["configuration"]["taskMode"], "native");
+}
+
+#[test]
+fn create_form_shortcuts_and_controls_render_and_sync_cron() {
+    use super::cron_shortcut::CronShortcut;
+    use crate::missions::one_time::Mode;
+
+    let mut panel = test_panel("http://127.0.0.1:1/");
+    panel.one_time.prefs_loaded = true;
+    panel.open_create_mission();
+
+    let mut rt = Runtime::new(
+        (panel, TextEdit::new("")),
+        |state, _| {
+            crate::strings::with_locale("en", || {
+                panel_view(&state.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (460.0, 900.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    // Secondary form actions have visible bordered/filled styling (not transparent ghost).
+    for key in [
+        "mission-brief-choose",
+        "mission-create-schedule",
+        "mission-brief-save-as",
+        "mission-one-time-cancel",
+    ] {
+        let el = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing form button {key}"));
+        assert!(
+            el.fill.a > 0.0,
+            "expected visible resting fill on form button {key}"
+        );
+    }
+
+    // "Start automatically" checkbox renders its label inline inside the checkbox row.
+    let start_el = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("mission-one-time-start"))
+        .expect("start checkbox");
+    assert!(
+        start_el.rect[2] > 100.0,
+        "expected labeled setting_row checkbox rather than isolated square cell, width={}",
+        start_el.rect[2]
+    );
+
+    // Opening Schedule defaults to Every day (0 9 * * *) and syncs shortcuts both ways.
+    rt.update(|state, _| state.0.schedule_new_mission());
+    rt.frame(0.02);
+    assert!(
+        rt.find("mission-calendar-criterion-shortcut-0-trigger")
+            .is_some()
+    );
+    assert!(rt.find("mission-calendar-criterion-time-0").is_some());
+    assert!(rt.find("mission-calendar-criterion-primary-0").is_some());
+
+    rt.update(|state, _| {
+        let Some(Mode::Create(draft)) = &mut state.0.one_time.mode else {
+            panic!("expected create draft");
+        };
+        let row = &mut draft.calendar.as_mut().unwrap().schedule.criteria[0];
+        assert_eq!(row.cron_shortcut(), CronShortcut::Daily);
+        row.select_cron_shortcut(CronShortcut::Hours);
+        assert_eq!(row.primary.text, "0 */4 * * *");
+        row.set_shortcut_hours(6);
+        assert_eq!(row.primary.text, "0 */6 * * *");
+        row.select_cron_shortcut(CronShortcut::Weekly);
+        assert_eq!(row.primary.text, "0 9 * * 1,2,3,4,5");
+        row.toggle_shortcut_weekday(5);
+        assert_eq!(row.primary.text, "0 9 * * 1,2,3,4,5,6");
+        row.select_cron_shortcut(CronShortcut::Monthly);
+        assert_eq!(row.primary.text, "0 9 1 * *");
+        row.shortcut_month_day = TextEdit::new("15");
+        row.apply_shortcut_month_day();
+        assert_eq!(row.primary.text, "0 9 15 * *");
+        row.shortcut_time = TextEdit::new("14:30");
+        row.apply_shortcut_time();
+        assert_eq!(row.primary.text, "30 14 15 * *");
+        row.primary = TextEdit::new("*/15 * * * *");
+        row.sync_shortcuts_from_cron();
+        assert_eq!(row.cron_shortcut(), CronShortcut::Custom);
+        row.primary = TextEdit::new("0 8 * * *");
+        row.sync_shortcuts_from_cron();
+        assert_eq!(row.cron_shortcut(), CronShortcut::Daily);
+        assert_eq!(row.shortcut_time.text, "08:00");
+    });
 }

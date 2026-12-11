@@ -110,15 +110,6 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
         ) {
             action_items.push(el);
         }
-        if let Some(el) = missions::briefing_controls(
-            panel,
-            &ui.mission_briefing,
-            &entry.key,
-            briefing_act,
-            open_mission_conversation,
-        ) {
-            action_items.push(el);
-        }
         let actions = (!action_items.is_empty()).then(|| {
             action_items
                 .into_iter()
@@ -246,16 +237,6 @@ pub(crate) fn mission_confirmation(s: &State) -> Option<El> {
     {
         return missions::confirmation(&ui.mission_lifecycle, control);
     }
-    if let Some((key, header)) = panel.briefing_source()
-        && header.accepts_coordinator_message()
-        && ui
-            .mission_briefing
-            .confirmation
-            .as_ref()
-            .is_some_and(|(occ, expected)| occ == &entry.key && expected == &key)
-    {
-        return missions::briefing_confirmation(&ui.mission_briefing, briefing_act);
-    }
     if let Some(dialog) = missions::mission_delete_confirmation(
         panel,
         decide_mission_delete,
@@ -320,46 +301,6 @@ fn control(s: &mut State, source: &missions::Source, gesture: missions::Gesture)
     let entry = &mut ui.entries[ui.active];
     if let Some(panel) = &mut entry.missions {
         panel.control(&entry.key, &mut ui.mission_lifecycle, source, gesture);
-        if ui.mission_lifecycle.confirmation.is_some() {
-            ui.mission_briefing.confirmation = None;
-        }
-    }
-}
-
-fn briefing_act(
-    s: &mut State,
-    occurrence: &str,
-    key: &missions::BriefingKey,
-    gesture: missions::BriefingGesture,
-) {
-    if !crate::shell::right_panel_visible(s) || right_panel_tab(s) != RightPanelTab::Missions {
-        return;
-    }
-    let launcher_conn = s
-        .screen
-        .launcher()
-        .filter(|l| !l.authentication_required)
-        .and_then(|l| l.connection.clone());
-    let locale = crate::settings::app_locale(s);
-    let Some(ui) = &mut s.workspace else {
-        return;
-    };
-    let entry = &ui.entries[ui.active];
-    if entry.key != occurrence {
-        return;
-    }
-    if let Some(binding) = &entry.binding
-        && launcher_conn
-            .as_ref()
-            .is_some_and(|conn| !binding.client.same_connection(&conn.client))
-    {
-        return;
-    }
-    if let Some(panel) = &entry.missions {
-        panel.briefing_act(occurrence, &mut ui.mission_briefing, key, locale, gesture);
-        if ui.mission_briefing.confirmation.is_some() {
-            ui.mission_lifecycle.confirmation = None;
-        }
     }
 }
 
@@ -790,34 +731,9 @@ pub(super) fn poll_missions(
             });
         }
     }
-    let active_entry = &ui.entries[ui.active];
-    let active_briefing = (auth_expired.is_empty()
-        && mounted
-        && matches!(&active_entry.saved, Tab::Workspace(saved)
-            if saved.view.right_panel == RightPanelTab::Missions))
-    .then(|| {
-        let panel = active_entry.missions.as_ref().filter(|p| p.supported())?;
-        let (key, header) = panel.briefing_source()?;
-        Some((active_entry.key.as_str(), key, header, panel))
-    })
-    .flatten();
-    changed |=
-        ui.mission_briefing
-            .reconcile(active_briefing.as_ref().map(|(occ, key, header, panel)| {
-                missions::ActiveBriefing {
-                    occurrence: occ,
-                    key,
-                    header,
-                    backend: panel.briefing_backend(),
-                    wake: panel.briefing_wake(),
-                    failed: panel.detail_failed(),
-                }
-            }));
-    changed |= ui.mission_briefing.poll();
     if selection_changed {
         ui.changed();
     }
-    auth_expired.extend(ui.mission_briefing.take_auth_expired());
     (changed, auth_expired)
 }
 
@@ -844,17 +760,10 @@ pub(super) fn drain_mission_goal_errors(s: &mut State) -> bool {
     changed
 }
 
-pub(crate) fn suspend_mission_briefing(s: &mut State) {
-    if let Some(ui) = &mut s.workspace {
-        ui.mission_briefing.suspend();
-    }
-}
-
 pub(crate) fn suspend_missions(s: &mut State) {
     if let Some(ui) = &mut s.workspace {
         ui.mission_lifecycle.confirmation = None;
         ui.mission_lifecycle.retain_checks_for(None);
-        ui.mission_briefing.suspend();
         if let Some(panel) = &mut ui.entries[ui.active].missions {
             panel.suspend();
         }
@@ -885,22 +794,6 @@ pub(crate) fn mission_event(s: &mut State, event: Option<&WorkspaceEvent>) {
             }
         }
         _ => {}
-    }
-    if let Some(ui) = &mut s.workspace {
-        let active_workspace = ui.entries[ui.active]
-            .project
-            .as_ref()
-            .map(|project| project.id.as_str());
-        let reconnected = match event {
-            None => true,
-            Some(WorkspaceEvent::MissionsReconnected { workspace_id }) => {
-                active_workspace == Some(workspace_id.as_str())
-            }
-            _ => false,
-        };
-        if reconnected {
-            ui.mission_briefing.suspend();
-        }
     }
     // No observer may grant demand; the real mounted occurrence owns it.
     if !(crate::shell::right_panel_visible(s) && right_panel_tab(s) == RightPanelTab::Missions)

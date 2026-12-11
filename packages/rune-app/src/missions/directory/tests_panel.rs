@@ -518,14 +518,14 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
     assert!(rt.state.0.calendars.pending_delete().is_some());
     rt.state.0.calendars.cancel();
 
-    // Clicking `…` opens the overflow menu with Request an update, Interrupt now, and Edit.
+    // Clicking `…` opens the overflow menu with Interrupt now and Edit.
     let (mx, my) = rt.find("mission-toolbar-more").unwrap();
     rt.pointer_down(mx, my);
     rt.pointer_up(mx, my);
     rt.frame(0.02);
     let menu_tree = rt.accessibility_json();
     assert!(find_key_tree(&menu_tree, "mission-toolbar-more-menu").is_some());
-    assert!(find_key_tree(&menu_tree, "mission-menu-request").is_some());
+    assert!(find_key_tree(&menu_tree, "mission-menu-request").is_none());
     assert!(find_key_tree(&menu_tree, "mission-menu-interrupt").is_some());
     assert!(find_key_tree(&menu_tree, "mission-menu-edit").is_some());
 

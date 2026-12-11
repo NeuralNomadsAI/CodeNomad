@@ -2,15 +2,14 @@
 use super::{Confirm, InfoTip, Missions, Picker, defaults};
 use crate::{
     settings::preferences::{Owner, Preferences},
-    strings::{locale, t},
+    strings::t,
 };
 use codenomad_client::settings::missions::{
-    MissionDefaultScope, MissionExecution, MissionPreferenceExpectation, MissionTaskMode,
-    global_task_mode, mission_defaults_for, task_mode_for,
+    MissionDefaultScope, MissionExecution, MissionPreferenceExpectation, mission_defaults_for,
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, info_trigger,
+    Space, TextRole, info_trigger,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -40,7 +39,6 @@ impl Missions {
         let scope = prefs.missions.scope();
         let exception = scope.exception();
         let entry = shown.iter().find(|item| item.template == scope);
-        let global_mode = global_task_mode(&shown);
         let has_target = prefs.can_retry()
             && !prefs.is_transport_lost()
             && prefs.provider_target.as_ref().is_some_and(|t| {
@@ -181,83 +179,12 @@ impl Missions {
             chrome::build_stacked_picker(scope_picker, layers),
         ));
 
-        let mut mode_labels = Vec::new();
-        let mut mode_values: Vec<Option<MissionTaskMode>> = Vec::new();
-        if exception.is_some() {
-            mode_labels.push(catalogue::format(
-                locale(),
-                "missions.defaults.inheritGlobal",
-                &[("value", t(global_mode.label_key()))],
-            ));
-            mode_values.push(None);
-        }
-        mode_labels.push(t(MissionTaskMode::Native.label_key()).to_owned());
-        mode_values.push(Some(MissionTaskMode::Native));
-        mode_labels.push(t(MissionTaskMode::Independent.label_key()).to_owned());
-        mode_values.push(Some(MissionTaskMode::Independent));
-        let current_mode = if exception.is_some() {
-            entry.and_then(|item| item.task_mode)
-        } else {
-            Some(global_mode)
-        };
-        let mode_index = mode_values
-            .iter()
-            .position(|v| *v == current_mode)
-            .unwrap_or(0);
-        let mode_refs: Vec<&str> = mode_labels.iter().map(String::as_str).collect();
-        let mode_open = self.open_picker == Some(Picker::TaskMode) && !disabled;
-        let mode_labels_choose = mode_labels.clone();
-        let mode_basis = entry.and_then(|item| item.task_mode);
-        let shared_mode = shared.clone();
-        let mode_picker = chrome::wide_picker(
-            "mission-task-mode",
-            t("missions.taskMode.label"),
-            &mode_refs,
-        )
-        .current(Some(mode_refs[mode_index]))
-        .disabled(disabled)
-        .open(mode_open)
-        .on_toggle(move |s: &mut S| set_picker(s, (!mode_open).then_some(Picker::TaskMode)))
-        .on_close(move |s: &mut S| set_picker(s, None))
-        .on_choose(move |s: &mut S, value, _| {
-            set_picker(s, None);
-            if access(s).is_some()
-                && let Some(pos) = mode_labels_choose.iter().position(|label| label == value)
-            {
-                let next = mode_values[pos];
-                if next != mode_basis {
-                    shared_mode.borrow_mut().missions.defaults.queue(
-                        defaults::DefaultsEdit::TaskMode {
-                            scope,
-                            basis: mode_basis,
-                            next,
-                        },
-                    );
-                }
-            }
-        });
-        let task_mode_info = info_trigger::tip(
-            t("missions.taskMode.label"),
-            t("missions.taskMode.hint"),
-            self.info_open == Some(InfoTip::TaskMode),
-            move |s: &mut S| toggle_info(s, InfoTip::TaskMode),
-        )
-        .key("mission-task-mode-info");
-        defaults_card = defaults_card.child(chrome::picker_row(
-            t("missions.taskMode.label"),
-            Some(task_mode_info),
-            chrome::build_stacked_picker(mode_picker, layers),
-        ));
-
         let own_profiles = entry.map(|item| &item.profiles);
         let summary_profiles = exception
             .map(|tpl| mission_defaults_for(&shown, tpl, true))
             .unwrap_or_else(|| own_profiles.cloned());
         let inherited_profiles =
             exception.map(|tpl| mission_defaults_for(&shown, tpl, false).unwrap_or_default());
-        let effective_mode = exception
-            .map(|tpl| task_mode_for(&shown, tpl))
-            .unwrap_or(global_mode);
         let disclosure_label = match self
             .catalog
             .inline_summary(summary_profiles.as_ref(), scope.template())
@@ -273,7 +200,6 @@ impl Missions {
             scope,
             own_profiles,
             inherited_profiles.as_ref(),
-            effective_mode,
             disabled || !has_target,
             disabled,
             self.open_picker,

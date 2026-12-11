@@ -1,13 +1,9 @@
-use super::{
-    CalloutTone, FILE_TEXT, META_ICON_SIZE, StatusTone, TASK_STATUS_ICON_SIZE,
-    badges::status_colors, callout,
-};
 use crate::{
     Space,
     layout::{Layout, dark},
     tokens,
 };
-use rune::{El, Icon, TextStyle, col, icon, row, text};
+use rune::{El, TextStyle, col, row, text};
 
 pub fn panel() -> El {
     col()
@@ -162,52 +158,4 @@ pub fn inset_box() -> El {
         .pad_style(crate::card::CardPadding::Compact)
         .separate(Space::Xs)
         .build()
-}
-
-/// Structured Briefing card on `--surface-inset`.
-pub fn briefing_card(heading: &str, stale_note: Option<&str>, sections: Vec<El>) -> El {
-    let header = crate::section_header::SectionHeader::new(heading)
-        .scale(crate::section_header::HeaderScale::Compact)
-        .icon_colored(&FILE_TEXT, "accent-primary")
-        .icon_size_px(TASK_STATUS_ICON_SIZE)
-        .wrap_anywhere(true)
-        .wrap_row(false)
-        .separate(Space::Xs)
-        .build();
-    crate::card::Card::inset()
-        .pad_style(crate::card::CardPadding::Compact)
-        .separate(Space::Sm)
-        .child(header)
-        .maybe_child(stale_note.map(|stale| callout(stale, CalloutTone::Warning, "status")))
-        .children(sections)
-        .build()
-}
-
-pub fn briefing_group(title: &str, glyph: &'static Icon, tone: StatusTone, body: El) -> El {
-    let is_dark = dark();
-    let t = tokens(is_dark);
-    let (_, accent) = status_colors(tone, is_dark);
-    let size = t.number("font-size-xs").px();
-    let style = TextStyle::new(size, t.number("font-weight-semibold").px())
-        .lh(size * t.number("line-height-tight").px());
-    let heading = row()
-        .full_width()
-        .min_w(0.0)
-        .center_y()
-        .gap(t.space(Space::Xs).px())
-        .child(icon(glyph, META_ICON_SIZE).color(accent).a11y_hidden())
-        .child(
-            text(title)
-                .font(style)
-                .color(t.color("text-primary"))
-                .wrap_anywhere()
-                .remaining()
-                .min_w(0.0),
-        );
-    col()
-        .full_width()
-        .min_w(0.0)
-        .separate(Space::Xxs)
-        .child(heading)
-        .child(body)
 }

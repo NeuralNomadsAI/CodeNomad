@@ -4,13 +4,13 @@
 use super::{sections::local_section_body, view::Scoped};
 use crate::{
     missions::{directory::Panel, task_rows::role_label},
-    strings::{locale, t},
+    strings::t,
 };
-use codenomad_client::missions::{TaskMode, Template};
+use codenomad_client::missions::Template;
 use rune::{El, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue,
-    git_panel::{self as theme, ButtonLook::Flat},
+    Space, TextRole,
+    git_panel::{self as theme, ButtonLook::Neutral},
     layout::{self, Layout},
     missions::{self as mtheme, CalloutTone},
 };
@@ -19,7 +19,6 @@ pub(super) fn render_playbook<S: 'static>(
     panel: &Panel,
     scoped: &Scoped<S>,
     template: Template,
-    task_mode: TaskMode,
 ) -> El {
     let mut content = mtheme::column()
         .pad(Space::Sm)
@@ -31,8 +30,8 @@ pub(super) fn render_playbook<S: 'static>(
                 .wrap_anywhere(),
         );
 
-    let details = panel.reader.playbook_details(task_mode);
-    let failed = panel.reader.playbook_failed(task_mode);
+    let details = panel.reader.playbook_details();
+    let failed = panel.reader.playbook_failed();
 
     if details.is_none() && !failed {
         return content.child(theme::note(t("missions.playbook.loading"), "status"));
@@ -49,7 +48,7 @@ pub(super) fn render_playbook<S: 'static>(
                 layout::action_row().child(
                     theme::button(
                         t("missionsPanel.reader.retry"),
-                        Flat,
+                        Neutral,
                         false,
                         move |s: &mut S, tx| {
                             if let Some(p) = retry_owner.get(s) {
@@ -106,7 +105,7 @@ pub(super) fn render_playbook<S: 'static>(
     }
     content = content.child(roles);
 
-    let inst_disc = format!("playbook-instructions-{template:?}-{task_mode:?}");
+    let inst_disc = format!("playbook-instructions-{template:?}");
     let inst_open = panel.reader.is_disclosure_open(&inst_disc);
     let inst_owner = scoped.clone();
     let inst_key = inst_disc.clone();
@@ -126,17 +125,7 @@ pub(super) fn render_playbook<S: 'static>(
     );
 
     if inst_open {
-        let mode_label = t(match task_mode {
-            TaskMode::Native => "missions.taskMode.native",
-            TaskMode::Independent => "missions.taskMode.independent",
-        });
-        let note = catalogue::format(
-            locale(),
-            "missions.playbook.instructionsNote",
-            &[("mode", mode_label)],
-        );
         inst_block = inst_block
-            .child(text(note).text_role(TextRole::Small).wrap_anywhere())
             .child(folded_prompt(
                 panel,
                 scoped,

@@ -13,7 +13,7 @@ use rune_theme_codenomad::{
     TextRole, field_kit,
     git_panel::{
         self as theme,
-        ButtonLook::{Flat, Submit},
+        ButtonLook::{Neutral, Submit},
     },
     layout::{self, Layout},
     missions::{self as mtheme, CalloutTone},
@@ -85,13 +85,12 @@ pub(super) fn edit_view<S: 'static>(
 
     let pb_owner = owner.clone();
     let pb_tpl = draft.template;
-    let pb_mode = draft.task_mode;
     let pb_chip = mtheme::playbook_chip(
         template_label(draft.template),
         t("missions.control.template"),
         move |state: &mut S, tx| {
             if let Some(panel) = pb_owner.get(state).0 {
-                panel.open_playbook(pb_tpl, pb_mode, "mission-editor-playbook");
+                panel.open_playbook(pb_tpl, "mission-editor-playbook");
                 on_reader_open(state, tx);
                 tx.focus("mission-reader-close", tx.focus_visible());
                 tx.instant();
@@ -148,7 +147,7 @@ pub(super) fn edit_view<S: 'static>(
         footer = footer.child(
             theme::button(
                 t("missionsPanel.reader.retry"),
-                Flat,
+                Neutral,
                 busy,
                 move |state: &mut S, tx| {
                     if let Some(panel) = retry_owner.get(state).0 {
@@ -180,7 +179,7 @@ pub(super) fn edit_view<S: 'static>(
         .child(
             theme::button(
                 t("missions.control.cancel"),
-                Flat,
+                Neutral,
                 busy,
                 move |state: &mut S, tx| {
                     if let Some(panel) = cancel_owner.get(state).0 {

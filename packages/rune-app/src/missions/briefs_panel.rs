@@ -1,7 +1,7 @@
 use super::{
     briefs::{Editor, Mode as BriefMode, Recorded, Source},
     directory::Panel,
-    one_time::{Mode, default_task_mode, to_settings_template, to_wire_profiles},
+    one_time::{Mode, to_settings_template, to_wire_profiles},
 };
 use codenomad_client::settings::missions::{MissionBrief, mission_defaults_for};
 use rune::edit::TextEdit;
@@ -74,10 +74,6 @@ impl Panel {
                     .as_ref()
                     .and_then(|profiles| to_wire_profiles(draft.template, profiles))
                 });
-                draft.task_mode = model
-                    .brief
-                    .task_mode
-                    .unwrap_or_else(|| default_task_mode(&prefs, draft.template));
                 draft.validation_error = None;
                 draft.brief_library.use_model(model);
             }
@@ -111,7 +107,7 @@ impl Panel {
                     notes: draft.notes.text.clone(),
                     template: draft.template,
                     profiles: draft.profiles.clone(),
-                    task_mode: Some(draft.task_mode),
+                    task_mode: None,
                 },
                 draft.brief_library.clone(),
             ),

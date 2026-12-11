@@ -569,7 +569,7 @@ fn playbook_reader_fetches_and_renders_steps_roles_and_instructions() {
         let http = Http::new().await;
         let mut panel = make_panel(&http);
 
-        panel.open_playbook(Template::Debug, TaskMode::Native, "mission-editor-playbook");
+        panel.open_playbook(Template::Debug, "mission-editor-playbook");
         panel.poll();
         let req = http.accept().await;
         assert!(
@@ -610,10 +610,7 @@ fn playbook_reader_fetches_and_renders_steps_roles_and_instructions() {
         )
         .await;
 
-        poll_until(&mut panel, |p| {
-            p.reader.playbook_details(TaskMode::Native).is_some()
-        })
-        .await;
+        poll_until(&mut panel, |p| p.reader.playbook_details().is_some()).await;
 
         let mut rt = Runtime::new(
             panel,

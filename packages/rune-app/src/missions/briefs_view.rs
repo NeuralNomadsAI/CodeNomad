@@ -9,7 +9,7 @@ use rune_theme_codenomad::{
     catalogue, field_kit,
     git_panel::{
         self as theme,
-        ButtonLook::{Flat, Submit},
+        ButtonLook::{Neutral, Submit},
     },
     layout,
     missions::{self as mtheme, CalloutTone},
@@ -18,7 +18,7 @@ use rune_theme_codenomad::{
 pub(super) fn choose_button<S: 'static>(target: Editor, disabled: bool, owner: Scoped<S>) -> El {
     theme::button(
         t("missions.models.none"),
-        Flat,
+        Neutral,
         disabled,
         move |state: &mut S, tx| {
             if let Some(panel) = owner.get(state).0 {
@@ -34,7 +34,7 @@ pub(super) fn choose_button<S: 'static>(target: Editor, disabled: bool, owner: S
 pub(super) fn save_button<S: 'static>(target: Editor, disabled: bool, owner: Scoped<S>) -> El {
     theme::button(
         t("missions.create.brief.saveAs"),
-        Flat,
+        Neutral,
         disabled,
         move |state: &mut S, tx| {
             if let Some(panel) = owner.get(state).0 {
@@ -98,7 +98,7 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
                     model.name.clone()
                 };
                 body = body.child(
-                    theme::button(label, Flat, false, move |state: &mut S, tx| {
+                    theme::button(label, Neutral, false, move |state: &mut S, tx| {
                         if let Some(panel) = choose_owner.get(state).0 {
                             panel.apply_brief(&id);
                             tx.focus("mission-brief-choose", tx.focus_visible());
@@ -185,7 +185,7 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
         body = body.child(
             theme::button(
                 t("missions.models.reload"),
-                Flat,
+                Neutral,
                 false,
                 move |state: &mut S, tx| {
                     if let Some(panel) = owner.get(state).0 {

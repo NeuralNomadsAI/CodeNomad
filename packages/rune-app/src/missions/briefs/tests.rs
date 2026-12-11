@@ -4,7 +4,7 @@ use crate::{
     missions::{Panel, one_time::Mode as EditorMode},
     platform::reads::Reads,
 };
-use codenomad_client::missions::{MapHeader, Status, Summary, TaskMode, Template, content_digest};
+use codenomad_client::missions::{MapHeader, Status, Summary, Template, content_digest};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
@@ -61,7 +61,6 @@ fn editor_loads_a_brief_and_conditionally_saves_a_new_record_after_conflict() {
         assert_eq!(draft.objective.text, "Restore the instructions");
         assert_eq!(draft.notes.text, "  keep these exact\n");
         assert_eq!(draft.template, Template::Debug);
-        assert_eq!(draft.task_mode, TaskMode::Independent);
         assert_eq!(
             draft.brief().profiles.unwrap().coordinator,
             Some(Default::default())
