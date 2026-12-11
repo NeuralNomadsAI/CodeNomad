@@ -37,6 +37,7 @@ test-support = ["rune-theme-codenomad/test-support", "codenomad-client/test-supp
 base64 = "0.22"
 async-lock = "3.5.0"
 codenomad-client = { path = "../../crates/codenomad-client" }
+codenomad-panel-script = { path = "../../crates/codenomad-panel-script" }
 percent-encoding = "2"
 rune = { workspace = true }
 rune-kit = { workspace = true, features = ["syntax"] }
@@ -49,7 +50,6 @@ icu_collator = "2.4.0"
 icu_locale_core = "2.4.0"
 sys-locale = "0.3.2"
 codenomad-host-process = { path = "../../crates/codenomad-host-process" }
-codenomad-panel-script = { path = "../../crates/codenomad-panel-script" }
 rune = { workspace = true, features = ["native-file-dialog"] }
 codenomad-desktop-updater = { path = "../../crates/codenomad-desktop-updater" }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync"] }

@@ -21,11 +21,11 @@ L’installation ne nécessite pas de redémarrage OpenCode et n’accorde jamai
 
 ## Paquets Rune {#rune}
 
-Installez un paquet Rune du catalogue en ligne ou d’un ZIP de confiance dans **Personnaliser le panneau droit**, depuis le navigateur ou une application native. Les onglets d’extension, dont **Design**, s’exécutent uniquement dans les applications natives.
+Installez et exécutez des paquets Rune, dont **Design**, depuis le catalogue en ligne ou un ZIP de confiance dans **Personnaliser le panneau droit**, dans le navigateur ou une application native.
 
 ## Activer et comprendre la portée {#activate-scope}
 
-1. Dans l’application native, repérez la ligne du module au-dessus de **Extensions** dans **Personnaliser le panneau droit**. Les modules installés et désactivés y restent.
+1. Repérez la ligne du module au-dessus de **Extensions** dans **Personnaliser le panneau droit**. Les modules installés et désactivés y restent.
 2. Cochez sa case pour l’activer. Décochez cette même case pour le désactiver.
 
 L’activation concerne tous les projets de la configuration, pas un dossier. Sur une connexion distante, elle affecte le stockage d’extensions du serveur, pas seulement votre appareil d’affichage.
@@ -62,7 +62,7 @@ Les paquets Rune utilisent `apiVersion: 1` et déclarent `session.context`. La r
 | `repository.worktrees.write` (nécessite `repository.worktrees.read`) | Demander de créer une branche et un worktree pour une issue ou une pull request (en récupérant la pull request depuis le dépôt) et d’y déplacer la conversation affichée. CodeNomad vous le demande à chaque fois. |
 | `integration.viewport` | Afficher et piloter le viewport en direct d’une intégration OpenCode attachée. |
 
-Une extension de panneau Rune active peut être sortie du panneau droit avec **Détacher en fenêtre flottante** et ramenée avec **Rattacher au panneau** ; les intégrations OpenCode actives qui embarquent un panneau apparaissent dans **Extensions** pour la même revue explicite et installation désactivée par défaut.
+Dans les applications de bureau, une extension de panneau Rune active peut être sortie du panneau droit avec **Détacher en fenêtre flottante** et ramenée avec **Rattacher au panneau** ; les intégrations OpenCode actives qui embarquent un panneau apparaissent dans **Extensions** pour la même revue explicite et installation désactivée par défaut.
 
 L’accès aux ressources suit l’hôte/la session actuellement monté, pas une session choisie par l’auteur. Changer de session, déconnecter ou révoquer le consentement invalide l’ancien accès.
 

@@ -21,11 +21,11 @@ Kurulum OpenCode'un yeniden başlatılmasını gerektirmez ve etkinleştirmeyi h
 
 ## Rune paketleri {#rune}
 
-Tarayıcı istemcisinde veya yerel uygulamada **Sağ paneli özelleştir** üzerinden çevrimiçi katalogdan ya da güvenilir bir ZIP dosyasından Rune paketi yükleyin. **Design** dahil uzantı sekmeleri yalnızca yerel uygulamalarda çalışır.
+Tarayıcı istemcisinde veya yerel uygulamada **Sağ paneli özelleştir** üzerinden çevrimiçi katalogdan ya da güvenilir bir ZIP dosyasından **Design** dahil Rune paketlerini yükleyin ve çalıştırın.
 
 ## Etkinleştirin ve kapsamını anlayın {#activate-scope}
 
-1. Yerel uygulamada **Sağ paneli özelleştir** içindeki **Uzantılar** bölümünün üstünde eklenti satırını bulun. Kurulu ancak devre dışı olan eklentiler de burada kalır.
+1. **Sağ paneli özelleştir** içindeki **Uzantılar** bölümünün üstünde eklenti satırını bulun. Kurulu ancak devre dışı olan eklentiler de burada kalır.
 2. Etkinleştirmek için onay kutusunu seçin. Devre dışı bırakmak için aynı onay kutusunun işaretini kaldırın.
 
 Etkinleştirme, klasör başına değil, projeler genelinde yapılandırma genelinde yapılır. Uzak bağlantıda bu durum yalnızca görüntüleme cihazınızı değil, sunucunun yüklü uzantı deposunu da etkiler.
@@ -62,7 +62,7 @@ Rune paketleri `apiVersion: 1` kullanır ve `session.context` bildirir. İncelem
 | `repository.worktrees.write` (`repository.worktrees.read` gerektirir) | Bir issue veya pull request için dal ve worktree oluşturmayı (pull request depodan alınır) ve görüntülenen konuşmayı oraya taşımayı istemek. CodeNomad her seferinde size sorar. |
 | `integration.viewport` | Bağlı bir OpenCode entegrasyonunun canlı görünüm penceresini gösterir ve etkileşim kurar. |
 
-Etkin Rune panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıkarılabilir ve **Panele yeniden bağla** ile geri alınabilir; panel içeren etkin OpenCode entegrasyonları aynı açık inceleme ve varsayılan olarak devre dışı kurulum için **Uzantılar** altında görünür.
+Masaüstü uygulamalarında etkin Rune panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıkarılabilir ve **Panele yeniden bağla** ile geri alınabilir; panel içeren etkin OpenCode entegrasyonları aynı açık inceleme ve varsayılan olarak devre dışı kurulum için **Uzantılar** altında görünür.
 
 Varlık erişimi, yazarın seçtiği bir oturumu değil, halihazırda bağlı olan ana bilgisayarı/oturumu takip eder. Oturumları değiştirmek, bağlantıyı kesmek veya izni iptal etmek eski erişimi geçersiz kılar.
 

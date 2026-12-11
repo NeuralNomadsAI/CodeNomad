@@ -333,7 +333,6 @@ fn demand(s: &State) -> bool {
     if crate::platform::pairing::required(s) {
         return false;
     }
-    #[cfg(not(target_arch = "wasm32"))]
     if s.panel_scripts.covers_status() {
         return false;
     }

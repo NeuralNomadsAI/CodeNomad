@@ -21,11 +21,11 @@ La instalación no necesita reiniciar OpenCode y nunca concede activación autom
 
 ## Paquetes Rune {#rune}
 
-Instala un paquete Rune del catálogo en línea o de un ZIP de confianza en **Personalizar panel derecho**, tanto en el navegador como en una aplicación nativa. Las pestañas de extensiones, incluida **Design**, solo funcionan en aplicaciones nativas.
+Instala y ejecuta paquetes Rune, incluida **Design**, desde el catálogo en línea o un ZIP de confianza en **Personalizar panel derecho**, tanto en el navegador como en una aplicación nativa.
 
 ## Activar y comprender el ámbito {#activate-scope}
 
-1. En la aplicación nativa, busca la fila del complemento encima de **Extensiones** en **Personalizar panel derecho**. Los complementos instalados y desactivados siguen ahí.
+1. Busca la fila del complemento encima de **Extensiones** en **Personalizar panel derecho**. Los complementos instalados y desactivados siguen ahí.
 2. Marca su casilla para activarlo. Desmarca esa misma casilla para desactivarlo.
 
 La activación abarca todos los proyectos de la configuración, no una carpeta. En una conexión remota afecta al almacén de extensiones instaladas del servidor, no solo al dispositivo desde el que miras.
@@ -62,7 +62,7 @@ Los paquetes Rune usan `apiVersion: 1` y declaran `session.context`. La revisió
 | `repository.worktrees.write` (requiere `repository.worktrees.read`) | Pedir crear una rama y un worktree para una issue o pull request (descargando la pull request del repositorio) y mover allí la conversación mostrada. CodeNomad te lo pregunta cada vez. |
 | `integration.viewport` | Mostrar e interactuar con el viewport en vivo de una integración de OpenCode conectada. |
 
-Las extensiones de panel Rune activas pueden sacarse del panel derecho con **Separar en ventana flotante** y devolverse con **Volver a acoplar al panel**; las integraciones de OpenCode activas que incluyen un panel aparecen en **Extensiones** para la misma revisión explícita e instalación desactivada por defecto.
+En aplicaciones de escritorio, las extensiones de panel Rune activas pueden sacarse del panel derecho con **Separar en ventana flotante** y devolverse con **Volver a acoplar al panel**; las integraciones de OpenCode activas que incluyen un panel aparecen en **Extensiones** para la misma revisión explícita e instalación desactivada por defecto.
 
 El acceso a recursos sigue al anfitrión/sesión montado actualmente, no a una sesión elegida por el autor. Cambiar de sesión, desconectar o revocar el consentimiento invalida el acceso anterior.
 

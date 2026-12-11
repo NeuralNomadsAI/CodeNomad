@@ -38,7 +38,8 @@ pub(super) fn open_work_item(url: &str, done: Completer, tx: &mut Tx) {
 }
 
 fn backend_is_local_loopback(backend: &Backend) -> bool {
-    !backend.client.relayed()
+    cfg!(not(target_arch = "wasm32"))
+        && !backend.client.relayed()
         && !backend.client.is_paired_device()
         && url::Url::parse(&backend.base).ok().is_some_and(|u| {
             u.scheme() == "http"
@@ -55,6 +56,27 @@ fn strip_host_loopback_endpoints(value: &mut serde_json::Value) {
     if let Some(obj) = value.as_object_mut() {
         obj.remove("direct_stream");
         obj.remove("local_rgba");
+    }
+}
+
+fn local_clock_ms(ms: i64) -> Option<(i32, i32, i32, i32, i32)> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64));
+        if date.get_time().is_nan() {
+            return None;
+        }
+        Some((
+            date.get_full_year() as i32,
+            date.get_month() as i32 + 1,
+            date.get_date() as i32,
+            date.get_hours() as i32,
+            date.get_minutes() as i32,
+        ))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        codenomad_host_process::local_clock(ms.div_euclid(1000))
     }
 }
 
@@ -575,9 +597,7 @@ impl Services for Lent {
     }
 
     fn format_time(&self, ms: i64, style: &str) -> String {
-        let Some((year, month, day, hour, minute)) =
-            codenomad_host_process::local_clock(ms.div_euclid(1000))
-        else {
+        let Some((year, month, day, hour, minute)) = local_clock_ms(ms) else {
             return String::new();
         };
         match style {
@@ -695,6 +715,7 @@ impl Lent {
         arrived || self.ready.replace(ready) != ready
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn drain_requests(&self) -> Vec<Request> {
         std::mem::take(&mut *self.shared.requests.lock().unwrap())
     }
@@ -825,7 +846,9 @@ impl Drop for Lent {
 
 pub(super) struct Running {
     pub(super) digest: String,
+    #[cfg(not(target_arch = "wasm32"))]
     package: Package,
+    #[cfg(not(target_arch = "wasm32"))]
     modules: Vec<(String, String)>,
     pub(super) panel: Panel,
     pub(super) lent: Rc<Lent>,
@@ -838,6 +861,7 @@ pub(super) struct Running {
 impl Running {
     /// Suspends the docked copy while a detached floating window owns execution: closes any
     /// direct viewport streams, supersedes in-flight viewport RPCs, and cancels pending requests.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn suspend(&self) {
         self.pending_resume.set(false);
         let mut epochs = self.lent.shared.viewport_epochs.lock().unwrap();
@@ -888,6 +912,7 @@ impl Running {
 
     /// Marks the docked copy to resume on the next `poll_panels` pass, after `set_context` updates
     /// the displayed session.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn mark_resumed(&self) {
         self.pending_resume.set(true);
     }
@@ -969,6 +994,7 @@ impl Host {
         self.panels.get(self.active.as_ref()?)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn detach_payload(
         &self,
         id: &str,
@@ -1021,7 +1047,9 @@ impl Host {
             package.id.clone(),
             Running {
                 digest: package.digest.clone(),
+                #[cfg(not(target_arch = "wasm32"))]
                 package: package.clone(),
+                #[cfg(not(target_arch = "wasm32"))]
                 modules,
                 panel,
                 lent,
@@ -1124,7 +1152,7 @@ pub(super) fn poll_panels(
     let wide = s.shell.right_panel_width() >= 560.0;
     let mut requests = Vec::new();
     for (id, running) in &host.panels {
-        if host.detached.contains_key(id) {
+        if host.is_detached_panel(id) {
             running.drain_cancelled_requests();
             continue;
         }

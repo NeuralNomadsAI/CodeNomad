@@ -77,7 +77,6 @@ pub(crate) struct Preferences {
     native_stream_offline: std::collections::HashSet<String>,
     pending_native_outage: bool,
     direct_access_lock: std::sync::Mutex<Option<(String, codenomad_client::Receiver<()>)>>,
-    #[cfg(not(target_arch = "wasm32"))]
     last_system_dark: std::cell::Cell<bool>,
     #[cfg(not(target_arch = "wasm32"))]
     ui_zoom: Option<f32>,

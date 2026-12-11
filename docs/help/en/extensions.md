@@ -21,11 +21,11 @@ Installation needs no OpenCode restart and never grants activation automatically
 
 ## Rune packages {#rune}
 
-Install a Rune package from the online catalogue or a trusted ZIP in **Customize right panel** in either the browser client or a native app. Extension tabs, including **Design**, run only in native apps.
+Install and run Rune packages, including **Design**, from the online catalogue or a trusted ZIP in **Customize right panel** in either the browser client or a native app.
 
 ## Activate and understand the scope {#activate-scope}
 
-1. In a native app, find the addon row above the **Extensions** disclosure in **Customize right panel**. Installed disabled addons remain in that list.
+1. Find the addon row above the **Extensions** disclosure in **Customize right panel**. Installed disabled addons remain in that list.
 2. Select its checkbox to activate it. Clear that same checkbox to disable it.
 
 Activation is configuration-wide across projects, not per folder. On a remote connection it affects the server's installed extension store, not just your viewing device.
@@ -62,7 +62,7 @@ Rune packages use `apiVersion: 1` and declare `session.context`. The review list
 | `repository.worktrees.write` (needs `repository.worktrees.read`) | Ask to create a branch and a worktree for an issue or pull request (fetching the pull request from the repository) and move the displayed conversation there. CodeNomad asks you each time. |
 | `integration.viewport` | Render and interact with the live viewport of an attached OpenCode integration. |
 
-Active Rune panel extensions can be moved out of the right panel with **Detach to floating window** and brought back with **Reattach to panel**; active OpenCode integrations that bundle a panel appear in **Extensions** for the same explicit review and disabled-by-default install.
+In desktop apps, active Rune panel extensions can be moved out of the right panel with **Detach to floating window** and brought back with **Reattach to panel**; active OpenCode integrations that bundle a panel appear in **Extensions** for the same explicit review and disabled-by-default install.
 
 Asset access follows the currently mounted host/session, not an author-selected session. Switching sessions, disconnecting or revoking consent invalidates old access.
 

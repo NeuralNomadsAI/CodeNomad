@@ -31,15 +31,12 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         host.revalidate();
     }
     host.list_demanded = ready_to_list;
-    #[cfg(not(target_arch = "wasm32"))]
     let session = host
         .backend
         .as_ref()
         .map(|backend| backend.session.clone())
         .filter(|session| !session.is_empty());
-    #[cfg(not(target_arch = "wasm32"))]
     let followed = *host.session.borrow() != session;
-    #[cfg(not(target_arch = "wasm32"))]
     if followed {
         *host.session.borrow_mut() = session.clone();
     }
@@ -54,31 +51,26 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             if let Some(Ok(packages)) = listed {
                 host.list_retry_at = None;
                 host.list_retry_failures = 0;
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    host.list_generation = host.list_generation.wrapping_add(1);
-                    host.failed_loads.retain(|id, failed| {
-                        !failed.retry_once
-                            && packages.iter().any(|package| {
-                                package.enabled
-                                    && &package.id == id
-                                    && package.digest == failed.digest
-                            })
-                    });
-                    host.panels.retain(|id, running| {
-                        packages.iter().any(|package| {
-                            package.enabled && &package.id == id && package.digest == running.digest
+                host.list_generation = host.list_generation.wrapping_add(1);
+                host.failed_loads.retain(|id, failed| {
+                    !failed.retry_once
+                        && packages.iter().any(|package| {
+                            package.enabled && &package.id == id && package.digest == failed.digest
                         })
-                    });
-                    let panels = &host.panels;
-                    host.fields.keep(|id| panels.contains_key(id));
-                    if host.active.as_ref().is_some_and(|id| {
-                        !packages
-                            .iter()
-                            .any(|package| package.enabled && &package.id == id)
-                    }) {
-                        host.active = None;
-                    }
+                });
+                host.panels.retain(|id, running| {
+                    packages.iter().any(|package| {
+                        package.enabled && &package.id == id && package.digest == running.digest
+                    })
+                });
+                let panels = &host.panels;
+                host.fields.keep(|id| panels.contains_key(id));
+                if host.active.as_ref().is_some_and(|id| {
+                    !packages
+                        .iter()
+                        .any(|package| package.enabled && &package.id == id)
+                }) {
+                    host.active = None;
                 }
                 host.packages = packages;
             }
@@ -112,7 +104,6 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             Some(After::CloseRemoval) if done.is_ok() => host.removal = None,
             _ => {}
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if done.is_ok() {
             host.failed_loads.clear();
         }
@@ -131,12 +122,12 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             tx.wake_at(due);
         }
     }
+    let dark = crate::settings::app_dark(s);
     #[cfg(not(target_arch = "wasm32"))]
     {
         let locale = crate::settings::app_locale(s);
-        let dark = crate::settings::app_dark(s);
         changed |= super::detached::poll_detached(s, session.clone(), locale, dark, tx);
-        changed |= super::runtime::poll_panels(s, session, followed, dark, now, tx);
     }
+    changed |= super::runtime::poll_panels(s, session, followed, dark, now, tx);
     changed
 }

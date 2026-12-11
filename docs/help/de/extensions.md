@@ -21,11 +21,11 @@ Installation benötigt keinen OpenCode-Neustart und gewährt niemals automatisch
 
 ## Rune-Pakete {#rune}
 
-Installieren Sie unter **Rechtes Panel anpassen** ein Rune-Paket aus dem Online-Katalog oder einer vertrauenswürdigen ZIP-Datei, im Browser oder in einer nativen App. Erweiterungs-Tabs, darunter **Design**, laufen nur in nativen Apps.
+Installieren und nutzen Sie Rune-Pakete, darunter **Design**, unter **Rechtes Panel anpassen** aus dem Online-Katalog oder einer vertrauenswürdigen ZIP-Datei, im Browser oder in einer nativen App.
 
 ## Aktivieren und Geltungsbereich verstehen {#activate-scope}
 
-1. Suchen Sie in der nativen App die Add-on-Zeile über **Erweiterungen** in **Rechtes Panel anpassen**. Installierte deaktivierte Erweiterungen bleiben dort.
+1. Suchen Sie die Add-on-Zeile über **Erweiterungen** in **Rechtes Panel anpassen**. Installierte deaktivierte Erweiterungen bleiben dort.
 2. Aktivieren Sie das Kontrollkästchen zur Aktivierung. Deaktivieren Sie dasselbe Kontrollkästchen zum Abschalten.
 
 Aktivierung gilt konfigurationsweit über Projekte hinweg, nicht pro Ordner. Bei Remote-Verbindung betrifft sie den Erweiterungsspeicher des Servers, nicht nur Ihr Anzeigegerät.
@@ -62,7 +62,7 @@ Rune-Pakete verwenden `apiVersion: 1` und deklarieren `session.context`. Die Pr�
 | `repository.worktrees.write` (erfordert `repository.worktrees.read`) | Anfragen, einen Branch und einen Worktree für ein Issue oder einen Pull Request zu erstellen (der Pull Request wird aus dem Repository abgerufen) und die angezeigte Unterhaltung dorthin zu verschieben. CodeNomad fragt Sie jedes Mal. |
 | `integration.viewport` | Live-Viewport einer verbundenen OpenCode-Integration anzeigen und steuern. |
 
-Aktive Rune-Panel-Erweiterungen lassen sich mit **In schwebendes Fenster abdocken** aus dem rechten Panel lösen und mit **Wieder im Panel andocken** zurückholen; aktive OpenCode-Integrationen mit eingebettetem Panel erscheinen unter **Erweiterungen** zur selben Prüfung und zunächst deaktivierten Installation.
+In Desktop-Apps lassen sich aktive Rune-Panel-Erweiterungen mit **In schwebendes Fenster abdocken** aus dem rechten Panel lösen und mit **Wieder im Panel andocken** zurückholen; aktive OpenCode-Integrationen mit eingebettetem Panel erscheinen unter **Erweiterungen** zur selben Prüfung und zunächst deaktivierten Installation.
 
 Asset-Zugriff folgt dem aktuell eingebundenen Host/der Sitzung, nicht einer vom Autor ausgewählten Sitzung. Sitzungswechsel, Trennung oder Zustimmungswiderruf macht alten Zugriff ungültig.
 
