@@ -52,7 +52,7 @@ pub fn diff_title(path: impl Into<String>) -> El {
         t.metric("readerTitle", "fontWeight").px(),
     )
     .lh(t.metric("readerTitle", "lineHeight").px());
-    text(path)
+    text(path.into())
         .font(font)
         .color(t.color("text-primary"))
         .truncate()
@@ -66,7 +66,7 @@ pub fn diff_subtitle(label: impl Into<String>) -> El {
         t.metric("readerDirectory", "fontWeight").px(),
     )
     .lh(t.metric("readerDirectory", "lineHeight").px());
-    text(label)
+    text(label.into())
         .font(font)
         .color(t.color("text-muted"))
         .truncate()
