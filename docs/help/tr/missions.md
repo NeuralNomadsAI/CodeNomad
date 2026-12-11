@@ -117,7 +117,7 @@ Uzak dal denetimi, yerel fetch yapmadan girdiğiniz depoyu doğrudan okur. Denet
 
 Şevron, görevin alt işlerini açar veya daraltır. Satıra tıklamak görevi veya işi seçer; seçimle ilgili eylemler başlıkta kalır. İşi olmayan görevde şevron yoktur. **Görevleri filtrele** yüklenen dizini filtreler. Tek seferlik ve yinelenen görevler aynı listede, en yeni etkinlik başta olacak şekilde yer alır; süren zamanlanmış çalıştırma en üsttedir.
 
-Göz simgesi orta okuyucuda **Özet** görünümünü açıp kapatır ve açıkken seçiminizi izler. Koordinatöre gitmek için görevi seçip **Konuşmayı aç** seçeneğini kullanın. Alt iş için o işi seçip varsa **Görevin konuşmasını aç** seçeneğini kullanın. **Diğer eylemler** (⋯) menüsünde kullanılabilir kesme, yapılandırma kaydetme ve düzenleme komutları yer alır.
+Göz simgesi orta okuyucuda **Özet** görünümünü açıp kapatır ve açıkken seçiminizi izler. Koordinatöre gitmek için görevi seçip **Konuşmayı aç** seçeneğini kullanın. Alt iş için o işi seçip varsa **Görevin konuşmasını aç** seçeneğini kullanın. Konuşma modu da seçiminizi izler. Her mod diğerini kapatır. İzlemeyi durdurmak için etkin düğmeye tekrar basın. **Diğer eylemler** (⋯) menüsünde kullanılabilir kesme, yapılandırma kaydetme ve düzenleme komutları yer alır.
 
 Seçim, genişletilmiş bölümler ve okuyucu her proje sekmesine aittir ve onunla birlikte geri yüklenir. Aynı projeye ait sekmeler farklı raporları okuyabilir veya birinde raporu, diğerinde konuşmayı, dosyayı ya da web önizlemesini tutabilir. Okuyucuyu açmak veya kapatmak yalnızca o sekmeyi değiştirir; Görev çalışmaları ve tamamlanan sonuçların okundu onayları pencere içinde ortak kalır.
 

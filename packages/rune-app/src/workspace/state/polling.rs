@@ -108,6 +108,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         ui.persistence.partial,
     );
     s.workspace = Some(ui);
+    panel_state::follow_mission_conversation(s, tx);
     changed |= panel_state::drain_mission_goal_errors(s);
     #[cfg(target_arch = "wasm32")]
     platform::pairing::flush_deferred_checks(s);

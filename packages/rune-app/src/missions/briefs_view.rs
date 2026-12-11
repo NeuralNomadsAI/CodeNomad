@@ -222,7 +222,7 @@ pub(super) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>) -> Option<El> {
         mtheme::editor_card(t(title), close)
             .role("region")
             .label(t(title))
-            .on_key(move |state: &mut S, key, tx| {
+            .on_key_preview(move |state: &mut S, key, tx| {
                 if key.key != rune::Key::Escape || key.mods != rune::Mods::default() {
                     return false;
                 }

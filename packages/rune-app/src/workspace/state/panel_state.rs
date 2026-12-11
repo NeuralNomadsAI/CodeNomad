@@ -124,7 +124,6 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
             panel,
             mission_edit,
             actions,
-            Some(std::rc::Rc::new(open_mission_conversation)),
             Some(std::rc::Rc::new(open_mission_question)),
             touch,
             on_mission_reader_open,
@@ -343,6 +342,27 @@ fn open_mission_conversation(s: &mut State, session_id: String, tx: &mut rune::T
     open_mission_target(s, session_id, None, tx);
 }
 
+pub(super) fn follow_mission_conversation(s: &mut State, tx: &mut rune::Tx) {
+    if !mission_owner(s).is_some_and(missions::Panel::has_pending_conversation) {
+        return;
+    }
+    let Some(launcher) = s.screen.launcher() else { return };
+    let only_session = if launcher.pending {
+        if s.screen.is_launcher() || s.phase == crate::Phase::Failed {
+            return;
+        }
+        let Some(id) = crate::workspace::active_session(s) else { return };
+        Some(id.to_owned())
+    } else {
+        None
+    };
+    if let Some((id, question)) = active_missions(s)
+        .and_then(|panel| panel.take_pending_conversation(only_session.as_deref()))
+    {
+        open_mission_target(s, id, question, tx);
+    }
+}
+
 fn open_mission_question(
     s: &mut State,
     question: codenomad_client::missions::RequestIdentity,
@@ -427,9 +447,8 @@ fn open_mission_target(
         if let Some(files) = &mut s.files {
             files.close_reader();
         }
-        if close_mission_reader(s).is_some() {
-            crate::chat::reading::restore_position(s, tx);
-        }
+        close_mission_reader(s);
+        crate::chat::reading::restore_position(s, tx);
         s.shell.close_floating(tx);
     }
     crate::launcher::choose_mission_conversation(s, session_id, Some(panel_epoch), question, tx);

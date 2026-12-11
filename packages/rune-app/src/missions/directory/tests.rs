@@ -90,7 +90,6 @@ fn closed_mission_opens_its_observed_request_on_the_first_click() {
                     &s.0,
                     |s: &mut Harness| (Some(&mut s.0), &mut s.1),
                     None,
-                    None,
                     Some(std::rc::Rc::new(
                         |s: &mut Harness, request, _: &mut rune::Tx| {
                             assert!(s.0.matches_active_question(&request));

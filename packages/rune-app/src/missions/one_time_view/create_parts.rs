@@ -230,7 +230,11 @@ pub(super) fn profiles_section<S: 'static>(
             selected_model,
             &shown_models,
             ctrl.catalog.as_ref().map(|cat| &cat.all_model_names),
-            default_label,
+            if role == "comparator" {
+                t("missions.control.profiles.role.coordinator")
+            } else {
+                default_label
+            },
             unavailable_label,
             locked || (catalog_models.is_empty() && selected_model_ref.is_none()),
             draft.open_picker.as_ref() == Some(&CreatePicker::RoleModel(role.to_owned())),

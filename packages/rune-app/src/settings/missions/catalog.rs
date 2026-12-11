@@ -16,7 +16,7 @@ use codenomad_client::{
     settings::missions::{
         MissionCatalog, MissionDefaultScope, MissionExecution, MissionModelRef, MissionProfiles,
         MissionTaskMode, MissionTemplate, ProfileModel, execution_label, legal_profile_agents,
-        read_mission_catalog, role_profile, summary_groups,
+        read_mission_catalog, summary_groups,
     },
 };
 use rune::{El, col, text};
@@ -225,7 +225,6 @@ impl State {
         reset_profiles: impl Fn(&mut S) + Clone + 'static,
         reload_catalog: impl Fn(&mut S) + Clone + 'static,
     ) -> El {
-        let template = scope.template();
         let all_roles: Vec<&'static str> = std::iter::once("coordinator")
             .chain(scope.roles().iter().copied())
             .collect();
@@ -251,16 +250,15 @@ impl State {
             .full_width()
             .separate(Space::Sm);
 
+        let effective = |role: &str| {
+            own_profiles
+                .and_then(|p| p.role(role))
+                .or_else(|| inherited.and_then(|p| p.role(role)))
+        };
         for (index, &role) in all_roles.iter().enumerate() {
             let own = own_profiles.and_then(|p| p.role(role));
             let customized = own.is_some();
-            let selected = if inherited.is_some() && !customized {
-                inherited.and_then(|p| p.role(role)).cloned()
-            } else if template == MissionTemplate::Compare && role == "comparator" {
-                role_profile(template, own_profiles, role)
-            } else {
-                own.cloned()
-            };
+            let selected = effective(role).cloned();
             let title = role_label(role);
             let header = if inherited.is_some() {
                 let trailing = if customized {
@@ -275,6 +273,8 @@ impl State {
                     .key(format!("mission-revert-{role}"))
                     .label(revert_label.clone())
                     .help(revert_label)
+                } else if role == "comparator" {
+                    text(role_label("coordinator")).text_role(TextRole::Small)
                 } else {
                     text(t("missions.defaults.fromGlobal")).text_role(TextRole::Small)
                 };
@@ -320,12 +320,19 @@ impl State {
                 set_picker,
                 change_role.clone(),
             );
+            let inherited_variant =
+                if role == "comparator" && selected.as_ref().is_none_or(|e| e.model.is_none()) {
+                    effective("coordinator").and_then(|e| e.model.as_ref()?.variant.as_deref())
+                } else {
+                    None
+                };
             let variant_picker = build_variant_picker(
                 index,
                 title,
                 role,
                 selected.as_ref(),
                 selected_model,
+                inherited_variant,
                 disabled,
                 open_picker,
                 layers,

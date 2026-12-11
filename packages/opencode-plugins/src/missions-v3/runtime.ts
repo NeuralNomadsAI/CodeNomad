@@ -421,11 +421,12 @@ export class MissionRuntimeV3 {
       if (input.action === "create") {
         if (cur.nodes.some(n => n.key === input.key)) throw new MissionStoreError("already-exists", `Node key ${input.key} already exists`)
         const blockedBy = [...(input.blockedBy ?? [])]
+        const status = input.status ?? (blockedBy.length > 0 ? "pending" : "ready")
         const nextNode: MissionNodeV3 = {
           id: makeId("nod"), key: input.key, kind: "task", title: trimText(input.title ?? input.key, MISSION_TITLE_MAX),
-          brief: input.brief ?? "", role: input.role ?? getPlaybook(cur.template).roles[0]!, status: input.status ?? (blockedBy.length > 0 ? "pending" : "ready"),
+          brief: input.brief ?? "", role: input.role ?? getPlaybook(cur.template).roles[0]!, status,
           blockedBy, ...(input.sessionID ? { sessionID: input.sessionID } : {}),
-          ...(input.summary ? { summary: trimText(input.summary, MISSION_SUMMARY_MAX) } : {}), createdAt: ts, updatedAt: ts,
+          ...(input.summary ? { summary: trimText(input.summary, MISSION_SUMMARY_MAX), summaryStatus: status } : {}), createdAt: ts, updatedAt: ts,
         }
         return { ...cur, nodes: [...cur.nodes, nextNode] }
       }
@@ -445,7 +446,7 @@ export class MissionRuntimeV3 {
           ...(input.blockedBy !== undefined ? { blockedBy: [...input.blockedBy] } : {}),
           ...(input.status !== undefined ? { status: input.status } : {}),
           ...(input.sessionID !== undefined ? { sessionID: input.sessionID } : {}),
-          ...(input.summary !== undefined ? { summary: trimText(input.summary, MISSION_SUMMARY_MAX) } : {}),
+          ...(input.summary !== undefined ? { summary: trimText(input.summary, MISSION_SUMMARY_MAX), summaryStatus: input.status ?? n.status } : {}),
           updatedAt: ts,
         }),
       }
@@ -489,10 +490,11 @@ export class MissionRuntimeV3 {
       const targetNode = targetMission.nodes.find(n => n.key === taskKey)
       if (!targetNode) throw new MissionStoreError("not-found", `Task ${taskKey} not found in mission ${targetMission.id}`)
       // A result arriving after the task was cancelled stays in the reports; the task stays cancelled.
+      const status = mapReportToNodeStatus(input.outcome)
       const updated = await this.store.update(targetMission.id, undefined, cur => ({
         ...cur,
         nodes: cur.nodes.map(n => n.key === taskKey && n.status !== "cancelled"
-          ? { ...n, status: mapReportToNodeStatus(input.outcome), summary: reportEntry.summary, updatedAt: ts } : n),
+          ? { ...n, status, ...(n.kind === "task" ? { summaryStatus: status } : {}), summary: reportEntry.summary, updatedAt: ts } : n),
         reports: [...cur.reports, reportEntry],
       }))
       this.emit(updated)

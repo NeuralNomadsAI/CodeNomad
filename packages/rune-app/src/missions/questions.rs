@@ -224,7 +224,6 @@ mod tests {
                                 (Some(&mut s.0), &mut s.1)
                             },
                             None,
-                            None,
                             Some(Rc::new(
                                 |state: &mut (Panel, TextEdit, Vec<RequestIdentity>),
                                  request,
@@ -254,6 +253,27 @@ mod tests {
                 rt.frame(0.02);
             }
             assert_eq!(rt.state.2, [coordinator.clone(), helper.clone()]);
+            rt.state.0.fixture_set_visible(true);
+            rt.state.0.follow_conversation = true;
+            for key in ["choose", "worker"] {
+                rt.click(&format!("mission-task-select-{key}"));
+                rt.frame(0.02);
+            }
+            assert_eq!(rt.state.2.len(), 2);
+            assert!(rt.state.0.take_pending_conversation(Some("other")).is_none());
+            assert_eq!(
+                rt.state.0.take_pending_conversation(Some("helper")),
+                Some((helper.session_id.clone(), Some(helper.clone())))
+            );
+            rt.click("mission-toolbar-open-conversation");
+            rt.frame(0.02);
+            rt.click("mission-toolbar-open-conversation");
+            rt.frame(0.02);
+            assert_eq!(
+                rt.state.0.take_pending_conversation(None),
+                Some(("worker-session".into(), None))
+            );
+            rt.state.0.follow_conversation = false;
             rt.update(|s, tx| {
                 s.0.settle_question(&coordinator);
                 s.0.settle_question(&helper);

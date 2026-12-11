@@ -109,12 +109,7 @@ pub(super) fn status_section_with_header(
             }
         },
     );
-    status_panel::status_section_item_dragging(
-        section_key,
-        header,
-        expanded.then_some(body).flatten(),
-        dragging,
-    )
+    status_panel::status_section_item(section_key, header, expanded.then_some(body).flatten())
 }
 
 fn available_section_ids(s: &State) -> Vec<&'static str> {
@@ -249,11 +244,10 @@ fn tokens_section(s: &State) -> Option<El> {
             }
         },
     );
-    Some(status_panel::status_section_item_dragging(
+    Some(status_panel::status_section_item(
         "status-tokens",
         header,
         body,
-        dragging,
     ))
 }
 
@@ -452,18 +446,11 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         let Some(pos) = sections.iter().position(|(id, _)| *id == wanted) else {
                             continue;
                         };
-                        section_els.push(sections.swap_remove(pos).1);
+                        section_els.push(sections.swap_remove(pos));
                     }
-                    let dragging_label = s
-                        .status_services
-                        .customize
-                        .section_drag
-                        .dragging_id()
-                        .map(right_panel_customize::section_label);
                     status_panel::status_sections_viewport(
                         &s.status_services.customize.section_drag,
                         |s: &mut State| &mut s.status_services.customize.section_drag,
-                        dragging_label,
                         section_els,
                         move |offset, max| status_scroll.set((offset, max)),
                     )

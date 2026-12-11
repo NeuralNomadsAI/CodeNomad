@@ -522,11 +522,7 @@ pub(super) fn task_body<S: 'static>(
             .child(mtheme::schedule_facts(&fact_refs));
 
         if let Some(report) = current {
-            let outcome = t(match report.outcome {
-                ReportOutcome::Completed => "missions.control.report.outcome.completed",
-                ReportOutcome::Blocked => "missions.control.report.outcome.blocked",
-                ReportOutcome::Failed => "missions.control.report.outcome.failed",
-            });
+            let outcome = outcome_label(report.outcome);
             tech_block = tech_block
                 .child(mtheme::reader_section_heading(t(
                     "missions.control.native.business",
@@ -589,11 +585,7 @@ fn render_full_history_item<S: 'static>(
         .key(format!("mission-reader-toggle-{disc_id}")),
     );
     if open {
-        let outcome = t(match report.outcome {
-            ReportOutcome::Completed => "missions.control.report.outcome.completed",
-            ReportOutcome::Blocked => "missions.control.report.outcome.blocked",
-            ReportOutcome::Failed => "missions.control.report.outcome.failed",
-        });
+        let outcome = outcome_label(report.outcome);
         block = block.child(text(outcome).text_role(TextRole::Small));
         if report.late {
             block = block.child(text(t("missions.control.report.late")).text_role(TextRole::Small));
@@ -685,11 +677,7 @@ fn render_report<S: 'static>(
     prefix: &str,
     artifact_disc: &str,
 ) -> El {
-    let outcome = t(match report.outcome {
-        ReportOutcome::Completed => "missions.control.report.outcome.completed",
-        ReportOutcome::Blocked => "missions.control.report.outcome.blocked",
-        ReportOutcome::Failed => "missions.control.report.outcome.failed",
-    });
+    let outcome = outcome_label(report.outcome);
     // Plain text outcome matching Solid `mission-task-reader.tsx:77` (`<p>{outcome}</p>`),
     // never a status badge pill.
     body = body.child(mtheme::reader_status_line(outcome));
@@ -797,4 +785,13 @@ fn render_report<S: 'static>(
         }
     }
     body
+}
+
+fn outcome_label(outcome: ReportOutcome) -> &'static str {
+    t(match outcome {
+        ReportOutcome::Progress => "missionsPanel.state.inProgress",
+        ReportOutcome::Completed => "missions.control.report.outcome.completed",
+        ReportOutcome::Blocked => "missions.control.report.outcome.blocked",
+        ReportOutcome::Failed => "missions.control.report.outcome.failed",
+    })
 }

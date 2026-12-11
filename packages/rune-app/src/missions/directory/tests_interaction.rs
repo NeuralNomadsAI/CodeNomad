@@ -332,7 +332,6 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
                     &s.panel,
                     |h: &mut Harness| (Some(&mut h.panel), &mut h.fallback),
                     None,
-                    Some(open_conv.clone()),
                     None,
                     false,
                     |_, _| {},
@@ -454,7 +453,17 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     rt.pointer_down(ox, oy);
     rt.pointer_up(ox, oy);
     rt.frame(0.02);
-    assert_eq!(rt.state.opened_sessions, vec!["ses_worker_spec"]);
+    assert_eq!(rt.state.panel.take_pending_conversation(None), Some(("ses_worker_spec".into(), None)));
+    rt.click("mission-task-select-tsk-impl");
+    rt.frame(0.02);
+    assert!(rt.state.panel.follow_conversation);
+    assert!(rt.state.panel.take_pending_conversation(None).is_none());
+    rt.click("mission-task-select-tsk-spec");
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.panel.take_pending_conversation(None),
+        Some(("ses_worker_spec".into(), None))
+    );
 
     // Clicking the single Eye button opens the Task Reader for the selected task.
     let (ex, ey) = rt.find("mission-toolbar-overview").unwrap();
@@ -484,7 +493,7 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     rt.frame(0.02);
     assert_eq!(
         rt.state.opened_sessions,
-        vec!["ses_worker_spec", "ses_worker_spec"]
+        vec!["ses_worker_spec"]
     );
     assert_eq!(rt.state.panel.navigation_epoch(), epoch_before_hide);
     rt.update(|h, _| h.panel.fixture_set_visible(true));

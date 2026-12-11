@@ -267,7 +267,9 @@ fn project_task_with_context(
     index: usize,
     dependents: u64,
     coord_sid: &str,
-) -> (Value, Option<Value>, &'static str) {
+    reports: &mut Vec<Value>,
+    recorded: &[&Value],
+) -> (Value, &'static str) {
     let status = map_node_status(node["status"].as_str().unwrap_or("ready"));
     let id =
         node["id"].as_str().filter(|s| valid_id(s, 240)).map(str::to_owned).unwrap_or_else(|| format!("node-{index}"));
@@ -287,22 +289,37 @@ fn project_task_with_context(
     if let Some(brief) = node["brief"].as_str().filter(|s| !s.is_empty()) {
         bodies.insert("brief".into(), body_descriptor(brief));
     }
-    let report = node["summary"].as_str().filter(|s| !s.is_empty()).map(|summary_text| {
-        let outcome = match status {
-            "failed" => "failed",
-            "needs-input" => "blocked",
-            _ => "completed",
-        };
+    let first = reports.len();
+    for rep in recorded {
+        let summary = rep["summary"].as_str().unwrap_or_default();
+        let mut fields = serde_json::Map::new();
+        for field in ["summary", "evidence", "next", "artifact"] {
+            if let Some((text, _)) = super::v2_compat_content::report_field(rep, field) {
+                fields.insert(field.into(), body_descriptor(&text));
+            }
+        }
+        reports.push(json!({
+            "id": rep["id"],
+            "taskKey": key,
+            "sessionId": rep["sessionID"].as_str().filter(|s| valid_id(s, 240)).unwrap_or(coord_sid),
+            "outcome": rep["outcome"],
+            "createdAt": rep["createdAt"].as_u64().unwrap_or(updated_at).min(JS_MAX),
+            "excerpt": truncate_utf16(summary, 482),
+            "bodies": fields,
+        }));
+    }
+    if let Some((summary_text, outcome)) = super::v2_compat_content::node_result(node, recorded.last().copied()) {
         let session_id = node["sessionID"].as_str().filter(|s| valid_id(s, 240)).unwrap_or(coord_sid);
-        json!({
+        reports.push(json!({
             "id": truncate_utf16(&format!("rep-{id}"), 240),
             "taskKey": key,
             "sessionId": session_id,
             "outcome": outcome,
             "createdAt": updated_at,
             "excerpt": truncate_utf16(summary_text, 482),
-        })
-    });
+            "bodies": { "summary": body_descriptor(summary_text) },
+        }));
+    }
     let mut row = json!({
         "id": id,
         "key": key,
@@ -311,7 +328,7 @@ fn project_task_with_context(
         "status": status,
         "blockedBy": blocked_by,
         "order": index as u64,
-        "reportCount": if report.is_some() { 1 } else { 0 },
+        "reportCount": reports.len() - first,
         "role": role,
         "createdAt": created_at,
         "updatedAt": updated_at,
@@ -320,7 +337,7 @@ fn project_task_with_context(
         "lateReports": [],
         "bodies": bodies,
     });
-    if let Some(ref rep) = report {
+    if let Some(rep) = reports[first..].last() {
         row["report"] = rep.clone();
     }
     if let Some(child_id) = node["childMissionID"].as_str().filter(|s| valid_id(s, 240)) {
@@ -329,11 +346,7 @@ fn project_task_with_context(
     if let Some(sid) = node["sessionID"].as_str().filter(|s| valid_id(s, 240)) {
         row["actorSessionId"] = json!(sid);
     }
-    (row, report, status)
-}
-
-fn project_task(node: &Value, index: usize) -> Value {
-    project_task_with_context(node, index, 0, "pending:task").0
+    (row, status)
 }
 
 fn project_tasks_and_reports(doc: &Value) -> (Vec<Value>, Vec<Value>, serde_json::Map<String, Value>, String) {
@@ -348,17 +361,29 @@ fn project_tasks_and_reports(doc: &Value) -> (Vec<Value>, Vec<Value>, serde_json
         }
     }
     let mut tasks = Vec::with_capacity(nodes.len());
+    let mut by_task: HashMap<&str, Vec<&Value>> = HashMap::new();
+    for rep in doc["reports"].as_array().into_iter().flatten() {
+        if let Some(key) = rep["nodeKey"].as_str().or_else(|| rep["taskKey"].as_str())
+            && rep["id"].as_str().is_some_and(|id| valid_id(id, 240))
+            && matches!(rep["outcome"].as_str(), Some("progress" | "completed" | "failed" | "blocked"))
+        {
+            by_task.entry(key).or_default().push(rep);
+        }
+    }
     let mut reports = Vec::new();
     let mut counts: HashMap<&'static str, u64> = HashMap::new();
     let mut task_rows = Vec::with_capacity(nodes.len());
     for (index, node) in nodes.iter().enumerate() {
         let key = node["key"].as_str().unwrap_or_default();
         let dependents = dep_counts.get(key).copied().unwrap_or(0).min(nodes.len() as u64);
-        let (task, report, status) = project_task_with_context(node, index, dependents, &coord_sid);
-        *counts.entry(status).or_insert(0) += 1;
-        if let Some(rep) = report {
-            reports.push(rep);
+        let recorded = by_task.get(key).map(Vec::as_slice).unwrap_or_default();
+        let (mut task, status) = project_task_with_context(node, index, dependents, &coord_sid, &mut reports, recorded);
+        if task["reportCount"].as_u64().unwrap_or(0) > 3
+            && let Some(history) = super::v2_compat_content::resolve_task_reports_json(doc, key)
+        {
+            task["bodies"]["reports"] = body_descriptor(&history);
         }
+        *counts.entry(status).or_insert(0) += 1;
         task_rows.push(task.to_string());
         tasks.push(task);
     }
@@ -505,11 +530,19 @@ fn project_task_window(doc: &Value, task_req: &Value) -> Option<Value> {
         (start, stop, all_tasks[start as usize..stop as usize].to_vec())
     };
     let selected_keys: HashSet<&str> = selected_tasks.iter().filter_map(|t| t["key"].as_str()).collect();
+    // The compact reader accepts three reports per task plus explicitly requested pins.
+    let mut counts_by_key = HashMap::new();
     let selected_reports: Vec<Value> = all_reports
         .into_iter()
+        .rev()
         .filter(|r| {
-            r["taskKey"].as_str().is_some_and(|k| selected_keys.contains(k))
-                || r["id"].as_str().is_some_and(|id| report_ids.contains(id))
+            if r["id"].as_str().is_some_and(|id| report_ids.contains(id)) {
+                return true;
+            }
+            let Some(key) = r["taskKey"].as_str().and_then(|k| selected_keys.get(k)) else { return false };
+            let count = counts_by_key.entry(*key).or_insert(0);
+            *count += 1;
+            *count <= 3
         })
         .take(200)
         .collect();
@@ -923,10 +956,7 @@ async fn tasks(
     }
     let (opened, out) = call_rpc(&app, &wid, "get", json!({ "missionID": mission_id }), false).await?;
     ensure_owned(&opened, &out["mission"])?;
-    let rows: Vec<Value> = out["mission"]["nodes"]
-        .as_array()
-        .map(|arr| arr.iter().enumerate().map(|(i, n)| project_task(n, i)).collect())
-        .unwrap_or_default();
+    let rows = project_tasks_and_reports(&out["mission"]).0;
     Ok(Json(json!({
         "available": true,
         "version": 1,

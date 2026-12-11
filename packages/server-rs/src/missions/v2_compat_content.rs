@@ -45,15 +45,29 @@ fn node_report_id(node: &Value, index: usize) -> String {
     truncate_utf16(&format!("rep-{id}"), 240)
 }
 
-fn node_outcome(node: &Value) -> &'static str {
-    match map_node_status(node["status"].as_str().unwrap_or("ready")) {
+/// A task update can write a new result directly, without appending a report.
+pub(super) fn node_result<'a>(node: &'a Value, latest: Option<&Value>) -> Option<(&'a str, &'static str)> {
+    let summary = node["summary"].as_str().filter(|s| !s.is_empty())?;
+    let written_status = node["summaryStatus"].as_str();
+    let outcome = match map_node_status(written_status.or_else(|| node["status"].as_str()).unwrap_or("ready")) {
         "failed" => "failed",
         "needs-input" => "blocked",
+        "dispatching" => "progress",
         _ => "completed",
+    };
+    if let Some(rep) = latest {
+        let updated = node["updatedAt"].as_u64().unwrap_or(0);
+        // A status-only transition retains the previous report text on the node.
+        if updated < rep["createdAt"].as_u64().unwrap_or(0)
+            || (rep["summary"] == summary && (written_status.is_none() || rep["outcome"] == outcome))
+        {
+            return None;
+        }
     }
+    Some((summary, outcome))
 }
 
-fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
+pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
     let mut items: Vec<Value> = Vec::new();
     if let Some(reports) = doc["reports"].as_array() {
         for rep in reports {
@@ -63,6 +77,7 @@ fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
             }
             let id = rep["id"].as_str().filter(|s| !s.is_empty()).unwrap_or("rep");
             let outcome = match rep["outcome"].as_str().unwrap_or("completed") {
+                "progress" => "progress",
                 "failed" => "failed",
                 "blocked" => "blocked",
                 _ => "completed",
@@ -81,20 +96,18 @@ fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
             }));
         }
     }
-    if items.is_empty()
-        && let Some(nodes) = doc["nodes"].as_array()
-    {
+    if let Some(nodes) = doc["nodes"].as_array() {
         for (index, node) in nodes.iter().enumerate() {
             if node["key"].as_str() != Some(task_key) {
                 continue;
             }
-            if let Some(summary) = node["summary"].as_str().filter(|s| !s.is_empty()) {
+            if let Some((summary, outcome)) = node_result(node, items.last()) {
                 let updated_at =
                     node["updatedAt"].as_u64().or_else(|| node["createdAt"].as_u64()).unwrap_or(0).min(JS_MAX);
                 items.push(json!({
                     "id": node_report_id(node, index),
                     "taskKey": task_key,
-                    "outcome": node_outcome(node),
+                    "outcome": outcome,
                     "late": false,
                     "createdAt": updated_at,
                     "summary": summary,
@@ -106,6 +119,15 @@ fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
         }
     }
     if items.is_empty() { None } else { serde_json::to_string(&items).ok() }
+}
+
+pub(super) fn report_field(rep: &Value, field: &str) -> Option<(String, bool)> {
+    match field {
+        "summary" => rep[field].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
+        "evidence" | "next" => rep[field].as_array().map(|_| (rep[field].to_string(), true)),
+        "artifact" if !rep[field].is_null() => Some((rep[field].to_string(), true)),
+        _ => None,
+    }
 }
 
 fn resolve_body(
@@ -140,17 +162,7 @@ fn resolve_body(
             let rid = report_id.filter(|s| !s.is_empty())?;
             if let Some(rep) = doc["reports"].as_array().and_then(|arr| arr.iter().find(|r| r["id"].as_str() == Some(rid)))
             {
-                return match field {
-                    "summary" => rep["summary"].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
-                    "evidence" => rep["evidence"].as_array().and_then(|a| serde_json::to_string(a).ok()).map(|s| (s, true)),
-                    "next" => rep["next"].as_array().and_then(|a| serde_json::to_string(a).ok()).map(|s| (s, true)),
-                    "artifact" => rep
-                        .get("artifact")
-                        .filter(|v| !v.is_null())
-                        .and_then(|v| serde_json::to_string(v).ok())
-                        .map(|s| (s, true)),
-                    _ => None,
-                };
+                return report_field(rep, field);
             }
             if field == "summary"
                 && let Some(nodes) = doc["nodes"].as_array()

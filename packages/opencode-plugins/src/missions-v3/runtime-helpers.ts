@@ -127,8 +127,12 @@ function formatExecution(execution: MissionExecutionV3): string {
 }
 
 /** How the coordinator runs each task role, as a native subagent call; empty without role profiles. */
-export function formatRoleProfiles(profiles: MissionProfilesV3 | undefined): string {
-  const roles = Object.entries(profiles?.roles ?? {}).filter(([, execution]) => formatExecution(execution))
+export function formatRoleProfiles(profiles: MissionProfilesV3 | undefined, template: MissionTemplateId): string {
+  const effective = { ...profiles?.roles }
+  if (template === "compare" && !effective.comparator?.model && profiles?.coordinator?.model) {
+    effective.comparator = { ...effective.comparator, model: profiles.coordinator.model }
+  }
+  const roles = Object.entries(effective).filter(([, execution]) => formatExecution(execution))
   if (roles.length === 0) return ""
   return `Run each task through the native subagent tool with its role's execution: ${
     roles.map(([role, execution]) => `${role} → ${formatExecution(execution)}`).join("; ")}.`
@@ -150,6 +154,7 @@ export function formatUpwardNotice(label: string, title: string, report: Mission
 }
 
 export function buildOpeningPrompt(doc: MissionDocV3, triggerNote?: string): string {
+  const profiles = formatRoleProfiles(doc.profiles, doc.template)
   return [
     `Mission started: ${doc.title} (${doc.id})`,
     ...(triggerNote ? [`Trigger: ${triggerNote}`] : []),
@@ -158,7 +163,7 @@ export function buildOpeningPrompt(doc: MissionDocV3, triggerNote?: string): str
       missionID: doc.id, objective: doc.objective, ...(doc.notes ? { notes: doc.notes } : {}),
       scheduled: doc.schedules.some(s => s.enabled),
     }),
-    ...(formatRoleProfiles(doc.profiles) ? ["", formatRoleProfiles(doc.profiles)] : []),
+    ...(profiles ? ["", profiles] : []),
   ].join("\n")
 }
 
@@ -194,6 +199,7 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
         isBlindMission(mission) ? "" : " (tools.mission.read is available)"}.`,
     ].join("\n")
   } else {
+    const profiles = formatRoleProfiles(mission.profiles, mission.template)
     const nodeLines = mission.nodes.slice(0, 16).map(n =>
       `- [${n.kind}:${n.status}] ${n.key}: ${trimText(n.title, 60)}${n.blockedBy.length ? ` (blockedBy: ${n.blockedBy.join(",")})` : ""}`,
     )
@@ -203,7 +209,7 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
       ...(mission.parentID ? [`Parent: ${mission.parentID} (autoReport=${mission.autoReport})`] : []),
       `Objective: ${trimText(mission.objective, 420)}`,
       formatPlaybookHint(mission.template),
-      ...(formatRoleProfiles(mission.profiles) ? [formatRoleProfiles(mission.profiles)] : []),
+      ...(profiles ? [profiles] : []),
       ...(nodeLines.length ? ["Nodes:", ...nodeLines] : ["Nodes: none"]),
       ...(schLines.length ? ["Schedules:", ...schLines] : []),
       "Code Mode tools (`execute`): tools.mission.manage, tools.mission.read, tools.mission.task, tools.mission.report.",

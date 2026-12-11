@@ -1,4 +1,4 @@
-use super::{SectionDrag, status_section_drag_ghost, status_section_drop_indicator};
+use super::SectionDrag;
 use crate::layout::Layout;
 use rune::{DragAutoScroll, El, ElementInfo, ScrollSpec, col};
 
@@ -12,21 +12,13 @@ const SECTION_EDGE_AUTOSCROLL_MAX_SPEED: f32 = 600.0;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SectionDragState {
     dragging: Option<&'static str>,
-    preview: Option<(Option<f32>, f32)>,
+    preview: Option<SectionDropPreview>,
     pointer: Option<[f32; 2]>,
 }
 
 impl SectionDragState {
-    pub fn dragging_id(&self) -> Option<&'static str> {
-        self.dragging
-    }
-
     pub fn is_dragging(&self, section_id: &str) -> bool {
         self.dragging == Some(section_id)
-    }
-
-    pub fn preview(&self) -> Option<(Option<f32>, f32)> {
-        self.preview
     }
 
     pub fn cancel(&mut self) {
@@ -47,13 +39,9 @@ impl SectionDragState {
                 self.preview = None;
                 self.pointer = None;
             }
-            SectionDrag::Move {
-                indicator_y,
-                ghost_y,
-                pointer,
-            } => {
+            SectionDrag::Move { preview, pointer } => {
                 if self.dragging == Some(section_id) {
-                    self.preview = Some((indicator_y, ghost_y));
+                    self.preview = Some(preview.at(pointer[1], self.preview));
                     self.pointer = Some(pointer);
                 }
             }
@@ -63,23 +51,37 @@ impl SectionDragState {
     }
 }
 
-/// Scrollable Status sections host with out-of-flow insertion preview, floating header drag ghost,
-/// mid-drag scroll preview sync, and Rune's native vertical pointer-drag edge auto-scroll.
+/// Offset the actual sections, keeping each layout slot fixed for hit testing during motion.
 pub fn status_sections_viewport<S: 'static>(
     state: &SectionDragState,
     state_mut: fn(&mut S) -> &mut SectionDragState,
-    dragging_label: Option<&str>,
-    sections: Vec<El>,
+    sections: Vec<(&'static str, El)>,
     on_scroll: impl Fn(f32, f32) + 'static,
 ) -> El {
-    let mut sections_col = col().full_width().children(sections);
+    let slots = sections
+        .into_iter()
+        .enumerate()
+        .map(|(index, (id, section))| {
+            let dragging = state.is_dragging(id);
+            let offset = state.preview.map_or(0.0, |p| p.offset(index));
+            let slot = col().key(format!("status-slot-{id}")).full_width().child(
+                crate::tabs::scroll::drag_transform(section, dragging, 0.0, offset),
+            );
+            if dragging {
+                slot.paint_order(crate::tabs::scroll::DRAGGED_TAB_PAINT_ORDER)
+            } else {
+                slot
+            }
+        });
+    let mut sections_col = col().full_width().children(slots);
     if let (Some(section_id), Some(pointer)) = (state.dragging, state.pointer) {
         sections_col = sections_col.on_layout_tx(move |_: &mut S, _, tx| {
             tx.live_only();
             tx.read_elements(move |s: &mut S, elements, tx| {
                 let drag = (state_mut)(s);
                 if drag.dragging == Some(section_id)
-                    && let Some(preview) = section_drag_preview(elements, section_id, pointer)
+                    && let Some(preview) = locate(elements, section_id, pointer)
+                        .map(|slot| slot.at(pointer[1], drag.preview))
                     && drag.preview != Some(preview)
                 {
                     drag.preview = Some(preview);
@@ -109,28 +111,33 @@ pub fn status_sections_viewport<S: 'static>(
             .on_pointer_drag(true),
         );
     }
-    let drop_indicator = state
-        .preview
-        .and_then(|(indicator_y, _)| indicator_y)
-        .map(status_section_drop_indicator);
-    let drag_ghost = dragging_label
-        .zip(state.preview)
-        .map(|(title, (_, ghost_y))| status_section_drag_ghost(title, ghost_y));
     col()
         .key("status-sections-viewport")
         .full_width()
         .child(scroller)
-        .children(drag_ghost)
-        .children(drop_indicator)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct SectionDropPreview {
-    /// Local Y offset inside the drag overlay host for the out-of-flow insertion line,
-    /// or `None` when the pointer is outside valid drop bounds or over the source section.
-    pub(super) indicator_y: Option<f32>,
-    /// Local Y offset inside the drag overlay host for rendering the floating drag ghost.
-    pub(super) ghost_y: f32,
+struct SectionDropPreview {
+    from: usize,
+    to: usize,
+    dy: f32,
+    height: f32,
+    grab: f32,
+}
+
+impl SectionDropPreview {
+    fn offset(self, index: usize) -> f32 {
+        if index == self.from {
+            self.dy
+        } else if self.from < index && index <= self.to {
+            -self.height
+        } else if self.to <= index && index < self.from {
+            self.height
+        } else {
+            0.0
+        }
+    }
 }
 
 pub(super) fn drop_distance(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -> isize {
@@ -138,132 +145,99 @@ pub(super) fn drop_distance(elements: &[ElementInfo], source: &str, [x, y]: [f32
         return 0;
     };
     match located.target {
-        Some((to, _)) => to as isize - located.from as isize,
+        Some(to) => to as isize - located.from as isize,
         None => 0,
     }
 }
 
-/// Recomputes `(indicator_y, ghost_y)` for an active section drag against the latest layout,
-/// used to keep the drop indicator in sync when the Status viewport scrolls mid-drag.
-pub fn section_drag_preview(
-    elements: &[ElementInfo],
-    section_id: &str,
-    point: [f32; 2],
-) -> Option<(Option<f32>, f32)> {
-    let key = format!("status-grip-{section_id}");
-    let preview = drop_preview(elements, &key, point)?;
-    Some((preview.indicator_y, preview.ghost_y))
-}
-
-pub(super) fn drop_preview(
-    elements: &[ElementInfo],
-    source: &str,
-    [x, y]: [f32; 2],
-) -> Option<SectionDropPreview> {
-    let located = locate(elements, source, [x, y])?;
-    let indicator_y = located.target.and_then(|(target, rect)| {
-        let boundary = if target > located.from {
-            rect[1] + rect[3]
-        } else if target < located.from {
-            rect[1]
-        } else {
-            return None;
-        };
-        let max_top = (located.clamp_max_y - 2.0).max(located.clamp_min_y);
-        Some((boundary - located.origin_y - 1.0).clamp(located.clamp_min_y, max_top))
-    });
-    let header_h = 30.0;
-    let max_ghost = (located.clamp_max_y - header_h).max(located.clamp_min_y);
-    let ghost_y = (y - located.origin_y - header_h * 0.5).clamp(located.clamp_min_y, max_ghost);
-    Some(SectionDropPreview {
-        indicator_y,
-        ghost_y,
-    })
-}
-
-struct Located {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Located {
     from: usize,
-    target: Option<(usize, [f32; 4])>,
-    origin_y: f32,
-    clamp_min_y: f32,
-    clamp_max_y: f32,
+    target: Option<usize>,
+    rect: [f32; 4],
+    viewport: [f32; 4],
+    visible_height: f32,
 }
 
-fn locate(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -> Option<Located> {
+impl Located {
+    fn at(self, y: f32, previous: Option<SectionDropPreview>) -> SectionDropPreview {
+        let grab = previous.map_or(y - self.rect[1], |p| p.grab);
+        let top = self.viewport[1];
+        let bottom = top + (self.viewport[3] - self.visible_height).max(0.0);
+        SectionDropPreview {
+            from: self.from,
+            to: self.target.unwrap_or(self.from),
+            dy: (y - grab).clamp(top, bottom) - self.rect[1],
+            height: self.rect[3],
+            grab,
+        }
+    }
+}
+
+pub(super) fn locate(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -> Option<Located> {
+    let source_key = format!("status-slot-{source}");
+    let header_key = format!("status-section-header-{source}");
     let source = elements
         .iter()
-        .find(|el| el.key.as_deref() == Some(source) && !el.exiting)
-        // grip → trailing controls → header → section
-        .and_then(|el| el.path.rsplitn(4, '/').nth(3))?;
-    let (container, _) = source.rsplit_once('/')?;
+        .find(|e| e.key.as_deref() == Some(&source_key) && !e.exiting)?;
+    let (container, _) = source.path.rsplit_once('/')?;
     let viewport = elements.iter().find(|el| {
         el.key.as_deref() == Some("status-sections-viewport")
             && !el.exiting
             && container.starts_with(&el.path)
+    })?;
+    let members = elements.iter().filter(|el| {
+        el.key
+            .as_deref()
+            .is_some_and(|key| key.starts_with("status-slot-"))
+            && !el.exiting
+            && el
+                .path
+                .rsplit_once('/')
+                .is_some_and(|(parent, _)| parent == container)
     });
-    let (origin_y, clamp_min_y, clamp_max_y) = if let Some(vp) = viewport {
-        (vp.rect[1], 0.0, vp.rect[3].max(0.0))
-    } else if let Some(el) = elements.iter().find(|el| el.path == container) {
-        let min_y = (el.visible[1] - el.rect[1]).max(0.0);
-        let max_y = (el.visible[1] + el.visible[3] - el.rect[1]).max(min_y);
-        (el.rect[1], min_y, max_y)
-    } else {
-        (0.0, 0.0, 0.0)
-    };
-    let members = elements
-        .iter()
-        .filter(|el| {
-            el.key
-                .as_deref()
-                .is_some_and(|key| key.starts_with("status-section-header-"))
-                && !el.exiting
-                && !el.inert
-        })
-        .filter_map(|el| {
-            let (section, _) = el.path.rsplit_once('/')?;
-            let (parent, _) = section.rsplit_once('/')?;
-            (parent == container).then_some(section)
-        });
     // Tolerate slight horizontal drift past the trailing drag grip while still cancelling once
     // the pointer clearly leaves the panel horizontally.
     const HORIZONTAL_TOLERANCE: f32 = 12.0;
     let mut from = None;
     let mut target = None;
     let mut last_visible = None;
-    for (position, path) in members.enumerate() {
-        if path == source {
+    for (position, section) in members.enumerate() {
+        if section.path == source.path {
             from = Some(position);
         }
-        let Some(section) = elements.iter().find(|el| el.path == path) else {
-            continue;
-        };
         let [left, top, width, height] = section.visible;
         if width > 0.0 && height > 0.0 {
-            last_visible = Some((position, section.rect, section.visible));
+            last_visible = Some((position, section.visible));
             if x >= left - HORIZONTAL_TOLERANCE
                 && x < left + width + HORIZONTAL_TOLERANCE
                 && y >= top
                 && y < top + height
             {
-                target = Some((position, section.rect));
+                target = Some(position);
             }
         }
     }
     if target.is_none()
-        && let Some((last_pos, last_rect, [left, top, width, height])) = last_visible
+        && let Some((last_pos, [left, top, width, height])) = last_visible
         && x >= left - HORIZONTAL_TOLERANCE
         && x < left + width + HORIZONTAL_TOLERANCE
         && y >= top + height
-        && y <= origin_y + clamp_max_y
+        && y <= viewport.rect[1] + viewport.rect[3]
     {
-        target = Some((last_pos, last_rect));
+        target = Some(last_pos);
     }
+    // Keep the header under the pointer even when the body extends below the viewport.
+    let visible_height = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some(&header_key) && !e.exiting)
+        .map_or(0.0, |e| e.rect[3]);
     Some(Located {
         from: from?,
         target,
-        origin_y,
-        clamp_min_y,
-        clamp_max_y,
+        rect: source.rect,
+        viewport: viewport.rect,
+        visible_height,
     })
 }
 
@@ -277,7 +251,7 @@ mod tests {
     #[test]
     fn drag_reorders_by_destination_in_both_directions_with_unequal_section_heights() {
         fn view(order: &Vec<usize>, _: &mut Cx<Vec<usize>>) -> El {
-            col().w_full().children(
+            col().key("status-sections-viewport").w_full().children(
                 order
                     .iter()
                     .map(|&id| {
@@ -303,7 +277,10 @@ mod tests {
                             },
                             |_, _, _| {},
                         );
-                        status_section_item(name, header, Some(el().h(height)))
+                        col()
+                            .key(format!("status-slot-{name}"))
+                            .w_full()
+                            .child(status_section_item(name, header, Some(el().h(height))))
                     })
                     .collect::<Vec<_>>(),
             )
@@ -337,10 +314,9 @@ mod tests {
     }
 
     #[test]
-    fn drag_emits_live_drop_indicator_and_ghost_position_during_move() {
+    fn drag_moves_the_section_and_slides_siblings_during_scroll() {
         use crate::status_panel::{
-            STATUS_SECTIONS_SCROLL_KEY, SectionDragState, status_section_item_dragging,
-            status_sections_viewport,
+            STATUS_SECTIONS_SCROLL_KEY, SectionDragState, status_sections_viewport,
         };
 
         struct DragState {
@@ -376,25 +352,21 @@ mod tests {
                     },
                     |_, _, _| {},
                 );
-                items.push(status_section_item_dragging(
+                items.push((
                     name,
-                    header,
-                    Some(el().h(height)),
-                    dragging,
+                    status_section_item(name, header, Some(el().h(height))),
                 ));
             }
             status_sections_viewport(
                 &state.drag,
                 |s: &mut DragState| &mut s.drag,
-                state.drag.dragging_id(),
                 items,
                 |_, _| {},
             )
             .h_full()
         }
 
-        // 1. Live indicator + ghost mount out of flow, boundary edge does not shift layout,
-        //    and X bounds hide the indicator when pointer leaves the panel horizontally.
+        // Hit testing stays on the original slots while siblings move.
         let mut rt = Runtime::new(
             DragState {
                 order: vec![0, 1, 2],
@@ -420,28 +392,15 @@ mod tests {
         rt.pointer_move(x, edge_inside_prev);
         rt.frame(0.01);
         rt.frame(0.01);
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|el| el.key.as_deref() == Some("status-section-drop-indicator")),
-            "out-of-flow drop indicator must mount at preceding-section boundary"
-        );
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|el| el.key.as_deref() == Some("status-section-drag-ghost")),
-            "floating section drag ghost must mount during section drag"
-        );
-        // Moving outside X bounds must clear the drop indicator to match release hit testing.
+        assert_eq!(rt.state.drag.preview.unwrap().to, 0);
+        for _ in 0..12 {
+            rt.frame(0.016);
+        }
+        assert!(rt.find("status-grip-Permissions").unwrap().1 > 40.0);
         rt.pointer_move(260.0, edge_inside_prev);
         rt.frame(0.01);
         rt.frame(0.01);
-        assert!(
-            !rt.elements()
-                .iter()
-                .any(|el| el.key.as_deref() == Some("status-section-drop-indicator")),
-            "drop indicator must clear outside X bounds"
-        );
+        assert_eq!(rt.state.drag.preview.unwrap().to, 1);
         // Moving back to the exact 1pt boundary and releasing commits the swap cleanly.
         rt.pointer_move(x, edge_inside_prev);
         rt.frame(0.01);
@@ -450,15 +409,9 @@ mod tests {
         rt.frame(0.01);
         rt.frame(0.01);
         assert_eq!(rt.state.order, [1, 0, 2]);
-        assert!(
-            !rt.elements()
-                .iter()
-                .any(|el| el.key.as_deref() == Some("status-section-drag-ghost"))
-        );
+        assert!(rt.state.drag.preview.is_none());
 
-        // 2. After scrolling the Status viewport, the floating drag ghost tracks the pointer Y
-        //    instead of drifting upward by the scroll offset, and wheeling mid-drag without
-        //    moving the pointer updates the drop indicator to match the release destination.
+        // The grip stays under the pointer while scrolled.
         let mut scrolled = Runtime::new(
             DragState {
                 order: vec![0, 1, 2],
@@ -472,27 +425,49 @@ mod tests {
         scrolled.update(|_, tx| tx.scroll_to_instant(STATUS_SECTIONS_SCROLL_KEY, 0.0, 52.0));
         scrolled.frame(0.01);
         let (gx, gy) = scrolled.find("status-grip-Usage").unwrap();
-        let target_y = 156.0;
-        scrolled.pointer_down(gx, gy);
+        let target_y = 84.0;
+        scrolled.pointer_down(gx, gy + 6.0);
         scrolled.frame(0.01);
+        assert!((scrolled.find("status-grip-Usage").unwrap().1 - gy).abs() < 1.0);
         scrolled.pointer_move(gx, target_y);
         scrolled.frame(0.01);
         scrolled.frame(0.01);
-        let ghost_rect = scrolled
-            .elements()
-            .iter()
-            .find(|el| el.key.as_deref() == Some("status-section-drag-ghost"))
-            .expect("drag ghost must render while scrolled")
-            .rect;
-        let ghost_center_y = ghost_rect[1] + ghost_rect[3] * 0.5;
+        let (_, actual_y) = scrolled.find("status-grip-Usage").unwrap();
         assert!(
-            (ghost_center_y - target_y).abs() <= 2.0,
-            "scrolled drag ghost must stay centered on pointer Y ({target_y}), got {ghost_rect:?}"
+            (actual_y + 6.0 - target_y).abs() <= 2.0,
+            "{actual_y} vs {target_y}"
         );
-        scrolled.pointer_up(gx, target_y);
+        scrolled.pointer_move(gx, 199.0);
+        scrolled.frame(0.01);
+        scrolled.frame(0.01);
+        let elements = scrolled.elements();
+        let item = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("status-section-header-Usage"))
+            .unwrap();
+        assert!(item.rect[1] + item.rect[3] <= 200.5);
+        scrolled.pointer_up(gx, 199.0);
         scrolled.frame(0.01);
 
-        // 3. Wheel-scrolling mid-drag without pointer movement refreshes the drop indicator so
+        let mut tall = Runtime::new(
+            DragState {
+                order: vec![0, 1, 2],
+                drag: SectionDragState::default(),
+            },
+            view,
+            (240.0, 110.0),
+            Env::new(true, 1.0),
+        );
+        tall.frame(0.0);
+        let (x, y) = tall.find("status-grip-Permissions").unwrap();
+        tall.pointer_down(x, y);
+        tall.frame(0.01);
+        tall.pointer_move(x, 70.0);
+        tall.frame(0.01);
+        tall.frame(0.01);
+        assert!((tall.find("status-grip-Permissions").unwrap().1 - 70.0).abs() < 2.0);
+
+        // 3. Wheel-scrolling mid-drag without pointer movement refreshes the destination so
         //    it stays aligned with what Phase::Up commits.
         let mut mid_wheel = Runtime::new(
             DragState {
@@ -512,29 +487,13 @@ mod tests {
         mid_wheel.pointer_move(px, hold_y);
         mid_wheel.frame(0.01);
         mid_wheel.frame(0.01);
-        assert!(
-            mid_wheel
-                .state
-                .drag
-                .preview()
-                .and_then(|(ind, _)| ind)
-                .is_none(),
-            "while over the source section before scrolling, drop indicator must be absent"
-        );
+        assert_eq!(mid_wheel.state.drag.preview.unwrap().to, 0);
         // Wheel down so Usage scrolls under the stationary pointer without any pointer_move.
         mid_wheel.wheel(px, hold_y, -80.0);
         for _ in 0..8 {
             mid_wheel.frame(0.016);
         }
-        assert!(
-            mid_wheel
-                .state
-                .drag
-                .preview()
-                .and_then(|(ind, _)| ind)
-                .is_some(),
-            "wheel-scrolling Usage under the stationary pointer must mount the drop indicator"
-        );
+        assert_eq!(mid_wheel.state.drag.preview.unwrap().to, 1);
         mid_wheel.pointer_up(px, hold_y);
         mid_wheel.frame(0.01);
         mid_wheel.frame(0.01);
@@ -591,9 +550,7 @@ mod tests {
 
     #[test]
     fn drag_tolerates_small_right_drift_and_drops_below_last_collapsed_section() {
-        use crate::status_panel::{
-            SectionDragState, status_section_item_dragging, status_sections_viewport,
-        };
+        use crate::status_panel::{SectionDragState, status_sections_viewport};
 
         struct DragState {
             order: Vec<usize>,
@@ -628,12 +585,11 @@ mod tests {
                     },
                     |_, _, _| {},
                 );
-                items.push(status_section_item_dragging(name, header, None, dragging));
+                items.push((name, status_section_item(name, header, None)));
             }
             status_sections_viewport(
                 &state.drag,
                 |s: &mut DragState| &mut s.drag,
-                state.drag.dragging_id(),
                 items,
                 |_, _| {},
             )
@@ -658,19 +614,14 @@ mod tests {
             .unwrap()
             .rect;
         // Dragging slightly past the right edge (248px on a 240px panel) and below the last
-        // collapsed section keeps the insertion indicator and drops at the end of the list.
+        // collapsed section keeps the destination and drops at the end of the list.
         let below_last_y = tokens_rect[1] + tokens_rect[3] + 40.0;
         rt.pointer_down(px, py);
         rt.frame(0.01);
         rt.pointer_move(248.0, below_last_y);
         rt.frame(0.01);
         rt.frame(0.01);
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|el| el.key.as_deref() == Some("status-section-drop-indicator")),
-            "drop indicator must stay visible within horizontal tolerance below last section"
-        );
+        assert_eq!(rt.state.drag.preview.unwrap().to, 2);
         rt.pointer_up(248.0, below_last_y);
         rt.frame(0.01);
         rt.frame(0.01);

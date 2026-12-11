@@ -167,7 +167,8 @@ fn missions_without_project_context_makes_no_project_reads_and_persists_global_d
             "PATCH /api/storage/config/ui?conditional=missions-v1 HTTP/1.1"
         );
         assert_eq!(
-            mode_patch.body["patch"]["settings"]["missionProfileDefaults"][0]["profiles"]["coordinator"]["agent"],
+            mode_patch.body["patch"]["settings"]["missionProfileDefaults"][0]["profiles"]["coordinator"]
+                ["agent"],
             "lead"
         );
         mode_patch.reply(409, json!({"error": "conflict"})).await;
@@ -822,7 +823,8 @@ fn missions_french_scope_switch_same_model_keeps_variant_and_tab_switch_cancels_
         click(&mut rt, "mission-scope-trigger");
         click_option(&mut rt, "mission-scope", "Débogage");
         tick(&mut rt);
-        assert!(rt.accessibility_json().to_string().contains("Global : "));
+        let debug = rt.accessibility_json().to_string();
+        assert!(debug.contains("Débogage") && debug.contains("Claude / high"));
 
         // Switch back to "Toutes les missions", verify summary includes variant "high".
         click(&mut rt, "mission-scope-trigger");
@@ -851,6 +853,29 @@ fn missions_french_scope_switch_same_model_keeps_variant_and_tab_switch_cancels_
                 ["profiles"]["coordinator"]["model"]["variant"],
             json!("high")
         );
+
+        click(&mut rt, "mission-scope-trigger");
+        click_option(&mut rt, "mission-scope", "Comparer deux modèles");
+        tick(&mut rt);
+        rt.frame(1.0);
+        assert!(
+            rt.accessibility_json()
+                .to_string()
+                .contains("Juge à l’aveugle: Claude / high")
+        );
+        let elements = rt.elements();
+        let judge = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("mission-role-comparator"))
+            .unwrap();
+        assert!(
+            elements
+                .iter()
+                .any(|e| e.path.starts_with(&judge.path) && e.text.as_deref() == Some("high"))
+        );
+        click(&mut rt, "mission-scope-trigger");
+        click_option(&mut rt, "mission-scope", "Toutes les missions");
+        tick(&mut rt);
 
         // Trigger a catalog refresh, switch away to General while the batch is in flight,
         // reply with a stale name, then return to Missions and verify the stale name is never shown.

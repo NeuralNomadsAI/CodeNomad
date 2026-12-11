@@ -41,6 +41,7 @@ export const MissionTaskNodeV3Schema = Schema.Struct({
   title: Schema.String, brief: Schema.String, role: Schema.String,
   status: MissionNodeStatusSchema, blockedBy: Schema.Array(Schema.String),
   sessionID: Schema.optionalKey(Schema.String), summary: Schema.optionalKey(Schema.String),
+  summaryStatus: Schema.optionalKey(MissionNodeStatusSchema),
   createdAt: Schema.Number, updatedAt: Schema.Number,
 })
 export type MissionTaskNodeV3 = typeof MissionTaskNodeV3Schema.Type

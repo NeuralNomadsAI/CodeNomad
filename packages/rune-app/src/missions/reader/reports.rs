@@ -13,6 +13,7 @@ pub(super) fn current_task_report<'a>(
         return None;
     }
     let expected = match nested.outcome {
+        ReportOutcome::Progress => TaskStatus::Dispatching,
         ReportOutcome::Completed => TaskStatus::Completed,
         ReportOutcome::Blocked => TaskStatus::NeedsInput,
         ReportOutcome::Failed => TaskStatus::Failed,

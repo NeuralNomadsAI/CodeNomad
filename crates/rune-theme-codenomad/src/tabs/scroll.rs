@@ -38,7 +38,11 @@ fn sibling_slide_anim() -> Anim {
 
 /// Applies the shared live horizontal drag-reorder offset, opacity, and paint order to a tab.
 pub(crate) fn apply_drag_transform(el: El, dragging: bool, offset_x: f32) -> El {
-    let mut el = el.offset(offset_x, 0.0).offset_motion(if dragging {
+    drag_transform(el, dragging, offset_x, 0.0)
+}
+
+pub(crate) fn drag_transform(el: El, dragging: bool, x: f32, y: f32) -> El {
+    let mut el = el.offset(x, y).offset_motion(if dragging {
         Anim::INSTANT
     } else {
         sibling_slide_anim()

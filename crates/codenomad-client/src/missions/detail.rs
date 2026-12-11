@@ -63,6 +63,7 @@ pub struct Report {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum ReportOutcome {
+    Progress,
     Completed,
     Blocked,
     Failed,

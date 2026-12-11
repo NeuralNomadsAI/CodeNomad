@@ -1,9 +1,6 @@
 use super::Scoped;
 use crate::{
-    missions::{
-        directory::{Panel, StagedAction, StagedPrimaryKind, ToolbarStaging},
-        task_rows::{OpenTask, task_conversation_with_actors},
-    },
+    missions::directory::{Panel, StagedAction, StagedPrimaryKind, ToolbarStaging},
     strings::t,
 };
 use codenomad_client::missions::{RunState, Status};
@@ -32,11 +29,32 @@ fn mission_menu_item<S: 'static>(
     item
 }
 
+fn conversation_button<S: 'static>(
+    ui: &Panel,
+    scoped: Scoped<S>,
+    label: &'static str,
+) -> El {
+    mtheme::toolbar_icon_button(
+        &mtheme::ARROW_UP_RIGHT,
+        label,
+        ActionTone::Neutral,
+        !ui.follow_conversation && ui.selected_conversation().is_none(),
+        false,
+        Some(ui.follow_conversation),
+        move |state, tx| {
+            if let Some(panel) = scoped.get(state).0 {
+                panel.toggle_conversation();
+                tx.instant();
+            }
+        },
+    )
+    .key("mission-toolbar-open-conversation")
+}
+
 pub(super) fn build_selection_toolbar<S: 'static>(
     ui: &Panel,
     scoped: Scoped<S>,
     staged: ToolbarStaging,
-    open_task: Option<OpenTask<S>>,
     on_reader_open: fn(&mut S, &mut Tx),
 ) -> (El, Option<El>) {
     let Some(selected_id) = ui.selected.clone() else {
@@ -92,48 +110,11 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         )
         .key("mission-toolbar-overview");
 
-        let worker_session = ui
-            .detail
-            .snapshot
-            .as_ref()
-            .filter(|snap| snap.header.root.id == selected_id)
-            .and_then(|snap| {
-                let task = snap
-                    .tasks
-                    .find_by_id_or_key(&selected_task.task_id, &selected_task.task_key)?;
-                let actors = ui.observation.current_actors();
-                task_conversation_with_actors(
-                    snap.header.root.coordinator_session_id(),
-                    &actors,
-                    task,
-                )
-            });
-        let open_btn = if let (Some(open), Some(session_id)) = (open_task, worker_session) {
-            mtheme::toolbar_icon_button(
-                &mtheme::ARROW_UP_RIGHT,
-                t("missionsPanel.task.openConversation"),
-                ActionTone::Neutral,
-                false,
-                false,
-                None,
-                move |state, tx| {
-                    open(state, session_id.clone(), tx);
-                    tx.instant();
-                },
-            )
-            .key("mission-toolbar-open-conversation")
-        } else {
-            mtheme::toolbar_icon_button(
-                &mtheme::ARROW_UP_RIGHT,
-                t("missionsPanel.task.openConversation"),
-                ActionTone::Neutral,
-                true,
-                false,
-                None,
-                |_: &mut S, _: &mut Tx| {},
-            )
-            .key("mission-toolbar-open-conversation")
-        };
+        let open_btn = conversation_button(
+            ui,
+            scoped.clone(),
+            t("missionsPanel.task.openConversation"),
+        );
 
         let bar = mtheme::selection_toolbar(t("missionsPanel.picker.actions"))
             .child(match staged.recovery {
@@ -367,44 +348,11 @@ pub(super) fn build_selection_toolbar<S: 'static>(
     )
     .key("mission-toolbar-overview");
 
-    // 4. Open conversation (ArrowUpRight, matching Solid)
-    let detail_coord = detail_root
-        .map(|root| root.coordinator_session_id())
-        .filter(|id| !id.is_empty());
-    let summary_coord = selected_summary
-        .map(|row| row.coordinator_session_id.as_str())
-        .filter(|id| !id.is_empty());
-    let coord = detail_coord
-        .filter(|_| detail_current)
-        .or(summary_coord)
-        .or(detail_coord)
-        .map(str::to_owned);
-    let open_btn = if let (Some(open), Some(coord)) = (open_task, coord) {
-        mtheme::toolbar_icon_button(
-            &mtheme::ARROW_UP_RIGHT,
-            t("missionsPanel.action.openConversation"),
-            ActionTone::Neutral,
-            false,
-            false,
-            None,
-            move |state, tx| {
-                open(state, coord.clone(), tx);
-                tx.instant();
-            },
-        )
-        .key("mission-toolbar-open-conversation")
-    } else {
-        mtheme::toolbar_icon_button(
-            &mtheme::ARROW_UP_RIGHT,
-            t("missionsPanel.action.openConversation"),
-            ActionTone::Neutral,
-            true,
-            false,
-            None,
-            |_: &mut S, _: &mut Tx| {},
-        )
-        .key("mission-toolbar-open-conversation")
-    };
+    let open_btn = conversation_button(
+        ui,
+        scoped.clone(),
+        t("missionsPanel.action.openConversation"),
+    );
 
     // 5. Delete (neutral grey at rest, danger red on hover)
     let delete_id = selected_id.clone();

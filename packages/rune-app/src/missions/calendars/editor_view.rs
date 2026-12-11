@@ -11,9 +11,9 @@ use codenomad_client::missions::{
     CriteriaStructure, CriterionConnector, LaunchCriterion, LaunchPolicy,
     MISSION_LAUNCH_CRITERIA_MAX, RepositoryEvent, RepositoryProvider,
 };
-use rune::{El, col, edit::TextEdit, text};
+use rune::{El, col, edit::TextEdit};
 use rune_theme_codenomad::{
-    Space, TextRole,
+    Space,
     button::{self, Button as ThemeButton},
     catalogue, field_kit,
     file_row_actions::icons as row_icons,
@@ -176,7 +176,7 @@ pub(super) fn editor_view<S: 'static>(
         .key("mission-calendar-editor")
         .role("region")
         .label(t("missions.control.edit"))
-        .on_key(move |state: &mut S, key, tx| {
+        .on_key_preview(move |state: &mut S, key, tx| {
             if key.key != rune::Key::Escape || key.mods != rune::Mods::default() {
                 return false;
             }
@@ -435,7 +435,7 @@ fn criterion_card<S: 'static>(
 
     let card = mtheme::inset_box()
         .key(format!("mission-calendar-criterion-{index}"))
-        .child(text(title_line).text_role(TextRole::Small).wrap_anywhere())
+        .child(mtheme::editor_field_label(&title_line))
         .child(kind_picker)
         .child(header_actions);
 

@@ -79,9 +79,7 @@ impl Panel {
         if let Some(calendar) = calendars::NewCalendar::new() {
             self.calendars.feedback = None;
             draft.calendar = Some(Box::new(calendar));
-            draft.profiles_open = true;
             draft.validation_error = None;
-            self.ensure_one_time_catalog();
         } else {
             draft.validation_error = Some("missions.control.mutation.error");
         }
@@ -366,7 +364,10 @@ impl Panel {
                 }
                 Err(error) => {
                     draft.validation_error = Some(error);
-                    draft.profiles_open = true;
+                    if error == "missions.recurrence.profilesRequired" || draft.compare_error() == Some(error) {
+                        draft.profiles_open = true;
+                        self.ensure_one_time_catalog();
+                    }
                 }
             }
             return;

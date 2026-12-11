@@ -164,7 +164,7 @@ impl Panel {
                     self.expanded_missions.insert(pid.clone());
                     self.ensure_ancestors_expanded(&pid);
                 }
-                self.selected = Some(id.clone());
+                self.select_mission(&id);
                 self.expanded_missions.insert(id);
                 self.refresh();
             }
@@ -429,6 +429,7 @@ impl Panel {
                             changed = true;
                         }
                     } else if !has_more || self.detail.lookup_settled(&st.task_id, &st.task_key) {
+                        self.pending_conversation = None;
                         self.selected_task = None;
                         self.selected_task_lookup_failed = None;
                         changed = true;
