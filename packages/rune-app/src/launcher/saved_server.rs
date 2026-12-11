@@ -9,10 +9,47 @@ pub(crate) struct Selection {
     connection: Option<Connection>,
     allow_secrets: bool,
     expected_server: Option<String>,
-    pub(super) recent_folders: Option<Vec<serde_json::Value>>,
+    pub(super) recent_folders: RecentFolders,
     pub(crate) username: TextEdit,
     pub(crate) pairing: TextEdit,
     pub(crate) info_open: bool,
+}
+
+// Tab captures of a connection share the result of writes completed while another tab is active.
+pub(super) type RecentFolders = std::sync::Arc<std::sync::Mutex<Option<Vec<serde_json::Value>>>>;
+
+pub(super) struct SavedHistory {
+    client: codenomad_client::http::Http,
+    rows: RecentFolders,
+    // A write overlapping a connect takes precedence over that connect's GET.
+    pub(super) written: bool,
+}
+
+impl SavedHistory {
+    pub(super) fn matches(&self, backend: &Backend) -> bool {
+        self.client.same_relay_generation(&backend.client)
+            || self.client.same_connection(&backend.client)
+    }
+
+    pub(super) fn connected(
+        histories: &mut Vec<Self>,
+        backend: &Backend,
+        recents: Option<Vec<serde_json::Value>>,
+    ) -> RecentFolders {
+        if let Some(history) = histories.iter().find(|h| h.matches(backend)) {
+            if !history.written && recents.is_some() {
+                *history.rows.lock().unwrap() = recents;
+            }
+            return history.rows.clone();
+        }
+        let rows = std::sync::Arc::new(std::sync::Mutex::new(recents));
+        histories.push(Self {
+            client: backend.client.clone(),
+            rows: rows.clone(),
+            written: false,
+        });
+        rows
+    }
 }
 
 #[cfg(test)]
@@ -36,7 +73,7 @@ impl Selection {
             }),
             allow_secrets: false,
             expected_server: Some(server),
-            recent_folders: None,
+            recent_folders: Default::default(),
             username: TextEdit::default(),
             pairing: TextEdit::default(),
             info_open: false,
@@ -152,10 +189,6 @@ pub(crate) fn rebind_home_server(
     home.backend = verified;
     true
 }
-pub(crate) fn saving_recents(l: &Launcher) -> bool {
-    l.saved_server.is_some() && l.recent_save_job.is_some()
-}
-
 pub(crate) fn capture(l: &Launcher) -> Option<Selection> {
     let mut selected = l.saved_server.clone()?;
     selected.connection = Connection::capture(l);
@@ -198,11 +231,8 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
             {
                 l.projects = conn.projects.clone();
             }
-            if next.recent_folders.is_none() {
-                next.recent_folders = l
-                    .saved_server
-                    .as_ref()
-                    .and_then(|current| current.recent_folders.clone());
+            if let Some(current) = &l.saved_server {
+                next.recent_folders = current.recent_folders.clone();
             }
             connection::watch_catalogue(l);
             next.connection = Connection::capture(l);
@@ -229,6 +259,14 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
         l.access_request = Default::default();
     }
     l.connection = connection.as_ref().map(|c| c.backend.clone());
+    if let (Some(server), Some(backend)) = (&mut l.saved_server, &l.connection)
+        && let Some(snapshot) = l
+            .recent_writes
+            .iter()
+            .find_map(|q| q.saved_snapshot(backend))
+    {
+        server.recent_folders = snapshot;
+    }
     l.server_id = connection.as_ref().map(|c| c.server.clone());
     l.version_meta = connection.as_ref().and_then(|c| c.version_meta.clone());
     l.projects = connection.map_or_else(Vec::new, |c| c.projects);
@@ -250,9 +288,6 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     l.projects_stale = false;
     l.custom_names.clear();
     l.removed_recents.clear();
-    l.recent_save_job = None;
-    l.pending_recent_save = None;
-    l.last_patched_recents = None;
     l.clone.reset_for_connection_change();
     l.server_add.reset();
     l.disconnected.clear();
@@ -301,7 +336,7 @@ pub(crate) fn select(
         }
         cancel_connection(l, &intent);
     }
-    if l.pending || l.managed_renewal.is_some() || saving_recents(l) {
+    if l.pending || l.managed_renewal.is_some() {
         return false;
     }
     l.browse_sidecars = false;
@@ -313,7 +348,7 @@ pub(crate) fn select(
             connection: None,
             allow_secrets,
             expected_server: None,
-            recent_folders: None,
+            recent_folders: Default::default(),
             username: TextEdit::default(),
             pairing: TextEdit::default(),
             info_open: false,
@@ -348,7 +383,7 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) {
     if cancelled_approval || l.project.is_none() {
         cancel_connection(l, &intent);
     }
-    if l.project.is_some() || l.pending || saving_recents(l) {
+    if l.project.is_some() || l.pending {
         return;
     }
     let restore = l
@@ -467,6 +502,11 @@ fn connect_with(l: &mut Launcher, request_access: bool) {
     let wake = l.wake.clone();
     #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
     let loopback = l.pairing_loopback_base.clone();
+    // Retain only histories still held by a tab or a pending write.
+    l.saved_histories.retain_mut(|history| {
+        history.written = false;
+        std::sync::Arc::strong_count(&history.rows) > 1
+    });
     l.saved_server_connecting = true;
     l.launch_job("remoteBrowse.unreachable", true, async move {
         #[cfg(not(target_arch = "wasm32"))]
@@ -562,7 +602,7 @@ pub(crate) fn restore(
             connection: None,
             allow_secrets,
             expected_server: Some(server),
-            recent_folders: None,
+            recent_folders: Default::default(),
             username: TextEdit::default(),
             pairing: TextEdit::default(),
             info_open: false,

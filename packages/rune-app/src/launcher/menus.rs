@@ -166,10 +166,12 @@ pub(crate) fn dismiss_recent_menu(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn current_recent_rows(s: &State) -> Option<Vec<serde_json::Value>> {
     let l = s.screen.launcher()?;
-    l.last_patched_recents
-        .clone()
+    l.connection
+        .as_ref()
+        .and_then(|b| l.recent_writes.iter().find(|q| q.matches(b)))
+        .map(|q| q.rows.clone())
         .or_else(|| match &l.saved_server {
-            Some(server) => server.recent_folders.clone(),
+            Some(server) => server.recent_folders.lock().unwrap().clone(),
             None => crate::settings::recent_folders_raw(s),
         })
 }
@@ -209,6 +211,23 @@ fn merge_recent_folders_diff(
             .find(|row| row_path(row).is_some_and(|p| same_recent_path(p, next_path)));
         match prev {
             Some(old) => {
+                if next["lastAccessed"] != old["lastAccessed"]
+                    && let Some(time) = next["lastAccessed"].as_u64()
+                {
+                    let mut found = false;
+                    for target in current
+                        .iter_mut()
+                        .filter(|row| row_path(row).is_some_and(|p| same_recent_path(p, next_path)))
+                    {
+                        found = true;
+                        if time > target["lastAccessed"].as_u64().unwrap_or_default() {
+                            target["lastAccessed"] = time.into();
+                        }
+                    }
+                    if !found {
+                        additions.push(next.clone());
+                    }
+                }
                 if old.get("projectName") != next.get("projectName") {
                     for target in current
                         .iter_mut()
@@ -258,65 +277,121 @@ fn merge_recent_folders_diff(
     if !additions.is_empty() {
         current.splice(0..0, additions);
     }
-    current.truncate(MAX_RECENT_FOLDERS);
+    trim_recents(&mut current);
     current
 }
 
-fn spawn_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) {
+type Rows = Vec<serde_json::Value>;
+use crate::backend::Backend;
+use codenomad_client::settings::PatchOutcome;
+
+pub(super) struct RecentWrite {
+    backend: Backend,
+    saved: Option<saved_server::RecentFolders>,
+    base: Rows,
+    sent: Rows,
+    rows: Rows,
+    rx: codenomad_client::Receiver<PatchOutcome>,
+}
+
+impl RecentWrite {
+    pub(super) fn saved_snapshot(&self, backend: &Backend) -> Option<saved_server::RecentFolders> {
+        self.saved
+            .as_ref()
+            .filter(|_| self.matches(backend))
+            .cloned()
+    }
+
+    fn matches(&self, backend: &Backend) -> bool {
+        self.backend.client.same_connection(&backend.client)
+            || self.backend.client.same_relay_generation(&backend.client)
+    }
+
+    fn start(
+        backend: Backend,
+        saved: Option<saved_server::RecentFolders>,
+        base: Rows,
+        rows: Rows,
+        wake: rune::Waker,
+    ) -> Self {
+        let (tx, rx) = bounded(1);
+        let remote = saved.is_some();
+        let job = Self {
+            backend: backend.clone(),
+            saved,
+            base: base.clone(),
+            sent: rows.clone(),
+            rows: rows.clone(),
+            rx,
+        };
+        crate::platform::spawn(async move {
+            let owner = codenomad_client::settings::Owner::State;
+            let next = if remote {
+                match owner.read(&backend).await {
+                    Ok(value) => {
+                        let current = value["recentFolders"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        Some(if current == base {
+                            let mut rows = rows;
+                            trim_recents(&mut rows);
+                            rows
+                        } else {
+                            merge_recent_folders_diff(&base, &rows, current)
+                        })
+                    }
+                    Err(_) => None,
+                }
+            } else {
+                Some(rows)
+            };
+            let result = match next {
+                Some(next) => {
+                    owner
+                        .patch(&backend, &serde_json::json!({"recentFolders": next}), false)
+                        .await
+                }
+                None => PatchOutcome::Uncertain,
+            };
+            let _ = tx.send(result).await;
+            wake();
+        });
+        job
+    }
+}
+
+fn queue_recent_folders_patch(s: &mut State, rows: Rows) {
+    let base = current_recent_rows(s).unwrap_or_default();
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
     let Some(backend) = l.connection.clone() else {
         return;
     };
-    let generation = l.connection_generation;
-    let remote_rows = l
-        .saved_server
-        .as_ref()
-        .and_then(|server| server.recent_folders.clone());
-    let wake = l.wake.clone();
-    let (tx, rx) = bounded(1);
-    l.recent_save_job = Some((generation, rx));
-    let patch = serde_json::json!({ "recentFolders": next_rows });
-    crate::platform::spawn(async move {
-        let owner = codenomad_client::settings::Owner::State;
-        let outcome = if let Some(expected) = remote_rows {
-            match owner.read(&backend).await {
-                Ok(current) => {
-                    let current_rows = current["recentFolders"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default();
-                    if current_rows != expected {
-                        let merged = merge_recent_folders_diff(&expected, &next_rows, current_rows);
-                        let merged_patch = serde_json::json!({ "recentFolders": merged });
-                        owner.patch(&backend, &merged_patch, false).await
-                    } else {
-                        owner.patch(&backend, &patch, false).await
-                    }
-                }
-                Err(_) => codenomad_client::settings::PatchOutcome::Uncertain,
-            }
-        } else {
-            owner.patch(&backend, &patch, false).await
-        };
-        let _ = tx.send(outcome).await;
-        wake();
-    });
+    enqueue(l, backend, base, rows);
 }
 
-fn queue_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) {
-    let Some(l) = s.screen.launcher_mut() else {
-        return;
-    };
-    if l.connection.is_none() {
-        return;
-    }
-    l.last_patched_recents = Some(next_rows.clone());
-    if l.recent_save_job.is_some() {
-        l.pending_recent_save = Some(next_rows);
+fn enqueue(l: &mut Launcher, backend: Backend, base: Rows, rows: Rows) {
+    if let Some(q) = l.recent_writes.iter_mut().find(|q| q.matches(&backend)) {
+        q.rows = rows;
     } else {
-        spawn_recent_folders_patch(s, next_rows);
+        let saved = l
+            .saved_server
+            .as_ref()
+            .filter(|_| {
+                l.connection
+                    .as_ref()
+                    .is_some_and(|b| b.client.same_connection(&backend.client))
+            })
+            .map(|server| server.recent_folders.clone());
+        l.recent_writes.push(RecentWrite::start(
+            backend,
+            saved,
+            base,
+            rows,
+            l.wake.clone(),
+        ));
     }
 }
 
@@ -344,17 +419,19 @@ fn upsert_recent_row(
         row["projectName"] = name.into();
     }
     rows.insert(0, row);
+    rows
+}
+
+fn trim_recents(rows: &mut Rows) {
     if rows.len() > MAX_RECENT_FOLDERS {
         // Stored order may differ from access order: drop the least recently opened.
         rows.sort_by_key(|row| std::cmp::Reverse(row["lastAccessed"].as_u64().unwrap_or(0)));
         rows.drain(MAX_RECENT_FOLDERS..);
     }
-    rows
 }
 
 /// Moves a folder opened on this connection to the front of its recent history, keeping its
-/// saved name (or applying `custom_name` when provided). Saved-server opens are not recorded:
-/// their saves hold tab input while in flight.
+/// saved name (or applying `custom_name` when provided).
 pub(crate) fn remember_recent(s: &mut State, folder: &str, now_ms: u64) {
     remember_recent_with_name(s, folder, now_ms, None);
 }
@@ -365,13 +442,24 @@ pub(crate) fn remember_recent_with_name(
     now_ms: u64,
     custom_name: Option<&str>,
 ) {
-    if folder.trim().is_empty() || s.screen.launcher().is_none_or(|l| l.saved_server.is_some()) {
+    if folder.trim().is_empty() {
         return;
     }
-    let Some(rows) = current_recent_rows(s) else {
-        return;
+    let remote = s
+        .screen
+        .launcher()
+        .is_some_and(|l| l.saved_server.is_some());
+    let rows = match current_recent_rows(s) {
+        Some(rows) => rows,
+        None if remote => Vec::new(),
+        None => return,
     };
-    queue_recent_folders_patch(s, upsert_recent_row(rows, folder, now_ms, custom_name));
+    let mut next = upsert_recent_row(rows, folder, now_ms, custom_name);
+    // On a saved server, evict only after merging so an eviction isn't an explicit removal.
+    if !remote {
+        trim_recents(&mut next);
+    }
+    queue_recent_folders_patch(s, next);
 }
 
 /// Persists a kept primary-host temporary folder to `ui.recentFolders`, even when the user
@@ -394,27 +482,29 @@ pub(crate) fn remember_kept_recent(
         remember_recent_with_name(s, folder, now_ms, custom_name);
         return;
     }
-    let Some(rows) = crate::settings::recent_folders_raw(s) else {
+    let Some(base) = crate::settings::recent_folders_raw(s) else {
         return;
     };
-    let next_rows = upsert_recent_row(rows, folder, now_ms, custom_name);
-    let backend = backend.clone();
-    let patch = serde_json::json!({ "recentFolders": next_rows });
-    crate::settings::update_recent_folders_optimistic(s, &patch);
-    crate::platform::spawn(async move {
-        let _ = codenomad_client::settings::Owner::State
-            .patch(&backend, &patch, false)
-            .await;
-    });
+    if let Some(l) = s.screen.launcher_mut() {
+        let rows = l
+            .recent_writes
+            .iter()
+            .find(|q| q.matches(backend))
+            .map(|q| q.rows.clone())
+            .unwrap_or_else(|| base.clone());
+        let mut next = upsert_recent_row(rows, folder, now_ms, custom_name);
+        trim_recents(&mut next);
+        enqueue(l, backend.clone(), base, next.clone());
+        crate::settings::update_recent_folders_optimistic(
+            s,
+            &serde_json::json!({"recentFolders": next}),
+        );
+    }
 }
 
 pub(crate) fn persist_recent_name(s: &mut State, folder: &str, custom_name: Option<&str>) {
     let trimmed = custom_name.map(str::trim).filter(|n| !n.is_empty());
-    if folder.trim().is_empty()
-        || s.screen
-            .launcher()
-            .is_some_and(saved_server::saving_recents)
-    {
+    if folder.trim().is_empty() {
         return;
     }
     if let Some(l) = s.screen.launcher_mut() {
@@ -465,12 +555,6 @@ pub(crate) fn rename_recent(s: &mut State, folder: &str, raw_name: &str) {
 }
 
 pub(crate) fn remove_recent(s: &mut State, folder: &str, tx: &mut Tx) {
-    if s.screen
-        .launcher()
-        .is_some_and(saved_server::saving_recents)
-    {
-        return;
-    }
     dismiss_recent_menu(s, tx);
     if let Some(l) = s.screen.launcher_mut() {
         l.custom_names
@@ -680,93 +764,115 @@ pub(super) fn poll_sidecar_recent_save(s: &mut State) -> bool {
 }
 
 pub(super) fn poll_recent_save(s: &mut State) -> bool {
-    let save_outcome = s.screen.launcher_mut().and_then(|l| {
-        let (generation, rx) = l.recent_save_job.as_ref()?;
-        let outcome = match rx.try_recv() {
-            Ok(outcome) => outcome,
-            Err(codenomad_client::TryRecvError::Closed) => {
-                codenomad_client::settings::PatchOutcome::Uncertain
-            }
-            Err(codenomad_client::TryRecvError::Empty) => return None,
+    let Some(l) = s.screen.launcher_mut() else {
+        return false;
+    };
+    let mut home = None;
+    let mut failed = false;
+    let mut changed = false;
+    let wake = l.wake.clone();
+    let host = saved_server::host(l).cloned();
+    l.recent_writes.retain_mut(|q| {
+        let outcome = match q.rx.try_recv() {
+            Ok(value) => value,
+            Err(codenomad_client::TryRecvError::Empty) => return true,
+            Err(codenomad_client::TryRecvError::Closed) => PatchOutcome::Uncertain,
         };
-        let current = l.connection_generation;
-        let same_gen = *generation == current;
-        l.recent_save_job = None;
-        same_gen.then_some(outcome)
-    });
-    let save_changed = save_outcome.is_some();
-    if let Some(outcome) = save_outcome {
-        match outcome {
-            codenomad_client::settings::PatchOutcome::Applied(value) => {
-                if let Some(server) = s
-                    .screen
-                    .launcher_mut()
-                    .and_then(|l| l.saved_server.as_mut())
-                {
-                    server.recent_folders = Some(
-                        value["recentFolders"]
-                            .as_array()
-                            .cloned()
-                            .unwrap_or_default(),
-                    );
-                }
-                let next_queued = s
-                    .screen
-                    .launcher_mut()
-                    .and_then(|l| l.pending_recent_save.take());
-                if let Some(next_rows) = next_queued {
-                    spawn_recent_folders_patch(s, next_rows);
-                } else {
-                    if let Some(l) = s.screen.launcher_mut() {
-                        l.custom_names.clear();
-                        l.removed_recents.clear();
-                        l.last_patched_recents = None;
-                    }
-                    if s.screen
-                        .launcher()
-                        .is_some_and(|l| l.saved_server.is_none())
-                    {
-                        crate::settings::apply_recent_folders_snapshot(s, &value);
-                    }
-                }
-            }
-            codenomad_client::settings::PatchOutcome::Rejected
-            | codenomad_client::settings::PatchOutcome::Uncertain => {
-                if let Some(l) = s.screen.launcher_mut() {
-                    l.pending_recent_save = None;
-                    l.last_patched_recents = None;
-                    l.custom_names.clear();
-                    l.removed_recents.clear();
-                    if let Some(server) = &mut l.saved_server {
-                        server.recent_folders = None;
-                    }
-                }
-                if s.screen
-                    .launcher()
-                    .is_some_and(|l| l.saved_server.is_none())
-                {
-                    crate::settings::invalidate_state_snapshot(s);
-                }
-                let loc = crate::settings::app_locale(s);
-                crate::strings::with_locale(loc, || {
-                    crate::shell::notifications::emit_outcome(
-                        s,
-                        crate::shell::notifications::Category::Settings,
-                        None,
-                        crate::strings::t("settings.preferenceSaveFailed"),
-                        true,
-                    );
-                });
+        changed = true;
+        // Keep the last confirmed snapshot even if a trailing edit fails.
+        if let (Some(saved), PatchOutcome::Applied(value)) = (&q.saved, &outcome)
+            && let Some(rows) = value["recentFolders"].as_array()
+        {
+            *saved.lock().unwrap() = Some(rows.clone());
+            if let Some(history) = l.saved_histories.iter_mut().find(|h| h.matches(&q.backend)) {
+                history.written = true;
             }
         }
+        if q.rows != q.sent {
+            // Rebase just the edits made during the save. After failure retry the full local diff.
+            let base = if matches!(outcome, PatchOutcome::Applied(_)) {
+                &q.sent
+            } else {
+                &q.base
+            };
+            *q = RecentWrite::start(
+                q.backend.clone(),
+                q.saved.clone(),
+                base.clone(),
+                q.rows.clone(),
+                wake.clone(),
+            );
+            return true;
+        }
+        let value = match outcome {
+            PatchOutcome::Applied(v) => Some(v),
+            _ => {
+                failed = true;
+                None
+            }
+        };
+        if l.connection.as_ref().is_some_and(|b| q.matches(b)) {
+            l.custom_names.clear();
+            l.removed_recents.clear();
+        }
+        if host.as_ref().is_some_and(|b| q.matches(b)) {
+            home = Some(value);
+        }
+        false
+    });
+    match home {
+        Some(Some(value)) => crate::settings::apply_recent_folders_snapshot(s, &value),
+        Some(None) => crate::settings::invalidate_state_snapshot(s),
+        None => {}
     }
-    save_changed
+    if failed {
+        let loc = crate::settings::app_locale(s);
+        crate::strings::with_locale(loc, || {
+            crate::shell::notifications::emit_outcome(
+                s,
+                crate::shell::notifications::Category::Settings,
+                None,
+                crate::strings::t("settings.preferenceSaveFailed"),
+                true,
+            );
+        });
+    }
+    changed
 }
 
 #[cfg(test)]
 mod tests {
     use super::{MAX_RECENT_FOLDERS, merge_recent_folders_diff};
     use serde_json::json;
+
+    #[test]
+    fn reopening_a_saved_folder_keeps_a_concurrent_rename_and_the_newer_timestamp() {
+        let initial = vec![json!({"path": "/srv/a", "lastAccessed": 1})];
+        let next = super::upsert_recent_row(initial.clone(), "/srv/a", 5, None);
+        assert_eq!(merge_recent_folders_diff(&initial, &next, Vec::new()), next);
+        for timestamp in [3, 7] {
+            let current =
+                vec![json!({"path": "/srv/a", "projectName": "Alpha", "lastAccessed": timestamp})];
+            let merged = merge_recent_folders_diff(&initial, &next, current);
+            assert_eq!(merged[0]["projectName"], "Alpha");
+            assert_eq!(merged[0]["lastAccessed"], timestamp.max(5));
+        }
+    }
+
+    #[test]
+    fn saved_folder_eviction_uses_the_latest_server_access_times() {
+        let initial: Vec<_> = (0..MAX_RECENT_FOLDERS)
+            .map(|i| json!({"path": format!("/srv/{i}"), "lastAccessed": i}))
+            .collect();
+        let next = super::upsert_recent_row(initial.clone(), "/srv/new", 500, None);
+        let mut current = initial.clone();
+        current[0]["lastAccessed"] = 600.into();
+        let merged = merge_recent_folders_diff(&initial, &next, current);
+        assert_eq!(merged.len(), MAX_RECENT_FOLDERS);
+        assert_eq!(merged[0]["path"], "/srv/0");
+        assert_eq!(merged[1]["path"], "/srv/new");
+        assert!(!merged.iter().any(|row| row["path"] == "/srv/1"));
+    }
 
     #[test]
     fn merge_recent_folders_diff_preserves_concurrent_remote_edits_and_applies_local_changes() {
@@ -869,11 +975,11 @@ mod tests {
         assert_eq!(merged[0]["path"], "/srv/new-first");
         assert_eq!(merged[1]["path"], "/srv/new-second");
         assert_eq!(merged[2]["path"], "/srv/new-third");
-        assert_eq!(merged[3]["path"], "/srv/existing-0");
         assert_eq!(
-            merged[MAX_RECENT_FOLDERS - 1]["path"],
-            format!("/srv/existing-{}", MAX_RECENT_FOLDERS - 4)
+            merged[3]["path"],
+            format!("/srv/existing-{}", MAX_RECENT_FOLDERS - 1)
         );
+        assert_eq!(merged[MAX_RECENT_FOLDERS - 1]["path"], "/srv/existing-3");
     }
 
     #[test]

@@ -50,7 +50,8 @@ Instance launcher exclude registered temporary folders
 (`packages/rune-app/src/workspace/state/strip.rs`,
 `packages/rune-app/src/shell/new_instance_launcher/`).
 
-Eligible explicit local/direct opens update `ui.recentFolders` with timestamps;
+Explicit non-temporary opens update the selected server's `ui.recentFolders` with timestamps.
+Each connection serializes writes across tab switches without blocking input;
 the oldest access times are evicted above 200 entries. Restoring a saved tab
 preserves recency order. Saved-server Browse reads that server's recent folders.
 Keep history and live tab bindings scoped to the selected backend

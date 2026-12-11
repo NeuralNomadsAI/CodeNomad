@@ -300,9 +300,6 @@ pub(super) fn apply_connected(
     if connection_changed {
         l.custom_names.clear();
         l.removed_recents.clear();
-        l.recent_save_job = None;
-        l.pending_recent_save = None;
-        l.last_patched_recents = None;
         if l.saved_server.is_none() {
             l.local_sidecar_recents.clear();
             l.removed_sidecar_recents.clear();
