@@ -67,7 +67,11 @@ pub(super) async fn start(
     });
     tokio::spawn(scoped(until, async move {
         let slots = Arc::new(Semaphore::new(64));
-        while let Ok((socket, _)) = listener.accept().await {
+        loop {
+            let Ok((socket, _)) = listener.accept().await else {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            };
             let Ok(slot) = slots.clone().try_acquire_owned() else {
                 continue;
             };

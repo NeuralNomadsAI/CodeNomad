@@ -593,12 +593,15 @@ pub(crate) fn open_sidecar_with_backend(
     }
     s.preview.viewport_bounds = None;
     release_sidecar(s.preview.active_sidecar.replace(preview));
-    if !url.is_empty()
-        && s.preview.platform.active_key() == Some(&(ViewKind::SideCar, key))
-        && let Err(key) = s.preview.platform.navigate(&url)
-        && let Some(active) = &mut s.preview.active_sidecar
-    {
-        active.error = Some(strings::t(key).to_owned());
+    if s.preview.platform.active_key() == Some(&(ViewKind::SideCar, key)) {
+        if url.is_empty() {
+            // Same SideCar, new capability: ensure must not reuse the revoked page.
+            s.preview.platform.close();
+        } else if let Err(key) = s.preview.platform.navigate(&url)
+            && let Some(active) = &mut s.preview.active_sidecar
+        {
+            active.error = Some(strings::t(key).to_owned());
+        }
     }
     sync(s);
     tx.instant();
