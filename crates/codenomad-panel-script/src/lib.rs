@@ -25,10 +25,12 @@ pub enum Permission {
     IntegrationViewport,
     PluginData,
     PluginActions,
+    PanelClipboard,
+    PanelLinks,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 14] = [
+    pub const ALL: [Permission; 16] = [
         Permission::SessionContext,
         Permission::SessionImagesRead,
         Permission::SessionImagesPrompts,
@@ -43,6 +45,8 @@ impl Permission {
         Permission::IntegrationViewport,
         Permission::PluginData,
         Permission::PluginActions,
+        Permission::PanelClipboard,
+        Permission::PanelLinks,
     ];
 
     pub fn name(self) -> &'static str {
@@ -61,6 +65,8 @@ impl Permission {
             Permission::IntegrationViewport => "integration.viewport",
             Permission::PluginData => "plugin.data",
             Permission::PluginActions => "plugin.actions",
+            Permission::PanelClipboard => "panel.clipboard",
+            Permission::PanelLinks => "panel.links",
         }
     }
 
@@ -94,10 +100,12 @@ pub enum Method {
     NotesOpen,
     PluginGetData,
     PluginAction,
+    ClipboardWriteText,
+    LinksOpen,
 }
 
 /// Where each method lives in `@codenomad` and the permission that puts it there.
-const METHODS: [(Permission, &str, &str, Method); 22] = [
+const METHODS: [(Permission, &str, &str, Method); 24] = [
     (
         Permission::SessionImagesRead,
         "images",
@@ -210,6 +218,13 @@ const METHODS: [(Permission, &str, &str, Method); 22] = [
         "action",
         Method::PluginAction,
     ),
+    (
+        Permission::PanelClipboard,
+        "clipboard",
+        "writeText",
+        Method::ClipboardWriteText,
+    ),
+    (Permission::PanelLinks, "links", "open", Method::LinksOpen),
 ];
 
 /// What every panel reads: `codenomad.context()`.
@@ -532,6 +547,46 @@ impl Panel {
                 ))
             })
             .props(|name| matches!(name, "label" | "options" | "selected" | "onChange")),
+        );
+        options = options.node(
+            HostNode::new("badge", |args| {
+                let label = args
+                    .content()
+                    .or_else(|| args.string("label"))
+                    .unwrap_or_default();
+                let tone = args.string("tone").unwrap_or("neutral");
+                Ok(panel_script::badge(label, tone))
+            })
+            .props(|name| matches!(name, "label" | "tone")),
+        );
+        options = options.node(
+            HostNode::new("section", |args| {
+                let title = args
+                    .content()
+                    .or_else(|| args.string("title"))
+                    .unwrap_or_default()
+                    .to_owned();
+                let open = args.flag("open");
+                let count = args.string("count").map(str::to_owned).or_else(|| {
+                    args.number("count")
+                        .filter(|n| n.is_finite() && *n >= 0.0)
+                        .map(|n| (n as u64).to_string())
+                });
+                let press = args.press_later("onToggle");
+                let body = std::mem::take(&mut args.children);
+                Ok(panel_script::section::<S>(
+                    &title,
+                    open,
+                    count.as_deref(),
+                    move |s, tx| {
+                        if let Some(press) = &press {
+                            press.run(s, tx, Vec::new());
+                        }
+                    },
+                    body,
+                ))
+            })
+            .props(|name| matches!(name, "title" | "open" | "count" | "onToggle")),
         );
         if held.contains(&Permission::SessionImagesRead) {
             let lend = services.clone();
@@ -1004,6 +1059,22 @@ impl Panel {
             ])],
         );
     }
+
+    /// Optional short tab badge (at most 8 characters) returned by `module.exports.badge()`.
+    pub fn tab_badge(&self) -> Option<String> {
+        let value = self.script.query("badge", []).ok()?;
+        let raw = match value {
+            Data::String(text) => text,
+            Data::Integer(n) if n > 0 => n.to_string(),
+            Data::Number(n) if n.is_finite() && n > 0.0 => (n.trunc() as i64).to_string(),
+            _ => return None,
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(trimmed.chars().take(8).collect())
+    }
 }
 
 #[cfg(test)]
@@ -1306,8 +1377,106 @@ mod tests {
         );
         assert_eq!(
             text(&panel(&Permission::ALL, Rc::default()), "tables"),
-            "composer conversation images notes plugin preferences viewport workItems worktrees"
+            "clipboard composer conversation images links notes plugin preferences viewport workItems worktrees"
         );
+    }
+
+    #[test]
+    fn badge_section_tab_badge_clipboard_and_links_work_end_to_end() {
+        let lent = Rc::new(Lent::default());
+        let src = r#"
+            const ui = require("@rune/ui");
+            const codenomad = require("@codenomad");
+            let open = true;
+            let count = 3;
+            module.exports = {
+                badge() { return String(count); },
+                render() {
+                    return ui.col([
+                        ui.badge("consumed 2026-12-10", { tone: "success" }),
+                        ui.section("Handoffs", {
+                            open,
+                            count: "2",
+                            onToggle() { open = !open; },
+                        }, [
+                            ui.text("CodeNomad Rust Rewrite Impact"),
+                        ]),
+                    ]);
+                },
+                async actions() {
+                    await codenomad.clipboard.writeText("docs/plan.md");
+                    await codenomad.links.open({ file: "docs/plan.md", line: 12 });
+                    count = 123456789;
+                },
+            };
+        "#;
+        let p = Panel::new::<Panel>(
+            "session-docs",
+            Sources::single(src),
+            &[
+                Permission::SessionContext,
+                Permission::PanelClipboard,
+                Permission::PanelLinks,
+            ],
+            Context::default(),
+            lent.clone(),
+        );
+        assert!(p.script().error().is_none(), "{:?}", p.script().error());
+        assert_eq!(p.tab_badge().as_deref(), Some("3"));
+        let mut rt = Runtime::new(
+            p,
+            |panel: &Panel, cx: &mut Cx<Panel>| panel.script().view(cx),
+            (320.0, 240.0),
+            Env::new(true, 1.0),
+        );
+        rt.poll = Some(|panel, now, tx| panel.script().poll(now, tx));
+        rt.frame(0.0);
+        let a11y = rt.accessibility_json().to_string();
+        assert!(a11y.contains("consumed 2026-12-10"));
+        assert!(a11y.contains("Handoffs"));
+        assert!(a11y.contains("CodeNomad Rust Rewrite Impact"));
+
+        rt.state.script().call("actions", []).unwrap();
+        rt.frame(0.1);
+        rt.frame(0.2);
+        rt.frame(0.3);
+        assert_eq!(rt.state.tab_badge().as_deref(), Some("12345678"));
+        let calls: Vec<Method> = lent
+            .calls
+            .borrow()
+            .iter()
+            .map(|(method, _)| *method)
+            .collect();
+        assert_eq!(calls, [Method::ClipboardWriteText, Method::LinksOpen]);
+    }
+
+    #[test]
+    fn session_docs_starter_example_compiles_and_renders_cleanly() {
+        let src = include_str!("../examples/session-docs/init.tsx");
+        let p = Panel::new::<Panel>(
+            "example.session-docs",
+            Sources::new().with("init.tsx", src),
+            &[
+                Permission::SessionContext,
+                Permission::PanelClipboard,
+                Permission::PanelLinks,
+            ],
+            Context::default(),
+            Rc::new(Lent::default()),
+        );
+        assert!(p.script().error().is_none(), "{:?}", p.script().error());
+        assert_eq!(p.tab_badge().as_deref(), Some("5"));
+        let mut rt = Runtime::new(
+            p,
+            |panel: &Panel, cx: &mut Cx<Panel>| panel.script().view(cx),
+            (360.0, 640.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let a11y = rt.accessibility_json().to_string();
+        assert!(a11y.contains("Session Docs"));
+        assert!(a11y.contains("HANDOFFS"));
+        assert!(a11y.contains("consumed 2026-12-10"));
     }
 
     #[test]

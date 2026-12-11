@@ -1,0 +1,14 @@
+{
+  "id": "example.session-docs",
+  "name": "Session Docs",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "author": "CodeNomad Examples",
+  "license": "MIT",
+  "repository": "https://github.com/NeuralNomadsAI/CodeNomad",
+  "permissions": [
+    "session.context",
+    "panel.clipboard",
+    "panel.links"
+  ]
+}

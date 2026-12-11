@@ -56,6 +56,8 @@ Rune パッケージは `apiVersion: 1` を使用し、`session.context` を宣�
 | `images.conversation` | このプロジェクトの「Design」会話を開くか開始します。 |
 | `opencode.agents` | この拡張機能が有効な間、同梱の OpenCode エージェントとスキル（Design エージェントとその画像スキルなど）を OpenCode に追加します。 |
 | `panel.preferences` | このパネル独自の設定を記憶します。 |
+| `panel.clipboard` | パネル操作を行ったときにテキストをクリップボードへコピーします。 |
+| `panel.links` | パネル操作から外部リンク、ワークスペースファイル、Webプレビュー、または設定済みの SideCar を開きます。 |
 | `panel.notes` | このプロジェクトの会話ごとにメモを 1 件保存し、一覧表示や削除をして、その会話を開きます。拡張機能を削除するとメモも削除されます。 |
 | `repository.workItems.read` | このプロジェクトのリポジトリ名と、GitHub・GitLab・Gitea/Forgejo 上の issue と pull request を読み取り(サインイン済みの gh・glab・tea 経由、または公開リポジトリでは匿名で)、ブラウザーで開きます。 |
 | `repository.worktrees.read`(`repository.workItems.read` が必要) | CodeNomad が作成したローカルブランチを持つ issue と pull request、およびそのブランチを使う worktree があるかを確認します。 |

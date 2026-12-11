@@ -1713,6 +1713,8 @@
   "panelExtensions.api4.images.conversation": "Abrir o iniciar la conversación Design de este proyecto.",
   "panelExtensions.api4.integration.viewport": "Mostrar e interactuar con el viewport en vivo de una integración de OpenCode conectada.",
   "panelExtensions.api4.opencode.designAgent": "Añade el agente Design de CodeNomad y sus habilidades de imagen a OpenCode mientras esta extensión esté activada.",
+  "panelExtensions.api4.panel.clipboard": "Copiar texto al portapapeles cuando activas una acción del panel.",
+  "panelExtensions.api4.panel.links": "Abrir enlaces externos, archivos del espacio de trabajo, vistas previas web o SideCars configurados desde el panel.",
   "panelExtensions.api4.panel.notes": "Guardar una nota por conversación de este proyecto, listarlas, eliminarlas y abrir sus conversaciones. Quitar la extensión borra las notas.",
   "panelExtensions.api4.panel.preferences": "Recordar los ajustes propios de este panel.",
   "panelExtensions.api4.permissions": "Permisos, además del identificador de la sesión actual, el idioma y la apariencia:",

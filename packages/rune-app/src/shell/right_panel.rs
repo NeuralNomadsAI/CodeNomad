@@ -306,6 +306,14 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         .iter()
         .map(|(_, (label, _))| label.as_str())
         .collect();
+    let tab_badges: Vec<Option<String>> = ordered_entries
+        .iter()
+        .map(|(_, (_, entry))| match entry {
+            TabEntry::Core(_) => None,
+            TabEntry::Script(id) => s.panel_scripts.tab_badge(id),
+        })
+        .collect();
+    let tab_badge_refs: Vec<Option<&str>> = tab_badges.iter().map(Option::as_deref).collect();
     let chosen_index = ordered_entries
         .iter()
         .position(|(_, (_, entry))| match entry {
@@ -320,9 +328,10 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
     let displayed_ids_for_move = tab_ids.clone();
     let scope_move = s.input_scope.clone();
     let rtl = rune_theme_codenomad::catalogue::direction(crate::strings::locale()) == "rtl";
-    let picker = shell::panel_tabs_interactive(
+    let picker = shell::panel_tabs_interactive_with_badges(
         t("instanceShell.rightPanel.tabs.ariaLabel"),
         &tab_labels,
+        Some(&tab_badge_refs),
         chosen_index,
         rtl,
         Some(shell::PanelTabsInteraction {

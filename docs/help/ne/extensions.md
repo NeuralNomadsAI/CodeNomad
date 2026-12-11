@@ -56,6 +56,8 @@ Rune प्याकेजले `apiVersion: 1` चलाउँछ र `session
 | `images.conversation` | यस परियोजनाको Design कुराकानी खोल्ने वा सुरु गर्ने। |
 | `opencode.agents` | यो विस्तार सक्षम रहेसम्म यसले बोकेका OpenCode agent र skill हरू, जस्तै Design agent र यसका छवि skill हरू, OpenCode मा थप्छ। |
 | `panel.preferences` | यस प्यानलका आफ्नै सेटिङहरू सम्झने। |
+| `panel.clipboard` | तपाईंले प्यानल कार्य चलाउँदा पाठलाई क्लिपबोर्डमा प्रतिलिपि गर्न। |
+| `panel.links` | प्यानल कार्यबाट बाह्य लिङ्क, कार्यक्षेत्र फाइल, वेब पूर्वावलोकन वा कन्फिगर गरिएका SideCar खोल्न। |
 | `panel.notes` | यस प्रोजेक्टको प्रत्येक कुराकानीमा एउटा नोट राख्ने, नोटहरू सूचीबद्ध गर्ने र मेटाउने, र तिनका कुराकानीहरू खोल्ने। एक्सटेन्सन हटाउँदा नोटहरू मेटिन्छन्। |
 | `repository.workItems.read` | यो प्रोजेक्टको repository नाम र GitHub, GitLab वा Gitea/Forgejo मा यसका issues र pull requests पढ्ने (तपाईंको साइन इन गरिएको gh, glab वा tea मार्फत, वा सार्वजनिक repository का लागि अज्ञात रूपमा) र ब्राउजरमा खोल्ने। |
 | `repository.worktrees.read` (`repository.workItems.read` चाहिन्छ) | कुन issues र pull requests सँग CodeNomad ले बनाएको स्थानीय branch छ, र कुनै worktree ले त्यसलाई प्रयोग गर्छ कि गर्दैन हेर्ने। |

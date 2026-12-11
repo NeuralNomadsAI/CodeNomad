@@ -56,6 +56,8 @@ Rune packages use `apiVersion: 1` and declare `session.context`. The review list
 | `images.conversation` | Open or start this project's Design conversation. |
 | `opencode.agents` | Adds the OpenCode agents and skills this extension carries, such as the Design agent and its image skills, while it is enabled. |
 | `panel.preferences` | Remember this panel's own settings. |
+| `panel.clipboard` | Copy text to your clipboard when you trigger a panel action. |
+| `panel.links` | Open external links, workspace files, web previews or configured SideCars from panel actions. |
 | `panel.notes` | Keep one note per conversation of this project, list and delete them, and open their conversations. Removing the extension deletes the notes. |
 | `repository.workItems.read` | Read this project's repository name and its issues and pull requests on GitHub, GitLab or Gitea/Forgejo (through your signed-in gh, glab or tea, or anonymously for public repositories), and open them in your browser. |
 | `repository.worktrees.read` (needs `repository.workItems.read`) | See which issues and pull requests have a local branch created by CodeNomad, and whether a worktree checks it out. |

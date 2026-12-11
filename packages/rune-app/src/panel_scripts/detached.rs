@@ -17,7 +17,7 @@ use rune_theme_codenomad::{
     settings, status_panel,
 };
 
-use super::runtime::{Lent, Request, build_panel};
+use super::runtime::{Lent, LinkTarget, Request, build_panel};
 use crate::{State, backend::Backend, strings};
 
 #[derive(Default)]
@@ -28,8 +28,10 @@ struct Bridge {
     prefs_revision: u64,
     reattach: bool,
     closed: bool,
+    badge: Option<String>,
     prefills: Vec<String>,
     shows: Vec<String>,
+    links: Vec<(LinkTarget, codenomad_panel_script::Completer)>,
     worktrees_changed: bool,
     notes_changed: bool,
     plugin_global_changed: bool,
@@ -93,7 +95,12 @@ impl DetachedWindow {
     }
 
     pub(super) fn close(&mut self) {
-        lock_bridge(&self.bridge).closed = true;
+        let mut bridge = lock_bridge(&self.bridge);
+        bridge.closed = true;
+        for (_, done) in bridge.links.drain(..) {
+            done.complete("unavailable");
+        }
+        drop(bridge);
         #[cfg(test)]
         {
             self.test_lifetime = None;
@@ -382,6 +389,17 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
                         Request::OpenWorkItem(url, done) => {
                             super::runtime::open_work_item::<FloatingState>(&url, done, tx)
                         }
+                        Request::CopyText(text, done) => {
+                            crate::chat::tools::children::note_clipboard_write();
+                            tx.copy(text);
+                            done.complete("copied");
+                        }
+                        Request::OpenLink(LinkTarget::Url(url), done) => {
+                            super::runtime::open_work_item::<FloatingState>(&url, done, tx)
+                        }
+                        Request::OpenLink(target, done) => {
+                            b.links.push((target, done));
+                        }
                         Request::ConfirmWorktree(pending) => {
                             if b.session.as_deref() != Some(pending.session.as_str()) {
                                 pending.refuse("changed");
@@ -402,6 +420,14 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
         }
         panel.sync_fields(&mut state.fields);
         changed |= panel.script().poll(now, tx);
+        let next_badge = panel.tab_badge();
+        let mut b = lock_bridge(&state.bridge);
+        if b.badge != next_badge {
+            b.badge = next_badge;
+            if let Some(wake) = &state.main_wake {
+                wake();
+            }
+        }
     }
     changed
 }
@@ -474,8 +500,10 @@ fn open_detached_window(
         prefs_revision,
         reattach: false,
         closed: false,
+        badge: None,
         prefills: Vec::new(),
         shows: Vec::new(),
+        links: Vec::new(),
         notes_changed: false,
         plugin_global_changed: false,
         plugin_session_changed: false,
@@ -543,6 +571,8 @@ pub(super) fn poll_detached(
     let mut dead_ids = Vec::new();
     let mut prefills = Vec::new();
     let mut shows = Vec::new();
+    let mut links = Vec::new();
+    let mut badges: Vec<(String, Option<String>)> = Vec::new();
     let prefs_revision = s.settings.shared.borrow().revision();
 
     for (id, entry) in &s.panel_scripts.detached {
@@ -571,12 +601,23 @@ pub(super) fn poll_detached(
             }
             changed = true;
         }
+        badges.push((id.clone(), b.badge.clone()));
         prefills.append(&mut b.prefills);
         shows.append(&mut b.shows);
+        links.append(&mut b.links);
         if b.reattach {
             reattach_ids.push(id.clone());
         } else if !alive {
             dead_ids.push(id.clone());
+        }
+    }
+
+    for (id, badge) in badges {
+        if let Some(running) = s.panel_scripts.panels.get(&id)
+            && *running.badge.borrow() != badge
+        {
+            *running.badge.borrow_mut() = badge;
+            changed = true;
         }
     }
 
@@ -610,6 +651,10 @@ pub(super) fn poll_detached(
     }
     for session_id in shows {
         crate::launcher::choose_mission_conversation(s, session_id, None, None, tx);
+        changed = true;
+    }
+    for (target, done) in links {
+        super::runtime::open_panel_link(s, target, done, tx);
         changed = true;
     }
     changed

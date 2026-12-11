@@ -1,0 +1,402 @@
+//! Loopback-only local developer loader (`POST /api/panel-scripts/dev-folder`) for unpacked
+//! right-panel script folders (`manifest.json` + root modules + optional `opencode/` files).
+
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::Read,
+    path::{Component, Path as FsPath, PathBuf},
+};
+
+use axum::{
+    Extension,
+    extract::{Request, State},
+    response::Response,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::{
+    DISABLED, Failure, INVALID, LIMIT, Manifest, UNAVAILABLE, ZIP_LIMIT, payload, response,
+    scripts::{
+        AGENTS, MANIFEST, MODULE, MODULES, OPENCODE, Record, read, save, valid_files, valid_manifest, with_store_lock,
+    },
+};
+use crate::{Shared, auth::Principal};
+
+const REQUEST_LIMIT: usize = 4096;
+const MANIFEST_LIMIT: usize = 4096;
+const MAX_DIR_ENTRIES: usize = 256;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DevFolderRequest {
+    path: String,
+    #[serde(default)]
+    enabled: Option<bool>,
+}
+
+fn read_regular_utf8(path: &FsPath, limit: usize, utf8_err: Failure) -> Result<String, Failure> {
+    let meta = fs::symlink_metadata(path).map_err(|_| INVALID)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(INVALID);
+    }
+    if meta.len() > limit as u64 {
+        return Err(LIMIT);
+    }
+    let file = File::open(path).map_err(|_| INVALID)?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| INVALID)?;
+    if bytes.len() > limit {
+        return Err(LIMIT);
+    }
+    String::from_utf8(bytes).map_err(|_| utf8_err)
+}
+
+fn collect_opencode_files(
+    dir: &FsPath,
+    prefix: &str,
+    depth: usize,
+    files: &mut BTreeMap<String, String>,
+    total: &mut usize,
+) -> Result<(), Failure> {
+    if depth > 2 {
+        return Ok(());
+    }
+    let entries = fs::read_dir(dir).map_err(|_| INVALID)?;
+    let mut seen = 0usize;
+    for entry in entries {
+        seen += 1;
+        if seen > MAX_DIR_ENTRIES {
+            return Err(LIMIT);
+        }
+        let entry = entry.map_err(|_| INVALID)?;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(|_| INVALID)?;
+        if meta.file_type().is_symlink() {
+            return Err(INVALID);
+        }
+        let rel = format!("{prefix}/{name}");
+        if meta.is_dir() {
+            collect_opencode_files(&path, &rel, depth + 1, files, total)?;
+        } else if meta.is_file() && OPENCODE.is_match(&rel) {
+            if files.len() >= MODULES {
+                return Err(LIMIT);
+            }
+            let remaining = ZIP_LIMIT.saturating_sub(*total);
+            let text = read_regular_utf8(&path, remaining, INVALID)?;
+            *total = total.saturating_add(text.len());
+            if *total > ZIP_LIMIT {
+                return Err(LIMIT);
+            }
+            files.insert(rel, text);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn read_dev_folder(root: &FsPath) -> Result<Record, Failure> {
+    if !root.is_absolute() || root.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(INVALID);
+    }
+    let root_meta = fs::symlink_metadata(root).map_err(|_| INVALID)?;
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return Err(INVALID);
+    }
+    let manifest_raw = read_regular_utf8(&root.join("manifest.json"), MANIFEST_LIMIT, MANIFEST)?;
+    let mut manifest: Manifest = serde_json::from_str(&manifest_raw).map_err(|_| MANIFEST)?;
+    manifest.name = manifest.name.trim().into();
+    manifest.author = manifest.author.trim().into();
+    manifest.license = manifest.license.trim().into();
+    if !valid_manifest(&manifest) {
+        return Err(MANIFEST);
+    }
+
+    let mut files = BTreeMap::new();
+    let mut total = manifest_raw.len();
+    let entries = fs::read_dir(root).map_err(|_| INVALID)?;
+    let mut seen = 0usize;
+    let wants_agents = manifest.permissions.iter().any(|p| p == AGENTS);
+    for entry in entries {
+        seen += 1;
+        if seen > MAX_DIR_ENTRIES {
+            return Err(LIMIT);
+        }
+        let entry = entry.map_err(|_| INVALID)?;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if name == "manifest.json" || name == "preview.json" {
+            continue;
+        }
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(|_| INVALID)?;
+        if MODULE.is_match(&name) {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(INVALID);
+            }
+            if files.len() >= MODULES {
+                return Err(LIMIT);
+            }
+            let remaining = ZIP_LIMIT.saturating_sub(total);
+            let text = read_regular_utf8(&path, remaining, INVALID)?;
+            total = total.saturating_add(text.len());
+            if total > ZIP_LIMIT {
+                return Err(LIMIT);
+            }
+            files.insert(name, text);
+        } else if name == "opencode" && wants_agents {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(INVALID);
+            }
+            collect_opencode_files(&path, "opencode", 0, &mut files, &mut total)?;
+        }
+    }
+
+    if !valid_files(&manifest, &files) {
+        return Err(INVALID);
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"codenomad-panel-dev-folder-v1\0");
+    let manifest_bytes = serde_json::to_vec(&manifest).map_err(|_| MANIFEST)?;
+    hasher.update((manifest_bytes.len() as u64).to_le_bytes());
+    hasher.update(&manifest_bytes);
+    for (name, text) in &files {
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update((text.len() as u64).to_le_bytes());
+        hasher.update(text.as_bytes());
+    }
+    let digest = format!("{:x}", hasher.finalize());
+
+    Ok(Record { manifest, files, digest, enabled: false, preferences: json!({}) })
+}
+
+pub(super) async fn dev_folder(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    req: Request,
+) -> Response {
+    let remote = crate::auth::tls::https_only(&req).is_some();
+    response(
+        async {
+            if remote || principal.0.is_cancelled() {
+                return Err(DISABLED);
+            }
+            let body: DevFolderRequest = payload(req, REQUEST_LIMIT).await?;
+            let path = body.path.trim();
+            if path.is_empty() {
+                return Err(INVALID);
+            }
+            let folder = PathBuf::from(path);
+            let permit = app.extension_jobs.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?;
+            let record = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                read_dev_folder(&folder)
+            })
+            .await
+            .map_err(|_| UNAVAILABLE)??;
+            if principal.0.is_cancelled() {
+                return Err(DISABLED);
+            }
+            let requested_enabled = body.enabled;
+            let id = record.manifest.id.clone();
+            let digest = record.digest.clone();
+            let (enabled, changed) = with_store_lock(&app, move |app| {
+                let mut data = read(app)?;
+                if let Some(position) = data.iter().position(|row| row.manifest.id == record.manifest.id) {
+                    let existing = &data[position];
+                    let same_publisher = existing.manifest.author == record.manifest.author
+                        && existing.manifest.repository == record.manifest.repository;
+                    let no_new_permissions =
+                        record.manifest.permissions.iter().all(|p| existing.manifest.permissions.contains(p));
+                    let next_enabled =
+                        requested_enabled.unwrap_or_else(|| existing.enabled && same_publisher && no_new_permissions);
+                    if existing.digest == record.digest && existing.enabled == next_enabled {
+                        return Ok((next_enabled, false));
+                    }
+                    let preferences = existing.preferences.clone();
+                    let mut next = record;
+                    next.enabled = next_enabled;
+                    next.preferences = preferences;
+                    data[position] = next;
+                    save(app, &data)?;
+                    Ok((next_enabled, true))
+                } else {
+                    let next_enabled = requested_enabled.unwrap_or(false);
+                    let mut next = record;
+                    next.enabled = next_enabled;
+                    data.push(next);
+                    save(app, &data)?;
+                    Ok((next_enabled, true))
+                }
+            })
+            .await?;
+            Ok(json!({
+                "installed": true,
+                "id": id,
+                "digest": digest,
+                "enabled": enabled,
+                "changed": changed,
+            }))
+        }
+        .await,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+    use std::{sync::Arc, time::Duration};
+
+    fn sample_manifest(permissions: &[&str]) -> Value {
+        json!({
+            "id": "demo.devpanel",
+            "name": "Dev Panel",
+            "version": "0.1.0",
+            "apiVersion": 1,
+            "author": "Dev Author",
+            "license": "MIT",
+            "repository": "https://github.com/example/dev-panel",
+            "permissions": permissions
+        })
+    }
+
+    fn make_test_app(data_dir: &FsPath) -> Shared {
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: crate::auth::DEFAULT_USERNAME.into(),
+            password: None,
+            file: None,
+            cookie: "dev_folder_test".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: Duration::from_secs(60),
+            absolute: Duration::from_secs(60),
+        })
+        .unwrap();
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            data_dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let (tx, _) = tokio::sync::mpsc::channel(1);
+        Arc::new(crate::App::new(
+            auth,
+            0,
+            data_dir.to_path_buf(),
+            data_dir.to_path_buf(),
+            false,
+            settings,
+            Value::Null,
+            crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
+            PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+        ))
+    }
+
+    #[test]
+    fn reads_unpacked_folder_ignores_non_module_files_and_rejects_relative_path() {
+        let root = crate::shared::test_dir("dev-folder-read");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("manifest.json"),
+            serde_json::to_string_pretty(&sample_manifest(&["session.context", "panel.clipboard", "panel.links"]))
+                .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("init.tsx"),
+            "const ui = require('@rune/ui'); module.exports = { render() { return ui.text('ok'); } };",
+        )
+        .unwrap();
+        // Extra dev files beside modules (e.g. preview.json, README.md) are ignored cleanly.
+        fs::write(root.join("preview.json"), "{\"context\":{\"sessionId\":\"ses_1\"}}").unwrap();
+        fs::write(root.join("README.md"), "# Dev Panel").unwrap();
+
+        let record = read_dev_folder(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(record.manifest.id, "demo.devpanel");
+        assert!(record.files.contains_key("init.tsx"));
+        assert!(!record.files.contains_key("preview.json"));
+        assert!(!record.files.contains_key("README.md"));
+        assert!(read_dev_folder(FsPath::new("relative/path")).is_err());
+    }
+
+    #[tokio::test]
+    async fn dev_folder_endpoint_hot_reloads_and_preserves_enabled_until_new_permission_added() {
+        let root = crate::shared::test_dir("dev-folder-http");
+        let data_dir = root.join("data");
+        let panel_dir = root.join("panel");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&panel_dir).unwrap();
+        fs::write(
+            panel_dir.join("manifest.json"),
+            serde_json::to_string(&sample_manifest(&["session.context"])).unwrap(),
+        )
+        .unwrap();
+        fs::write(panel_dir.join("init.tsx"), "module.exports = { render() { return null; } };").unwrap();
+
+        let app = make_test_app(&data_dir);
+        let principal = Principal(tokio_util::sync::CancellationToken::new());
+        let router = super::super::scripts::routes().layer(Extension(principal)).with_state(app.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let post = |body: Value| {
+            let client = client.clone();
+            async move {
+                let resp = client
+                    .post(format!("http://{addr}/api/panel-scripts/dev-folder"))
+                    .json(&body)
+                    .send()
+                    .await
+                    .unwrap();
+                let status = resp.status();
+                let parsed: Value = resp.json().await.unwrap_or(Value::Null);
+                (status, parsed)
+            }
+        };
+
+        // 1. Initial load with enabled: true
+        let (status, first) = post(json!({ "path": panel_dir, "enabled": true })).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(first["enabled"], true);
+        assert_eq!(first["changed"], true);
+
+        // 2. Same folder unchanged -> changed: false
+        let (status, same) = post(json!({ "path": panel_dir })).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(same["changed"], false);
+        assert_eq!(same["enabled"], true);
+
+        // 3. Edit init.tsx -> hot-reloads in place keeping enabled: true
+        fs::write(panel_dir.join("init.tsx"), "module.exports = { render() { return 'v2'; } };").unwrap();
+        let (status, reloaded) = post(json!({ "path": panel_dir })).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(reloaded["changed"], true);
+        assert_eq!(reloaded["enabled"], true);
+        assert_ne!(reloaded["digest"], first["digest"]);
+
+        // 4. Add a new permission without explicit enabled -> resets to disabled for consent
+        fs::write(
+            panel_dir.join("manifest.json"),
+            serde_json::to_string(&sample_manifest(&["session.context", "panel.clipboard"])).unwrap(),
+        )
+        .unwrap();
+        let (status, expanded) = post(json!({ "path": panel_dir })).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(expanded["changed"], true);
+        assert_eq!(expanded["enabled"], false);
+
+        task.abort();
+        let _ = fs::remove_dir_all(&root);
+    }
+}

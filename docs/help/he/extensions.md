@@ -56,6 +56,8 @@
 | `images.conversation` | פתיחה או התחלה של שיחת Design של פרויקט זה. |
 | `opencode.agents` | מוסיפה ל-OpenCode את הסוכנים והמיומנויות שההרחבה כוללת, כמו סוכן Design ומיומנויות התמונה שלו, כל עוד היא מופעלת. |
 | `panel.preferences` | זכירת ההגדרות הייחודיות של לוח זה. |
+| `panel.clipboard` | העתקת טקסט ללוח בעת הפעלת פעולה בחלונית. |
+| `panel.links` | פתיחת קישורים חיצוניים, קובצי סביבת עבודה, תצוגות מקדימות באינטרנט או SideCars מוגדרים מתוך החלונית. |
 | `panel.notes` | שמירת הערה אחת לכל שיחה בפרויקט זה, הצגת ההערות ומחיקתן ופתיחת השיחות שלהן. הסרת ההרחבה מוחקת את ההערות. |
 | `repository.workItems.read` | קריאת שם המאגר של הפרויקט הזה וה-issues וה-pull requests שלו ב-GitHub, ב-GitLab או ב-Gitea/Forgejo (דרך gh, glab או tea המחוברים שלך, או באופן אנונימי במאגרים ציבוריים), ופתיחתם בדפדפן. |
 | `repository.worktrees.read` (דורש `repository.workItems.read`) | לראות לאילו issues ו-pull requests יש ענף מקומי ש-CodeNomad יצר, והאם worktree משתמש בו. |

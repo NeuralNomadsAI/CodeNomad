@@ -56,6 +56,8 @@ Rune paketleri `apiVersion: 1` kullanır ve `session.context` bildirir. İncelem
 | `images.conversation` | Bu projenin Design konuşmasını açmak veya başlatmak. |
 | `opencode.agents` | Bu uzantı etkinken taşıdığı OpenCode ajanlarını ve becerilerini, örneğin Design ajanını ve görsel becerilerini, OpenCode'a ekler. |
 | `panel.preferences` | Bu panelin kendi ayarlarını hatırlamak. |
+| `panel.clipboard` | Bir panel eylemi tetiklediğinizde metni panoya kopyalar. |
+| `panel.links` | Panel eylemlerinden harici bağlantıları, çalışma alanı dosyalarını, web önizlemelerini veya yapılandırılmış SideCar öğelerini açar. |
 | `panel.notes` | Bu projenin her konuşması için bir not tutmak, notları listelemek ve silmek, konuşmalarını açmak. Uzantıyı kaldırmak notları siler. |
 | `repository.workItems.read` | Bu projenin depo adını ve GitHub, GitLab veya Gitea/Forgejo'daki issue ve pull request'lerini okumak (oturum açılmış gh, glab veya tea üzerinden ya da herkese açık depolar için anonim olarak) ve tarayıcınızda açmak. |
 | `repository.worktrees.read` (`repository.workItems.read` gerektirir) | Hangi issue ve pull request'lerin CodeNomad'ın oluşturduğu yerel bir dalı olduğunu ve bir worktree'nin onu kullanıp kullanmadığını görmek. |

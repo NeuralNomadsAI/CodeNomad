@@ -43,7 +43,7 @@ pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(19);
 pub(super) const MANIFEST: Failure = (Status::BAD_REQUEST, "manifest");
 const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Panels/main/catalog.json";
 const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Panels/releases/download";
-const PERMISSIONS: [&str; 14] = [
+const PERMISSIONS: [&str; 16] = [
     "session.context",
     "session.images.read",
     "session.images.prompts",
@@ -51,6 +51,8 @@ const PERMISSIONS: [&str; 14] = [
     "images.conversation",
     AGENTS,
     "panel.preferences",
+    "panel.clipboard",
+    "panel.links",
     "repository.workItems.read",
     "repository.worktrees.read",
     "repository.worktrees.write",
@@ -63,9 +65,9 @@ const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
 pub(super) static MODULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.(?:js|ts|jsx|tsx|json)$").unwrap());
 /// While enabled, the package's OpenCode agents and skills are added to OpenCode.
-const AGENTS: &str = "opencode.agents";
+pub(super) const AGENTS: &str = "opencode.agents";
 /// What a package holding `AGENTS` carries for OpenCode: agents, skills and their notices.
-static OPENCODE: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static OPENCODE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^opencode/(?:agents/[a-z][a-z0-9-]{0,39}\.md|skills/[a-z][a-z0-9-]{0,63}/SKILL\.md|[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(?:md|txt))$",
     )
@@ -119,6 +121,7 @@ fn routes_from(source: CatalogueSource) -> axum::Router<Shared> {
         .route("/api/panel-scripts/catalog/install", post(catalog_install))
         .route("/api/panel-scripts/integrations", get(super::scripts_integration::integrations_catalog))
         .route("/api/panel-scripts/integrations/install", post(super::scripts_integration::integration_install))
+        .route("/api/panel-scripts/dev-folder", post(super::script_dev_folder::dev_folder))
         .route("/api/panel-scripts/{id}", any(change))
         .route("/api/panel-scripts/{id}/sources", get(sources))
         .route("/api/panel-scripts/{id}/call", post(call))
@@ -285,7 +288,7 @@ fn known(raw: &Value) -> Option<Record> {
 
 /// One entry module among script modules, and OpenCode files exactly when `AGENTS` is held:
 /// then at least one agent or skill.
-fn valid_files(manifest: &Manifest, files: &BTreeMap<String, String>) -> bool {
+pub(super) fn valid_files(manifest: &Manifest, files: &BTreeMap<String, String>) -> bool {
     let agents = manifest.permissions.iter().any(|p| p == AGENTS);
     has_entry(files)
         && files.keys().all(|name| MODULE.is_match(name) || agents && OPENCODE.is_match(name))
@@ -365,7 +368,7 @@ fn invalidate_store_cache(app: &App) {
     }
 }
 
-fn read(app: &App) -> Result<Vec<Record>, Failure> {
+pub(super) fn read(app: &App) -> Result<Vec<Record>, Failure> {
     Ok((*read_cached(app)?).clone())
 }
 
@@ -418,7 +421,7 @@ pub(super) fn lock_store(app: &App) -> Result<File, Failure> {
     }
 }
 
-fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
+pub(super) fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
     persist(app, records)?;
     app.emit(json!({"type":"storage.stateChanged","owner":"panelScripts","value":{}}));
     super::lifecycle::refresh_agents(agents_lease_for(records));
