@@ -67,13 +67,23 @@ fn added_staged(path: &str, also_unstaged: bool) -> Status {
 
 pub(super) fn render_panel(s: &crate::State, cx: &mut rune::Cx<crate::State>) -> rune::El {
     crate::strings::with_locale("en", || {
-        crate::settings::render(s, cx, |_| panel(s, 420.0, rune::el()))
+        crate::settings::render(s, cx, |_| {
+            rune_theme_codenomad::layout::with_overlays(
+                panel(s, 420.0, rune::el()),
+                discard_overlay(s).into_iter().collect(),
+            )
+        })
     })
 }
 
 fn render_compact_panel(s: &crate::State, cx: &mut rune::Cx<crate::State>) -> rune::El {
     crate::strings::with_locale("en", || {
-        crate::settings::render(s, cx, |_| panel(s, 260.0, rune::el()))
+        crate::settings::render(s, cx, |_| {
+            rune_theme_codenomad::layout::with_overlays(
+                panel(s, 260.0, rune::el()),
+                discard_overlay(s).into_iter().collect(),
+            )
+        })
     })
 }
 
@@ -316,8 +326,10 @@ fn discard_requires_explicit_confirmation_cancel_and_enter_stay_safe() {
     collect_text(dialog, &mut dialog_texts);
     let joined = dialog_texts.join(" | ");
     assert!(
-        joined.contains("cannot be undone"),
-        "discard confirmation must explicitly warn that the action is irreversible: {joined}"
+        joined.contains("Discard changes")
+            && joined.contains("cannot be undone")
+            && !joined.contains("Delete \""),
+        "discard confirmation must use Discard copy and explicitly warn that the action is irreversible: {joined}"
     );
 
     // Pressing Enter while Cancel is focused dismisses safely without mutating.
@@ -940,4 +952,58 @@ fn compact_overflow_menu_exposes_discard_and_opens_cancel_focused_dialog() {
     assert!(find_node(&tree, theme::DISCARD_DIALOG).is_some());
     let cancel = find_node(&tree, theme::DISCARD_CANCEL).expect("discard cancel button");
     assert!(has_state(cancel, "focused"));
+}
+
+#[test]
+fn discard_dialog_mounts_as_window_overlay_beyond_narrow_panel_width() {
+    let state = make_state(
+        dummy_backend(),
+        std::sync::Arc::new(|| {}),
+        Some("a".repeat(40)),
+        vec![modified("src/lib.rs", false, true)],
+        vec![],
+    );
+    fn render_window_with_narrow_panel(
+        s: &crate::State,
+        cx: &mut rune::Cx<crate::State>,
+    ) -> rune::El {
+        use rune_theme_codenomad::layout::Layout;
+        crate::strings::with_locale("en", || {
+            crate::settings::render(s, cx, |_| {
+                let shell_row =
+                    rune::row()
+                        .full_width()
+                        .full_height()
+                        .child(panel(s, 260.0, rune::el()));
+                rune_theme_codenomad::layout::with_overlays(
+                    shell_row,
+                    discard_overlay(s).into_iter().collect(),
+                )
+            })
+        })
+    }
+    let mut rt = Runtime::new(
+        state,
+        render_window_with_narrow_panel,
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    settle(&mut rt);
+
+    click(&mut rt, "git-row-unstaged:discard:src/lib.rs");
+    let dialog = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(theme::DISCARD_DIALOG))
+        .expect("window-level discard dialog");
+    assert!(
+        dialog.rect[2] > 360.0 && dialog.rect[2] <= 421.0,
+        "discard dialog must use window overlay width (up to 420px) instead of 260px panel width, got {:?}",
+        dialog.rect
+    );
+    assert!(
+        dialog.rect[0] > 200.0,
+        "discard dialog must center inside the 960px window, got {:?}",
+        dialog.rect
+    );
 }

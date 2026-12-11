@@ -60,6 +60,8 @@ pub(super) fn view(s: &State, ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El 
         if open {
             if section == Section::Staged {
                 group = group.child(commit_box(s, ui));
+            } else if let Some(bulk) = section_bulk_action(s, ui, section) {
+                group = group.child(theme::bulk_action_box().child(bulk));
             }
             let mut visible = 0;
             let mut files = col()
@@ -115,42 +117,52 @@ pub(super) fn view(s: &State, ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El 
     body
 }
 
+fn section_bulk_action(s: &State, ui: &Ui, section: Section) -> Option<El> {
+    let actions = ui.changes.action_rows(section);
+    let first = actions.first()?;
+    let target = first.id.clone();
+    let (action_label, path) = if actions.len() > 1 {
+        (
+            numbered(
+                if section == Section::Staged {
+                    "instanceShell.gitChanges.actions.unstageSelected"
+                } else {
+                    "instanceShell.gitChanges.actions.stageSelected"
+                },
+                actions.len(),
+            ),
+            None,
+        )
+    } else {
+        (
+            stage_label(section).to_owned(),
+            Some(first.id.path.as_str()),
+        )
+    };
+    let help = actions
+        .iter()
+        .map(|row| row.id.path.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(
+        theme::stage_action_button(
+            action_label,
+            path,
+            Some(help),
+            !ui.can_change_index(),
+            handler(s, move |ui, tx| ui.move_paths(&target, tx.focused())),
+        )
+        .key(format!("git-bulk-{}", section.key())),
+    )
+}
+
 fn commit_box(s: &State, ui: &Ui) -> El {
     let mut group = theme::commit_box()
         .key("git-commit-box")
         .role("group")
         .label(t("gitPanel.actions"));
-    for section in SECTIONS {
-        let actions = ui.changes.action_rows(section);
-        if let Some(first) = actions.first() {
-            let target = first.id.clone();
-            let action_label = if actions.len() > 1 {
-                numbered(
-                    if section == Section::Staged {
-                        "instanceShell.gitChanges.actions.unstageSelected"
-                    } else {
-                        "instanceShell.gitChanges.actions.stageSelected"
-                    },
-                    actions.len(),
-                )
-            } else {
-                format!("{} · {}", stage_label(section), first.id.path)
-            };
-            let help = actions
-                .iter()
-                .map(|row| row.id.path.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let stage_btn = theme::stage_action_button(
-                action_label,
-                None,
-                Some(help),
-                !ui.can_change_index(),
-                handler(s, move |ui, tx| ui.move_paths(&target, tx.focused())),
-            )
-            .key(format!("git-bulk-{}", section.key()));
-            group = group.child(stage_btn);
-        }
+    if let Some(stage_btn) = section_bulk_action(s, ui, Section::Staged) {
+        group = group.child(stage_btn);
     }
     if ui.changes.section(Section::Staged).count() > 0 || ui.changes.amend {
         let amend_label = match ui.amend_target() {
@@ -325,7 +337,7 @@ fn inside([x, y]: [f32; 2], [left, top, w, h]: [f32; 4]) -> bool {
 }
 
 fn discard_label() -> &'static str {
-    t("instanceShell.rightPanel.actions.saveConfirm.cancelLabel")
+    t("instanceShell.gitChanges.discard.title")
 }
 
 fn stage_label(section: Section) -> &'static str {

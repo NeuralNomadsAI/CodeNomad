@@ -14,11 +14,35 @@ pub fn header_icon_button<S: 'static>(
     active: Option<bool>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    IconButton::new(glyph, name, ButtonIntent::value_toggle(active))
+    header_icon_button_with_help(glyph, name, None, disabled, active, press)
+}
+
+pub fn header_icon_button_with_help<S: 'static>(
+    glyph: &'static Glyph,
+    name: impl Into<String>,
+    help: Option<String>,
+    disabled: bool,
+    active: Option<bool>,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let mut button = IconButton::new(glyph, name, ButtonIntent::value_toggle(active))
         .profile(crate::icon_button::IconButtonProfile::CanvasToolbar)
         .disabled(disabled)
-        .on_press_tx(press)
-        .build()
+        .on_press_tx(press);
+    if let Some(help) = help {
+        button = button.help(help.clone()).description(help);
+    }
+    button.build()
+}
+
+pub fn diff_heading(title: El, subtitle: El) -> El {
+    rune::col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .separate(Space::Xs)
+        .child(title)
+        .child(subtitle)
 }
 
 pub fn diff_title(path: impl Into<String>) -> El {
@@ -81,7 +105,6 @@ pub fn chrome() -> El {
     row()
         .full_width()
         .items_center()
-        .flex_wrap()
         .separate(Space::Xs)
         .pad(Space::Sm)
         .fill(t.color("surface-chrome"))

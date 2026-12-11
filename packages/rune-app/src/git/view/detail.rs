@@ -66,7 +66,8 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
                         ui.history.file = Some(path.clone());
                     }
                 }),
-            );
+            )
+            .key(format!("git-commit-file-item-{}", file.path));
             files = files.child(
                 theme::file_row(selected)
                     .key(format!("git-commit-file-{}", file.path))

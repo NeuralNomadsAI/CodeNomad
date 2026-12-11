@@ -303,3 +303,39 @@ fn action_budget_uses_shaped_text_and_overflows_long_german_and_translated_label
         "long German label must overflow into compact menu at narrow width"
     );
 }
+
+#[test]
+fn zero_depth_clamps_accessibility_level_to_one() {
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            crate::layout::render_with_dark(cx, false, |_| {
+                rune::col().w_full().role("tree").child(row(
+                    false,
+                    false,
+                    Row {
+                        label: "root-file.rs",
+                        depth: 0,
+                        selected: false,
+                        expanded: None,
+                        icon: &icons::FILE_CODE,
+                        busy: false,
+                        actions: None,
+                    },
+                ))
+            })
+        },
+        (320.0, 80.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    fn find_treeitem(node: &serde_json::Value) -> Option<&serde_json::Value> {
+        if node["role"] == "tree-item" {
+            return Some(node);
+        }
+        node["children"].as_array()?.iter().find_map(find_treeitem)
+    }
+    let item = find_treeitem(&tree).expect("tree-item node");
+    assert_eq!(item["level"], 1);
+}

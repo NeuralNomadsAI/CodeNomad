@@ -817,3 +817,79 @@ fn compact_file_actions_uses_shaped_width_across_scripts_counts_and_zoom() {
         path_el.rect[2]
     );
 }
+
+#[test]
+fn commit_input_avoids_double_border_and_diff_header_keeps_close_on_top_row() {
+    let mut rt = rune::Runtime::new(
+        rune::edit::TextEdit::new("feat: message"),
+        |draft, cx| {
+            crate::layout::render_with_dark(cx, true, |_| {
+                let long_path = "packages/rune-app/src/git/very/deeply/nested/path/that/must/truncate/cleanly/diff_view.rs";
+                let header = chrome()
+                    .key("diff-header")
+                    .child(diff_heading(
+                        diff_title(long_path).help(long_path),
+                        diff_subtitle("Workspace · Changes"),
+                    ))
+                    .child(
+                        header_icon_button(
+                            &COLUMNS,
+                            "Switch to split view",
+                            false,
+                            Some(false),
+                            |_: &mut rune::edit::TextEdit, _| {},
+                        )
+                        .key("diff-mode"),
+                    )
+                    .child(
+                        crate::window_control::close_button(
+                            crate::window_control::CloseKind::Window,
+                            "Back to conversation",
+                            |_: &mut rune::edit::TextEdit, _| {},
+                        )
+                        .key("diff-close"),
+                    );
+                col()
+                    .full_width()
+                    .child(header)
+                    .child(commit_input(
+                        draft,
+                        "Enter commit message",
+                        |s: &mut rune::edit::TextEdit| s,
+                        "Commit",
+                        false,
+                        |_: &mut rune::edit::TextEdit, _| {},
+                    ))
+                    .child(clipped_path(long_path).key("recovery-path"))
+            })
+        },
+        (360.0, 240.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let mode_btn = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("diff-mode"))
+        .expect("diff-mode");
+    let close_btn = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("diff-close"))
+        .expect("diff-close");
+    assert!(
+        (close_btn.rect[1] - mode_btn.rect[1]).abs() < 2.0,
+        "close button must never wrap onto a second row (mode={:?}, close={:?})",
+        mode_btn.rect,
+        close_btn.rect
+    );
+    let commit_btn = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("git-commit"))
+        .expect("git-commit");
+    assert_eq!(commit_btn.role, "button");
+    let recovery = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("recovery-path"))
+        .expect("recovery-path");
+    assert!(recovery.help.is_some());
+}

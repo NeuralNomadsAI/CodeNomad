@@ -120,10 +120,12 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
     }
     let workspace_shows_no_session = ui.mode == Mode::Workspace && s.files.is_some();
     if !workspace_shows_no_session && ui.backend.session.is_empty() {
-        panel = panel.child(
-            theme::note(t("instanceShell.gitChanges.noSessionSelected"), "status")
-                .key("git-no-session"),
-        );
+        let no_session_key = match ui.mode {
+            Mode::Workspace => "filesPanel.noSessionSelected",
+            Mode::Changes => "instanceShell.gitChanges.noSessionSelected",
+            Mode::History => "gitPanel.commits.noSessionSelected",
+        };
+        panel = panel.child(theme::note(t(no_session_key), "status").key("git-no-session"));
     }
     let body = if ui.mode == Mode::Workspace {
         workspace
@@ -158,62 +160,65 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
             Mode::Workspace => el(),
         }
     };
-    if ui.online
-        && ui.mode == Mode::Changes
-        && let Some(pending) = &ui.pending_discard
-    {
-        let section_scope = if !pending.also_unstaged.is_empty() {
-            format!(
-                "{} + {}",
-                section_label(Section::Staged),
-                section_label(Section::Unstaged)
-            )
-        } else {
-            section_label(pending.section).to_owned()
-        };
-        let scope = format!("{section_scope} · {}", file_count(pending.row_ids.len()));
-        let message = catalogue::format(
-            locale(),
-            "sessionList.delete.confirmMessage",
-            &[("label", scope.as_str())],
-        );
-        let both_sections = format!(
+    theme::dock(theme::with_overlays(panel.child(body), overlay), width)
+}
+
+pub(crate) fn discard_overlay(s: &State) -> Option<El> {
+    let ui = s.git.owner.as_ref()?;
+    if !ui.shown || !ui.online || ui.mode != Mode::Changes {
+        return None;
+    }
+    let pending = ui.pending_discard.as_ref()?;
+    let section_scope = if !pending.also_unstaged.is_empty() {
+        format!(
             "{} + {}",
             section_label(Section::Staged),
             section_label(Section::Unstaged)
-        );
-        let delete_tag = t("window.menu.native.delete");
-        let display_paths: Vec<String> = pending
-            .paths
-            .iter()
-            .map(|path| {
-                match (
-                    pending.also_unstaged.contains(path),
-                    pending.deleted.contains(path),
-                ) {
-                    (true, true) => format!("{path} · {both_sections} · {delete_tag}"),
-                    (true, false) => format!("{path} · {both_sections}"),
-                    (false, true) => format!("{path} · {delete_tag}"),
-                    (false, false) => path.clone(),
-                }
-            })
-            .collect();
-        let busy = ui.requests.mutation == Some(MutationKind::Discard);
-        let confirm_disabled = !ui.pending_discard_valid();
-        overlay.push(theme::discard_confirmation(
-            t("instanceShell.rightPanel.actions.saveConfirm.cancelLabel"),
-            &message,
-            &scope,
-            &display_paths,
-            t("alertDialog.actions.cancel"),
-            t("temporaryInstance.close.discard"),
-            busy,
-            confirm_disabled,
-            handler(s, |ui, _| ui.cancel_discard()),
-            handler(s, |ui, _| ui.confirm_discard()),
-        ));
-    }
-    theme::dock(theme::with_overlays(panel.child(body), overlay), width)
+        )
+    } else {
+        section_label(pending.section).to_owned()
+    };
+    let scope = format!("{section_scope} · {}", file_count(pending.row_ids.len()));
+    let message = catalogue::format(
+        locale(),
+        "instanceShell.gitChanges.discard.confirmMessage",
+        &[("label", scope.as_str())],
+    );
+    let both_sections = format!(
+        "{} + {}",
+        section_label(Section::Staged),
+        section_label(Section::Unstaged)
+    );
+    let delete_tag = t("window.menu.native.delete");
+    let display_paths: Vec<String> = pending
+        .paths
+        .iter()
+        .map(|path| {
+            match (
+                pending.also_unstaged.contains(path),
+                pending.deleted.contains(path),
+            ) {
+                (true, true) => format!("{path} · {both_sections} · {delete_tag}"),
+                (true, false) => format!("{path} · {both_sections}"),
+                (false, true) => format!("{path} · {delete_tag}"),
+                (false, false) => path.clone(),
+            }
+        })
+        .collect();
+    let busy = ui.requests.mutation == Some(MutationKind::Discard);
+    let confirm_disabled = !ui.pending_discard_valid();
+    Some(theme::discard_confirmation(
+        t("instanceShell.gitChanges.discard.title"),
+        &message,
+        &scope,
+        &display_paths,
+        t("alertDialog.actions.cancel"),
+        t("temporaryInstance.close.discard"),
+        busy,
+        confirm_disabled,
+        handler(s, |ui, _| ui.cancel_discard()),
+        handler(s, |ui, _| ui.confirm_discard()),
+    ))
 }
 
 fn lane_key(lane: Lane) -> &'static str {

@@ -55,6 +55,14 @@ fn source_folds_reopen_and_reveal_search_without_changing_saved_text() {
         click(&mut rt, "file-fold-0");
         assert_eq!(open_line(&rt), "Unfold line 1");
         assert!(rt.find("file-editor").is_none());
+        assert!(
+            rt.elements().iter().any(|el| {
+                el.text
+                    .as_deref()
+                    .is_some_and(|t| t.contains("Collapsed") && t.contains("Read-only"))
+            }),
+            "folded editable file must reflect read-only state in the header"
+        );
         let visible = |rt: &Runtime<State>| {
             rt.elements()
                 .into_iter()
@@ -64,10 +72,23 @@ fn source_folds_reopen_and_reveal_search_without_changing_saved_text() {
         };
         assert!(!visible(&rt).contains("needle"));
         click(&mut rt, "file-close");
+        assert!(
+            rt.elements().iter().any(|el| {
+                el.focused
+                    && (el.key.as_deref() == Some("composer") || el.path.contains("/composer/"))
+            }),
+            "closing the file reader must restore focus to the composer"
+        );
         open(&mut rt, &http, "main.rs", &encoded).await;
         assert_eq!(open_line(&rt), "Unfold line 1");
         click(&mut rt, "file-fold-0");
         assert!(rt.find("file-editor").is_some());
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|el| { !el.text.as_deref().is_some_and(|t| t.contains("Read-only")) }),
+            "unfolding editable file must clear the folded read-only header state"
+        );
 
         click(&mut rt, "file-fold-all");
         click(&mut rt, "file-search-toggle");

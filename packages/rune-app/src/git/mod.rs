@@ -28,14 +28,13 @@ pub(crate) use binding::{
     fixture_open_picker, fixture_open_placement_picker, fixture_unstaged_change, fixture_worktrees,
 };
 pub(crate) use diff::DiffPreferences;
-pub(crate) use view::{panel, reader, session_worktree};
+pub(crate) use view::{discard_overlay, panel, reader, session_worktree};
 
 /// Whether the Changes panel's discard confirmation covers the window.
 pub(crate) fn modal_open(s: &crate::State) -> bool {
-    s.git
-        .owner
-        .as_ref()
-        .is_some_and(|ui| ui.online && ui.mode == Mode::Changes && ui.pending_discard.is_some())
+    s.git.owner.as_ref().is_some_and(|ui| {
+        ui.shown && ui.online && ui.mode == Mode::Changes && ui.pending_discard.is_some()
+    })
 }
 
 pub(crate) fn current_branch(s: &crate::State) -> Option<String> {

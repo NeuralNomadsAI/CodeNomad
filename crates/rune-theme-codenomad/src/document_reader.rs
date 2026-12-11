@@ -77,14 +77,65 @@ pub fn image(image: &rune::Image, label: &str) -> El {
                 .label(label),
         )
 }
-pub fn header(title: &str, directory: &str, status: Option<&str>, actions: Vec<El>) -> El {
+pub fn header(
+    title: &str,
+    directory: &str,
+    status: Option<&str>,
+    actions: Vec<El>,
+    close: Option<El>,
+) -> El {
     let t = tokens(crate::layout::dark());
     let metric = |name| t.metric("readerHeader", name).px();
-    rune::row()
+    let gap = metric("columnGap");
+    let heading_h = t.metric("readerTitle", "lineHeight").px()
+        + t.metric("readerHeading", "rowGap").px()
+        + t.metric("readerDirectory", "lineHeight").px();
+    let mut title_el = rune::text(title)
+        .truncate()
+        .literal_direction()
+        .font(font(t, "readerTitle"));
+    if !title.is_empty() {
+        title_el = title_el.help(title);
+    }
+    let subtitle_text = status.map_or_else(
+        || directory.to_owned(),
+        |label| {
+            if directory.is_empty() {
+                label.to_owned()
+            } else {
+                format!("{directory} · {label}")
+            }
+        },
+    );
+    let mut subtitle_el = rune::text(subtitle_text.clone())
+        .truncate()
+        .literal_direction()
+        .color(t.color("text-muted"))
+        .font(font(t, "readerDirectory"));
+    if !subtitle_text.is_empty() {
+        subtitle_el = subtitle_el.help(subtitle_text);
+    }
+    let heading = rune::col()
+        .grow(1.0)
+        .shrink()
+        .min_w(t.metric("readerHeading", "minWidth").px())
+        .gap(t.metric("readerHeading", "rowGap").px())
+        .child(title_el)
+        .child(subtitle_el);
+    let leading = rune::row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
         .items_center()
-        .gap(metric("columnGap"))
-        .w_full()
         .flex_wrap()
+        .gap(gap)
+        .child(heading)
+        .children(actions);
+    let close_slot = close.map(|btn| rune::row().min_h(heading_h).items_center().child(btn));
+    rune::row()
+        .items_start()
+        .gap(gap)
+        .w_full()
         .padding(metric("paddingTop"))
         .fill(t.color("surface-chrome"))
         .border_sides(
@@ -92,23 +143,8 @@ pub fn header(title: &str, directory: &str, status: Option<&str>, actions: Vec<E
             t.color("border-divider"),
         )
         .border_layout()
-        .child(
-            rune::col()
-                .grow(1.0)
-                .min_w(t.metric("readerHeading", "minWidth").px())
-                .gap(t.metric("readerHeading", "rowGap").px())
-                .child(rune::text(title).truncate().font(font(t, "readerTitle")))
-                .child(
-                    rune::text(status.map_or_else(
-                        || directory.to_owned(),
-                        |label| format!("{directory} · {label}"),
-                    ))
-                    .truncate()
-                    .color(t.color("text-muted"))
-                    .font(font(t, "readerDirectory")),
-                ),
-        )
-        .children(actions)
+        .child(leading)
+        .children(close_slot)
 }
 fn font(t: &Tokens, role: &str) -> TextStyle {
     TextStyle::new(
@@ -786,6 +822,79 @@ mod mermaid_tests {
         assert!(
             gutter_text.starts_with("1\n\n") && gutter_text.ends_with("\n2"),
             "wrapped read-only gutter must leave continuation rows blank: {gutter_text:?}"
+        );
+    }
+
+    #[test]
+    fn header_keeps_close_in_viewport_and_title_readable_with_many_actions_at_460px() {
+        let long_title =
+            "packages/rune-app/src/files/very/deeply/nested/document_reader_header_example.rs";
+        let directory = "D:/CodeNomad/workspace/subdir";
+        let status = "Collapsed · Read-only";
+        let expected_subtitle = format!("{directory} · {status}");
+        let mut rt = rune::Runtime::new(
+            (),
+            |_, cx| {
+                crate::layout::render_with_dark(cx, true, |_| {
+                    let actions: Vec<El> = vec![
+                        crate::git_panel::toolbar_button("Refresh", false, |_: &mut (), _| {}),
+                        crate::git_panel::toolbar_button("Show source", false, |_: &mut (), _| {}),
+                        editor::save(true, "Save", "Ctrl+S", false, |_: &mut (), _| {}),
+                        crate::git_panel::toolbar_button("Fold all", false, |_: &mut (), _| {}),
+                        crate::git_panel::toolbar_button("Unfold all", false, |_: &mut (), _| {}),
+                        crate::git_panel::toolbar_button("Edit", false, |_: &mut (), _| {}),
+                        search_button(true, "Search", false, |_: &mut (), _| {}),
+                        copy_button(true, "Copy", false, |_: &mut (), _| {}),
+                        wrap_button(true, "Wrap", false, |_: &mut (), _| {}),
+                        attach_button(true, "Attach", |_: &mut (), _| {}),
+                    ];
+                    let close = crate::window_control::close_button(
+                        crate::window_control::CloseKind::Window,
+                        "Back to conversation",
+                        |_: &mut (), _| {},
+                    )
+                    .key("file-close");
+                    header(long_title, directory, Some(status), actions, Some(close))
+                        .key("doc-header")
+                })
+            },
+            (460.0, 200.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let nodes = rt.elements();
+        let close = nodes
+            .iter()
+            .find(|el| el.key.as_deref() == Some("file-close"))
+            .expect("file-close button");
+        let title_el = nodes
+            .iter()
+            .find(|el| el.text.as_deref() == Some(long_title))
+            .expect("header title");
+        let subtitle_el = nodes
+            .iter()
+            .find(|el| el.text.as_deref() == Some(expected_subtitle.as_str()))
+            .expect("header subtitle");
+        assert!(
+            close.rect[0] >= 0.0 && close.rect[0] + close.rect[2] <= 460.5,
+            "file-close must stay inside the 460px viewport: {:?}",
+            close.rect
+        );
+        assert!(
+            close.rect[1] < 24.0,
+            "file-close must stay pinned at the top right row: {:?}",
+            close.rect
+        );
+        assert!(
+            title_el.rect[2] >= 90.0,
+            "title must retain readable width instead of collapsing to 0: {:?}",
+            title_el.rect
+        );
+        assert_eq!(title_el.help.as_deref(), Some(long_title));
+        assert_eq!(
+            subtitle_el.help.as_deref(),
+            Some(expected_subtitle.as_str()),
+            "subtitle tooltip must include both directory and status"
         );
     }
 }

@@ -195,9 +195,8 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         .remaining()
         .key("files-panel")
         .children(
-            (ui.shell_managed && !super::actions::has_session(s)).then(|| {
-                git_panel::note(t("instanceShell.gitChanges.noSessionSelected"), "status")
-            }),
+            (ui.shell_managed && !super::actions::has_session(s))
+                .then(|| git_panel::note(t("filesPanel.noSessionSelected"), "status")),
         )
         .child(
             ui.tree_scroll

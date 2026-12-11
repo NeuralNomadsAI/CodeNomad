@@ -1,4 +1,4 @@
-use super::{State, activate_enter, document_action_tx, layout, t, theme};
+use super::{State, document_action_tx, layout, t, theme};
 use crate::files::{Ui, document::editor::Decision};
 use crate::settings::shortcuts;
 use rune::{El, TextEdit};
@@ -22,19 +22,16 @@ pub(super) fn source(
     if editable {
         let disabled = !ui.document.writable();
         let save = |ui: &mut Ui, _: &mut rune::Tx| ui.save_document(ui.document.scope());
-        let control = theme::editor::save(
-            dark,
-            t("instanceShell.rightPanel.actions.save"),
-            &shortcuts::save_label(s),
-            disabled,
-            document_action_tx(s, save),
-        )
-        .key("file-save");
-        actions.push(if disabled {
-            control
-        } else {
-            activate_enter(control, document_action_tx(s, save))
-        });
+        actions.push(
+            theme::editor::save(
+                dark,
+                t("instanceShell.rightPanel.actions.save"),
+                &shortcuts::save_label(s),
+                disabled,
+                document_action_tx(s, save),
+            )
+            .key("file-save"),
+        );
     }
 
     let edit = ui.document.edit();
