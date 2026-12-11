@@ -1265,7 +1265,7 @@ pub(crate) fn enter_shell_mode(s: &mut State, tx: &mut Tx) {
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
-pub(super) fn enter_shell_from_edit(s: &mut State, tx: &mut Tx, web_bang: bool) -> bool {
+pub(crate) fn enter_shell_from_edit(s: &mut State, tx: &mut Tx, web_bang: bool) -> bool {
     if web_bang
         && !s.composer.shell_mode
         && !s.composer_editing_locked()

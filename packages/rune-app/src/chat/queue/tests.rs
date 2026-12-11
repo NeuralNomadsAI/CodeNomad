@@ -1531,3 +1531,47 @@ fn restore_draft_clears_stale_recall_cursor_and_slash_notice() {
     );
     assert!(rt.state.composer.builtin_slash.notice.is_none());
 }
+
+#[test]
+fn restore_draft_syncs_draft_was_empty_for_web_shell_mode_detection() {
+    let mut rt = runtime(crate::init());
+
+    // Restoring non-empty queued text over an empty draft must immediately mark
+    // draft_was_empty=false so a subsequent edit to "!" before the next view render
+    // does not spuriously enter shell mode.
+    rt.update(|s, tx| {
+        assert!(s.draft.text.is_empty());
+        assert!(s.composer.draft_was_empty.get());
+        restore_draft(s, "Queued prompt", tx);
+        assert!(
+            !s.composer.draft_was_empty.get(),
+            "restoring non-empty queued text must clear draft_was_empty immediately"
+        );
+        s.draft.replace_text("!");
+        assert!(
+            !crate::composer::view::enter_shell_from_edit(s, tx, true),
+            "replacing restored non-empty text with '!' before a render must not enter shell mode"
+        );
+        assert!(!s.composer.shell_mode);
+        assert_eq!(s.draft.text, "!");
+    });
+
+    // Restoring empty text over a non-empty draft must immediately mark
+    // draft_was_empty=true so typing "!" before the next view render still enters shell mode.
+    rt.update(|s, tx| {
+        s.draft.replace_text("Existing unsent draft");
+        s.composer.draft_was_empty.set(false);
+        restore_draft(s, "", tx);
+        assert!(
+            s.composer.draft_was_empty.get(),
+            "restoring empty text must set draft_was_empty immediately"
+        );
+        s.draft.insert("!");
+        assert!(
+            crate::composer::view::enter_shell_from_edit(s, tx, true),
+            "typing '!' immediately after restoring an empty draft must enter shell mode"
+        );
+        assert!(s.composer.shell_mode);
+        assert!(s.draft.text.is_empty());
+    });
+}
