@@ -143,6 +143,18 @@ export function computeRollup(rootID: string, docs: readonly MissionDocV3[]): Mi
   }
 }
 
+function findOwnerInDocs(
+  docs: readonly MissionDocV3[],
+  sessionID: string,
+): { mission: MissionDocV3; node?: MissionNodeV3 } | undefined {
+  for (const doc of docs) if (doc.sessionID === sessionID) return { mission: doc }
+  for (const doc of docs) {
+    const node = nodeForSession(doc.nodes, sessionID)
+    if (node) return { mission: doc, node }
+  }
+  return undefined
+}
+
 export class MissionStoreV3 {
   readonly projectToken: string
 
@@ -192,15 +204,7 @@ export class MissionStoreV3 {
   }
 
   findOwnerBySessionID(sessionID: string): Promise<{ mission: MissionDocV3; node?: MissionNodeV3 } | undefined> {
-    return this.lock(async () => {
-      const docs = await this.listUnlocked()
-      for (const doc of docs) if (doc.sessionID === sessionID) return { mission: doc }
-      for (const doc of docs) {
-        const node = nodeForSession(doc.nodes, sessionID)
-        if (node) return { mission: doc, node }
-      }
-      return undefined
-    })
+    return this.lock(async () => findOwnerInDocs(await this.listUnlocked(), sessionID))
   }
 
   create(input: MissionDocV3): Promise<MissionDocV3> {
@@ -209,6 +213,17 @@ export class MissionStoreV3 {
         throw new MissionStoreError("already-exists", `Mission ${input.id} already exists`)
       }
       const docs = await this.listUnlocked()
+      if (input.sessionID) {
+        const existingOwner = findOwnerInDocs(docs, input.sessionID)
+        if (existingOwner) {
+          throw new MissionStoreError(
+            "conflict",
+            existingOwner.node
+              ? `Session ${input.sessionID} is already owned by ${existingOwner.node.kind} ${existingOwner.node.key} in mission ${existingOwner.mission.id}`
+              : `Session ${input.sessionID} is already owned by mission ${existingOwner.mission.id}`,
+          )
+        }
+      }
       let rootID = input.id
       if (input.parentID !== null) {
         const parent = docs.find(doc => doc.id === input.parentID)
@@ -230,7 +245,12 @@ export class MissionStoreV3 {
     })
   }
 
-  update(missionID: string, expectedRevision: number | undefined, mutate: (current: MissionDocV3) => MissionDocV3): Promise<MissionDocV3> {
+  update(
+    missionID: string,
+    expectedRevision: number | undefined,
+    mutate: (current: MissionDocV3) => MissionDocV3,
+    onDescendantUpdated?: (doc: MissionDocV3) => void,
+  ): Promise<MissionDocV3> {
     return this.lock(async () => {
       const current = await this.getUnlocked(missionID)
       if (!current) throw new MissionStoreError("not-found", `Mission ${missionID} not found`)
@@ -264,6 +284,7 @@ export class MissionStoreV3 {
         updatedAt,
       })
       await this.storage.set(missionDocKey(this.projectToken, next.id), next as unknown as Schema.Json)
+      const updatedDescendants: MissionDocV3[] = []
       if (docsSnapshot && rootID !== current.rootID) {
         const descendants = this.collectDescendants(next.id, docsSnapshot)
         for (const desc of descendants) {
@@ -275,8 +296,10 @@ export class MissionStoreV3 {
             updatedAt: Math.max(updatedAt, desc.updatedAt),
           })
           await this.storage.set(missionDocKey(this.projectToken, patched.id), patched as unknown as Schema.Json)
+          updatedDescendants.push(patched)
         }
       }
+      for (const desc of updatedDescendants) onDescendantUpdated?.(desc)
       return next
     })
   }

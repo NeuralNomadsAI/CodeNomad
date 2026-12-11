@@ -308,4 +308,34 @@ describe("MissionStoreV3", () => {
     assert.equal((await store.get("msn_mid"))?.rootID, "msn_mid")
     assert.equal((await store.get("msn_leaf"))?.rootID, "msn_mid")
   })
+
+  it("rejects duplicate sessionID ownership atomically across concurrent creates and task nodes", async () => {
+    const store = new MissionStoreV3(createMemoryStorage(), "prj_sess", "/repo/sess")
+    await store.create(
+      makeDoc({
+        id: "msn_owner",
+        sessionID: "ses_coord_1",
+        nodes: [makeTask("t1", { sessionID: "ses_task_1", status: "running" })],
+      }),
+    )
+
+    await assert.rejects(
+      () => store.create(makeDoc({ id: "msn_dup_coord", sessionID: "ses_coord_1" })),
+      err => err instanceof MissionStoreError && err.code === "conflict",
+    )
+    await assert.rejects(
+      () => store.create(makeDoc({ id: "msn_dup_task", sessionID: "ses_task_1" })),
+      err => err instanceof MissionStoreError && err.code === "conflict",
+    )
+
+    const results = await Promise.allSettled([
+      store.create(makeDoc({ id: "msn_race_a", sessionID: "ses_race" })),
+      store.create(makeDoc({ id: "msn_race_b", sessionID: "ses_race" })),
+    ])
+    const fulfilled = results.filter(r => r.status === "fulfilled")
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected")
+    assert.equal(fulfilled.length, 1)
+    assert.equal(rejected.length, 1)
+    assert.ok(rejected[0]!.reason instanceof MissionStoreError && rejected[0]!.reason.code === "conflict")
+  })
 })

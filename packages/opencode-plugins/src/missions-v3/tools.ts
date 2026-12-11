@@ -58,6 +58,7 @@ const ManageInputSchema = Schema.Struct({
   template: Schema.optionalKey(MissionTemplateIdSchema),
   schedules: Schema.optionalKey(Schema.Array(ManageScheduleInputSchema)),
   profiles: Schema.optionalKey(MissionProfilesV3Schema),
+  sessionID: Schema.optionalKey(Schema.String),
   start: Schema.optionalKey(Schema.Boolean),
   expectedRevision: Schema.optionalKey(Schema.Number),
   controlAction: Schema.optionalKey(MissionControlActionSchema),
@@ -118,7 +119,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
     editor.add({
       name: "manage",
       description:
-        "Create, update, or control a Mission or child sub-Mission. When creating from a Mission session, parentID defaults to the caller's Mission (pass parentID: null for an independent root).",
+        "Create, update, or control a Mission or child sub-Mission. On create, parentID defaults to the caller's Mission (pass parentID: null for an independent root), and sessionID adopts an unowned project root conversation. On update, parentID attaches, reparents, or detaches (null) an existing Mission.",
       input: ManageInputSchema,
       options: { namespace: MISSION_TOOL_NAMESPACE, codemode: true },
       execute: (input, toolCtx) =>
@@ -145,6 +146,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
               ...(input.template !== undefined ? { template: input.template } : {}),
               ...(input.schedules !== undefined ? { schedules: input.schedules } : {}),
               ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
+              ...(input.sessionID !== undefined ? { sessionID: input.sessionID } : {}),
               ...(input.start !== undefined ? { start: input.start } : {}),
             })
           }
@@ -154,6 +156,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             return runtime.updateMission({
               missionID: targetID,
               ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
+              ...(input.parentID !== undefined ? { parentID: input.parentID } : {}),
               ...(input.title !== undefined ? { title: input.title } : {}),
               ...(input.objective !== undefined ? { objective: input.objective } : {}),
               ...(input.notes !== undefined ? { notes: input.notes } : {}),
