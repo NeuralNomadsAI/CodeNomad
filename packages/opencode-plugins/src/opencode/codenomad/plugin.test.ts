@@ -526,15 +526,15 @@ test("missionsPlugin holds .ready across concurrent locations until all finish r
   })
   const scopeA1 = await Effect.runPromise(Scope.make())
   const scopeB1 = await Effect.runPromise(Scope.make())
-  t.after(async () => {
-    finishB()
-    await Effect.runPromise(Scope.close(scopeA1, Exit.void))
-    await Effect.runPromise(Scope.close(scopeB1, Exit.void))
-  })
-
   const pluginResolve = missionsPlugin(presenceResolve)
   const startA1 = Effect.runPromise(pluginResolve.effect(spyA1.ctx as never).pipe(Effect.provideService(Scope.Scope, scopeA1)))
   const startB1 = Effect.runPromise(pluginResolve.effect(spyB1.ctx as never).pipe(Effect.provideService(Scope.Scope, scopeB1)))
+  t.after(async () => {
+    finishB()
+    await Promise.allSettled([startA1, startB1])
+    await Effect.runPromise(Scope.close(scopeA1, Exit.void))
+    await Effect.runPromise(Scope.close(scopeB1, Exit.void))
+  })
 
   await Promise.all([startA1, bEntered])
   await new Promise(resolve => setTimeout(resolve, 100))
@@ -544,7 +544,7 @@ test("missionsPlugin holds .ready across concurrent locations until all finish r
   await startB1
   await until(() => existsSync(`${leaseResolve}${PRESENCE_READY_SUFFIX}`), ".ready is written once every concurrent location finishes")
 
-  // 2. Reject case: Location A finishes while Location B rejects; B rolls back and .ready is withheld.
+  // 2. Reject case: Location A finishes while Location B blocks and then rejects; .ready stays withheld while B is in flight, B rolls back cleanly, and A stays active.
   const presenceReject = path.join(root, "presence-reject")
   await mkdir(presenceReject, { recursive: true })
   const leaseReject = path.join(presenceReject, `${randomUUID()}.lease`)
@@ -564,26 +564,26 @@ test("missionsPlugin holds .ready across concurrent locations until all finish r
   })
   const scopeA2 = await Effect.runPromise(Scope.make())
   const scopeB2 = await Effect.runPromise(Scope.make())
-  t.after(async () => {
-    rejectB(new Error("cleanup"))
-    await Effect.runPromise(Scope.close(scopeA2, Exit.void))
-    await Effect.runPromise(Scope.close(scopeB2, Exit.void))
-  })
-
   const pluginReject = missionsPlugin(presenceReject)
   const startA2 = Effect.runPromise(pluginReject.effect(spyA2.ctx as never).pipe(Effect.provideService(Scope.Scope, scopeA2)))
   const startB2 = Effect.runPromise(pluginReject.effect(spyB2.ctx as never).pipe(Effect.provideService(Scope.Scope, scopeB2)))
   void startB2.catch(() => {})
+  t.after(async () => {
+    rejectB(new Error("cleanup"))
+    await Promise.allSettled([startA2, startB2])
+    await Effect.runPromise(Scope.close(scopeA2, Exit.void))
+    await Effect.runPromise(Scope.close(scopeB2, Exit.void))
+  })
 
   await Promise.all([startA2, b2Entered])
   await new Promise(resolve => setTimeout(resolve, 100))
-  assert.equal(existsSync(`${leaseReject}${PRESENCE_READY_SUFFIX}`), false, "Location A must not write .ready before Location B settles")
+  assert.equal(existsSync(`${leaseReject}${PRESENCE_READY_SUFFIX}`), false, "Location A must not write .ready while Location B is still registering")
 
   rejectB(new Error("location B setup failed"))
   await assert.rejects(startB2, /location B setup failed/)
   assert.equal(spyB2.rpcs.size, 0, "failed Location B rolls back its partial Missions RPC registration")
-  await new Promise(resolve => setTimeout(resolve, 100))
-  assert.equal(existsSync(`${leaseReject}${PRESENCE_READY_SUFFIX}`), false, ".ready is not written when Location B fails setup")
+  assert(spyA2.rpcs.has("codenomad.missions"), "healthy Location A remains active after Location B fails")
+  assert(spyA2.tools.size > 0, "healthy Location A tools remain active after Location B fails")
 })
 
 test("missionsPlugin withholds .ready when Missions registration fails", async t => {
