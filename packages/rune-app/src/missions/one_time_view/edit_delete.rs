@@ -218,6 +218,9 @@ pub(super) fn edit_view<S: 'static>(
             if key.key != rune::Key::Escape || key.mods != rune::Mods::default() {
                 return false;
             }
+            if tx.key_repeat() {
+                return true;
+            }
             let Some(panel) = escape_owner.get(state).0 else {
                 return false;
             };

@@ -6,7 +6,7 @@ use crate::missions::observation::RowActivity;
 use codenomad_client::missions::{DirectoryChanged, Status};
 
 #[test]
-fn keeps_selection_until_complete_coverage_and_pins_it_in_search() {
+fn keeps_selection_until_complete_coverage_and_filters_search_rows() {
     let mut panel = panel();
     let kind = Kind::Summaries;
     assert!(panel.accept(
@@ -1046,7 +1046,11 @@ fn collapsing_parent_of_selected_sub_mission_keeps_open_calendar_editor_accessib
 
 #[test]
 fn search_no_match_tooltips_calendar_retry_and_briefs_locking_work() {
-    use crate::missions::briefs::{Editor as BriefEditor, Mode as BriefMode};
+    use crate::missions::{
+        briefs::{Editor as BriefEditor, Mode as BriefMode},
+        panel as view,
+    };
+    use rune::{Env, Runtime};
 
     let mut state = panel();
     assert!(state.accept(
@@ -1134,4 +1138,16 @@ fn search_no_match_tooltips_calendar_retry_and_briefs_locking_work() {
     rt.pointer_up(cx, cy);
     rt.frame(0.02);
     assert!(rt.state.0.briefs.mode.is_none());
+
+    // Pressing Escape inside Briefs dismisses it cleanly.
+    rt.update(|s, _| s.0.briefs.mode = Some(BriefMode::Choose(BriefEditor::Create)));
+    rt.frame(0.02);
+    rt.update(|_, tx| tx.focus("mission-brief-cancel", true));
+    rt.frame(0.02);
+    rt.key(rune::Key::Escape.into());
+    rt.frame(0.02);
+    assert!(
+        rt.state.0.briefs.mode.is_none(),
+        "Escape must close inline Briefs card"
+    );
 }
