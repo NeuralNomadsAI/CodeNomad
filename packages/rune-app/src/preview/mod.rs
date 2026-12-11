@@ -201,7 +201,9 @@ fn needs_backend_proxy(backend: &Backend) -> bool {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        backend.client.relayed() || !codenomad_client::http::is_loopback_http_url(&backend.base)
+        backend.client.relayed()
+            || backend.client.pinned_transport()
+            || !codenomad_client::http::is_loopback_http_url(&backend.base)
     }
 }
 
