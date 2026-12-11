@@ -456,7 +456,7 @@ fn settings_shutdown_failure_warning_requires_visible_acknowledgement() {
         rt.frame(0.0);
         assert!(!rt.window_closed());
         rt.key(rune::KeyEvent {
-            key,
+            key: key.clone(),
             mods: rune::Mods::default(),
         });
         rt.frame(0.02);

@@ -372,6 +372,11 @@ fn fill_control_metrics(
         fill: c("accent-primary"),
         border: c("accent-primary"),
         mark: crate::selection_controls::selection_mark_on(c("accent-primary")),
+        unchecked_fill: None,
+        unchecked_border: None,
+        size: 16.0,
+        radius: radius.sm,
+        border_width: 1.0,
     });
     metrics.segmented = Some(SegmentedMetrics {
         height: control_height,
@@ -384,6 +389,7 @@ fn fill_control_metrics(
     metrics.progress = Some(ProgressMetrics {
         height: pad_sm,
         border_width: 1.0,
+        track_radius: radius.sm,
         fill_radius: radius.sm,
     });
     metrics.divider_thickness = Some(1.0);
@@ -414,11 +420,17 @@ fn fill_overlay_metrics(
             line_height: t.number("font-size-xs").px(),
             ..ty.small_medium
         },
+        fill: None,
+        text_color: None,
     });
     metrics.dialog = Some(DialogMetrics {
         radius: radius.md,
         padding: pad_lg,
         title: Some(t.text(TextRole::Title)),
+        fill: None,
+        border_width: 0.0,
+        border_color: None,
+        close_button_size: None,
     });
     metrics.popup_row = Some(PopupRowMetrics {
         height: control_height,
@@ -431,6 +443,8 @@ fn fill_overlay_metrics(
     metrics.popover = Some(PopoverMetrics {
         min_width: t.metric("actionMenu", "minWidth").px(),
         max_width: 320.0,
+        border_width: 1.0,
+        border_color: None,
     });
     metrics.menu = Some(MenuMetrics {
         padding: pad_xxs,
@@ -440,6 +454,9 @@ fn fill_overlay_metrics(
         standard_separator_above: pad_xs,
         standard_separator_below: pad_xs,
         standard_inner_border: t.metric("actionMenu", "borderTopWidth").px(),
+        border_width: 0.0,
+        border_color: None,
+        fill: None,
     });
 }
 
@@ -673,6 +690,7 @@ mod tests {
                 Some(ProgressMetrics {
                     height: t.space(Space::Sm).px(),
                     border_width: 1.0,
+                    track_radius: 0.0,
                     fill_radius: 0.0,
                 })
             );
@@ -689,6 +707,8 @@ mod tests {
                         line_height: t.number("font-size-xs").px(),
                         ..k.ty.small_medium
                     },
+                    fill: None,
+                    text_color: None,
                 })
             );
             assert_eq!(
@@ -697,6 +717,10 @@ mod tests {
                     radius: 0.0,
                     padding: t.space(Space::Lg).px(),
                     title: Some(t.text(TextRole::Title)),
+                    fill: None,
+                    border_width: 0.0,
+                    border_color: None,
+                    close_button_size: None,
                 })
             );
             assert_eq!(
@@ -718,6 +742,8 @@ mod tests {
                 Some(PopoverMetrics {
                     min_width: t.metric("actionMenu", "minWidth").px(),
                     max_width: 320.0,
+                    border_width: 1.0,
+                    border_color: None,
                 })
             );
             assert_eq!(
@@ -730,6 +756,9 @@ mod tests {
                     standard_separator_above: t.space(Space::Xs).px(),
                     standard_separator_below: t.space(Space::Xs).px(),
                     standard_inner_border: t.metric("actionMenu", "borderTopWidth").px(),
+                    border_width: 0.0,
+                    border_color: None,
+                    fill: None,
                 })
             );
         }
