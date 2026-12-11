@@ -68,9 +68,9 @@ Définissez les valeurs par défaut pour **Toutes les missions** ou pour un scé
 
 Si le démarrage automatique d’une Mission ponctuelle reste incertain, utilisez **Vérifier l’état** sur la Mission créée avant de réessayer.
 
-### Maintenir le coordinateur actif avec /goal {#coordinator-goal}
+### Objectif `/goal` du coordinateur {#coordinator-goal}
 
-**Maintenir le coordinateur actif avec /goal** est désactivé par défaut. Pour une mission ponctuelle, réglez-le dans le formulaire de création. Pour une mission programmée, créez-la avec **Horaire**, puis choisissez **Modifier la mission sélectionnée** pour l’activer lors des prochains lancements. Une fois activé, démarrer la mission arme `/goal` dans OpenCode pour le coordinateur. Mettre la mission en pause ou la reprendre fait de même avec l’objectif ; la terminer ou l’arrêter l’efface. Pendant l’exécution de la mission, Missions reprend automatiquement jusqu’à trois fois l’objectif mis en pause par un redémarrage d’OpenCode. Au-delà, l’objectif reste en pause. La reprise fonctionne même si CodeNomad est fermé, lorsque les automatisations OpenCode sont activées. Les pauses manuelles, dues à un blocage ou à une limite de tours restent en place. L’état et les commandes de l’objectif figurent dans le résumé de la mission.
+Démarrer une mission ponctuelle ou lancer un passage programmé arme automatiquement `/goal` dans OpenCode pour le coordinateur. Mettre la mission en pause ou la reprendre fait de même avec l’objectif ; la terminer ou l’arrêter l’efface. Pendant l’exécution de la mission, Missions reprend automatiquement jusqu’à trois fois l’objectif mis en pause par un redémarrage d’OpenCode. Au-delà, l’objectif reste en pause. La reprise fonctionne même si CodeNomad est fermé, lorsque les automatisations OpenCode sont activées. Les pauses manuelles, dues à un blocage ou à une limite de tours restent en place. L’état et les commandes de l’objectif figurent dans le résumé de la mission.
 
 ## Programmation {#daily-schedules}
 
@@ -178,7 +178,7 @@ Une Mission ponctuelle interrompue ou échouée peut proposer **Reprendre la mis
 
 Le nettoyage des conversations de tâches est une option des Missions ponctuelles. Supprimer un programme natif conserve ses conversations.
 
-Choisissez **Modifier la mission sélectionnée** dans **Plus d'actions**. Pour une mission programmée, l’éditeur intégré au panneau permet de modifier **Titre**, **Objectif**, **Notes**, **Maintenir le coordinateur actif avec /goal** et les critères de programmation. Pour une mission ponctuelle, le formulaire partagé permet de modifier les champs de préparation déverrouillés avant le premier lancement, puis l’objectif et les notes lorsque c’est autorisé. Les explications près des champs verrouillés indiquent la restriction.
+Choisissez **Modifier la mission sélectionnée** dans **Plus d'actions**. Pour une mission programmée, l’éditeur intégré au panneau permet de modifier **Titre**, **Objectif**, **Notes** et les critères de programmation. Pour une mission ponctuelle, le formulaire partagé permet de modifier les champs de préparation déverrouillés avant le premier lancement, puis l’objectif et les notes lorsque c’est autorisé. Les explications près des champs verrouillés indiquent la restriction.
 
 Arrêtez le travail avant de le supprimer. **Supprimer la mission sélectionnée…** demande confirmation, puis retire une Mission ponctuelle ; **Ne plus demander** saute la question jusqu’à ce que vous réactiviez **Confirmer avant de supprimer une mission** dans **Paramètres → Général**. Supprimer un programme ferme d’abord ses futurs lancements.
 

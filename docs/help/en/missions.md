@@ -68,9 +68,9 @@ Set defaults for **All missions** or a particular playbook. Each change saves im
 
 If a one-time Mission’s automatic start is unconfirmed, use **Check status** on the created Mission before retrying.
 
-### Keep coordinator active with /goal {#coordinator-goal}
+### Coordinator /goal {#coordinator-goal}
 
-**Keep coordinator active with /goal** is off by default. For a one-time Mission, set it in the creation form. For a scheduled Mission, create it in **Schedule** mode, then use **Edit selected mission** to enable it for future launches. When enabled, starting the Mission arms OpenCode `/goal` on the coordinator, pausing and resuming the Mission pauses and resumes that goal, and finishing or stopping clears it. While the Mission is running, Missions automatically resumes a goal paused by an OpenCode restart up to three times. After that, the goal stays paused. Recovery works with CodeNomad closed if OpenCode automations are enabled. Manual, stall, and round-limit pauses stay paused. The live goal status and controls appear in the Mission overview.
+Starting a one-time Mission or launching a scheduled passage arms OpenCode `/goal` on the coordinator automatically; pausing and resuming the Mission pauses and resumes that goal, and finishing or stopping clears it. While the Mission is running, Missions automatically resumes a goal paused by an OpenCode restart up to three times. After that, the goal stays paused. Recovery works with CodeNomad closed if OpenCode automations are enabled. Manual, stall, and round-limit pauses stay paused. The live goal status and controls appear in the Mission overview.
 
 ## Scheduling {#daily-schedules}
 
@@ -178,7 +178,7 @@ An interrupted or failed one-time Mission can offer **Recover interrupted missio
 
 Task-conversation cleanup is a one-time Mission option. Native schedule deletion retains conversations.
 
-Choose **Edit selected mission** under **More actions**. For a programmed Mission, the inline editor lets you change **Title**, **Objective**, **Notes**, **Keep coordinator active with /goal**, and scheduling criteria. For a one-time Mission, the shared form lets you change unlocked preparation fields before first launch and the objective and notes where allowed after launch. Explanations beside locked fields name the restriction.
+Choose **Edit selected mission** under **More actions**. For a programmed Mission, the inline editor lets you change **Title**, **Objective**, **Notes**, and scheduling criteria. For a one-time Mission, the shared form lets you change unlocked preparation fields before first launch and the objective and notes where allowed after launch. Explanations beside locked fields name the restriction.
 
 Stop work before deleting it. **Delete selected mission…** asks for confirmation, then removes a one-time Mission; **Don't ask again** skips the question until you turn **Confirm before deleting a mission** back on in **Settings → General**. Schedule deletion closes future launches first.
 

@@ -649,6 +649,87 @@ fn calendar_view_round_trip_retains_lossy_schedules_and_projects_exact_ones() {
             { "kind": "files-changed", "paths": ["Cargo.toml"] }
         ])
     );
+
+    // 6. File path with trailing whitespace cannot round-trip literally -> retained.
+    let mut trailing_space_doc = child_draft_doc();
+    trailing_space_doc["schedules"] = json!([{
+        "id": "cal:cal_trail_ws",
+        "name": "Trailing space path",
+        "kind": "mission",
+        "enabled": true,
+        "automationID": "aut_ws",
+        "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "UTC" },
+        "conditions": [{ "kind": "files-changed", "paths": ["fixtures/report "] }]
+    }]);
+    let trailing_view = project_calendar_view(&trailing_space_doc, &HashMap::new()).unwrap();
+    assert!(
+        trailing_view.get("launch").is_none(),
+        "files-changed path with trailing whitespace must stay retained rather than silently trimming"
+    );
+}
+
+#[test]
+fn calendars_save_preserves_surviving_schedule_id_and_name_when_deleting_a_rule() {
+    let mut stored_doc = child_draft_doc();
+    stored_doc["schedules"] = json!([
+        {
+            "id": "cal:cal_pair",
+            "name": "Morning",
+            "kind": "mission",
+            "enabled": true,
+            "automationID": "aut_morning",
+            "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "UTC" }
+        },
+        {
+            "id": "sch_evening",
+            "name": "Evening",
+            "kind": "mission",
+            "enabled": true,
+            "automationID": "aut_evening",
+            "trigger": { "type": "cron", "cron": "0 18 * * *", "tz": "UTC" }
+        }
+    ]);
+
+    // Deleting the morning rule must keep the surviving evening rule's own id and name
+    // instead of reassigning it the morning rule's id (which owns morning checkpoints/history).
+    let delete_morning = json!({
+        "configuration": {
+            "title": "Evening only",
+            "launch": {
+                "when": [{ "kind": "cron", "expression": "0 18 * * *", "zone": "UTC" }]
+            }
+        }
+    });
+    let update = build_calendar_save_input("msn_child", "cal_pair", &delete_morning, Some(&stored_doc))
+        .unwrap()
+        .unwrap();
+    let schedules = update["schedules"].as_array().unwrap();
+    assert_eq!(schedules.len(), 1);
+    assert_eq!(schedules[0]["id"], "sch_evening");
+    assert_eq!(schedules[0]["name"], "Evening");
+    assert_eq!(schedules[0]["trigger"], json!({ "type": "cron", "cron": "0 18 * * *", "tz": "UTC" }));
+
+    // Replacing morning with noon keeps evening's id and gives noon a fresh id (not cal:cal_pair).
+    let replace_morning = json!({
+        "configuration": {
+            "title": "Noon and evening",
+            "launch": {
+                "when": [
+                    { "kind": "cron", "expression": "0 12 * * *", "zone": "UTC" },
+                    { "kind": "cron", "expression": "0 18 * * *", "zone": "UTC" }
+                ]
+            }
+        }
+    });
+    let replaced = build_calendar_save_input("msn_child", "cal_pair", &replace_morning, Some(&stored_doc))
+        .unwrap()
+        .unwrap();
+    let replaced_schedules = replaced["schedules"].as_array().unwrap();
+    assert_eq!(replaced_schedules.len(), 2);
+    assert_ne!(replaced_schedules[0]["id"], "cal:cal_pair");
+    assert_ne!(replaced_schedules[0]["id"], "sch_evening");
+    assert_eq!(replaced_schedules[1]["id"], "sch_evening");
+    assert_eq!(replaced_schedules[1]["name"], "Evening");
 }
 
 #[test]

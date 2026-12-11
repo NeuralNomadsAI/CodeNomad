@@ -1,7 +1,8 @@
 //! Temporary v2 HTTP compatibility adapter over `missions-v3` RPCs.
 //! Keeps `codenomad-client` and `rune-app` working until they switch to native `/missions/v3` routes.
 use super::v2_compat_calendars::{
-    CAL_ID_PREFIX, calendar_view_id, fetch_live_automations, project_calendar_view, project_launch_when,
+    CAL_ID_PREFIX, calendar_view_id, canonical_schedule_content_key, fetch_live_automations, project_calendar_view,
+    schedules_round_trip_equal,
 };
 use super::v2_compat_content::build_content_response;
 use super::v3_rpc::{OpenedWorkspace, call_rpc, open_workspace, valid_id};
@@ -1465,7 +1466,12 @@ fn parse_launch_condition(item: &Value) -> Option<Value> {
     }
 }
 
-pub(super) fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&str>) -> Vec<Value> {
+pub(super) fn rebuild_schedules_from_launch_when(
+    when: &[Value],
+    calendar_id: Option<&str>,
+    stored_schedules: Option<&[Value]>,
+    default_directory: Option<&str>,
+) -> Vec<Value> {
     if when.is_empty() {
         return Vec::new();
     }
@@ -1497,7 +1503,7 @@ pub(super) fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&st
     if triggers.is_empty() || triggers.len() > 16 {
         return Vec::new();
     }
-    let schedules: Vec<Value> = triggers
+    let mut schedules: Vec<Value> = triggers
         .into_iter()
         .enumerate()
         .map(|(index, trigger)| {
@@ -1514,30 +1520,77 @@ pub(super) fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&st
             sched
         })
         .collect();
-    tag_calendar_schedules(schedules, calendar_id)
+
+    let Some(stored) = stored_schedules else {
+        return tag_calendar_schedules(schedules, calendar_id);
+    };
+
+    let stored_keys: Vec<Option<String>> =
+        stored.iter().map(|s| canonical_schedule_content_key(s, default_directory)).collect();
+    let mut reserved_ids: HashSet<String> =
+        stored.iter().filter_map(|s| s["id"].as_str().filter(|id| !id.is_empty()).map(str::to_owned)).collect();
+    let mut used_stored = vec![false; stored.len()];
+    let mut matched = vec![false; schedules.len()];
+
+    for (i, sched) in schedules.iter_mut().enumerate() {
+        let Some(key) = canonical_schedule_content_key(sched, default_directory) else {
+            continue;
+        };
+        if let Some(j) = stored_keys
+            .iter()
+            .enumerate()
+            .find_map(|(j, stored_key)| (!used_stored[j] && stored_key.as_deref() == Some(key.as_str())).then_some(j))
+        {
+            used_stored[j] = true;
+            matched[i] = true;
+            if let Some(id) = stored[j]["id"].as_str().filter(|s| !s.is_empty()) {
+                sched["id"] = json!(id);
+            }
+            if let Some(name) = stored[j]["name"].as_str().filter(|s| !s.is_empty()) {
+                sched["name"] = json!(name);
+            }
+        }
+    }
+
+    let mut next_idx = 0usize;
+    let mut tagged_unmatched = false;
+    let cal_tag = calendar_id.map(|cid| format!("{CAL_ID_PREFIX}{cid}"));
+    let has_cal_tag = cal_tag
+        .as_deref()
+        .is_some_and(|tag| schedules.iter().enumerate().any(|(i, s)| matched[i] && s["id"].as_str() == Some(tag)));
+
+    for (i, sched) in schedules.iter_mut().enumerate() {
+        if matched[i] {
+            continue;
+        }
+        let id = if !has_cal_tag
+            && !tagged_unmatched
+            && let Some(tag) = cal_tag.as_ref()
+            && !reserved_ids.contains(tag)
+        {
+            tagged_unmatched = true;
+            reserved_ids.insert(tag.clone());
+            tag.clone()
+        } else {
+            loop {
+                let candidate = format!("sch_{next_idx}");
+                next_idx += 1;
+                if reserved_ids.insert(candidate.clone()) {
+                    break candidate;
+                }
+            }
+        };
+        sched["id"] = json!(id);
+        sched["name"] = json!(format!("Schedule {}", i + 1));
+    }
+
+    schedules
 }
 
 enum CalendarSchedulesUpdate {
     None,
     Unchanged,
     Replace(Value),
-}
-
-fn launch_when_matches_stored(candidate_schedules: &[Value], stored_doc: Option<&Value>) -> bool {
-    let Some(doc) = stored_doc else {
-        return false;
-    };
-    let Some(stored_schedules) = doc["schedules"].as_array() else {
-        return false;
-    };
-    let default_dir = doc["projectCanonical"].as_str().map(str::trim).filter(|s| !s.is_empty());
-    let Some(projected_stored) = project_launch_when(stored_schedules, default_dir) else {
-        return false;
-    };
-    let Some(projected_candidate) = project_launch_when(candidate_schedules, default_dir) else {
-        return false;
-    };
-    projected_candidate == projected_stored
 }
 
 fn extract_calendar_schedules(
@@ -1553,11 +1606,13 @@ fn extract_calendar_schedules(
         return Ok(CalendarSchedulesUpdate::Replace(Value::Array(tag_calendar_schedules(arr.clone(), calendar_id))));
     }
     if let Some(when) = cfg.get("launch").and_then(|l| l.get("when")).and_then(Value::as_array) {
-        let list = schedules_from_launch_when(when, calendar_id);
+        let stored_schedules = stored_doc.and_then(|d| d["schedules"].as_array()).map(Vec::as_slice);
+        let default_dir = stored_doc.and_then(|d| d["projectCanonical"].as_str()).map(str::trim).filter(|s| !s.is_empty());
+        let list = rebuild_schedules_from_launch_when(when, calendar_id, stored_schedules, default_dir);
         if list.is_empty() {
             return Err(calendar_unsupported_event());
         }
-        if launch_when_matches_stored(&list, stored_doc) {
+        if stored_schedules.is_some_and(|s| schedules_round_trip_equal(s, &list, default_dir)) {
             return Ok(CalendarSchedulesUpdate::Unchanged);
         }
         return Ok(CalendarSchedulesUpdate::Replace(Value::Array(list)));

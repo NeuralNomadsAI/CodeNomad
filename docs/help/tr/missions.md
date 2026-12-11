@@ -68,9 +68,9 @@ Her rol için bir **Ajan** / **Model** / **Düşünme** satırını düzenlemek 
 
 Tek seferlik bir görevin otomatik başlangıcı doğrulanmazsa yeniden denemeden önce oluşturulan görevde **Durumu denetle** seçeneğini kullanın.
 
-### Koordinatörü /goal ile etkin tut {#coordinator-goal}
+### Koordinatör `/goal` hedefi {#coordinator-goal}
 
-**Koordinatörü /goal ile etkin tut** varsayılan olarak kapalıdır. Tek seferlik görevde oluşturma formunda ayarlayın. Zamanlanmış görevde **Zamanlama** ile görevi oluşturun, ardından sonraki başlatmalar için **Seçili görevi düzenle** üzerinden etkinleştirin. Etkinken görevi başlatmak koordinatör için OpenCode `/goal` hedefini etkinleştirir. Görevi duraklatmak veya sürdürmek hedefe de uygulanır; bitirmek veya durdurmak hedefi temizler. Görev çalışırken OpenCode’un yeniden başlaması nedeniyle duraklayan hedef en fazla üç kez otomatik olarak sürdürülür. Bundan sonra hedef duraklatılmış kalır. OpenCode otomasyonları etkinse kurtarma, CodeNomad kapalıyken de çalışır. Elle, takılma nedeniyle veya tur sınırında duraklatılan hedefler duraklatılmış kalır. Hedef durumu ve denetimleri görev özetinde görünür.
+Tek seferlik bir görevi başlatmak veya zamanlanmış bir geçişi tetiklemek, koordinatör için OpenCode `/goal` hedefini otomatik olarak etkinleştirir. Görevi duraklatmak veya sürdürmek hedefe de uygulanır; bitirmek veya durdurmak hedefi temizler. Görev çalışırken OpenCode’un yeniden başlaması nedeniyle duraklayan hedef en fazla üç kez otomatik olarak sürdürülür. Bundan sonra hedef duraklatılmış kalır. OpenCode otomasyonları etkinse kurtarma, CodeNomad kapalıyken de çalışır. Elle, takılma nedeniyle veya tur sınırında duraklatılan hedefler duraklatılmış kalır. Hedef durumu ve denetimleri görev özetinde görünür.
 
 ## Zamanlama {#daily-schedules}
 
@@ -178,7 +178,7 @@ Kesintiye uğramış veya başarısız tek seferlik bir görevde **Kesintiye uğ
 
 İş konuşması temizliği tek seferlik Görevlerin seçeneğidir. Yerel programları silmek konuşmalarını korur.
 
-**Diğer eylemler** altında **Seçili görevi düzenle** seçeneğini kullanın. Zamanlanmış görevlerde panel içi düzenleyiciyle **Başlık**, **Hedef**, **Notlar**, **Koordinatörü /goal ile etkin tut** ve zamanlama ölçütlerini değiştirebilirsiniz. Tek seferlik görevlerde ortak form, ilk başlatmadan önce kilitli olmayan hazırlık alanlarını, başlatmadan sonra da izin verildiği yerde hedefi ve notları düzenlemenizi sağlar. Kilitli alanların yanındaki açıklamalar kısıtlamayı belirtir.
+**Diğer eylemler** altında **Seçili görevi düzenle** seçeneğini kullanın. Zamanlanmış görevlerde panel içi düzenleyiciyle **Başlık**, **Hedef**, **Notlar** ve zamanlama ölçütlerini değiştirebilirsiniz. Tek seferlik görevlerde ortak form, ilk başlatmadan önce kilitli olmayan hazırlık alanlarını, başlatmadan sonra da izin verildiği yerde hedefi ve notları düzenlemenizi sağlar. Kilitli alanların yanındaki açıklamalar kısıtlamayı belirtir.
 
 Silmeden önce işi durdurun. Tek seferlik Görev onaydan sonra kaldırılır; **Bir daha sorma** soruyu, **Ayarlar → Genel** bölümünde **Bir görevi silmeden önce onay iste** seçeneğini yeniden açana kadar atlar. Programı silmek önce gelecek başlatmaları kapatır.
 

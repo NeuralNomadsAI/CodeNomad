@@ -135,15 +135,12 @@ fn build_shortcut_picker<S: 'static>(
             panel.set_calendar_schedule_picker(None);
         }
     })
-    .on_choose(move |state: &mut S, value, tx| {
+    .on_choose_index(move |state: &mut S, option_index, _, tx| {
         if let Some(panel) = choose_owner.get(state).0
             && let Some(schedule) = panel.calendar_criteria_mut()
         {
             schedule.open_picker = None;
-            if let Some(chosen) = CronShortcut::ALL
-                .iter()
-                .copied()
-                .find(|s| t(s.label_key()) == value)
+            if let Some(&chosen) = CronShortcut::ALL.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 row.select_cron_shortcut(chosen);
@@ -199,12 +196,12 @@ fn build_hours_picker<S: 'static>(
             panel.set_calendar_schedule_picker(None);
         }
     })
-    .on_choose(move |state: &mut S, value, _| {
+    .on_choose_index(move |state: &mut S, option_index, _, _| {
         if let Some(panel) = choose_owner.get(state).0
             && let Some(schedule) = panel.calendar_criteria_mut()
         {
             schedule.open_picker = None;
-            if let Ok(every) = value.parse::<u8>()
+            if let Some(&every) = HOUR_INTERVALS.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 row.set_shortcut_hours(every);

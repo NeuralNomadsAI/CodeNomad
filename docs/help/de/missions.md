@@ -68,9 +68,9 @@ Legen Sie Vorgaben für **Alle Missionen** oder ein bestimmtes Playbook fest. Je
 
 Ist der automatische Start einer einmaligen Mission unbestätigt, wählen Sie vor einem erneuten Versuch **Status prüfen** bei der erstellten Mission.
 
-### Koordinator mit /goal aktiv halten {#coordinator-goal}
+### Koordinator-`/goal` {#coordinator-goal}
 
-**Koordinator mit /goal aktiv halten** ist standardmäßig ausgeschaltet. Bei einer einmaligen Mission stellen Sie es im Erstellungsformular ein. Bei einer geplanten Mission erstellen Sie sie über **Zeitplan** und aktivieren es danach über **Ausgewählte Mission bearbeiten** für zukünftige Starts. Ist es aktiviert, setzt der Start der Mission OpenCode-`/goal` für den Koordinator. Pausieren und Fortsetzen der Mission pausiert und reaktiviert das Ziel; Beenden oder Stoppen löscht es. Während die Mission läuft, setzt Missions ein durch einen OpenCode-Neustart pausiertes Ziel bis zu dreimal automatisch fort. Danach bleibt das Ziel pausiert. Bei aktivierten OpenCode-Automationen funktioniert die Wiederaufnahme auch bei geschlossenem CodeNomad. Manuelle Pausen sowie Pausen wegen Stillstands oder Rundenlimit bleiben bestehen. Zielstatus und Aktionen stehen in der Missionsübersicht.
+Beim Start einer einmaligen Mission oder beim Auslösen eines geplanten Durchlaufs setzt Missions automatisch OpenCode-`/goal` für den Koordinator. Pausieren und Fortsetzen der Mission pausiert und reaktiviert das Ziel; Beenden oder Stoppen löscht es. Während die Mission läuft, setzt Missions ein durch einen OpenCode-Neustart pausiertes Ziel bis zu dreimal automatisch fort. Danach bleibt das Ziel pausiert. Bei aktivierten OpenCode-Automationen funktioniert die Wiederaufnahme auch bei geschlossenem CodeNomad. Manuelle Pausen sowie Pausen wegen Stillstands oder Rundenlimit bleiben bestehen. Zielstatus und Aktionen stehen in der Missionsübersicht.
 
 ## Zeitplanung {#daily-schedules}
 
@@ -178,7 +178,7 @@ Nach Unterbrechung oder Fehler kann eine einmalige Mission **Unterbrochene Missi
 
 Die Aufgabenunterhaltungs-Bereinigung ist eine Option einmaliger Missionen. Das Löschen nativer Zeitpläne erhält ihre Unterhaltungen.
 
-Wählen Sie unter **Weitere Aktionen** den Eintrag **Ausgewählte Mission bearbeiten**. Für eine geplante Mission können Sie direkt im Panel **Titel**, **Ziel**, **Notizen**, **Koordinator mit /goal aktiv halten** und die Zeitkriterien ändern. Bei einmaligen Missionen können Sie im gemeinsamen Formular vor dem ersten Start die freigegebenen Vorbereitungsfelder und danach, soweit zulässig, Ziel und Notizen ändern. Hinweise neben gesperrten Feldern erklären die Einschränkung.
+Wählen Sie unter **Weitere Aktionen** den Eintrag **Ausgewählte Mission bearbeiten**. Für eine geplante Mission können Sie direkt im Panel **Titel**, **Ziel**, **Notizen** und die Zeitkriterien ändern. Bei einmaligen Missionen können Sie im gemeinsamen Formular vor dem ersten Start die freigegebenen Vorbereitungsfelder und danach, soweit zulässig, Ziel und Notizen ändern. Hinweise neben gesperrten Feldern erklären die Einschränkung.
 
 Arbeit vor dem Löschen stoppen. Eine einmalige Mission wird nach einer Rückfrage entfernt; **Nicht mehr fragen** überspringt sie, bis Sie **Vor dem Löschen einer Mission nachfragen** unter **Einstellungen → Allgemein** wieder aktivieren. Zeitplan-Löschen schließt zuerst zukünftige Starts.
 

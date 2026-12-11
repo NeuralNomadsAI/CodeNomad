@@ -312,15 +312,12 @@ fn criterion_card<S: 'static>(
             panel.set_calendar_schedule_picker(None);
         }
     })
-    .on_choose(move |state: &mut S, value, _| {
+    .on_choose_index(move |state: &mut S, option_index, _, _| {
         if let Some(panel) = kind_choose_owner.get(state).0
             && let Some(schedule) = panel.calendar_criteria_mut()
         {
             schedule.open_picker = None;
-            if let Some(next) = CriterionKind::ALL
-                .iter()
-                .copied()
-                .find(|kind| t(kind.label_key()) == value)
+            if let Some(&next) = CriterionKind::ALL.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 row.switch_kind(next, &schedule.default_zone);
@@ -599,15 +596,12 @@ fn build_provider_picker<S: 'static>(
             panel.set_calendar_schedule_picker(None);
         }
     })
-    .on_choose(move |state: &mut S, value, _| {
+    .on_choose_index(move |state: &mut S, option_index, _, _| {
         if let Some(panel) = choose_owner.get(state).0
             && let Some(schedule) = panel.calendar_criteria_mut()
         {
             schedule.open_picker = None;
-            if let Some(provider) = ALL_PROVIDERS
-                .iter()
-                .copied()
-                .find(|p| t(provider_label_key(*p)) == value)
+            if let Some(&provider) = ALL_PROVIDERS.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 row.provider = provider;
@@ -653,15 +647,12 @@ fn build_event_picker<S: 'static>(
             panel.set_calendar_schedule_picker(None);
         }
     })
-    .on_choose(move |state: &mut S, value, _| {
+    .on_choose_index(move |state: &mut S, option_index, _, _| {
         if let Some(panel) = choose_owner.get(state).0
             && let Some(schedule) = panel.calendar_criteria_mut()
         {
             schedule.open_picker = None;
-            if let Some(event) = ALL_EVENTS
-                .iter()
-                .copied()
-                .find(|e| t(repository_event_key(provider, *e)) == value)
+            if let Some(&event) = ALL_EVENTS.get(option_index)
                 && let Some(row) = schedule.criteria.get_mut(index)
             {
                 row.event = event;

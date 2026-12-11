@@ -1183,3 +1183,47 @@ fn title_only_edit_of_unprojectable_and_projectable_calendars_sends_no_launch() 
     assert!(template_only_req.configuration.profiles.is_none());
     assert!(template_only_req.configuration.launch.is_none());
 }
+
+#[test]
+fn shortcut_picker_selects_by_index_across_non_default_locale() {
+    use super::cron_shortcut::CronShortcut;
+    use crate::missions::one_time::Mode;
+
+    let mut panel = test_panel("http://127.0.0.1:1/");
+    panel.one_time.prefs_loaded = true;
+    panel.open_create_mission();
+    panel.schedule_new_mission();
+
+    // Render in French while the global/callback locale outside `with_locale` stays English.
+    let mut rt = Runtime::new(
+        (panel, TextEdit::new("")),
+        |state, _| {
+            crate::strings::with_locale("fr", || {
+                panel_view(&state.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (460.0, 900.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    // Open the shortcut picker and click option 1 ("Toutes les N heures" -> CronShortcut::Hours).
+    let (tx, ty) = rt
+        .find("mission-calendar-criterion-shortcut-0-trigger")
+        .expect("shortcut trigger");
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(0.02);
+
+    let (ox, oy) = rt.find("option1").expect("hours shortcut option");
+    rt.pointer_down(ox, oy);
+    rt.pointer_up(ox, oy);
+    rt.frame(0.02);
+
+    let Some(Mode::Create(draft)) = &rt.state.0.one_time.mode else {
+        panic!("expected create draft");
+    };
+    let row = &draft.calendar.as_ref().unwrap().schedule.criteria[0];
+    assert_eq!(row.cron_shortcut(), CronShortcut::Hours);
+    assert_eq!(row.primary.text, "0 */4 * * *");
+}

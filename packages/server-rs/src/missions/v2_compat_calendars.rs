@@ -1,6 +1,6 @@
 //! Projection of v3 scheduled Missions into the v2 `CalendarView` wire contract,
 //! enriched with live OpenCode Automation schedules (`nextDueAt`, `runCount`, `lastRunAt`).
-use super::v2_compat::{JS_MAX, normalize_template, schedules_from_launch_when, truncate_utf16};
+use super::v2_compat::{JS_MAX, normalize_template, rebuild_schedules_from_launch_when, truncate_utf16};
 use super::v3_rpc::{OpenedWorkspace, valid_id};
 use crate::{App, opencode, worktrees::fence};
 use axum::http::Method;
@@ -278,14 +278,6 @@ fn canonical_condition(cond: &Value, default_directory: Option<&str>) -> Option<
                 }
                 Value::String(t.to_owned())
             }
-            Value::Array(arr) if k == "paths" => Value::Array(
-                arr.iter()
-                    .map(|entry| match entry.as_str() {
-                        Some(s) => Value::String(s.trim().to_owned()),
-                        None => entry.clone(),
-                    })
-                    .collect(),
-            ),
             other => other.clone(),
         };
         out.insert(k.clone(), normalized);
@@ -299,15 +291,16 @@ fn canonical_condition(cond: &Value, default_directory: Option<&str>) -> Option<
     serde_json::to_string(&out).ok()
 }
 
-fn canonical_schedule_key(sched: &Value, default_directory: Option<&str>) -> Option<String> {
+fn canonical_schedule_key(sched: &Value, default_directory: Option<&str>, include_identity: bool) -> Option<String> {
     let obj = sched.as_object()?;
     let mut out = BTreeMap::new();
     for (k, v) in obj {
         if v.is_null()
             || matches!(
                 k.as_str(),
-                "id" | "name" | "automationID" | "checkpoints" | "lastTickAt" | "lastRunID" | "lastOutcome"
+                "automationID" | "checkpoints" | "lastTickAt" | "lastRunID" | "lastOutcome"
             )
+            || (!include_identity && matches!(k.as_str(), "id" | "name"))
         {
             continue;
         }
@@ -334,20 +327,24 @@ fn canonical_schedule_key(sched: &Value, default_directory: Option<&str>) -> Opt
     serde_json::to_string(&out).ok()
 }
 
-fn schedules_round_trip_equal(stored: &[Value], rebuilt: &[Value], default_directory: Option<&str>) -> bool {
+pub(super) fn canonical_schedule_content_key(sched: &Value, default_directory: Option<&str>) -> Option<String> {
+    canonical_schedule_key(sched, default_directory, false)
+}
+
+pub(super) fn schedules_round_trip_equal(stored: &[Value], rebuilt: &[Value], default_directory: Option<&str>) -> bool {
     if stored.len() != rebuilt.len() || stored.is_empty() {
         return false;
     }
     let Some(mut stored_keys) = stored
         .iter()
-        .map(|s| canonical_schedule_key(s, default_directory))
+        .map(|s| canonical_schedule_key(s, default_directory, true))
         .collect::<Option<Vec<_>>>()
     else {
         return false;
     };
     let Some(mut rebuilt_keys) = rebuilt
         .iter()
-        .map(|s| canonical_schedule_key(s, default_directory))
+        .map(|s| canonical_schedule_key(s, default_directory, true))
         .collect::<Option<Vec<_>>>()
     else {
         return false;
@@ -408,7 +405,7 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
     }
     let mut when = cron_items;
     when.extend(event_items);
-    let rebuilt = schedules_from_launch_when(&when, None);
+    let rebuilt = rebuild_schedules_from_launch_when(&when, None, Some(schedules), default_directory);
     if !schedules_round_trip_equal(schedules, &rebuilt, default_directory) {
         return None;
     }

@@ -68,9 +68,9 @@ Establece valores por defecto para **Todas las misiones** o un guion concreto. C
 
 Si el inicio automático de una Misión de una sola ejecución no se confirma, usa **Comprobar estado** en la Misión creada antes de reintentar.
 
-### Mantener activo al coordinador con /goal {#coordinator-goal}
+### `/goal` del coordinador {#coordinator-goal}
 
-**Mantener activo al coordinador con /goal** está desactivado por defecto. Para una misión única, configúralo en el formulario de creación. Para una programada, créala con **Horario** y luego usa **Editar la misión seleccionada** para activarlo en lanzamientos futuros. Si está activado, iniciar la misión activa `/goal` de OpenCode para el coordinador. Pausar o reanudar la misión hace lo mismo con el objetivo; finalizarla o detenerla lo elimina. Mientras la misión está en ejecución, Misiones reanuda automáticamente hasta tres veces un objetivo pausado por un reinicio de OpenCode. A partir de entonces, el objetivo sigue en pausa. La recuperación funciona con CodeNomad cerrado si las automatizaciones de OpenCode están activadas. Se conservan las pausas manuales, por bloqueo o por límite de rondas. El estado y los controles del objetivo aparecen en el resumen de la misión.
+Iniciar una misión única o lanzar una pasada programada activa automáticamente `/goal` de OpenCode para el coordinador. Pausar o reanudar la misión hace lo mismo con el objetivo; finalizarla o detenerla lo elimina. Mientras la misión está en ejecución, Misiones reanuda automáticamente hasta tres veces un objetivo pausado por un reinicio de OpenCode. A partir de entonces, el objetivo sigue en pausa. La recuperación funciona con CodeNomad cerrado si las automatizaciones de OpenCode están activadas. Se conservan las pausas manuales, por bloqueo o por límite de rondas. El estado y los controles del objetivo aparecen en el resumen de la misión.
 
 ## Programación {#daily-schedules}
 
@@ -178,7 +178,7 @@ Una misión puntual interrumpida o fallida puede ofrecer **Recuperar la misión 
 
 La limpieza de conversaciones de tareas es una opción de Misiones puntuales. Eliminar programaciones nativas conserva sus conversaciones.
 
-Elige **Editar la misión seleccionada** en **Más acciones**. Para una misión programada, el editor del panel permite cambiar **Título**, **Objetivo**, **Notas**, **Mantener activo al coordinador con /goal** y los criterios de programación. Para una misión única, el formulario compartido permite editar los campos de preparación desbloqueados antes del primer lanzamiento y, cuando se permita, el objetivo y las notas después. Las explicaciones junto a los campos bloqueados indican la restricción.
+Elige **Editar la misión seleccionada** en **Más acciones**. Para una misión programada, el editor del panel permite cambiar **Título**, **Objetivo**, **Notas** y los criterios de programación. Para una misión única, el formulario compartido permite editar los campos de preparación desbloqueados antes del primer lanzamiento y, cuando se permita, el objetivo y las notas después. Las explicaciones junto a los campos bloqueados indican la restricción.
 
 Detén el trabajo antes de eliminarlo. La Misión puntual se elimina tras una confirmación; **No volver a preguntar** la omite hasta que reactives **Confirmar antes de eliminar una misión** en **Configuración → General**. Eliminar programación cierra primero futuros inicios.
 
