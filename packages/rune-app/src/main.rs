@@ -350,8 +350,12 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         || s.reader
             .as_ref()
             .is_some_and(chat::reader::Reader::provisional);
-    let chat = !timeline::input_precedes_admission(s, tx)
-        && chat::events::poll_chat_for_window(s, 64, defer_reader_sync, tx.clock());
+    let chat_poll = if timeline::input_precedes_admission(s, tx) {
+        chat::events::ChatPoll::default()
+    } else {
+        chat::events::poll_chat_for_window(s, 64, defer_reader_sync, tx.clock())
+    };
+    let chat = chat_poll.changed;
     if chat
         && (loading_or_provisional
             || s.phase == Phase::Loading
@@ -368,9 +372,10 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         );
     }
     shell::notifications::collect(s, workspace::notification_target);
-    if s.reader
-        .as_ref()
-        .is_some_and(chat::reader::Reader::has_deferred_sync)
+    if chat_poll.has_more
+        || s.reader
+            .as_ref()
+            .is_some_and(chat::reader::Reader::has_deferred_sync)
     {
         tx.wake_after(std::time::Duration::ZERO);
     }

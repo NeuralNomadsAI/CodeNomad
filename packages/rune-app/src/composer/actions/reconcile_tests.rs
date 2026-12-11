@@ -222,12 +222,7 @@ fn scroll_rollback_after_trimmed_sync_never_confirms_unconfirmed_optimistic_prom
             },
         ))
         .unwrap();
-    assert!(crate::chat::events::poll_chat_for_window(
-        &mut rt.state,
-        64,
-        false,
-        0.0,
-    ));
+    assert!(crate::chat::events::poll_chat_for_window(&mut rt.state, 64, false, 0.0).changed);
     assert_eq!(rt.state.composer.optimistic_id(), None);
     assert_eq!(rt.state.composer.unconfirmed_id(), Some(id.as_str()));
 
@@ -290,12 +285,7 @@ fn scroll_rollback_preserves_online_phase_and_reader_send_barrier() {
             },
         ))
         .unwrap();
-    assert!(crate::chat::events::poll_chat_for_window(
-        &mut rt.state,
-        64,
-        false,
-        0.0,
-    ));
+    assert!(crate::chat::events::poll_chat_for_window(&mut rt.state, 64, false, 0.0).changed);
     assert!(rt.state.phase == Phase::Ready);
     assert!(!rt.state.stream_offline);
 
@@ -313,12 +303,7 @@ fn scroll_rollback_preserves_online_phase_and_reader_send_barrier() {
     // must end the offline exception before the replacement ReaderSync clears resume_pending.
     out.try_send(crate::transport::Event::ConnectionLost)
         .unwrap();
-    assert!(crate::chat::events::poll_chat_for_window(
-        &mut rt.state,
-        64,
-        false,
-        0.0,
-    ));
+    assert!(crate::chat::events::poll_chat_for_window(&mut rt.state, 64, false, 0.0).changed);
     assert!(matches!(
         rt.state.phase,
         Phase::StreamDisconnected { running: false }
@@ -332,23 +317,13 @@ fn scroll_rollback_preserves_online_phase_and_reader_send_barrier() {
         codenomad_client::settings::Owner::Config,
     ))
     .unwrap();
-    assert!(crate::chat::events::poll_chat_for_window(
-        &mut rt.state,
-        64,
-        false,
-        0.0,
-    ));
+    assert!(crate::chat::events::poll_chat_for_window(&mut rt.state, 64, false, 0.0).changed);
     assert!(rt.state.conversation_stream_connected);
     assert!(can_send(&rt.state));
 
     out.try_send(crate::transport::Event::AgentHint(true))
         .unwrap();
-    assert!(crate::chat::events::poll_chat_for_window(
-        &mut rt.state,
-        64,
-        false,
-        0.0,
-    ));
+    assert!(crate::chat::events::poll_chat_for_window(&mut rt.state, 64, false, 0.0).changed);
     assert!(rt.state.stream_offline);
     assert!(rt.state.conversation_stream_connected);
     assert!(rt.state.reader.as_ref().unwrap().is_resuming());
@@ -364,12 +339,7 @@ fn scroll_rollback_preserves_online_phase_and_reader_send_barrier() {
     // resume_pending armed until the replacement ReaderSync installs.
     out.try_send(crate::transport::Event::UpstreamReady)
         .unwrap();
-    assert!(crate::chat::events::poll_chat_for_window(
-        &mut rt.state,
-        64,
-        false,
-        0.0,
-    ));
+    assert!(crate::chat::events::poll_chat_for_window(&mut rt.state, 64, false, 0.0).changed);
     assert!(rt.state.stream_offline);
     assert!(rt.state.reader.as_ref().unwrap().is_resuming());
     assert!(rt.state.reader.as_ref().unwrap().blocks_send());
@@ -393,12 +363,7 @@ fn scroll_rollback_preserves_online_phase_and_reader_send_barrier() {
             },
         ))
         .unwrap();
-    assert!(crate::chat::events::poll_chat_for_window(
-        &mut rt.state,
-        64,
-        false,
-        0.0,
-    ));
+    assert!(crate::chat::events::poll_chat_for_window(&mut rt.state, 64, false, 0.0).changed);
     assert!(rt.state.phase == Phase::Ready);
     assert!(!rt.state.stream_offline);
     assert!(!rt.state.reader.as_ref().unwrap().is_resuming());
