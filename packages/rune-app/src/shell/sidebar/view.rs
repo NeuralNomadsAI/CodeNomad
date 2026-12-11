@@ -321,9 +321,11 @@ pub fn view(
         .as_ref()
         .filter(|(_, _, row_compact_desktop)| compact_actions || *row_compact_desktop)
         .and_then(|(id, _, row_compact_desktop)| {
-            rows.iter()
-                .find(|entry| entry.id == *id)
-                .map(|entry| (entry, *row_compact_desktop))
+            rows.iter().find(|entry| entry.id == *id).and_then(|entry| {
+                let row_has_compact_trigger =
+                    compact_actions || super::row_has_compact_desktop_trigger(s, &entry.id);
+                row_has_compact_trigger.then_some((entry, *row_compact_desktop))
+            })
         })
         .and_then(|(entry, row_compact_desktop)| {
             let id = entry.id.as_str();

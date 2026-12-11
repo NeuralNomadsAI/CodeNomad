@@ -241,6 +241,7 @@ pub(crate) struct Host {
         std::cell::RefCell<Option<crate::shell::sidebar::ProjectionCache>>,
     selected_sessions: HashSet<String>,
     pub(super) selection_sweep: rune_theme_codenomad::toggle_sweep::Sweep<Vec<String>>,
+    pub(super) badge_sweep: rune_theme_codenomad::toggle_sweep::Sweep<String>,
     last_active_session: Option<String>,
     last_expand_attempt: Option<ExpandAttemptKey>,
     auto_page: Option<AutoPageFlight>,
@@ -298,6 +299,7 @@ impl Host {
         self.projection_cache.borrow_mut().take();
         self.selected_sessions.clear();
         self.selection_sweep = Default::default();
+        self.badge_sweep = Default::default();
         self.last_active_session = last_active;
         self.last_expand_attempt = None;
         self.auto_page = None;

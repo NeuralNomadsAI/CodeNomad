@@ -503,6 +503,7 @@ fn sidebar_hides_permanent_form_and_refresh_and_exposes_desktop_and_phone_action
     settle(&mut phone_rt);
     phone_rt.update(|s, tx| {
         let _ = crate::launcher::poll(s, tx);
+        let _ = crate::launcher::poll_session_menu(s, tx);
     });
     settle(&mut phone_rt);
     assert!(

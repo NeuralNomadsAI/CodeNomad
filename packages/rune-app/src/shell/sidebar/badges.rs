@@ -51,6 +51,19 @@ fn format_retrying_badge(
     (label, tooltip)
 }
 
+pub(super) fn row_has_badge(s: &State, id: &str) -> bool {
+    if workspace::session_badge_state(s, id).is_some() {
+        return true;
+    }
+    let active_chat = workspace::active_session(s) == Some(id) && !s.screen.is_launcher();
+    active_chat
+        && (s.phase == Phase::Streaming
+            || s.phase.reconnecting()
+            || s.agent.as_ref().is_some_and(|a| {
+                a.has_own_permissions() || a.has_own_forms() || (a.online && a.running)
+            }))
+}
+
 pub(super) fn row_badge_info(
     s: &State,
     id: &str,

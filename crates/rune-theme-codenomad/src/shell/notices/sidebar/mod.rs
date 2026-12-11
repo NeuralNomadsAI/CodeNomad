@@ -16,7 +16,10 @@ pub use crate::list_row::RowActionTone;
 pub use crate::shell::dialogs::{
     DELETE_CANCEL, DELETE_CONFIRM, DELETE_DIALOG, RENAME_CANCEL, RENAME_CONFIRM, RENAME_DIALOG,
 };
-pub use badges::{ClearAction, SessionBadgeKind, session_archived_pill, session_status_pill};
+pub use badges::{
+    ClearAction, SessionBadgeKind, dim_session_status_pill, session_archived_pill,
+    session_status_pill,
+};
 pub use dialogs::{delete_dialog, rename_dialog};
 pub use filters::{
     SelectAllState, archive_filter_select, bulk_selection_bar, filter_favorites_toggle,

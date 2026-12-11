@@ -10,7 +10,12 @@ mod tests;
 mod view;
 
 pub(super) use focus::parse_row_focus_id;
+pub(crate) use projection::is_session_row_visible as row_visible;
 pub(super) use projection::{
     ProjectionCache, has_multiple_visible_sessions, visible_session_ids, visible_session_titles,
 };
 pub use view::view;
+
+pub(crate) fn row_has_compact_desktop_trigger(s: &crate::State, id: &str) -> bool {
+    badges::row_has_badge(s, id) || super::session_actions::is_archived(s, id)
+}

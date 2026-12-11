@@ -775,6 +775,13 @@ pub(in crate::shell) fn visible_session_ids(s: &State) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn is_session_row_visible(s: &State, id: &str) -> bool {
+    let Some(l) = s.screen.launcher() else {
+        return false;
+    };
+    visible_rows(s, l).0.iter().any(|row| row.id == id)
+}
+
 pub(in crate::shell) fn has_multiple_visible_sessions(s: &State) -> bool {
     let Some(l) = s.screen.launcher() else {
         return false;

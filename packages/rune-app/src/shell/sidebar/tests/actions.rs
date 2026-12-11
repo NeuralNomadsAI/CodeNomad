@@ -236,6 +236,7 @@ fn session_actions_favorite_rename_archive_and_confirmed_delete_work_end_to_end(
             rt.update(|s, tx| {
                 let _ = crate::launcher::poll(s, tx);
                 let _ = crate::shell::session_actions::poll(s, tx);
+                let _ = crate::launcher::poll_session_menu(s, tx);
             });
             rt.frame(1.0 / 60.0);
         }

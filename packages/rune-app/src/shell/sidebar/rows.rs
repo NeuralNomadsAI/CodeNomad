@@ -110,18 +110,47 @@ pub(super) fn session_list_items(
                             "sessionList.status.clearAriaLabel",
                             &[("status", badge_label.as_ref())],
                         );
-                        theme::session_status_pill(
+                        let clear_click: Rc<dyn Fn(&mut State, &mut Tx)> =
+                            Rc::new(move |s: &mut State, tx: &mut Tx| {
+                                if workspace::clear_session_badge(s, &clear_id) {
+                                    tx.instant();
+                                }
+                            });
+                        let mut pill = theme::session_status_pill(
                             &format!("session-status-{id}"),
                             kind,
                             badge_label.as_ref(),
                             Some(row_labels.status_clear),
                             Some(&clear_aria),
-                            Some(Rc::new(move |s: &mut State, tx: &mut Tx| {
-                                if workspace::clear_session_badge(s, &clear_id) {
-                                    tx.instant();
-                                }
-                            })),
-                        )
+                            Some(clear_click.clone()),
+                        );
+                        if !touch {
+                            if s.session_actions.badge_sweep.preview(&id) == Some(false) {
+                                pill = theme::dim_session_status_pill(pill);
+                            }
+                            let scope = s.input_scope.clone();
+                            pill = s.session_actions.badge_sweep.control(
+                                pill,
+                                "session-badge-clear",
+                                id.clone(),
+                                true,
+                                rune_theme_codenomad::toggle_sweep::Timing::OnRelease,
+                                move |s, tx| clear_click(s, tx),
+                                move |s: &mut State, ids, _value, tx| {
+                                    if !s.current_scope(&scope) {
+                                        return;
+                                    }
+                                    let mut any = false;
+                                    for session_id in ids {
+                                        any |= workspace::clear_session_badge(s, &session_id);
+                                    }
+                                    if any {
+                                        tx.instant();
+                                    }
+                                },
+                            );
+                        }
+                        pill
                     } else {
                         theme::session_status_pill::<State>(
                             &format!("session-status-{id}"),

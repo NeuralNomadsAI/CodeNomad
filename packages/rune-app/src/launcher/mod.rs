@@ -74,9 +74,9 @@ pub(crate) use connection::{
 };
 pub(super) use menus::current_recent_rows;
 pub(crate) use menus::{
-    dismiss_recent_menu, persist_recent_name, recent_menu_open, recent_menu_state,
-    remember_kept_recent, remember_sidecar_recent, remove_recent, remove_sidecar_recent,
-    rename_recent,
+    dismiss_recent_menu, persist_recent_name, poll_session_menu, recent_menu_open,
+    recent_menu_state, remember_kept_recent, remember_sidecar_recent, remove_recent,
+    remove_sidecar_recent, rename_recent,
 };
 pub(crate) use placement::place;
 use poll::apply_connected;
