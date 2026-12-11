@@ -265,10 +265,22 @@ fn retrying_countdown_formats_minutes_and_hours_readably() {
 
 #[test]
 fn pointer_sweep_clears_idle_and_interrupted_badges_and_hides_orphaned_desktop_menu() {
+    use rune::{Key, KeyEvent, Mods, TouchPhase};
+
     let mut s = ready_project_state();
     let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.client.record_session_children(
+        &project.id,
+        vec![codenomad_client::http::ChildSession {
+            id: "ses_child".into(),
+            title: "Child Session".into(),
+            parent_id: "ses_parent".into(),
+            updated: 500,
+        }],
+    );
     if let Some(l) = s.screen.launcher_mut() {
-        l.connection = Some(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+        l.connection = Some(backend.clone());
         l.sessions = vec![
             Session {
                 id: "ses_idle".into(),
@@ -282,8 +294,18 @@ fn pointer_sweep_clears_idle_and_interrupted_badges_and_hides_orphaned_desktop_m
                 id: "ses_work".into(),
                 title: "Working Session".into(),
             },
+            Session {
+                id: "ses_parent".into(),
+                title: "Parent Session".into(),
+            },
         ];
     }
+    crate::settings::fixture_config_doc(
+        &mut s,
+        serde_json::json!({"settings": {"keepUnseenSubagentIdleStatus": false}}),
+    );
+    crate::settings::fixture_state(&mut s, serde_json::json!({}));
+    crate::settings::fixture_backend(&mut s, backend);
     workspace::opened(&mut s, &project);
     workspace::fixture_session_marker(&mut s, "ses_idle", None, workspace::SessionRowStatus::Idle);
     workspace::fixture_session_marker(
@@ -298,11 +320,19 @@ fn pointer_sweep_clears_idle_and_interrupted_badges_and_hides_orphaned_desktop_m
         None,
         workspace::SessionRowStatus::Working,
     );
+    workspace::fixture_session_marker(
+        &mut s,
+        "ses_child",
+        Some("ses_parent"),
+        workspace::SessionRowStatus::Working,
+    );
 
     let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));
+    rt.poll = Some(crate::poll);
     settle(&mut rt);
 
-    // Sweep pointer from Idle pill across Interrupted and Working pills.
+    // 1. Timing::OnRelease defers clearing until pointer_up, then clears swept Idle/Interrupted
+    //    badges while preserving active Working.
     let (x0, y0) = rt.find("session-status-ses_idle").expect("idle pill");
     let (x1, y1) = rt.find("session-status-ses_int").expect("interrupted pill");
     let (x2, y2) = rt.find("session-status-ses_work").expect("working pill");
@@ -314,74 +344,156 @@ fn pointer_sweep_clears_idle_and_interrupted_badges_and_hides_orphaned_desktop_m
     rt.frame(1.0 / 60.0);
     rt.pointer_move(x2, y2);
     rt.frame(1.0 / 60.0);
+    assert!(
+        rt.find("session-status-ses_idle").is_some() && rt.find("session-status-ses_int").is_some(),
+        "Timing::OnRelease must keep swept badges mounted until pointer_up"
+    );
+    assert_eq!(
+        rt.state
+            .session_actions
+            .badge_sweep
+            .preview(&"ses_idle".to_owned()),
+        Some(false),
+        "swept starting badge must preview cleared state before release"
+    );
+    assert_eq!(
+        rt.state
+            .session_actions
+            .badge_sweep
+            .preview(&"ses_int".to_owned()),
+        Some(false),
+        "swept Interrupted badge must preview cleared state before release"
+    );
     rt.pointer_up(x2, y2);
     settle(&mut rt);
 
     assert!(
         rt.find("session-status-ses_idle").is_none(),
-        "pointer sweep must clear starting Idle badge"
+        "pointer sweep must clear starting Idle badge on release"
     );
     assert!(
         rt.find("session-status-ses_int").is_none(),
-        "pointer sweep must clear swept Interrupted badge"
+        "pointer sweep must clear swept Interrupted badge on release"
     );
     assert!(
         rt.find("session-status-ses_work").is_some(),
         "pointer sweep must preserve active Working badge"
     );
 
-    // Desktop row with badge uses compact overflow trigger; if the badge clears while that menu
-    // is open, the orphaned menu overlay and state must close rather than stay mounted or reopen.
+    // 2. Cancelled drag must not clear swept badges.
     rt.update(|s, _| {
         workspace::fixture_session_marker(s, "ses_idle", None, workspace::SessionRowStatus::Idle);
+        workspace::fixture_session_marker(
+            s,
+            "ses_int",
+            None,
+            workspace::SessionRowStatus::Interrupted,
+        );
     });
     settle(&mut rt);
-    let (rx, ry) = rt.find("session-ses_idle").expect("idle session row");
-    rt.pointer_move(rx, ry);
-    settle(&mut rt);
-    let trigger_key = "session-actions-ses_idle:trigger";
-    let menu_key = "session-actions-ses_idle:menu";
-    assert!(
-        rt.find(trigger_key).is_some(),
-        "desktop row with status badge should render compact overflow trigger"
+    let (x0, y0) = rt.find("session-status-ses_idle").expect("idle pill");
+    let (x1, y1) = rt.find("session-status-ses_int").expect("interrupted pill");
+    rt.pointer_move(x0, y0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x0, y0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x1, y1);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state
+            .session_actions
+            .badge_sweep
+            .preview(&"ses_int".to_owned()),
+        Some(false),
+        "active drag should enter sweep preview before cancellation"
     );
-    let (tx, ty) = rt.find(trigger_key).expect("overflow trigger");
-    rt.pointer_down(tx, ty);
-    rt.pointer_up(tx, ty);
+    rt.window_focus(false);
+    rt.frame(1.0 / 60.0);
+    rt.window_focus(true);
+    rt.pointer_up(x1, y1);
     settle(&mut rt);
+    assert!(
+        rt.find("session-status-ses_idle").is_some() && rt.find("session-status-ses_int").is_some(),
+        "cancelled drag must not clear swept badges"
+    );
+
+    // 3. Real crate::poll closes an open compact desktop menu on the same tick that
+    //    workspace::poll expires a subsession's Idle badge, returns focus to session-{id},
+    //    and never ghost-reopens when a badge later returns.
+    rt.update(|s, _| {
+        crate::shell::session_actions::toggle_expanded(s, "ses_parent".into());
+        workspace::fixture_session_marker(
+            s,
+            "ses_child",
+            Some("ses_parent"),
+            workspace::SessionRowStatus::Idle,
+        );
+    });
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("session-ses_child", true));
+    settle(&mut rt);
+    let right = KeyEvent {
+        key: Key::Right,
+        mods: Mods::default(),
+    };
+    rt.key(right.clone());
+    settle(&mut rt);
+    rt.key_up(right.clone());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.focused && el.key.as_deref() == Some("session-status-ses_child")),
+        "first Right arrow from a clearable-badged row must focus its status clear button"
+    );
+    rt.key(right.clone());
+    settle(&mut rt);
+    rt.key_up(right);
+    let trigger_key = "session-actions-ses_child:trigger";
+    let menu_key = "session-actions-ses_child:menu";
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.focused && el.key.as_deref() == Some(trigger_key)),
+        "second Right arrow from a clearable-badged desktop row must focus its compact overflow trigger"
+    );
+    let enter = KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    };
+    rt.key(enter.clone());
+    settle(&mut rt);
+    rt.key_up(enter);
     assert!(
         rt.find(menu_key).is_some(),
-        "clicking overflow trigger should open session action menu"
+        "Enter on the compact overflow trigger must open the session action menu"
     );
-    rt.update(|s, _| {
-        assert!(workspace::clear_session_badge(s, "ses_idle"));
-    });
-    settle(&mut rt);
-    assert!(
-        rt.find(trigger_key).is_none(),
-        "clearing the badge returns the desktop row to inline actions"
-    );
-    assert!(
-        rt.find(menu_key).is_none(),
-        "clearing the badge must not leave an orphaned session menu overlay mounted"
-    );
-    rt.update(|s, tx| {
-        crate::launcher::poll(s, tx);
-    });
-    settle(&mut rt);
+    // Advance past the 5s subagent Idle expiry in a single tick driven by crate::poll:
+    // workspace::poll expires the badge and poll_session_menu must close the menu on that tick.
+    rt.frame(6.0);
     assert!(
         rt.state
             .screen
             .launcher()
             .is_some_and(|l| l.open_session_menu.is_none()),
-        "poll must clear open_session_menu when the compact trigger disappears"
+        "crate::poll must clear open_session_menu on the same tick workspace::poll expires the badge"
+    );
+    assert!(
+        rt.find(trigger_key).is_none() && rt.find(menu_key).is_none(),
+        "expiring the badge must unmount both compact trigger and orphaned menu overlay"
+    );
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.focused && el.key.as_deref() == Some("session-ses_child")),
+        "closing an orphaned compact menu on a still-visible row must return focus to session-{{id}}"
     );
     // Re-appearing badge later must not ghost-reopen the dismissed menu.
     rt.update(|s, _| {
         workspace::fixture_session_marker(
             s,
-            "ses_idle",
-            None,
+            "ses_child",
+            Some("ses_parent"),
             workspace::SessionRowStatus::Working,
         );
     });
@@ -389,5 +501,107 @@ fn pointer_sweep_clears_idle_and_interrupted_badges_and_hides_orphaned_desktop_m
     assert!(
         rt.find(menu_key).is_none(),
         "a subsequent badge on the same row must not reopen the dismissed menu"
+    );
+
+    // 4a. Collapsing the parent of a row with an open menu must close the menu without ghost-reopen.
+    let (cx, cy) = rt.find("session-ses_child").expect("visible child row");
+    rt.pointer_move(cx, cy);
+    settle(&mut rt);
+    let child_trigger = "session-actions-ses_child:trigger";
+    let child_menu = "session-actions-ses_child:menu";
+    let (ctx, cty) = rt.find(child_trigger).expect("child overflow trigger");
+    rt.pointer_down(ctx, cty);
+    rt.pointer_up(ctx, cty);
+    settle(&mut rt);
+    assert!(rt.find(child_menu).is_some(), "child menu must open");
+    rt.update(|s, _| {
+        crate::shell::session_actions::toggle_expanded(s, "ses_parent".into());
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.find(child_menu).is_none()
+            && rt
+                .state
+                .screen
+                .launcher()
+                .is_some_and(|l| l.open_session_menu.is_none()),
+        "collapsing the parent must clear open_session_menu for hidden child rows"
+    );
+    rt.update(|s, _| {
+        crate::shell::session_actions::toggle_expanded(s, "ses_parent".into());
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find(child_menu).is_none(),
+        "re-expanding the parent must not ghost-reopen the closed child menu"
+    );
+
+    // 4b. Filtering out a row with an open menu must close the menu without ghost-reopen.
+    let (wx, wy) = rt.find("session-ses_work").expect("working row");
+    rt.pointer_move(wx, wy);
+    settle(&mut rt);
+    let work_trigger = "session-actions-ses_work:trigger";
+    let work_menu = "session-actions-ses_work:menu";
+    let (wtx, wty) = rt.find(work_trigger).expect("working overflow trigger");
+    rt.pointer_down(wtx, wty);
+    rt.pointer_up(wtx, wty);
+    settle(&mut rt);
+    assert!(rt.find(work_menu).is_some(), "working row menu must open");
+    rt.update(|s, _| {
+        let l = s.screen.launcher_mut().unwrap();
+        l.show_search = true;
+        l.search = rune::edit::TextEdit::new("Idle Session");
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.find(work_menu).is_none()
+            && rt
+                .state
+                .screen
+                .launcher()
+                .is_some_and(|l| l.open_session_menu.is_none()),
+        "filtering out a row must clear open_session_menu"
+    );
+    rt.update(|s, _| {
+        let l = s.screen.launcher_mut().unwrap();
+        l.show_search = false;
+        l.search = rune::edit::TextEdit::new("");
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find(work_menu).is_none(),
+        "clearing the filter must not ghost-reopen the dismissed menu"
+    );
+
+    // 5. Touch drag and touch mode must not sweep-clear badges.
+    let (x0, y0) = rt.find("session-status-ses_idle").expect("idle pill");
+    let (x1, y1) = rt.find("session-status-ses_int").expect("interrupted pill");
+    rt.touch(1, TouchPhase::Started, x0, y0, 0.01);
+    rt.frame(1.0 / 60.0);
+    rt.touch(1, TouchPhase::Moved, x1, y1, 0.02);
+    rt.frame(1.0 / 60.0);
+    rt.touch(1, TouchPhase::Ended, x1, y1, 0.03);
+    settle(&mut rt);
+    assert!(
+        rt.find("session-status-ses_idle").is_some() && rt.find("session-status-ses_int").is_some(),
+        "touch gesture must not sweep-clear badges"
+    );
+    rt.update(|s, _| s.shell.touch_override = true);
+    settle(&mut rt);
+    let (tx0, ty0) = rt.find("session-status-ses_idle").expect("touch idle pill");
+    let (tx1, ty1) = rt
+        .find("session-status-ses_int")
+        .expect("touch interrupted pill");
+    rt.pointer_move(tx0, ty0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(tx0, ty0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(tx1, ty1);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(tx1, ty1);
+    settle(&mut rt);
+    assert!(
+        rt.find("session-status-ses_idle").is_some() && rt.find("session-status-ses_int").is_some(),
+        "touch mode must not attach pointer sweep clearing to status badges"
     );
 }

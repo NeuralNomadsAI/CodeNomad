@@ -80,7 +80,7 @@ fn has_known_session(l: &Launcher, id: &str) -> bool {
             .is_some_and(|(backend, project)| backend.session_parent_id(project, id).is_some())
 }
 
-pub(super) fn poll_session_menu(s: &mut State, tx: &mut Tx) -> bool {
+pub(crate) fn poll_session_menu(s: &mut State, tx: &mut Tx) -> bool {
     let focused_row = tx
         .focused()
         .and_then(|key| parse_session_row_focus(key).map(|(id, _)| id))
@@ -109,26 +109,32 @@ pub(super) fn poll_session_menu(s: &mut State, tx: &mut Tx) -> bool {
         .launcher()
         .and_then(|l| l.open_session_menu.clone());
     if let Some((id, opened_on_touch, opened_row_compact)) = open {
+        let row_visible = s.screen.launcher().is_some_and(|l| {
+            l.connection.is_some()
+                && !l.authentication_required
+                && l.project.is_some()
+                && crate::shell::sidebar_row_visible(s, &id)
+        });
         let row_compact =
             opened_row_compact && crate::shell::sidebar_row_has_compact_desktop_trigger(s, &id);
         let compact = opened_on_touch || row_compact || s.shell.floating_sessions().is_some();
-        let keep = s.shell.visible(0)
-            && compact
-            && s.screen.launcher().is_some_and(|l| {
-                l.connection.is_some()
-                    && !l.authentication_required
-                    && l.project.is_some()
-                    && has_known_session(l, &id)
-            });
+        let keep = s.shell.visible(0) && compact && row_visible;
         if !keep {
-            rune_theme_codenomad::action_menu::clear(
-                s,
-                session_menu_state,
-                &format!("session-actions-{id}"),
-                tx,
-            );
+            let menu_key = format!("session-actions-{id}");
+            let focus_in_menu = tx.focused().is_some_and(|key| {
+                key == format!("{menu_key}:trigger")
+                    || key == format!("{menu_key}:menu")
+                    || key.starts_with(&format!("{menu_key}:item:"))
+            });
+            rune_theme_codenomad::action_menu::clear(s, session_menu_state, &menu_key, tx);
             if let Some(l) = s.screen.launcher_mut() {
                 l.open_session_menu = None;
+            }
+            if s.shell.visible(0) && row_visible && focus_in_menu {
+                tx.focus(format!("session-{id}"), tx.focus_visible());
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.focused_session_row = Some(id);
+                }
             }
             changed = true;
         }

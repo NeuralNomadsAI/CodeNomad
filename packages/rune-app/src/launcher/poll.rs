@@ -50,13 +50,11 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         | disconnected::poll(s, tx)
         | sidecars_started;
     let save_changed = menus::poll_recent_save(s) | menus::poll_sidecar_recent_save(s);
-    let session_menu_changed = menus::poll_session_menu(s, tx);
     let search_changed = search::poll(s);
     if search_changed {
         crate::shell::session_actions::prune_filtered_selection(s);
     }
     let browser_changed = menu_changed
-        | session_menu_changed
         | save_changed
         | search_changed
         | (cfg!(target_arch = "wasm32") && linked::poll(s));

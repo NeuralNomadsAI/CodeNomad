@@ -489,6 +489,7 @@ fn hovering_subsession_keeps_inline_actions_across_launcher_poll() {
     for _ in 0..4 {
         rt.update(|s, tx| {
             let _ = crate::launcher::poll(s, tx);
+            let _ = crate::launcher::poll_session_menu(s, tx);
         });
         settle(&mut rt);
     }
