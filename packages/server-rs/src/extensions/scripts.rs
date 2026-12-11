@@ -749,12 +749,22 @@ pub(super) fn valid_integration_id(raw: &str) -> bool {
         && bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
+/// Removes host-local loopback viewport descriptors before returning a viewport call answer over
+/// remote HTTPS so remote clients stay on `/viewport-frame` and never learn loopback ports/tokens.
+fn strip_host_loopback_endpoints(output: &mut Value) {
+    if let Some(obj) = output.as_object_mut() {
+        obj.remove("direct_stream");
+        obj.remove("local_rgba");
+    }
+}
+
 async fn call(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
     Path(id): Path<String>,
     req: Request,
 ) -> Response {
+    let remote = crate::auth::tls::https_only(&req).is_some();
     let work = async {
         let bytes = payload_bytes(req, super::script_notes::SET_REQUEST_BYTES).await?;
         let p: Call =
@@ -903,7 +913,11 @@ async fn call(
                     json!({"status": "unavailable"})
                 } else {
                     let body: Value = super::scripts_integration::read_json_bounded(resp, 16 * 1024 * 1024).await?;
-                    body.get("output").cloned().unwrap_or(body)
+                    let mut output = body.get("output").cloned().unwrap_or(body);
+                    if remote {
+                        strip_host_loopback_endpoints(&mut output);
+                    }
+                    output
                 }
             }
             mode => {
@@ -1423,6 +1437,19 @@ mod tests {
         assert!(valid_integration_id("usd"));
         assert!(!valid_integration_id("../usd"));
         assert_eq!(permission("process.run"), None);
+    }
+
+    #[test]
+    fn strip_host_loopback_endpoints_removes_only_loopback_descriptors() {
+        let mut out = json!({
+            "status": "ready",
+            "width": 800,
+            "height": 600,
+            "direct_stream": {"port": 49152, "token": "secret"},
+            "local_rgba": {"port": 49153, "path": "/api/frame", "token": "secret2"},
+        });
+        strip_host_loopback_endpoints(&mut out);
+        assert_eq!(out, json!({"status": "ready", "width": 800, "height": 600}));
     }
 }
 

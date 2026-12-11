@@ -37,6 +37,10 @@ pub(super) fn open_work_item(url: &str, done: Completer, tx: &mut Tx) {
     done.complete(status);
 }
 
+fn backend_is_local_loopback(backend: &Backend) -> bool {
+    !backend.client.relayed() && codenomad_client::http::is_loopback_http_url(&backend.base)
+}
+
 fn cancel_requests(requests: Vec<Request>) {
     for request in requests {
         match request {
@@ -353,6 +357,7 @@ impl Services for Lent {
                 })));
                 return;
             }
+            let prefer_rgba = backend_is_local_loopback(&backend);
             platform::spawn(async move {
                 let fetched = backend
                     .fetch_panel_viewport_frame(
@@ -360,7 +365,7 @@ impl Services for Lent {
                         &digest,
                         session.as_deref(),
                         input.to_json(),
-                        true,
+                        prefer_rgba,
                     )
                     .await
                     .ok();
@@ -440,6 +445,7 @@ impl Services for Lent {
             (key, *epoch)
         });
         let stream_session = session.clone();
+        let allow_direct = backend_is_local_loopback(&backend);
         platform::spawn(async move {
             let answer = backend
                 .call_panel_script(
@@ -457,8 +463,9 @@ impl Services for Lent {
                 if epochs.get(&key) == Some(&epoch) {
                     // Frames asked before this answer belong to what it may just have replaced: drop them.
                     epochs.insert(key.clone(), epoch + 1);
-                    match answer
-                        .as_ref()
+                    match allow_direct
+                        .then_some(())
+                        .and_then(|()| answer.as_ref())
                         .and_then(super::viewport_stream::DirectEndpoint::from_state)
                     {
                         Some(endpoint) => super::viewport_stream::ensure_connected(
@@ -692,6 +699,7 @@ impl Lent {
             self.shared.clone(),
             self.wake.clone(),
         );
+        let allow_direct = backend_is_local_loopback(&backend);
         platform::spawn(async move {
             let answer = backend
                 .call_panel_script(
@@ -708,8 +716,9 @@ impl Lent {
                 && !shared.closed.load(std::sync::atomic::Ordering::SeqCst)
             {
                 epochs.insert(key.clone(), epoch + 1);
-                match answer
-                    .as_ref()
+                match allow_direct
+                    .then_some(())
+                    .and_then(|()| answer.as_ref())
                     .and_then(super::viewport_stream::DirectEndpoint::from_state)
                 {
                     Some(endpoint) => super::viewport_stream::ensure_connected(

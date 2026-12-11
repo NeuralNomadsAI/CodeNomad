@@ -247,7 +247,7 @@ async fn paired_browser_on_alias_can_use_saved_server_with_current_relay_proof()
         .header("Forwarded", "proto=https")
         .header("X-Forwarded-Prefix", "/proxy")
         .header(PROOF, proof)
-        .json(&json!({"digest":"a".repeat(64),"instanceId":"ws","sessionId":"ses_1","input":{"integration":"usd"}}))
+        .json(&json!({"digest":"a".repeat(64),"instanceId":"ws","sessionID":"ses_1","input":{"integration":"usd"}}))
         .send()
         .await
         .unwrap();
