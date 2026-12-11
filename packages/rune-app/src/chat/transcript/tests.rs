@@ -909,7 +909,7 @@ fn message_header_focused_recognizes_speak_and_menu_trigger_keys() {
         "focusing speak-message-m1 must bump revision to reveal header actions"
     );
 
-    rt.update(|_, tx| tx.blur());
+    rt.update(|_, tx| rune_theme_codenomad::layout::clear_focus(tx));
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }

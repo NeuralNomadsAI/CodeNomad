@@ -546,7 +546,9 @@ fn reasoning_card(
     let deleting = delete_target
         .as_ref()
         .is_some_and(|target| s.transcript_display.messages.pruning_target(target));
-    let reveal_actions = touch || reasoning_header_focused(s, &toggle_key, fragment) || deleting;
+    let reveal_actions = super::tools::reveal_header_actions_global(s, touch)
+        || reasoning_header_focused(s, &toggle_key, fragment)
+        || deleting;
     let stamp = (
         (
             &toggle_key,
