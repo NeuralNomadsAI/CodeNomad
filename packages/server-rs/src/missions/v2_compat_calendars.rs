@@ -231,7 +231,7 @@ fn project_condition(cond: &Value, default_directory: Option<&str>) -> Option<(S
     }
 }
 
-fn project_launch_when(schedules: &[Value], default_directory: Option<&str>) -> Option<Vec<Value>> {
+pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option<&str>) -> Option<Vec<Value>> {
     let mut cron_items: Vec<Value> = Vec::new();
     let mut cron_keys: HashSet<String> = HashSet::new();
     let mut event_items: Vec<Value> = Vec::new();

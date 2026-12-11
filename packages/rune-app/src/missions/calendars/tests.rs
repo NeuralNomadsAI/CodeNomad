@@ -968,12 +968,91 @@ fn create_form_shortcuts_and_controls_render_and_sync_cron() {
         row.shortcut_time = TextEdit::new("14:30");
         row.apply_shortcut_time();
         assert_eq!(row.primary.text, "30 14 15 * *");
-        row.primary = TextEdit::new("*/15 * * * *");
-        row.sync_shortcuts_from_cron();
-        assert_eq!(row.cron_shortcut(), CronShortcut::Custom);
         row.primary = TextEdit::new("0 8 * * *");
         row.sync_shortcuts_from_cron();
         assert_eq!(row.cron_shortcut(), CronShortcut::Daily);
         assert_eq!(row.shortcut_time.text, "08:00");
+        row.primary = TextEdit::new("*/15 * * * *");
+        row.sync_shortcuts_from_cron();
+        assert_eq!(row.cron_shortcut(), CronShortcut::Custom);
+    });
+}
+
+#[test]
+fn choosing_advanced_cron_keeps_expression_and_switches_editor_mode() {
+    use super::cron_shortcut::CronShortcut;
+    use super::editor::CriterionDraft;
+    use crate::missions::one_time::Mode;
+
+    let mut panel = test_panel("http://127.0.0.1:1/");
+    panel.one_time.prefs_loaded = true;
+    panel.open_create_mission();
+    panel.schedule_new_mission();
+
+    let mut rt = Runtime::new(
+        (panel, TextEdit::new("")),
+        |state, _| {
+            crate::strings::with_locale("en", || {
+                panel_view(&state.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (460.0, 900.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    // Default schedule starts in Daily mode with its time field visible.
+    assert!(rt.find("mission-calendar-criterion-time-0").is_some());
+
+    // Choosing Advanced (cron) keeps "0 9 * * *" and switches mode to Custom without Daily fields.
+    rt.update(|state, _| {
+        let Some(Mode::Create(draft)) = &mut state.0.one_time.mode else {
+            panic!("expected create draft");
+        };
+        let row = &mut draft.calendar.as_mut().unwrap().schedule.criteria[0];
+        assert_eq!(row.cron_shortcut(), CronShortcut::Daily);
+        row.select_cron_shortcut(CronShortcut::Custom);
+        assert_eq!(row.cron_shortcut(), CronShortcut::Custom);
+        assert_eq!(row.primary.text, "0 9 * * *");
+    });
+    rt.frame(0.02);
+    assert!(
+        rt.find("mission-calendar-criterion-time-0").is_none(),
+        "Advanced (cron) mode should hide the Daily time field"
+    );
+    assert!(rt.find("mission-calendar-criterion-primary-0").is_some());
+
+    // Editing a matching cron while explicitly in Advanced keeps Advanced mode; loading an
+    // expression still recognises its initial shortcut mode.
+    rt.update(|state, _| {
+        let Some(Mode::Create(draft)) = &mut state.0.one_time.mode else {
+            panic!("expected create draft");
+        };
+        let row = &mut draft.calendar.as_mut().unwrap().schedule.criteria[0];
+        row.primary = TextEdit::new("0 8 * * *");
+        row.sync_shortcuts_from_cron();
+        assert_eq!(row.cron_shortcut(), CronShortcut::Custom);
+        assert_eq!(row.shortcut_time.text, "08:00");
+
+        let loaded_daily = CriterionDraft::from_criterion(
+            &LaunchCriterion::Cron {
+                expression: "0 8 * * *".into(),
+                zone: "UTC".into(),
+            },
+            "UTC",
+        )
+        .unwrap();
+        assert_eq!(loaded_daily.cron_shortcut(), CronShortcut::Daily);
+        assert_eq!(loaded_daily.shortcut_time.text, "08:00");
+
+        let loaded_custom = CriterionDraft::from_criterion(
+            &LaunchCriterion::Cron {
+                expression: "*/15 * * * *".into(),
+                zone: "UTC".into(),
+            },
+            "UTC",
+        )
+        .unwrap();
+        assert_eq!(loaded_custom.cron_shortcut(), CronShortcut::Custom);
     });
 }

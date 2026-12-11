@@ -1,7 +1,7 @@
 //! Temporary v2 HTTP compatibility adapter over `missions-v3` RPCs.
 //! Keeps `codenomad-client` and `rune-app` working until they switch to native `/missions/v3` routes.
 use super::v2_compat_calendars::{
-    CAL_ID_PREFIX, calendar_view_id, fetch_live_automations, project_calendar_view,
+    CAL_ID_PREFIX, calendar_view_id, fetch_live_automations, project_calendar_view, project_launch_when,
 };
 use super::v2_compat_content::build_content_response;
 use super::v3_rpc::{OpenedWorkspace, call_rpc, open_workspace, valid_id};
@@ -1306,7 +1306,7 @@ fn is_active_calendar_doc(doc: &Value) -> bool {
         && doc["schedules"].as_array().is_some_and(|arr| !arr.is_empty())
 }
 
-async fn resolve_calendar_mission_id(app: &Shared, wid: &str, calendar_id: &str) -> Result<Option<String>, Error> {
+async fn resolve_calendar_mission(app: &Shared, wid: &str, calendar_id: &str) -> Result<Option<(String, Value)>, Error> {
     let (opened, out) = call_rpc(app, wid, "list", json!({}), false).await?;
     let found = out["missions"].as_array().and_then(|items| {
         items.iter().find_map(|item| {
@@ -1316,7 +1316,7 @@ async fn resolve_calendar_mission_id(app: &Shared, wid: &str, calendar_id: &str)
             }
             let mission_id = doc["id"].as_str()?;
             if mission_id == calendar_id || calendar_view_id(doc) == Some(calendar_id) {
-                Some(mission_id.to_owned())
+                Some((mission_id.to_owned(), doc.clone()))
             } else {
                 None
             }
@@ -1517,21 +1517,52 @@ fn schedules_from_launch_when(when: &[Value], calendar_id: Option<&str>) -> Vec<
     tag_calendar_schedules(schedules, calendar_id)
 }
 
-fn extract_calendar_schedules(raw: &Value, cfg: &Value, calendar_id: Option<&str>) -> Result<Option<Value>, Error> {
+enum CalendarSchedulesUpdate {
+    None,
+    Unchanged,
+    Replace(Value),
+}
+
+fn launch_when_matches_stored(candidate_schedules: &[Value], stored_doc: Option<&Value>) -> bool {
+    let Some(doc) = stored_doc else {
+        return false;
+    };
+    let Some(stored_schedules) = doc["schedules"].as_array() else {
+        return false;
+    };
+    let default_dir = doc["projectCanonical"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let Some(projected_stored) = project_launch_when(stored_schedules, default_dir) else {
+        return false;
+    };
+    let Some(projected_candidate) = project_launch_when(candidate_schedules, default_dir) else {
+        return false;
+    };
+    projected_candidate == projected_stored
+}
+
+fn extract_calendar_schedules(
+    raw: &Value,
+    cfg: &Value,
+    calendar_id: Option<&str>,
+    stored_doc: Option<&Value>,
+) -> Result<CalendarSchedulesUpdate, Error> {
     if let Some(arr) = raw.get("schedules").and_then(Value::as_array) {
-        return Ok(Some(Value::Array(tag_calendar_schedules(arr.clone(), calendar_id))));
+        return Ok(CalendarSchedulesUpdate::Replace(Value::Array(tag_calendar_schedules(arr.clone(), calendar_id))));
     }
     if let Some(arr) = cfg.get("schedules").and_then(Value::as_array) {
-        return Ok(Some(Value::Array(tag_calendar_schedules(arr.clone(), calendar_id))));
+        return Ok(CalendarSchedulesUpdate::Replace(Value::Array(tag_calendar_schedules(arr.clone(), calendar_id))));
     }
     if let Some(when) = cfg.get("launch").and_then(|l| l.get("when")).and_then(Value::as_array) {
         let list = schedules_from_launch_when(when, calendar_id);
         if list.is_empty() {
             return Err(calendar_unsupported_event());
         }
-        return Ok(Some(Value::Array(list)));
+        if launch_when_matches_stored(&list, stored_doc) {
+            return Ok(CalendarSchedulesUpdate::Unchanged);
+        }
+        return Ok(CalendarSchedulesUpdate::Replace(Value::Array(list)));
     }
-    Ok(None)
+    Ok(CalendarSchedulesUpdate::None)
 }
 
 fn calendar_missing() -> Error {
@@ -1558,9 +1589,10 @@ fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>) -> Result
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| truncate_utf16(objective, 80));
-    let schedules = extract_calendar_schedules(raw, cfg, calendar_id)?
-        .filter(|v| v.as_array().is_some_and(|arr| !arr.is_empty()))
-        .ok_or_else(calendar_unsupported_event)?;
+    let schedules = match extract_calendar_schedules(raw, cfg, calendar_id, None)? {
+        CalendarSchedulesUpdate::Replace(v) if v.as_array().is_some_and(|arr| !arr.is_empty()) => v,
+        _ => return Err(calendar_unsupported_event()),
+    };
     let mut input = json!({
         "title": title,
         "objective": objective,
@@ -1617,7 +1649,12 @@ async fn calendars_create(
     list_calendars_response(&app, &wid).await
 }
 
-fn build_calendar_save_input(mission_id: &str, calendar_id: &str, raw: &Value) -> Result<Value, Error> {
+fn build_calendar_save_input(
+    mission_id: &str,
+    calendar_id: &str,
+    raw: &Value,
+    stored_doc: Option<&Value>,
+) -> Result<Option<Value>, Error> {
     let Some(root) = raw.as_object() else {
         return Err(calendar_invalid_input("Invalid calendar update payload"));
     };
@@ -1632,13 +1669,23 @@ fn build_calendar_save_input(mission_id: &str, calendar_id: &str, raw: &Value) -
             input.insert(key.into(), v.clone());
         }
     }
-    if let Some(schedules) = extract_calendar_schedules(raw, cfg, Some(calendar_id))? {
-        input.insert("schedules".into(), schedules);
+    let mut saw_unchanged_schedules = false;
+    match extract_calendar_schedules(raw, cfg, Some(calendar_id), stored_doc)? {
+        CalendarSchedulesUpdate::Replace(schedules) => {
+            input.insert("schedules".into(), schedules);
+        }
+        CalendarSchedulesUpdate::Unchanged => {
+            saw_unchanged_schedules = true;
+        }
+        CalendarSchedulesUpdate::None => {}
     }
     if input.len() <= 1 {
+        if saw_unchanged_schedules {
+            return Ok(None);
+        }
         return Err(calendar_invalid_input("Empty calendar update payload"));
     }
-    Ok(Value::Object(input))
+    Ok(Some(Value::Object(input)))
 }
 
 async fn calendars_save(
@@ -1649,10 +1696,11 @@ async fn calendars_save(
     if !valid_id(&calendar_id, 240) {
         return Err(calendar_invalid_input("Invalid calendar ID"));
     }
-    if let Some(mission_id) = resolve_calendar_mission_id(&app, &wid, &calendar_id).await? {
-        let input = build_calendar_save_input(&mission_id, &calendar_id, &raw)?;
-        let (opened, doc) = call_rpc(&app, &wid, "update", input, true).await?;
-        ensure_owned(&opened, &doc)?;
+    if let Some((mission_id, stored_doc)) = resolve_calendar_mission(&app, &wid, &calendar_id).await? {
+        if let Some(input) = build_calendar_save_input(&mission_id, &calendar_id, &raw, Some(&stored_doc))? {
+            let (opened, doc) = call_rpc(&app, &wid, "update", input, true).await?;
+            ensure_owned(&opened, &doc)?;
+        }
     } else if raw.get("configuration").is_some() {
         let create_input = build_calendar_create_input(&raw, Some(&calendar_id))?;
         let (opened, doc) = call_rpc(&app, &wid, "create", create_input, true).await?;
@@ -1671,7 +1719,7 @@ async fn calendars_delete(
     if !valid_id(&calendar_id, 240) {
         return Err(calendar_invalid_input("Invalid calendar ID"));
     }
-    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id).await?.ok_or_else(calendar_missing)?;
+    let (mission_id, _) = resolve_calendar_mission(&app, &wid, &calendar_id).await?.ok_or_else(calendar_missing)?;
     let (opened, doc) =
         call_rpc(&app, &wid, "update", json!({ "missionID": mission_id, "schedules": [] }), true).await?;
     ensure_owned(&opened, &doc)?;
@@ -1695,7 +1743,7 @@ async fn calendars_action(
     if !valid_id(&calendar_id, 240) || !matches!(action.as_str(), "pause" | "resume") {
         return Err(calendar_invalid_input("Invalid calendar action"));
     }
-    let mission_id = resolve_calendar_mission_id(&app, &wid, &calendar_id).await?.ok_or_else(calendar_missing)?;
+    let (mission_id, _) = resolve_calendar_mission(&app, &wid, &calendar_id).await?.ok_or_else(calendar_missing)?;
     let (opened, out) =
         call_rpc(&app, &wid, "control", json!({ "missionID": mission_id, "action": action }), true).await?;
     if let Some(mission) = out.get("mission").filter(|v| v.is_object()) {

@@ -68,6 +68,7 @@ pub(crate) struct CriterionDraft {
     pub(crate) author: TextEdit,
     pub(crate) provider: RepositoryProvider,
     pub(crate) event: RepositoryEvent,
+    pub(crate) shortcut: CronShortcut,
     pub(crate) shortcut_time: TextEdit,
     pub(crate) shortcut_hours: u8,
     pub(crate) shortcut_days: [bool; 7],
@@ -84,6 +85,7 @@ impl CriterionDraft {
             author: TextEdit::new(""),
             provider: RepositoryProvider::Github,
             event: RepositoryEvent::PullRequestCreated,
+            shortcut: CronShortcut::Daily,
             shortcut_time: TextEdit::new("09:00"),
             shortcut_hours: 4,
             shortcut_days: DEFAULT_WEEKDAYS,
@@ -92,11 +94,11 @@ impl CriterionDraft {
     }
 
     pub(crate) fn cron_shortcut(&self) -> CronShortcut {
-        parse_cron(&self.primary.text).kind()
+        self.shortcut
     }
 
-    pub(crate) fn sync_shortcuts_from_cron(&mut self) {
-        match parse_cron(&self.primary.text) {
+    fn apply_parsed_shortcut(&mut self, parsed: ParsedShortcut) {
+        match parsed {
             ParsedShortcut::Daily { hour, minute } => {
                 self.shortcut_time = TextEdit::new(&format_time(hour, minute));
             }
@@ -115,7 +117,22 @@ impl CriterionDraft {
         }
     }
 
+    fn init_shortcut_from_cron(&mut self) {
+        let parsed = parse_cron(&self.primary.text);
+        self.shortcut = parsed.kind();
+        self.apply_parsed_shortcut(parsed);
+    }
+
+    pub(crate) fn sync_shortcuts_from_cron(&mut self) {
+        let parsed = parse_cron(&self.primary.text);
+        if self.shortcut != CronShortcut::Custom {
+            self.shortcut = parsed.kind();
+        }
+        self.apply_parsed_shortcut(parsed);
+    }
+
     pub(crate) fn select_cron_shortcut(&mut self, shortcut: CronShortcut) {
+        self.shortcut = shortcut;
         let (hour, minute) = parse_time(&self.shortcut_time.text).unwrap_or((9, 0));
         match shortcut {
             CronShortcut::Daily => {
@@ -197,14 +214,14 @@ impl CriterionDraft {
         self.primary = TextEdit::new(&format_monthly(hour, minute, day));
     }
 
-    fn from_criterion(item: &LaunchCriterion, default_zone: &str) -> Option<Self> {
+    pub(super) fn from_criterion(item: &LaunchCriterion, default_zone: &str) -> Option<Self> {
         let mut draft = Self::new_cron(default_zone);
         match item {
             LaunchCriterion::Cron { expression, zone } => {
                 draft.kind = CriterionKind::Cron;
                 draft.primary = TextEdit::new(expression);
                 draft.secondary = TextEdit::new(zone);
-                draft.sync_shortcuts_from_cron();
+                draft.init_shortcut_from_cron();
             }
             LaunchCriterion::FilesChanged { paths } => {
                 draft.kind = CriterionKind::FilesChanged;

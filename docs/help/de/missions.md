@@ -97,9 +97,9 @@ Forge-Prüfungen verwenden `gh`, `glab` oder `tea` auf dem OpenCode-Ausführungs
 Geben Sie bei **Neue Commits auf einem lokalen Branch** unter **Repository** den lokalen Repository-Ordner und unter **Branch** den Branch-Namen ein. Bei **Neue Commits auf einem Remote-Branch** wechseln Sie zum gewünschten Anbieter und füllen **Git**, **Repository** (`owner/repository`) und **Branch** aus. Geben Sie bei **Änderung expliziter Dateien** unter **Relative Dateipfade (einer pro Zeile)** genau einen relativen Pfad zum Projekt ein. Das einzeilige Feld entfernt eingefügte Zeilenumbrüche. Fügen Sie für jede Datei ein eigenes Kriterium hinzu.
 
 - **oder**: Verbindet benachbarte Zeitpläne oder Ereignisse.
-- **wenn**: Macht Ereignisse nach einem Zeitplan zu Bedingungen. Zum geplanten Zeitpunkt muss sich eines seit dem letzten erfolgreichen Durchlauf geändert haben.
+- **wenn**: Macht Ereignisse nach einem Zeitplan zu Bedingungen. Zum geplanten Zeitpunkt muss sich eines seit dem letzten ausgelösten Start geändert haben.
 
-Führende Ereignisse werden alle 15 Minuten geprüft. Der erste Start setzt die Referenz, Erfolg schreibt sie fort, Fehlschlag erhält sie. Durchläufe überlappen nicht.
+Führende Ereignisse werden alle 15 Minuten geprüft. Der erste Start setzt die Referenz; der Prüfpunkt rückt vor, sobald ein Start ausgelöst wird, sodass ein fehlgeschlagener Start für dasselbe Ereignis nicht erneut ausgelöst wird. Durchläufe überlappen nicht.
 
 ### Zähler und Verlauf {#scheduling-limits}
 

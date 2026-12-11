@@ -279,9 +279,14 @@ fn calendar_create_and_view_preserve_parent_id_and_match_client_schema() {
     });
     let rpc_input = build_calendar_create_input(&create_req, Some("cal_client_9")).unwrap();
     assert_eq!(rpc_input["profiles"], profiles_json());
-    let save_input =
-        build_calendar_save_input("msn_child", "cal_client_9", &json!({ "configuration": { "profiles": profiles_json() } }))
-            .unwrap();
+    let save_input = build_calendar_save_input(
+        "msn_child",
+        "cal_client_9",
+        &json!({ "configuration": { "profiles": profiles_json() } }),
+        None,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(save_input["profiles"], profiles_json());
     assert_eq!(rpc_input["parentID"], "msn_root");
     assert_eq!(rpc_input["start"], false);
@@ -398,7 +403,7 @@ fn calendars_save_omits_missing_and_null_fields() {
         "notes": Value::Null,
         "parentID": "msn_ignored",
     });
-    let input = build_calendar_save_input("msn_cal_1", "cal_client_1", &payload).unwrap();
+    let input = build_calendar_save_input("msn_cal_1", "cal_client_1", &payload, None).unwrap().unwrap();
     let obj = input.as_object().unwrap();
     assert_eq!(obj.get("missionID"), Some(&json!("msn_cal_1")));
     assert_eq!(obj.get("title"), Some(&json!("Morning Sync")));
@@ -410,11 +415,79 @@ fn calendars_save_omits_missing_and_null_fields() {
 
 #[test]
 fn calendars_save_rejects_all_null_or_empty_payload() {
-    let err = build_calendar_save_input("msn_cal_1", "cal_client_1", &json!({ "title": Value::Null })).unwrap_err();
+    let err = build_calendar_save_input("msn_cal_1", "cal_client_1", &json!({ "title": Value::Null }), None).unwrap_err();
     assert_eq!(err.0, Status::BAD_REQUEST);
     let parent_only =
-        build_calendar_save_input("msn_cal_1", "cal_client_1", &json!({ "parentID": "msn_root" })).unwrap_err();
+        build_calendar_save_input("msn_cal_1", "cal_client_1", &json!({ "parentID": "msn_root" }), None).unwrap_err();
     assert_eq!(parent_only.0, Status::BAD_REQUEST);
+}
+
+#[test]
+fn calendars_save_preserves_non_default_polling_trigger_on_title_only_edit() {
+    let mut stored_doc = child_draft_doc();
+    stored_doc["projectCanonical"] = json!("/repo");
+    stored_doc["schedules"] = json!([{
+        "id": "cal:cal_poll_2h",
+        "name": "Every 2h PR watch",
+        "kind": "mission",
+        "enabled": true,
+        "automationID": "aut_2h",
+        "trigger": { "type": "every", "every": "2 hours" },
+        "conditions": [
+            {
+                "kind": "repository-activity",
+                "provider": "github",
+                "host": "github.com",
+                "repository": "org/repo",
+                "event": "pull-request-opened",
+                "author": "dependabot[bot]"
+            },
+            { "kind": "branch-commits", "ref": "refs/heads/main" }
+        ],
+        "checkpoints": [{ "key": "k1", "value": "v1" }]
+    }]);
+    let view = project_calendar_view(&stored_doc, &HashMap::new()).unwrap();
+    let projected_when = view["launch"]["when"].clone();
+
+    // Title-only edit echoes the projected launch.when: schedules must be omitted so the
+    // stored 2-hour trigger, ids, automationID, and checkpoints stay untouched.
+    let title_only = json!({
+        "configuration": {
+            "title": "Renamed PR watch",
+            "launch": { "when": projected_when }
+        }
+    });
+    let update = build_calendar_save_input("msn_child", "cal_poll_2h", &title_only, Some(&stored_doc))
+        .unwrap()
+        .unwrap();
+    let obj = update.as_object().unwrap();
+    assert_eq!(obj.get("missionID"), Some(&json!("msn_child")));
+    assert_eq!(obj.get("title"), Some(&json!("Renamed PR watch")));
+    assert!(!obj.contains_key("schedules"));
+
+    // Criteria-only save with unchanged criteria is a no-op rather than a 400 error.
+    let unchanged_only = json!({ "configuration": { "launch": { "when": view["launch"]["when"] } } });
+    assert_eq!(
+        build_calendar_save_input("msn_child", "cal_poll_2h", &unchanged_only, Some(&stored_doc)).unwrap(),
+        None
+    );
+
+    // Changing the criteria rebuilds and sends schedules in the update.
+    let modified = json!({
+        "configuration": {
+            "title": "Renamed PR watch",
+            "launch": {
+                "when": [{ "kind": "github-issue", "repository": "org/repo" }]
+            }
+        }
+    });
+    let replaced = build_calendar_save_input("msn_child", "cal_poll_2h", &modified, Some(&stored_doc))
+        .unwrap()
+        .unwrap();
+    let schedules = replaced["schedules"].as_array().unwrap();
+    assert_eq!(schedules.len(), 1);
+    assert_eq!(schedules[0]["trigger"], json!({ "type": "every", "every": "15 minutes" }));
+    assert_eq!(schedules[0]["conditions"], json!([{ "kind": "github-issue", "repository": "org/repo" }]));
 }
 
 #[test]

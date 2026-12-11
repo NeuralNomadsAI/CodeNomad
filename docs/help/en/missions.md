@@ -97,9 +97,9 @@ Forge checks use `gh`, `glab` or `tea` on the OpenCode execution host, including
 For **New commits on a local branch**, type the local repository directory in **Repository** and the branch name in **Branch**. For **New commits on a remote branch**, cycle the provider, then fill in **Git**, **Repository** (`owner/repository`) and **Branch**. For **Explicit files change**, enter one project-relative path in **Relative file paths (one per line)**. This is a single-line field: pasted line breaks are stripped. Add a separate criterion for each file.
 
 - **or** combines adjacent schedules, or adjacent events.
-- **if**: events after schedules are their conditions. At each scheduled time, one of those events must have changed since the last successful passage.
+- **if**: events after schedules are their conditions. At each scheduled time, one of those events must have changed since the last triggered launch.
 
-Events at the beginning can launch a passage on each new occurrence; trigger events are checked every 15 minutes. First Start establishes the source reference. A successful passage advances it; failed work keeps it. Passages do not overlap.
+Events at the beginning can launch a passage on each new occurrence; trigger events are checked every 15 minutes. First Start establishes the source reference. The checkpoint advances when a launch is triggered, so a failed launch does not re-fire for the same event. Passages do not overlap.
 
 ### Counts and history {#scheduling-limits}
 
