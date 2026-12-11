@@ -157,12 +157,28 @@ async fn paired_browser_on_alias_can_use_saved_server_with_current_relay_proof()
             .is_ok()
     );
     let saved_server = tokio::spawn(async move {
-        let routes =
-            axum::Router::new().route("/api/meta", get(|| async { Json(json!({"serverId":"saved-server"})) })).route(
+        let routes = axum::Router::new()
+            .route("/api/meta", get(|| async { Json(json!({"serverId":"saved-server"})) }))
+            .route(
                 "/api/workspaces",
                 get(|headers: HeaderMap| async move {
                     assert!(!headers.contains_key(PROOF));
                     Status::NO_CONTENT
+                }),
+            )
+            .route("/api/panel-scripts", get(|| async { Json(json!([])) }))
+            .route(
+                "/api/panel-scripts/neuralnomads.usd/viewport-frame",
+                axum::routing::post(|| async {
+                    let mut headers = HeaderMap::new();
+                    headers
+                        .insert(header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/octet-stream"));
+                    headers.insert("x-frame-format", axum::http::HeaderValue::from_static("rgba8"));
+                    headers.insert("x-frame-width", axum::http::HeaderValue::from_static("2"));
+                    headers.insert("x-frame-height", axum::http::HeaderValue::from_static("2"));
+                    headers.insert("x-frame-seq", axum::http::HeaderValue::from_static("7"));
+                    headers.insert("x-unlisted", axum::http::HeaderValue::from_static("drop"));
+                    (headers, vec![0u8; 16])
                 }),
             );
         axum::serve(saved, routes).await.unwrap();
@@ -218,6 +234,30 @@ async fn paired_browser_on_alias_can_use_saved_server_with_current_relay_proof()
     );
     let ordinary_read = read("/api/meta").header(PROOF, proof).header("x-codenomad-remote-control", "untrusted");
     assert_eq!(ordinary_read.send().await.unwrap().status(), Status::NO_CONTENT);
+
+    let scripts = read("/api/backends/build/api/panel-scripts").header(PROOF, proof).send().await.unwrap();
+    assert_eq!(scripts.status(), Status::OK);
+    assert_eq!(scripts.json::<Value>().await.unwrap(), json!([]));
+
+    let frame = client
+        .post(format!("{base}/api/backends/build/api/panel-scripts/neuralnomads.usd/viewport-frame"))
+        .header(header::HOST, alias_host)
+        .header(header::ORIGIN, ALIAS)
+        .header(header::COOKIE, cookie)
+        .header("Forwarded", "proto=https")
+        .header("X-Forwarded-Prefix", "/proxy")
+        .header(PROOF, proof)
+        .json(&json!({"digest":"a".repeat(64),"instanceId":"ws","sessionId":"ses_1","input":{"integration":"usd"}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(frame.status(), Status::OK);
+    assert_eq!(frame.headers().get("x-frame-format").and_then(|v| v.to_str().ok()), Some("rgba8"));
+    assert_eq!(frame.headers().get("x-frame-width").and_then(|v| v.to_str().ok()), Some("2"));
+    assert_eq!(frame.headers().get("x-frame-height").and_then(|v| v.to_str().ok()), Some("2"));
+    assert_eq!(frame.headers().get("x-frame-seq").and_then(|v| v.to_str().ok()), Some("7"));
+    assert!(!frame.headers().contains_key("x-unlisted"));
+    assert_eq!(frame.bytes().await.unwrap().len(), 16);
 
     server.abort();
     saved_server.abort();

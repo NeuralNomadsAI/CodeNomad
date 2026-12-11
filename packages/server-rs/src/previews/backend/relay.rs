@@ -156,6 +156,45 @@ fn device_approval_saved_relay_allows_only_the_paired_surface() {
     assert!(!allowed(&Method::POST, "/api/remote-control/pairings"));
 }
 
+#[cfg(test)]
+#[test]
+fn panel_scripts_saved_relay_allows_exact_surface() {
+    for (method, path) in [
+        (Method::GET, "/api/panel-scripts"),
+        (Method::POST, "/api/panel-scripts"),
+        (Method::POST, "/api/panel-scripts/inspect"),
+        (Method::GET, "/api/panel-scripts/catalog"),
+        (Method::POST, "/api/panel-scripts/catalog/install"),
+        (Method::GET, "/api/panel-scripts/integrations"),
+        (Method::POST, "/api/panel-scripts/integrations/install"),
+        (Method::PATCH, "/api/panel-scripts/neuralnomads.design"),
+        (Method::DELETE, "/api/panel-scripts/neuralnomads.design"),
+        (Method::GET, "/api/panel-scripts/neuralnomads.design/sources"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/call"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/worktree"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/viewport-frame"),
+    ] {
+        assert!(allowed(&method, path), "{method} {path} should be allowed");
+    }
+    for (method, path) in [
+        (Method::DELETE, "/api/panel-scripts"),
+        (Method::GET, "/api/panel-scripts/inspect"),
+        (Method::POST, "/api/panel-scripts/catalog"),
+        (Method::GET, "/api/panel-scripts/catalog/install"),
+        (Method::POST, "/api/panel-scripts/integrations"),
+        (Method::GET, "/api/panel-scripts/integrations/install"),
+        (Method::GET, "/api/panel-scripts/neuralnomads.design"),
+        (Method::PUT, "/api/panel-scripts/neuralnomads.design"),
+        (Method::PATCH, "/api/panel-scripts/catalog"),
+        (Method::PATCH, "/api/panel-scripts/a..b"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/sources"),
+        (Method::GET, "/api/panel-scripts/neuralnomads.design/call"),
+        (Method::POST, "/api/panel-scripts/neuralnomads.design/unknown"),
+    ] {
+        assert!(!allowed(&method, path), "{method} {path} should be rejected");
+    }
+}
+
 pub(super) async fn business(
     State(app): State<Shared>,
     Path((id, _)): Path<(String, String)>,
@@ -395,6 +434,10 @@ pub(super) async fn business(
         "x-codenomad-history-placement",
         "x-codenomad-session-placement",
         "x-codenomad-session-directory",
+        "x-frame-format",
+        "x-frame-width",
+        "x-frame-height",
+        "x-frame-seq",
     ] {
         if let Some(value) = response.headers().get(name) {
             headers.insert(name, value.clone());
