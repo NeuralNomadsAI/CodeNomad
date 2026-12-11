@@ -1077,6 +1077,7 @@ fn title_only_edit_of_unprojectable_and_projectable_calendars_sends_no_launch() 
     }]);
     let view = decode_calendar(unprojectable);
     assert!(view.launch.is_none());
+    assert!(super::editor::is_retained_policy(&view));
 
     let mut editor = CalendarEditor::from_view(&view);
     assert!(

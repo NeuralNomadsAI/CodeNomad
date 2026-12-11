@@ -2,6 +2,7 @@
 //! and run history. Mirrors Solid `MissionProgramming` (`mission-programming.tsx`):
 //! its toolbar (Barre 2) commands Pause/Resume, Stop programming, and Edit.
 use super::{
+    editor::is_retained_policy,
     editor_view::editor_view,
     summary::{
         describe_criteria, describe_rule_trigger, format_epoch_ms, format_history_entry,
@@ -123,7 +124,7 @@ pub(crate) fn inline_detail<S: 'static>(
             .key("mission-calendar-launch"),
         );
 
-    if matches!(calendar.launch, Some(CalendarLaunch::Opaque(_))) {
+    if is_retained_policy(calendar) {
         detail = detail.child(theme::note(
             t("missions.scheduling.retained.title"),
             "status",

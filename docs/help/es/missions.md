@@ -97,7 +97,7 @@ Las comprobaciones usan `gh`, `glab` o `tea` en el host de ejecución de OpenCod
 En **Nuevos commits en una rama local**, escribe el directorio del repositorio local en **Repositorio** y el nombre de la rama en **Rama**. En **Nuevos commits en una rama remota**, recorre los proveedores con el botón y completa **Git**, **Repositorio** (`owner/repository`) y **Rama**. En **Cambios en archivos explícitos**, introduce una sola ruta relativa al proyecto en **Rutas relativas de archivos (una por línea)**. El campo admite una sola línea y elimina los saltos de línea al pegar. Añade un criterio distinto por archivo.
 
 - **o**: Combina horarios adyacentes o eventos adyacentes.
-- **si**: Convierte en condiciones los eventos tras los horarios. A la hora programada, uno debe haber cambiado desde el último lanzamiento activado.
+- **si**: Convierte en condiciones los eventos tras los horarios. A la hora programada, uno debe haber cambiado desde el último lanzamiento activado por ese horario.
 
 Las programaciones solo de eventos creadas en el formulario comprueban los eventos iniciales cada 15 minutos (las programaciones guardadas pueden usar otra cadencia). La primera comprobación programada establece la referencia, por lo que los cambios anteriores pasan a formar parte de ella sin lanzar una ejecución; el punto de control avanza cuando se activa un lanzamiento, de modo que un lanzamiento fallido no vuelve a dispararse por el mismo evento. Las pasadas no se solapan.
 

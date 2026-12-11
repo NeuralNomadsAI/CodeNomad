@@ -424,16 +424,16 @@ fn calendars_save_rejects_all_null_or_empty_payload() {
 }
 
 #[test]
-fn calendars_save_preserves_non_default_polling_trigger_on_title_only_edit() {
+fn calendars_save_preserves_event_poll_schedule_on_title_only_edit() {
     let mut stored_doc = child_draft_doc();
     stored_doc["projectCanonical"] = json!("/repo");
     stored_doc["schedules"] = json!([{
-        "id": "cal:cal_poll_2h",
-        "name": "Every 2h PR watch",
+        "id": "cal:cal_poll_15m",
+        "name": "PR watch",
         "kind": "mission",
         "enabled": true,
-        "automationID": "aut_2h",
-        "trigger": { "type": "every", "every": "2 hours" },
+        "automationID": "aut_15m",
+        "trigger": { "type": "every", "every": "15 minutes" },
         "conditions": [
             {
                 "kind": "repository-activity",
@@ -450,15 +450,15 @@ fn calendars_save_preserves_non_default_polling_trigger_on_title_only_edit() {
     let view = project_calendar_view(&stored_doc, &HashMap::new()).unwrap();
     let projected_when = view["launch"]["when"].clone();
 
-    // Title-only edit echoes the projected launch.when: schedules must be omitted so the
-    // stored 2-hour trigger, ids, automationID, and checkpoints stay untouched.
+    // Title-only edit echoing the projected launch.when omits schedules so stored ids,
+    // automationID, and checkpoints stay untouched.
     let title_only = json!({
         "configuration": {
             "title": "Renamed PR watch",
             "launch": { "when": projected_when }
         }
     });
-    let update = build_calendar_save_input("msn_child", "cal_poll_2h", &title_only, Some(&stored_doc))
+    let update = build_calendar_save_input("msn_child", "cal_poll_15m", &title_only, Some(&stored_doc))
         .unwrap()
         .unwrap();
     let obj = update.as_object().unwrap();
@@ -469,7 +469,7 @@ fn calendars_save_preserves_non_default_polling_trigger_on_title_only_edit() {
     // Criteria-only save with unchanged criteria is a no-op rather than a 400 error.
     let unchanged_only = json!({ "configuration": { "launch": { "when": view["launch"]["when"] } } });
     assert_eq!(
-        build_calendar_save_input("msn_child", "cal_poll_2h", &unchanged_only, Some(&stored_doc)).unwrap(),
+        build_calendar_save_input("msn_child", "cal_poll_15m", &unchanged_only, Some(&stored_doc)).unwrap(),
         None
     );
 
@@ -482,13 +482,68 @@ fn calendars_save_preserves_non_default_polling_trigger_on_title_only_edit() {
             }
         }
     });
-    let replaced = build_calendar_save_input("msn_child", "cal_poll_2h", &modified, Some(&stored_doc))
+    let replaced = build_calendar_save_input("msn_child", "cal_poll_15m", &modified, Some(&stored_doc))
         .unwrap()
         .unwrap();
     let schedules = replaced["schedules"].as_array().unwrap();
     assert_eq!(schedules.len(), 1);
     assert_eq!(schedules[0]["trigger"], json!({ "type": "every", "every": "15 minutes" }));
     assert_eq!(schedules[0]["conditions"], json!([{ "kind": "github-issue", "repository": "org/repo" }]));
+}
+
+#[test]
+fn calendar_view_retains_disabled_cron_and_non_default_event_poll() {
+    // A Mission with a disabled cron (even alongside an enabled cron) omits `launch` so the
+    // editor retains the stored policy rather than silently re-enabling the disabled rule.
+    let mut disabled_cron_doc = child_draft_doc();
+    disabled_cron_doc["schedules"] = json!([
+        {
+            "id": "cal:cal_disabled_set",
+            "name": "Morning",
+            "kind": "mission",
+            "enabled": true,
+            "automationID": "aut_m",
+            "trigger": { "type": "cron", "cron": "0 9 * * *", "tz": "UTC" }
+        },
+        {
+            "id": "sch_disabled_eve",
+            "name": "Evening",
+            "kind": "mission",
+            "enabled": false,
+            "automationID": "aut_e",
+            "trigger": { "type": "cron", "cron": "0 18 * * *", "tz": "UTC" }
+        }
+    ]);
+    let disabled_view = project_calendar_view(&disabled_cron_doc, &HashMap::new()).unwrap();
+    assert!(
+        disabled_view.get("launch").is_none(),
+        "disabled cron schedule must stay retained rather than editable"
+    );
+    assert_eq!(disabled_view["rules"].as_array().unwrap().len(), 2);
+
+    // A two-hour event poll also omits `launch` so changing a repository cannot silently
+    // downgrade the cadence to 15 minutes; title-only edits omit `launch` and keep the 2h poll.
+    let mut poll_2h_doc = child_draft_doc();
+    poll_2h_doc["schedules"] = json!([{
+        "id": "cal:cal_poll_2h",
+        "name": "Every 2h PR watch",
+        "kind": "mission",
+        "enabled": true,
+        "automationID": "aut_2h",
+        "trigger": { "type": "every", "every": "2 hours" },
+        "conditions": [{ "kind": "github-pull-request", "repository": "org/repo" }]
+    }]);
+    let poll_2h_view = project_calendar_view(&poll_2h_doc, &HashMap::new()).unwrap();
+    assert!(
+        poll_2h_view.get("launch").is_none(),
+        "non-15-minute event poll must stay retained rather than editable"
+    );
+    let title_only = json!({ "configuration": { "title": "Renamed 2h watch" } });
+    let update = build_calendar_save_input("msn_child", "cal_poll_2h", &title_only, Some(&poll_2h_doc))
+        .unwrap()
+        .unwrap();
+    assert_eq!(update["title"], "Renamed 2h watch");
+    assert!(update.get("schedules").is_none());
 }
 
 #[test]
@@ -799,7 +854,7 @@ fn calendar_view_projects_event_conditions_live_next_due_and_run_history() {
     let mixed_save = json!({
         "configuration": {
             "title": "Cron With Event",
-            "objective": "Run only when PR opens",
+            "objective": "Run only when security alert arrives",
             "launch": {
                 "when": [
                     { "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" },
@@ -808,9 +863,33 @@ fn calendar_view_projects_event_conditions_live_next_due_and_run_history() {
             }
         }
     });
-    let mixed_err = build_calendar_create_input(&mixed_save, Some("cal_mixed")).unwrap_err();
-    assert_eq!(mixed_err.0, Status::UNPROCESSABLE_ENTITY);
-    assert_eq!(mixed_err.1.0["code"], "calendar-unsupported");
+    let mixed_in = build_calendar_create_input(&mixed_save, Some("cal_mixed")).unwrap();
+    let mixed_schedules = mixed_in["schedules"].as_array().unwrap();
+    assert_eq!(mixed_schedules.len(), 1);
+    assert_eq!(
+        mixed_schedules[0]["trigger"],
+        json!({ "type": "cron", "cron": "0 9 * * *", "tz": "UTC" })
+    );
+    assert_eq!(
+        mixed_schedules[0]["conditions"],
+        json!([{ "kind": "github-security-alert", "repository": "org/repo" }])
+    );
+
+    let fallback_cron_save = json!({
+        "configuration": {
+            "title": "Event Before Cron",
+            "objective": "Fallback cron stays unsupported",
+            "launch": {
+                "when": [
+                    { "kind": "github-security-alert", "repository": "org/repo" },
+                    { "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }
+                ]
+            }
+        }
+    });
+    let fallback_err = build_calendar_create_input(&fallback_cron_save, Some("cal_fallback")).unwrap_err();
+    assert_eq!(fallback_err.0, Status::UNPROCESSABLE_ENTITY);
+    assert_eq!(fallback_err.1.0["code"], "calendar-unsupported");
 }
 
 #[test]

@@ -231,6 +231,12 @@ fn project_condition(cond: &Value, default_directory: Option<&str>) -> Option<(S
     }
 }
 
+fn is_default_event_poll(trigger: &Value) -> bool {
+    trigger["every"]
+        .as_str()
+        .is_some_and(|raw| raw.split_whitespace().collect::<Vec<_>>().as_slice() == ["15", "minutes"])
+}
+
 pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option<&str>) -> Option<Vec<Value>> {
     let mut cron_items: Vec<Value> = Vec::new();
     let mut cron_keys: HashSet<String> = HashSet::new();
@@ -241,7 +247,7 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
     let mut common_cron_conditions: Option<Vec<String>> = None;
 
     for sched in schedules {
-        if sched["kind"].as_str() != Some("mission") {
+        if sched["kind"].as_str() != Some("mission") || sched["enabled"].as_bool() != Some(true) {
             return None;
         }
         let trigger = sched.get("trigger").filter(|v| v.is_object())?;
@@ -272,7 +278,7 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
                     Some(_) => {}
                 }
             }
-            Some("every") if !conditions.is_empty() => {
+            Some("every") if !conditions.is_empty() && !saw_event_poll && is_default_event_poll(trigger) => {
                 saw_event_poll = true;
                 for cond in conditions {
                     let (key, mapped) = project_condition(cond, default_directory)?;

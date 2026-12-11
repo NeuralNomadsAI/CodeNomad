@@ -563,6 +563,30 @@ fn normalize_criteria(items: &[LaunchCriterion]) -> Vec<LaunchCriterion> {
         .collect()
 }
 
+fn criterion_representable(item: &LaunchCriterion) -> bool {
+    !matches!(
+        item,
+        LaunchCriterion::Now
+            | LaunchCriterion::ScheduleSuccess { .. }
+            | LaunchCriterion::MissionCompleted { .. }
+            | LaunchCriterion::ConversationMessage { .. }
+    )
+}
+
+pub(super) fn is_retained_policy(view: &CalendarView) -> bool {
+    match &view.launch {
+        Some(CalendarLaunch::Criteria(policy)) => {
+            policy.when.is_empty()
+                || policy.when.iter().any(|item| !criterion_representable(item))
+        }
+        Some(CalendarLaunch::Opaque(_)) => true,
+        None => {
+            let when = view.mission.when.as_deref().unwrap_or(&[]);
+            when.is_empty() || when.iter().any(|item| !criterion_representable(item))
+        }
+    }
+}
+
 impl CalendarEditor {
     pub(crate) fn from_view(view: &CalendarView) -> Self {
         let default_zone = {
