@@ -581,6 +581,8 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       h.sessions.set("ses_given", { id: "ses_given", title: "Given", projectID: "prj_demo", model: specialist.model })
       await h.callRpc("create", { title: "Given", objective: "Adopt", sessionID: "ses_given", start: true, profiles: { coordinator } })
       assert.deepEqual(h.sessions.get("ses_given")?.model, coordinator.model)
+      h.sessions.set("ses_foreign", { id: "ses_foreign", title: "Foreign", projectID: "prj_other" })
+      await assert.rejects(h.callRpc("create", { title: "Foreign", objective: "Adopt", sessionID: "ses_foreign" }), /not a conversation of this project/)
 
       const system: Array<{ type: "text"; text: string }> = []
       await Effect.runPromise(h.contextHooks[0]!({ sessionID: m.sessionID!, system }))
@@ -723,6 +725,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       assert.equal(parentAfterChildDelete.nodes.some((n: any) => n.childMissionID === child.id), false)
 
       // Shared sessionID is NOT removed if another surviving Mission uses it
+      h.sessions.set("ses_shared", { id: "ses_shared", title: "Shared", projectID: "prj_demo" })
       const sharedA: MissionDocV3 = await h.callRpc("create", {
         title: "Shared A",
         objective: "A",

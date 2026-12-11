@@ -422,7 +422,8 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
     const storage = createMemoryStorage()
     const projectID = "proj_profiles", projectCanonical = "/workspace/repo"
     const token = projectTokenFor(projectID, projectCanonical)
-    const profiles = { coordinator: { model: { providerID: "anthropic", id: "claude-opus-5-5", variant: "high" } } }
+    const coordinator = { model: { providerID: "anthropic", id: "claude-opus-5-5", variant: "high" } }
+    const profiles = { coordinator, roles: { specialist: { agent: "general" } } }
     await storage.set(`codenomad-missions/documents-v1/project/${token}/missions/msn_p`, {
       version: 1, id: "msn_p", projectID, projectCanonical, revision: 2, createdAt: 1000, state: "running",
       configuration: { title: "Profiled", objective: "Keep models", template: "custom", profiles },
@@ -434,9 +435,10 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
     // Simulate a migration that dropped profiles: the next start restores them, once.
     const key = [...storage.data.keys()].find(k => k.endsWith("/msn_p") && !k.startsWith("codenomad-missions/documents-v1"))!
     const { profiles: _dropped, ...withoutProfiles } = storage.data.get(key) as Record<string, Schema.Json>
-    storage.data.set(key, withoutProfiles)
+    // The Mission has since moved to Debug: only the coordinator still fits its playbook.
+    storage.data.set(key, { ...withoutProfiles, template: "debug" })
     await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => 3000)
-    assert.deepEqual((await store.get("msn_p"))?.profiles, profiles)
+    assert.deepEqual((await store.get("msn_p"))?.profiles, { coordinator })
 
     storage.data.set(key, withoutProfiles)
     await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => 4000)

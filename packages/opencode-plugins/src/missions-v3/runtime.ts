@@ -207,6 +207,14 @@ export class MissionRuntimeV3 {
     const parent = parentID ? await this.store.get(parentID) : undefined
     if (parentID && !parent) throw new MissionStoreError("not-found", `Parent mission ${parentID} not found`)
     assertProfilesFit(input.profiles, input.template ?? "custom")
+    if (input.sessionID) {
+      // The Mission switches its coordinator's agent and model: only this project's conversations can be adopted.
+      const info = await this.native.runSafe(
+        this.ctx.session.get({ sessionID: Session.ID.make(input.sessionID) }).pipe(Effect.map(v => v as Session.Info | undefined)), undefined)
+      if (!info || !ownedByProject(info.projectID, info.location?.directory, this.store.projectID, this.store.projectCanonical)) {
+        throw new MissionStoreError("invalid", `Session ${input.sessionID} is not a conversation of this project`)
+      }
+    }
 
     const id = makeId("msn")
     const rootID = parent ? parent.rootID : id

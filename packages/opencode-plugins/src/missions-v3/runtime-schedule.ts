@@ -74,16 +74,16 @@ export async function closeIdlePass(
 export async function settleIdlePassLocked(
   ctx: Pick<ScheduleTickContext, "store" | "native" | "emit">, mission: MissionDocV3, ts: number,
 ): Promise<MissionDocV3 | undefined> {
+  if (mission.status !== "running" || !mission.sessionID || !mission.schedules.some(s => s.enabled)) return undefined
+  // A launch migrated from v2 can be running without a running record; any idle time then ends it.
   const run = mission.runs.at(-1)
-  if (mission.status !== "running" || !mission.sessionID || run?.status !== "running" || !mission.schedules.some(s => s.enabled)) {
-    return undefined
-  }
+  const startedAt = run?.status === "running" ? run.startedAt : 0
   const goal = await ctx.native.readGoal(mission.sessionID)
   const end = goal === "unavailable" ? undefined : idlePassEnd(mission, goal)
   if (!end) return undefined
   if (!(goal !== "unavailable" && goal?.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON)) {
     const activity = await ctx.native.sessionActivity(mission.sessionID)
-    if (activity === "unavailable" || activity.busy || activity.idleAt === undefined || activity.idleAt <= run.startedAt) return undefined
+    if (activity === "unavailable" || activity.busy || activity.idleAt === undefined || activity.idleAt <= startedAt) return undefined
   }
   return closeIdlePass(ctx, mission, end, ts)
 }

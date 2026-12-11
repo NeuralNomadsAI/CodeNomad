@@ -10,6 +10,8 @@ import {
   type MissionDocV3, type MissionEventConditionV3, type MissionGoalStateV3, type MissionNodeStatus, type MissionNodeV3,
   type MissionReportV3, type MissionRunV3, type MissionScheduleV3, type MissionStatus, type MissionTemplateId, type MissionTriggerV3,
 } from "./schema"
+import { getPlaybook } from "./playbooks"
+import { assertProfilesFit } from "./runtime-helpers"
 import { hasBlockedByCycle, hasParentCycle, recomputeNodeReadiness, type MissionStorageAdapter } from "./store"
 
 const LEGACY_DOCS_PREFIX = "codenomad-missions/documents-v1"
@@ -36,6 +38,20 @@ const num = (v: unknown): number | undefined => (typeof v === "number" && Number
 const toTemplate = (v: unknown): MissionTemplateId =>
   typeof v === "string" && VALID_TEMPLATES.has(v as MissionTemplateId) ? (v as MissionTemplateId) : "custom"
 const decodeProfiles = Schema.decodeUnknownOption(MissionProfilesV3Schema)
+/** The part of v2 profiles that still fits the Mission's current playbook: its roles, else the coordinator alone. */
+function fittingProfiles(profiles: MissionProfilesV3 | undefined, template: MissionTemplateId): MissionProfilesV3 | undefined {
+  if (!profiles) return undefined
+  const allowed = new Set(getPlaybook(template).roles)
+  const roles = Object.fromEntries(Object.entries(profiles.roles ?? {}).filter(([role]) => allowed.has(role)))
+  const candidates: MissionProfilesV3[] = [
+    { ...(profiles.coordinator ? { coordinator: profiles.coordinator } : {}), ...(Object.keys(roles).length ? { roles } : {}) },
+    ...(profiles.coordinator ? [{ coordinator: profiles.coordinator }] : []),
+  ]
+  return candidates.find(candidate => {
+    try { assertProfilesFit(candidate, template); return candidate.coordinator || candidate.roles } catch { return false }
+  })
+}
+
 /** v2 profiles share the v3 shape; unreadable ones are dropped, leaving OpenCode's defaults. */
 const toProfiles = (v: unknown): MissionProfilesV3 | undefined => (isObj(v) ? Option.getOrUndefined(decodeProfiles(v)) : undefined)
 
@@ -291,8 +307,8 @@ export async function migrateLegacyMissionsV2ToV3(
     // Projects migrated before v3 kept profiles get their v2 profiles back once.
     const profilesKey = `${missionProjectPrefix(token)}_restored_profiles`
     if ((await storage.get(profilesKey)) === undefined) {
-      const restored = await convertLegacy(storage, projectID, projectID, projectCanonical, now, listAutomations, true)
-      await storage.set(profilesKey, { version: MISSION_V3_VERSION, restoredAt: now(), missionIDs: restored.missionIDs })
+      const missionIDs = await restoreLegacyProfiles(storage, projectID, projectCanonical, now, listAutomations)
+      await storage.set(profilesKey, { version: MISSION_V3_VERSION, restoredAt: now(), missionIDs })
     }
     return { skipped: true, migrated: 0, skippedTombstones: 0, deduplicated: 0, missionIDs: [] }
   }
@@ -302,6 +318,19 @@ export async function migrateLegacyMissionsV2ToV3(
     skippedTombstones: report.skippedTombstones, deduplicated: report.deduplicated, missionIDs: report.missionIDs,
   })
   return report
+}
+
+/** Adds v2 profiles to this project's v3 documents that have none, from its own v2 records and the folder's `global` ones. */
+async function restoreLegacyProfiles(
+  storage: MissionStorageAdapter, projectID: string, projectCanonical: string, now: () => number,
+  listAutomations?: () => Promise<readonly LegacyAutomation[]>,
+): Promise<string[]> {
+  const legacyIDs = projectID === GLOBAL_PROJECT ? [projectID] : [projectID, GLOBAL_PROJECT]
+  const restored: string[] = []
+  for (const legacyID of legacyIDs) {
+    restored.push(...(await convertLegacy(storage, legacyID, projectID, projectCanonical, now, listAutomations, true)).missionIDs)
+  }
+  return restored.sort()
 }
 
 /**
@@ -338,6 +367,8 @@ export async function recoverGlobalProjectMissions(
       missionIDs.push(decoded.value.id)
     }
     report = { skipped: false, migrated: missionIDs.length, skippedTombstones: 0, deduplicated: 0, missionIDs: missionIDs.sort() }
+    // `global` documents may predate kept profiles; the copies get them from the folder's v2 records.
+    await restoreLegacyProfiles(storage, projectID, projectCanonical, now, listAutomations)
   }
   await storage.set(recoveredKey, { version: MISSION_V3_VERSION, recoveredAt: now(), missionIDs: report.missionIDs })
   return report
@@ -590,8 +621,10 @@ async function convertLegacy(
     const stored = await storage.get(key)
     if (restoreProfiles) {
       const existing = stored === undefined ? undefined : decodeMissionDocOption(stored)
-      if (fixed.profiles && existing?._tag === "Some" && !existing.value.profiles) {
-        await storage.set(key, { ...existing.value, profiles: fixed.profiles, revision: existing.value.revision + 1 } as unknown as Schema.Json)
+      const profiles = existing?._tag === "Some" && !existing.value.profiles
+        ? fittingProfiles(fixed.profiles, existing.value.template) : undefined
+      if (existing?._tag === "Some" && profiles) {
+        await storage.set(key, { ...existing.value, profiles, revision: existing.value.revision + 1 } as unknown as Schema.Json)
         writtenIDs.push(fixed.id)
       }
       continue
