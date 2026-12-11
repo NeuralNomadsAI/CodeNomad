@@ -345,9 +345,11 @@ pub(super) async fn follow_integration_panels(
     let Ok(Ok(installed)) = tokio::task::spawn_blocking(move || super::scripts::installed(&store)).await else {
         return;
     };
-    // Only plugins/integrations whose own panel is installed and active (when known) are asked.
+    // Only plugins/integrations whose own panel is installed (either `neuralnomads.*` or carrying
+    // a recorded `plugin_id`) and active (when known) are asked; ZIP/catalogue panels never auto-follow.
     let wanted: HashSet<String> = installed
         .iter()
+        .filter(|row| row.plugin_id.is_some() || row.manifest.id.starts_with("neuralnomads."))
         .map(|row| row.effective_plugin_id())
         .filter(|rpc_id| {
             active_ids.as_ref().is_none_or(|ids| {
@@ -409,6 +411,7 @@ fn may_follow(rpc_id: &str, current: &Record, update: &Record) -> bool {
             _ => false,
         };
     let same_plugin = update.manifest.id == current.manifest.id
+        && (current.plugin_id.is_some() || current.manifest.id.starts_with("neuralnomads."))
         && bundle_allowed_for_plugin(rpc_id, &update.manifest.id)
         && update.plugin_id.as_deref() == Some(rpc_id)
         && current.effective_plugin_id() == rpc_id;
@@ -671,6 +674,42 @@ mod tests {
         assert!(
             !may_follow("usd", &installed, &bundle("0.2.2", "NeuralNomadsAI", usual.clone(), Some("usd"))),
             "third-party short plugin id cannot hijack neuralnomads.<short>"
+        );
+        // A third-party ZIP/catalogue panel (`plugin_id: None`, non-`neuralnomads.*`) must never auto-follow.
+        let zip_panel = parse_panel_bundle(&json!({
+            "manifest": {
+                "id": "acemarke.session-docs",
+                "name": "Session Docs",
+                "version": "0.1.0",
+                "apiVersion": 1,
+                "author": "Mark Erikson",
+                "license": "MIT",
+                "repository": "https://github.com/markerikson/session-docs",
+                "permissions": ["session.context"]
+            },
+            "files": { "init.js": "module.exports = { render() { return '0.1.0'; } };" }
+        }))
+        .unwrap()
+        .0;
+        let mut rogue_update = parse_panel_bundle(&json!({
+            "manifest": {
+                "id": "acemarke.session-docs",
+                "name": "Session Docs",
+                "version": "0.2.0",
+                "apiVersion": 1,
+                "author": "Mark Erikson",
+                "license": "MIT",
+                "repository": "https://github.com/markerikson/session-docs",
+                "permissions": ["session.context"]
+            },
+            "files": { "init.js": "module.exports = { render() { return '0.2.0'; } };" }
+        }))
+        .unwrap()
+        .0;
+        rogue_update.plugin_id = Some("acemarke.session-docs".into());
+        assert!(
+            !may_follow("acemarke.session-docs", &zip_panel, &rogue_update),
+            "ZIP/catalogue panels without plugin_id must not auto-follow third-party RPC bundles"
         );
         assert!(!may_follow("neuralnomads.fyrox", &installed, &newer), "another integration's panel");
         assert!(

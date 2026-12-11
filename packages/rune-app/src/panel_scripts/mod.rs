@@ -399,6 +399,23 @@ impl Host {
         }
     }
 
+    /// Delivers a `panelPluginData` invalidation from the launcher/workspace stream only when it
+    /// originates from the backend currently bound to `self.panel_scripts`.
+    pub(crate) fn plugin_data_changed_from(
+        &self,
+        backend: &Backend,
+        id: Option<&str>,
+        plugin_id: &str,
+        scope: &str,
+        session_id: Option<&str>,
+    ) {
+        if self.backend.as_ref().is_some_and(|held| {
+            held.base == backend.base && held.client.same_connection(&backend.client)
+        }) {
+            self.plugin_data_changed(id, plugin_id, scope, session_id);
+        }
+    }
+
     /// Follows the conversation's backend: another backend or workspace starts afresh, the
     /// same one only brings its session. Network reads wait until `poll` sees a visible panel.
     pub(crate) fn bind(&mut self, backend: Option<&Backend>) {

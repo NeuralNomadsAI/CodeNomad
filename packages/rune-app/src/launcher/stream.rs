@@ -136,6 +136,28 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
         {
             s.panel_scripts.revalidate_from(connection);
         }
+        if s.incoming.is_none()
+            && let Some(connection) = s.screen.launcher().and_then(|l| l.connection.as_ref())
+        {
+            for event in &other {
+                if let codenomad_client::transport::WorkspaceEvent::PanelPluginDataChanged {
+                    id,
+                    plugin_id,
+                    scope,
+                    session_id,
+                } = event
+                {
+                    s.panel_scripts.plugin_data_changed_from(
+                        connection,
+                        id.as_deref(),
+                        plugin_id,
+                        scope,
+                        session_id.as_deref(),
+                    );
+                    relayed = true;
+                }
+            }
+        }
         if overflow
             && let Some(l) = s.screen.launcher_mut()
             && l.pending

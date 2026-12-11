@@ -437,11 +437,17 @@ fn place(data: &mut Vec<Record>, mut record: Record, seen: Option<Option<&str>>)
     if let Some(position) = position
         && data[position].digest == record.digest
     {
-        if record.plugin_id.is_some() && data[position].plugin_id != record.plugin_id {
+        if data[position].plugin_id == record.plugin_id {
+            return Ok(false);
+        }
+        // Backfilling legacy `None -> Some(effective_plugin_id)` keeps the existing trust binding;
+        // changing ownership to a different plugin falls through as a disabled replacement.
+        if data[position].plugin_id.is_none()
+            && record.plugin_id.as_deref() == Some(data[position].effective_plugin_id())
+        {
             data[position].plugin_id = record.plugin_id;
             return Ok(true);
         }
-        return Ok(false);
     }
     if let Some(position) = position {
         record.preferences = data.remove(position).preferences;

@@ -380,7 +380,7 @@ pub(super) async fn put_data(
         let scope = parse_scope(body.scope.as_deref(), body.session_id.as_deref())?;
         let packages = installed(&app)?;
         let record = packages.iter().find(|row| row.manifest.id == id).ok_or(MISSING)?;
-        if !record.manifest.permissions.iter().any(|p| p == "plugin.data") {
+        if !record.enabled || !record.manifest.permissions.iter().any(|p| p == "plugin.data") {
             return Err(DISABLED);
         }
         let plugin_key = record.effective_plugin_id().to_owned();
@@ -693,6 +693,15 @@ mod tests {
         let api_addr = api_listener.local_addr().unwrap();
         let api_task = tokio::spawn(async move { axum::serve(api_listener, http_router).await.unwrap() });
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        // Disabled package rejects PUT /data.
+        let put_disabled = client
+            .put(format!("http://{api_addr}/api/panel-scripts/acemarke.session-docs/data"))
+            .json(&json!({ "scope": "global", "data": { "inbox": 1 } }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put_disabled.status(), StatusCode::FORBIDDEN);
 
         let enable = client
             .patch(format!("http://{api_addr}/api/panel-scripts/acemarke.session-docs"))
