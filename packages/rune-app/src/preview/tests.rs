@@ -838,7 +838,7 @@ fn detached_preview_follows_project_lifetime_and_localizes_errors() {
 }
 
 #[test]
-fn direct_navigation_events_track_loading_and_report_failures_and_blocks() {
+fn direct_navigation_events_preserve_loading_and_http_pages_while_reporting_blocks() {
     let mut s = test_state();
     let session = "direct-session";
     s.preview.sessions.insert(
@@ -863,47 +863,55 @@ fn direct_navigation_events_track_loading_and_report_failures_and_blocks() {
     let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(true, 1.0));
     rt.update(|s, tx| {
         with_locale("en", || {
-            apply_session_events(
-                s,
-                session,
-                vec![WebViewEvent::NavigationStarting(
-                    "https://example.test/next".into(),
-                )],
-                tx,
-            );
-            let entry = &s.preview.sessions[session];
-            assert!(entry.loading);
-            assert!(entry.error.is_none());
-
-            apply_session_events(
-                s,
-                session,
-                vec![WebViewEvent::NavigationCompleted {
-                    success: false,
-                    can_go_back: true,
-                    can_go_forward: false,
-                }],
-                tx,
-            );
-            let entry = &s.preview.sessions[session];
-            assert!(!entry.loading);
-            assert_eq!(entry.error.as_deref(), Some(strings::t("rune.open_error")));
-            assert!(entry.native_can_back);
-
+            // Direct WebView navigation events must not overload `entry.loading` (owned by proxy
+            // flights) or mask HTTP 4xx/5xx responses behind an overlay error card.
             apply_session_events(
                 s,
                 session,
                 vec![
-                    WebViewEvent::NavigationStarting("https://example.test/blocked".into()),
-                    WebViewEvent::NavigationBlocked,
+                    WebViewEvent::NavigationStarting("https://example.test/404".into()),
+                    WebViewEvent::NavigationCompleted {
+                        success: false,
+                        can_go_back: true,
+                        can_go_forward: false,
+                    },
                 ],
                 tx,
             );
             let entry = &s.preview.sessions[session];
             assert!(!entry.loading);
+            assert!(entry.error.is_none());
+            assert!(entry.native_can_back);
+            assert!(entry.native_history_known);
+
+            apply_session_events(s, session, vec![WebViewEvent::NavigationBlocked], tx);
+            let entry = &s.preview.sessions[session];
+            assert!(!entry.loading);
             assert_eq!(
                 entry.error.as_deref(),
                 Some(strings::t("sessionPreview.open.invalidUrl"))
+            );
+
+            apply_sidecar_events(
+                s,
+                &sidecar_key,
+                vec![
+                    WebViewEvent::NavigationStarting(
+                        "http://127.0.0.1:9898/sidecars/docs/missing".into(),
+                    ),
+                    WebViewEvent::NavigationCompleted {
+                        success: false,
+                        can_go_back: true,
+                        can_go_forward: false,
+                    },
+                ],
+                tx,
+            );
+            assert!(
+                s.preview
+                    .active_sidecar
+                    .as_ref()
+                    .is_some_and(|sc| sc.error.is_none() && sc.native_can_back)
             );
 
             apply_sidecar_events(s, &sidecar_key, vec![WebViewEvent::NavigationBlocked], tx);
@@ -913,29 +921,6 @@ fn direct_navigation_events_track_loading_and_report_failures_and_blocks() {
                     .as_ref()
                     .and_then(|sc| sc.error.as_deref()),
                 Some(strings::t("sessionPreview.open.invalidUrl"))
-            );
-
-            apply_sidecar_events(
-                s,
-                &sidecar_key,
-                vec![
-                    WebViewEvent::NavigationStarting(
-                        "http://127.0.0.1:9898/sidecars/docs/page".into(),
-                    ),
-                    WebViewEvent::NavigationCompleted {
-                        success: false,
-                        can_go_back: false,
-                        can_go_forward: false,
-                    },
-                ],
-                tx,
-            );
-            assert_eq!(
-                s.preview
-                    .active_sidecar
-                    .as_ref()
-                    .and_then(|sc| sc.error.as_deref()),
-                Some(strings::t("rune.open_error"))
             );
         });
     });
@@ -967,6 +952,21 @@ fn detached_preview_exposes_viewport_picker_and_tracks_compact_width() {
     );
     floating.frame(0.0);
     floating.frame(0.01);
+    let elements = floating.elements();
+    let back = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("web-preview-back"))
+        .expect("back button");
+    let address = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("web-preview-address"))
+        .expect("address field");
+    assert!(
+        address.rect[1] >= back.rect[1] + back.rect[3] - 1.0,
+        "480px detached preview must stack the address row below navigation controls in compact mode: back={:?} address={:?}",
+        back.rect,
+        address.rect
+    );
     let (x, y) = floating
         .find("web-preview-viewport-picker-trigger")
         .expect("detached preview must expose viewport picker");

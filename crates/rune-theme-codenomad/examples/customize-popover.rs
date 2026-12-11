@@ -164,6 +164,8 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
             .child(status_panel::customization_popover(
                 "Personnaliser le panneau droit",
                 s.width,
+                false,
+                false,
                 rows,
                 "Réinitialiser",
                 nothing,

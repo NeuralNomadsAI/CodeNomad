@@ -587,6 +587,7 @@ fn step(s: &mut State, forward: bool, tx: &mut Tx) {
         };
         if native_step {
             entry.error = None;
+            detached.viewport_picker_open = false;
             if forward {
                 entry.history.forward();
                 detached.platform.go_forward();
@@ -594,6 +595,7 @@ fn step(s: &mut State, forward: bool, tx: &mut Tx) {
                 entry.history.back();
                 detached.platform.go_back();
             }
+            super::sync(s);
             tx.instant();
             return;
         }
