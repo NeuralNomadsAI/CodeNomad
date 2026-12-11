@@ -12,7 +12,7 @@ import {
 } from "./schema"
 import { getPlaybook } from "./playbooks"
 import { assertProfilesFit } from "./runtime-helpers"
-import { hasBlockedByCycle, hasParentCycle, recomputeNodeReadiness, type MissionStorageAdapter } from "./store"
+import { MissionStoreV3, hasBlockedByCycle, hasParentCycle, recomputeNodeReadiness, type MissionStorageAdapter } from "./store"
 
 const LEGACY_DOCS_PREFIX = "codenomad-missions/documents-v1"
 const LEGACY_JOURNAL_PREFIX = "codenomad-missions/v2"
@@ -65,13 +65,15 @@ function repairMigratedDoc(current: MissionDocV3, fresh: MissionDocV3, migratedB
     const v2 = freshNodes.get(node.key)
     return v2 && node.kind === "task" && node.updatedAt <= migratedBefore ? v2 : undefined
   }
-  // Each node's v2 dependencies apply on their own, unless they close a cycle with the graph so far.
-  let withDeps = current.nodes
-  for (const [index, node] of current.nodes.entries()) {
-    const v2 = untouchedV2(node)
-    if (!v2 || JSON.stringify(v2.blockedBy) === JSON.stringify(node.blockedBy)) continue
-    const candidate = withDeps.map((n, i) => (i === index ? { ...n, blockedBy: v2.blockedBy } : n))
-    if (!hasBlockedByCycle(candidate)) withDeps = candidate
+  // All v2 dependencies together (a revision can reverse an edge); on a cycle with v3 edges, node by node, skipping
+  // only those that close one.
+  const allDeps = current.nodes.map(node => { const v2 = untouchedV2(node); return v2 ? { ...node, blockedBy: v2.blockedBy } : node })
+  let withDeps = hasBlockedByCycle(allDeps) ? current.nodes : allDeps
+  if (withDeps === current.nodes) {
+    for (const [index, node] of allDeps.entries()) {
+      const candidate = withDeps.map((n, i) => (i === index ? node : n))
+      if (!hasBlockedByCycle(candidate)) withDeps = candidate
+    }
   }
   const nodes = withDeps.map(node =>
     untouchedV2(node)?.status === "cancelled" ? { ...node, status: "cancelled" as const } : node)
@@ -84,8 +86,7 @@ function repairMigratedDoc(current: MissionDocV3, fresh: MissionDocV3, migratedB
     return v2?.artifact !== undefined && r.artifact === undefined ? { ...r, artifact: v2.artifact } : r
   })
   const repaired = { ...current, ...(profiles ? { profiles } : {}), nodes: recomputeNodeReadiness(nodes), reports, runs }
-  if (JSON.stringify(repaired) === JSON.stringify(current)) return undefined
-  return { ...repaired, revision: current.revision + 1 }
+  return JSON.stringify(repaired) === JSON.stringify(current) ? undefined : repaired
 }
 
 /** v2 profiles share the v3 shape; unreadable ones are dropped, leaving OpenCode's defaults. */
@@ -336,6 +337,7 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
       else if (action === "resume" || action === "start") st.runState = "running"
     } else if (type === "mission.finished") {
       st.status = evt.outcome === "failed" ? "failed" : "completed"
+      st.reopenedAt = undefined
       if (str(evt.summary)) st.summary = str(evt.summary)
     } else if (type === "mission.reopened") {
       st.status = "running"; st.runState = "running"; st.reopenedAt = ts
@@ -539,11 +541,13 @@ async function convertLegacy(
     const notes = str(calendar?.args.notes) ?? (typeof cfg?.notes === "string" ? cfg.notes : journal?.notes)
     const profiles = toProfiles(calendar?.args.profiles) ?? toProfiles(cfg?.profiles) ?? journal?.profiles
     const oneTime = rawDoc && isObj(rawDoc.oneTime) ? rawDoc.oneTime : undefined
-    const pending = rawDoc && isObj(rawDoc.pending) ? rawDoc.pending : undefined
+    // A pending passage is a running launch once admitted; before that it is only a reservation.
+    const rawPending = rawDoc && isObj(rawDoc.pending) ? rawDoc.pending : undefined
+    const pending = num(rawPending?.admittedAt) !== undefined ? rawPending : undefined
     const calSlot = calendar?.slot ?? calendarByMission.get(id)
       ?? (str(oneTime?.coordinatorSessionID) ? calendarBySession.get(str(oneTime?.coordinatorSessionID)!) : undefined)
       ?? (journal?.sessionID ? calendarBySession.get(journal.sessionID) : undefined)
-    const sessionID = str(pending?.coordinatorSessionID) ?? str(oneTime?.coordinatorSessionID)
+    const sessionID = str(rawPending?.coordinatorSessionID) ?? str(oneTime?.coordinatorSessionID)
       ?? journal?.sessionID ?? str(cfg?.coordinatorSessionID) ?? str(calSlot?.coordinatorSessionID)
       ?? str(calendar?.args.coordinatorSessionID)
 
@@ -601,7 +605,7 @@ async function convertLegacy(
     const updatedAt = Math.max(createdAt, journal?.updatedAt ?? 0, num(rawDoc?.firstPlayedAt) ?? 0)
     if (status === "running" && runs.at(-1)?.status !== "running") {
       // An active v2 launch or one-time Mission keeps its running pass, which then settles like any other.
-      const launchedAt = isObj(calSlot?.launched) ? num(calSlot.launched.at) : undefined
+      const launchedAt = num(pending?.admittedAt) ?? (isObj(calSlot?.launched) ? num(calSlot.launched.at) : undefined)
       runs.push({
         id: `run_${stableToken(`${id}\0active`, 16)}`, trigger: calendar || pending ? "schedule" : "manual", status: "running",
         startedAt: launchedAt ?? updatedAt,
@@ -702,9 +706,10 @@ async function convertLegacy(
     const stored = await storage.get(key)
     if (repairBefore !== undefined) {
       const existing = stored === undefined ? undefined : decodeMissionDocOption(stored)
-      const repaired = existing?._tag === "Some" ? repairMigratedDoc(existing.value, fixed, repairBefore) : undefined
-      if (repaired) {
-        await storage.set(key, repaired as unknown as Schema.Json)
+      if (existing?._tag === "Some" && repairMigratedDoc(existing.value, fixed, repairBefore)) {
+        // Through the store's project lock, against the latest document, so a concurrent edit is not lost.
+        await new MissionStoreV3(storage, projectID, projectCanonical)
+          .update(fixed.id, undefined, latest => repairMigratedDoc(latest, fixed, repairBefore) ?? latest)
         writtenIDs.push(fixed.id)
       }
       continue
