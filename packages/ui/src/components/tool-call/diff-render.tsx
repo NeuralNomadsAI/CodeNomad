@@ -104,10 +104,12 @@ export function createDiffContentRenderer(params: {
       return mobileModeOverride() || "unified"
     }
     const shouldWrap = () => wordWrapEnabled()
-    const themeKey = params.isDark() ? "dark" : "light"
-    const state = params.toolState()
+    const themeKey = () => (params.isDark() ? "dark" : "light")
     const disableScrollTracking = Boolean(
-      options?.disableScrollTracking || (state?.status !== "running" && state?.status !== "pending"),
+      options?.disableScrollTracking || (() => {
+        const status = params.toolState()?.status
+        return status !== "running" && status !== "pending"
+      })(),
     )
     const registerRef = disableScrollTracking ? registerUntracked : registerTracked
 
@@ -128,7 +130,7 @@ export function createDiffContentRenderer(params: {
       if (
         cached
         && cached.text === renderedDiffText()
-        && cached.theme === themeKey
+        && cached.theme === themeKey()
         && cached.mode === currentMode()
         && cached.wrap === currentWrap()
       ) {
@@ -224,7 +226,7 @@ export function createDiffContentRenderer(params: {
                   <ToolCallDiffViewer
                     diffText={renderedDiffText()}
                     filePath={payload.filePath}
-                    theme={themeKey}
+                    theme={themeKey()}
                     mode={currentMode()}
                     wrap={currentWrap()}
                     cacheEntryParams={cacheEntryParams as any}

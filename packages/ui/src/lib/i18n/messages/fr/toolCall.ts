@@ -4,6 +4,8 @@ export const toolCallMessages = {
   "toolCall.execute.script": "Code Mode",
   "toolCall.execute.calls": "Appels d’outils imbriqués",
   "toolCall.execute.more": "{count} appels supplémentaires masqués.",
+  "toolCall.execute.moreFiles.one": "{count} fichier supplémentaire masqué.",
+  "toolCall.execute.moreFiles.other": "{count} fichiers supplémentaires masqués.",
   "toolCall.execute.truncated": "Sortie tronquée. Sortie complète :",
   "toolCall.pending.waitingToRun": "En attente d'exécution...",
   "toolCall.error.label": "Erreur :",

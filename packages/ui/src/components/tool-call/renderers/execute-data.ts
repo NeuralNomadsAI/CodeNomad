@@ -1,5 +1,6 @@
 import type { ToolState } from "../../../types/tool-state"
-import { readToolStatePayload } from "../utils"
+import { isRenderableDiffText } from "../../../lib/diff-utils"
+import { readToolStatePayload, TOOL_OUTPUT_RENDER_CHARACTER_LIMIT } from "../utils"
 
 export interface ExecuteCall {
   tool: string
@@ -46,20 +47,20 @@ export function executeData(state: ToolState | undefined) {
     }
   }
   const files: ExecuteFileDiff[] = []
-  let filesTruncated = false
+  let omittedFiles = 0
   if (Array.isArray(metadata.files)) {
     let scanned = 0
     for (const value of metadata.files) {
       if (scanned >= EXECUTE_FILES_SCAN_LIMIT) {
-        if (files.length > 0) filesTruncated = true
+        if (files.length > 0) omittedFiles += metadata.files.length - scanned
         break
       }
       scanned += 1
       if (!record(value) || typeof value.file !== "string" || !value.file.trim()
         || !isExecuteFileStatus(value.status)) continue
       if (files.length >= EXECUTE_FILES_LIMIT) {
-        filesTruncated = true
-        break
+        omittedFiles += 1
+        continue
       }
       const additions = nonNegativeFinite(value.additions)
       const deletions = nonNegativeFinite(value.deletions)
@@ -73,9 +74,17 @@ export function executeData(state: ToolState | undefined) {
       })
     }
   }
-  return { code: typeof input.code === "string" ? input.code : "", calls, files, filesTruncated,
+  return { code: typeof input.code === "string" ? input.code : "", calls, files, omittedFiles,
+    filesTruncated: omittedFiles > 0,
     failed: metadata.error === true, truncated: metadata.truncated === true,
     outputPath: typeof metadata.outputPath === "string" ? metadata.outputPath : undefined }
+}
+
+export function hasRenderableExecutePatch(patch?: string): patch is string {
+  if (typeof patch !== "string" || patch.trim().length === 0) return false
+  return patch.length > TOOL_OUTPUT_RENDER_CHARACTER_LIMIT
+    ? /(^|\n)@@/.test(patch.slice(0, TOOL_OUTPUT_RENDER_CHARACTER_LIMIT))
+    : isRenderableDiffText(patch)
 }
 
 /** Parsing bound: larger outputs keep the shared raw rendering. */

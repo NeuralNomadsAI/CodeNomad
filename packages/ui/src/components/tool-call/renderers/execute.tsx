@@ -1,7 +1,7 @@
-import { Index, Show, createMemo } from "solid-js"
+import { Index, Show, createMemo, untrack } from "solid-js"
 import type { ToolRenderer } from "../types"
 import { defaultRenderer } from "./default"
-import { executeData, executeOutputForRender, executeSummary, type ExecuteFileDiff } from "./execute-data"
+import { executeData, executeOutputForRender, executeSummary, hasRenderableExecutePatch, type ExecuteFileDiff } from "./execute-data"
 import { getApplyPatchFileChange, getApplyPatchFileCopyText } from "./apply-patch-data"
 import { formatUnknownForCopy, formatUnknownForRender, hasVisibleText, limitToolTitleForRender } from "../utils"
 import { getDefaultToolSearchText } from "../search-text"
@@ -46,21 +46,25 @@ export const executeRenderer: ToolRenderer = {
       wrap: context.outputWrapEnabled?.() ?? true,
     }) : null
     const renderFile = (file: ExecuteFileDiff, index: number) => {
-      const change = getApplyPatchFileChange(file, directory())
+      const dir = directory()
+      const change = getApplyPatchFileChange(file, dir)
       const path = change.path || context.t("toolCall.applyPatch.fileFallback", { number: index + 1 })
       const label = limitToolTitleForRender(
         context.t(change.status ? `toolCall.applyPatch.${change.status}` : "toolCall.diff.label.withPath", { path }),
       )
-      if (file.patch) {
-        return context.renderDiff(
-          { diffText: file.patch, copyText: file.patch, filePath: file.file },
+      if (hasRenderableExecutePatch(file.patch)) {
+        const patch = file.patch
+        // Untrack renderDiff setup so partVersion bumps on live progress ticks do not
+        // tear down unchanged file cards; inner theme/mode/wrap memos stay reactive.
+        return untrack(() => context.renderDiff(
+          { diffText: patch, copyText: patch, filePath: file.file },
           {
             label,
             getCopyText: () => getApplyPatchFileCopyText(file, directory()),
             cacheKey: `execute-file:${index}`,
             disableScrollTracking: true,
           },
-        )
+        ))
       }
       return (
         <div class="execute-file-summary">
@@ -100,8 +104,8 @@ export const executeRenderer: ToolRenderer = {
             const file = createMemo(() => item(), undefined, { equals: sameExecuteFile })
             return <div class="tool-call-apply-patch-file">{renderFile(file(), index)}</div>
           }}</Index>
-          <Show when={data().filesTruncated}>
-            <div class="tool-call-diagnostic-message" role="status">{context.t("toolCall.output.truncated")}</div>
+          <Show when={data().omittedFiles > 0}>
+            <p role="status">{context.t(data().omittedFiles === 1 ? "toolCall.execute.moreFiles.one" : "toolCall.execute.moreFiles.other", { count: data().omittedFiles })}</p>
           </Show>
         </section>
       </Show>

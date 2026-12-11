@@ -127,6 +127,11 @@ describe("edit tool diff payload", () => {
         status: "modified",
         path: "src/example.ts",
       })
+      const indexAPatch = "Index: a/foo.ts\n===================================================================\n--- a/foo.ts\n+++ b/foo.ts\n@@ -1,1 +1,1 @@\n-old\n+new\n"
+      assert.deepEqual(getApplyPatchFileChange({ file: "a/foo.ts", patch: indexAPatch, status: "modified" }, "/repo"), {
+        status: "modified",
+        path: "a/foo.ts",
+      })
     })
   })
 })

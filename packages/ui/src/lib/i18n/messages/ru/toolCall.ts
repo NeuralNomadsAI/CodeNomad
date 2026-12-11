@@ -4,6 +4,8 @@ export const toolCallMessages = {
   "toolCall.execute.script": "Code Mode",
   "toolCall.execute.calls": "Вложенные вызовы инструментов",
   "toolCall.execute.more": "Скрыто дополнительных вызовов: {count}.",
+  "toolCall.execute.moreFiles.one": "Скрыто дополнительных файлов: {count}.",
+  "toolCall.execute.moreFiles.other": "Скрыто дополнительных файлов: {count}.",
   "toolCall.execute.truncated": "Вывод сокращён. Полный вывод:",
   "toolCall.pending.waitingToRun": "Ожидание запуска…",
   "toolCall.error.label": "Ошибка:",

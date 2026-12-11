@@ -118,7 +118,7 @@ render(() => <ConfigProvider><I18nProvider><ThemeProvider>
       { tool: "paint", status: phase === "running" ? "running" : "completed", input: { prompt: "sky" } },
       { tool: "fail", status: phase === "running" ? "running" : "error", input: { test: true } },
     ], ...(phase === "running" ? {} : { error: true, truncated: true, outputPath: "/fixture/output.txt" }) }
-    if (phase === "files-running" || phase === "files-progress" || phase === "files-complete" || phase === "files-history") {
+    if (phase === "files-running" || phase === "files-append" || phase === "files-progress" || phase === "files-complete" || phase === "files-history") {
       const editInput = { code: "await tools.edit({ path: 'src/alpha.ts' });\nawait tools.write({ path: 'src/beta.ts' });" }
       const alphaPatchV1 = [
         "Index: src/alpha.ts",
@@ -140,24 +140,43 @@ render(() => <ConfigProvider><I18nProvider><ThemeProvider>
         "+export const created = true",
         "",
       ].join("\n")
+      const headerOnlyPatch = [
+        "Index: src/empty.ts",
+        "===================================================================",
+        "--- src/empty.ts",
+        "+++ src/empty.ts",
+        "",
+      ].join("\n")
       const filesMetadata = phase === "files-running"
         ? {
             toolCalls: [{ tool: "edit", status: "running", input: { path: "src/alpha.ts" } }],
             files: [{ file: "src/alpha.ts", status: "modified", additions: 1, deletions: 1, patch: alphaPatchV1 }],
           }
-        : {
-            toolCalls: [
-              { tool: "edit", status: "completed", input: { path: "src/alpha.ts" } },
-              { tool: "write", status: phase === "files-progress" ? "running" : "completed", input: { path: "src/beta.ts" } },
-            ],
-            files: [
-              { file: "src/alpha.ts", status: "modified", additions: 1, deletions: 1, patch: alphaPatchV2 },
-              { file: "src/beta.ts", status: "added", additions: 1, deletions: 0, patch: betaPatch },
-              { file: "src/gamma.ts", status: "deleted", additions: 0, deletions: 12 },
-              null,
-              { file: "src/ignored.ts", status: "invalid", patch: alphaPatchV1 },
-            ],
-          }
+        : phase === "files-append"
+          ? {
+              toolCalls: [
+                { tool: "edit", status: "completed", input: { path: "src/alpha.ts" } },
+                { tool: "write", status: "running", input: { path: "src/beta.ts" } },
+              ],
+              files: [
+                { file: "src/alpha.ts", status: "modified", additions: 1, deletions: 1, patch: alphaPatchV1 },
+                { file: "src/beta.ts", status: "added", additions: 1, deletions: 0, patch: betaPatch },
+              ],
+            }
+          : {
+              toolCalls: [
+                { tool: "edit", status: "completed", input: { path: "src/alpha.ts" } },
+                { tool: "write", status: phase === "files-progress" ? "running" : "completed", input: { path: "src/beta.ts" } },
+              ],
+              files: [
+                { file: "src/alpha.ts", status: "modified", additions: 1, deletions: 1, patch: alphaPatchV2 },
+                { file: "src/beta.ts", status: "added", additions: 1, deletions: 0, patch: betaPatch },
+                { file: "src/gamma.ts", status: "deleted", additions: 0, deletions: 12 },
+                { file: "src/empty.ts", status: "added", additions: 0, deletions: 0, patch: headerOnlyPatch },
+                null,
+                { file: "src/ignored.ts", status: "invalid", patch: alphaPatchV1 },
+              ],
+            }
       if (phase === "files-running") {
         emit("session.step.started", { agent: "build", model, started: 1 })
         emit("session.tool.input.started", { id: "tool", name: "execute" })
@@ -165,11 +184,11 @@ render(() => <ConfigProvider><I18nProvider><ThemeProvider>
         emit("session.tool.progress", { id: "tool", metadata: filesMetadata })
         return
       }
-      if (phase === "files-progress") {
+      if (phase === "files-append" || phase === "files-progress") {
         emit("session.tool.progress", { id: "tool", metadata: filesMetadata })
         return
       }
-      const textContent = [{ type: "text", text: "Edited 3 files" }]
+      const textContent = [{ type: "text", text: "Edited 4 files" }]
       messages = [{ ...completed("text", "execute"), content: [{ id: "tool", type: "tool", name: "execute",
         time: { created: 1, completed: time }, state: { status: "completed", input: editInput, metadata: filesMetadata, content: textContent } }] }]
       if (phase === "files-history") await loadMessages(instanceId, sessionId, { force: true })

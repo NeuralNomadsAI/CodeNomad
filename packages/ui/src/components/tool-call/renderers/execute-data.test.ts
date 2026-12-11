@@ -3,7 +3,7 @@ import { describe, it } from "node:test"
 
 import type { ToolState } from "../../../types/tool-state"
 import type { ToolSearchTextContext } from "../types"
-import { EXECUTE_FILES_LIMIT, executeData, executeOutputForRender } from "./execute-data"
+import { EXECUTE_FILES_LIMIT, executeData, executeOutputForRender, hasRenderableExecutePatch } from "./execute-data"
 import { executeRenderer } from "./execute"
 
 const samplePatch = [
@@ -116,19 +116,33 @@ describe("Code Mode metadata.files parsing", () => {
     assert.equal(data.filesTruncated, false)
   })
 
-  it("caps parsed files at EXECUTE_FILES_LIMIT and flags truncation", () => {
-    const rawFiles = Array.from({ length: EXECUTE_FILES_LIMIT + 5 }, (_, index) => ({
-      file: `src/file-${index}.ts`,
-      status: "modified",
-      additions: 1,
-      deletions: 0,
-    }))
+  it("caps parsed files at EXECUTE_FILES_LIMIT and counts omitted valid files", () => {
+    const rawFiles = [
+      ...Array.from({ length: EXECUTE_FILES_LIMIT + 5 }, (_, index) => ({
+        file: `src/file-${index}.ts`,
+        status: "modified",
+        additions: 1,
+        deletions: 0,
+      })),
+      null,
+      { file: "", status: "modified" },
+    ]
     const state = { status: "completed", input: { code: "" }, metadata: { files: rawFiles }, output: "ok" } as unknown as ToolState
     const data = executeData(state)
     assert.equal(data.files.length, EXECUTE_FILES_LIMIT)
     assert.equal(data.files[0]?.file, "src/file-0.ts")
     assert.equal(data.files.at(-1)?.file, `src/file-${EXECUTE_FILES_LIMIT - 1}.ts`)
+    assert.equal(data.omittedFiles, 5)
     assert.equal(data.filesTruncated, true)
+  })
+
+  it("distinguishes renderable unified diffs from header-only or binary patches", () => {
+    assert.equal(hasRenderableExecutePatch(samplePatch), true)
+    assert.equal(hasRenderableExecutePatch(`${samplePatch}${"+line\n".repeat(3000)}`), true)
+    assert.equal(hasRenderableExecutePatch("Index: empty.txt\n===\n--- empty.txt\n+++ empty.txt\n"), false)
+    assert.equal(hasRenderableExecutePatch("Binary files a/icon.png and b/icon.png differ\n"), false)
+    assert.equal(hasRenderableExecutePatch("   \n"), false)
+    assert.equal(hasRenderableExecutePatch(undefined), false)
   })
 })
 

@@ -200,30 +200,51 @@ test("Code Mode renders live and completed metadata.files diffs and missing-patc
   assert.match(await cards.nth(0).locator(".tool-call-diff-toolbar-label").textContent() ?? "", /Modified · src\/alpha\.ts/)
   await cards.nth(0).getByText("const step = 2", { exact: false }).waitFor()
 
-  // Live progress updates the first diff, appends an added diff and a patch-less deleted summary, and ignores malformed entries.
+  // Live progress appending beta without changing alpha preserves alpha's exact diff shell DOM node and reactive controls.
   const firstCall = page.locator(".execute-calls summary").first()
   await firstCall.click()
-  await page.evaluate(() => (window as any).fixture.execute("files-progress"))
+  await page.evaluate(() => {
+    ;(window as any).__alphaShell = document.querySelector(".tool-call-execute .execute-files .tool-call-apply-patch-file .tool-call-diff-shell")
+  })
+  await page.evaluate(() => (window as any).fixture.execute("files-append"))
   await frames(page)
-  assert.equal(await cards.count(), 3)
-  assert.equal(await page.locator(".execute-calls details").first().getAttribute("open"), "")
-  await cards.nth(0).getByText("const step = 3", { exact: false }).waitFor()
+  assert.equal(await cards.count(), 2)
+  assert.equal(await page.evaluate(() =>
+    document.querySelector(".tool-call-execute .execute-files .tool-call-apply-patch-file .tool-call-diff-shell") === (window as any).__alphaShell,
+  ), true)
   assert.match(await cards.nth(1).locator(".tool-call-diff-toolbar-label").textContent() ?? "", /Added · src\/beta\.ts/)
   await cards.nth(1).getByText("export const created = true", { exact: false }).waitFor()
+  const alphaShell = cards.nth(0).locator(".tool-call-diff-shell")
+  const initialMode = await alphaShell.getAttribute("data-diff-mode")
+  await cards.nth(0).getByRole("button", { name: initialMode === "split" ? "Switch to unified view" : "Switch to split view" }).click()
+  assert.notEqual(await alphaShell.getAttribute("data-diff-mode"), initialMode)
+
+  // Live progress updating alpha, adding a missing-patch summary and a header-only fallback, and ignoring malformed entries.
+  await page.evaluate(() => (window as any).fixture.execute("files-progress"))
+  await frames(page)
+  assert.equal(await cards.count(), 4)
+  assert.equal(await page.locator(".execute-calls details").first().getAttribute("open"), "")
+  await cards.nth(0).getByText("const step = 3", { exact: false }).waitFor()
   assert.match(await cards.nth(2).locator(".tool-call-diff-toolbar-label").textContent() ?? "", /Deleted · src\/gamma\.ts/)
   assert.equal(await cards.nth(2).locator(".execute-file-additions").textContent(), "+0")
   assert.equal(await cards.nth(2).locator(".execute-file-deletions").textContent(), "-12")
+  assert.equal(await cards.nth(3).locator(".execute-file-summary").count(), 1)
+  assert.equal(await cards.nth(3).locator(".tool-call-diff-shell").count(), 0)
+  assert.match(await cards.nth(3).locator(".tool-call-diff-toolbar-label").textContent() ?? "", /Added · src\/empty\.ts/)
+  assert.equal(await cards.nth(3).locator(".execute-file-additions").textContent(), "+0")
+  assert.equal(await cards.nth(3).locator(".execute-file-deletions").textContent(), "-0")
 
-  // Completion and historical reload keep all three cards in order and fit narrow viewports.
+  // Completion and historical reload keep all four cards in order and fit narrow viewports.
   await page.evaluate(() => (window as any).fixture.execute("files-complete"))
   await page.locator('.execute-call-status[data-status="completed"]').first().waitFor()
-  assert.equal(await cards.count(), 3)
+  assert.equal(await cards.count(), 4)
   await page.evaluate(() => (window as any).fixture.execute("files-history"))
   await filesSection.waitFor()
-  assert.equal(await cards.count(), 3)
+  assert.equal(await cards.count(), 4)
   assert.match(await cards.nth(0).locator(".tool-call-diff-toolbar-label").textContent() ?? "", /Modified · src\/alpha\.ts/)
   assert.match(await cards.nth(1).locator(".tool-call-diff-toolbar-label").textContent() ?? "", /Added · src\/beta\.ts/)
   assert.match(await cards.nth(2).locator(".tool-call-diff-toolbar-label").textContent() ?? "", /Deleted · src\/gamma\.ts/)
+  assert.match(await cards.nth(3).locator(".tool-call-diff-toolbar-label").textContent() ?? "", /Added · src\/empty\.ts/)
   await page.setViewportSize({ width: 380, height: 1000 })
   assert.equal(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth), true)
 }))

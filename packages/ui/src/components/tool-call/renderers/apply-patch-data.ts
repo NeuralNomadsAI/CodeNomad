@@ -52,12 +52,14 @@ export function getApplyPatchFileChange(file: ApplyPatchFile, directory?: string
   // V2 also reports moves as "modified": `file` is the destination and the diff names the source.
   if (target && (status === "renamed" || ((status === "modified" || !status) && typeof file.file === "string"))) {
     const header = getApplyPatchDiff(file).slice(0, APPLY_PATCH_SCAN_LIMIT).split(/\r?\n@@ /, 1)[0]
-    const rawSource = /^Index: (.+)\r?$/m.exec(header)?.[1] ?? /^--- ([^\t\r\n]+)\r?$/m.exec(header)?.[1]
-    const sourcePath = rawSource === "/dev/null"
-      ? undefined
-      : rawSource?.startsWith("a/") && /^\+\+\+ b\//m.test(header)
-        ? rawSource.slice(2)
-        : rawSource
+    const indexSource = /^Index: (.+)\r?$/m.exec(header)?.[1]
+    const minusSource = indexSource ? undefined : /^--- ([^\t\r\n]+)\r?$/m.exec(header)?.[1]
+    const sourcePath = indexSource
+      ?? (minusSource === "/dev/null"
+        ? undefined
+        : minusSource?.startsWith("a/") && /^\+\+\+ b\//m.test(header)
+          ? minusSource.slice(2)
+          : minusSource)
     if (sourcePath) {
       const source = relative(sourcePath)
       const foldCase = windows || isWindowsPath(sourcePath) || isWindowsPath(targetPath)
