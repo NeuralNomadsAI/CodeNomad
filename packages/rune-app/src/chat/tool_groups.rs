@@ -359,6 +359,17 @@ impl Groups {
         self.chunks.get(&(row, start))
     }
 
+    pub(super) fn tool_group_keys_for(&self, tool_key: &str) -> Option<&[String]> {
+        self.chunks.values().find_map(|chunk| {
+            (chunk.first && chunk.summary.kind != Kind::Reasoning && !chunk.summary.search_hit)
+                .then_some(chunk.summary.keys.as_slice())
+                .filter(|keys| {
+                    keys.iter()
+                        .any(|key| key.strip_prefix("group-") == Some(tool_key))
+                })
+        })
+    }
+
     pub(super) fn awaiting(&self, message: &str, call: &str) -> bool {
         self.waiting
             .get(message)
@@ -888,5 +899,318 @@ fn groups_project_caches_across_neutral_deltas_and_invalidates_on_structural_cha
     assert!(
         !Rc::ptr_eq(&g0, &g3),
         "changing transcript visibility mask must invalidate Groups::project cache"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn manually_expanded_tool_stays_open_when_subsequent_tool_forms_a_group() {
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({
+            "toolGroupVisibility": "collapsed",
+            "toolCallExpansionDefaults": {"preset": "balanced", "tools": {"read": "collapsed"}}
+        }),
+    );
+    let first = crate::history::decode_message(&json!({
+        "id": "m0",
+        "type": "assistant",
+        "content": [
+            {
+                "type": "tool",
+                "id": "r0",
+                "name": "read",
+                "state": {
+                    "status": "completed",
+                    "input": {"filePath": "src/lib.rs"},
+                    "content": [{"type": "text", "text": "FIRST_TOOL_BODY"}]
+                }
+            }
+        ]
+    }))
+    .unwrap();
+    s.phase = crate::Phase::Streaming;
+    s.messages.push(first.into());
+
+    let mut rt = Runtime::new(
+        s,
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                rune::col()
+                    .children((0..s.messages.len()).map(|i| super::transcript::message(s, i)))
+            })
+        },
+        (960.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.02);
+
+    // Single tool starts collapsed standalone.
+    assert!(rt.find("toggle-group-tool-m0:2:r0").is_none());
+    let (x, y) = rt
+        .find("toggle-tool-m0:2:r0")
+        .expect("standalone read card");
+    assert!(
+        !rt.accessibility_json()
+            .to_string()
+            .contains("FIRST_TOOL_BODY")
+    );
+
+    // Manually expand the standalone tool.
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("FIRST_TOOL_BODY"),
+        "standalone tool must expand on click"
+    );
+
+    // A second consecutive read tool arrives in the next assistant step, forming a group.
+    rt.update(|s, _| {
+        let second = crate::history::decode_message(&json!({
+            "id": "m1",
+            "type": "assistant",
+            "content": [
+                {
+                    "type": "tool",
+                    "id": "r1",
+                    "name": "read",
+                    "state": {
+                        "status": "completed",
+                        "input": {"filePath": "src/main.rs"},
+                        "content": [{"type": "text", "text": "SECOND_TOOL_BODY"}]
+                    }
+                }
+            ]
+        }))
+        .unwrap();
+        s.messages.push(second.into());
+        s.revision += 1;
+    });
+    rt.frame(0.02);
+
+    // The newly formed group must stay expanded so the manually opened first tool remains visible,
+    // while the newly arrived second tool stays collapsed by default.
+    assert!(rt.find("toggle-group-tool-m0:2:r0").is_some());
+    assert!(rt.find("toggle-tool-m0:2:r0").is_some());
+    assert!(rt.find("toggle-tool-m1:2:r1").is_some());
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("FIRST_TOOL_BODY"),
+        "manually expanded tool must not collapse when a second tool forms a group"
+    );
+    assert!(
+        !tree.contains("SECOND_TOOL_BODY"),
+        "newly grouped sibling must keep its default collapsed state"
+    );
+
+    // Collapsing the inner tool card right after auto-opening (before any click on the group
+    // header) must keep the outer group expanded so the sibling remains visible.
+    let (tx, ty) = rt.find("toggle-tool-m0:2:r0").unwrap();
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(0.02);
+    assert!(
+        rt.find("toggle-tool-m0:2:r0").is_some() && rt.find("toggle-tool-m1:2:r1").is_some(),
+        "collapsing an inner tool card before toggling the group header must keep the outer group expanded"
+    );
+    assert!(
+        !rt.accessibility_json()
+            .to_string()
+            .contains("FIRST_TOOL_BODY"),
+        "inner tool card body must collapse when toggled"
+    );
+
+    // Re-expand the inner tool card, then explicitly collapse the group header: group collapse
+    // must override earlier member expansion.
+    let (tx, ty) = rt.find("toggle-tool-m0:2:r0").unwrap();
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(0.02);
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("FIRST_TOOL_BODY")
+    );
+    let (gx, gy) = rt.find("toggle-group-tool-m0:2:r0").unwrap();
+    rt.pointer_down(gx, gy);
+    rt.pointer_up(gx, gy);
+    rt.frame(0.02);
+    assert!(
+        rt.find("toggle-tool-m0:2:r0").is_none(),
+        "explicit group collapse must win over earlier member tool expansion"
+    );
+
+    // Re-expanding the group and collapsing the inner tool card must still keep the group open.
+    let (gx, gy) = rt.find("toggle-group-tool-m0:2:r0").unwrap();
+    rt.pointer_down(gx, gy);
+    rt.pointer_up(gx, gy);
+    rt.frame(0.02);
+    let (tx, ty) = rt.find("toggle-tool-m0:2:r0").unwrap();
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(0.02);
+    assert!(
+        rt.find("toggle-tool-m0:2:r0").is_some() && rt.find("toggle-tool-m1:2:r1").is_some(),
+        "collapsing an inner tool card must keep the outer group expanded"
+    );
+    assert!(
+        !rt.accessibility_json()
+            .to_string()
+            .contains("FIRST_TOOL_BODY"),
+        "inner tool card body must collapse when toggled"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn collapsed_standalone_tool_stays_collapsed_when_subsequent_tool_forms_a_group() {
+    use serde_json::json;
+
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id": "m0",
+            "type": "assistant",
+            "content": [
+                {"type": "tool", "id": "r0", "name": "read", "state": {"status": "completed", "input": {"filePath": "a.rs"}}}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    );
+    let key = tools::tool_key("m0", "r0");
+    Display::set_expanded(&mut s, &key, true);
+    Display::set_expanded(&mut s, &key, false);
+
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id": "m1",
+            "type": "assistant",
+            "content": [
+                {"type": "tool", "id": "r1", "name": "read", "state": {"status": "completed", "input": {"filePath": "b.rs"}}}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    );
+    s.revision += 1;
+    let groups = Groups::project(&s);
+    let chunk = groups.get(0, 0).expect("exploration group");
+    assert!(
+        !chunk.expanded(&s),
+        "closing a standalone tool before a second tool arrives must leave the new group collapsed"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn collapsing_inner_card_in_default_expanded_group_keeps_group_open() {
+    use serde_json::json;
+
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "expanded"}));
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id": "m0",
+            "type": "assistant",
+            "content": [
+                {"type": "tool", "id": "b0", "name": "bash", "state": {"status": "completed", "input": {"command": "ls"}}},
+                {"type": "tool", "id": "b1", "name": "bash", "state": {"status": "completed", "input": {"command": "pwd"}}}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    );
+    let groups = Groups::project(&s);
+    let chunk = groups.get(0, 0).expect("shell group");
+    assert!(chunk.expanded(&s));
+
+    Display::set_expanded(&mut s, &tools::tool_key("m0", "b0"), false);
+    let b1 = tools::tool_key("m0", "b1");
+    Display::set_expanded(&mut s, &b1, true);
+    Display::set_expanded(&mut s, &b1, false);
+    assert!(
+        chunk.expanded(&s),
+        "collapsing a member tool must not collapse a default-expanded group"
+    );
+
+    crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
+    assert!(
+        !chunk.expanded(&s),
+        "opening and closing a member inside a default-expanded group must not pin the group open"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn toggling_inner_card_during_search_hit_does_not_pin_collapsed_group_open() {
+    use codenomad_client::search::Hit;
+    use serde_json::json;
+
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id": "m0",
+            "type": "assistant",
+            "content": [
+                {"type": "tool", "id": "r0", "name": "read", "state": {"status": "completed", "input": {"filePath": "a.rs"}}},
+                {"type": "tool", "id": "r1", "name": "read", "state": {"status": "completed", "input": {"filePath": "b.rs"}}}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    );
+
+    let r0 = tools::tool_key("m0", "r0");
+    let r1 = tools::tool_key("m0", "r1");
+    let group_keys = vec![format!("group-{r0}"), format!("group-{r1}")];
+    Display::set_group_expanded(&mut s, &group_keys, false);
+
+    s.transcript_display.search_highlight = Some(crate::chat::search_hit::SearchHit::new(
+        &Hit {
+            session: "s1".into(),
+            message: "m0".into(),
+            role: "assistant".into(),
+            kind: SearchKind::Tool,
+            part: 0,
+            excerpt: "a.rs".into(),
+        },
+        "a.rs",
+        false,
+    ));
+    s.revision += 1;
+
+    let during_search = Groups::project(&s);
+    assert!(
+        during_search
+            .get(0, 0)
+            .expect("group during search")
+            .expanded(&s),
+        "search hit must temporarily reveal the collapsed group"
+    );
+
+    // Open and close a sibling card while search holds the group open.
+    Display::set_expanded(&mut s, &r1, true);
+    Display::set_expanded(&mut s, &r1, false);
+
+    // Clearing the search highlight must return the group to its collapsed state.
+    s.transcript_display.search_highlight = None;
+    s.revision += 1;
+    let after_search = Groups::project(&s);
+    assert!(
+        !after_search
+            .get(0, 0)
+            .expect("group after search")
+            .expanded(&s),
+        "toggling a sibling card during search must not pin a collapsed group open"
     );
 }
