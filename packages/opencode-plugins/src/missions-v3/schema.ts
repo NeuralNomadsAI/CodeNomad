@@ -124,6 +124,22 @@ export const MissionReportV3Schema = Schema.Struct({
 })
 export type MissionReportV3 = typeof MissionReportV3Schema.Type
 
+/** The agent and model a session runs with; omitted fields keep OpenCode's defaults. */
+export const MissionExecutionV3Schema = Schema.Struct({
+  agent: Schema.optionalKey(Schema.String),
+  model: Schema.optionalKey(Schema.Struct({
+    providerID: Schema.String, id: Schema.String, variant: Schema.optionalKey(Schema.String),
+  })),
+})
+export type MissionExecutionV3 = typeof MissionExecutionV3Schema.Type
+
+/** The coordinator's execution, and each task role's. */
+export const MissionProfilesV3Schema = Schema.Struct({
+  coordinator: Schema.optionalKey(MissionExecutionV3Schema),
+  roles: Schema.optionalKey(Schema.Record(Schema.String, MissionExecutionV3Schema)),
+})
+export type MissionProfilesV3 = typeof MissionProfilesV3Schema.Type
+
 export const MissionGoalStateV3Schema = Schema.Struct({
   goalID: Schema.optionalKey(Schema.String),
   status: Schema.optionalKey(Schema.Literals(["active", "paused", "complete"])),
@@ -140,6 +156,7 @@ export const MissionDocV3Schema = Schema.Struct({
   parentID: Schema.NullOr(Schema.String), rootID: Schema.String,
   title: Schema.String, objective: Schema.String, notes: Schema.optionalKey(Schema.String),
   template: MissionTemplateIdSchema, status: MissionStatusSchema,
+  profiles: Schema.optionalKey(MissionProfilesV3Schema),
   sessionID: Schema.optionalKey(Schema.String), autoReport: Schema.Boolean,
   migrationCalendarDirectory: Schema.optionalKey(Schema.String),
   nodes: Schema.Array(MissionNodeV3Schema), schedules: Schema.Array(MissionScheduleV3Schema),

@@ -375,6 +375,7 @@ fn project_map_header(doc: &Value, project: &str, canonical: &str, dir: &str) ->
     let objective = doc["objective"].as_str().unwrap_or_default();
     let excerpt = truncate_utf16(objective, 1004);
     let revision = doc["revision"].as_u64().unwrap_or(1).min(JS_MAX);
+    let profiles = doc.get("profiles").filter(|v| v.is_object()).cloned();
     let created_at = doc["createdAt"].as_f64().filter(|v| v.is_finite()).unwrap_or(0.0);
     let updated_at = doc["updatedAt"].as_f64().filter(|v| v.is_finite()).unwrap_or(created_at);
     let raw_canonical = doc["projectCanonical"].as_str().filter(|s| !s.is_empty()).unwrap_or(canonical);
@@ -396,7 +397,7 @@ fn project_map_header(doc: &Value, project: &str, canonical: &str, dir: &str) ->
     let report_rows: Vec<String> = reports.iter().map(Value::to_string).collect();
     let empty_digest = rows_digest(&[]);
     let reports_digest = rows_digest(&report_rows);
-    json!({
+    let mut header = json!({
         "root": {
             "id": doc["id"].as_str().unwrap_or_default(),
             "title": title,
@@ -458,7 +459,11 @@ fn project_map_header(doc: &Value, project: &str, canonical: &str, dir: &str) ->
             "location": { "directory": dir },
         },
         "control": Value::Null,
-    })
+    });
+    if let Some(profiles) = profiles {
+        header["root"]["profiles"] = profiles;
+    }
+    header
 }
 
 fn project_task_window(doc: &Value, task_req: &Value) -> Option<Value> {
@@ -573,6 +578,9 @@ async fn create(
     if let Some(parent_id) = raw["parentID"].as_str() {
         input["parentID"] = json!(parent_id);
     }
+    if let Some(profiles) = raw.get("profiles").filter(|v| v.is_object()) {
+        input["profiles"] = profiles.clone();
+    }
     if let Some(sid) = raw["coordinatorSessionId"].as_str().or_else(|| raw["coordinatorSessionID"].as_str()) {
         input["sessionID"] = json!(sid);
     }
@@ -659,7 +667,7 @@ async fn update(
     };
     let mut input = serde_json::Map::new();
     input.insert("missionID".into(), json!(mission_id));
-    for key in ["expectedRevision", "title", "objective", "notes", "template", "schedules"] {
+    for key in ["expectedRevision", "title", "objective", "notes", "template", "schedules", "profiles"] {
         if let Some(v) = obj.get(key) {
             input.insert(key.into(), v.clone());
         }
@@ -1444,6 +1452,9 @@ fn build_calendar_create_input(raw: &Value, calendar_id: Option<&str>) -> Result
     if let Some(notes) = cfg["notes"].as_str().filter(|s| !s.is_empty()) {
         input["notes"] = json!(notes);
     }
+    if let Some(profiles) = cfg.get("profiles").filter(|v| v.is_object()) {
+        input["profiles"] = profiles.clone();
+    }
     if let Some(parent_id) = cfg["parentID"].as_str().or_else(|| raw["parentID"].as_str()).filter(|s| valid_id(s, 240))
     {
         input["parentID"] = json!(parent_id);
@@ -1497,7 +1508,7 @@ fn build_calendar_save_input(mission_id: &str, calendar_id: &str, raw: &Value) -
     };
     let mut input = serde_json::Map::new();
     input.insert("missionID".into(), json!(mission_id));
-    for key in ["title", "objective", "notes", "template"] {
+    for key in ["title", "objective", "notes", "template", "profiles"] {
         if let Some(v) = obj.get(key).filter(|v| !v.is_null()) {
             input.insert(key.into(), v.clone());
         }

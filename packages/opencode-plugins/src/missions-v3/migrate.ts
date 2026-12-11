@@ -1,6 +1,7 @@
 import type { Automation } from "@opencode/schema/automation"
-import type { Schema } from "effect"
+import { Option, Schema } from "effect"
 import {
+  MissionProfilesV3Schema, type MissionProfilesV3,
   MISSION_MAX_NODES, MISSION_MAX_REPORTS, MISSION_MAX_RUNS, MISSION_MAX_SCHEDULES,
   MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
   GLOBAL_PROJECT_ID as GLOBAL_PROJECT, decodeMissionDocOption, missionDocKey, missionMigratedKey, missionProjectPrefix,
@@ -9,6 +10,8 @@ import {
   type MissionDocV3, type MissionEventConditionV3, type MissionGoalStateV3, type MissionNodeStatus, type MissionNodeV3,
   type MissionReportV3, type MissionRunV3, type MissionScheduleV3, type MissionStatus, type MissionTemplateId, type MissionTriggerV3,
 } from "./schema"
+import { getPlaybook } from "./playbooks"
+import { assertProfilesFit } from "./runtime-helpers"
 import { hasBlockedByCycle, hasParentCycle, recomputeNodeReadiness, type MissionStorageAdapter } from "./store"
 
 const LEGACY_DOCS_PREFIX = "codenomad-missions/documents-v1"
@@ -34,6 +37,23 @@ const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined)
 const toTemplate = (v: unknown): MissionTemplateId =>
   typeof v === "string" && VALID_TEMPLATES.has(v as MissionTemplateId) ? (v as MissionTemplateId) : "custom"
+const decodeProfiles = Schema.decodeUnknownOption(MissionProfilesV3Schema)
+/** The part of v2 profiles that still fits the Mission's current playbook: its roles, else the coordinator alone. */
+function fittingProfiles(profiles: MissionProfilesV3 | undefined, template: MissionTemplateId): MissionProfilesV3 | undefined {
+  if (!profiles) return undefined
+  const allowed = new Set(getPlaybook(template).roles)
+  const roles = Object.fromEntries(Object.entries(profiles.roles ?? {}).filter(([role]) => allowed.has(role)))
+  const candidates: MissionProfilesV3[] = [
+    { ...(profiles.coordinator ? { coordinator: profiles.coordinator } : {}), ...(Object.keys(roles).length ? { roles } : {}) },
+    ...(profiles.coordinator ? [{ coordinator: profiles.coordinator }] : []),
+  ]
+  return candidates.find(candidate => {
+    try { assertProfilesFit(candidate, template); return candidate.coordinator || candidate.roles } catch { return false }
+  })
+}
+
+/** v2 profiles share the v3 shape; unreadable ones are dropped, leaving OpenCode's defaults. */
+const toProfiles = (v: unknown): MissionProfilesV3 | undefined => (isObj(v) ? Option.getOrUndefined(decodeProfiles(v)) : undefined)
 
 async function scanAll(storage: MissionStorageAdapter, prefix: string): Promise<Array<{ key: string; value: Schema.Json }>> {
   const entries: Array<{ key: string; value: Schema.Json }> = []
@@ -195,7 +215,7 @@ function breakBlockedByCycles(nodes: readonly MissionNodeV3[]): MissionNodeV3[] 
 
 interface ReplayedJournal {
   id: string; deleted: boolean; title?: string; objective?: string; notes?: string; template?: MissionTemplateId
-  sessionID?: string; preparedByMissionID?: string; status?: MissionStatus; runState?: string; summary?: string
+  profiles?: MissionProfilesV3; sessionID?: string; preparedByMissionID?: string; status?: MissionStatus; runState?: string; summary?: string
   createdAt?: number; updatedAt?: number; nodes: Map<string, MissionNodeV3>; reports: MissionReportV3[]
 }
 
@@ -207,7 +227,7 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
     if (!key) return
     st.nodes.set(key, {
       id: str(task.id) ?? `nod_${stableToken(`${missionID}\0${key}`, 16)}`, key, kind: "task",
-      title: str(task.title) ?? key, brief: str(task.brief) ?? "", role: str(task.role) ?? "worker",
+      title: str(task.title) ?? key, brief: str(task.brief) ?? "", role: str(task.role) ?? "specialist",
       status: "pending", blockedBy: Array.isArray(task.blockedBy) ? task.blockedBy.filter((x): x is string => typeof x === "string") : [],
       createdAt: ts, updatedAt: ts,
     })
@@ -220,6 +240,7 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
       st.title = str(evt.title) ?? st.title; st.objective = str(evt.objective) ?? st.objective
       if (typeof evt.notes === "string") st.notes = evt.notes
       st.template = toTemplate(evt.template)
+      st.profiles = toProfiles(evt.profiles) ?? st.profiles
       if (isObj(evt.coordinator) && str(evt.coordinator.sessionID)) st.sessionID = str(evt.coordinator.sessionID)
       if (isObj(evt.preparedBy) && str(evt.preparedBy.missionID)) st.preparedByMissionID = str(evt.preparedBy.missionID)
       st.status = st.status ?? (evt.prepared === true ? "draft" : "running")
@@ -280,8 +301,15 @@ export async function migrateLegacyMissionsV2ToV3(
   now: () => number = Date.now,
   listAutomations?: () => Promise<readonly LegacyAutomation[]>,
 ): Promise<MigrationReport> {
-  const migratedKey = missionMigratedKey(projectTokenFor(projectID, projectCanonical))
+  const token = projectTokenFor(projectID, projectCanonical)
+  const migratedKey = missionMigratedKey(token)
   if ((await storage.get(migratedKey)) !== undefined) {
+    // Projects migrated before v3 kept profiles get their v2 profiles back once.
+    const profilesKey = `${missionProjectPrefix(token)}_restored_profiles`
+    if ((await storage.get(profilesKey)) === undefined) {
+      const missionIDs = await restoreLegacyProfiles(storage, projectID, projectCanonical, now, listAutomations)
+      await storage.set(profilesKey, { version: MISSION_V3_VERSION, restoredAt: now(), missionIDs })
+    }
     return { skipped: true, migrated: 0, skippedTombstones: 0, deduplicated: 0, missionIDs: [] }
   }
   const report = await convertLegacy(storage, projectID, projectID, projectCanonical, now, listAutomations)
@@ -290,6 +318,19 @@ export async function migrateLegacyMissionsV2ToV3(
     skippedTombstones: report.skippedTombstones, deduplicated: report.deduplicated, missionIDs: report.missionIDs,
   })
   return report
+}
+
+/** Adds v2 profiles to this project's v3 documents that have none, from its own v2 records and the folder's `global` ones. */
+async function restoreLegacyProfiles(
+  storage: MissionStorageAdapter, projectID: string, projectCanonical: string, now: () => number,
+  listAutomations?: () => Promise<readonly LegacyAutomation[]>,
+): Promise<string[]> {
+  const legacyIDs = projectID === GLOBAL_PROJECT ? [projectID] : [projectID, GLOBAL_PROJECT]
+  const restored: string[] = []
+  for (const legacyID of legacyIDs) {
+    restored.push(...(await convertLegacy(storage, legacyID, projectID, projectCanonical, now, listAutomations, true)).missionIDs)
+  }
+  return restored.sort()
 }
 
 /**
@@ -326,12 +367,17 @@ export async function recoverGlobalProjectMissions(
       missionIDs.push(decoded.value.id)
     }
     report = { skipped: false, migrated: missionIDs.length, skippedTombstones: 0, deduplicated: 0, missionIDs: missionIDs.sort() }
+    // `global` documents may predate kept profiles; the copies get them from the folder's v2 records.
+    await restoreLegacyProfiles(storage, projectID, projectCanonical, now, listAutomations)
   }
   await storage.set(recoveredKey, { version: MISSION_V3_VERSION, recoveredAt: now(), missionIDs: report.missionIDs })
   return report
 }
 
-/** Converts the v2 records stored under `legacyProjectID` into v3 documents owned by `projectID`. */
+/**
+ * Converts the v2 records stored under `legacyProjectID` into v3 documents owned by `projectID`.
+ * With `restoreProfiles`, it writes no document and only adds the v2 profiles to existing documents without any.
+ */
 async function convertLegacy(
   storage: MissionStorageAdapter,
   legacyProjectID: string,
@@ -339,6 +385,7 @@ async function convertLegacy(
   projectCanonical: string,
   now: () => number,
   listAutomations?: () => Promise<readonly LegacyAutomation[]>,
+  restoreProfiles = false,
 ): Promise<MigrationReport> {
   const token = projectTokenFor(projectID, projectCanonical)
   const legacyToken = projectTokenFor(legacyProjectID, projectCanonical)
@@ -423,6 +470,7 @@ async function convertLegacy(
       ?? trimText(str(cfg?.objective) ?? journal?.objective ?? id, 80)
     const objective = str(calendar?.args.objective) ?? str(cfg?.objective) ?? journal?.objective ?? title
     const notes = str(calendar?.args.notes) ?? (typeof cfg?.notes === "string" ? cfg.notes : journal?.notes)
+    const profiles = toProfiles(calendar?.args.profiles) ?? toProfiles(cfg?.profiles) ?? journal?.profiles
     const oneTime = rawDoc && isObj(rawDoc.oneTime) ? rawDoc.oneTime : undefined
     const pending = rawDoc && isObj(rawDoc.pending) ? rawDoc.pending : undefined
     const calSlot = calendar?.slot ?? calendarByMission.get(id)
@@ -490,6 +538,7 @@ async function convertLegacy(
       version: MISSION_V3_VERSION, id, projectID, projectCanonical, parentID: null, rootID: id,
       title: safeTitle, objective: safeObjective, ...(notes ? { notes } : {}),
       template: toTemplate(calendar?.args.template ?? cfg?.template ?? journal?.template),
+      ...(profiles ? { profiles } : {}),
       status, ...(sessionID ? { sessionID } : {}), autoReport: false,
       ...(calendar ? { migrationCalendarDirectory: calendar.directory } : {}),
       nodes: safeNodes,
@@ -569,7 +618,18 @@ async function convertLegacy(
       schedules: doc.schedules.slice(0, MISSION_MAX_SCHEDULES),
     })
     const key = missionDocKey(token, fixed.id)
-    if ((await storage.get(key)) !== undefined) continue
+    const stored = await storage.get(key)
+    if (restoreProfiles) {
+      const existing = stored === undefined ? undefined : decodeMissionDocOption(stored)
+      const profiles = existing?._tag === "Some" && !existing.value.profiles
+        ? fittingProfiles(fixed.profiles, existing.value.template) : undefined
+      if (existing?._tag === "Some" && profiles) {
+        await storage.set(key, { ...existing.value, profiles, revision: existing.value.revision + 1 } as unknown as Schema.Json)
+        writtenIDs.push(fixed.id)
+      }
+      continue
+    }
+    if (stored !== undefined) continue
     const validated = decodeMissionDocOption(fixed)
     if (validated._tag === "Some") {
       try {

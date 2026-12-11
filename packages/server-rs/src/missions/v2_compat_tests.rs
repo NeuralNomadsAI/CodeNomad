@@ -254,6 +254,13 @@ fn create_response_includes_lifecycle_target_fields() {
     assert_eq!(created["mission"]["actors"][0]["location"]["directory"], "/repo");
 }
 
+fn profiles_json() -> Value {
+    json!({
+        "coordinator": { "model": { "providerID": "anthropic", "id": "claude-opus-5-5", "variant": "high" } },
+        "roles": { "worker": { "agent": "general", "model": { "providerID": "openai", "id": "gpt-6.2-sol" } } }
+    })
+}
+
 #[test]
 fn calendar_create_and_view_preserve_parent_id_and_match_client_schema() {
     let create_req = json!({
@@ -263,6 +270,7 @@ fn calendar_create_and_view_preserve_parent_id_and_match_client_schema() {
             "template": "custom",
             "taskMode": "native",
             "parentID": "msn_root",
+            "profiles": profiles_json(),
             "launch": {
                 "when": [{ "kind": "cron", "expression": "0 9 * * *", "zone": "UTC" }]
             }
@@ -270,6 +278,11 @@ fn calendar_create_and_view_preserve_parent_id_and_match_client_schema() {
         "paused": true
     });
     let rpc_input = build_calendar_create_input(&create_req, Some("cal_client_9")).unwrap();
+    assert_eq!(rpc_input["profiles"], profiles_json());
+    let save_input =
+        build_calendar_save_input("msn_child", "cal_client_9", &json!({ "configuration": { "profiles": profiles_json() } }))
+            .unwrap();
+    assert_eq!(save_input["profiles"], profiles_json());
     assert_eq!(rpc_input["parentID"], "msn_root");
     assert_eq!(rpc_input["start"], false);
     assert_eq!(rpc_input["schedules"][0]["id"], "cal:cal_client_9");
@@ -278,7 +291,10 @@ fn calendar_create_and_view_preserve_parent_id_and_match_client_schema() {
 
     let mut tagged_doc = child_draft_doc();
     tagged_doc["schedules"][0]["id"] = json!("cal:cal_client_9");
+    tagged_doc["profiles"] = profiles_json();
     let view = project_calendar_view(&tagged_doc, &HashMap::new()).unwrap();
+    assert_eq!(view["mission"]["profiles"], profiles_json());
+    assert_eq!(project_map_header(&tagged_doc, "proj_1", "/repo", "/repo")["root"]["profiles"], profiles_json());
     assert_eq!(view["id"], "cal_client_9");
     assert_eq!(view["paused"], false);
     assert_eq!(view["missionID"], "msn_child");

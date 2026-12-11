@@ -6,17 +6,19 @@ import { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
 import type { EventEvaluatorDeps } from "./events"
 import {
-  MISSION_GOAL_ARMING_GRACE_MS, MISSION_GOAL_RESTART_REASON, MISSION_MAX_RESTART_RESUMES,
-  MISSION_SESSION_PERMISSIONS, MissionNativeBridge, buildOpeningPrompt, defaultRunShell,
+  MISSION_GOAL_ARMING_GRACE_MS, assertProfilesFit, isRestartResumable,
+  MISSION_SESSION_PERMISSIONS, MissionNativeBridge, buildOpeningPrompt, defaultRunShell, executionCreateFields,
   formatUpwardNotice, mapMissionStatusToNodeStatus, mapReportToNodeStatus, renderDescendantContext,
   renderMissionContext, stripScheduleServerFields, type MissionScheduleInput,
 } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
-import { runScheduleTick, type ScheduleTickResult } from "./runtime-schedule"
+import { getPlaybook } from "./playbooks"
+import { closeIdlePass, idlePassEnd, isScheduledPass, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult } from "./runtime-schedule"
 import {
   MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
   isTerminalMissionStatus, makeId, ownedByProject, trimText,
-  type MissionControlAction, type MissionDocV3, type MissionNodeStatus, type MissionNodeV3,
+  type MissionControlAction, type MissionDocV3, type MissionExecutionV3, type MissionNodeStatus, type MissionNodeV3,
+  type MissionProfilesV3,
   type MissionReportOutcome, type MissionReportV3, type MissionRunV3, type MissionScheduleV3,
   type MissionStatus, type MissionTemplateId, type MissionTreeRollup,
 } from "./schema"
@@ -41,6 +43,7 @@ export interface CreateMissionInput {
   readonly notes?: string
   readonly template?: MissionTemplateId
   readonly schedules?: readonly (MissionScheduleV3 | MissionScheduleInput)[]
+  readonly profiles?: MissionProfilesV3
   readonly sessionID?: string
   readonly start?: boolean
   readonly autoReport?: boolean
@@ -54,6 +57,7 @@ export interface UpdateMissionInput {
   readonly notes?: string
   readonly template?: MissionTemplateId
   readonly schedules?: readonly (MissionScheduleV3 | MissionScheduleInput)[]
+  readonly profiles?: MissionProfilesV3
 }
 
 export interface TaskManageInput {
@@ -146,10 +150,12 @@ export class MissionRuntimeV3 {
     title: string,
     parentSessionID?: string,
     directory: string = this.ctx.location.directory,
+    execution?: MissionExecutionV3,
   ): Promise<string> {
     const createdSession = await this.native.run(
       this.ctx.session.create({
         title,
+        ...executionCreateFields(execution),
         ...(parentSessionID ? { parentID: Session.ID.make(parentSessionID) } : {}),
         location: { directory: AbsolutePath.make(directory) },
         metadata: { "codenomad.mission": { version: MISSION_V3_VERSION, missionID: id, rootID, parentID } },
@@ -173,7 +179,8 @@ export class MissionRuntimeV3 {
       throw new Error("Calendar coordinator belongs to another project")
     }
     const parent = !existing && doc.parentID ? await this.store.get(doc.parentID) : undefined
-    const sessionID = existing?.id ?? await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, parent?.sessionID, directory)
+    const sessionID = existing?.id
+      ?? await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, parent?.sessionID, directory, doc.profiles?.coordinator)
     return this.store.update(doc.id, doc.revision, ({ migrationCalendarDirectory: _, ...current }) => ({
       ...current, sessionID,
     }))
@@ -199,6 +206,15 @@ export class MissionRuntimeV3 {
     const parentID = input.parentID ?? null
     const parent = parentID ? await this.store.get(parentID) : undefined
     if (parentID && !parent) throw new MissionStoreError("not-found", `Parent mission ${parentID} not found`)
+    assertProfilesFit(input.profiles, input.template ?? "custom")
+    if (input.sessionID) {
+      // The Mission switches its coordinator's agent and model: only this project's conversations can be adopted.
+      const info = await this.native.runSafe(
+        this.ctx.session.get({ sessionID: Session.ID.make(input.sessionID) }).pipe(Effect.map(v => v as Session.Info | undefined)), undefined)
+      if (!info || !ownedByProject(info.projectID, info.location?.directory, this.store.projectID, this.store.projectCanonical)) {
+        throw new MissionStoreError("invalid", `Session ${input.sessionID} is not a conversation of this project`)
+      }
+    }
 
     const id = makeId("msn")
     const rootID = parent ? parent.rootID : id
@@ -212,7 +228,8 @@ export class MissionRuntimeV3 {
     const shouldStart = input.start ?? !hasSchedules
     const initialStatus: MissionStatus = shouldStart ? "running" : hasSchedules ? "idle" : "draft"
 
-    const sessionID = input.sessionID ?? await this.createMissionSession(id, rootID, parentID, title, parent?.sessionID)
+    const sessionID = input.sessionID
+      ?? await this.createMissionSession(id, rootID, parentID, title, parent?.sessionID, undefined, input.profiles?.coordinator)
 
     const runs: MissionRunV3[] = shouldStart
       ? [{ id: makeId("run"), trigger: parent ? "parent" : "manual", status: "running", startedAt: ts }]
@@ -223,6 +240,7 @@ export class MissionRuntimeV3 {
         version: MISSION_V3_VERSION, id, projectID: this.store.projectID, projectCanonical: this.store.projectCanonical,
         parentID, rootID, title, objective, ...(input.notes ? { notes: input.notes } : {}),
         template: input.template ?? "custom", status: initialStatus, sessionID,
+        ...(input.profiles ? { profiles: input.profiles } : {}),
         autoReport: input.autoReport ?? (parentID !== null),
         nodes: [], schedules, runs, reports: [], revision: 1, createdAt: ts, updatedAt: ts,
       })
@@ -248,6 +266,8 @@ export class MissionRuntimeV3 {
       return doc
     })
     if (shouldStart && created.sessionID) {
+      // A given conversation with an already active goal was not switched by armGoal.
+      await this.native.applyExecution(created.sessionID, created.profiles?.coordinator)
       await this.native.promptSession(created.sessionID, buildOpeningPrompt(created))
     }
     return created
@@ -257,6 +277,9 @@ export class MissionRuntimeV3 {
     return withMissionLifecycleLock(this.store.projectToken, input.missionID, async () => {
       let previousSchedules: readonly MissionScheduleV3[] = []
       let doc = await this.store.update(input.missionID, input.expectedRevision, cur => {
+        if (input.profiles !== undefined || input.template !== undefined) {
+          assertProfilesFit(input.profiles ?? cur.profiles, input.template ?? cur.template)
+        }
         previousSchedules = cur.schedules
         let nextSchedules = cur.schedules
         if (input.schedules !== undefined) {
@@ -285,6 +308,7 @@ export class MissionRuntimeV3 {
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
           ...(input.template !== undefined ? { template: input.template } : {}),
           ...(input.schedules !== undefined ? { schedules: nextSchedules } : {}),
+          ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
         }
       })
       doc = await this.native.syncAutomations(doc, previousSchedules)
@@ -315,7 +339,7 @@ export class MissionRuntimeV3 {
         const blockedBy = [...(input.blockedBy ?? [])]
         const nextNode: MissionNodeV3 = {
           id: makeId("nod"), key: input.key, kind: "task", title: trimText(input.title ?? input.key, MISSION_TITLE_MAX),
-          brief: input.brief ?? "", role: input.role ?? "worker", status: input.status ?? (blockedBy.length > 0 ? "pending" : "ready"),
+          brief: input.brief ?? "", role: input.role ?? getPlaybook(cur.template).roles[0]!, status: input.status ?? (blockedBy.length > 0 ? "pending" : "ready"),
           blockedBy, ...(input.sessionID ? { sessionID: input.sessionID } : {}),
           ...(input.summary ? { summary: trimText(input.summary, MISSION_SUMMARY_MAX) } : {}), createdAt: ts, updatedAt: ts,
         }
@@ -554,7 +578,8 @@ export class MissionRuntimeV3 {
       let sessionID = current.sessionID
       if (!sessionID) {
         const parent = current.parentID ? await this.store.get(current.parentID) : undefined
-        sessionID = await this.createMissionSession(current.id, current.rootID, current.parentID, current.title, parent?.sessionID)
+        sessionID = await this.createMissionSession(
+          current.id, current.rootID, current.parentID, current.title, parent?.sessionID, undefined, current.profiles?.coordinator)
       }
       let started = await this.store.update(current.id, current.revision, cur => ({
         ...cur,
@@ -575,6 +600,7 @@ export class MissionRuntimeV3 {
       return { affectedIDs: [], mission: startResult.mission }
     }
     if (startResult.mission.sessionID) {
+      await this.native.applyExecution(startResult.mission.sessionID, startResult.mission.profiles?.coordinator)
       await this.native.promptSession(startResult.mission.sessionID, buildOpeningPrompt(startResult.mission))
     }
     return { affectedIDs: [startResult.mission.id], mission: startResult.mission }
@@ -584,9 +610,23 @@ export class MissionRuntimeV3 {
     if (this.isAborted()) return
     const owner = await this.store.findOwnerBySessionID(sessionID)
     if (!owner || owner.node || this.isAborted()) return
-    await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, () =>
-      this.applyGoalChangeLocked(owner.mission.id, sessionID, goal),
-    )
+    await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, async () => {
+      const resumed = await this.applyGoalChangeLocked(owner.mission.id, sessionID, goal)
+      // A failed execution pauses the goal and may skip the idle event: the pass ends here once the coordinator is idle.
+      if (resumed || goal?.status !== "paused" || this.isAborted()) return
+      const current = await this.store.get(owner.mission.id)
+      if (current) await this.settleIdlePass(current)
+    })
+  }
+
+  private async settleIdlePass(mission: MissionDocV3): Promise<boolean> {
+    const settled = await settleIdlePassLocked(this.passContext, mission, this.now())
+    if (settled) this.armedInThisProcess.delete(settled.id)
+    return settled !== undefined
+  }
+
+  private get passContext() {
+    return { store: this.store, native: this.native, emit: (doc: Pick<MissionDocV3, "id" | "rootID" | "revision">) => this.emit(doc) }
   }
 
   private async applyGoalChangeLocked(
@@ -599,11 +639,8 @@ export class MissionRuntimeV3 {
     const mission = prefetchedMission ?? await this.store.get(missionID)
     if (!mission || mission.sessionID !== sessionID || this.isAborted()) return false
     const ts = this.now()
-    const shouldResumeRestart =
-      mission.status === "running" && goal?.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON
-      && (mission.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES && mission.goal?.lastResumedBoot !== goal.boot
-
-    if (shouldResumeRestart && goal) {
+    if (goal && isRestartResumable(mission, goal)) {
+      await this.native.applyExecution(sessionID, mission.profiles?.coordinator)
       const sent = await this.native.sendGoalCommand(sessionID, "resume")
       if (this.isAborted()) return false
       if (sent) {
@@ -693,6 +730,8 @@ export class MissionRuntimeV3 {
     if (current.revision !== doc.revision) this.emit(current)
     if (this.isAborted()) return "noop"
 
+    // A scheduled pass that ended while the server was down closes instead of being re-armed.
+    if (await this.settleIdlePass(current)) return "reconciled"
     if (current.status === "running" && current.sessionID) {
       const live = await this.native.readGoal(current.sessionID)
       if (this.isAborted()) return "noop"
@@ -804,19 +843,15 @@ export class MissionRuntimeV3 {
       await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, async () => {
         if (this.isAborted()) return
         const mission = await this.store.get(owner.mission.id)
-        if (!mission || mission.sessionID !== sessionID || mission.status !== "running" || !mission.schedules.some(s => s.enabled)) return
+        if (!mission || mission.sessionID !== sessionID || mission.status !== "running" || !isScheduledPass(mission)) return
         const armingAt = mission.goal?.armingAt
         const live = await this.native.readGoal(sessionID)
         if (this.isAborted()) return
         if (live === null && armingAt !== undefined && ts - armingAt < MISSION_GOAL_ARMING_GRACE_MS) return
-        if (live === null || (live !== "unavailable" && live.status === "complete")) {
-          const updated = await this.store.update(mission.id, undefined, cur => ({
-            ...cur, status: "idle",
-            runs: cur.runs.map((r, idx) => (idx === cur.runs.length - 1 && r.status === "running" ? { ...r, status: "completed", endedAt: ts } : r)),
-          }))
-          this.armedInThisProcess.delete(updated.id)
-          await this.native.clearGoal(updated)
-          this.emit(updated)
+        const end = live === "unavailable" ? undefined : idlePassEnd(mission, live)
+        if (end) {
+          this.armedInThisProcess.delete(mission.id)
+          await closeIdlePass(this.passContext, mission, end, ts)
         }
       })
     }

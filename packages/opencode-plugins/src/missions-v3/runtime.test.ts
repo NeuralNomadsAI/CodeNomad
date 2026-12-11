@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
-import { Effect } from "effect"
+import { DateTime, Effect } from "effect"
 import {
   MISSION_CONTEXT_MAX_BYTES,
   MISSION_GOAL_RESTART_REASON,
@@ -567,6 +567,79 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
     }
   })
 
+  it("runs the coordinator with its profile and tells it each role's execution", async () => {
+    const h = await createMockPluginHarness()
+    try {
+      const coordinator = { agent: "build", model: { providerID: "anthropic", id: "claude-opus-5-5", variant: "high" } }
+      const specialist = { model: { providerID: "openai", id: "gpt-6.2-sol", variant: "high" } }
+      const m: MissionDocV3 = await h.callRpc("create", {
+        title: "Profiled", objective: "Run with chosen models", profiles: { coordinator, roles: { specialist } },
+      })
+      assert.deepEqual({ agent: h.sessions.get(m.sessionID!)?.agent, model: h.sessions.get(m.sessionID!)?.model }, coordinator)
+
+      // A conversation given to coordinate is switched before it starts.
+      h.sessions.set("ses_given", { id: "ses_given", title: "Given", projectID: "prj_demo", model: specialist.model })
+      await h.callRpc("create", { title: "Given", objective: "Adopt", sessionID: "ses_given", start: true, profiles: { coordinator } })
+      assert.deepEqual(h.sessions.get("ses_given")?.model, coordinator.model)
+      h.sessions.set("ses_foreign", { id: "ses_foreign", title: "Foreign", projectID: "prj_other" })
+      await assert.rejects(h.callRpc("create", { title: "Foreign", objective: "Adopt", sessionID: "ses_foreign" }), /not a conversation of this project/)
+
+      const system: Array<{ type: "text"; text: string }> = []
+      await Effect.runPromise(h.contextHooks[0]!({ sessionID: m.sessionID!, system }))
+      assert.match(system.map(s => s.text).join("\n"), /specialist → model openai\/gpt-6\.2-sol#high/)
+
+      // CodeNomad rejects a whole Missions list over one profile outside its playbook, so such a profile is refused.
+      await assert.rejects(h.callRpc("update", { missionID: m.id, profiles: { roles: { worker: specialist } } }), /not in the custom playbook/)
+      await assert.rejects(h.callRpc("update", { missionID: m.id, template: "compare" }), /not in the compare playbook/)
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("ends a scheduled pass whose goal OpenCode paused, at idle or at the next tick after a missed idle", async () => {
+    let now = 1_760_000_000_000
+    const h = await createMockPluginHarness({ now: () => now })
+    try {
+      const m: MissionDocV3 = await h.callRpc("create", {
+        title: "Radar", objective: "Daily radar",
+        schedules: [{ id: "sch_1", name: "Daily", kind: "mission", enabled: true, trigger: { type: "cron", cron: "0 9 * * *", tz: "UTC" } }],
+      })
+      const pause = (reason: string) => h.goals.set(m.sessionID!, { ...h.goals.get(m.sessionID!)!, status: "paused", reason })
+
+      assert.equal((await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "sch_1" }, m.sessionID!)).outcome, "fired")
+      now += 60_000
+      // A goal paused by a server restart is resumed by the runtime, so the pass keeps running.
+      pause(MISSION_GOAL_RESTART_REASON)
+      await Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID!, background: [] }))
+      assert.equal((await h.callRpc("get", { missionID: m.id })).mission.status, "running")
+      pause("invalid_prompt")
+      await Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID!, background: [] }))
+      let doc: MissionDocV3 = (await h.callRpc("get", { missionID: m.id })).mission
+      assert.equal(doc.status, "idle")
+      assert.deepEqual([doc.runs.at(-1)?.status, doc.runs.at(-1)?.summary], ["failed", "invalid_prompt"])
+
+      // The idle hook was missed: the session went idle after the pass started, so the next tick closes it and launches.
+      assert.equal((await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "sch_1" }, m.sessionID!)).outcome, "fired")
+      now += 60_000
+      pause("Not making progress")
+      h.sessions.get(m.sessionID!)!.time = { busy: DateTime.makeUnsafe(now - 30_000), idle: DateTime.makeUnsafe(now) }
+      now += 60_000
+      const next = await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "sch_1" }, m.sessionID!)
+      assert.equal(next.outcome, "fired")
+      doc = (await h.callRpc("get", { missionID: m.id })).mission
+      assert.deepEqual(doc.runs.slice(-2).map(r => r.status), ["failed", "running"])
+
+      // A failed execution pauses the goal without an idle event: the goal change ends the pass.
+      now += 60_000
+      h.sessions.get(m.sessionID!)!.time = { busy: DateTime.makeUnsafe(now - 30_000), idle: DateTime.makeUnsafe(now) }
+      await h.emitGoalChanged(m.sessionID!, { ...h.goals.get(m.sessionID!)!, status: "paused", reason: "provider error" })
+      doc = (await h.callRpc("get", { missionID: m.id })).mission
+      assert.deepEqual([doc.status, doc.runs.at(-1)?.status, doc.runs.at(-1)?.summary], ["idle", "failed", "provider error"])
+    } finally {
+      await h.dispose()
+    }
+  })
+
   it("respects goal.armingAt grace window in handleSessionIdle and clears armingAt on handleGoalChanged", async () => {
     let now = 1_760_000_000_000
     const h = await createMockPluginHarness({ now: () => now, deferGoalCommand: true })
@@ -652,6 +725,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       assert.equal(parentAfterChildDelete.nodes.some((n: any) => n.childMissionID === child.id), false)
 
       // Shared sessionID is NOT removed if another surviving Mission uses it
+      h.sessions.set("ses_shared", { id: "ses_shared", title: "Shared", projectID: "prj_demo" })
       const sharedA: MissionDocV3 = await h.callRpc("create", {
         title: "Shared A",
         objective: "A",

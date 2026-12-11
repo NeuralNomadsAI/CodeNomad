@@ -418,6 +418,33 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
     assert.equal(parent.nodes.some(n => n.kind === "mission" && n.childMissionID === "msn_a_child"), true)
   })
 
+  it("keeps v2 profiles, and restores them once into documents migrated without them", async () => {
+    const storage = createMemoryStorage()
+    const projectID = "proj_profiles", projectCanonical = "/workspace/repo"
+    const token = projectTokenFor(projectID, projectCanonical)
+    const coordinator = { model: { providerID: "anthropic", id: "claude-opus-5-5", variant: "high" } }
+    const profiles = { coordinator, roles: { specialist: { agent: "general" } } }
+    await storage.set(`codenomad-missions/documents-v1/project/${token}/missions/msn_p`, {
+      version: 1, id: "msn_p", projectID, projectCanonical, revision: 2, createdAt: 1000, state: "running",
+      configuration: { title: "Profiled", objective: "Keep models", template: "custom", profiles },
+    })
+    await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => 2000)
+    const store = new MissionStoreV3(storage, projectID, projectCanonical)
+    assert.deepEqual((await store.get("msn_p"))?.profiles, profiles)
+
+    // Simulate a migration that dropped profiles: the next start restores them, once.
+    const key = [...storage.data.keys()].find(k => k.endsWith("/msn_p") && !k.startsWith("codenomad-missions/documents-v1"))!
+    const { profiles: _dropped, ...withoutProfiles } = storage.data.get(key) as Record<string, Schema.Json>
+    // The Mission has since moved to Debug: only the coordinator still fits its playbook.
+    storage.data.set(key, { ...withoutProfiles, template: "debug" })
+    await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => 3000)
+    assert.deepEqual((await store.get("msn_p"))?.profiles, { coordinator })
+
+    storage.data.set(key, withoutProfiles)
+    await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => 4000)
+    assert.equal((await store.get("msn_p"))?.profiles, undefined)
+  })
+
   it("does not attach a new Mission to a parent that already finished earlier, and preserves distinct worker sessionIDs", async () => {
     const storage = createMemoryStorage()
     const projectID = "proj_finished_parent"
