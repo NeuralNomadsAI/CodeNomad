@@ -919,7 +919,7 @@ impl Panel {
                 }
                 let style = ctx.as_str(args.get(1));
                 let style = style.as_deref().unwrap_or("medium");
-                if style == "relative" && time <= 0.0 {
+                if style == "relative" && time < 1.0 {
                     return Ok(ctx.new_str(""));
                 }
                 let formatted = format.format_time(time as i64, style);

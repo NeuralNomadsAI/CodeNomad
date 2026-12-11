@@ -154,7 +154,27 @@ fn collect_opencode_files(
     Ok(())
 }
 
+/// Strips trailing path separators so POSIX `lstat` (`symlink_metadata`) checks the link
+/// itself rather than following a symlinked directory when a caller passes `/path/to/link/`.
+fn strip_trailing_separators(raw: &str) -> &str {
+    #[cfg(windows)]
+    {
+        // Preserve drive roots such as `C:\` or `C:/`.
+        let mut s = raw;
+        while s.len() > 3 && (s.ends_with('/') || s.ends_with('\\')) {
+            s = &s[..s.len() - 1];
+        }
+        s
+    }
+    #[cfg(not(windows))]
+    {
+        let trimmed = raw.trim_end_matches('/');
+        if trimmed.is_empty() && raw.starts_with('/') { "/" } else { trimmed }
+    }
+}
+
 pub(super) fn read_dev_folder(scope: &FsPath, raw_path: &str) -> Result<Record, Failure> {
+    let raw_path = strip_trailing_separators(raw_path);
     if !paths::local_absolute(raw_path) {
         return Err(INVALID);
     }
@@ -189,7 +209,10 @@ pub(super) fn read_dev_folder(scope: &FsPath, raw_path: &str) -> Result<Record, 
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if name == "manifest.json" || name == "preview.json" {
+        if matches!(
+            name.as_str(),
+            "manifest.json" | "preview.json" | "tsconfig.json" | "package.json" | "package-lock.json"
+        ) {
             continue;
         }
         let path = entry.path();
@@ -280,9 +303,11 @@ pub(super) async fn dev_folder(
                         return Ok((next_enabled, false));
                     }
                     let preferences = existing.preferences.clone();
+                    let preserved_plugin_id = same_publisher.then(|| existing.plugin_id.clone()).flatten();
                     let mut next = record;
                     next.enabled = next_enabled;
                     next.preferences = preferences;
+                    next.plugin_id = preserved_plugin_id;
                     data[position] = next;
                     save(app, &data)?;
                     Ok((next_enabled, true))
@@ -468,6 +493,29 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(expanded["changed"], true);
         assert_eq!(expanded["enabled"], false);
+
+        // 5. Remote HTTPS channel is refused with 403 FORBIDDEN.
+        let remote_router = super::super::scripts::routes()
+            .layer(Extension(Principal(tokio_util::sync::CancellationToken::new())))
+            .layer(Extension(crate::auth::tls::Channel {
+                origin: "https://example.test:9898".into(),
+                origins: Arc::from(["https://example.test:9898".to_owned()]),
+                ingress: false,
+                socket: tokio_util::sync::CancellationToken::new(),
+                principal: Arc::new(std::sync::Mutex::new(None)),
+            }))
+            .with_state(app.clone());
+        let remote_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let remote_addr = remote_listener.local_addr().unwrap();
+        let remote_task = tokio::spawn(async move { axum::serve(remote_listener, remote_router).await.unwrap() });
+        let remote_resp = client
+            .post(format!("http://{remote_addr}/api/panel-scripts/dev-folder"))
+            .json(&json!({ "path": panel_dir }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(remote_resp.status(), StatusCode::FORBIDDEN);
+        remote_task.abort();
 
         task.abort();
         let _ = fs::remove_dir_all(&root);

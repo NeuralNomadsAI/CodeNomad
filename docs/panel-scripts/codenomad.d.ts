@@ -1,7 +1,8 @@
 /**
- * TypeScript definitions for CodeNomad right-panel extensions (`@rune/ui` and `@codenomad`).
+ * Ambient TypeScript definitions for CodeNomad right-panel extensions (`@rune/ui` and `@codenomad`).
  *
- * Reference this file in your panel project for editor autocomplete and type checking.
+ * Include this file in your panel project's `tsconfig.json` (`"files"` / `"include"`) or via
+ * `/// <reference path="..." />` for editor autocomplete and `tsc --noEmit` checking.
  * CodeNomad transpiles `.ts`/`.tsx` modules directly inside its sandboxed PsychoScript runtime.
  */
 
@@ -23,7 +24,19 @@ declare module "@rune/ui" {
     | "success"
     | "warning";
 
-  export type SizeValue = number | "full" | "fit" | `${number}%`;
+  export type SizeValue = number | "full" | `${number}%`;
+
+  export interface HoverEvent {
+    kind: "hover";
+    entered: boolean;
+    key?: string;
+  }
+
+  export interface VisibleRowsEvent {
+    kind: "visible-rows";
+    first: number;
+    last: number;
+  }
 
   export interface StyleProps {
     key?: string;
@@ -33,8 +46,8 @@ declare module "@rune/ui" {
     minH?: number;
     maxW?: number;
     maxH?: number;
-    grow?: number | boolean;
-    shrink?: number | boolean;
+    grow?: number;
+    shrink?: boolean;
     pad?: number;
     px?: number;
     py?: number;
@@ -51,7 +64,7 @@ declare module "@rune/ui" {
     ml?: number;
     gap?: number;
     align?: "start" | "center" | "end" | "stretch";
-    justify?: "start" | "center" | "end" | "between" | "around" | "evenly";
+    justify?: "start" | "center" | "end" | "between";
     center?: boolean;
     wrap?: boolean;
     cols?: number;
@@ -66,7 +79,7 @@ declare module "@rune/ui" {
     radius?: number;
     corners?: readonly [number, number, number, number];
     opacity?: number;
-    clip?: boolean | "soft" | number;
+    clip?: boolean | number;
     scrollY?: boolean;
     scrollX?: boolean;
     stickBottom?: boolean;
@@ -78,14 +91,14 @@ declare module "@rune/ui" {
     disabled?: boolean;
     cursor?: string;
     onPress?: () => void;
-    onHover?: (hovered: boolean) => void;
+    onHover?: (event: HoverEvent) => void;
     onScroll?: (event: Record<string, unknown>) => void;
   }
 
   export interface TextProps extends StyleProps {
     color?: ColorRole | string;
     size?: number;
-    weight?: "normal" | "medium" | "semibold" | "bold" | number;
+    weight?: "regular" | "medium" | "semibold" | "bold" | number;
     lineHeight?: number;
     tracking?: number;
     mono?: boolean;
@@ -105,7 +118,7 @@ declare module "@rune/ui" {
     renderRow: (index: number) => UiNode;
     rowKey?: (index: number) => string;
     rowVersions?: readonly number[];
-    onVisibleRows?: (start: number, end: number) => void;
+    onVisibleRows?: (event: VisibleRowsEvent) => void;
     scrollToIndex?: number;
   }
 
@@ -160,26 +173,45 @@ declare module "@rune/ui" {
     size?: number;
   }
 
-  export interface ViewportPointerEvent {
+  export interface ViewportPressEvent {
     x: number;
     y: number;
-    button?: number;
-    dx?: number;
-    dy?: number;
-    delta?: number;
-    shift?: boolean;
-    ctrl?: boolean;
-    alt?: boolean;
-    meta?: boolean;
+    width: number;
+    height: number;
+  }
+
+  export interface ViewportDragEvent {
+    phase: "down" | "move" | "up";
+    button: "left" | "right" | "middle";
+    shift: boolean;
+    alt: boolean;
+    ctrl: boolean;
+    cancelled?: boolean;
+    x: number;
+    y: number;
+    dx: number;
+    dy: number;
+    totalDx: number;
+    totalDy: number;
+    width: number;
+    height: number;
+  }
+
+  export interface ViewportZoomEvent {
+    dx: number;
+    dy: number;
+    factor: number;
+    x: number;
+    y: number;
   }
 
   export interface ViewportProps {
     integration: string;
     label: string;
     aspect?: number;
-    onPress?: (event: ViewportPointerEvent) => void;
-    onDrag?: (event: ViewportPointerEvent) => void;
-    onZoom?: (event: ViewportPointerEvent) => void;
+    onPress?: (event: ViewportPressEvent) => void;
+    onDrag?: (event: ViewportDragEvent) => void;
+    onZoom?: (event: ViewportZoomEvent) => void;
   }
 
   export function col(children?: UiChildren): UiNode;
@@ -192,7 +224,12 @@ declare module "@rune/ui" {
   export function text(content: string, props?: TextProps): UiNode;
   export function rich(runs: readonly unknown[], props?: TextProps): UiNode;
   export function virtualList(props: VirtualListProps): UiNode;
-  export function each<T>(items: readonly T[], render: (item: T, index: number) => UiNode): UiNode;
+  export function each<T>(
+    items: readonly T[],
+    key: (item: T, index: number) => string,
+    version: (item: T, index: number) => string | number,
+    build: (item: T, index: number) => UiNode,
+  ): UiNode[];
   export function hex(color: `#${string}`): string;
 
   export function button(label: string, props?: ButtonProps): UiNode;
@@ -254,7 +291,10 @@ declare module "@codenomad" {
 
   /** Available with `"composer.prefill"` permission. */
   export const composer: {
-    prefill(input: { text: string; refs?: readonly Record<string, unknown>[] }): Promise<"added" | "invalid" | "cancelled">;
+    prefill(input: {
+      text: string;
+      refs?: readonly Record<string, unknown>[];
+    }): Promise<"added" | "invalid" | "cancelled">;
   };
 
   /** Available with `"panel.notes"` permission. */
@@ -295,7 +335,7 @@ declare module "@codenomad" {
   export const images: {
     status(): Promise<Record<string, unknown> | null>;
     list(cursor?: string): Promise<Record<string, unknown> | null>;
-    changed: Signal<void>;
+    changed: Signal<{ gallery: boolean; status: boolean }>;
   };
 
   /** Available with `"images.conversation"` permission. */
@@ -314,7 +354,11 @@ declare module "@codenomad" {
 
   /** Available with `"repository.workItems.read"` permission. */
   export const workItems: {
-    list(input: { kind: "issue" | "pullRequest"; query?: string; page?: number }): Promise<Record<string, unknown> | null>;
+    list(input: {
+      kind: "issue" | "pullRequest";
+      query?: string;
+      page?: number;
+    }): Promise<Record<string, unknown> | null>;
     open(target: WorkItemTarget): Promise<"opened" | "busy" | "unavailable">;
   };
 
@@ -342,11 +386,12 @@ declare module "@codenomad" {
     input(input: Record<string, unknown>): Promise<Record<string, unknown> | null>;
     changed: Signal<{ integration: string; state?: Record<string, unknown> }>;
   };
-}
 
-export interface CodeNomadPanelModule {
-  /** Renders the panel UI tree. */
-  render(): import("@rune/ui").UiNode;
-  /** Optional short tab badge (up to 8 characters), or null/empty to hide. */
-  badge?(): string | number | null | undefined;
+  /** Shape exported by a panel's entry module (`module.exports`). */
+  export interface CodeNomadPanelModule {
+    /** Renders the panel UI tree. */
+    render(): import("@rune/ui").UiNode;
+    /** Optional short tab badge (up to 8 characters), or null/empty to hide. */
+    badge?(): string | number | null | undefined;
+  }
 }

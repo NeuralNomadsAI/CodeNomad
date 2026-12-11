@@ -419,8 +419,12 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
             }
         }
         panel.sync_fields(&mut state.fields);
-        changed |= panel.script().poll(now, tx);
-        let next_badge = panel.tab_badge();
+        let (script_changed, next_badge) = strings::with_locale(locale, || {
+            let script_changed = panel.script().poll(now, tx);
+            let next_badge = panel.tab_badge();
+            (script_changed, next_badge)
+        });
+        changed |= script_changed;
         let mut b = lock_bridge(&state.bridge);
         if b.badge != next_badge {
             b.badge = next_badge;

@@ -75,24 +75,6 @@ fn monotonic_ms() -> u64 {
     }
 }
 
-fn now_unix_ms() -> u64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let ms = js_sys::Date::now();
-        if ms.is_finite() && ms > 0.0 {
-            ms as u64
-        } else {
-            0
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64)
-    }
-}
-
 fn valid_http_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 8192 {
@@ -172,14 +154,40 @@ pub(super) fn open_panel_link(s: &mut State, target: LinkTarget, done: Completer
             }
             let tab_key = crate::preview::active_tab_key(s);
             crate::preview::open_session_preview(s, &sid, &tab_key, Some(&url), None, tx);
-            done.complete(if crate::preview::is_showing_for_active_session(s) {
+            done.complete(if crate::preview::is_open_for_session(s, &sid, &tab_key) {
                 "opened"
             } else {
                 "unavailable"
             });
         }
         LinkTarget::Sidecar { sidecar, backend } => {
-            let opened = crate::workspace::open_sidecar_in_tab(s, sidecar, Some(backend), tx);
+            let is_host = s.workspace.is_none()
+                || s.screen
+                    .launcher()
+                    .and_then(|l| l.connection.as_ref())
+                    .is_some_and(|host| {
+                        host.base == backend.base && host.client.same_connection(&backend.client)
+                    });
+            let opened = if is_host {
+                if let Some(tab_key) = crate::workspace::open_tab_for_host_sidecar(s, &sidecar.id) {
+                    crate::launcher::remember_sidecar_recent(
+                        s,
+                        &sidecar.id,
+                        crate::launcher::recent::now_epoch_ms(),
+                    );
+                    crate::workspace::select(s, &tab_key, tx);
+                    true
+                } else {
+                    crate::workspace::open_sidecar_in_tab(s, sidecar, None, tx)
+                }
+            } else if let Some(tab_key) =
+                crate::workspace::open_tab_for_remote_sidecar(s, &backend, &sidecar.id)
+            {
+                crate::workspace::select(s, &tab_key, tx);
+                true
+            } else {
+                crate::workspace::open_remote_sidecar_in_tab(s, sidecar, backend, tx)
+            };
             done.complete(if opened { "opened" } else { "unavailable" });
         }
     }
@@ -891,7 +899,10 @@ impl Services for Lent {
     fn format_time(&self, ms: i64, style: &str) -> String {
         if style == "relative" {
             let ts = u64::try_from(ms.max(0)).unwrap_or(0);
-            return crate::launcher::recent::format_relative_time(ts, now_unix_ms());
+            return crate::launcher::recent::format_relative_time(
+                ts,
+                crate::launcher::recent::now_epoch_ms(),
+            );
         }
         let Some((year, month, day, hour, minute)) = local_clock_ms(ms) else {
             return String::new();

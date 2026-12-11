@@ -251,6 +251,20 @@ pub(crate) fn is_showing_for_active_session(s: &State) -> bool {
     s.preview.shown.contains(&(tab_key, session_id))
 }
 
+pub(crate) fn is_open_for_session(s: &State, session_id: &str, tab_key: &str) -> bool {
+    if s.preview
+        .shown
+        .contains(&(tab_key.to_owned(), session_id.to_owned()))
+    {
+        return true;
+    }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if detached::is_detached_from(s, session_id, tab_key) {
+        return true;
+    }
+    false
+}
+
 pub(crate) fn has_active_preview(s: &State) -> bool {
     is_active_sidecar(s) || is_showing_for_active_session(s)
 }

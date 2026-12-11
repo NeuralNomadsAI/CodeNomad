@@ -26,7 +26,7 @@ pub fn badge(label: &str, tone: &str) -> El {
     Chip::new(label).tone(chip_tone).build()
 }
 
-/// A script's collapsible section (`ui.section`): animated disclosure chevron, uppercase heading,
+/// A script's collapsible section (`ui.section`): animated disclosure chevron, heading,
 /// optional count chip, and collapsible body.
 pub fn section<S: 'static>(
     title: &str,
@@ -52,6 +52,7 @@ pub fn section<S: 'static>(
         .label(a11y_label)
         .expanded(open)
         .focusable(true)
+        .w_full()
         .items_center()
         .gap(t.space(Space::Xs).px())
         .px(t.space(Space::Xs).px())
@@ -66,6 +67,9 @@ pub fn section<S: 'static>(
             text(title)
                 .font(t.text(TextRole::Caption))
                 .color(t.color("text-muted"))
+                .truncate()
+                .shrink()
+                .min_w(0.0)
                 .a11y_hidden(),
         );
 
