@@ -6,7 +6,7 @@ pub mod provision;
 pub mod readiness;
 mod script_notes;
 pub mod scripts;
-mod scripts_integration;
+pub(crate) mod scripts_integration;
 
 use crate::{App, Shared, auth::Principal, storage, unavailable};
 

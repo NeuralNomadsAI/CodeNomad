@@ -1533,6 +1533,7 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             .merge(crate::missions::routes())
             .merge(crate::opencode::routes())
             .merge(crate::files::routes())
+            .merge(crate::extensions::routes())
             .merge(host_only_probe)
             .layer(from_fn_with_state((app.clone(), None), admit))
             .layer(from_fn(per_request_channel(origin.clone(), Arc::from(origins), ingress)))
@@ -1665,6 +1666,13 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             let mkdir_res =
                 send(Method::POST, "/api/filesystem/folders".into(), Some(json!({ "name": "" }))).await.unwrap();
             assert_eq!(mkdir_res.status(), Status::BAD_REQUEST, "{mode} {label} POST /api/filesystem/folders");
+
+            // Panel scripts reach extensions::scripts handlers for both paired browser and paired server device.
+            let scripts_list = send(Method::GET, "/api/panel-scripts".into(), None).await.unwrap();
+            assert_eq!(scripts_list.status(), Status::OK, "{mode} {label} GET /api/panel-scripts");
+            let scripts_inspect =
+                send(Method::POST, "/api/panel-scripts/inspect".into(), Some(json!({}))).await.unwrap();
+            assert_eq!(scripts_inspect.status(), Status::BAD_REQUEST, "{mode} {label} POST /api/panel-scripts/inspect");
         }
 
         // 3. Strictly host-only routes remain 404 for both paired browser and paired server device.

@@ -37,6 +37,27 @@ pub(super) fn open_work_item(url: &str, done: Completer, tx: &mut Tx) {
     done.complete(status);
 }
 
+fn backend_is_local_loopback(backend: &Backend) -> bool {
+    !backend.client.relayed()
+        && !backend.client.is_paired_device()
+        && url::Url::parse(&backend.base).ok().is_some_and(|u| {
+            u.scheme() == "http"
+                && match u.host() {
+                    Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+                    Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                    Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                    None => false,
+                }
+        })
+}
+
+fn strip_host_loopback_endpoints(value: &mut serde_json::Value) {
+    if let Some(obj) = value.as_object_mut() {
+        obj.remove("direct_stream");
+        obj.remove("local_rgba");
+    }
+}
+
 fn cancel_requests(requests: Vec<Request>) {
     for request in requests {
         match request {
@@ -353,6 +374,7 @@ impl Services for Lent {
                 })));
                 return;
             }
+            let prefer_rgba = backend_is_local_loopback(&backend);
             platform::spawn(async move {
                 let fetched = backend
                     .fetch_panel_viewport_frame(
@@ -360,7 +382,7 @@ impl Services for Lent {
                         &digest,
                         session.as_deref(),
                         input.to_json(),
-                        true,
+                        prefer_rgba,
                     )
                     .await
                     .ok();
@@ -440,8 +462,13 @@ impl Services for Lent {
             (key, *epoch)
         });
         let stream_session = session.clone();
+        let allow_direct = backend_is_local_loopback(&backend);
+        let is_viewport_call = matches!(
+            method,
+            Method::ViewportState | Method::ViewportFrame | Method::ViewportInput
+        );
         platform::spawn(async move {
-            let answer = backend
+            let mut answer = backend
                 .call_panel_script(
                     &id,
                     &digest,
@@ -451,14 +478,21 @@ impl Services for Lent {
                 )
                 .await
                 .ok();
+            if is_viewport_call
+                && !allow_direct
+                && let Some(ref mut value) = answer
+            {
+                strip_host_loopback_endpoints(value);
+            }
             if let Some((key, epoch)) = integration_key {
                 // Held while the stream opens or closes, so a conversation switch cannot slip in between.
                 let mut epochs = shared.viewport_epochs.lock().unwrap();
                 if epochs.get(&key) == Some(&epoch) {
                     // Frames asked before this answer belong to what it may just have replaced: drop them.
                     epochs.insert(key.clone(), epoch + 1);
-                    match answer
-                        .as_ref()
+                    match allow_direct
+                        .then_some(())
+                        .and_then(|()| answer.as_ref())
                         .and_then(super::viewport_stream::DirectEndpoint::from_state)
                     {
                         Some(endpoint) => super::viewport_stream::ensure_connected(
@@ -692,8 +726,9 @@ impl Lent {
             self.shared.clone(),
             self.wake.clone(),
         );
+        let allow_direct = backend_is_local_loopback(&backend);
         platform::spawn(async move {
-            let answer = backend
+            let mut answer = backend
                 .call_panel_script(
                     &id,
                     &digest,
@@ -703,13 +738,17 @@ impl Lent {
                 )
                 .await
                 .ok();
+            if !allow_direct && let Some(ref mut value) = answer {
+                strip_host_loopback_endpoints(value);
+            }
             let mut epochs = shared.viewport_epochs.lock().unwrap();
             if epochs.get(&key) == Some(&epoch)
                 && !shared.closed.load(std::sync::atomic::Ordering::SeqCst)
             {
                 epochs.insert(key.clone(), epoch + 1);
-                match answer
-                    .as_ref()
+                match allow_direct
+                    .then_some(())
+                    .and_then(|()| answer.as_ref())
                     .and_then(super::viewport_stream::DirectEndpoint::from_state)
                 {
                     Some(endpoint) => super::viewport_stream::ensure_connected(
@@ -1361,5 +1400,46 @@ mod image_cache_tests {
                 Some("dropped:true,ok:false")
             );
         });
+    }
+
+    #[test]
+    fn backend_is_local_loopback_rejects_https_wildcard_and_paired() {
+        let with_base = |base: &str| {
+            let mut backend = Backend::unauthenticated("http://127.0.0.1:9899/").unwrap();
+            backend.base = base.to_owned();
+            backend
+        };
+        assert!(backend_is_local_loopback(&with_base(
+            "http://127.0.0.1:9899/"
+        )));
+        assert!(backend_is_local_loopback(&with_base(
+            "http://localhost:9899/"
+        )));
+        assert!(backend_is_local_loopback(&with_base("http://[::1]:9899/")));
+        assert!(!backend_is_local_loopback(&with_base(
+            "https://127.0.0.1:9898/"
+        )));
+        assert!(!backend_is_local_loopback(&with_base(
+            "https://localhost:9898/"
+        )));
+        assert!(!backend_is_local_loopback(&with_base(
+            "http://0.0.0.0:9899/"
+        )));
+        assert!(!backend_is_local_loopback(&with_base(
+            "http://192.168.1.5:9899/"
+        )));
+
+        let mut paired =
+            Backend::connect_with_device_cookie("https://127.0.0.1:9898/", "tok").unwrap();
+        paired.base = "http://127.0.0.1:9899/".to_owned();
+        assert!(!backend_is_local_loopback(&paired));
+
+        let mut value = serde_json::json!({
+            "status": "ready",
+            "direct_stream": { "port": 49152, "token": "secret" },
+            "local_rgba": { "port": 49153, "path": "/api/frame", "token": "secret2" },
+        });
+        strip_host_loopback_endpoints(&mut value);
+        assert_eq!(value, serde_json::json!({ "status": "ready" }));
     }
 }

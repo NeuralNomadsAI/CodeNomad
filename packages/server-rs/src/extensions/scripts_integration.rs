@@ -153,7 +153,7 @@ async fn read_bounded(mut resp: reqwest::Response, limit: usize) -> Result<Vec<u
     Ok(bytes)
 }
 
-pub(super) async fn read_json_bounded(resp: reqwest::Response, limit: usize) -> Result<Value, Failure> {
+pub(crate) async fn read_json_bounded(resp: reqwest::Response, limit: usize) -> Result<Value, Failure> {
     let bytes = read_bounded(resp, limit).await?;
     serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)
 }
@@ -167,8 +167,10 @@ pub(super) async fn viewport_frame(
     Path(id): Path<String>,
     req: Request,
 ) -> Response {
+    let remote = crate::auth::tls::https_only(&req).is_some();
     let work = async {
         let p: ViewportFrameRequest = payload(req, 16 * 1024).await?;
+        let prefer_rgba = p.prefer_rgba && !remote;
         granted_permission(&app, &id, &p.digest, "integration.viewport")?;
         let Some(sid) = p.session_id.as_deref() else {
             return Ok(Status::NO_CONTENT.into_response());
@@ -181,7 +183,7 @@ pub(super) async fn viewport_frame(
         let mut rpc_input = if p.input.is_object() { p.input.clone() } else { json!({}) };
         if let Some(obj) = rpc_input.as_object_mut() {
             obj.insert("sessionID".into(), json!(sid));
-            if p.prefer_rgba && !obj.contains_key("format") {
+            if prefer_rgba && !obj.contains_key("format") {
                 obj.insert("format".into(), json!("rgba_local"));
             }
         }
@@ -206,7 +208,7 @@ pub(super) async fn viewport_frame(
         let frame_seq = out["frame_seq"].as_u64().unwrap_or(0);
 
         // Path 1: zero-base64 loopback raw RGBA8 fetch from trusted local host.
-        if p.prefer_rgba
+        if prefer_rgba
             && let Some(local) = out.get("local_rgba").and_then(Value::as_object)
             && let Some(port) = local.get("port").and_then(Value::as_u64).and_then(|v| u16::try_from(v).ok())
             && port >= 1024
