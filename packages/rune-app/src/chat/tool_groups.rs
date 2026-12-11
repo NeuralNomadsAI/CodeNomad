@@ -359,6 +359,18 @@ impl Groups {
         self.chunks.get(&(row, start))
     }
 
+    pub(super) fn tool_group_keys_for(&self, tool_key: &str) -> Option<&[String]> {
+        self.chunks.values().find_map(|chunk| {
+            chunk
+                .first
+                .then_some(chunk.summary.keys.as_slice())
+                .filter(|keys| {
+                    keys.iter()
+                        .any(|key| key.strip_prefix("group-") == Some(tool_key))
+                })
+        })
+    }
+
     pub(super) fn awaiting(&self, message: &str, call: &str) -> bool {
         self.waiting
             .get(message)
@@ -999,17 +1011,44 @@ fn manually_expanded_tool_stays_open_when_subsequent_tool_forms_a_group() {
         "newly grouped sibling must keep its default collapsed state"
     );
 
-    // Explicitly collapsing the group header must override the earlier standalone expansion.
+    // Collapsing the inner tool card right after auto-opening (before any click on the group
+    // header) must keep the outer group expanded so the sibling remains visible.
+    let (tx, ty) = rt.find("toggle-tool-m0:2:r0").unwrap();
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(0.02);
+    assert!(
+        rt.find("toggle-tool-m0:2:r0").is_some() && rt.find("toggle-tool-m1:2:r1").is_some(),
+        "collapsing an inner tool card before toggling the group header must keep the outer group expanded"
+    );
+    assert!(
+        !rt.accessibility_json()
+            .to_string()
+            .contains("FIRST_TOOL_BODY"),
+        "inner tool card body must collapse when toggled"
+    );
+
+    // Re-expand the inner tool card, then explicitly collapse the group header: group collapse
+    // must override earlier member expansion.
+    let (tx, ty) = rt.find("toggle-tool-m0:2:r0").unwrap();
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(0.02);
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("FIRST_TOOL_BODY")
+    );
     let (gx, gy) = rt.find("toggle-group-tool-m0:2:r0").unwrap();
     rt.pointer_down(gx, gy);
     rt.pointer_up(gx, gy);
     rt.frame(0.02);
     assert!(
         rt.find("toggle-tool-m0:2:r0").is_none(),
-        "explicit group collapse must win over earlier standalone tool expansion"
+        "explicit group collapse must win over earlier member tool expansion"
     );
 
-    // Re-expanding the group and collapsing the inner tool card must keep the outer group open.
+    // Re-expanding the group and collapsing the inner tool card must still keep the group open.
     let (gx, gy) = rt.find("toggle-group-tool-m0:2:r0").unwrap();
     rt.pointer_down(gx, gy);
     rt.pointer_up(gx, gy);
@@ -1032,22 +1071,66 @@ fn manually_expanded_tool_stays_open_when_subsequent_tool_forms_a_group() {
 
 #[cfg(test)]
 #[test]
+fn collapsed_standalone_tool_stays_collapsed_when_subsequent_tool_forms_a_group() {
+    use serde_json::json;
+
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id": "m0",
+            "type": "assistant",
+            "content": [
+                {"type": "tool", "id": "r0", "name": "read", "state": {"status": "completed", "input": {"filePath": "a.rs"}}}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    );
+    let key = tools::tool_key("m0", "r0");
+    Display::set_expanded(&mut s, &key, true);
+    Display::set_expanded(&mut s, &key, false);
+
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id": "m1",
+            "type": "assistant",
+            "content": [
+                {"type": "tool", "id": "r1", "name": "read", "state": {"status": "completed", "input": {"filePath": "b.rs"}}}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    );
+    s.revision += 1;
+    let groups = Groups::project(&s);
+    let chunk = groups.get(0, 0).expect("exploration group");
+    assert!(
+        !chunk.expanded(&s),
+        "closing a standalone tool before a second tool arrives must leave the new group collapsed"
+    );
+}
+
+#[cfg(test)]
+#[test]
 fn collapsing_inner_card_in_default_expanded_group_keeps_group_open() {
     use serde_json::json;
 
     let mut s = crate::init();
     crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "expanded"}));
-    let row: Row = crate::history::decode_message(&json!({
-        "id": "m0",
-        "type": "assistant",
-        "content": [
-            {"type": "tool", "id": "b0", "name": "bash", "state": {"status": "completed", "input": {"command": "ls"}}},
-            {"type": "tool", "id": "b1", "name": "bash", "state": {"status": "completed", "input": {"command": "pwd"}}}
-        ]
-    }))
-    .unwrap()
-    .into();
-    let groups = Groups::project_with_steps(&s, std::slice::from_ref(&row), true, None);
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id": "m0",
+            "type": "assistant",
+            "content": [
+                {"type": "tool", "id": "b0", "name": "bash", "state": {"status": "completed", "input": {"command": "ls"}}},
+                {"type": "tool", "id": "b1", "name": "bash", "state": {"status": "completed", "input": {"command": "pwd"}}}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    );
+    let groups = Groups::project(&s);
     let chunk = groups.get(0, 0).expect("shell group");
     assert!(chunk.expanded(&s));
 
@@ -1055,5 +1138,11 @@ fn collapsing_inner_card_in_default_expanded_group_keeps_group_open() {
     assert!(
         chunk.expanded(&s),
         "collapsing a member tool must not collapse a default-expanded group"
+    );
+
+    crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
+    assert!(
+        !chunk.expanded(&s),
+        "collapsing a member inside a default-expanded group must not pin the group open"
     );
 }

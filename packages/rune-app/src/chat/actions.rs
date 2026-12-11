@@ -426,10 +426,25 @@ impl Display {
     }
 
     pub(super) fn set_expanded(s: &mut State, key: &str, expanded: bool) {
+        let pin_group = (!expanded && key.starts_with("tool-"))
+            .then(|| {
+                let groups = super::tool_groups::Groups::project(s);
+                let keys = groups.tool_group_keys_for(key)?;
+                (s.transcript_display.group_expanded(keys) == Some(true)).then(|| keys.to_vec())
+            })
+            .flatten();
         let active = &mut s.transcript_display.active;
         active.expansion_serial = active.expansion_serial.wrapping_add(1);
         let serial = active.expansion_serial;
         active.expansion.insert(key.into(), (serial, expanded));
+        if let Some(keys) = pin_group
+            && s.transcript_display.group_expanded(&keys) != Some(true)
+        {
+            let active = &mut s.transcript_display.active;
+            for group_key in keys {
+                active.expansion.insert(group_key, (serial, true));
+            }
+        }
         s.revision += 1;
     }
 
