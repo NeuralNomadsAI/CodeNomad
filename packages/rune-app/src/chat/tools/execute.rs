@@ -81,8 +81,10 @@ pub(super) fn view(
         .filter(|code| !code.trim().is_empty());
     let calls = calls(tool);
     let count = calls.clone().count();
-    let files = super::apply_patch::view_files(s, message, key, tool, query, false);
-    if code.is_none() && count == 0 && files.is_none() {
+    let has_files = tool.metadata["files"]
+        .as_array()
+        .is_some_and(|files| !files.is_empty());
+    if code.is_none() && count == 0 && !has_files {
         return None;
     }
     let active = query.is_some_and(|q| q.active);
@@ -207,6 +209,12 @@ pub(super) fn view(
             )));
         }
         body = body.child(list);
+    }
+    let files = has_files
+        .then(|| super::apply_patch::view_files(s, message, key, tool, query, false))
+        .flatten();
+    if code.is_none() && count == 0 && files.is_none() {
+        return None;
     }
     if let Some(files) = files {
         body = body.child(files);
@@ -546,4 +554,65 @@ fn execute_files_only_body_renders_and_highlights_search_hits() {
         "files-only execute card missing diff content: {tree}"
     );
     assert!(rt.find("history-search-match").is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn execute_search_claims_script_match_before_file_diff_cards() {
+    use crate::{Phase, history, init};
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    let row = history::decode_message(&json!({
+        "id":"exec_order","type":"assistant","time":{"completed":2},"content":[{
+            "type":"tool","id":"ex1","name":"execute","state":{
+                "status":"completed",
+                "input":{"code":"const token = \"SHARED_SEARCH_NEEDLE\";"},
+                "metadata":{
+                    "files":[{
+                        "file":"src/shared.rs",
+                        "status":"modified",
+                        "additions":1,
+                        "deletions":1,
+                        "patch":"@@ -1 +1 @@\n-old\n+SHARED_SEARCH_NEEDLE\n"
+                    }]
+                }
+            }
+        }]
+    }))
+    .unwrap();
+    let mut state = init();
+    state.phase = Phase::Ready;
+    let hit = codenomad_client::search::Hit {
+        session: "s".into(),
+        message: "exec_order".into(),
+        role: "assistant".into(),
+        part: 0,
+        kind: codenomad_client::search::Kind::Tool,
+        excerpt: String::new(),
+    };
+    state.transcript_display.search_highlight = Some(crate::chat::search_hit::SearchHit::new(
+        &hit,
+        "SHARED_SEARCH_NEEDLE",
+        false,
+    ));
+    state.messages.push(row.into());
+    let mut rt = Runtime::new(
+        state,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (960.0, 900.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.02);
+    let prefix = "tool-exec_order:3:ex1";
+    let match_pos = rt
+        .find("history-search-match")
+        .expect("search match anchor");
+    let diff_copy_pos = rt
+        .find(&format!("{prefix}-patch-0-copy-patch"))
+        .expect("file diff card");
+    assert!(
+        match_pos.1 < diff_copy_pos.1,
+        "history-search-match ({match_pos:?}) should claim the script above the diff card ({diff_copy_pos:?})"
+    );
 }

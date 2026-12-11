@@ -14,8 +14,16 @@ fn execute_calls(metadata: &Value) -> &[Value] {
     metadata["toolCalls"].as_array().map_or(&[], Vec::as_slice)
 }
 
+fn execute_files_array(metadata: &Value) -> Option<&[Value]> {
+    metadata
+        .get("files")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+}
+
+#[cfg(test)]
 fn execute_files(metadata: &Value) -> &[Value] {
-    metadata["files"].as_array().map_or(&[], Vec::as_slice)
+    execute_files_array(metadata).unwrap_or(&[])
 }
 
 fn file_entry_path(file: &Value) -> Option<&str> {
@@ -30,16 +38,27 @@ fn has_file_patch(file: &Value) -> bool {
 }
 
 fn merge_execute_files(
-    published: &[Value],
-    saved: &[Value],
+    published: Option<&[Value]>,
+    saved: Option<&[Value]>,
     live_calls_ahead: bool,
+    http_calls_ahead: bool,
 ) -> Option<Vec<Value>> {
-    if saved.is_empty()
-        || saved.len() < published.len()
-        || (saved.len() == published.len() && !live_calls_ahead)
-    {
+    let saved = saved?;
+    if http_calls_ahead {
         return None;
     }
+    let use_saved = if live_calls_ahead {
+        true
+    } else {
+        match published {
+            None => !saved.is_empty(),
+            Some(published) => saved.len() > published.len(),
+        }
+    };
+    if !use_saved {
+        return None;
+    }
+    let published = published.unwrap_or(&[]);
     let merged = saved
         .iter()
         .map(|sse| {
@@ -166,6 +185,10 @@ pub(super) fn merge(live: &Arc<Tool>, fetched: &mut Arc<Tool>) {
                     || published.iter().zip(saved).any(|(http, sse)| {
                         http["status"] == "running" && sse["status"] != "running"
                     });
+                let http_calls_ahead = published
+                    .iter()
+                    .zip(saved)
+                    .any(|(http, sse)| sse["status"] == "running" && http["status"] != "running");
                 let calls = (!saved.is_empty()).then(|| {
                     published
                         .iter()
@@ -189,9 +212,10 @@ pub(super) fn merge(live: &Arc<Tool>, fetched: &mut Arc<Tool>) {
                         .collect()
                 });
                 let files = merge_execute_files(
-                    execute_files(&fetched.metadata),
-                    execute_files(&live.metadata),
+                    execute_files_array(&fetched.metadata),
+                    execute_files_array(&live.metadata),
                     live_calls_ahead,
+                    http_calls_ahead,
                 );
                 if calls.is_some() || files.is_some() {
                     let snapshot = Arc::make_mut(fetched);
@@ -1360,5 +1384,113 @@ mod tests {
         assert_eq!(execute_files(&recovered.metadata).len(), 2);
         assert_eq!(recovered.metadata["files"][0]["patch"], huge_patch);
         assert_eq!(recovered.metadata["files"][1]["patch"], patch_b);
+    }
+
+    #[test]
+    fn execute_files_shrinking_respects_which_side_is_ahead_on_tool_calls() {
+        let row = |metadata| {
+            crate::history::decode_message(&json!({
+                "id":"row","type":"assistant","content":[
+                    {"type":"tool","id":"call","name":"execute","state":{"status":"running","input":{"code":"run()"},"metadata":metadata}}
+                ]
+            }))
+            .unwrap()
+        };
+        let patch_v1 = "@@ -1 +1 @@\n-old\n+v1\n";
+        let patch_v2 = "@@ -1 +1,2 @@\n-old\n+v2\n+more\n";
+        let tmp_patch = "@@ -0,0 +1 @@\n+tmp\n";
+
+        // (a) Stale SSE (`bash` still running, 2 files) vs newer HTTP (`bash` completed, shrunk to 1 file or 0 files) -> keeps HTTP files.
+        let stale_sse = row(json!({
+            "toolCalls":[{"tool":"bash","status":"running"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":1,"deletions":1,"patch":patch_v1},
+                {"file":"tmp.txt","status":"added","additions":1,"deletions":0,"patch":tmp_patch}
+            ]
+        }));
+        let mut newer_http_shrunk = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"bash","status":"completed"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":2,"deletions":1,"patch":patch_v2}
+            ]
+        })))];
+        crate::content::merge_page(&[Arc::new(stale_sse.clone())], &mut newer_http_shrunk).unwrap();
+        let Part::Tool(merged) = &newer_http_shrunk[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(merged.metadata["toolCalls"][0]["status"], "completed");
+        assert_eq!(execute_files(&merged.metadata).len(), 1);
+        assert_eq!(merged.metadata["files"][0]["patch"], patch_v2);
+
+        let mut newer_http_empty = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"bash","status":"completed"}],
+            "files":[]
+        })))];
+        crate::content::merge_page(&[Arc::new(stale_sse)], &mut newer_http_empty).unwrap();
+        let Part::Tool(merged_empty) = &newer_http_empty[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(execute_files(&merged_empty.metadata).len(), 0);
+
+        // (b) Newer SSE (`bash` completed, shrunk to 1 file or 0 files) vs stale HTTP (`bash` running, 2 files) -> keeps SSE files.
+        let newer_sse_shrunk = row(json!({
+            "toolCalls":[{"tool":"bash","status":"completed"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":2,"deletions":1,"patch":patch_v2}
+            ]
+        }));
+        let mut stale_http = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"bash","status":"running"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":1,"deletions":1,"patch":patch_v1},
+                {"file":"tmp.txt","status":"added","additions":1,"deletions":0,"patch":tmp_patch}
+            ]
+        })))];
+        crate::content::merge_page(&[Arc::new(newer_sse_shrunk)], &mut stale_http).unwrap();
+        let Part::Tool(merged_sse) = &stale_http[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(merged_sse.metadata["toolCalls"][0]["status"], "completed");
+        assert_eq!(execute_files(&merged_sse.metadata).len(), 1);
+        assert_eq!(merged_sse.metadata["files"][0]["patch"], patch_v2);
+
+        let newer_sse_empty = row(json!({
+            "toolCalls":[{"tool":"bash","status":"completed"}],
+            "files":[]
+        }));
+        let mut stale_http_for_empty = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"bash","status":"running"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":1,"deletions":1,"patch":patch_v1},
+                {"file":"tmp.txt","status":"added","additions":1,"deletions":0,"patch":tmp_patch}
+            ]
+        })))];
+        crate::content::merge_page(&[Arc::new(newer_sse_empty)], &mut stale_http_for_empty)
+            .unwrap();
+        let Part::Tool(merged_sse_empty) = &stale_http_for_empty[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(execute_files(&merged_sse_empty.metadata).len(), 0);
+        assert_eq!(merged_sse_empty.metadata["files"], json!([]));
+
+        // A trimmed newer v2 entry with changed stats must not inherit an older v1 HTTP patch.
+        let trimmed_v2_sse = row(json!({
+            "toolCalls":[{"tool":"bash","status":"completed"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":5,"deletions":2}
+            ]
+        }));
+        let mut stale_http_v1 = [Arc::new(row(json!({
+            "toolCalls":[{"tool":"bash","status":"running"}],
+            "files":[
+                {"file":"src/a.rs","status":"modified","additions":1,"deletions":1,"patch":patch_v1}
+            ]
+        })))];
+        crate::content::merge_page(&[Arc::new(trimmed_v2_sse)], &mut stale_http_v1).unwrap();
+        let Part::Tool(no_stale_patch) = &stale_http_v1[0].parts[0] else {
+            panic!("tool part")
+        };
+        assert_eq!(no_stale_patch.metadata["files"][0]["additions"], 5);
+        assert!(no_stale_patch.metadata["files"][0].get("patch").is_none());
     }
 }
