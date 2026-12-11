@@ -40,7 +40,7 @@ pub(super) async fn prepare_relay(
         (None, None)
     };
     let has_cursor = cursor.is_some();
-    let enforce_proof_budget = req.session.is_some() && !req.message_list;
+    let enforce_proof_budget = req.global_form || (req.session.is_some() && !req.message_list);
     let admission = Box::pin(admission::admit_location_and_session(&app, &mut req, &proof_budget));
     let admitted = if enforce_proof_budget {
         tokio::time::timeout_at(proof_budget.deadline, admission)
@@ -174,6 +174,7 @@ pub(super) async fn prepare_relay(
                 _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
                 _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                 _ = wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
+                _ = tokio::time::sleep_until(proof_budget.deadline) => return Err(upstream_error()),
                 proof = Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
                     &app, &workspace, &physical, true,
                 )) => {
@@ -189,17 +190,25 @@ pub(super) async fn prepare_relay(
             // `x-codenomad-location` only needs to belong to this workspace and agree with any
             // explicit query selector, NOT with the target session's own linked worktree.
             let ctx_dir = context["directory"].as_str().ok_or_else(invalid_path)?;
-            let ctx_verified =
-                if let Some(verified) = verified_placement.as_ref().filter(|_| native_directory == Some(ctx_dir)) {
-                    let verified = verified.clone();
-                    let scope = app.scope.clone();
-                    let ws = workspace.clone();
-                    let dir = ctx_dir.to_owned();
-                    tokio::task::spawn_blocking(move || verified.owns_now(&scope, &ws, &dir)).await.unwrap_or(false)
-                } else {
-                    false
-                };
-            if !ctx_verified && !Box::pin(crate::worktrees::owns(&app, &workspace, ctx_dir)).await {
+            let check = async {
+                let ctx_verified =
+                    if let Some(verified) = verified_placement.as_ref().filter(|_| native_directory == Some(ctx_dir)) {
+                        let verified = verified.clone();
+                        let scope = app.scope.clone();
+                        let ws = workspace.clone();
+                        let dir = ctx_dir.to_owned();
+                        tokio::task::spawn_blocking(move || verified.owns_now(&scope, &ws, &dir)).await.unwrap_or(false)
+                    } else {
+                        false
+                    };
+                ctx_verified || Box::pin(crate::worktrees::owns(&app, &workspace, ctx_dir)).await
+            };
+            let owned = if enforce_proof_budget {
+                tokio::time::timeout_at(proof_budget.deadline, check).await.map_err(|_| upstream_error())?
+            } else {
+                check.await
+            };
+            if !owned {
                 return Err(foreign());
             }
             if let Some(req_dir) = requested.as_deref()
@@ -295,7 +304,13 @@ pub(super) async fn prepare_relay(
         if !global_form {
             return Ok(PreparedRelay::Response(unavailable()));
         }
-        if !Box::pin(crate::worktrees::exact_root_supported(&app, &workspace)).await? {
+        if !tokio::time::timeout_at(
+            proof_budget.deadline,
+            Box::pin(crate::worktrees::exact_root_supported(&app, &workspace)),
+        )
+        .await
+        .map_err(|_| upstream_error())??
+        {
             return Ok(PreparedRelay::Response(unavailable()));
         }
     }
@@ -463,6 +478,9 @@ pub(super) async fn prepare_relay(
         }))
         .await
         .map(PreparedRelay::Response);
+    }
+    if enforce_proof_budget && tokio::time::Instant::now() >= proof_budget.deadline {
+        return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
     }
     Ok(PreparedRelay::Dispatch(Box::new(dispatch::DispatchContext {
         app,

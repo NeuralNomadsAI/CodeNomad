@@ -186,11 +186,11 @@ async fn root_at(
                 .await?;
                 Ok::<_, Error>((res, started.elapsed()))
             };
-            let checkout_fut = async {
+            let checkout_fut = ScanPhases::sibling(phases.as_deref(), Phase::RootProof, async {
                 let started = std::time::Instant::now();
                 let res = checkout(&w.path).await?;
                 Ok::<_, Error>((res, started.elapsed()))
-            };
+            });
             match tokio::try_join!(Box::pin(location_fut), Box::pin(checkout_fut)) {
                 Ok(((here, loc_elapsed), (local, chk_elapsed))) => {
                     if let Some(p) = phases.as_deref_mut() {
@@ -201,12 +201,7 @@ async fn root_at(
                     }
                     (here, local)
                 }
-                Err(err) => {
-                    if let Some(p) = phases.as_deref_mut() {
-                        p.leave();
-                    }
-                    return Err(err);
-                }
+                Err(err) => return Err(err),
             }
         }
     };
@@ -418,8 +413,8 @@ async fn refresh_native_worktrees(
         refresh_budget,
     )
     .await;
-    phases.leave();
     if res.is_ok() {
+        phases.leave();
         // Give the SSE bridge task a turn to process any `worktree.updated` emitted by this
         // `POST /api/worktree/refresh`, then record the post-refresh epoch immediately so an
         // error before `GET /api/worktree` cannot self-invalidate and bypass error backoff.
@@ -450,6 +445,11 @@ async fn resolve_root_and_config(
             let cfg_root = pre_local.root.clone();
             let cfg_common = pre_local.common.clone();
             let cfg_admin = pre_local.admin.clone();
+            let mut config_fut = Box::pin(ScanPhases::sibling(Some(phases), Phase::ConfigBefore, async {
+                let started = std::time::Instant::now();
+                let cfg = config::EffectiveConfig::load(&cfg_root, &cfg_common, &cfg_admin).await?;
+                Ok::<_, Error>((cfg, started.elapsed()))
+            }));
             let mut root_fut = Box::pin(root_at(
                 ctx,
                 w,
@@ -459,11 +459,6 @@ async fn resolve_root_and_config(
                 Some(pre_local),
                 Some(&mut *phases),
             ));
-            let mut config_fut = Box::pin(async {
-                let started = std::time::Instant::now();
-                let cfg = config::EffectiveConfig::load(&cfg_root, &cfg_common, &cfg_admin).await?;
-                Ok::<_, Error>((cfg, started.elapsed()))
-            });
             enum First {
                 Root(Result<Root, Error>),
                 Config(Result<(config::EffectiveConfig, Duration), Error>),
@@ -515,13 +510,13 @@ async fn resolve_root_and_config(
                 root_at(ctx, w, scoped, endpoint, remaining_budget(deadline)?, prechecked, Some(&mut *phases)).await?;
             phases.leave();
             let config = if read == CatalogueRead::Refresh {
-                let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
-                let config_fut = async {
+                let config_fut = ScanPhases::sibling(Some(phases), Phase::ConfigBefore, async {
                     let started = std::time::Instant::now();
                     let cfg =
                         config::EffectiveConfig::load(&root.local.root, &root.local.common, &root.local.admin).await?;
                     Ok::<_, Error>((cfg, started.elapsed()))
-                };
+                });
+                let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
                 let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), Box::pin(config_fut))?;
                 phases.record(Phase::ConfigBefore, cfg_elapsed);
                 cfg
@@ -809,7 +804,7 @@ async fn verify_catalogue_stable(
         }
         Ok::<_, Error>(started.elapsed())
     };
-    let final_live_fut = async {
+    let final_live_fut = ScanPhases::sibling(Some(phases), Phase::FinalLive, async {
         let started = std::time::Instant::now();
         let local_common = local.clone();
         if !inventory_read(move || local_common.live_common()).await.map_err(|_| native_error())? {
@@ -833,7 +828,7 @@ async fn verify_catalogue_stable(
         })
         .await?;
         Ok::<_, Error>(started.elapsed())
-    };
+    });
     match tokio::try_join!(Box::pin(config_after_fut), Box::pin(final_live_fut)) {
         Ok((cfg_elapsed, live_elapsed)) => {
             phases.clear_active();
@@ -841,10 +836,7 @@ async fn verify_catalogue_stable(
             phases.record(Phase::FinalLive, live_elapsed);
             Ok(())
         }
-        Err(err) => {
-            phases.leave();
-            Err(err)
-        }
+        Err(err) => Err(err),
     }
 }
 

@@ -197,9 +197,10 @@ pub(super) async fn parse_and_acquire(
     let active_deadline = (route == "/api/session/active").then(|| active_sessions::start_deadline(workspace.id));
     let list_deadline = Instant::now() + PROXY_IDLE;
     let proof_budget = ProofReadBudget::new();
+    let global_form = controls::is_global_form(&route, &head.method);
     let deadline = if let Some(active) = active_deadline {
         active.filter
-    } else if session.is_some() && !message_list {
+    } else if global_form || (session.is_some() && !message_list) {
         proof_budget.deadline
     } else if message_list {
         list_deadline.min(Instant::now() + Duration::from_secs(30))
@@ -279,7 +280,6 @@ pub(super) async fn parse_and_acquire(
     // Validate `x-codenomad-location` shape and query selectors before any session lookup
     // (TS `http-server.ts:1133-1136, 1248-1269` & `proxy-locations.ts:27-34`).
     let parsed_location_context = parse_location_context(&head.headers)?;
-    let global_form = controls::is_global_form(&route, &head.method);
     let global_form_directory = if global_form {
         let invalid_form = || error(Status::BAD_REQUEST, "Invalid Form location");
         if head.headers.contains_key("x-opencode-workspace") {

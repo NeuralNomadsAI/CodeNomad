@@ -86,6 +86,7 @@ pub(super) struct ScanPhases {
     pub(super) fallback: Arc<FallbackTiming>,
     durations: [Duration; Phase::COUNT],
     active: Option<(Phase, Instant)>,
+    failed: Arc<std::sync::Mutex<Option<Phase>>>,
     pub(super) verifier: &'static str,
     pub(super) entries: usize,
     pub(super) trees: usize,
@@ -103,6 +104,7 @@ impl ScanPhases {
             fallback: Arc::new(FallbackTiming::default()),
             durations: [Duration::ZERO; Phase::COUNT],
             active: None,
+            failed: Default::default(),
             verifier: "none",
             entries: 0,
             trees: 0,
@@ -129,8 +131,25 @@ impl ScanPhases {
         self.active = None;
     }
 
+    // The sibling runs concurrently with the active phase. Record only a returned
+    // error, never cancellation when try_join! drops the losing future.
+    pub(super) fn sibling<T, E, F: Future<Output = Result<T, E>>>(
+        phases: Option<&Self>,
+        phase: Phase,
+        future: F,
+    ) -> impl Future<Output = Result<T, E>> + use<T, E, F> {
+        let failed = phases.map(|p| p.failed.clone());
+        async move {
+            future.await.inspect_err(|_| {
+                if let Some(slot) = failed {
+                    *slot.lock().unwrap() = Some(phase);
+                }
+            })
+        }
+    }
+
     pub(super) fn finish(&mut self, outcome: &'static str) {
-        let stopped_in = self.active.map(|(phase, _)| phase.name());
+        let stopped_in = self.failed.lock().unwrap().or(self.active.map(|(phase, _)| phase)).map(Phase::name);
         self.leave();
         let total = self.started.elapsed();
         let warn = total >= SLOW_SCAN_WARN || outcome == "timeout";
