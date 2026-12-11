@@ -121,6 +121,8 @@ export const MissionReportV3Schema = Schema.Struct({
   id: Schema.String, nodeKey: Schema.optionalKey(Schema.String), sessionID: Schema.String,
   outcome: MissionReportOutcomeSchema, summary: Schema.String,
   evidence: Schema.Array(Schema.String), next: Schema.Array(Schema.String), createdAt: Schema.Number,
+  /** A role's structured deliverable (its playbook report contract), e.g. Compare's score table. */
+  artifact: Schema.optionalKey(Schema.Unknown),
 })
 export type MissionReportV3 = typeof MissionReportV3Schema.Type
 

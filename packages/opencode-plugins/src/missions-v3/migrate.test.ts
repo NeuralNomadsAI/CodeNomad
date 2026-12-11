@@ -8,6 +8,11 @@ import { migrateLegacyMissionsV2ToV3, recoverGlobalProjectMissions } from "./mig
 import { MISSION_V3_VERSION, missionMigratedKey, projectTokenFor, type MissionDocV3 } from "./schema"
 import { MissionStoreV3, type MissionStorageAdapter } from "./store"
 
+/** Earlier converters wrote no repair marker. */
+function forgetRepair(storage: { data: Map<string, Schema.Json> }) {
+  for (const key of [...storage.data.keys()]) if (key.endsWith("_repaired_v2")) storage.data.delete(key)
+}
+
 function createMemoryStorage(): MissionStorageAdapter & { data: Map<string, Schema.Json> } {
   const data = new Map<string, Schema.Json>()
   return {
@@ -432,7 +437,8 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
     const store = new MissionStoreV3(storage, projectID, projectCanonical)
     assert.deepEqual((await store.get("msn_p"))?.profiles, profiles)
 
-    // Simulate a migration that dropped profiles: the next start restores them, once.
+    // Simulate an earlier converter that dropped profiles: the next start restores them, once.
+    forgetRepair(storage)
     const key = [...storage.data.keys()].find(k => k.endsWith("/msn_p") && !k.startsWith("codenomad-missions/documents-v1"))!
     const { profiles: _dropped, ...withoutProfiles } = storage.data.get(key) as Record<string, Schema.Json>
     // The Mission has since moved to Debug: only the coordinator still fits its playbook.
@@ -443,6 +449,44 @@ describe("migrateLegacyMissionsV2ToV3 (anonymized codenomad-career fixture)", ()
     storage.data.set(key, withoutProfiles)
     await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => 4000)
     assert.equal((await store.get("msn_p"))?.profiles, undefined)
+  })
+
+  it("keeps v2 retirements, dependency updates and report artifacts, and repairs documents converted without them", async () => {
+    const storage = createMemoryStorage()
+    const projectID = "proj_revised", projectCanonical = "/workspace/repo"
+    const journal = `codenomad-missions/v2/${projectTokenFor(projectID, projectCanonical)}/msn_r`
+    const evt = (id: string, createdAt: number, body: Record<string, unknown>) =>
+      storage.set(`${journal}/${id}`, { version: 1, id, missionID: "msn_r", projectID, createdAt, ...body } as Schema.Json)
+    await evt("evt_1", 1000, { type: "mission.created", projectCanonical, title: "Revised", objective: "Plan", template: "custom",
+      coordinator: { sessionID: "ses_r", title: "Revised", location: { directory: projectCanonical } } })
+    await evt("evt_2", 1100, { type: "task.created", task: { key: "old", title: "Old", blockedBy: [] } })
+    await evt("evt_3", 1200, { type: "task.created", task: { key: "next", title: "Next", blockedBy: ["old"] } })
+    await evt("evt_4", 1300, { type: "mission.revised", retiredTasks: [{ taskKey: "old" }], dependencyUpdates: [{ taskKey: "next", blockedBy: [] }] })
+    await evt("evt_5", 1400, { type: "task.reported", report: { id: "rpt_1", taskKey: "next", sessionId: "ses_w", outcome: "completed",
+      summary: "Done", evidence: ["log"], next: [], createdAt: 1400, artifact: { kind: "diagnosis", evidence: "x" } } })
+    // A late report on the retired task stays in history without reviving it.
+    await evt("evt_6", 1500, { type: "task.reported", report: { id: "rpt_2", taskKey: "old", sessionId: "ses_o", outcome: "completed",
+      summary: "Late", evidence: [], next: [], createdAt: 1500 } })
+    await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => 2000)
+    const store = new MissionStoreV3(storage, projectID, projectCanonical)
+    const expectConverted = async () => {
+      const doc = (await store.get("msn_r"))!
+      assert.deepEqual(doc.nodes.map(n => [n.key, n.status, n.blockedBy]), [["old", "cancelled", []], ["next", "completed", []]])
+      assert.deepEqual([doc.reports[0]!.evidence, doc.reports[0]!.artifact], [["log"], { kind: "diagnosis", evidence: "x" }])
+    }
+    await expectConverted()
+
+    // Simulate the earlier converter's output: the next start repairs it once.
+    forgetRepair(storage)
+    const key = [...storage.data.keys()].find(k => k.endsWith("/msn_r") && k.startsWith("missions-v3/"))!
+    const stored = storage.data.get(key) as any
+    storage.data.set(key, {
+      ...stored,
+      nodes: stored.nodes.map((n: any) => (n.key === "old" ? { ...n, status: "ready" } : { ...n, blockedBy: ["old"] })),
+      reports: stored.reports.map(({ artifact: _dropped, ...r }: any) => r),
+    })
+    await migrateLegacyMissionsV2ToV3(storage, projectID, projectCanonical, () => 3000)
+    await expectConverted()
   })
 
   it("does not attach a new Mission to a parent that already finished earlier, and preserves distinct worker sessionIDs", async () => {
