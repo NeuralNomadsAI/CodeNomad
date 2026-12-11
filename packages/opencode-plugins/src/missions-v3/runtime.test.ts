@@ -585,6 +585,10 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       const system: Array<{ type: "text"; text: string }> = []
       await Effect.runPromise(h.contextHooks[0]!({ sessionID: m.sessionID!, system }))
       assert.match(system.map(s => s.text).join("\n"), /specialist → model openai\/gpt-6\.2-sol#high/)
+
+      // CodeNomad rejects a whole Missions list over one profile outside its playbook, so such a profile is refused.
+      await assert.rejects(h.callRpc("update", { missionID: m.id, profiles: { roles: { worker: specialist } } }), /not in the custom playbook/)
+      await assert.rejects(h.callRpc("update", { missionID: m.id, template: "compare" }), /not in the compare playbook/)
     } finally {
       await h.dispose()
     }
@@ -622,6 +626,13 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       assert.equal(next.outcome, "fired")
       doc = (await h.callRpc("get", { missionID: m.id })).mission
       assert.deepEqual(doc.runs.slice(-2).map(r => r.status), ["failed", "running"])
+
+      // A failed execution pauses the goal without an idle event: the goal change ends the pass.
+      now += 60_000
+      h.sessions.get(m.sessionID!)!.time = { busy: DateTime.makeUnsafe(now - 30_000), idle: DateTime.makeUnsafe(now) }
+      await h.emitGoalChanged(m.sessionID!, { ...h.goals.get(m.sessionID!)!, status: "paused", reason: "provider error" })
+      doc = (await h.callRpc("get", { missionID: m.id })).mission
+      assert.deepEqual([doc.status, doc.runs.at(-1)?.status, doc.runs.at(-1)?.summary], ["idle", "failed", "provider error"])
     } finally {
       await h.dispose()
     }

@@ -7,7 +7,7 @@ import { Goal } from "@opencode/schema/goal"
 import { Model } from "@opencode/schema/model"
 import { Session } from "@opencode/schema/session"
 import { DateTime, Effect, Schema } from "effect"
-import { formatPlaybookHint } from "./playbooks"
+import { formatPlaybookHint, getPlaybook } from "./playbooks"
 import {
   trimText,
   type MissionDocV3,
@@ -19,8 +19,9 @@ import {
   type MissionReportV3,
   type MissionScheduleV3,
   type MissionStatus,
+  type MissionTemplateId,
 } from "./schema"
-import type { MissionStoreV3 } from "./store"
+import { MissionStoreError, type MissionStoreV3 } from "./store"
 
 const execFileAsync = promisify(execFile)
 const decodeModelRef = Schema.decodeUnknownSync(Model.Ref)
@@ -85,6 +86,25 @@ export function buildGoalObjective(mission: Pick<MissionDocV3, "title" | "object
   let body = rawBody.length > maxBody ? `${rawBody.slice(0, Math.max(1, maxBody - 1)).trimEnd()}…` : rawBody
   if (GOAL_CONTROL_WORDS.has(body.toLowerCase())) body = `Mission: ${body}`
   return `Mission: ${body} — ${suffix}`.slice(0, GOAL_OBJECTIVE_MAX)
+}
+
+/**
+ * CodeNomad's profile contract, which its Missions lists enforce on every row: non-empty IDs of at most 240
+ * characters, roles from the template's playbook, and two distinct models for Compare.
+ */
+export function assertProfilesFit(profiles: MissionProfilesV3 | undefined, template: MissionTemplateId): void {
+  if (!profiles) return
+  const roles = profiles.roles ?? {}
+  const badID = (value: string | undefined) => value !== undefined && (!value.trim() || value.length > 240)
+  const fail = (why: string) => { throw new MissionStoreError("invalid", `Mission profiles: ${why}`) }
+  for (const e of [profiles.coordinator, ...Object.values(roles)]) {
+    if (e && (badID(e.agent) || badID(e.model?.providerID) || badID(e.model?.id) || badID(e.model?.variant))) fail("invalid agent or model ID")
+  }
+  const allowed = getPlaybook(template).roles
+  const unknown = Object.keys(roles).filter(role => !allowed.includes(role))
+  if (unknown.length) fail(`roles ${unknown.join(", ")} are not in the ${template} playbook (${allowed.join(", ")})`)
+  const a = roles["model-a"]?.model, b = roles["model-b"]?.model
+  if (template === "compare" && (!a || !b || (a.providerID === b.providerID && a.id === b.id))) fail("compare needs two distinct models")
 }
 
 /** A goal OpenCode paused for a server restart that the runtime still resumes on this boot. */
@@ -171,7 +191,7 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
       ...(mission.parentID ? [`Parent: ${mission.parentID} (autoReport=${mission.autoReport})`] : []),
       `Objective: ${trimText(mission.objective, 420)}`,
       formatPlaybookHint(mission.template),
-      ...(formatRoleProfiles(mission.profiles) ? [trimText(formatRoleProfiles(mission.profiles), 400)] : []),
+      ...(formatRoleProfiles(mission.profiles) ? [formatRoleProfiles(mission.profiles)] : []),
       ...(nodeLines.length ? ["Nodes:", ...nodeLines] : ["Nodes: none"]),
       ...(schLines.length ? ["Schedules:", ...schLines] : []),
       "Code Mode tools (`execute`): tools.mission.manage, tools.mission.read, tools.mission.task, tools.mission.report.",

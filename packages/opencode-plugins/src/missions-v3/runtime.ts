@@ -6,14 +6,14 @@ import { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
 import type { EventEvaluatorDeps } from "./events"
 import {
-  MISSION_GOAL_ARMING_GRACE_MS, isRestartResumable,
+  MISSION_GOAL_ARMING_GRACE_MS, assertProfilesFit, isRestartResumable,
   MISSION_SESSION_PERMISSIONS, MissionNativeBridge, buildOpeningPrompt, defaultRunShell, executionCreateFields,
   formatUpwardNotice, mapMissionStatusToNodeStatus, mapReportToNodeStatus, renderDescendantContext,
   renderMissionContext, stripScheduleServerFields, type MissionScheduleInput,
 } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
 import { getPlaybook } from "./playbooks"
-import { closeIdlePass, idlePassEnd, runScheduleTick, settleMissedIdlePassLocked, type ScheduleTickResult } from "./runtime-schedule"
+import { closeIdlePass, idlePassEnd, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult } from "./runtime-schedule"
 import {
   MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
   isTerminalMissionStatus, makeId, ownedByProject, trimText,
@@ -206,6 +206,7 @@ export class MissionRuntimeV3 {
     const parentID = input.parentID ?? null
     const parent = parentID ? await this.store.get(parentID) : undefined
     if (parentID && !parent) throw new MissionStoreError("not-found", `Parent mission ${parentID} not found`)
+    assertProfilesFit(input.profiles, input.template ?? "custom")
 
     const id = makeId("msn")
     const rootID = parent ? parent.rootID : id
@@ -268,6 +269,9 @@ export class MissionRuntimeV3 {
     return withMissionLifecycleLock(this.store.projectToken, input.missionID, async () => {
       let previousSchedules: readonly MissionScheduleV3[] = []
       let doc = await this.store.update(input.missionID, input.expectedRevision, cur => {
+        if (input.profiles !== undefined || input.template !== undefined) {
+          assertProfilesFit(input.profiles ?? cur.profiles, input.template ?? cur.template)
+        }
         previousSchedules = cur.schedules
         let nextSchedules = cur.schedules
         if (input.schedules !== undefined) {
@@ -598,9 +602,23 @@ export class MissionRuntimeV3 {
     if (this.isAborted()) return
     const owner = await this.store.findOwnerBySessionID(sessionID)
     if (!owner || owner.node || this.isAborted()) return
-    await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, () =>
-      this.applyGoalChangeLocked(owner.mission.id, sessionID, goal),
-    )
+    await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, async () => {
+      const resumed = await this.applyGoalChangeLocked(owner.mission.id, sessionID, goal)
+      // A failed execution pauses the goal and may skip the idle event: the pass ends here once the coordinator is idle.
+      if (resumed || goal?.status !== "paused" || this.isAborted()) return
+      const current = await this.store.get(owner.mission.id)
+      if (current) await this.settleIdlePass(current)
+    })
+  }
+
+  private async settleIdlePass(mission: MissionDocV3): Promise<boolean> {
+    const settled = await settleIdlePassLocked(this.passContext, mission, this.now())
+    if (settled) this.armedInThisProcess.delete(settled.id)
+    return settled !== undefined
+  }
+
+  private get passContext() {
+    return { store: this.store, native: this.native, emit: (doc: Pick<MissionDocV3, "id" | "rootID" | "revision">) => this.emit(doc) }
   }
 
   private async applyGoalChangeLocked(
@@ -614,6 +632,7 @@ export class MissionRuntimeV3 {
     if (!mission || mission.sessionID !== sessionID || this.isAborted()) return false
     const ts = this.now()
     if (goal && isRestartResumable(mission, goal)) {
+      await this.native.applyExecution(sessionID, mission.profiles?.coordinator)
       const sent = await this.native.sendGoalCommand(sessionID, "resume")
       if (this.isAborted()) return false
       if (sent) {
@@ -704,12 +723,7 @@ export class MissionRuntimeV3 {
     if (this.isAborted()) return "noop"
 
     // A scheduled pass that ended while the server was down closes instead of being re-armed.
-    const settled = await settleMissedIdlePassLocked(
-      { store: this.store, native: this.native, emit: doc => this.emit(doc) }, current, this.now())
-    if (settled) {
-      this.armedInThisProcess.delete(settled.id)
-      return "reconciled"
-    }
+    if (await this.settleIdlePass(current)) return "reconciled"
     if (current.status === "running" && current.sessionID) {
       const live = await this.native.readGoal(current.sessionID)
       if (this.isAborted()) return "noop"
@@ -829,7 +843,7 @@ export class MissionRuntimeV3 {
         const end = live === "unavailable" ? undefined : idlePassEnd(mission, live)
         if (end) {
           this.armedInThisProcess.delete(mission.id)
-          await closeIdlePass({ store: this.store, native: this.native, emit: doc => this.emit(doc) }, mission, end, ts)
+          await closeIdlePass(this.passContext, mission, end, ts)
         }
       })
     }

@@ -1,6 +1,6 @@
 import type { Goal } from "@opencode/schema/goal"
 import { evaluateConditions, type EventEvaluatorDeps } from "./events"
-import { buildOpeningPrompt, isRestartResumable, type MissionNativeBridge } from "./runtime-helpers"
+import { MISSION_GOAL_RESTART_REASON, buildOpeningPrompt, isRestartResumable, type MissionNativeBridge } from "./runtime-helpers"
 import { withMissionLifecycleLock, withScheduleTickLock } from "./runtime-locks"
 import { MISSION_SUMMARY_MAX, isTerminalMissionStatus, makeId, trimText, type MissionDocV3, type MissionRunV3 } from "./schema"
 import { MissionStoreError, type MissionStoreV3 } from "./store"
@@ -66,27 +66,32 @@ export async function closeIdlePass(
 }
 
 /**
- * Ends a scheduled pass whose coordinator went idle after it started, when its idle event was missed (a restart).
+ * Ends a scheduled pass whose coordinator went idle after it started, outside the idle hook: a missed idle event
+ * (a restart), or a goal paused by a failed execution. A goal paused by a restart that will not be resumed needs no
+ * idle check: nothing runs, and the previous boot's busy time never got its idle time.
  * The caller holds the Mission's lifecycle lock and passes the Mission as just read under it.
  */
-export async function settleMissedIdlePassLocked(
+export async function settleIdlePassLocked(
   ctx: Pick<ScheduleTickContext, "store" | "native" | "emit">, mission: MissionDocV3, ts: number,
 ): Promise<MissionDocV3 | undefined> {
   const run = mission.runs.at(-1)
   if (mission.status !== "running" || !mission.sessionID || run?.status !== "running" || !mission.schedules.some(s => s.enabled)) {
     return undefined
   }
-  const activity = await ctx.native.sessionActivity(mission.sessionID)
-  if (activity === "unavailable" || activity.busy || activity.idleAt === undefined || activity.idleAt <= run.startedAt) return undefined
   const goal = await ctx.native.readGoal(mission.sessionID)
   const end = goal === "unavailable" ? undefined : idlePassEnd(mission, goal)
-  return end ? closeIdlePass(ctx, mission, end, ts) : undefined
+  if (!end) return undefined
+  if (!(goal !== "unavailable" && goal?.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON)) {
+    const activity = await ctx.native.sessionActivity(mission.sessionID)
+    if (activity === "unavailable" || activity.busy || activity.idleAt === undefined || activity.idleAt <= run.startedAt) return undefined
+  }
+  return closeIdlePass(ctx, mission, end, ts)
 }
 
 function closeMissedIdlePass(ctx: ScheduleTickContext, missionID: string, ts: number): Promise<MissionDocV3 | undefined> {
   return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
     const current = await ctx.store.get(missionID)
-    return current ? settleMissedIdlePassLocked(ctx, current, ts) : undefined
+    return current ? settleIdlePassLocked(ctx, current, ts) : undefined
   })
 }
 
