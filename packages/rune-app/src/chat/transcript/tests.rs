@@ -885,18 +885,8 @@ fn message_header_focused_recognizes_speak_and_menu_trigger_keys() {
         crate::init(),
         |_, _| {
             rune::col()
-                .child(
-                    rune::el()
-                        .key("speak-message-m1")
-                        .focusable(true)
-                        .size(20.0, 20.0),
-                )
-                .child(
-                    rune::el()
-                        .key("message-actions-m1:trigger")
-                        .focusable(true)
-                        .size(20.0, 20.0),
-                )
+                .child(rune::el().key("speak-message-m1").focusable(true))
+                .child(rune::el().key("message-actions-m1:trigger").focusable(true))
         },
         (320.0, 120.0),
         Env::new(true, 1.0),
@@ -919,12 +909,23 @@ fn message_header_focused_recognizes_speak_and_menu_trigger_keys() {
         "focusing speak-message-m1 must bump revision to reveal header actions"
     );
 
+    rt.update(|_, tx| tx.blur());
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(!message_header_focused(&rt.state, "m1"));
+
+    let rev_before_trigger = rt.state.revision;
     rt.update(|_, tx| tx.focus("message-actions-m1:trigger", true));
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
     assert!(message_header_focused(&rt.state, "m1"));
     assert!(!message_header_focused(&rt.state, "m2"));
+    assert!(
+        rt.state.revision > rev_before_trigger,
+        "focusing message-actions-m1:trigger must bump revision to reveal header actions"
+    );
 }
 
 #[test]

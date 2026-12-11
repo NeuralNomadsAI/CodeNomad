@@ -390,7 +390,9 @@ pub(super) fn view_chunk<'a>(
             );
         }
     }
-    let reveal_group_actions = group.touch || group_header_focused(s, group.key) || group_deleting;
+    let reveal_group_actions = super::tools::reveal_header_actions_global(s, group.touch)
+        || group_header_focused(s, group.key)
+        || group_deleting;
     let header = transcript::group_header_with_actions(
         format!("toggle-{}", group.key),
         group.agent_meta,

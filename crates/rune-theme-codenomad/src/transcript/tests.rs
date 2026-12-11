@@ -693,7 +693,7 @@ fn patch_file_card_toggle_scales_in_touch_mode_and_diff_frame_mounts_literal_pat
                             "patch-toggle-1".into(),
                             "Toggle patch".into(),
                             true,
-                            Box::new(|_: &mut ()| {}),
+                            Box::new(|_: &mut ()| {}) as Box<dyn Fn(&mut ())>,
                         )),
                         text("src/lib.rs"),
                         Some((3, 1)),

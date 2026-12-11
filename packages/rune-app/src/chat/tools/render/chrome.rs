@@ -226,8 +226,7 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
                         }
                     }),
                 )
-                .key(format!("toggle-{input_key}"))
-                .expanded(show),
+                .key(format!("toggle-{input_key}")),
             );
         }
     }
