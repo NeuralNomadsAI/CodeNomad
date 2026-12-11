@@ -750,8 +750,9 @@ pub(super) fn valid_integration_id(raw: &str) -> bool {
 }
 
 /// Removes host-local loopback viewport descriptors before returning a viewport call answer over
-/// remote HTTPS so remote clients stay on `/viewport-frame` and never learn loopback ports/tokens.
-fn strip_host_loopback_endpoints(output: &mut Value) {
+/// remote HTTPS or a saved-server relay so remote clients stay on `/viewport-frame` and never learn
+/// loopback ports or tokens.
+pub(crate) fn strip_host_loopback_endpoints(output: &mut Value) {
     if let Some(obj) = output.as_object_mut() {
         obj.remove("direct_stream");
         obj.remove("local_rgba");

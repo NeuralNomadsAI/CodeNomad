@@ -349,6 +349,27 @@ pub(super) async fn business(
         memory_config_write = writes_memory;
         body = Body::from(bytes);
     }
+    let mut panel_viewport_call = false;
+    if method == Method::POST && path.starts_with("/api/panel-scripts/") && path.ends_with("/call") {
+        let bytes = tokio::select! {
+            biased;
+            _ = principal.cancelled() => return deny(),
+            _ = g.signal.cancelled() => return refused(),
+            result = tokio::time::timeout(Duration::from_secs(30), axum::body::to_bytes(body, 2 * 1024 * 1024)) => {
+                match result {
+                    Ok(Ok(bytes)) => bytes,
+                    Ok(Err(_)) => return crate::error(Status::PAYLOAD_TOO_LARGE, "Panel call is too large").into_response(),
+                    Err(_) => return crate::error(Status::REQUEST_TIMEOUT, "Panel call timed out").into_response(),
+                }
+            }
+        };
+        let raw = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+        panel_viewport_call = match serde_json::from_slice::<Value>(raw) {
+            Ok(parsed) => parsed["method"].as_str().is_none_or(|m| m.starts_with("viewport.")),
+            Err(_) => true,
+        };
+        body = Body::from(bytes);
+    }
     let call = async {
         let client = g.credential_client(&app, false).await?;
         if !g.current(&app) || principal.is_cancelled() {
@@ -477,6 +498,38 @@ pub(super) async fn business(
             let Value::Object(mut server) = value else { return unsupported() };
             server.remove("memoryEnabled");
             Value::Object(server)
+        };
+        for name in [
+            header::CONTENT_ENCODING,
+            header::CONTENT_DISPOSITION,
+            header::CONTENT_RANGE,
+            header::ACCEPT_RANGES,
+            header::ETAG,
+            header::LAST_MODIFIED,
+        ] {
+            headers.remove(name);
+        }
+        headers.insert(header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
+        return super::super::proxy::make(status, headers, Json(value).into_response().into_body());
+    }
+    if panel_viewport_call && status.is_success() {
+        if headers.contains_key(header::CONTENT_ENCODING) {
+            return endpoint_error(Status::BAD_GATEWAY, "unreachable");
+        }
+        let value = tokio::select! {
+            biased;
+            _ = principal.cancelled() => return deny(),
+            _ = g.signal.cancelled() => return refused(),
+            result = tokio::time::timeout(
+                Duration::from_secs(30),
+                crate::extensions::scripts_integration::read_json_bounded(response, 16 * 1024 * 1024),
+            ) => match result {
+                Ok(Ok(mut value)) if g.current(&app) => {
+                    crate::extensions::scripts::strip_host_loopback_endpoints(&mut value);
+                    value
+                }
+                _ => return endpoint_error(Status::BAD_GATEWAY, "unreachable"),
+            },
         };
         for name in [
             header::CONTENT_ENCODING,

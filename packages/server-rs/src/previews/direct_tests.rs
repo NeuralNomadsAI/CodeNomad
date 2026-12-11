@@ -180,6 +180,17 @@ async fn paired_browser_on_alias_can_use_saved_server_with_current_relay_proof()
                     headers.insert("x-unlisted", axum::http::HeaderValue::from_static("drop"));
                     (headers, vec![0u8; 16])
                 }),
+            )
+            .route(
+                "/api/panel-scripts/neuralnomads.usd/call",
+                axum::routing::post(|| async {
+                    Json(json!({
+                        "status": "ready",
+                        "width": 800,
+                        "direct_stream": {"port": 49152, "token": "secret"},
+                        "local_rgba": {"port": 49153, "path": "/api/frame", "token": "secret2"},
+                    }))
+                }),
             );
         axum::serve(saved, routes).await.unwrap();
     });
@@ -258,6 +269,27 @@ async fn paired_browser_on_alias_can_use_saved_server_with_current_relay_proof()
     assert_eq!(frame.headers().get("x-frame-seq").and_then(|v| v.to_str().ok()), Some("7"));
     assert!(!frame.headers().contains_key("x-unlisted"));
     assert_eq!(frame.bytes().await.unwrap().len(), 16);
+
+    let call = client
+        .post(format!("{base}/api/backends/build/api/panel-scripts/neuralnomads.usd/call"))
+        .header(header::HOST, alias_host)
+        .header(header::ORIGIN, ALIAS)
+        .header(header::COOKIE, cookie)
+        .header("Forwarded", "proto=https")
+        .header("X-Forwarded-Prefix", "/proxy")
+        .header(PROOF, proof)
+        .json(&json!({
+            "digest": "a".repeat(64),
+            "instanceId": "ws",
+            "sessionID": "ses_1",
+            "method": "viewport.state",
+            "input": {"integration": "usd"}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(call.status(), Status::OK);
+    assert_eq!(call.json::<Value>().await.unwrap(), json!({"status": "ready", "width": 800}));
 
     server.abort();
     saved_server.abort();
