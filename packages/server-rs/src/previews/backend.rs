@@ -263,10 +263,6 @@ pub fn deny() -> Response {
 }
 
 impl Generation {
-    pub(super) fn pinned_transport(&self) -> bool {
-        self.tls_pin.is_some()
-    }
-
     fn destination(&self) -> Destination {
         Destination {
             origin: self.origin.clone(),

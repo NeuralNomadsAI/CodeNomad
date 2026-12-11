@@ -191,21 +191,6 @@ pub(crate) fn active_backend(s: &State) -> Option<Backend> {
         .or_else(|| crate::settings::bound_backend(s))
 }
 
-fn pinned_session(s: &State, session: &str) -> bool {
-    active_session_id(s).as_deref() == Some(session)
-        && active_backend(s).is_some_and(|b| b.client.pinned_transport())
-}
-
-fn pinned_preview(s: &State) -> bool {
-    if let Some(sidecar) = &s.preview.active_sidecar
-        && is_active_sidecar(s)
-    {
-        sidecar.backend.client.pinned_transport()
-    } else {
-        active_backend(s).is_some_and(|b| b.client.pinned_transport())
-    }
-}
-
 /// A saved server is reached through the local host's relay, so its loopback address still
 /// names another machine.
 fn needs_backend_proxy(backend: &Backend) -> bool {
@@ -417,7 +402,7 @@ pub(crate) fn open_session_preview(
     // The owning tab's floating preview keeps its session: navigate it there instead of opening
     // a second view. Another tab goes through the revision-checked transfer below.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    if !pinned_session(s, session_id) && detached::is_detached_from(s, session_id, tab_key) {
+    if detached::is_detached_from(s, session_id, tab_key) {
         match url.map(previews::normalize_url) {
             Some(Ok(url)) => detached::navigate(s, &url, tx),
             Some(Err(key)) => {
@@ -471,26 +456,6 @@ fn open_docked_preview(
     }
 
     if owner.window == MAIN_WINDOW_ID && owner.instance_id == tab_key {
-        if backend
-            .as_ref()
-            .is_some_and(|b| b.client.pinned_transport())
-        {
-            cancel_session_proxy_flight(s, session_id);
-            let entry = s
-                .preview
-                .sessions
-                .entry(session_id.to_owned())
-                .or_insert_with(|| SessionPreview::new(DEFAULT_PREVIEW_URL.to_owned(), true));
-            entry.resolved_url.clear();
-            if let Some((token, backend)) = take_entry_proxy_token(entry) {
-                cleanup_proxy_token(backend, token);
-            }
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            s.preview.parked.close_and_remove(session_id);
-            sync(s);
-            tx.instant();
-            return;
-        }
         let desired_url = match url {
             Some(raw) => match previews::normalize_url(raw) {
                 Ok(normalized) => normalized,
@@ -527,7 +492,12 @@ fn open_docked_preview(
             .or_insert_with(|| SessionPreview::new(desired_url.clone(), is_remote));
         entry.error = None;
         let url_changed = url.is_some() || entry.target_url != desired_url;
-        let mode_changed = entry.restricted != is_remote;
+        let mode_changed = entry.restricted != is_remote
+            || entry.proxy_backend.as_ref().is_some_and(|old| {
+                backend
+                    .as_ref()
+                    .is_none_or(|b| !old.client.same_connection(&b.client))
+            });
         entry.restricted = is_remote;
         if url_changed {
             entry.target_url = desired_url.clone();
@@ -618,13 +588,12 @@ pub(crate) fn open_sidecar_with_backend(
     let preview = SideCarPreview::new(sidecar, backend);
     let url = preview.current_url.clone();
     let key = preview.platform_key();
-    let pinned = preview.backend.client.pinned_transport();
-    if preview.remote.is_some() && !pinned {
+    if preview.remote.is_some() {
         request_sidecar_content(s, &preview);
     }
     s.preview.viewport_bounds = None;
     release_sidecar(s.preview.active_sidecar.replace(preview));
-    if !pinned
+    if !url.is_empty()
         && s.preview.platform.active_key() == Some(&(ViewKind::SideCar, key))
         && let Err(key) = s.preview.platform.navigate(&url)
         && let Some(active) = &mut s.preview.active_sidecar
@@ -678,15 +647,19 @@ fn poll_sidecar_content(s: &mut State) -> bool {
     let Some((key, backend, _)) = s.preview.sidecar_flight.take() else {
         return false;
     };
-    let active = s.preview.active_sidecar.as_mut().filter(|active| {
-        active.platform_key() == key
-            && !active.backend.client.pinned_transport()
-            && active.remote_release().is_none()
-    });
+    let active = s
+        .preview
+        .active_sidecar
+        .as_mut()
+        .filter(|active| active.platform_key() == key && active.remote_release().is_none());
     match (result, active) {
         (Ok(content), Some(active)) => {
             let url = content.resolved_proxy_url(&backend.base);
             active.set_remote_content(&url, content.release_key().to_owned());
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(remote) = active.remote.as_mut() {
+                remote.bridge = content.bridge;
+            }
         }
         (Ok(content), None) => cleanup_proxy_token(backend, content.release_key().to_owned()),
         (Err(error), Some(active)) => active.error = Some(strings::t(error.i18n_key()).to_owned()),
@@ -779,9 +752,6 @@ pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn submit_address(s: &mut State, tx: &mut Tx) {
-    if pinned_preview(s) {
-        return;
-    }
     if let Some(sidecar) = &mut s.preview.active_sidecar {
         // A saved server's SideCar navigates once its content capability is issued.
         if sidecar
@@ -827,9 +797,6 @@ pub(crate) fn submit_address(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn go_back(s: &mut State, tx: &mut Tx) {
-    if pinned_preview(s) {
-        return;
-    }
     if let Some(sidecar) = &mut s.preview.active_sidecar {
         if s.preview.platform.is_native_active() && sidecar.native_can_back {
             s.preview.platform.go_back();
@@ -880,9 +847,6 @@ pub(crate) fn go_back(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn go_forward(s: &mut State, tx: &mut Tx) {
-    if pinned_preview(s) {
-        return;
-    }
     if let Some(sidecar) = &mut s.preview.active_sidecar {
         if s.preview.platform.is_native_active() && sidecar.native_can_forward {
             s.preview.platform.go_forward();
@@ -961,9 +925,6 @@ fn navigate_session_history_url(s: &mut State, session_id: &str, url: &str, tx: 
 }
 
 pub(crate) fn reload(s: &mut State, tx: &mut Tx) {
-    if pinned_preview(s) {
-        return;
-    }
     if let Some(sidecar) = &s.preview.active_sidecar {
         if s.preview
             .is_target(ViewKind::SideCar, &sidecar.platform_key())
@@ -992,9 +953,6 @@ pub(crate) fn reload(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn open_external(s: &mut State, tx: &mut Tx) {
-    if pinned_preview(s) {
-        return;
-    }
     // A saved server's SideCar content address stays confined to the embedded view.
     if let Some(sidecar) = &s.preview.active_sidecar {
         if sidecar.remote.is_none() && previews::is_allowed_url(&sidecar.current_url) {
@@ -1048,6 +1006,8 @@ fn clip_to_stack(
 
 /// Takes the entry's live preview as the key `cleanup_proxy_token` releases.
 fn take_entry_proxy_token(entry: &mut SessionPreview) -> Option<(String, Backend)> {
+    #[cfg(not(target_arch = "wasm32"))]
+    drop(entry.bridge.take());
     let token = entry.proxy_token.take();
     let key = entry.proxy_capability.take().or(token);
     let backend = entry.proxy_backend.take();
@@ -1302,18 +1262,6 @@ fn cleanup_proxy_token(backend: Backend, key: String) {
 pub(crate) fn sync(s: &mut State) {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     detached::sync(s);
-    if pinned_preview(s) {
-        s.preview.platform.close();
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-        if let Some(session) = active_session_id(s) {
-            s.preview.parked.close_and_remove(&session);
-        }
-        #[cfg(test)]
-        {
-            s.preview.last_visible_for_test = false;
-        }
-        return;
-    }
     let occluded = is_occluded(s);
     if occluded {
         s.preview.viewport_picker_scope = None;
@@ -1495,9 +1443,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Some(Ok(Ok(created))) => {
                 let flight = s.preview.proxy_flights.remove(&session_id).unwrap();
                 let resolved = created.resolved_proxy_url(&flight.backend.base);
-                let accepted = if !pinned_session(s, &session_id)
-                    && !flight.backend.client.pinned_transport()
-                    && let Some(entry) = s.preview.sessions.get_mut(&session_id)
+                let accepted = if let Some(entry) = s.preview.sessions.get_mut(&session_id)
                     && entry.proxy_request_id == flight.request_id
                     && created.session_id == session_id
                 {
@@ -1509,6 +1455,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     }
                     entry.proxy_token = Some(created.token.clone());
                     entry.proxy_capability = created.capability.clone();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        entry.bridge = created.bridge.clone();
+                    }
                     entry.proxy_backend = Some(flight.backend.clone());
                     true
                 } else {

@@ -235,10 +235,6 @@ pub(super) fn prepare(s: &mut State, session: &str) {
 }
 
 pub(super) fn sync(s: &mut State, session: &str) {
-    if super::pinned_session(s, session) {
-        s.preview.parked.close_and_remove(session);
-        return;
-    }
     let Some(host) = s.preview.parked.get_mut(session) else {
         return;
     };

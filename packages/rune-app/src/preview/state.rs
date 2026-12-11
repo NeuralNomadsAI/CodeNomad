@@ -13,6 +13,8 @@ pub(crate) struct SessionPreview {
     pub(crate) proxy_token: Option<String>,
     /// Released instead of the token when a saved server's host issued the preview.
     pub(super) proxy_capability: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) bridge: Option<codenomad_client::previews::Lease>,
     pub(crate) proxy_backend: Option<Backend>,
     pub(crate) proxy_request_id: u64,
     pub(crate) address: TextEdit,
@@ -40,6 +42,8 @@ impl SessionPreview {
             target_url: url,
             proxy_token: None,
             proxy_capability: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            bridge: None,
             proxy_backend: None,
             proxy_request_id: 0,
             native_can_back: false,
@@ -185,6 +189,8 @@ pub(crate) struct SideCarPreview {
 /// The content capability a saved server's SideCar is shown through.
 #[derive(Clone, Default)]
 pub(crate) struct RemoteContent {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) bridge: Option<codenomad_client::previews::Lease>,
     /// The content address standing for the SideCar's root, once issued.
     pub(crate) base: Option<String>,
     /// What `previews::delete` takes to release it.
@@ -193,8 +199,9 @@ pub(crate) struct RemoteContent {
 
 impl SideCarPreview {
     pub(crate) fn new(sidecar: SideCar, backend: Backend) -> Self {
-        let remote = backend.client.relayed().then(RemoteContent::default);
-        let current_url = if remote.is_some() || backend.client.pinned_transport() {
+        let remote = (backend.client.relayed() || backend.client.pinned_transport())
+            .then(RemoteContent::default);
+        let current_url = if remote.is_some() {
             String::new()
         } else {
             sidecar.shell_url(&backend.base)

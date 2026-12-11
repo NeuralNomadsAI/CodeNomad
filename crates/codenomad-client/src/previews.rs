@@ -5,11 +5,16 @@ use crate::{
 };
 use serde_json::json;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod pinned;
+#[cfg(not(target_arch = "wasm32"))]
+pub use pinned::Lease;
+
 pub const DEFAULT_PREVIEW_URL: &str = "http://localhost:3000";
 const MAX_URL_LEN: usize = 2_048;
 const MAX_HISTORY_ENTRIES: usize = 64;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct PreviewSession {
     /// Names the content path: `/previews/<token>/…`.
     pub token: String,
@@ -19,6 +24,8 @@ pub struct PreviewSession {
     pub created_at: String,
     /// The relay capability issued for a saved server's preview.
     pub capability: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub bridge: Option<Lease>,
 }
 
 impl PreviewSession {
@@ -185,9 +192,6 @@ pub async fn create(
     session_id: &str,
     url: &str,
 ) -> std::result::Result<PreviewSession, PreviewError> {
-    if backend.client.pinned_transport() {
-        return Err(PreviewError::PinnedTransport);
-    }
     let normalized = normalize_url(url).map_err(|_| PreviewError::InvalidUrl)?;
     let response = backend
         .client
@@ -225,7 +229,21 @@ pub async fn create(
     } else {
         (token.to_owned(), proxy_url.to_owned(), None)
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let (proxy_url, bridge) = if let Some(pin) = backend.client.tls_pin() {
+        match pinned::start(&backend.base, pin, &token, &proxy_url).await {
+            Some((url, lease)) => (url, Some(lease)),
+            None => {
+                let _ = delete(backend, capability.as_deref().unwrap_or(&token)).await;
+                return Err(PreviewError::PinnedTransport);
+            }
+        }
+    } else {
+        (proxy_url, None)
+    };
     Ok(PreviewSession {
+        #[cfg(not(target_arch = "wasm32"))]
+        bridge,
         token,
         session_id: value["sessionId"].as_str().unwrap_or(session_id).to_owned(),
         target_url: target_url.to_owned(),

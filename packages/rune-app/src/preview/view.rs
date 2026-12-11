@@ -39,20 +39,6 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         screen::action_tx(&scope, close_active),
     )
     .key("web-preview-close");
-    if super::pinned_preview(s) {
-        let title = t("sessionPreview.title");
-        return theme::viewport_shell(
-            theme::dismiss_toolbar(title, close),
-            None,
-            theme::status_card(
-                title,
-                Some(t("sessionPreview.pinnedUnavailable")),
-                Vec::new(),
-            ),
-            |_: &mut State, _, tx| tx.live_only(),
-        );
-    }
-
     if super::is_active_sidecar(s)
         && let Some(sidecar) = &s.preview.active_sidecar
     {

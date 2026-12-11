@@ -197,7 +197,6 @@ pub(crate) fn target(s: &State) -> Option<Backend> {
     // A local project, or a saved server's reached through the local host's relay.
     let local = launcher.local_connection() && saved.backend_id.is_none();
     if !(local || backend.client.relayed())
-        || backend.client.pinned_transport()
         || launcher.authentication_required
         || !is_loopback_http_url(&backend.base)
         || !bound.client.same_connection(&backend.client)

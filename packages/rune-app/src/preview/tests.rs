@@ -12,7 +12,7 @@ fn test_state() -> State {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn pinned_preview_shows_unavailable_without_a_webview_url() {
+fn pinned_preview_requires_a_proxy_before_display() {
     let mut s = test_state();
     let pin = "ab".repeat(32).try_into().unwrap();
     let backend =
@@ -35,13 +35,8 @@ fn pinned_preview_shows_unavailable_without_a_webview_url() {
     let entry = &rt.state.preview.sessions[session];
     assert!(entry.resolved_url.is_empty());
     assert!(entry.proxy_token.is_none());
-    assert!(rt.state.preview.proxy_flights.is_empty());
+    assert!(entry.restricted);
     assert!(rt.state.preview.platform.active_key().is_none());
-    assert!(
-        rt.accessibility_json()
-            .to_string()
-            .contains("Preview unavailable with a pinned certificate.")
-    );
 }
 #[test]
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
