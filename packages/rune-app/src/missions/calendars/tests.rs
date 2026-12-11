@@ -877,7 +877,7 @@ fn new_calendar_build_request_preserves_parent_id_and_uses_native_task_mode() {
         req.configuration.parent_id.as_deref(),
         Some("msn_parent_42")
     );
-    assert_eq!(req.configuration.task_mode, TaskMode::Native);
+    assert_eq!(req.configuration.task_mode, Some(TaskMode::Native));
     let wire = serde_json::to_value(&req).unwrap();
     assert_eq!(wire["configuration"]["parentID"], "msn_parent_42");
     assert_eq!(wire["configuration"]["taskMode"], "native");
@@ -1088,13 +1088,24 @@ fn title_only_edit_of_unprojectable_and_projectable_calendars_sends_no_launch() 
 
     editor.title = TextEdit::new("Renamed interval");
     let req = editor.build_request().unwrap();
-    assert_eq!(req.configuration.title, "Renamed interval");
+    assert_eq!(req.configuration.title.as_deref(), Some("Renamed interval"));
+    assert!(req.configuration.objective.is_none());
+    assert!(req.configuration.notes.is_none());
+    assert!(req.configuration.template.is_none());
     assert!(req.configuration.launch.is_none());
     assert!(req.configuration.profiles.is_none());
     let wire = serde_json::to_value(&req).unwrap();
     assert!(
         wire["configuration"].get("launch").is_none(),
         "title-only save must omit launch from the serialized request"
+    );
+    assert!(
+        wire["configuration"].get("objective").is_none(),
+        "title-only save must omit untouched objective"
+    );
+    assert!(
+        wire["configuration"].get("template").is_none(),
+        "title-only save must omit untouched template"
     );
     assert!(
         wire["configuration"].get("profiles").is_none(),
@@ -1178,7 +1189,7 @@ fn title_only_edit_of_unprojectable_and_projectable_calendars_sends_no_launch() 
     let template_only_req = no_prof_ed.build_request().unwrap();
     assert_eq!(
         template_only_req.configuration.template,
-        codenomad_client::missions::Template::Debug
+        Some(codenomad_client::missions::Template::Debug)
     );
     assert!(template_only_req.configuration.profiles.is_none());
     assert!(template_only_req.configuration.launch.is_none());
@@ -1256,6 +1267,53 @@ fn unvalidatable_projected_criteria_stay_retained_for_metadata_saves() {
 
     editor.title = TextEdit::new("Renamed mixed host watcher");
     let req = editor.build_request().unwrap();
-    assert_eq!(req.configuration.title, "Renamed mixed host watcher");
+    assert_eq!(
+        req.configuration.title.as_deref(),
+        Some("Renamed mixed host watcher")
+    );
     assert!(req.configuration.launch.is_none());
+}
+
+#[test]
+fn schedule_only_edit_omits_unchanged_metadata_fields() {
+    let mut cal_json = calendar_json(
+        "cal_meta_diff",
+        "Morning review",
+        false,
+        Some("msn_md"),
+        Some(json!({"when": [{"kind": "cron", "expression": "0 9 * * *", "zone": "UTC"}]})),
+        None,
+    );
+    cal_json["mission"]["notes"] = json!("Keep notes");
+    let view = decode_calendar(cal_json);
+    let mut editor = CalendarEditor::from_view(&view);
+
+    // No edits at all -> empty patch.
+    let noop = editor.build_request().unwrap();
+    assert!(noop.configuration.is_empty_patch());
+
+    // Schedule-only edit sends only `launch`, omitting title, objective, notes, template, and profiles.
+    editor.schedule.criteria[0].primary = TextEdit::new("0 10 * * *");
+    let sched_only = editor.build_request().unwrap();
+    assert!(!sched_only.configuration.is_empty_patch());
+    assert!(sched_only.configuration.launch.is_some());
+    assert!(sched_only.configuration.title.is_none());
+    assert!(sched_only.configuration.objective.is_none());
+    assert!(sched_only.configuration.notes.is_none());
+    assert!(sched_only.configuration.template.is_none());
+    assert!(sched_only.configuration.profiles.is_none());
+    let wire = serde_json::to_value(&sched_only).unwrap();
+    let cfg = wire["configuration"].as_object().unwrap();
+    assert_eq!(cfg.len(), 1);
+    assert!(cfg.contains_key("launch"));
+
+    // Clearing previously non-empty notes sends `notes: ""` without touching other unchanged fields.
+    editor.schedule.criteria[0].primary = TextEdit::new("0 9 * * *");
+    editor.notes = TextEdit::new("");
+    let clear_notes = editor.build_request().unwrap();
+    assert_eq!(clear_notes.configuration.notes.as_deref(), Some(""));
+    assert!(clear_notes.configuration.title.is_none());
+    assert!(clear_notes.configuration.objective.is_none());
+    assert!(clear_notes.configuration.template.is_none());
+    assert!(clear_notes.configuration.launch.is_none());
 }

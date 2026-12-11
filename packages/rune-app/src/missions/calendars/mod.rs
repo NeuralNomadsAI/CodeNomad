@@ -401,6 +401,10 @@ impl Calendars {
         let Ok(request) = editor.build_request() else {
             return;
         };
+        if request.configuration.is_empty_patch() {
+            self.close_editor();
+            return;
+        }
         self.spawn_mutation(backend, wake, MutationOp::Save(id, Box::new(request)));
     }
 

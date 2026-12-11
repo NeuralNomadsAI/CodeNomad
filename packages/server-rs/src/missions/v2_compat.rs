@@ -2,7 +2,7 @@
 //! Keeps `codenomad-client` and `rune-app` working until they switch to native `/missions/v3` routes.
 use super::v2_compat_calendars::{
     CAL_ID_PREFIX, calendar_view_id, canonical_schedule_content_key, fetch_live_automations, project_calendar_view,
-    schedules_round_trip_equal,
+    schedules_equal,
 };
 use super::v2_compat_content::build_content_response;
 use super::v3_rpc::{OpenedWorkspace, call_rpc, open_workspace, valid_id};
@@ -1552,11 +1552,11 @@ pub(super) fn rebuild_schedules_from_launch_when(
             if let Some(trigger) = stored[j].get("trigger").filter(|v| v.is_object()) {
                 sched["trigger"] = trigger.clone();
             }
-            match stored[j].get("conditions").and_then(Value::as_array).filter(|arr| !arr.is_empty()) {
-                Some(conds) => {
-                    sched["conditions"] = Value::Array(conds.clone());
+            match stored[j].get("conditions") {
+                Some(conds) if !conds.is_null() => {
+                    sched["conditions"] = conds.clone();
                 }
-                None => {
+                _ => {
                     if let Some(obj) = sched.as_object_mut() {
                         obj.remove("conditions");
                     }
@@ -1597,13 +1597,6 @@ pub(super) fn rebuild_schedules_from_launch_when(
         sched["name"] = json!(format!("Schedule {}", i + 1));
     }
 
-    if stored_has_cal_tag
-        && !has_cal_tag
-        && let (Some(tag), Some(first)) = (cal_tag.as_ref(), schedules.first_mut())
-    {
-        first["id"] = json!(tag);
-    }
-
     schedules
 }
 
@@ -1632,7 +1625,7 @@ fn extract_calendar_schedules(
         if list.is_empty() {
             return Err(calendar_unsupported_event());
         }
-        if stored_schedules.is_some_and(|s| schedules_round_trip_equal(s, &list, default_dir)) {
+        if stored_schedules.is_some_and(|s| schedules_equal(s, &list, default_dir, true)) {
             return Ok(CalendarSchedulesUpdate::Unchanged);
         }
         return Ok(CalendarSchedulesUpdate::Replace(Value::Array(list)));

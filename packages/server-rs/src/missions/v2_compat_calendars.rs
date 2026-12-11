@@ -331,7 +331,12 @@ pub(super) fn canonical_schedule_content_key(sched: &Value, default_directory: O
     canonical_schedule_key(sched, default_directory, false)
 }
 
-pub(super) fn schedules_round_trip_equal(stored: &[Value], rebuilt: &[Value], default_directory: Option<&str>) -> bool {
+pub(super) fn schedules_equal(
+    stored: &[Value],
+    rebuilt: &[Value],
+    default_directory: Option<&str>,
+    preserve_order: bool,
+) -> bool {
     if stored.len() != rebuilt.len() || stored.is_empty() {
         return false;
     }
@@ -349,8 +354,10 @@ pub(super) fn schedules_round_trip_equal(stored: &[Value], rebuilt: &[Value], de
     else {
         return false;
     };
-    stored_keys.sort_unstable();
-    rebuilt_keys.sort_unstable();
+    if !preserve_order {
+        stored_keys.sort_unstable();
+        rebuilt_keys.sort_unstable();
+    }
     stored_keys == rebuilt_keys
 }
 
@@ -406,7 +413,7 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
     let mut when = cron_items;
     when.extend(event_items);
     let rebuilt = rebuild_schedules_from_launch_when(&when, None, Some(schedules), default_directory);
-    if !schedules_round_trip_equal(schedules, &rebuilt, default_directory) {
+    if !schedules_equal(schedules, &rebuilt, default_directory, false) {
         return None;
     }
     Some(when)

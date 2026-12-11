@@ -450,9 +450,11 @@ pub(crate) struct CalendarEditor {
     pub(crate) notes: TextEdit,
     pub(crate) template: Template,
     pub(crate) profiles: Option<Profiles>,
+    initial_title: String,
+    initial_objective: String,
+    initial_notes: String,
+    initial_template: Template,
     initial_profiles: Option<Profiles>,
-    pub(crate) coordinator_session_id: Option<String>,
-    pub(crate) parent_id: Option<String>,
     pub(crate) schedule: ScheduleDraft,
     pub(crate) validation_error: Option<&'static str>,
 }
@@ -509,12 +511,12 @@ impl NewCalendar {
         };
         checked_request(
             CalendarConfiguration {
-                title,
-                objective: objective.to_owned(),
+                title: Some(title),
+                objective: Some(objective.to_owned()),
                 notes: (!draft.notes.text.is_empty()).then(|| draft.notes.text.clone()),
-                template: draft.template,
+                template: Some(draft.template),
                 profiles: draft.wire_profiles(),
-                task_mode: TaskMode::Native,
+                task_mode: Some(TaskMode::Native),
                 coordinator_session_id: self.coordinator.selected_id().map(str::to_owned),
                 parent_id: draft.parent_id.clone(),
                 launch: Some(self.schedule.build_policy()?),
@@ -571,17 +573,22 @@ impl CalendarEditor {
         let schedule = ScheduleDraft::from_view(view);
         let template = view.mission.template.unwrap_or(Template::Custom);
         let profiles = view.mission.profiles.clone();
+        let raw_title = view.mission.title.as_deref().unwrap_or(&view.title);
+        let raw_objective = view.mission.objective.as_deref().unwrap_or("");
+        let raw_notes = view.mission.notes.as_deref().unwrap_or("");
         Self {
             brief_library: Default::default(),
             calendar_id: view.id.clone(),
-            title: TextEdit::new(view.mission.title.as_deref().unwrap_or(&view.title)),
-            objective: TextEdit::new(view.mission.objective.as_deref().unwrap_or("")),
-            notes: TextEdit::new(view.mission.notes.as_deref().unwrap_or("")),
+            title: TextEdit::new(raw_title),
+            objective: TextEdit::new(raw_objective),
+            notes: TextEdit::new(raw_notes),
             template,
             profiles: profiles.clone(),
+            initial_title: raw_title.trim().to_owned(),
+            initial_objective: raw_objective.trim().to_owned(),
+            initial_notes: raw_notes.trim().to_owned(),
+            initial_template: template,
             initial_profiles: profiles,
-            coordinator_session_id: view.mission.coordinator_session_id.clone(),
-            parent_id: view.mission.parent_id.clone(),
             schedule,
             validation_error: None,
         }
@@ -601,7 +608,9 @@ impl CalendarEditor {
     }
 
     fn build_request_inner(&self) -> Result<CalendarSaveRequest, &'static str> {
-        let notes = self.notes.text.trim();
+        let title_trimmed = self.title.text.trim();
+        let objective_trimmed = self.objective.text.trim();
+        let notes_trimmed = self.notes.text.trim();
         let launch = if self.schedule.retained_opaque {
             None
         } else {
@@ -613,24 +622,30 @@ impl CalendarEditor {
                 Some(policy)
             }
         };
+        let template = (self.template != self.initial_template).then_some(self.template);
         let profiles = if self.profiles != self.initial_profiles {
-            if self.profiles.is_none() {
+            let Some(profiles) = self.profiles.as_ref() else {
+                return Err("missions.recurrence.profilesRequired");
+            };
+            if template.is_none() && profiles.validate_explicit_for_template(self.template).is_err()
+            {
                 return Err("missions.recurrence.profilesRequired");
             }
-            self.profiles.clone()
+            Some(profiles.clone())
         } else {
             None
         };
         checked_request(
             CalendarConfiguration {
-                title: self.title.text.trim().to_owned(),
-                objective: self.objective.text.trim().to_owned(),
-                notes: (!notes.is_empty()).then(|| notes.to_owned()),
-                template: self.template,
+                title: (title_trimmed != self.initial_title).then(|| title_trimmed.to_owned()),
+                objective: (objective_trimmed != self.initial_objective)
+                    .then(|| objective_trimmed.to_owned()),
+                notes: (notes_trimmed != self.initial_notes).then(|| notes_trimmed.to_owned()),
+                template,
                 profiles,
-                task_mode: TaskMode::Native,
-                coordinator_session_id: self.coordinator_session_id.clone(),
-                parent_id: self.parent_id.clone(),
+                task_mode: None,
+                coordinator_session_id: None,
+                parent_id: None,
                 launch,
             },
             None,

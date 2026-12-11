@@ -44,12 +44,12 @@ fn sample_summary(id: &str, status: Status, run_state: Option<RunState>) -> Summ
 
 fn sample_configuration(when: Vec<LaunchCriterion>) -> CalendarConfiguration {
     CalendarConfiguration {
-        title: "Daily review".into(),
-        objective: "Review open changes".into(),
+        title: Some("Daily review".into()),
+        objective: Some("Review open changes".into()),
         notes: None,
-        template: Template::Custom,
+        template: Some(Template::Custom),
         profiles: Some(custom_profiles()),
-        task_mode: TaskMode::Native,
+        task_mode: Some(TaskMode::Native),
         coordinator_session_id: None,
         parent_id: None,
         launch: Some(LaunchPolicy { when }),
@@ -312,7 +312,7 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
 
     // Compare template requires distinct models for model-a and model-b.
     let mut compare = sample_configuration(vec![cron("0 9 * * *", "UTC")]);
-    compare.template = Template::Compare;
+    compare.template = Some(Template::Compare);
     let same = explicit_profile("build", "openai", "gpt-5");
     compare.profiles = Some(Profiles {
         coordinator: Some(same.clone()),
@@ -338,7 +338,7 @@ fn calendar_configuration_validates_profiles_and_coordinator_serialization() {
 
     // One-time Compare configuration without profiles also fails closed.
     let mut one_time_compare = sample_configuration(vec![LaunchCriterion::Now]);
-    one_time_compare.template = Template::Compare;
+    one_time_compare.template = Some(Template::Compare);
     one_time_compare.profiles = None;
     assert!(one_time_compare.validate().is_err());
 
