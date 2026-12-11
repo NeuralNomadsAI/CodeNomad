@@ -18,6 +18,40 @@ pub(crate) struct Selection {
 // Tab captures of a connection share the result of writes completed while another tab is active.
 pub(super) type RecentFolders = std::sync::Arc<std::sync::Mutex<Option<Vec<serde_json::Value>>>>;
 
+pub(super) struct SavedHistory {
+    client: codenomad_client::http::Http,
+    rows: RecentFolders,
+    // A write overlapping a connect takes precedence over that connect's GET.
+    pub(super) written: bool,
+}
+
+impl SavedHistory {
+    pub(super) fn matches(&self, backend: &Backend) -> bool {
+        self.client.same_relay_generation(&backend.client)
+            || self.client.same_connection(&backend.client)
+    }
+
+    pub(super) fn connected(
+        histories: &mut Vec<Self>,
+        backend: &Backend,
+        recents: Option<Vec<serde_json::Value>>,
+    ) -> RecentFolders {
+        if let Some(history) = histories.iter().find(|h| h.matches(backend)) {
+            if !history.written && recents.is_some() {
+                *history.rows.lock().unwrap() = recents;
+            }
+            return history.rows.clone();
+        }
+        let rows = std::sync::Arc::new(std::sync::Mutex::new(recents));
+        histories.push(Self {
+            client: backend.client.clone(),
+            rows: rows.clone(),
+            written: false,
+        });
+        rows
+    }
+}
+
 #[cfg(test)]
 impl Selection {
     pub(crate) fn allows_secrets(&self) -> bool {
@@ -468,6 +502,11 @@ fn connect_with(l: &mut Launcher, request_access: bool) {
     let wake = l.wake.clone();
     #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
     let loopback = l.pairing_loopback_base.clone();
+    // Retain only histories still held by a tab or a pending write.
+    l.saved_histories.retain_mut(|history| {
+        history.written = false;
+        std::sync::Arc::strong_count(&history.rows) > 1
+    });
     l.saved_server_connecting = true;
     l.launch_job("remoteBrowse.unreachable", true, async move {
         #[cfg(not(target_arch = "wasm32"))]

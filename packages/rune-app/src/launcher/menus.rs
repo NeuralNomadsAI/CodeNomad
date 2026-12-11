@@ -803,6 +803,9 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
             }
         };
         if let Some(saved) = &q.saved {
+            if let Some(history) = l.saved_histories.iter_mut().find(|h| h.matches(&q.backend)) {
+                history.written = true;
+            }
             *saved.lock().unwrap() = value
                 .as_ref()
                 .and_then(|v| v["recentFolders"].as_array().cloned());

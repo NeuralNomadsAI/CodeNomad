@@ -73,7 +73,13 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     .recent_writes
                     .iter()
                     .find_map(|q| q.saved_snapshot(&backend))
-                    .unwrap_or_else(|| std::sync::Arc::new(std::sync::Mutex::new(recents)));
+                    .unwrap_or_else(|| {
+                        saved_server::SavedHistory::connected(
+                            &mut l.saved_histories,
+                            &backend,
+                            recents,
+                        )
+                    });
                 server.profile.tls_pin = backend.client.relay_tls_pin().cloned();
                 apply_connected(s, backend, Some(projects), server_id, selected, tx);
             }

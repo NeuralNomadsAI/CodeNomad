@@ -196,6 +196,7 @@ pub struct Launcher {
     /// Filters the Recent tabs card by name or path.
     pub(crate) recent_query: TextEdit,
     recent_writes: Vec<menus::RecentWrite>,
+    saved_histories: Vec<saved_server::SavedHistory>,
     sidecar_recent_save_job: Option<(
         String,
         bool,
@@ -523,6 +524,7 @@ impl Launcher {
             removed_sidecar_recents: HashSet::new(),
             recent_query: TextEdit::new(""),
             recent_writes: Vec::new(),
+            saved_histories: Vec::new(),
             sidecar_recent_save_job: None,
             pending_sidecar_recent_patch: serde_json::Map::new(),
             pending_sidecar_recent_notify: false,
