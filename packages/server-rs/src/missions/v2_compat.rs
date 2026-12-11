@@ -308,12 +308,7 @@ fn project_task_with_context(
             "bodies": fields,
         }));
     }
-    if recorded.is_empty() && let Some(summary_text) = node["summary"].as_str().filter(|s| !s.is_empty()) {
-        let outcome = match status {
-            "failed" => "failed",
-            "needs-input" => "blocked",
-            _ => "completed",
-        };
+    if let Some((summary_text, outcome)) = super::v2_compat_content::node_result(node, recorded.last().copied()) {
         let session_id = node["sessionID"].as_str().filter(|s| valid_id(s, 240)).unwrap_or(coord_sid);
         reports.push(json!({
             "id": truncate_utf16(&format!("rep-{id}"), 240),
@@ -383,7 +378,9 @@ fn project_tasks_and_reports(doc: &Value) -> (Vec<Value>, Vec<Value>, serde_json
         let dependents = dep_counts.get(key).copied().unwrap_or(0).min(nodes.len() as u64);
         let recorded = by_task.get(key).map(Vec::as_slice).unwrap_or_default();
         let (mut task, status) = project_task_with_context(node, index, dependents, &coord_sid, &mut reports, recorded);
-        if recorded.len() > 3 && let Some(history) = super::v2_compat_content::resolve_task_reports_json(doc, key) {
+        if task["reportCount"].as_u64().unwrap_or(0) > 3
+            && let Some(history) = super::v2_compat_content::resolve_task_reports_json(doc, key)
+        {
             task["bodies"]["reports"] = body_descriptor(&history);
         }
         *counts.entry(status).or_insert(0) += 1;
@@ -534,7 +531,7 @@ fn project_task_window(doc: &Value, task_req: &Value) -> Option<Value> {
     };
     let selected_keys: HashSet<&str> = selected_tasks.iter().filter_map(|t| t["key"].as_str()).collect();
     // The compact reader accepts three reports per task plus explicitly requested pins.
-    let mut remaining = HashMap::new();
+    let mut counts_by_key = HashMap::new();
     let selected_reports: Vec<Value> = all_reports
         .into_iter()
         .rev()
@@ -543,7 +540,7 @@ fn project_task_window(doc: &Value, task_req: &Value) -> Option<Value> {
                 return true;
             }
             let Some(key) = r["taskKey"].as_str().and_then(|k| selected_keys.get(k)) else { return false };
-            let count = remaining.entry(*key).or_insert(0);
+            let count = counts_by_key.entry(*key).or_insert(0);
             *count += 1;
             *count <= 3
         })

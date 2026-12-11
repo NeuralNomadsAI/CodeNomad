@@ -345,9 +345,9 @@ fn open_mission_conversation(s: &mut State, session_id: String, tx: &mut rune::T
 
 pub(super) fn follow_mission_conversation(s: &mut State, tx: &mut rune::Tx) {
     if s.screen.launcher().is_some_and(|l| !l.pending)
-        && let Some(id) = active_missions(s).and_then(missions::Panel::take_pending_conversation)
+        && let Some((id, question)) = active_missions(s).and_then(missions::Panel::take_pending_conversation)
     {
-        open_mission_conversation(s, id, tx);
+        open_mission_target(s, id, question, tx);
     }
 }
 

@@ -462,8 +462,8 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     rt.click("mission-task-select-tsk-spec");
     rt.frame(0.02);
     assert_eq!(
-        rt.state.panel.take_pending_conversation().as_deref(),
-        Some("ses_worker_spec")
+        rt.state.panel.take_pending_conversation(),
+        Some(("ses_worker_spec".into(), None))
     );
 
     // Clicking the single Eye button opens the Task Reader for the selected task.

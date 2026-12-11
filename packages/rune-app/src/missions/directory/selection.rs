@@ -2,7 +2,7 @@ use super::{Panel, SelectedTask, row_activity::RowObservation};
 use crate::missions::{
     child_activity, reader::ReaderTarget, task_rows, task_seen::Acknowledgement,
 };
-use codenomad_client::missions::{Status, TaskStatus};
+use codenomad_client::missions::{RequestIdentity, Status, TaskStatus};
 use std::collections::{HashMap, HashSet};
 
 impl Panel {
@@ -51,14 +51,18 @@ impl Panel {
         }
     }
 
-    pub(crate) fn take_pending_conversation(&mut self) -> Option<String> {
+    pub(crate) fn take_pending_conversation(&mut self) -> Option<(String, Option<RequestIdentity>)> {
         if self.pending_conversation? != self.navigation_epoch() || !self.visible {
             self.pending_conversation = None;
             return None;
         }
-        let id = self.selected_conversation()?;
+        let question = self.selected_question();
+        let id = question
+            .as_ref()
+            .map(|q| q.session_id.clone())
+            .or_else(|| self.selected_conversation())?;
         self.pending_conversation = None;
-        Some(id)
+        Some((id, question))
     }
 
     /// Re-verifies that `session_id` is still the exact destination of the active task or mission

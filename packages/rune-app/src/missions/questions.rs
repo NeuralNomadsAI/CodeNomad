@@ -254,6 +254,18 @@ mod tests {
                 rt.frame(0.02);
             }
             assert_eq!(rt.state.2, [coordinator.clone(), helper.clone()]);
+            rt.state.0.fixture_set_visible(true);
+            rt.state.0.follow_conversation = true;
+            for key in ["choose", "worker"] {
+                rt.click(&format!("mission-task-select-{key}"));
+                rt.frame(0.02);
+            }
+            assert_eq!(rt.state.2.len(), 2);
+            assert_eq!(
+                rt.state.0.take_pending_conversation(),
+                Some((helper.session_id.clone(), Some(helper.clone())))
+            );
+            rt.state.0.follow_conversation = false;
             rt.update(|s, tx| {
                 s.0.settle_question(&coordinator);
                 s.0.settle_question(&helper);

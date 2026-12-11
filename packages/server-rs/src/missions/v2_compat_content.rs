@@ -45,12 +45,24 @@ fn node_report_id(node: &Value, index: usize) -> String {
     truncate_utf16(&format!("rep-{id}"), 240)
 }
 
-fn node_outcome(node: &Value) -> &'static str {
-    match map_node_status(node["status"].as_str().unwrap_or("ready")) {
+/// A task update can write a new result directly, without appending a report.
+pub(super) fn node_result<'a>(node: &'a Value, latest: Option<&Value>) -> Option<(&'a str, &'static str)> {
+    let summary = node["summary"].as_str().filter(|s| !s.is_empty())?;
+    let outcome = match map_node_status(node["status"].as_str().unwrap_or("ready")) {
         "failed" => "failed",
         "needs-input" => "blocked",
+        "dispatching" => "progress",
         _ => "completed",
+    };
+    if let Some(rep) = latest {
+        let updated = node["updatedAt"].as_u64().unwrap_or(0);
+        if updated <= rep["createdAt"].as_u64().unwrap_or(0)
+            || (rep["summary"] == summary && rep["outcome"] == outcome)
+        {
+            return None;
+        }
     }
+    Some((summary, outcome))
 }
 
 pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
@@ -82,20 +94,18 @@ pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<S
             }));
         }
     }
-    if items.is_empty()
-        && let Some(nodes) = doc["nodes"].as_array()
-    {
+    if let Some(nodes) = doc["nodes"].as_array() {
         for (index, node) in nodes.iter().enumerate() {
             if node["key"].as_str() != Some(task_key) {
                 continue;
             }
-            if let Some(summary) = node["summary"].as_str().filter(|s| !s.is_empty()) {
+            if let Some((summary, outcome)) = node_result(node, items.last()) {
                 let updated_at =
                     node["updatedAt"].as_u64().or_else(|| node["createdAt"].as_u64()).unwrap_or(0).min(JS_MAX);
                 items.push(json!({
                     "id": node_report_id(node, index),
                     "taskKey": task_key,
-                    "outcome": node_outcome(node),
+                    "outcome": outcome,
                     "late": false,
                     "createdAt": updated_at,
                     "summary": summary,

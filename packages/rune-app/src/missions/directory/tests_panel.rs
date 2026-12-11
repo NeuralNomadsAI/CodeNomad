@@ -791,8 +791,8 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
     rt.click("mission-row-m-onpage");
     rt.frame(0.02);
     assert_eq!(
-        rt.state.panel.take_pending_conversation().as_deref(),
-        Some("ses_fixture")
+        rt.state.panel.take_pending_conversation(),
+        Some(("ses_fixture".into(), None))
     );
     assert!(rt.state.panel.take_pending_conversation().is_none());
 

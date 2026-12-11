@@ -205,13 +205,14 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
             move |state, tx| {
                 if let Some(panel) = scoped_row.get(state).0 {
                     panel.select(&id);
-                    if panel.selected.as_deref() == Some(id.as_str())
-                        && let (Some(open), Some(question)) =
+                    if panel.selected.as_deref() == Some(id.as_str()) {
+                        if panel.follow_conversation {
+                            panel.follow_selected_conversation();
+                        } else if let (Some(open), Some(question)) =
                             (&open_row_question, panel.selected_question())
-                    {
-                        open(state, question, tx);
-                    } else if panel.selected.as_deref() == Some(id.as_str()) {
-                        panel.follow_selected_conversation();
+                        {
+                            open(state, question, tx);
+                        }
                     }
                     tx.instant();
                 }
