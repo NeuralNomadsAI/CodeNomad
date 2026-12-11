@@ -370,7 +370,7 @@ fn project_tasks_and_reports(doc: &Value) -> (Vec<Value>, Vec<Value>, serde_json
     for rep in doc["reports"].as_array().into_iter().flatten() {
         if let Some(key) = rep["nodeKey"].as_str().or_else(|| rep["taskKey"].as_str())
             && rep["id"].as_str().is_some_and(|id| valid_id(id, 240))
-            && matches!(rep["outcome"].as_str(), Some("completed" | "failed" | "blocked"))
+            && matches!(rep["outcome"].as_str(), Some("progress" | "completed" | "failed" | "blocked"))
         {
             by_task.entry(key).or_default().push(rep);
         }
@@ -382,7 +382,10 @@ fn project_tasks_and_reports(doc: &Value) -> (Vec<Value>, Vec<Value>, serde_json
         let key = node["key"].as_str().unwrap_or_default();
         let dependents = dep_counts.get(key).copied().unwrap_or(0).min(nodes.len() as u64);
         let recorded = by_task.get(key).map(Vec::as_slice).unwrap_or_default();
-        let (task, status) = project_task_with_context(node, index, dependents, &coord_sid, &mut reports, recorded);
+        let (mut task, status) = project_task_with_context(node, index, dependents, &coord_sid, &mut reports, recorded);
+        if recorded.len() > 3 && let Some(history) = super::v2_compat_content::resolve_task_reports_json(doc, key) {
+            task["bodies"]["reports"] = body_descriptor(&history);
+        }
         *counts.entry(status).or_insert(0) += 1;
         task_rows.push(task.to_string());
         tasks.push(task);
@@ -530,11 +533,19 @@ fn project_task_window(doc: &Value, task_req: &Value) -> Option<Value> {
         (start, stop, all_tasks[start as usize..stop as usize].to_vec())
     };
     let selected_keys: HashSet<&str> = selected_tasks.iter().filter_map(|t| t["key"].as_str()).collect();
+    // The compact reader accepts three reports per task plus explicitly requested pins.
+    let mut remaining = HashMap::new();
     let selected_reports: Vec<Value> = all_reports
         .into_iter()
+        .rev()
         .filter(|r| {
-            r["taskKey"].as_str().is_some_and(|k| selected_keys.contains(k))
-                || r["id"].as_str().is_some_and(|id| report_ids.contains(id))
+            if r["id"].as_str().is_some_and(|id| report_ids.contains(id)) {
+                return true;
+            }
+            let Some(key) = r["taskKey"].as_str().and_then(|k| selected_keys.get(k)) else { return false };
+            let count = remaining.entry(*key).or_insert(0);
+            *count += 1;
+            *count <= 3
         })
         .take(200)
         .collect();

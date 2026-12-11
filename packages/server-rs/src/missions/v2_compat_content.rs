@@ -53,7 +53,7 @@ fn node_outcome(node: &Value) -> &'static str {
     }
 }
 
-fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
+pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
     let mut items: Vec<Value> = Vec::new();
     if let Some(reports) = doc["reports"].as_array() {
         for rep in reports {
@@ -63,6 +63,7 @@ fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
             }
             let id = rep["id"].as_str().filter(|s| !s.is_empty()).unwrap_or("rep");
             let outcome = match rep["outcome"].as_str().unwrap_or("completed") {
+                "progress" => "progress",
                 "failed" => "failed",
                 "blocked" => "blocked",
                 _ => "completed",

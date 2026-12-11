@@ -1350,6 +1350,29 @@ fn control_response_emits_v2_lifecycle_receipt_for_client_settlement() {
 }
 
 #[test]
+fn task_window_keeps_three_recent_reports_and_links_full_progress_history() {
+    let mut doc = parent_doc();
+    doc["reports"] = Value::Array((1..=4).map(|i| json!({
+        "id": format!("rpt_{i}"), "nodeKey":"api", "outcome":"progress", "summary":"Working",
+        "evidence":["proof"], "next":["continue"], "createdAt": i
+    })).collect());
+    let window = project_task_window(&doc, &json!({"keys":["api"]})).unwrap();
+    let task = &window["tasks"][0];
+    assert_eq!(task["reportCount"], 4);
+    assert_eq!(task["report"]["id"], "rpt_4");
+    assert_eq!(task["report"]["outcome"], "progress");
+    assert_eq!(window["reports"].as_array().unwrap().len(), 3);
+    let history = super::super::v2_compat_content::resolve_task_reports_json(&doc, "api").unwrap();
+    assert_eq!(task["bodies"]["reports"], body_descriptor(&history));
+    let items: Value = serde_json::from_str(&history).unwrap();
+    assert_eq!(items[0]["outcome"], "progress");
+    assert_eq!(items[0]["evidence"][0], "proof");
+    assert_eq!(items.as_array().unwrap().len(), 4);
+    let pinned = project_task_window(&doc, &json!({"keys":["api"], "reportIds":["rpt_1"]})).unwrap();
+    assert_eq!(pinned["reports"].as_array().unwrap().len(), 4);
+}
+
+#[test]
 fn content_response_matches_codenomad_client_envelope_and_refusals() {
     let doc = parent_doc();
     let objective = build_content_response(

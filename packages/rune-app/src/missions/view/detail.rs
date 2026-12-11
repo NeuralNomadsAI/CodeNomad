@@ -81,6 +81,7 @@ pub(super) fn detail<S: 'static>(
                     if let Some(panel) = nav_owner.get(s).0 {
                         let on_page = panel.summaries.iter().any(|row| row.id == target_id);
                         panel.select_mission(&target_id);
+                        panel.follow_selected_conversation();
                         panel.ensure_ancestors_expanded(&target_id);
                         if !on_page {
                             panel.refresh();
