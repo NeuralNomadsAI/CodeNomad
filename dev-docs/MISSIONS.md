@@ -14,14 +14,16 @@ Missions are recursive, headless orchestration documents managed by the `codenom
 - The panel lists Missions newest first (`createdAt`). `panel-page` responses re-slice their rows by cursor so each body stays under the client's 64 KiB limit.
 
 ## Playbooks
-Five lightweight instruction templates (`playbooks.ts`): `custom`, `debug`, `wayfinder`, `delivery`, and `compare`.
+- `missions-v3/playbooks.json` is the single source of the five playbooks (`custom`, `debug`, `wayfinder`, `delivery`, `compare`): sequence, coordinator contract, roles (purpose, instructions, deliverable, `blind`), plus shared coordinator, sub-mission, bounded-work and safety rules. `playbooks.ts` renders from it the coordinator brief of each start or launch (`buildOpeningPrompt`) and each task's assignment, returned by `tools.mission.task` for the coordinator to pass to the task's subagent; a `blind` role's assignment omits the objective.
+- `packages/server-rs/contracts/mission-playbooks-native.json`, served at `GET /api/missions/playbooks` to the Playbook view, is generated from it with the exact rendered instructions (`bun packages/opencode-plugins/scripts/export-mission-playbooks.ts`; `playbooks.test.ts` fails when it is stale). `GET /api/missions/v3/playbooks` derives its summaries from the same file.
+- Every Mission coordinator conversation, sub-Missions included, is a root OpenCode session: a child session would count as a subagent and, at OpenCode's default depth, could not delegate. The tree lives in the documents (`parentID`).
 
 ## Agent tools and RPC
 - Agent tools (`tools.ts`, registered in Code Mode under namespace `mission` to keep idle context overhead near zero):
   - `tools.mission.manage`: create, update, or control (`start | pause | resume | stop | delete`) a Mission or child sub-Mission (defaults `parentID` to caller's Mission; `parentID: null` creates an independent root). Allowed for Mission coordinators and ordinary conversations; refused for assigned task workers and native Mission descendants.
   - `tools.mission.read`: inspect a Mission, its subtree, and computed `MissionTreeRollup` (defaults to the ancestor Mission when called from a native descendant without `missionID`).
-  - `tools.mission.task`: create, update, or interrupt a task node. Allowed for Mission coordinators only.
-  - `tools.mission.report`: record a `progress | blocked | completed | failed` report with `summary`, `evidence`, and `next`; automatically updates the node and posts `[Sub-mission · <title>]` upward to the parent Mission session when `autoReport` is enabled. Allowed for Mission coordinators and assigned task workers only.
+  - `tools.mission.task`: create, update, or interrupt a task node; an open task's result carries its rendered `assignment`. Allowed for Mission coordinators only.
+  - `tools.mission.report`: record a `progress | blocked | completed | failed` report with `summary`, `evidence`, `next` and an optional structured `artifact` (the role's deliverable); automatically updates the node and posts `[Sub-mission · <title>]` upward to the parent Mission session when `autoReport` is enabled. Allowed for Mission coordinators and assigned task workers only.
   - `tools.codenomad.mission_tick` (internal Code Mode tool): invoked by native OpenCode Automations inside the owning Mission session.
   - Context hook (`plugin.ts`): `session.hook("context")` injects bounded `<mission-context>` for coordinators, task workers, and native Mission descendants (with paused notice), and also strips disallowed `mission_*` entries from `event.tools` per role (failing closed on storage/session lookup errors, ancestry depth cap > 32, or plugin abort).
 - RPC (`codenomad.missions`, `rpc.ts`): `list`, `get`, `create`, `update`, `control`, `delete`, `playbooks`, plus `changed` event.

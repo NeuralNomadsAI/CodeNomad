@@ -81,6 +81,8 @@ export interface ReportMissionInput {
   readonly summary: string
   readonly evidence?: readonly string[]
   readonly next?: readonly string[]
+  /** The role's structured deliverable (its playbook report contract). */
+  readonly artifact?: unknown
 }
 
 export interface MissionRuntimeOptions {
@@ -143,12 +145,16 @@ export class MissionRuntimeV3 {
     this.options.onChanged?.({ missionID: doc.id, rootID: doc.rootID, revision: doc.revision })
   }
 
+  /**
+   * A Mission's coordinator conversation is always a root conversation, sub-Missions included: as a child session
+   * it would count as a subagent and, at OpenCode's default depth, could not delegate its own tasks. The Mission
+   * tree lives in the documents (`parentID`), and sub-Missions report upward through the runtime.
+   */
   private async createMissionSession(
     id: string,
     rootID: string,
     parentID: string | null,
     title: string,
-    parentSessionID?: string,
     directory: string = this.ctx.location.directory,
     execution?: MissionExecutionV3,
   ): Promise<string> {
@@ -156,7 +162,6 @@ export class MissionRuntimeV3 {
       this.ctx.session.create({
         title,
         ...executionCreateFields(execution),
-        ...(parentSessionID ? { parentID: Session.ID.make(parentSessionID) } : {}),
         location: { directory: AbsolutePath.make(directory) },
         metadata: { "codenomad.mission": { version: MISSION_V3_VERSION, missionID: id, rootID, parentID } },
         permissions: MISSION_SESSION_PERMISSIONS,
@@ -178,9 +183,8 @@ export class MissionRuntimeV3 {
     if (existing && !ownedByProject(existing.projectID, existing.location?.directory, doc.projectID, doc.projectCanonical)) {
       throw new Error("Calendar coordinator belongs to another project")
     }
-    const parent = !existing && doc.parentID ? await this.store.get(doc.parentID) : undefined
     const sessionID = existing?.id
-      ?? await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, parent?.sessionID, directory, doc.profiles?.coordinator)
+      ?? await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, directory, doc.profiles?.coordinator)
     return this.store.update(doc.id, doc.revision, ({ migrationCalendarDirectory: _, ...current }) => ({
       ...current, sessionID,
     }))
@@ -229,7 +233,7 @@ export class MissionRuntimeV3 {
     const initialStatus: MissionStatus = shouldStart ? "running" : hasSchedules ? "idle" : "draft"
 
     const sessionID = input.sessionID
-      ?? await this.createMissionSession(id, rootID, parentID, title, parent?.sessionID, undefined, input.profiles?.coordinator)
+      ?? await this.createMissionSession(id, rootID, parentID, title, undefined, input.profiles?.coordinator)
 
     const runs: MissionRunV3[] = shouldStart
       ? [{ id: makeId("run"), trigger: parent ? "parent" : "manual", status: "running", startedAt: ts }]
@@ -393,6 +397,7 @@ export class MissionRuntimeV3 {
       id: makeId("rpt"), ...(taskKey ? { nodeKey: taskKey } : {}), sessionID: input.callerSessionID,
       outcome: input.outcome, summary: trimText(input.summary, MISSION_SUMMARY_MAX),
       evidence: [...(input.evidence ?? [])], next: [...(input.next ?? [])], createdAt: ts,
+      ...(input.artifact !== undefined ? { artifact: input.artifact } : {}),
     }
 
     if (taskKey) {
@@ -577,9 +582,8 @@ export class MissionRuntimeV3 {
       }
       let sessionID = current.sessionID
       if (!sessionID) {
-        const parent = current.parentID ? await this.store.get(current.parentID) : undefined
         sessionID = await this.createMissionSession(
-          current.id, current.rootID, current.parentID, current.title, parent?.sessionID, undefined, current.profiles?.coordinator)
+          current.id, current.rootID, current.parentID, current.title, undefined, current.profiles?.coordinator)
       }
       let started = await this.store.update(current.id, current.revision, cur => ({
         ...cur,

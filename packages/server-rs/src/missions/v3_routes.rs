@@ -11,7 +11,23 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub(crate) const V3_PLAYBOOKS_JSON: &str = r#"{"playbooks":[{"id":"custom","name":"Custom","summary":"General-purpose recursive Mission for coordinating tasks, schedules, and sub-Missions.","roles":["specialist"]},{"id":"debug","name":"Debug","summary":"Reproduce a defect, isolate its root cause, land the minimal fix, and verify independently.","roles":["review-standards","review-spec","validator","diagnostician","implementer","resolver"]},{"id":"wayfinder","name":"Wayfinder","summary":"Resolve high-uncertainty planning maps through bounded decision nodes and parallel frontier research.","roles":["cartographer","research","prototype","grilling","decision"]},{"id":"delivery","name":"Delivery","summary":"Ship a well-scoped feature or refactor in cohesive vertical slices with continuous verification.","roles":["business-analyst","technical-architect","tech-lead","developer","qa-engineer","ui-ux-designer"]},{"id":"compare","name":"Compare","summary":"Evaluate alternative designs or implementations in parallel against explicit rubric criteria.","roles":["model-a","model-b","comparator"]}]}"#;
+/// The engine's playbook summaries (`codenomad.missions` `playbooks` RPC shape), derived from the same contract
+/// the Playbook view reads.
+static V3_PLAYBOOKS_JSON: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let contract: Value = serde_json::from_str(super::v2_compat::NATIVE_PLAYBOOKS).unwrap_or_default();
+    let playbooks: Vec<Value> = contract["playbooks"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|p| {
+                    let roles: Vec<Value> = p["roles"].as_array().into_iter().flatten().map(|r| r["id"].clone()).collect();
+                    json!({ "id": p["id"], "name": p["title"], "summary": p["summary"], "roles": roles, "guidance": p["sequence"] })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({ "playbooks": playbooks }).to_string()
+});
 
 pub fn routes() -> Router<Shared> {
     Router::new()
@@ -22,7 +38,7 @@ pub fn routes() -> Router<Shared> {
 }
 
 async fn playbooks() -> Response {
-    ([(axum::http::header::CONTENT_TYPE, "application/json")], V3_PLAYBOOKS_JSON).into_response()
+    ([(axum::http::header::CONTENT_TYPE, "application/json")], V3_PLAYBOOKS_JSON.as_str()).into_response()
 }
 
 async fn list(State(app): State<Shared>, Path(wid): Path<String>) -> Result<Json<Value>, Error> {
@@ -127,4 +143,18 @@ async fn delete_one(
     }
     let (_opened, output) = call_rpc(&app, &wid, "delete", input, true).await?;
     Ok(Json(output))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playbook_summaries_come_from_the_generated_contract() {
+        let summaries: Value = serde_json::from_str(&V3_PLAYBOOKS_JSON).unwrap();
+        let ids: Vec<&str> =
+            summaries["playbooks"].as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();
+        assert_eq!(ids, ["custom", "debug", "wayfinder", "delivery", "compare"]);
+        assert_eq!(summaries["playbooks"][4]["roles"], json!(["model-a", "model-b", "comparator"]));
+    }
 }

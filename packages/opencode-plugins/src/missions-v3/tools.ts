@@ -1,5 +1,6 @@
 import { Tool, type Plugin } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
+import { renderAssignment } from "./playbooks"
 import type { MissionRuntimeV3 } from "./runtime"
 import {
   MissionControlActionSchema,
@@ -86,6 +87,8 @@ const ReportInputSchema = Schema.Struct({
   summary: Schema.String,
   evidence: Schema.optionalKey(Schema.Array(Schema.String)),
   next: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The role's structured deliverable, shaped as its playbook report contract asks. */
+  artifact: Schema.optionalKey(Schema.Unknown),
 })
 
 const TickInputSchema = Schema.Struct({
@@ -195,7 +198,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
           }
           const missionID = input.missionID ?? caller.missionID
           if (!missionID) throw new Error("missionID is required outside a Mission session")
-          return runtime.manageTask({
+          const mission = await runtime.manageTask({
             missionID,
             action: input.action,
             key: input.key,
@@ -207,6 +210,18 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             ...(input.sessionID !== undefined ? { sessionID: input.sessionID } : {}),
             ...(input.summary !== undefined ? { summary: input.summary } : {}),
           })
+          // An open task comes back with the text its subagent must receive: role contract, deliverable, safety.
+          const node = mission.nodes.find(n => n.kind === "task" && n.key === input.key)
+          const open = node && node.status !== "completed" && node.status !== "cancelled" && node.status !== "failed"
+          return open
+            ? {
+                mission,
+                assignment: renderAssignment(mission.template, node.role ?? "specialist", {
+                  missionID: mission.id, objective: mission.objective, taskKey: node.key, title: node.title,
+                  brief: node.brief, blockedBy: node.blockedBy,
+                }),
+              }
+            : { mission }
         }),
     })
 
@@ -238,6 +253,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
               summary: input.summary,
               ...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
               ...(input.next !== undefined ? { next: input.next } : {}),
+              ...(input.artifact !== undefined ? { artifact: input.artifact } : {}),
             })
           }
           return runtime.report({
@@ -248,6 +264,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             summary: input.summary,
             ...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
             ...(input.next !== undefined ? { next: input.next } : {}),
+            ...(input.artifact !== undefined ? { artifact: input.artifact } : {}),
           })
         }),
     })

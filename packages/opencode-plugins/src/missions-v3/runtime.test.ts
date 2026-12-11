@@ -567,6 +567,36 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
     }
   })
 
+  it("briefs the coordinator from playbooks.json, hands each task its role assignment, and gives sub-missions root conversations", async () => {
+    const h = await createMockPluginHarness()
+    try {
+      const root: MissionDocV3 = await h.callRpc("create", { title: "Fix crash", objective: "Fix the crash", template: "debug" })
+      const opening = h.prompts.find(p => p.sessionID === root.sessionID)!.text
+      assert.match(opening, /using the Debugging playbook/)
+      assert.match(opening, /Do not turn this playbook into a blind pipeline/)
+      assert.match(opening, /Sub-missions: when part of the objective is a workstream of its own/)
+
+      const created = await h.callTool("mission_task",
+        { action: "create", key: "diag", title: "Diagnose", brief: "Reproduce it", role: "diagnostician" }, root.sessionID!)
+      assert.match(created.assignment, /Role: Diagnostician \(diagnostician\)/)
+      assert.match(created.assignment, /Deliverable: For outcome completed, return an artifact exactly shaped as \{"kind":"diagnosis"/)
+      assert.match(created.assignment, /<task-brief>Reproduce it<\/task-brief>/)
+
+      const artifact = { kind: "diagnosis", confirmedHypothesis: "race" }
+      const reported = await h.callTool("mission_report",
+        { taskKey: "diag", outcome: "completed", summary: "Cause found.", artifact }, root.sessionID!)
+      assert.deepEqual(reported.report.artifact, artifact)
+
+      // A sub-mission's coordinator is a root conversation, so it can delegate its own tasks.
+      const child: MissionDocV3 = await h.callTool("mission_manage",
+        { action: "create", parentID: root.id, title: "Sub", objective: "Own workstream" }, root.sessionID!)
+      assert.equal(child.parentID, root.id)
+      assert.equal(h.sessions.get(child.sessionID!)?.parentID, undefined)
+    } finally {
+      await h.dispose()
+    }
+  })
+
   it("runs the coordinator with its profile and tells it each role's execution", async () => {
     const h = await createMockPluginHarness()
     try {

@@ -7,7 +7,7 @@ import { Goal } from "@opencode/schema/goal"
 import { Model } from "@opencode/schema/model"
 import { Session } from "@opencode/schema/session"
 import { DateTime, Effect, Schema } from "effect"
-import { formatPlaybookHint, getPlaybook } from "./playbooks"
+import { formatPlaybookHint, getPlaybook, renderCoordinatorBrief } from "./playbooks"
 import {
   trimText,
   type MissionDocV3,
@@ -148,13 +148,13 @@ export function buildOpeningPrompt(doc: MissionDocV3, triggerNote?: string): str
     `Mission started: ${doc.title} (${doc.id})`,
     ...(triggerNote ? [`Trigger: ${triggerNote}`] : []),
     "",
-    `Objective: ${doc.objective}`,
-    ...(doc.notes ? ["", `Notes: ${doc.notes}`] : []),
-    "",
-    formatPlaybookHint(doc.template),
+    renderCoordinatorBrief(doc.template, {
+      missionID: doc.id, objective: doc.objective, ...(doc.notes ? { notes: doc.notes } : {}),
+      scheduled: doc.schedules.some(s => s.enabled),
+    }),
     ...(formatRoleProfiles(doc.profiles) ? ["", formatRoleProfiles(doc.profiles)] : []),
     "",
-    "Use Code Mode (`execute`) with tools.mission.task for worker tasks, tools.mission.manage for sub-Missions, tools.mission.read to inspect the tree, and tools.mission.report when done or blocked.",
+    "Call tools.mission.task, tools.mission.manage, tools.mission.read and tools.mission.report through Code Mode (`execute`).",
   ].join("\n")
 }
 
