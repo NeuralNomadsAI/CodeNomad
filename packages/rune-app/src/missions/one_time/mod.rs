@@ -15,8 +15,8 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     missions::{
-        CreateMissionOutcome, CreationReceipt, DeleteMissionOutcome, MissionPreferencesSnapshot,
-        Template, UpdateMissionOutcome, request_id,
+        CreateMissionOutcome, CreationReceipt, DeleteMissionOutcome, DeleteMissionRequest,
+        MissionPreferencesSnapshot, Template, UpdateMissionOutcome, request_id,
     },
     settings::missions::{MissionCatalog, read_mission_catalog},
 };
@@ -75,6 +75,7 @@ pub(super) struct OneTimeController {
     pub(super) prefs_loaded: bool,
     pub(super) prefs_loading: bool,
     active_mutation: Option<u64>,
+    pending_deletes: std::collections::HashMap<String, DeleteMissionRequest>,
     read_cancel: Option<CancelToken>,
     catalog_cancel: Option<CancelToken>,
     prefs_cancel: Option<CancelToken>,
@@ -102,6 +103,7 @@ impl Default for OneTimeController {
             prefs_loaded: false,
             prefs_loading: false,
             active_mutation: None,
+            pending_deletes: Default::default(),
             read_cancel: None,
             catalog_cancel: None,
             prefs_cancel: None,
@@ -457,21 +459,26 @@ impl OneTimeController {
         self.cancel_reads();
         self.error = None;
         self.status_note = None;
+        let pending = self.pending_deletes.get(mission_id);
         let draft = DeleteDraft {
             mission_id: mission_id.to_owned(),
             title: title.to_owned(),
-            expected_revision: revision,
-            delete_managed_sessions: self.prefs.delete_managed_sessions,
-            request_id: request_id().unwrap_or_else(|_| "req-delete".into()),
-            attempted: false,
+            expected_revision: pending.map_or(revision, |r| r.expected_revision),
+            delete_managed_sessions: pending.map_or(self.prefs.delete_managed_sessions, |r| {
+                r.delete_managed_sessions
+            }),
+            request_id: pending
+                .map(|r| r.request_id.clone())
+                .unwrap_or_else(|| request_id().unwrap_or_else(|_| "req-delete".into())),
+            attempted: pending.is_some(),
             confirmed: false,
             dont_ask_again: false,
-            sent_sessions: None,
+            sent_sessions: pending.map(|r| r.delete_managed_sessions),
             awaiting_revision: false,
             rebased: false,
         };
         self.mode = Some(Mode::Delete(draft));
-        if !self.prefs_loaded {
+        if pending.is_none() && !self.prefs_loaded {
             self.load_prefs(backend, reads, wake);
         }
     }
@@ -505,9 +512,13 @@ impl OneTimeController {
             && let Some((current, title)) = current
             && current > draft.expected_revision
         {
-            draft.expected_revision = current;
             let renamed = draft.title != title;
             draft.title = title;
+            // Only a definitive revision refusal releases a pending cleanup request.
+            if self.pending_deletes.contains_key(&draft.mission_id) {
+                return renamed;
+            }
+            draft.expected_revision = current;
             draft.request_id = request_id().unwrap_or_else(|_| "req-delete".into());
             draft.sent_sessions = None;
             draft.attempted = false;

@@ -791,6 +791,31 @@ fn a_failed_preferences_read_sends_no_deletion() {
 }
 
 #[test]
+fn pending_cleanup_survives_dismissal_and_a_status_tick() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+        panel.one_time.prefs_loaded = true;
+        panel.summaries = vec![summary("msn_1", "Alpha", 4)];
+        panel.open_delete_mission("msn_1");
+        panel.decide_delete(true);
+        answer_prefs(&http, &mut panel, true).await;
+        let first = http.accept().await;
+        let body = first.body.clone();
+        first.reply(503, json!({"code": "cleanup-pending"})).await;
+        poll_until(&mut panel, |p| p.one_time.delete_dialog().is_some()).await;
+        panel.decide_delete(false);
+        panel.summaries[0].revision = 5;
+        panel.open_delete_mission("msn_1");
+        panel.decide_delete(true);
+        let retry = http.accept().await;
+        assert_eq!(retry.body, body);
+        retry.reply(200, json!({"deleted": true})).await;
+        poll_until(&mut panel, |p| p.summaries.is_empty()).await;
+    });
+}
+
+#[test]
 fn a_stale_revision_refusal_deletes_at_the_newer_revision() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {

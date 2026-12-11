@@ -520,6 +520,28 @@ impl OneTimeController {
                     {
                         draft.sent_sessions = sent;
                     }
+                    if outcome == DeleteMissionOutcome::RetryPending
+                        && let Some(d) = draft.as_ref()
+                        && d.request_id == sent_request
+                        && let Some(delete_managed_sessions) = sent
+                    {
+                        self.pending_deletes.insert(
+                            mission_id.clone(),
+                            DeleteMissionRequest {
+                                request_id: sent_request,
+                                expected_revision: d.expected_revision,
+                                delete_managed_sessions,
+                            },
+                        );
+                    } else if matches!(
+                        outcome,
+                        DeleteMissionOutcome::Deleted
+                            | DeleteMissionOutcome::PendingCleanup
+                            | DeleteMissionOutcome::Missing
+                            | DeleteMissionOutcome::RevisionConflict
+                    ) {
+                        self.pending_deletes.remove(&mission_id);
+                    }
                     match outcome {
                         // `Missing` is the server's `mission-not-found`: already gone.
                         DeleteMissionOutcome::Deleted
