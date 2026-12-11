@@ -1375,6 +1375,7 @@ fn task_window_keeps_three_recent_reports_and_links_full_progress_history() {
 
     doc["nodes"][0]["status"] = json!("completed");
     doc["nodes"][0]["summary"] = json!("Shipped");
+    doc["nodes"][0]["updatedAt"] = doc["reports"][3]["createdAt"].clone();
     let window = project_task_window(&doc, &json!({"keys":["api"]})).unwrap();
     let task = &window["tasks"][0];
     assert_eq!(task["reportCount"], 5);

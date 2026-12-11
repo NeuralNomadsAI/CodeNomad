@@ -61,7 +61,14 @@ impl Panel {
         }
     }
 
-    pub(crate) fn take_pending_conversation(&mut self) -> Option<(String, Option<RequestIdentity>)> {
+    pub(crate) fn has_pending_conversation(&self) -> bool {
+        self.pending_conversation.is_some()
+    }
+
+    pub(crate) fn take_pending_conversation(
+        &mut self,
+        only_session: Option<&str>,
+    ) -> Option<(String, Option<RequestIdentity>)> {
         let pending = self.pending_conversation.as_ref()?;
         if pending.epoch != self.navigation_epoch() || !self.visible {
             self.pending_conversation = None;
@@ -72,6 +79,9 @@ impl Panel {
             .as_ref()
             .map(|q| q.session_id.clone())
             .or_else(|| self.selected_conversation())?;
+        if only_session.is_some_and(|active| active != id) {
+            return None;
+        }
         self.pending_conversation = None;
         Some((id, question))
     }

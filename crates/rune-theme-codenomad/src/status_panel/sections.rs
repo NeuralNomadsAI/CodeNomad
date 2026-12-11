@@ -147,7 +147,7 @@ pub fn permissions_toggle<S: 'static>(
 pub enum SectionDrag {
     Start,
     Move {
-        preview: section_drag::SectionDropPreview,
+        preview: section_drag::Located,
         pointer: [f32; 2],
     },
     Step(i8),
@@ -348,30 +348,15 @@ pub fn status_section_header_with_extra<S: 'static>(
         })
         .on_drag(
             move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| match drag.phase {
-                rune::Phase::Down => {
-                    on_drag(s, SectionDrag::Start, tx);
+                rune::Phase::Down | rune::Phase::Move => {
+                    if drag.phase == rune::Phase::Down {
+                        on_drag(s, SectionDrag::Start, tx);
+                    }
                     let point = drag.window_point();
                     let key = dragged_key.clone();
                     let on_drag = on_drag.clone();
                     tx.read_elements(move |s, elements, tx| {
-                        if let Some(preview) = section_drag::drop_preview(elements, &key, point) {
-                            on_drag(
-                                s,
-                                SectionDrag::Move {
-                                    preview,
-                                    pointer: point,
-                                },
-                                tx,
-                            );
-                        }
-                    });
-                }
-                rune::Phase::Move => {
-                    let point = drag.window_point();
-                    let key = dragged_key.clone();
-                    let on_drag = on_drag.clone();
-                    tx.read_elements(move |s, elements, tx| {
-                        if let Some(preview) = section_drag::drop_preview(elements, &key, point) {
+                        if let Some(preview) = section_drag::locate(elements, &key, point) {
                             on_drag(
                                 s,
                                 SectionDrag::Move {

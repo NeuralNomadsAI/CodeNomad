@@ -453,15 +453,15 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     rt.pointer_down(ox, oy);
     rt.pointer_up(ox, oy);
     rt.frame(0.02);
-    assert_eq!(rt.state.panel.take_pending_conversation(), Some(("ses_worker_spec".into(), None)));
+    assert_eq!(rt.state.panel.take_pending_conversation(None), Some(("ses_worker_spec".into(), None)));
     rt.click("mission-task-select-tsk-impl");
     rt.frame(0.02);
     assert!(rt.state.panel.follow_conversation);
-    assert!(rt.state.panel.take_pending_conversation().is_none());
+    assert!(rt.state.panel.take_pending_conversation(None).is_none());
     rt.click("mission-task-select-tsk-spec");
     rt.frame(0.02);
     assert_eq!(
-        rt.state.panel.take_pending_conversation(),
+        rt.state.panel.take_pending_conversation(None),
         Some(("ses_worker_spec".into(), None))
     );
 

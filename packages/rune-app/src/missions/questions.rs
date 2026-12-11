@@ -260,8 +260,9 @@ mod tests {
                 rt.frame(0.02);
             }
             assert_eq!(rt.state.2.len(), 2);
+            assert!(rt.state.0.take_pending_conversation(Some("other")).is_none());
             assert_eq!(
-                rt.state.0.take_pending_conversation(),
+                rt.state.0.take_pending_conversation(Some("helper")),
                 Some((helper.session_id.clone(), Some(helper.clone())))
             );
             rt.click("mission-toolbar-open-conversation");
@@ -269,7 +270,7 @@ mod tests {
             rt.click("mission-toolbar-open-conversation");
             rt.frame(0.02);
             assert_eq!(
-                rt.state.0.take_pending_conversation(),
+                rt.state.0.take_pending_conversation(None),
                 Some(("worker-session".into(), None))
             );
             rt.state.0.follow_conversation = false;

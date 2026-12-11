@@ -41,7 +41,7 @@ impl SectionDragState {
             }
             SectionDrag::Move { preview, pointer } => {
                 if self.dragging == Some(section_id) {
-                    self.preview = Some(preview);
+                    self.preview = Some(preview.at(pointer[1], self.preview));
                     self.pointer = Some(pointer);
                 }
             }
@@ -80,7 +80,8 @@ pub fn status_sections_viewport<S: 'static>(
             tx.read_elements(move |s: &mut S, elements, tx| {
                 let drag = (state_mut)(s);
                 if drag.dragging == Some(section_id)
-                    && let Some(preview) = drop_preview(elements, section_id, pointer)
+                    && let Some(preview) = locate(elements, section_id, pointer)
+                        .map(|slot| slot.at(pointer[1], drag.preview))
                     && drag.preview != Some(preview)
                 {
                     drag.preview = Some(preview);
@@ -117,11 +118,12 @@ pub fn status_sections_viewport<S: 'static>(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SectionDropPreview {
+struct SectionDropPreview {
     from: usize,
     to: usize,
     dy: f32,
     height: f32,
+    grab: f32,
 }
 
 impl SectionDropPreview {
@@ -148,35 +150,30 @@ pub(super) fn drop_distance(elements: &[ElementInfo], source: &str, [x, y]: [f32
     }
 }
 
-pub(super) fn drop_preview(
-    elements: &[ElementInfo],
-    source: &str,
-    [x, y]: [f32; 2],
-) -> Option<SectionDropPreview> {
-    let located = locate(elements, source, [x, y])?;
-    let grip_key = format!("status-grip-{source}");
-    let grip = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some(&grip_key) && !e.exiting)?;
-    let item = elements
-        .iter()
-        .find(|e| e.path == grip.path.rsplitn(4, '/').nth(3).unwrap_or_default())?;
-    let center = grip.rect[1] + grip.rect[3] * 0.5 - item.rect[1];
-    Some(SectionDropPreview {
-        from: located.from,
-        to: located.target.unwrap_or(located.from),
-        dy: y - located.rect[1] - center,
-        height: located.rect[3],
-    })
-}
-
-struct Located {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Located {
     from: usize,
     target: Option<usize>,
     rect: [f32; 4],
+    viewport: [f32; 4],
 }
 
-fn locate(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -> Option<Located> {
+impl Located {
+    fn at(self, y: f32, previous: Option<SectionDropPreview>) -> SectionDropPreview {
+        let grab = previous.map_or(y - self.rect[1], |p| p.grab);
+        let top = self.viewport[1];
+        let bottom = top + (self.viewport[3] - self.rect[3]).max(0.0);
+        SectionDropPreview {
+            from: self.from,
+            to: self.target.unwrap_or(self.from),
+            dy: (y - grab).clamp(top, bottom) - self.rect[1],
+            height: self.rect[3],
+            grab,
+        }
+    }
+}
+
+pub(super) fn locate(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -> Option<Located> {
     let source_key = format!("status-slot-{source}");
     let source = elements
         .iter()
@@ -232,6 +229,7 @@ fn locate(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -> Option<Lo
         from: from?,
         target,
         rect: source.rect,
+        viewport: viewport.rect,
     })
 }
 
@@ -419,18 +417,24 @@ mod tests {
         scrolled.update(|_, tx| tx.scroll_to_instant(STATUS_SECTIONS_SCROLL_KEY, 0.0, 52.0));
         scrolled.frame(0.01);
         let (gx, gy) = scrolled.find("status-grip-Usage").unwrap();
-        let target_y = 156.0;
-        scrolled.pointer_down(gx, gy);
+        let target_y = 84.0;
+        scrolled.pointer_down(gx, gy + 6.0);
         scrolled.frame(0.01);
         scrolled.pointer_move(gx, target_y);
         scrolled.frame(0.01);
         scrolled.frame(0.01);
         let (_, actual_y) = scrolled.find("status-grip-Usage").unwrap();
         assert!(
-            (actual_y - target_y).abs() <= 2.0,
+            (actual_y + 6.0 - target_y).abs() <= 2.0,
             "{actual_y} vs {target_y}"
         );
-        scrolled.pointer_up(gx, target_y);
+        scrolled.pointer_move(gx, 199.0);
+        scrolled.frame(0.01);
+        scrolled.frame(0.01);
+        let elements = scrolled.elements();
+        let item = elements.iter().find(|el| el.key.as_deref() == Some("Usage")).unwrap();
+        assert!(item.rect[1] + item.rect[3] <= 200.5);
+        scrolled.pointer_up(gx, 199.0);
         scrolled.frame(0.01);
 
         // 3. Wheel-scrolling mid-drag without pointer movement refreshes the destination so

@@ -736,7 +736,7 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
     rt.pointer_down(ox, oy);
     rt.pointer_up(ox, oy);
     rt.frame(0.02);
-    assert_eq!(rt.state.panel.take_pending_conversation(), Some(("ses_offpage".into(), None)));
+    assert_eq!(rt.state.panel.take_pending_conversation(None), Some(("ses_offpage".into(), None)));
     assert!(rt.state.panel.follow_conversation);
     rt.click("mission-toolbar-overview");
     rt.frame(0.02);
@@ -748,13 +748,13 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
     rt.click("mission-toolbar-open-conversation");
     rt.frame(0.02);
     assert!(!rt.state.panel.follow_conversation);
-    assert!(rt.state.panel.take_pending_conversation().is_none());
+    assert!(rt.state.panel.take_pending_conversation(None).is_none());
     // A rapid off/on while a previous launch is pending must leave a fresh request.
     for _ in 0..3 {
         rt.click("mission-toolbar-open-conversation");
         rt.frame(0.02);
     }
-    assert_eq!(rt.state.panel.take_pending_conversation(), Some(("ses_offpage".into(), None)));
+    assert_eq!(rt.state.panel.take_pending_conversation(None), Some(("ses_offpage".into(), None)));
 
     let (mx, my) = rt.find("mission-toolbar-more").unwrap();
     rt.pointer_down(mx, my);
@@ -787,10 +787,10 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
     rt.click("mission-row-m-onpage");
     rt.frame(0.02);
     assert_eq!(
-        rt.state.panel.take_pending_conversation(),
+        rt.state.panel.take_pending_conversation(None),
         Some(("ses_fixture".into(), None))
     );
-    assert!(rt.state.panel.take_pending_conversation().is_none());
+    assert!(rt.state.panel.take_pending_conversation(None).is_none());
 
     // 3. When selected_summary has a strictly newer revision than detail.snapshot, one-time Edit
     // stays disabled and open_edit_mission refuses to stamp the newer summary revision onto stale

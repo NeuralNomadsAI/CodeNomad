@@ -433,11 +433,11 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
         })
         .await;
         panel.fixture_set_visible(true);
-        assert!(panel.take_pending_conversation().is_none());
+        assert!(panel.take_pending_conversation(None).is_none());
         let mut created = summary("msn_reconciled_1", "Recovered", 1);
         created.coordinator_session_id = "ses_rec".into();
         panel.summaries.push(created);
-        assert_eq!(panel.take_pending_conversation(), Some(("ses_rec".into(), None)));
+        assert_eq!(panel.take_pending_conversation(None), Some(("ses_rec".into(), None)));
     });
 }
 

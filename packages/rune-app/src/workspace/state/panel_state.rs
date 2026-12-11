@@ -343,8 +343,21 @@ fn open_mission_conversation(s: &mut State, session_id: String, tx: &mut rune::T
 }
 
 pub(super) fn follow_mission_conversation(s: &mut State, tx: &mut rune::Tx) {
-    if s.screen.launcher().is_some_and(|l| !l.pending)
-        && let Some((id, question)) = active_missions(s).and_then(missions::Panel::take_pending_conversation)
+    if !mission_owner(s).is_some_and(missions::Panel::has_pending_conversation) {
+        return;
+    }
+    let Some(launcher) = s.screen.launcher() else { return };
+    let only_session = if launcher.pending {
+        if s.screen.is_launcher() || s.phase == crate::Phase::Failed {
+            return;
+        }
+        let Some(id) = crate::workspace::active_session(s) else { return };
+        Some(id.to_owned())
+    } else {
+        None
+    };
+    if let Some((id, question)) = active_missions(s)
+        .and_then(|panel| panel.take_pending_conversation(only_session.as_deref()))
     {
         open_mission_target(s, id, question, tx);
     }

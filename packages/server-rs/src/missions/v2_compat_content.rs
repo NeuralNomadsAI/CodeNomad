@@ -56,7 +56,7 @@ pub(super) fn node_result<'a>(node: &'a Value, latest: Option<&Value>) -> Option
     };
     if let Some(rep) = latest {
         let updated = node["updatedAt"].as_u64().unwrap_or(0);
-        if updated <= rep["createdAt"].as_u64().unwrap_or(0)
+        if updated < rep["createdAt"].as_u64().unwrap_or(0)
             || (rep["summary"] == summary && rep["outcome"] == outcome)
         {
             return None;
