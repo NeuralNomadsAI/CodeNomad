@@ -662,7 +662,7 @@ export async function resolveLoopbackListenerPid(port){
     const inodes=new Set()
     for(const line of table.split('\n').slice(1)){
       const cols=line.trim().split(/\s+/)
-      if(cols[1]===target&&cols[3]==='0A'&&cols[9])inodes.add(`socket:[${cols[9]}]`)
+      if(cols[1]===target&&cols[3]==='0A'&&cols[9]&&cols[9]!=='0')inodes.add(`socket:[${cols[9]}]`)
     }
     assert.equal(inodes.size,1,`Loopback port 127.0.0.1:${port} must have a single listening socket`)
     const [inode]=inodes
@@ -713,7 +713,7 @@ export async function verifyLoopbackListenerOwner(port,pid,forbidden='the shared
     const inodes=new Set()
     for(const line of table.split('\n').slice(1)){
       const cols=line.trim().split(/\s+/)
-      if(cols[1]===target&&cols[3]==='0A'&&cols[9])inodes.add(`socket:[${cols[9]}]`)
+      if(cols[1]===target&&cols[3]==='0A'&&cols[9]&&cols[9]!=='0')inodes.add(`socket:[${cols[9]}]`)
     }
     assert.equal(inodes.size,1,`Loopback port 127.0.0.1:${port} must have a single listening socket; ${forbidden}`)
     const [inode]=inodes
@@ -757,7 +757,7 @@ export async function verifyLoopbackConnectionPeer(localPort,remotePort,pid,forb
     const inodes=new Set()
     for(const line of table.split('\n').slice(1)){
       const cols=line.trim().split(/\s+/)
-      if(cols[1]===localHex&&cols[2]===peerHex&&cols[3]==='01'&&cols[9])inodes.add(`socket:[${cols[9]}]`)
+      if(cols[1]===localHex&&cols[2]===peerHex&&cols[3]==='01'&&cols[9]&&cols[9]!=='0')inodes.add(`socket:[${cols[9]}]`)
     }
     assert.equal(inodes.size,1,`Established loopback connection 127.0.0.1:${localPort}->127.0.0.1:${remotePort} must have a single peer socket; ${forbidden}`)
     const [inode]=inodes
@@ -817,7 +817,7 @@ export async function resolveLoopbackPeerPid(localPort,remotePort){
     const inodes=new Set()
     for(const line of table.split('\n').slice(1)){
       const cols=line.trim().split(/\s+/)
-      if(cols.length>=10&&cols[1]===peerAddr&&cols[2]===localAddr&&cols[3]==='01')inodes.add(`socket:[${cols[9]}]`)
+      if(cols.length>=10&&cols[1]===peerAddr&&cols[2]===localAddr&&cols[3]==='01'&&cols[9]&&cols[9]!=='0')inodes.add(`socket:[${cols[9]}]`)
     }
     if(inodes.size!==1)return null
     const [inode]=inodes
