@@ -479,9 +479,6 @@ pub(super) async fn prepare_relay(
         .await
         .map(PreparedRelay::Response);
     }
-    if enforce_proof_budget && tokio::time::Instant::now() >= proof_budget.deadline {
-        return Err(if send_input { pre_dispatch_unavailable() } else { upstream_error() });
-    }
     Ok(PreparedRelay::Dispatch(Box::new(dispatch::DispatchContext {
         app,
         workspace,
@@ -516,6 +513,7 @@ pub(super) async fn prepare_relay(
         active_after,
         active_paginated,
         active_deadline,
+        enforce_proof_budget,
         proof_budget,
         project_instructions,
         guard_memory_mutation,

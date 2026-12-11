@@ -50,6 +50,7 @@ pub(super) struct DispatchContext {
     pub active_after: Option<String>,
     pub active_paginated: bool,
     pub active_deadline: Option<super::active_sessions::ActiveDeadline>,
+    pub enforce_proof_budget: bool,
     pub proof_budget: ProofReadBudget,
     pub project_instructions: bool,
     pub guard_memory_mutation: bool,
@@ -90,6 +91,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
         active_after,
         active_paginated,
         active_deadline,
+        enforce_proof_budget,
         proof_budget,
         project_instructions,
         guard_memory_mutation,
@@ -187,7 +189,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             if guard_memory_mutation && !crate::previews::backend::explicitly_enabled(&app) {
                 return Ok(crate::unavailable());
             }
-            if dispatched_mutation && session.is_some() && tokio::time::Instant::now() >= proof_budget.deadline {
+            if enforce_proof_budget && tokio::time::Instant::now() >= proof_budget.deadline {
                 return if send_input {
                     Ok(super::before_dispatch_error(pre_dispatch_unavailable()))
                 } else {

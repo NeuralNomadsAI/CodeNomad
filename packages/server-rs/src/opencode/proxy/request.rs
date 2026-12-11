@@ -305,10 +305,12 @@ pub(super) async fn parse_and_acquire(
                 return Err(error(Status::BAD_REQUEST, "Conflicting Form location"));
             }
         }
-        if let Some(dir) = &header_dir {
-            if !crate::worktrees::owns(app, &workspace, dir).await {
-                return Err(foreign());
-            }
+        if let Some(dir) = &header_dir
+            && !tokio::time::timeout_at(proof_budget.deadline, Box::pin(crate::worktrees::owns(app, &workspace, dir)))
+                .await
+                .map_err(|_| upstream_error())?
+        {
+            return Err(foreign());
         }
         header_dir
     } else {
