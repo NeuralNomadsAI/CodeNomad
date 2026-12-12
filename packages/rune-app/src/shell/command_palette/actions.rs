@@ -724,7 +724,11 @@ fn poll_flight(s: &mut State, tx: &mut Tx, flight: Flight) -> bool {
                 let same_session = current
                     || active_session_backend(s)
                         .is_some_and(|active| active.same_session_scope(&backend));
-                if same_session || outcome.trim_unconfirmed || outcome.trimmed > 0 {
+                if same_session
+                    || outcome.skipped > 0
+                    || outcome.failed > 0
+                    || outcome.error.is_some()
+                {
                     if same_session
                         && (outcome.trimmed > 0
                             || outcome.pruned > 0
@@ -784,10 +788,8 @@ fn poll_flight(s: &mut State, tx: &mut Tx, flight: Flight) -> bool {
                     if !local && (outcome.error.is_some() || outcome.failed > 0) {
                         prune_failure(s, &scope, lines.join("\n"), return_focus);
                     } else {
-                        if local && !lines.is_empty() {
+                        if !lines.is_empty() {
                             notifications::local_error(s, &lines.join("\n"));
-                        } else if !lines.is_empty() {
-                            notifications::emit(s, Category::Settings, None, lines.join("\n"));
                         } else if outcome.trimmed == 0 && outcome.pruned == 0 {
                             with_locale(loc, || {
                                 notifications::emit(

@@ -95,7 +95,14 @@ impl Backend {
     pub async fn preview_cleanup(&self) -> Result<CleanupPlan> {
         self.action_session()?;
         let mut older = None;
-        if let Some(reply) = self.trim_preview().await? {
+        let (preview, unsupported) = match self.trim_preview().await {
+            Ok(reply) => (reply, None),
+            Err(err) => match err.downcast_ref::<PruneBlocked>() {
+                Some(b) if b.0 == "unsupported_storage" => (None, Some(err)),
+                _ => return Err(err),
+            },
+        };
+        if let Some(reply) = preview {
             let count = reply["count"]
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
@@ -115,7 +122,13 @@ impl Backend {
         // On large histories let the user trim first. Only the retained rows
         // then need decoding, media projection and technical-part planning.
         let technical = if older.is_none() {
-            Some(self.plan_session_prune().await?)
+            let plan = self.plan_session_prune().await?;
+            if plan.candidates.is_empty()
+                && let Some(err) = unsupported
+            {
+                return Err(err);
+            }
+            Some(plan)
         } else {
             None
         };
@@ -248,6 +261,38 @@ fn trim_uncertain(err: &crate::history::Error) -> bool {
             .downcast_ref::<reqwest::Error>()
             .and_then(reqwest::Error::status)
             .is_some_and(|s| s.is_client_error())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn unsupported_prefix_still_allows_verified_technical_cleanup() {
+    crate::timeline::tests::http_probe(
+        vec![
+            (
+                "POST /api/workspaces/workspace/session-pruning/preview HTTP/1.1",
+                Some(json!({"sessionID":"session","scope":"older"})),
+                json!({"status":"blocked","reason":"unsupported_storage"}),
+                false,
+            ),
+            (
+                "POST /api/workspaces/workspace/session-history/query HTTP/1.1",
+                Some(
+                    json!({"sessionID":"session","query":"","purpose":"prune","includeTechnical":true}),
+                ),
+                json!({"status":"page","cursor":null,"skipped":1,"candidates":[
+                    {"messageID":"other","revision":"a".repeat(64),"toolCount":1,"reasoningCount":0}
+                ]}),
+                false,
+            ),
+        ],
+        async |backend, _| {
+            let plan = backend.preview_cleanup().await.unwrap();
+            assert_eq!(plan.older_count(), 0);
+            assert!(plan.selected(CleanupSelection::default()));
+            let technical = plan.technical.unwrap();
+            assert_eq!((technical.tool_count, technical.skipped), (1, 1));
+        },
+    );
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
