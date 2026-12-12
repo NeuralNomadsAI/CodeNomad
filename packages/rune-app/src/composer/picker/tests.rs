@@ -1263,3 +1263,103 @@ fn empty_picker_does_not_block_send_newline_or_tab_and_click_restores_focus() {
         "clicking a prompt picker entry must restore focus to the composer editor"
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn mentions_preserve_files_during_debounce_and_cache_catalogue_within_checkout() {
+    let mut rt = runtime();
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "ws-mentions".into();
+    backend.session = "ses-1".into();
+    backend.session_directory = Some("/repo".into());
+
+    rt.update(|s, tx| {
+        let picker = &mut s.composer.picker;
+        picker.bind(backend.clone());
+
+        // 1. Open `@f` -> initial file + catalogue reads start.
+        s.draft.replace_text("@f");
+        picker.changed(&s.draft, &s.reads, &s.wake);
+        assert!(picker.open());
+        assert!(picker.mentions.catalog_read.is_some());
+        assert!(picker.mentions.file_read.is_some());
+
+        // Deliver both replies.
+        let (cat_cancel, _) = bounded(1);
+        let (cat_tx, cat_rx) = bounded(1);
+        picker.mentions.catalog_read = Some(Read {
+            _cancel: cat_cancel,
+            replies: cat_rx,
+        });
+        cat_tx
+            .try_send(Reply {
+                directory: "/repo".into(),
+                items: vec![Item::Agent(named("reviewer"))],
+                error: false,
+            })
+            .ok()
+            .unwrap();
+
+        let (file_cancel, _) = bounded(1);
+        let (file_tx, file_rx) = bounded(1);
+        picker.mentions.file_read = Some(Read {
+            _cancel: file_cancel,
+            replies: file_rx,
+        });
+        file_tx
+            .try_send(Reply {
+                directory: "/repo".into(),
+                items: vec![Item::File(ProjectMatch {
+                    path: "foo.rs".into(),
+                    kind: EntryKind::File,
+                })],
+                error: false,
+            })
+            .ok()
+            .unwrap();
+        assert!(picker.poll(&s.reads, &s.wake, tx));
+        assert_eq!(picker.mentions.files.len(), 1);
+        assert_eq!(picker.entries[0].label(), "foo.rs");
+
+        // 2. Typing `@fo` starts a new debounced file search WITHOUT clearing `mentions.files`.
+        s.draft.replace_text("@fo");
+        picker.changed(&s.draft, &s.reads, &s.wake);
+        assert!(picker.mentions.file_read.is_some());
+        assert_eq!(
+            picker.mentions.files.len(),
+            1,
+            "previous file matches must stay visible while the next debounced search is pending"
+        );
+        assert_eq!(picker.entries[0].label(), "foo.rs");
+
+        // 3. Closing and reopening `@` in the same checkout keeps the cached catalogue without
+        //    re-fetching `Lookup::Mentions`.
+        picker.close(&s.draft.text);
+        assert!(picker.mentions.files.is_empty());
+        assert_eq!(picker.mentions.catalog.len(), 1);
+        s.draft.replace_text("hello @r");
+        picker.changed(&s.draft, &s.reads, &s.wake);
+        assert!(
+            picker.mentions.catalog_read.is_none(),
+            "reopening @ in the same checkout must reuse the cached mentions catalogue"
+        );
+        assert!(picker.entries.iter().any(|item| item.label() == "reviewer"));
+
+        // 4. Invalidating mentions while closed triggers a fresh catalogue read on next open.
+        picker.close(&s.draft.text);
+        picker.mentions_changed(&s.reads, &s.wake);
+        s.draft.replace_text("again @r");
+        picker.changed(&s.draft, &s.reads, &s.wake);
+        assert!(
+            picker.mentions.catalog_read.is_some(),
+            "mentions_changed while closed must invalidate cached catalogue for the next open"
+        );
+
+        // 5. Binding a different worktree clears the cached mentions catalogue.
+        let mut other_worktree = backend.clone();
+        other_worktree.session_directory = Some("/repo-wt2".into());
+        picker.bind(other_worktree);
+        assert!(picker.mentions.catalog.is_empty());
+        assert!(picker.mentions.directory.is_none());
+    });
+}

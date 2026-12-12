@@ -123,12 +123,16 @@ pub(crate) fn remove_cleaned_session(s: &mut State, project_id: &str, session_id
         .and_then(|l| l.project.as_ref())
         .is_some_and(|p| p.id == project_id);
     if active_matches && let Some(l) = s.screen.launcher_mut() {
-        let before = l.sessions.len() + l.linked.rows.len() + l.search_results.rows.len();
+        let before_catalogue = l.sessions.len() + l.linked.rows.len();
+        let before = before_catalogue + l.search_results.rows.len();
         l.sessions.retain(|row| row.id != session_id);
         l.linked.rows.retain(|row| row.id != session_id);
         l.listed_sessions.remove(session_id);
         l.search_results.forget_session(session_id);
         l.visits.forget(&[session_id.to_owned()]);
+        if l.sessions.len() + l.linked.rows.len() != before_catalogue {
+            l.bump_sessions_revision();
+        }
         if l.sessions.len() + l.linked.rows.len() + l.search_results.rows.len() != before {
             removed = true;
         }

@@ -1,6 +1,7 @@
 use super::{
-    Reply, can_change_session, choose_destination, clone, connection, disconnected, linked, menus,
-    meta, reply, saved_server, search, server_add, sessions::protected_session_ids, stream, visits,
+    Reply, VersionMeta, can_change_session, choose_destination, clone, connection, disconnected,
+    linked, menus, meta, reply, saved_server, search, server_add, sessions::protected_session_ids,
+    stream, visits,
 };
 use crate::{Phase, State, backend::Backend, catalog::Project};
 use rune::{Tx, edit::TextEdit};
@@ -260,14 +261,27 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
 #[cfg(test)]
 pub(crate) fn apply_connected_for_test(s: &mut State, b: Backend, server_id: String, tx: &mut Tx) {
-    apply_connected(s, b, None, server_id, None, tx);
+    apply_connected_with_meta(s, b, None, server_id, None, None, tx);
 }
 
+#[cfg(test)]
 pub(super) fn apply_connected(
     s: &mut State,
     b: Backend,
     projects: Option<Vec<Project>>,
     server_id: String,
+    selected: Option<String>,
+    tx: &mut Tx,
+) {
+    apply_connected_with_meta(s, b, projects, server_id, None, selected, tx);
+}
+
+pub(super) fn apply_connected_with_meta(
+    s: &mut State,
+    b: Backend,
+    projects: Option<Vec<Project>>,
+    server_id: String,
+    version_meta: Option<VersionMeta>,
     selected: Option<String>,
     tx: &mut Tx,
 ) {
@@ -332,6 +346,9 @@ pub(super) fn apply_connected(
     }
     l.connection = Some(b);
     l.server_id = Some(server_id);
+    if let Some(meta) = &version_meta {
+        l.version_meta = Some(meta.clone());
+    }
     if let Some(projects) = projects {
         l.projects = projects;
         l.projects_stale = false;
@@ -351,7 +368,7 @@ pub(super) fn apply_connected(
         }
         s.session_snapshots.clear();
     }
-    meta::sync(s);
+    meta::sync_with_attested(s, version_meta);
     if connection_changed {
         menus::dismiss_recent_menu(s, tx);
     }

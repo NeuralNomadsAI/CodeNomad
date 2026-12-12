@@ -1122,6 +1122,7 @@ fn overflow_preserves_pending_session_moved_and_signals_placement_and_close() {
                 history_revision: Some(state.history_revision.clone()),
                 upstream: Some(state.upstream.clone()),
                 disconnect_mark: Some(state.disconnect_mark.clone()),
+                fence_watch: Some(state.fence_watch.clone()),
             },
         )
     };
@@ -1235,6 +1236,7 @@ fn begin_close_signals_stream_closed_immediately_behind_queued_frames() {
             history_revision: None,
             upstream: None,
             disconnect_mark: None,
+            fence_watch: None,
         },
     );
     let shared = Arc::new(SharedStream {
@@ -1294,6 +1296,7 @@ fn begin_close_signals_stream_closed_immediately_behind_queued_frames() {
             history_revision: None,
             upstream: None,
             disconnect_mark: None,
+            fence_watch: None,
         },
     );
     let (stop_tx2, _stop_rx2) = bounded(1);
@@ -1366,6 +1369,7 @@ fn chunk_guard_defers_inbox_fence_until_chunk_classification_finishes() {
             history_revision: Some(state.history_revision.clone()),
             upstream: Some(state.upstream.clone()),
             disconnect_mark: Some(state.disconnect_mark.clone()),
+            fence_watch: Some(state.fence_watch.clone()),
         },
     );
     let shared = Arc::new(SharedStream {
@@ -1809,6 +1813,7 @@ fn hub_broadcast_ignores_delayed_same_directory_session_moved_and_revokes_moves_
                 history_revision: Some(state.history_revision.clone()),
                 upstream: Some(state.upstream.clone()),
                 disconnect_mark: Some(state.disconnect_mark.clone()),
+                fence_watch: Some(state.fence_watch.clone()),
             },
         );
         (state, sub)

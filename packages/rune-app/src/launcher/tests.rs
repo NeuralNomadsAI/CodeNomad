@@ -526,6 +526,7 @@ fn reauthentication_settles_pending_prompt_and_rebinds_active_session() {
                 renewed.clone(),
                 vec![project.clone()],
                 "srv-1".into(),
+                None,
             )))
             .is_ok()
         );
@@ -1260,6 +1261,7 @@ fn reauthentication_stops_unlisted_detached_projects_and_defers_permission_write
                 backend.clone(),
                 vec![project_b.clone()],
                 "srv-1".into(),
+                None,
             )))
             .is_ok()
         );
@@ -1599,6 +1601,7 @@ fn catalogue_disconnect_cancels_reconcile_and_reconnect_replaces_stale_pre_open_
                     backend.clone(),
                     vec![project_a.clone()],
                     "srv-1".into(),
+                    None,
                 )))
                 .is_ok()
         );
@@ -1845,6 +1848,7 @@ fn reauthentication_hydrates_unbound_restored_attachment_draft() {
                 backend,
                 vec![project],
                 "srv-att".into(),
+                None,
             )))
             .is_ok()
     );

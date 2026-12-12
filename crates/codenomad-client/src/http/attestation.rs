@@ -188,12 +188,14 @@ impl Http {
     pub(crate) fn record_transport_drop(&self, client_id: &str, was_open: bool) {
         let mut drops = self.5.lock().unwrap();
         let physical_outage = self.6.open_streams.load(Ordering::SeqCst) == 0;
+        let mut bumped_epoch = false;
         if let Some((_, count, _, in_outage, reconnect_noted)) =
             drops.iter_mut().find(|(id, _, _, _, _)| id == client_id)
         {
             if was_open || !*in_outage {
                 if physical_outage {
                     self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+                    bumped_epoch = true;
                 }
                 *count += 1;
                 *in_outage = true;
@@ -202,14 +204,20 @@ impl Http {
         } else {
             if physical_outage {
                 self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+                bumped_epoch = true;
             }
             Self::evict_inactive(&mut drops);
             drops.push((client_id.to_owned(), 1, 0, true, false));
+        }
+        drop(drops);
+        if bumped_epoch {
+            self.7.notify_fence();
         }
     }
     pub(crate) fn note_reconnect_attempt(&self, client_id: &str) {
         let mut drops = self.5.lock().unwrap();
         let physical_outage = self.6.open_streams.load(Ordering::SeqCst) == 0;
+        let mut bumped_epoch = false;
         if let Some((_, _, _, _, reconnect_noted)) =
             drops.iter_mut().find(|(id, _, _, _, _)| id == client_id)
         {
@@ -217,6 +225,7 @@ impl Http {
                 *reconnect_noted = true;
                 if physical_outage {
                     self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+                    bumped_epoch = true;
                 }
             }
         } else {
@@ -224,7 +233,12 @@ impl Http {
             drops.push((client_id.to_owned(), 0, 0, false, true));
             if physical_outage {
                 self.6.stream_drop_epoch.fetch_add(1, Ordering::SeqCst);
+                bumped_epoch = true;
             }
+        }
+        drop(drops);
+        if bumped_epoch {
+            self.7.notify_fence();
         }
     }
     pub(crate) fn observed_capability_stamp(&self) -> (u64, u64) {
@@ -312,6 +326,7 @@ impl Http {
         if !matched {
             self.6.identity_mismatch.store(true, Ordering::SeqCst);
             self.6.drop_generation.fetch_add(1, Ordering::SeqCst);
+            self.7.notify_fence();
         }
         matched
     }
@@ -330,6 +345,8 @@ impl Http {
                 .is_ok()
         {
             self.6.identity_mismatch.store(true, Ordering::SeqCst);
+            drop(state);
+            self.7.notify_fence();
             true
         } else {
             false

@@ -176,8 +176,18 @@ fn sort_root_sessions(sessions: &mut [(u64, Session)]) {
     sessions.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.id.cmp(&a.1.id)));
 }
 
+struct MetaProbe {
+    id: String,
+    capabilities: Vec<String>,
+    meta: Value,
+    same_gen: bool,
+    generation: u64,
+    seq: u64,
+    drop_epoch: u64,
+}
+
 impl Backend {
-    async fn probe_server_meta(&self) -> Result<(String, Vec<String>, bool, u64, u64, u64)> {
+    async fn probe_server_meta(&self) -> Result<MetaProbe> {
         let (generation, seq, drop_epoch) = self.client.begin_meta_probe();
         let request = self
             .client
@@ -235,7 +245,15 @@ impl Backend {
             .is_some_and(|current| current != id)
         {
             self.client.record_server_identity_mismatch(generation, seq);
-            return Ok((id, Vec::new(), false, generation, seq, drop_epoch));
+            return Ok(MetaProbe {
+                id,
+                capabilities: Vec::new(),
+                meta,
+                same_gen: false,
+                generation,
+                seq,
+                drop_epoch,
+            });
         }
         let capabilities: Vec<String> = meta["capabilities"]
             .as_array()
@@ -255,18 +273,37 @@ impl Backend {
                     .any(|cap| cap == "settings-atomic-patches"),
             );
         }
-        Ok((id, capabilities, same_gen, generation, seq, drop_epoch))
+        Ok(MetaProbe {
+            id,
+            capabilities,
+            meta,
+            same_gen,
+            generation,
+            seq,
+            drop_epoch,
+        })
     }
 
     pub async fn server_id(&self) -> Result<String> {
-        self.probe_server_meta().await.map(|(id, _, _, _, _, _)| id)
+        self.probe_server_meta().await.map(|probe| probe.id)
     }
 
     pub async fn attest_server(&self) -> Result<String> {
+        self.attest_server_meta().await.map(|(id, _)| id)
+    }
+
+    pub async fn attest_server_meta(&self) -> Result<(String, Value)> {
         self.client.require_attestation();
         for attempt in 0..4 {
-            let (id, capabilities, same_gen, generation, seq, drop_epoch) =
-                self.probe_server_meta().await?;
+            let MetaProbe {
+                id,
+                capabilities,
+                meta,
+                same_gen,
+                generation,
+                seq,
+                drop_epoch,
+            } = self.probe_server_meta().await?;
             if self
                 .client
                 .server_identity()
@@ -290,7 +327,7 @@ impl Backend {
                 .verify_server_identity_at(&id, capabilities, generation, seq)
             {
                 self.client.mark_drop_epoch_attested(drop_epoch);
-                return Ok(id);
+                return Ok((id, meta));
             }
             return Err("Server identity changed".into());
         }

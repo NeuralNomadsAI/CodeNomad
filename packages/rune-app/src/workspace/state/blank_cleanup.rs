@@ -261,11 +261,15 @@ fn remove_deleted_session(ui: &mut Ui, _owner_index: usize, s: &mut State, sessi
         entry.idle_markers.remove(session_id);
         if index == ui.active {
             if let Some(l) = s.screen.launcher_mut() {
+                let before = l.sessions.len() + l.linked.rows.len();
                 l.sessions.retain(|row| row.id != session_id);
                 l.linked.rows.retain(|row| row.id != session_id);
                 l.listed_sessions.remove(session_id);
                 l.search_results.forget_session(session_id);
                 l.visits.forget(&[session_id.to_owned()]);
+                if l.sessions.len() + l.linked.rows.len() != before {
+                    l.bump_sessions_revision();
+                }
             }
         } else {
             entry.sessions.retain(|row| row.id != session_id);

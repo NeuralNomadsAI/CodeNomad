@@ -1401,6 +1401,35 @@ impl Fence<'_> {
             }
         }
     }
+
+    async fn invalidated(self, wire: &stream::State) {
+        loop {
+            let wire_watch = wire.subscribe_fence();
+            let boundary_watch = match self {
+                Self::Cold { boundary, .. } => Some(boundary.subscribe()),
+                _ => None,
+            };
+            if !self.valid(wire) {
+                return;
+            }
+            match boundary_watch {
+                Some(boundary_watch) => {
+                    futures_lite::future::race(
+                        async {
+                            let _ = wire_watch.recv().await;
+                        },
+                        async {
+                            let _ = boundary_watch.recv().await;
+                        },
+                    )
+                    .await;
+                }
+                None => {
+                    let _ = wire_watch.recv().await;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1468,12 +1497,7 @@ async fn read_fenced<T>(
                 Some(Err(PageFailure::StreamClosed))
             },
             async {
-                futures_lite::future::race(wire.placement_changed(), async {
-                    while fence.valid(wire) {
-                        crate::runtime::sleep(Duration::from_millis(25)).await;
-                    }
-                })
-                .await;
+                futures_lite::future::race(wire.placement_changed(), fence.invalidated(wire)).await;
                 if wire.is_placement_changed() || wire.placement_closed() {
                     None
                 } else if !wire.alive.load(SeqCst) {
@@ -1773,6 +1797,154 @@ mod diagnostic_tests {
             )
             .await;
             assert!(matches!(outcome, Some(Err(PageFailure::StreamClosed))));
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn read_fenced_reacts_immediately_to_fence_invalidations_without_polling() {
+        use super::{Fence, read_page};
+        use crate::{backend::Backend, stream};
+        use std::sync::atomic::Ordering::SeqCst;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+            backend.workspace = "ws-reactive".into();
+            backend.session = "ses-reactive".into();
+
+            let active_wire = || {
+                let wire = stream::State::default();
+                wire.alive.store(true, SeqCst);
+                wire.upstream.store(true, SeqCst);
+                wire
+            };
+
+            // 1. Fence::Live cancels immediately when wire.bump_version() fires.
+            let wire = active_wire();
+            let mut live_fut = std::pin::pin!(read_page(
+                &backend,
+                None,
+                0,
+                &wire,
+                Fence::Live(0),
+                std::future::pending(),
+            ));
+            assert!(
+                futures_lite::future::poll_once(&mut live_fut)
+                    .await
+                    .is_none()
+            );
+            wire.bump_version();
+            assert!(matches!(
+                futures_lite::future::poll_once(&mut live_fut).await,
+                Some(None)
+            ));
+
+            // 2. Fence::History ignores version bumps and cancels immediately on history revision.
+            let wire = active_wire();
+            let mut hist_fut = std::pin::pin!(read_page(
+                &backend,
+                None,
+                0,
+                &wire,
+                Fence::History(0),
+                std::future::pending(),
+            ));
+            assert!(
+                futures_lite::future::poll_once(&mut hist_fut)
+                    .await
+                    .is_none()
+            );
+            wire.bump_version();
+            assert!(
+                futures_lite::future::poll_once(&mut hist_fut)
+                    .await
+                    .is_none()
+            );
+            wire.bump_history_revision();
+            assert!(matches!(
+                futures_lite::future::poll_once(&mut hist_fut).await,
+                Some(None)
+            ));
+
+            // 3. Fence::Navigation cancels immediately on interruption revision bump.
+            let wire = active_wire();
+            let mut nav_fut = std::pin::pin!(read_page(
+                &backend,
+                None,
+                0,
+                &wire,
+                Fence::Navigation(0, 0),
+                std::future::pending(),
+            ));
+            assert!(
+                futures_lite::future::poll_once(&mut nav_fut)
+                    .await
+                    .is_none()
+            );
+            wire.bump_interruption_revision();
+            assert!(matches!(
+                futures_lite::future::poll_once(&mut nav_fut).await,
+                Some(None)
+            ));
+
+            // 4. Fence::Cold cancels immediately when HistoryFence's hub location changes.
+            let wire = active_wire();
+            let boundary = backend.history_fence();
+            let mut cold_fut = std::pin::pin!(read_page(
+                &backend,
+                None,
+                0,
+                &wire,
+                Fence::Cold {
+                    revision: 0,
+                    boundary: &boundary,
+                },
+                std::future::pending(),
+            ));
+            assert!(
+                futures_lite::future::poll_once(&mut cold_fut)
+                    .await
+                    .is_none()
+            );
+            backend
+                .client
+                .sse_hub()
+                .note_session_location_change(&backend.workspace, &backend.session);
+            assert!(matches!(
+                futures_lite::future::poll_once(&mut cold_fut).await,
+                Some(None)
+            ));
+
+            // 5. Fence::Cold cancels immediately when WindowFence::invalidate() revokes boundary.
+            let wire = active_wire();
+            let boundary = backend.history_fence();
+            let window_fence = boundary.prefetched_window_fence();
+            let mut revoked_fut = std::pin::pin!(read_page(
+                &backend,
+                None,
+                0,
+                &wire,
+                Fence::Cold {
+                    revision: 0,
+                    boundary: &boundary,
+                },
+                std::future::pending(),
+            ));
+            assert!(
+                futures_lite::future::poll_once(&mut revoked_fut)
+                    .await
+                    .is_none()
+            );
+            window_fence.invalidate();
+            assert!(matches!(
+                futures_lite::future::poll_once(&mut revoked_fut).await,
+                Some(None)
+            ));
         });
     }
 

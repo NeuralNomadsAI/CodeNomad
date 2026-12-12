@@ -55,6 +55,10 @@ pub async fn sleep(duration: Duration) {
     let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
+pub async fn zip<A, B>(a: impl Future<Output = A>, b: impl Future<Output = B>) -> (A, B) {
+    futures_lite::future::zip(a, b).await
+}
+
 pub async fn recv_timeout<T>(
     receiver: &async_channel::Receiver<T>,
     duration: Duration,

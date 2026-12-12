@@ -963,8 +963,13 @@ impl Backend {
     }
 
     pub(crate) async fn cold_latest(&self) -> Result<Page> {
-        let (stamp, mut page, metadata) = self.read_latest_window().await?;
-        let native = self.check_cold_placement().await?;
+        let (window, placement) =
+            futures_lite::future::zip(self.read_latest_window(), self.check_cold_placement()).await;
+        let (stamp, mut page, metadata, native) = match (window, placement) {
+            (_, Err(error)) if error.is::<ColdPlacementChanged>() => return Err(error),
+            (Ok((stamp, page, metadata)), Ok(native)) => (stamp, page, metadata, native),
+            (Err(error), _) | (_, Err(error)) => return Err(error),
+        };
         if stamp.is_some_and(|stamp| stamp != history_stamp(&native)) {
             return Err("history unavailable or anchor changed".into());
         }
@@ -1266,6 +1271,7 @@ impl WindowFence {
 
     pub(crate) fn invalidate(&self) {
         self.placement.revoked.store(true, Ordering::SeqCst);
+        self.placement.backend.client.sse_hub().notify_fence();
         if let Some(changed) = &self.changed {
             changed.close();
         }
@@ -1311,6 +1317,10 @@ impl std::fmt::Debug for HistoryFence {
 }
 
 impl HistoryFence {
+    pub(crate) fn subscribe(&self) -> crate::Receiver<()> {
+        self.backend.client.sse_hub().subscribe_fence()
+    }
+
     pub(crate) fn watch_window(&self) -> Option<WindowFence> {
         let fence = self.prefetched_window_fence();
         fence.was_observed().then_some(fence)

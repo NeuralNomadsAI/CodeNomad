@@ -310,6 +310,7 @@ fn delayed_session_moved_into_bound_directory_does_not_revoke_placement() {
                 Some(&state.history_revision),
                 None,
                 None,
+                Some(&state.fence_watch),
                 &payload,
             );
             assert_eq!(mark, 0);

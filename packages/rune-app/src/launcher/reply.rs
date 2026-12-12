@@ -1,5 +1,6 @@
 use super::{
-    Reply, Restored, apply_connected, choose_destination, connection, disconnected, saved_server,
+    Reply, Restored, apply_connected_with_meta, choose_destination, connection, disconnected,
+    saved_server,
     sessions::{
         self, bind, bind_created, dismiss_origin_panel, retire_session, retry_mission_conversation,
     },
@@ -62,12 +63,20 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
         return false;
     };
     match result {
-        Ok(Reply::Connected(b, projects, server_id)) => {
+        Ok(Reply::Connected(b, projects, server_id, version_meta)) => {
             if !stale_connection {
-                apply_connected(s, b, Some(projects), server_id, selected, tx);
+                apply_connected_with_meta(
+                    s,
+                    b,
+                    Some(projects),
+                    server_id,
+                    version_meta,
+                    selected,
+                    tx,
+                );
             }
         }
-        Ok(Reply::SavedServerConnected(backend, projects, server_id, recents)) => {
+        Ok(Reply::SavedServerConnected(backend, projects, server_id, version_meta, recents)) => {
             if !stale_connection && let Some(server) = &mut l.saved_server {
                 server.recent_folders = saved_server::SavedHistory::connected(
                     &mut l.saved_histories,
@@ -75,7 +84,15 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     recents,
                 );
                 server.profile.tls_pin = backend.client.relay_tls_pin().cloned();
-                apply_connected(s, backend, Some(projects), server_id, selected, tx);
+                apply_connected_with_meta(
+                    s,
+                    backend,
+                    Some(projects),
+                    server_id,
+                    version_meta,
+                    selected,
+                    tx,
+                );
             }
         }
         Ok(Reply::SavedServerForgotten) => {

@@ -221,7 +221,6 @@ impl Tracker {
         {
             self.parent_lookup = None;
         }
-        self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn is_working(&self, session_id: &str) -> bool {
@@ -272,6 +271,7 @@ impl Tracker {
         if let Some(obs) = observed {
             entry.activity_observed = obs;
         }
+        let changed = !entry.working || entry.interrupted || entry.idle_since.is_some();
         entry.working = true;
         entry.interrupted = false;
         entry.idle_since = None;
@@ -279,7 +279,9 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
-        self.bump_status_version();
+        if changed {
+            self.bump_status_version();
+        }
     }
 
     pub(in crate::workspace::state) fn observe_working(
@@ -298,6 +300,11 @@ impl Tracker {
             self.set_known_parent(session_id, parent.map(str::to_owned));
         }
         let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        let changed = !entry.working
+            || entry.compacting
+            || entry.interrupted
+            || entry.idle_since.is_some()
+            || entry.retry.is_some();
         entry.working = true;
         entry.compacting = false;
         entry.interrupted = false;
@@ -308,7 +315,9 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
-        self.bump_status_version();
+        if changed {
+            self.bump_status_version();
+        }
     }
 
     pub(in crate::workspace::state) fn observe_compacting(
@@ -327,6 +336,11 @@ impl Tracker {
             self.set_known_parent(session_id, parent.map(str::to_owned));
         }
         let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        let changed = !entry.working
+            || !entry.compacting
+            || entry.interrupted
+            || entry.idle_since.is_some()
+            || entry.retry.is_some();
         entry.working = true;
         entry.compacting = true;
         entry.interrupted = false;
@@ -337,7 +351,9 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
-        self.bump_status_version();
+        if changed {
+            self.bump_status_version();
+        }
     }
 
     pub(in crate::workspace::state) fn observe_interrupted(
@@ -356,6 +372,11 @@ impl Tracker {
             self.set_known_parent(session_id, parent.map(str::to_owned));
         }
         let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        let changed = entry.working
+            || entry.compacting
+            || !entry.interrupted
+            || entry.idle_since.is_some()
+            || entry.retry.is_some();
         entry.working = false;
         entry.compacting = false;
         entry.interrupted = true;
@@ -365,7 +386,9 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
-        self.bump_status_version();
+        if changed {
+            self.bump_status_version();
+        }
     }
 
     pub(in crate::workspace::state) fn observe_retrying(
@@ -387,12 +410,24 @@ impl Tracker {
             self.set_known_parent(session_id, parent.map(str::to_owned));
         }
         let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        let (last_seconds, _) = retry_seconds_and_wake(next_at, now);
+        let retry_changed = entry.retry.as_ref().is_none_or(|prev| {
+            prev.attempt != attempt
+                || prev.last_seconds != last_seconds
+                || prev.message != message
+                || prev.recovering
+                || prev.next_at.to_bits() != next_at.to_bits()
+        });
+        let changed = !entry.working
+            || entry.compacting
+            || entry.interrupted
+            || entry.idle_since.is_some()
+            || retry_changed;
         entry.working = true;
         entry.compacting = false;
         entry.interrupted = false;
         entry.idle_since = None;
         entry.activity_observed = obs;
-        let (last_seconds, _) = retry_seconds_and_wake(next_at, now);
         entry.retry = Some(RetryMarker {
             next_at,
             attempt,
@@ -404,7 +439,9 @@ impl Tracker {
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
-        self.bump_status_version();
+        if changed {
+            self.bump_status_version();
+        }
     }
 
     pub(crate) fn observe_permission_asked(
@@ -456,14 +493,17 @@ impl Tracker {
         } else {
             &mut entry.pending_permissions
         };
-        if pending.len() < 128 {
-            pending.entry(request_id).or_insert(0);
+        let inserted = pending.len() < 128 && !pending.contains_key(&request_id);
+        if inserted {
+            pending.insert(request_id, 0);
         }
-        entry.idle_since = None;
+        let cleared_idle = entry.idle_since.take().is_some();
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
-        self.bump_status_version();
+        if inserted || cleared_idle {
+            self.bump_status_version();
+        }
     }
 
     pub(in crate::workspace::state) fn observe_permission_replied(
@@ -760,5 +800,88 @@ mod parent_index_tests {
             3.0,
         );
         assert_eq!(tracker.status_version(), after);
+    }
+
+    #[test]
+    fn status_version_only_bumps_when_visual_status_changes() {
+        let mut tracker = Tracker::default();
+
+        // First observe_working transitions into Working -> bumps.
+        tracker.observe_working("ses_bg", Some(None), 1.0, true);
+        let v_working = tracker.status_version();
+        assert_eq!(v_working, 1);
+
+        // Repeated session.step.started / observe_working while already Working -> no bump.
+        tracker.observe_working("ses_bg", Some(None), 2.0, true);
+        tracker.observe_bound_working("ses_bg", Some(None), true, 3.0, true);
+        assert_eq!(
+            tracker.status_version(),
+            v_working,
+            "redundant working updates must not invalidate ProjectionCache via status_version"
+        );
+
+        // Transition Working -> Compacting -> bumps, repeat Compacting -> no bump.
+        tracker.observe_compacting("ses_bg", Some(None), 4.0, true);
+        let v_compacting = tracker.status_version();
+        assert!(v_compacting > v_working);
+        tracker.observe_compacting("ses_bg", Some(None), 5.0, true);
+        assert_eq!(tracker.status_version(), v_compacting);
+
+        // Transition Compacting -> Working -> bumps.
+        tracker.observe_working("ses_bg", Some(None), 6.0, true);
+        let v_working2 = tracker.status_version();
+        assert!(v_working2 > v_compacting);
+
+        // Transition Working -> Retrying -> bumps; identical retry -> no bump; new attempt -> bumps.
+        tracker.observe_retrying(
+            "ses_bg",
+            20.0,
+            1,
+            "rate limit".into(),
+            Some(None),
+            10.0,
+            true,
+        );
+        let v_retry1 = tracker.status_version();
+        assert!(v_retry1 > v_working2);
+        tracker.observe_retrying(
+            "ses_bg",
+            20.0,
+            1,
+            "rate limit".into(),
+            Some(None),
+            10.0,
+            true,
+        );
+        assert_eq!(tracker.status_version(), v_retry1);
+        tracker.observe_retrying(
+            "ses_bg",
+            30.0,
+            2,
+            "rate limit".into(),
+            Some(None),
+            10.0,
+            true,
+        );
+        let v_retry2 = tracker.status_version();
+        assert!(v_retry2 > v_retry1);
+
+        // Transition Retrying -> Interrupted -> bumps; repeat Interrupted -> no bump.
+        tracker.observe_interrupted("ses_bg", Some(None), 11.0, true);
+        let v_interrupted = tracker.status_version();
+        assert!(v_interrupted > v_retry2);
+        tracker.observe_interrupted("ses_bg", Some(None), 12.0, true);
+        assert_eq!(tracker.status_version(), v_interrupted);
+
+        // Pending permission insert -> bumps; duplicate permission ID -> no bump.
+        tracker.observe_permission_asked("ses_bg", "perm-1".into(), Some(None), 13.0, true);
+        let v_perm = tracker.status_version();
+        assert!(v_perm > v_interrupted);
+        tracker.observe_permission_asked("ses_bg", "perm-1".into(), Some(None), 14.0, true);
+        assert_eq!(tracker.status_version(), v_perm);
+
+        // Removing an untracked session does not bump status_version.
+        tracker.remove("ses_never_tracked");
+        assert_eq!(tracker.status_version(), v_perm);
     }
 }

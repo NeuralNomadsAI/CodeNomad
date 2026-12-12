@@ -342,13 +342,15 @@ fn projection_cache_invalidates_on_pending_forget_confirmed_absent_selection_ren
         l.project = Some(project.clone());
         l.sessions = sessions_copy;
     }
+    let mut pad = 0usize;
     while workspace::session_status_version(&s) + 1 < tab0_status_v {
         workspace::fixture_session_marker(
             &mut s,
-            "ses_main",
+            &format!("ses_pad_{pad}"),
             None,
             workspace::SessionRowStatus::Working,
         );
+        pad += 1;
     }
     workspace::fixture_session_marker(
         &mut s,

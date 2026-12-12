@@ -141,7 +141,7 @@ pub(super) fn handle_sync(
     }
     if let Some(a) = s.agent.as_mut()
         && !a.is_scope_missing()
-        && (!a.online || !a.known || a.running != page.running)
+        && (!a.online || (!a.known && !a.is_reading()) || (a.known && a.running != page.running))
     {
         a.online = true;
         if !s.composer.picker.commands_settled() {
@@ -327,4 +327,89 @@ pub(super) fn initial_viewport(
         }
     }
     (rows, can_older)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::Page;
+
+    fn empty_page(running: bool) -> Page {
+        Page {
+            rows: Vec::new(),
+            older: None,
+            newer: None,
+            running,
+            user_file_references: true,
+        }
+    }
+
+    #[test]
+    fn handle_sync_does_not_cancel_in_flight_agent_hint_refresh_and_still_recovers_stale_state() {
+        let mut s = crate::init();
+        let (handle, _rx) = crate::agent::Handle::test_connected_for_session("ses-sync");
+        s.agent = Some(crate::agent::Ui::new(handle));
+
+        // 1. AgentHint(true) brings the agent online and starts all four reads.
+        s.agent
+            .as_mut()
+            .unwrap()
+            .test_finish_session_read(false, false);
+        super::super::connection::handle_agent_hint(&mut s, true);
+        let before = s.agent.as_ref().unwrap().test_refresh_state();
+        assert!(
+            before.0 && !before.1,
+            "AgentHint(true) must start an in-flight session read with no trailing read queued"
+        );
+
+        // 2. Initial sync arriving while that read is still in flight must NOT bump
+        //    permissions/forms generations or queue a trailing session read.
+        let step = handle_sync(&mut s, Event::Sync(empty_page(false)), true, false, None);
+        assert!(matches!(step, Step::Applied));
+        let after_in_flight = s.agent.as_ref().unwrap().test_refresh_state();
+        assert_eq!(
+            after_in_flight, before,
+            "handle_sync must not cancel or re-queue an active AgentHint(true) refresh"
+        );
+
+        // 3. When the initial read fails (`!known && !reading`), handle_sync MUST retry.
+        s.agent
+            .as_mut()
+            .unwrap()
+            .test_finish_session_read(false, false);
+        let step = handle_sync(&mut s, Event::Sync(empty_page(false)), true, false, None);
+        assert!(matches!(step, Step::Applied));
+        let after_failed = s.agent.as_ref().unwrap().test_refresh_state();
+        assert!(
+            after_failed.0 && after_failed.2 > before.2 && after_failed.3 > before.3,
+            "handle_sync must refresh when !known and no read is in flight"
+        );
+
+        // 4. Once known with `running == false`, a sync with `running == true` MUST refresh.
+        s.agent
+            .as_mut()
+            .unwrap()
+            .test_finish_session_read(true, false);
+        let before_stale = s.agent.as_ref().unwrap().test_refresh_state();
+        let step = handle_sync(&mut s, Event::Sync(empty_page(true)), true, false, None);
+        assert!(matches!(step, Step::Applied));
+        let after_stale = s.agent.as_ref().unwrap().test_refresh_state();
+        assert!(
+            after_stale.0 && after_stale.2 > before_stale.2 && after_stale.3 > before_stale.3,
+            "handle_sync must refresh when known running state diverges from page.running"
+        );
+
+        // 5. When offline (`!online`), handle_sync MUST bring the agent online and refresh
+        //    even if a pre-offline read is still marked in flight.
+        s.agent.as_mut().unwrap().mark_offline();
+        let before_offline = s.agent.as_ref().unwrap().test_refresh_state();
+        let step = handle_sync(&mut s, Event::Sync(empty_page(true)), true, false, None);
+        assert!(matches!(step, Step::Applied));
+        let after_offline = s.agent.as_ref().unwrap().test_refresh_state();
+        assert!(s.agent.as_ref().unwrap().online);
+        assert!(
+            after_offline.2 > before_offline.2 && after_offline.3 > before_offline.3,
+            "handle_sync must refresh when transitioning from offline to online"
+        );
+    }
 }

@@ -475,11 +475,15 @@ pub(super) fn apply_hints(
                     s.saved_form_drafts.remove_session(&ws_id, &hint.session);
                     if let Some(l) = s.screen.launcher_mut() {
                         if l.project.as_ref().is_some_and(|p| p.id == ws_id) {
+                            let before = l.sessions.len() + l.linked.rows.len();
                             l.search_results.forget_session(&hint.session);
                             l.sessions.retain(|row| row.id != hint.session);
                             l.linked.rows.retain(|row| row.id != hint.session);
                             l.listed_sessions.remove(&hint.session);
                             l.visits.forget(std::slice::from_ref(&hint.session));
+                            if l.sessions.len() + l.linked.rows.len() != before {
+                                l.bump_sessions_revision();
+                            }
                             catalogue_changed = true;
                         }
                         if let Some(conn) = &l.connection {
