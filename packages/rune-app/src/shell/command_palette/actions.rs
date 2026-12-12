@@ -88,19 +88,23 @@ impl Flight {
 #[derive(Default)]
 pub(super) struct Host {
     flight: Option<Flight>,
+    // A scope change can replace the foreground action, never a submitted write.
+    cleanups: Vec<Flight>,
     pub prune_confirm: Option<Box<PruneConfirm>>,
 }
 
 impl Host {
     #[cfg(test)]
     pub(super) fn busy(&self) -> bool {
-        self.flight.is_some()
+        self.flight.is_some() || !self.cleanups.is_empty()
     }
 
     pub(super) fn busy_for(&self, s: &State) -> bool {
-        self.flight
-            .as_ref()
-            .is_some_and(|flight| s.current_scope(flight.scope()))
+        self.flight.iter().chain(&self.cleanups).any(|flight| {
+            s.current_scope(flight.scope())
+                || matches!(flight, Flight::PruneApply { backend, .. }
+                    if active_session_backend(s).is_some_and(|active| active.same_session_scope(backend)))
+        })
     }
 
     pub(super) fn dismiss_confirm(&mut self) {
@@ -415,7 +419,7 @@ pub(super) fn confirm_prune(s: &mut State, tx: &mut Tx) {
         let _ = done_tx.send(outcome).await;
         wake();
     });
-    s.command_palette.actions.flight = Some(Flight::PruneApply {
+    s.command_palette.actions.cleanups.push(Flight::PruneApply {
         scope,
         backend,
         return_focus,
@@ -433,10 +437,20 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
 
-    let Some(flight) = s.command_palette.actions.flight.take() else {
-        return changed;
-    };
+    for cleanup in std::mem::take(&mut s.command_palette.actions.cleanups) {
+        changed |= poll_flight(s, tx, cleanup);
+    }
+    if let Some(flight) = s.command_palette.actions.flight.take() {
+        changed |= poll_flight(s, tx, flight);
+    }
+    if changed {
+        tx.instant();
+    }
+    changed
+}
 
+fn poll_flight(s: &mut State, tx: &mut Tx, flight: Flight) -> bool {
+    let mut changed = false;
     match flight {
         Flight::Compact {
             scope,
@@ -697,13 +711,18 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         } => match rx.try_recv() {
             Ok(outcome) => {
                 changed = true;
-                s.command_palette.actions.prune_confirm = None;
+                let current = s.current_scope(&scope);
+                if current {
+                    s.command_palette.actions.prune_confirm = None;
+                }
                 let unauthorized = outcome.error.as_deref().is_some_and(|e| is_unauthorized(e));
                 // The stream may have returned us to the launcher before the
                 // receipt arrives. Keep the deletion result outside that scope.
-                let current = s.current_scope(&scope);
-                if current || outcome.trim_unconfirmed || outcome.trimmed > 0 {
-                    if current
+                let same_session = current
+                    || active_session_backend(s)
+                        .is_some_and(|active| active.same_session_scope(&backend));
+                if same_session || outcome.trim_unconfirmed || outcome.trimmed > 0 {
+                    if same_session
                         && (outcome.trimmed > 0
                             || outcome.pruned > 0
                             || (outcome.error.is_some() && !unauthorized))
@@ -783,7 +802,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 }
             }
             Err(TryRecvError::Empty) => {
-                s.command_palette.actions.flight = Some(Flight::PruneApply {
+                s.command_palette.actions.cleanups.push(Flight::PruneApply {
                     scope,
                     backend,
                     return_focus,
@@ -792,18 +811,14 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             Err(TryRecvError::Closed) => {
                 changed = true;
-                s.command_palette.actions.prune_confirm = None;
-                if s.current_scope(&scope)
-                    && let Some(target) = return_focus
-                {
-                    tx.return_focus(target, tx.focus_visible());
+                if s.current_scope(&scope) {
+                    s.command_palette.actions.prune_confirm = None;
+                    if let Some(target) = return_focus {
+                        tx.return_focus(target, tx.focus_visible());
+                    }
                 }
             }
         },
-    }
-
-    if changed {
-        tx.instant();
     }
     changed
 }

@@ -101,6 +101,16 @@ test("trim freezes the complete prefix before pruning and preserves the crossing
     const part = JSON.stringify({ type: "text", text: "x".repeat(8 * 1024 * 1024) })
     for (let i = 0; i < 7; i++) insert.run(i, part)
     assert.equal((await read()).count, 0)
+    db.exec(`UPDATE session_message SET seq=seq+10 WHERE seq>=3;
+      INSERT INTO session_message VALUES ('before','s','idle',3,'{"outcome":"succeeded"}'),
+        ('after','s','idle',16,'{"outcome":"succeeded"}');
+      UPDATE session_message SET data=json_object('text',printf('%*s',
+        67108864-12-(SELECT sum(octet_length(data)) FROM session_part WHERE message_id='large')
+        -(SELECT octet_length(data) FROM session_message WHERE id='keep'),'')) WHERE id='large'`)
+    assert.equal((await read()).count, 0, "internal markers cannot push messages past the cutoff")
+    db.exec(`DELETE FROM session_message WHERE type='idle';
+      UPDATE session_message SET data='{}' WHERE id='large';
+      UPDATE session_message SET seq=seq-10 WHERE seq>=13`)
     insert.run(7, part)
     db.exec("INSERT INTO session_message VALUES ('new','s','user',5,'{}')")
     const { revision, count, keepID } = await read()

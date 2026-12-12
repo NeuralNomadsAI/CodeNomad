@@ -63,10 +63,10 @@ function* snapshot(db: DatabaseSync, sessionID: string) {
   let required = Infinity
   let boundary: { keepID: string; seq: number; retained: typeof hash } | undefined
   let protectedRow = false
-  function append(body: unknown, fields: unknown[]) {
+  function append(body: unknown, fields: unknown[], marker = false) {
     if (!(body instanceof Uint8Array)) throw new Error("Unsupported cleanup snapshot")
     // Only the retained suffix needs a size. Older rows still feed the exact digest.
-    if (bytes < KEEP_BYTES) bytes += body.byteLength
+    if (!marker && bytes < KEEP_BYTES) bytes += body.byteLength
     const header = JSON.stringify([...fields, body.byteLength])
     hash.update(header).update(body)
     if (protectedRow) boundary?.retained.update(header).update(body)
@@ -84,7 +84,7 @@ function* snapshot(db: DatabaseSync, sessionID: string) {
       if (row.type === "idle") markers++
       else count++
     }
-    append(row.body, ["message", row.id, seq, row.type])
+    append(row.body, ["message", row.id, seq, row.type], row.type === "idle")
     if (parts) for (const part of parts.iterate(row.id)) {
       if (part.session_id !== sessionID) throw new Error("Invalid part owner")
       append(part.body, ["part", part.ordinal, part.type, part.call_id])

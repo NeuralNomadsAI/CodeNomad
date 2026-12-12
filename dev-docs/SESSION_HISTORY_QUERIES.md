@@ -327,6 +327,8 @@ the prefix. A changed snapshot requires a new confirmation. With no removable
 prefix or an older broker rejecting the preview route (400/404), technical
 planning runs before confirmation. A blocked preview reports the refusal.
 Forks without an idle marker keep their first group of prompts together.
+Idle markers delimit turns and contribute to the digest only. The client tracks
+submitted cleanups across conversation switches until each result arrives.
 
 Technical planning reads compact candidates from assistant rows containing message IDs,
 content hashes and technical-part counts, reusing the verified database binding
