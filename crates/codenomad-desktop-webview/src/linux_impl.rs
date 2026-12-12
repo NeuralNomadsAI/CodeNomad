@@ -239,6 +239,12 @@ impl PlatformWebView {
             .build();
 
         let webview = WebView::with_context(&web_context);
+        if config.kind == ViewKind::WebPreview
+            && !config.restricted
+            && config.allowed_path_prefix.is_none()
+        {
+            popup::install_feature_fallback(&webview);
+        }
         // Remote previews behave like local ones; only offline documents stay locked down.
         let locked = config.restricted && config.kind == ViewKind::OfflineHtml;
         if let Some(settings) = WebViewExt::settings(&webview) {

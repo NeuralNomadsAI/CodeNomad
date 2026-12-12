@@ -1,5 +1,24 @@
 use super::*;
-use webkit2gtk::WindowPropertiesExt;
+use webkit2gtk::{
+    UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime,
+    WindowPropertiesExt,
+};
+
+pub(super) fn install_feature_fallback(view: &WebView) {
+    if view
+        .window_properties()
+        .is_some_and(|p| !p.has_property("is-popup", None))
+        && let Some(manager) = view.user_content_manager()
+    {
+        manager.add_script(&UserScript::new(
+            include_str!("../webkit-popup.js"),
+            UserContentInjectedFrames::AllFrames,
+            UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        ));
+    }
+}
 
 pub(super) fn create(
     opener: &WebView,
@@ -10,6 +29,7 @@ pub(super) fn create(
     let owner = opener.toplevel()?.downcast::<gtk::Window>().ok()?;
     let child = WebView::builder()
         .related_view(opener)
+        .user_content_manager(&opener.user_content_manager()?)
         .settings(&WebViewExt::settings(opener)?)
         .build();
     let state = Rc::new(RefCell::new(Inner {
@@ -64,7 +84,7 @@ pub(super) fn create(
             let popup = if features.has_property("is-popup", None) {
                 features.property::<bool>("is-popup")
             } else {
-                !features.is_toolbar_visible() || rect.width() > 0 || rect.height() > 0
+                !features.is_toolbar_visible()
             };
             if popup {
                 let width = if rect.width() > 0 { rect.width() } else { 600 };

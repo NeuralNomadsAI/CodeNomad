@@ -26,8 +26,8 @@ use objc2_foundation::{
 use objc2_web_kit::{
     WKContentWorld, WKDownload, WKDownloadDelegate, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKUIDelegate, WKWebView, WKWebViewConfiguration,
-    WKWebsiteDataStore, WKWindowFeatures,
+    WKNavigationResponsePolicy, WKUIDelegate, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -423,11 +423,9 @@ define_class!(
             let origin = state.current_origin.clone();
             drop(state);
             let (width, height) = unsafe { (features.width(), features.height()) };
-            if !direct
-                || (width.is_none()
-                    && height.is_none()
-                    && !unsafe { features.toolbarsVisibility() }.is_some_and(|v| !v.boolValue()))
-            {
+            let popup = unsafe { features.toolbarsVisibility() }
+                .map_or(width.is_some() || height.is_some(), |v| !v.boolValue());
+            if !direct || !popup {
                 let _ = load_url_on_webview(web_view, &uri);
                 return None;
             }
@@ -815,6 +813,15 @@ impl PlatformWebView {
         let wk_config = unsafe { WKWebViewConfiguration::new(mtm) };
         unsafe {
             wk_config.setWebsiteDataStore(&store);
+            if inner.borrow().direct {
+                let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    mtm.alloc(),
+                    &NSString::from_str(include_str!("webkit-popup.js")),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    false,
+                );
+                wk_config.userContentController().addUserScript(&script);
+            }
             let prefs = wk_config.preferences();
             #[allow(deprecated)]
             prefs.setJavaScriptCanOpenWindowsAutomatically(
