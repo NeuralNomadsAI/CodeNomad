@@ -519,7 +519,7 @@ mod tests {
         activate(&mut s, "ses_6", "https://example.test/6");
         assert_eq!(s.preview.parked.len(), MAX_PARKED_VIEWS + 1);
 
-        // Once automation activity expires, poll() reaps the overflow down to MAX_PARKED_VIEWS.
+        // Once automation activity expires, the preview poll reaps after main-window sync.
         for id in ["ses_0", "ses_2", "ses_3", "ses_4", "ses_5"] {
             s.preview
                 .native_browser_hold
@@ -532,7 +532,7 @@ mod tests {
             rune::Env::new(true, 1.0),
         );
         rt.update(|s, tx| {
-            assert!(poll(s, tx));
+            assert!(super::super::poll(s, tx));
         });
         assert_eq!(rt.state.preview.parked.len(), MAX_PARKED_VIEWS);
         assert!(!rt.state.preview.parked.contains_key("ses_0"));
