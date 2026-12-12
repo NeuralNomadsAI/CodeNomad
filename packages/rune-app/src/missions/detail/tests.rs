@@ -58,13 +58,11 @@ fn selected_mission_loads_remaining_tasks_without_another_click() {
             detail.busy(),
             "a failed continuation must not block a reader link"
         );
-        detail.cancel_lookup();
-        detail.retry();
         poll(&mut detail);
         let request = http.accept().await;
-        assert_eq!(request.body["task"]["offset"], 50);
+        assert_eq!(request.body["task"]["keys"], json!(["task-50"]));
         let text = json!({
-            "taskPage":{"order":order,"offset":50,"end":51,"total":51,"counts":{"ready":51},"reports":0},
+            "taskPage":{"order":order,"offset":0,"end":0,"total":51,"counts":{"ready":51},"reports":0},
             "tasks":[task(50)],"reports":[]
         }).to_string();
         request.reply(200, json!({

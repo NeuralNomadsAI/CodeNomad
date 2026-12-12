@@ -446,6 +446,13 @@ impl Detail {
                                 && Rc::make_mut(&mut snapshot.tasks).extend(window.tasks, 0, 0)
                             {
                                 snapshot.merge_reports(window.reports);
+                                if snapshot.tasks.len() == snapshot.header.tasks.page.total {
+                                    snapshot.end = snapshot.tasks.len();
+                                    if matches!(self.retry, Some(Demand::More)) {
+                                        self.retry = None;
+                                        self.failed = false;
+                                    }
+                                }
                             }
                             false
                         }
