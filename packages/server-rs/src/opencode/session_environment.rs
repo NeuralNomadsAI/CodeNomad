@@ -90,20 +90,29 @@ pub(super) struct Snapshot {
 
 pub(super) struct PendingSnapshot {
     started: tokio::time::Instant,
-    handle: tokio::task::JoinHandle<Option<Snapshot>>,
+    handle: Option<tokio::task::JoinHandle<Option<Snapshot>>>,
 }
 
 pub(super) fn start_snapshot(file: PathBuf) -> PendingSnapshot {
     PendingSnapshot {
         started: tokio::time::Instant::now(),
-        handle: tokio::task::spawn_blocking(move || read_snapshot(&file)),
+        handle: Some(tokio::task::spawn_blocking(move || read_snapshot(&file))),
     }
 }
 
 impl PendingSnapshot {
-    pub(super) async fn finish(self) -> Result<Snapshot, Error> {
+    pub(super) async fn finish(mut self) -> Result<Snapshot, Error> {
+        let handle = self.handle.take().ok_or_else(unavailable)?;
         let deadline = self.started + Duration::from_secs(2);
-        tokio::time::timeout_at(deadline, self.handle).await.ok().and_then(Result::ok).flatten().ok_or_else(unavailable)
+        tokio::time::timeout_at(deadline, handle).await.ok().and_then(Result::ok).flatten().ok_or_else(unavailable)
+    }
+}
+
+impl Drop for PendingSnapshot {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            handle.abort();
+        }
     }
 }
 

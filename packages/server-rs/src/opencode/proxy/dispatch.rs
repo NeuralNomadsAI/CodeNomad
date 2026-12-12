@@ -280,12 +280,12 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             } else {
                 None
             };
-            if method == "PUT"
-                && super::memory_instruction_mutation(&route, &axum::http::Method::PUT)
-                && let Some(sid) = session.as_deref()
-            {
-                app.memory_sync.invalidate_session(sid);
-            }
+            let _memory_write_guard =
+                if method == "PUT" && super::memory_instruction_mutation(&route, &axum::http::Method::PUT) {
+                    session.as_deref().map(|sid| app.memory_sync.begin_session_write(sid))
+                } else {
+                    None
+                };
             // Undici's default headers deadline for the TypeScript runtime transport;
             // `/api/session/active` shares one end-to-end deadline across acquisition, headers, filtering, and publication.
             let response = tokio::select! {
@@ -302,6 +302,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     Err(_) => return Err(upstream_error()),
                 },
             };
+            drop(_memory_write_guard);
             if project_instructions
                 && response.status().is_success()
                 && !crate::previews::backend::explicitly_enabled(&app)
