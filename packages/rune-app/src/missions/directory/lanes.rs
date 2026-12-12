@@ -119,6 +119,18 @@ impl Panel {
         {
             return false;
         }
+        let keep_visible = self
+            .selected
+            .as_ref()
+            .filter(|id| {
+                kind == Kind::Summaries
+                    && self.filter.text.trim().is_empty()
+                    && self
+                        .visible_mission_tree()
+                        .iter()
+                        .any(|row| row.summary.id == **id)
+            })
+            .cloned();
         let lane = &mut self.lanes[kind as usize];
         if read == Read::More
             && lane.window.as_ref().is_none_or(|w| {
@@ -156,6 +168,9 @@ impl Panel {
                     if page.window.end == page.window.total {
                         self.initial_rows = None;
                     }
+                }
+                if let Some(id) = keep_visible {
+                    self.ensure_ancestors_expanded(&id);
                 }
                 if self.task_seen.through.is_none() && read == Read::Refresh {
                     let baseline = self

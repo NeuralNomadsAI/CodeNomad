@@ -156,13 +156,22 @@ impl Answer {
 }
 
 impl Detail {
-    pub fn authoritative(&self) -> bool {
-        !self.busy()
-            && !self.failed
+    /// Fetching additional tasks does not invalidate the Mission's control revision.
+    pub fn header_authoritative(&self) -> bool {
+        self.pending.is_none()
+            && self
+                .active
+                .as_ref()
+                .is_none_or(|(d, _, _)| matches!(d, Demand::More))
+            && (!self.failed || matches!(self.retry, Some(Demand::More)))
             && self
                 .snapshot
                 .as_ref()
-                .is_some_and(|snapshot| Some(snapshot.header.root.revision) >= self.observed)
+                .is_some_and(|s| Some(s.header.root.revision) >= self.observed)
+    }
+
+    pub fn authoritative(&self) -> bool {
+        !self.busy() && !self.failed && self.header_authoritative()
     }
 
     pub fn clear(&mut self) {

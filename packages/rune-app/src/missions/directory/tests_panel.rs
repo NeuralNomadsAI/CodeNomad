@@ -78,6 +78,37 @@ fn keeps_selection_until_complete_coverage_and_filters_search_rows() {
 }
 
 #[test]
+fn an_older_parent_loading_keeps_the_selected_child_visible_without_undoing_a_fold() {
+    let mut panel = panel();
+    let child = || {
+        let mut row = summary("child", "Child");
+        row.parent_id = Some("parent".into());
+        row
+    };
+    let kind = Kind::Summaries;
+    assert!(panel.accept(
+        kind,
+        Read::Refresh,
+        page("project", "v1", 0, 2, vec![child()])
+    ));
+    panel.select("child");
+    let parent = || summary("parent", "Parent");
+    assert!(panel.accept(
+        kind,
+        Read::More,
+        page("project", "v1", 1, 2, vec![parent()])
+    ));
+    assert!(panel.is_mission_expanded("parent"));
+    panel.toggle_mission_expanded("parent");
+    assert!(panel.accept(
+        kind,
+        Read::Refresh,
+        page("project", "v2", 0, 2, vec![child(), parent()])
+    ));
+    assert!(!panel.is_mission_expanded("parent"));
+}
+
+#[test]
 fn interrupted_initial_load_preserves_new_completions_and_rejects_a_deleted_prefix() {
     let mut panel = panel();
     let kind = Kind::Summaries;

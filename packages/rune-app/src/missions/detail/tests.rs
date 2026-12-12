@@ -37,6 +37,22 @@ fn selected_mission_loads_remaining_tasks_without_another_click() {
         poll(&mut detail);
         let request = http.accept().await;
         assert_eq!(request.body["task"]["offset"], 50);
+        assert!(detail.header_authoritative());
+        request.reply(503, json!({})).await;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while detail.busy() {
+                poll(&mut detail);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(detail.failed && detail.header_authoritative());
+        assert!(!detail.authoritative());
+        detail.retry();
+        poll(&mut detail);
+        let request = http.accept().await;
+        assert_eq!(request.body["task"]["offset"], 50);
         let text = json!({
             "taskPage":{"order":order,"offset":50,"end":51,"total":51,"counts":{"ready":51},"reports":0},
             "tasks":[task(50)],"reports":[]
@@ -56,6 +72,8 @@ fn selected_mission_loads_remaining_tasks_without_another_click() {
         .await
         .unwrap();
         assert!(detail.authoritative());
+        detail.observe("mission", 2);
+        assert!(!detail.header_authoritative());
         assert_eq!(detail.snapshot.unwrap().tasks.len(), 51);
     });
 }

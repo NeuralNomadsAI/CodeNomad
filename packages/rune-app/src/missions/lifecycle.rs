@@ -98,7 +98,7 @@ impl Panel {
         }
         owner.retain_checks_for(Some(source));
         let revision = header.root.revision;
-        let ready = self.detail.authoritative();
+        let ready = self.detail.header_authoritative();
         let working = self.observation.working();
         let allowed = |action, graceful| {
             ready
