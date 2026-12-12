@@ -1,5 +1,5 @@
 use super::{
-    BATCH_PRUNE_DEADLINE, Backend, DEADLINE, PruneBlocked, RECORD_LIMIT, Result, SessionPrunePlan,
+    Backend, COMPACT_DEADLINE, PruneBlocked, RECORD_LIMIT, Result, SessionPrunePlan,
     prune_response, read_json_limited, revision, valid_id,
 };
 use serde_json::{Value, json};
@@ -39,6 +39,7 @@ struct Trim {
 #[derive(Debug, Default)]
 pub struct CleanupOutcome {
     pub trimmed: usize,
+    pub trim_unconfirmed: bool,
     pub pruned: usize,
     pub failed: usize,
     pub skipped: usize,
@@ -69,7 +70,7 @@ impl Backend {
                 "{}api/workspaces/{}/session-pruning/preview",
                 self.base, self.workspace
             ))
-            .timeout(DEADLINE)
+            .timeout(COMPACT_DEADLINE)
             .json(&json!({"sessionID":self.session, "scope":"older"}))
             .send()
             .await?;
@@ -81,7 +82,9 @@ impl Backend {
         }
         let reply = read_json_limited(prune_response(response)?, RECORD_LIMIT).await?;
         if reply["status"] == "blocked" {
-            return Ok(None);
+            return Err(
+                PruneBlocked(reply["reason"].as_str().unwrap_or("unavailable").into()).into(),
+            );
         }
         if reply["status"] != "preview" || revision(&reply).is_none() {
             return Err("invalid cleanup preview".into());
@@ -95,7 +98,7 @@ impl Backend {
         if let Some(reply) = self.trim_preview().await? {
             let count = reply["count"]
                 .as_u64()
-                .filter(|n| *n <= 250_000)
+                .and_then(|n| usize::try_from(n).ok())
                 .ok_or("invalid cleanup count")?;
             if count > 0 {
                 older = Some(Trim {
@@ -104,7 +107,7 @@ impl Backend {
                         .filter(|id| valid_id(id))
                         .ok_or("invalid cleanup boundary")?
                         .into(),
-                    count: count as usize,
+                    count,
                     revision: revision(&reply).ok_or("invalid cleanup revision")?.into(),
                 });
             }
@@ -133,7 +136,7 @@ impl Backend {
                 "{}api/workspaces/{}/session-pruning/prune",
                 self.base, self.workspace
             ))
-            .timeout(BATCH_PRUNE_DEADLINE)
+            .timeout(COMPACT_DEADLINE)
             .json(
                 &json!({"sessionID":self.session, "scope":"older", "keepID":trim.keep_id,
                 "count":trim.count, "revision":trim.revision}),
@@ -182,8 +185,21 @@ impl Backend {
         }
         let mut technical = if let Some(trim) = plan.older {
             let expected = if choice.older {
-                let revision = self.trim_older(&trim).await?;
+                outcome.trim_unconfirmed = true;
+                let revision = match self.trim_older(&trim).await {
+                    Ok(revision) => revision,
+                    Err(err) if trim_uncertain(&err) => {
+                        // The broker can detach before COMMIT. The identical
+                        // frozen request recovers its receipt, never a new prefix.
+                        self.trim_older(&trim).await?
+                    }
+                    Err(err) => {
+                        outcome.trim_unconfirmed = crate::http::is_unauthorized(&err);
+                        return Err(err);
+                    }
+                };
                 outcome.trimmed = trim.count;
+                outcome.trim_unconfirmed = false;
                 revision
             } else {
                 trim.revision
@@ -219,17 +235,52 @@ impl Backend {
     }
 }
 
+fn trim_uncertain(err: &crate::history::Error) -> bool {
+    if let Some(blocked) = err.downcast_ref::<PruneBlocked>() {
+        return blocked.0 == "unavailable";
+    }
+    !err.is::<super::PruneUnavailable>()
+        && !err
+            .downcast_ref::<reqwest::Error>()
+            .and_then(reqwest::Error::status)
+            .is_some_and(|s| s.is_client_error())
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
-fn committed_trim_survives_a_later_planning_error() {
+fn blocked_prefix_preview_does_not_report_an_empty_history() {
+    crate::timeline::tests::http_probe(
+        vec![(
+            "POST /api/workspaces/workspace/session-pruning/preview HTTP/1.1",
+            Some(json!({"sessionID":"session","scope":"older"})),
+            json!({"status":"blocked","reason":"unavailable"}),
+            false,
+        )],
+        async |backend, _| {
+            let err = backend.preview_cleanup().await.err().unwrap();
+            assert_eq!(err.downcast_ref::<PruneBlocked>().unwrap().0, "unavailable");
+        },
+    );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn detached_trim_recovers_its_receipt_before_a_later_planning_error() {
     let before = "a".repeat(64);
+    let route = "POST /api/workspaces/workspace/session-pruning/prune HTTP/1.1";
+    let request =
+        json!({"sessionID":"session","scope":"older","revision":before,"keepID":"keep","count":42});
     crate::timeline::tests::http_probe(
         vec![
             (
-                "POST /api/workspaces/workspace/session-pruning/prune HTTP/1.1",
-                Some(
-                    json!({"sessionID":"session","scope":"older","revision":before,"keepID":"keep","count":42}),
-                ),
+                route,
+                Some(request.clone()),
+                json!({"status":"blocked","reason":"unavailable"}),
+                false,
+            ),
+            (
+                route,
+                Some(request),
                 json!({"status":"pruned","messageID":"keep","removedCount":42,"revision":"b".repeat(64)}),
                 false,
             ),
@@ -265,6 +316,7 @@ fn committed_trim_survives_a_later_planning_error() {
                 )
                 .await;
             assert_eq!(result.trimmed, 42);
+            assert!(!result.trim_unconfirmed);
             assert_eq!(
                 result
                     .error

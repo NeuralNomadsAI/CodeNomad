@@ -86,7 +86,11 @@ async fn handle(app: Shared, principal: Principal, id: String, action: Action, r
         initial_displays.push(fence::capture_display(ws_id));
     }
 
-    let deadline = Instant::now() + action.timeout();
+    let deadline = Instant::now()
+        + match action.rpc_method(&parsed.rpc_input) {
+            "previewTrim" | "trimHistory" => Action::Batch.timeout(),
+            _ => action.timeout(),
+        };
     let run = async {
         let Some(workspace) = workspace else {
             return parsed.blocked_response();
@@ -276,15 +280,18 @@ async fn execute(
     } else {
         // Read-only preview has no mutation to protect on disconnect or timeout; run inline so
         // `entered` releases immediately instead of blocking worktree deletion for the drain window.
-        let Ok(Ok(body)) = tokio::time::timeout_at(
+        let result = tokio::time::timeout_at(
             deadline,
             call_pruning_rpc(app, endpoint, &target.directory, action, &parsed.rpc_input),
         )
-        .await
-        else {
-            return parsed.blocked_response();
-        };
-        (body, entered)
+        .await;
+        match result {
+            Ok(Ok(body)) => (body, entered),
+            Ok(Err(RpcCallError::MissingTrimPreview)) if is_current(&displays) => {
+                return Status::NOT_FOUND.into_response();
+            }
+            _ => return parsed.blocked_response(),
+        }
     };
 
     if revalidate(app, workspace, endpoint, &parsed.session_id, action, &target, &displays, remaining).await.is_err() {
@@ -553,6 +560,7 @@ fn is_ordinary_session(session_id: &str, record: &Value) -> bool {
 
 enum RpcCallError {
     InvalidInput,
+    MissingTrimPreview,
     Failed,
 }
 
@@ -582,22 +590,25 @@ async fn call_pruning_rpc(
     if status == Status::OK && json_ct {
         return opencode::read_bytes(response, action.rpc_body_limit()).await.map_err(|_| RpcCallError::Failed);
     }
-    if status == Status::BAD_REQUEST
-        && json_ct
+    let trim_preview = action.rpc_method(input) == "previewTrim";
+    let legacy_batch = status == Status::BAD_REQUEST
         && action == Action::Batch
         && input
             .get("candidates")
             .and_then(Value::as_array)
-            .is_some_and(|c| c.len() > contract::LEGACY_BATCH_CANDIDATES)
-    {
+            .is_some_and(|c| c.len() > contract::LEGACY_BATCH_CANDIDATES);
+    if json_ct && (legacy_batch || (trim_preview && matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND))) {
         let body = opencode::read_bytes(response, RPC_ERROR_BODY_LIMIT).await.map_err(|_| RpcCallError::Failed)?;
         if super::media_stream::json_node_count_within(&body, RPC_ERROR_NODE_LIMIT)
-            && serde_json::from_slice::<Value>(&body).ok().is_some_and(|v| {
-                v.get("_tag").and_then(Value::as_str) == Some("RpcError")
-                    && v.get("type").and_then(Value::as_str) == Some("rpc.invalid_input")
-            })
+            && let Ok(v) = serde_json::from_slice::<Value>(&body)
+            && v["_tag"] == "RpcError"
         {
-            return Err(RpcCallError::InvalidInput);
+            if trim_preview && v["type"] == "rpc.method_not_found" {
+                return Err(RpcCallError::MissingTrimPreview);
+            }
+            if legacy_batch && v["type"] == "rpc.invalid_input" {
+                return Err(RpcCallError::InvalidInput);
+            }
         }
     }
     Err(RpcCallError::Failed)

@@ -313,19 +313,26 @@ history contract for conversation search; generic RPC proxy access stays closed.
 ## Cleanup semantics
 
 Reasoning and tools default on, and deleting whole older exchanges defaults
-off. `previewTrim` reads a bounded snapshot (250,000 messages and split parts,
-512 MiB of payloads). When there is a prefix older than the most recent 64 MiB,
+off. `previewTrim` streams messages and split parts one row at a time (512 MiB
+maximum per row). When there is a prefix older than the most recent 64 MiB,
 the dialog opens before technical planning. It displays the number of messages
 to remove when prefix deletion is selected. `trimHistory` commits that selection
-first. Technical planning then scans the retained history, checking its digest
+first. Its synchronous verification scan has a 15-second budget. If the broker
+detaches, the client retries the exact confirmed request once to recover the
+transaction receipt. An uncertain result stops further cleanup. If authentication
+expires during a write, an in-app error records the uncertainty before reconnection.
+Technical planning then scans the retained history, checking its digest
 against the receipt, or the full history against the original preview when keeping
 the prefix. A changed snapshot requires a new confirmation. With no removable
-prefix or no trim capability, technical planning runs before confirmation.
+prefix or an older broker rejecting the preview route (400/404), technical
+planning runs before confirmation. A blocked preview reports the refusal.
+Forks without an idle marker keep their first group of prompts together.
 
 Technical planning reads compact candidates from assistant rows containing message IDs,
 content hashes and technical-part counts, reusing the verified database binding
 across pages. The client follows unique cursors until an explicit null, with
-256 KiB per response and 24 MiB across all planning responses. A failed or
+256 KiB per response and 24 MiB across all planning responses, counting each
+continuation token by its retained 32-byte SHA-256 digest. A failed or
 incomplete scan discards the plan. Execution sends at most 512 candidates per RPC.
 Selecting just one kind uses `pruneKindBatch` with `only: "tool" | "reasoning"`
 and a kind-specific receipt. Never fall back to `pruneBatch` for a single kind.

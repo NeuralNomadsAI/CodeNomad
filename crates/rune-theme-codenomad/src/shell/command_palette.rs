@@ -264,22 +264,19 @@ pub fn prune_confirm_dialog<S: 'static>(
                 .wrap(),
         );
     }
+    // Keep the irreversible-action warning immediately above the buttons,
+    // including when the choices overflow a short viewport.
+    choices = choices.child(crate::button::confirm_footer(cancel_btn, confirm_btn));
     if viewport.1 > 0.0 {
         choices = choices
             .max_h(
-                (viewport.1 - 2.0 * TOOLBAR_HEIGHT - 4.0 * t.space(Space::Md).px())
-                    .max(TOOLBAR_HEIGHT),
+                (viewport.1 - TOOLBAR_HEIGHT - 4.0 * t.space(Space::Md).px()).max(TOOLBAR_HEIGHT),
             )
             .scroll(ScrollSpec {
                 stick_bottom: false,
             });
     }
-    let body = col()
-        .full_width()
-        .pad(Space::Md)
-        .separate(Space::Sm)
-        .child(choices)
-        .child(crate::button::confirm_footer(cancel_btn, confirm_btn));
+    let body = col().full_width().pad(Space::Md).child(choices);
     let card = crate::window_frame::WindowFrame::new(title)
         .alert()
         .key(PRUNE_DIALOG)

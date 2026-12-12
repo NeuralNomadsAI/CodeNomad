@@ -274,7 +274,7 @@ fn validate_input(action: Action, value: &Value) -> Option<ParsedInput> {
                 let session_id = valid_id(obj.get("sessionID")?)?.to_owned();
                 let message_id = valid_id(obj.get("keepID")?)?.to_owned();
                 let revision = valid_revision(obj.get("revision")?)?;
-                let expected_removed = exact_int_in(obj.get("count")?, 1, 250_000)?;
+                let expected_removed = exact_int_in(obj.get("count")?, 1, MAX_SAFE_INT)?;
                 let rpc_input = json!({ "sessionID": session_id, "keepID": message_id,
                     "revision": revision, "count": expected_removed });
                 return Some(ParsedInput {
@@ -431,7 +431,7 @@ pub(super) fn validate_output(parsed: &ParsedInput, output: &Value) -> Option<Va
                 return None;
             }
             let revision = valid_revision(obj.get("revision")?)?;
-            let count = exact_int_in(obj.get("count")?, 0, 250_000)?;
+            let count = exact_int_in(obj.get("count")?, 0, MAX_SAFE_INT)?;
             let keep = obj.get("keepID")?;
             if (count == 0 && !keep.is_null()) || (count > 0 && valid_id(keep).is_none()) {
                 return None;

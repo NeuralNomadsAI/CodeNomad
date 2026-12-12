@@ -42,14 +42,20 @@ test("a retained summary keeps its replay anchor and active instruction updates 
     assert.equal((await read()).revision, result.revision)
     db.exec(`DELETE FROM session_message WHERE id='summary';
       INSERT INTO session_message VALUES ('idle','s','idle',4,'{}'),('end','s','idle',21,'{}')`)
+    assert.equal((await read()).count, 0, "an idle marker alone is not a message")
+    db.exec("INSERT INTO session_message VALUES ('prior','s','user',2,'{}')")
     // Both prompts are in one busy period: b steered the turn that a began.
     const steered = await read()
     assert.equal(steered.keepID, "a")
     assert.equal(steered.count, 1)
+    db.exec("UPDATE session_message SET type='synthetic' WHERE id='a'")
+    assert.equal((await read()).keepID, "a")
+    db.exec("UPDATE session_message SET type='synthetic' WHERE id='b'")
+    assert.equal((await read()).keepID, "a")
+    db.exec("UPDATE session_message SET type='user' WHERE id IN ('a','b')")
     // A fork can end before the final idle. A second cleanup must still
     // recognize b as a follow-up, including when a is the first kept prompt.
-    db.exec(`DELETE FROM session_message WHERE id='end';
-      INSERT INTO session_message VALUES ('prior','s','user',2,'{}')`)
+    db.exec("DELETE FROM session_message WHERE id='end'")
     const fork = await read()
     assert.equal(fork.keepID, "a")
     const trimmed = trimTransaction(db, { sessionID: "s", revision: fork.revision, count: fork.count, keepID: "a" },
@@ -58,6 +64,11 @@ test("a retained summary keeps its replay anchor and active instruction updates 
     const again = await read()
     assert.equal(again.count, 0)
     assert.equal(again.revision, trimmed.revision)
+    // A copy made within the first busy period has no idle marker at all.
+    db.exec(`DELETE FROM session_message WHERE type='idle';
+      ALTER TABLE session_v2 ADD COLUMN fork_session_id TEXT;
+      UPDATE session_v2 SET fork_session_id='original'`)
+    assert.equal((await read()).count, 0)
   } finally { db.close() }
 })
 

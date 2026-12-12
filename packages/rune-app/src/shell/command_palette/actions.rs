@@ -699,10 +699,14 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 changed = true;
                 s.command_palette.actions.prune_confirm = None;
                 let unauthorized = outcome.error.as_deref().is_some_and(|e| is_unauthorized(e));
-                if s.current_scope(&scope) {
-                    if outcome.trimmed > 0
-                        || outcome.pruned > 0
-                        || (outcome.error.is_some() && !unauthorized)
+                // The stream may have returned us to the launcher before the
+                // receipt arrives. Keep the deletion result outside that scope.
+                let current = s.current_scope(&scope);
+                if current || outcome.trim_unconfirmed || outcome.trimmed > 0 {
+                    if current
+                        && (outcome.trimmed > 0
+                            || outcome.pruned > 0
+                            || (outcome.error.is_some() && !unauthorized))
                     {
                         crate::chat::message_actions::refresh_after_session_prune(s);
                     }
@@ -714,6 +718,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         let reason = err.downcast_ref::<PruneBlocked>().map(|e| e.0.as_str());
                         lines.push(with_locale(loc, || {
                             t(match reason {
+                                _ if outcome.trim_unconfirmed => {
+                                    "missions.cleanup.error.unconfirmed"
+                                }
                                 Some("conflict") => "commands.removeSessionTechnicalParts.changed",
                                 Some("maintenance_required") => {
                                     "session.pruning.maintenance_required"
@@ -748,12 +755,15 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             ),
                         );
                     }
-                    if (outcome.error.is_some() && !unauthorized) || outcome.failed > 0 {
+                    let local = !current || unauthorized || outcome.trim_unconfirmed;
+                    if !local && (outcome.error.is_some() || outcome.failed > 0) {
                         prune_failure(s, &scope, lines.join("\n"), return_focus);
                     } else {
-                        if !lines.is_empty() && (!unauthorized || outcome.trimmed > 0) {
+                        if local && !lines.is_empty() {
+                            notifications::local_error(s, &lines.join("\n"));
+                        } else if !lines.is_empty() {
                             notifications::emit(s, Category::Settings, None, lines.join("\n"));
-                        } else if !unauthorized && outcome.trimmed == 0 && outcome.pruned == 0 {
+                        } else if outcome.trimmed == 0 && outcome.pruned == 0 {
                             with_locale(loc, || {
                                 notifications::emit(
                                     s,
@@ -763,7 +773,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                                 );
                             });
                         }
-                        if let Some(target) = return_focus {
+                        if current && let Some(target) = return_focus {
                             tx.return_focus(target, tx.focus_visible());
                         }
                     }

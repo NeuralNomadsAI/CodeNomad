@@ -21,8 +21,7 @@ export const trimInput = contractSchema(Schema.Struct({
 export type TrimRequest = ContractOutput<typeof trimInput>
 
 const KEEP_BYTES = 64 * 1024 * 1024
-const MAX_BYTES = 512 * 1024 * 1024
-const MAX_ROWS = 250_000
+const MAX_ROW_BYTES = 512 * 1024 * 1024
 
 // OpenCode renders the epoch baseline plus these chronological changes. Older
 // epochs have already folded their notices into the current baseline.
@@ -39,17 +38,18 @@ function protectedMessages(db: DatabaseSync, lastIdle: number) {
 // the threshold and any earlier turns needed by retained compactions.
 function* snapshot(db: DatabaseSync, sessionID: string) {
   const split = messageStorage(db).split
-  const body = `CASE WHEN typeof(data)='text' AND octet_length(data)<=${MAX_BYTES} THEN CAST(data AS BLOB) END`
+  const body = `CASE WHEN typeof(data)='text' AND octet_length(data)<=${MAX_ROW_BYTES} THEN CAST(data AS BLOB) END`
   const parts = split && db.prepare(`SELECT session_id,ordinal,type,call_id,${body} AS body
     FROM session_part WHERE message_id=? ORDER BY ordinal`)
-  // OpenCode's session/diff.ts groups steered prompts until idle. Sessions
-  // without markers use each prompt as a separate turn. Preserve the final
-  // marker so a fork ending mid-turn keeps that distinction on the next trim.
+  // OpenCode's session/diff.ts groups steered prompts until idle. A fork can
+  // stop before its first idle, so only markerless originals use legacy turns.
   const lastIdle = db.prepare("SELECT max(seq) AS last FROM session_message WHERE session_id=? AND type='idle'").get(sessionID)?.last ?? -1
   if (typeof lastIdle !== "number" || !Number.isSafeInteger(lastIdle)) throw new Error("Invalid idle sequence")
+  const grouped = lastIdle >= 0 || (db.prepare("PRAGMA table_info(session_v2)").all().some(c => c.name === "fork_session_id")
+    && db.prepare("SELECT fork_session_id FROM session_v2 WHERE id=?").get(sessionID)?.fork_session_id != null)
   const protect = protectedMessages(db, lastIdle)
-  const openingPrompt = db.prepare(`SELECT min(seq) AS first FROM session_message
-    WHERE session_id=? AND type='user' AND seq>coalesce((
+  const openingRow = db.prepare(`SELECT min(seq) AS first FROM session_message
+    WHERE session_id=? AND seq>coalesce((
       SELECT max(seq) FROM session_message WHERE session_id=? AND type='idle' AND seq<?
     ),-1)`)
   const rows = db.prepare(`SELECT id,seq,type,${body} AS body,${protect} AS protected,
@@ -59,13 +59,14 @@ function* snapshot(db: DatabaseSync, sessionID: string) {
     FROM session_message
     WHERE session_id=? ORDER BY seq DESC`)
   const hash = createHash("sha256").update(JSON.stringify([sessionID, KEEP_BYTES]))
-  let bytes = 0, entries = 0, count = 0, previous = Infinity
+  let bytes = 0, count = 0, markers = 0, previous = Infinity
   let required = Infinity
   let boundary: { keepID: string; seq: number; retained: typeof hash } | undefined
   let protectedRow = false
   function append(body: unknown, fields: unknown[]) {
-    if (!(body instanceof Uint8Array) || ++entries > MAX_ROWS || (bytes += body.byteLength) > MAX_BYTES)
-      throw new Error("Unsupported cleanup snapshot")
+    if (!(body instanceof Uint8Array)) throw new Error("Unsupported cleanup snapshot")
+    // Only the retained suffix needs a size. Older rows still feed the exact digest.
+    if (bytes < KEEP_BYTES) bytes += body.byteLength
     const header = JSON.stringify([...fields, body.byteLength])
     hash.update(header).update(body)
     if (protectedRow) boundary?.retained.update(header).update(body)
@@ -79,19 +80,24 @@ function* snapshot(db: DatabaseSync, sessionID: string) {
     // Following anchors while walking backwards also covers nested windows.
     if (!boundary && row.anchor !== null) required = Math.min(required, Number(row.anchor))
     protectedRow = Boolean(row.protected)
-    if (boundary && !protectedRow) count++
+    if (boundary && !protectedRow) {
+      if (row.type === "idle") markers++
+      else count++
+    }
     append(row.body, ["message", row.id, seq, row.type])
     if (parts) for (const part of parts.iterate(row.id)) {
       if (part.session_id !== sessionID) throw new Error("Invalid part owner")
       append(part.body, ["part", part.ordinal, part.type, part.call_id])
+      yield
     }
-    if (!boundary && bytes >= KEEP_BYTES && seq <= required && row.type === "user") {
-      if (lastIdle >= 0) required = Number(openingPrompt.get(sessionID, sessionID, seq)?.first)
-      if (lastIdle < 0 || seq === required) boundary = { keepID: row.id, seq, retained: hash.copy() }
+    if (!boundary && bytes >= KEEP_BYTES && seq <= required && (grouped || row.type === "user")) {
+      // The first input after idle can be synthetic, followed by user steering.
+      if (grouped) required = Number(openingRow.get(sessionID, sessionID, seq)?.first)
+      if (!grouped || seq === required) boundary = { keepID: row.id, seq, retained: hash.copy() }
     }
     yield
   }
-  return { revision: hash.digest("hex"), count, boundary, protect }
+  return { revision: hash.digest("hex"), count, markers, boundary, protect }
 }
 
 export async function previewTrim(db: DatabaseSync, scope: HistoryScope, signal: AbortSignal) {
@@ -133,7 +139,7 @@ function checkCascades(db: DatabaseSync) {
 function releaseMedia(db: DatabaseSync, sessionID: string, before: number, predicate: string) {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='blob_ref' AND type='table'").get()) return
   const refs = db.prepare(`DELETE FROM blob_ref WHERE session_id=? AND message_id IN
-    (SELECT id FROM session_message WHERE ${predicate}) RETURNING hash`).all(sessionID, sessionID, before)
+    (SELECT id FROM session_message WHERE ${predicate}) RETURNING hash`).iterate(sessionID, sessionID, before)
   const collect = db.prepare("DELETE FROM blob WHERE hash=? AND NOT EXISTS (SELECT 1 FROM blob_ref WHERE hash=?)")
   for (const { hash } of refs) collect.run(hash, hash)
 }
@@ -152,16 +158,21 @@ export function trimTransaction(db: DatabaseSync, request: TrimRequest,
       return { status: "pruned", messageID: keepID, removedCount: count, revision: retained }
     }
     checkCascades(db)
+    // Bound the synchronous write-lock scan independently of the size of the history.
+    const deadline = performance.now() + 15_000
     const scan = snapshot(db, sessionID)
     let step = scan.next()
-    while (!step.done) step = scan.next()
+    while (!step.done) {
+      if (performance.now() >= deadline) return { status: "blocked", reason: "maintenance_required" }
+      step = scan.next()
+    }
     const { boundary } = step.value
     if (!boundary || boundary.keepID !== keepID || step.value.revision !== revision || step.value.count !== count)
       return { status: "blocked", reason: "conflict" }
     const predicate = `session_id=? AND seq<? AND NOT (${step.value.protect})`
     releaseMedia(db, sessionID, boundary.seq, predicate)
     const deleted = db.prepare(`DELETE FROM session_message WHERE ${predicate}`).run(sessionID, boundary.seq)
-    if (deleted.changes !== count) return { status: "blocked", reason: "conflict" }
+    if (deleted.changes !== count + step.value.markers) return { status: "blocked", reason: "conflict" }
     const retained = boundary.retained.digest("hex")
     const now = Date.now()
     if (db.prepare("INSERT INTO kv(key,value,time_created,time_updated) VALUES(?,?,?,?)")

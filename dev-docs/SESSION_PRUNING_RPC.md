@@ -83,7 +83,8 @@ exclusively for `rpc.method_not_found`.
 History navigation has separate 15-second budgets for reading the request
 body and preparing the response. The materialized response stream has its
 own 120-second limit. Single-message pruning has a 15-second processing
-budget and batch pruning has 30 seconds. A dispatched write retains its
+budget. Prefix preview, prefix deletion and batch pruning have 30 seconds.
+A dispatched write retains its
 deletion permit through native settlement, with a bounded 60-second drain
 after observer detachment.
 
@@ -117,7 +118,8 @@ with or without media refs; larger messages fail closed.
 
 `POST /api/workspaces/:id/session-pruning/{preview,prune}` routes the explicit
 `scope: "older"` bodies to `previewTrim` and `trimHistory`. The write requires
-the preview's first retained prompt ID, removed row count and SHA-256 digest.
+the preview's first retained turn row ID, removed message count and SHA-256 digest.
+The transaction checks deleted idle markers separately from the reported message count.
 Both routes validate workspace
 ownership from the native session location and participates in the worktree deletion
 fence. It pins `codenomad.session-pruning`, the method and runtime location; the

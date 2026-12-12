@@ -4,6 +4,7 @@ use crate::{
     history::{Result, valid_id},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{collections::HashSet, time::Duration};
 
 mod cleanup;
@@ -624,8 +625,8 @@ impl Backend {
         let mut skipped = 0usize;
         let mut cursor: Option<String> = None;
         let mut seen_cursors = HashSet::new();
-        // The plugin can yield after one expensive row. Budget compact
-        // responses by bytes rather than counting round trips.
+        // A page can contain just one expensive row. Charge the retained plan
+        // and cursor fingerprints, not the directory repeated in each token.
         let mut remaining = LIST_LIMIT;
         loop {
             let mut body = json!({
@@ -644,12 +645,14 @@ impl Backend {
                 .json(&body)
                 .send()
                 .await?;
-            let bytes =
-                read_bytes_limited(prune_response(response)?, remaining.min(RECORD_LIMIT)).await?;
-            remaining -= bytes.len();
+            let bytes = read_bytes_limited(prune_response(response)?, RECORD_LIMIT).await?;
             let reply: Value = serde_json::from_slice(&bytes)?;
             match reply["status"].as_str() {
                 Some("page") => {
+                    let token_len = reply["cursor"].as_str().map_or(0, str::len);
+                    remaining = remaining
+                        .checked_sub(bytes.len() - token_len)
+                        .ok_or("session prune plan too large")?;
                     skipped =
                         skipped.saturating_add(reply["skipped"].as_u64().unwrap_or(0) as usize);
                     if let Some(items) = reply["candidates"].as_array() {
@@ -676,7 +679,11 @@ impl Backend {
                     }
                     match reply.get("cursor") {
                         Some(Value::String(next_cursor)) if !next_cursor.is_empty() => {
-                            if !seen_cursors.insert(next_cursor.clone()) {
+                            let fingerprint = Sha256::digest(next_cursor.as_bytes());
+                            remaining = remaining
+                                .checked_sub(fingerprint.len())
+                                .ok_or("session prune plan too large")?;
+                            if !seen_cursors.insert(fingerprint) {
                                 return Err(PruneBlocked("conflict".into()).into());
                             }
                             cursor = Some(next_cursor.clone());
