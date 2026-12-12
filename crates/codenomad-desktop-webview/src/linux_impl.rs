@@ -243,8 +243,9 @@ impl PlatformWebView {
         let locked = config.restricted && config.kind == ViewKind::OfflineHtml;
         if let Some(settings) = WebViewExt::settings(&webview) {
             settings.set_enable_developer_extras(config.kind == ViewKind::WebPreview);
-            // A remote page reaches the system browser only from a user gesture.
-            settings.set_javascript_can_open_windows_automatically(!config.restricted);
+            settings.set_javascript_can_open_windows_automatically(
+                !config.restricted && config.kind == ViewKind::SideCar,
+            );
             if config.initial_mobile.is_some() {
                 settings.set_user_agent(Some(super::WEBKIT_MOBILE_USER_AGENT));
             }
@@ -284,7 +285,7 @@ impl PlatformWebView {
             wake,
         }));
 
-        connect_signals(&inner, &web_context, &webview);
+        connect_signals(&inner, &web_context, &webview, !config.restricted);
 
         if config.initial_cookies.is_empty() {
             if let Ok(mut guard) = inner.try_borrow_mut() {
@@ -550,7 +551,7 @@ impl PlatformWebView {
             events: VecDeque::new(),
             wake,
         }));
-        connect_signals(&inner, &web_context, &webview);
+        connect_signals(&inner, &web_context, &webview, false);
         webview.load_html(&initial_html, None);
         if let Ok(mut guard) = inner.try_borrow_mut() {
             guard.push_event(WebViewEvent::Ready);
@@ -675,8 +676,9 @@ impl Drop for PlatformWebView {
     }
 }
 
-/// A new tab or window replaces the page in this view, under the same rules as a link in the page.
-fn load_popup_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri: &str) {
+mod popup;
+
+fn load_tab_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri: &str) {
     let replace = inner.try_borrow().is_ok_and(|g| {
         !g.disposed && g.kind != ViewKind::OfflineHtml && g.url_allowed_for_view(uri)
     });
@@ -685,18 +687,32 @@ fn load_popup_in_place(view: &WebView, inner: &Rc<RefCell<Inner>>, uri: &str) {
     }
 }
 
-fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview: &WebView) {
+fn connect_signals(
+    inner: &Rc<RefCell<Inner>>,
+    web_context: &WebContext,
+    webview: &WebView,
+    direct: bool,
+) {
     // `window.open` reaches `create` instead of a `NewWindowAction` policy decision.
     let create_weak: Weak<RefCell<Inner>> = Rc::downgrade(inner);
     webview.connect_create(move |view, action| {
-        if let Some(inner_rc) = create_weak.upgrade() {
-            let uri = action
-                .request()
-                .and_then(|r| r.uri())
-                .map(|u| u.to_string())
-                .unwrap_or_default();
-            load_popup_in_place(view, &inner_rc, &uri);
+        let inner = create_weak.upgrade()?;
+        let uri = action.request()?.uri()?.to_string();
+        let state = inner.try_borrow().ok()?;
+        if state.disposed
+            || state.kind == ViewKind::OfflineHtml
+            || !state.url_allowed_for_view(&uri)
+        {
+            return None;
         }
+        let related =
+            direct && state.kind == ViewKind::WebPreview && state.allowed_sidecar_scope.is_none();
+        let origin = state.current_origin.clone();
+        drop(state);
+        if related {
+            return popup::create(view, &inner, uri, origin);
+        }
+        view.load_uri(&uri);
         None
     });
 
@@ -759,7 +775,7 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
                     .map(|u| u.to_string())
                     .unwrap_or_default();
                 decision.ignore();
-                load_popup_in_place(view, &inner_rc, &uri);
+                load_tab_in_place(view, &inner_rc, &uri);
                 true
             }
             PolicyDecisionType::Response => {
@@ -929,7 +945,7 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
     // 5. Context-wide download guard scoped strictly to this WebView.
     let dl_weak = Rc::downgrade(inner);
     let weak_view = webview.downgrade();
-    web_context.connect_download_started(move |_ctx, download| {
+    let download_handler = web_context.connect_download_started(move |_ctx, download| {
         let Some(view) = weak_view.upgrade() else {
             return;
         };
@@ -952,6 +968,13 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
             .unwrap_or(false);
         if !allowed {
             download.cancel();
+        }
+    });
+    // Related views share the opener's context, which outlives each popup.
+    let handler = Cell::new(Some(download_handler));
+    webview.connect_destroy(move |view| {
+        if let (Some(ctx), Some(id)) = (view.context(), handler.take()) {
+            ctx.disconnect(id);
         }
     });
 }

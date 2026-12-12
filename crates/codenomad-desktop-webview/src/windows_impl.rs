@@ -1144,36 +1144,43 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
     let _ = unsafe { webview.add_HistoryChanged(&history_handler, &mut token) };
 
     let popup_inner = Rc::downgrade(inner);
-    // A new tab or window replaces the page in this view, like a same-tab link: Back returns.
     let popup_handler = NewWindowRequestedEventHandler::create(Box::new(move |sender, args| {
         if let (Some(sender), Some(args)) = (sender, args) {
-            let _ = unsafe { args.SetHandled(true) };
+            unsafe { args.SetHandled(true)? };
             let Some(inner) = popup_inner.upgrade() else {
                 return Ok(());
             };
-            let (disposed, offline) = inner
-                .try_borrow()
-                .map(|g| (g.is_disposed(), g.kind == ViewKind::OfflineHtml))
-                .unwrap_or((true, true));
-            if disposed || offline {
-                return Ok(());
-            }
             let mut user_initiated = windows_core::BOOL(0);
-            let initiated = unsafe { args.IsUserInitiated(&mut user_initiated) }.is_ok()
-                && user_initiated.as_bool();
-            if !initiated {
+            unsafe { args.IsUserInitiated(&mut user_initiated)? };
+            if !user_initiated.as_bool() {
                 return Ok(());
             }
             let mut raw = PWSTR::null();
-            if unsafe { args.Uri(&mut raw) }.is_ok() {
-                let uri = take_pwstr(raw);
-                let allowed = inner
-                    .try_borrow()
-                    .is_ok_and(|g| g.url_allowed_for_view(&uri));
-                if allowed {
-                    let target = CoTaskMemPWSTR::from(uri.as_str());
-                    let _ = unsafe { sender.Navigate(*target.as_ref().as_pcwstr()) };
-                }
+            unsafe { args.Uri(&mut raw)? };
+            let uri = take_pwstr(raw);
+            // Since Edge 98 the chrome flags encode Chromium's popup vs tab decision.
+            let mut toolbar = windows_core::BOOL(1);
+            unsafe { args.WindowFeatures()?.ShouldDisplayToolbar(&mut toolbar)? };
+            let Ok(view) = inner.try_borrow() else {
+                return Ok(());
+            };
+            if view.is_disposed()
+                || view.kind == ViewKind::OfflineHtml
+                || !view.url_allowed_for_view(&uri)
+            {
+                return Ok(());
+            }
+            let popup = !toolbar.as_bool()
+                && view.kind == ViewKind::WebPreview
+                && !view.restricted
+                && view.allowed_sidecar_scope.is_none();
+            drop(view);
+            if popup {
+                // WebView2 creates the related window and returns its WindowProxy to the opener.
+                unsafe { args.SetHandled(false)? };
+            } else {
+                let target = CoTaskMemPWSTR::from(uri.as_str());
+                unsafe { sender.Navigate(*target.as_ref().as_pcwstr())? };
             }
         }
         Ok(())
