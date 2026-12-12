@@ -70,6 +70,22 @@ impl HostGitCache {
         }
     }
 
+    fn generation(&self) -> u64 {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).generation
+    }
+
+    fn peek(&self) -> Option<bool> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.entry.filter(|e| e.at.elapsed() < self.ttl).map(|e| e.available)
+    }
+
+    fn record_available_if_current(&self, expected_gen: u64) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.generation == expected_gen {
+            guard.entry = Some(HostGitCacheEntry { available: true, at: std::time::Instant::now() });
+        }
+    }
+
     fn invalidate(&self) {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.generation = guard.generation.wrapping_add(1);
@@ -79,8 +95,7 @@ impl HostGitCache {
 
     #[cfg(test)]
     fn cached(&self) -> Option<bool> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.entry.filter(|e| e.at.elapsed() < self.ttl).map(|e| e.available)
+        self.peek()
     }
 
     fn get_or_start<F, Fut>(self: &Arc<Self>, probe: F) -> HostGitLookup
@@ -145,6 +160,18 @@ impl HostGitCache {
 /// invocation observes `ErrorKind::NotFound`).
 pub(crate) fn invalidate_host_git_cache() {
     HOST_GIT_CACHE.invalidate();
+}
+
+/// Snapshot the current `HOST_GIT_CACHE` generation before running a Git probe so its completion
+/// can populate the cache only if no invalidation occurred in the meantime.
+pub(crate) fn host_git_cache_generation() -> u64 {
+    HOST_GIT_CACHE.generation()
+}
+
+/// Populate `HOST_GIT_CACHE` as available when a Git probe in `worktrees/inventory` succeeded
+/// without an intervening invalidation, avoiding a redundant `git --version` spawn.
+pub(crate) fn record_host_git_available_if_current(expected_gen: u64) {
+    HOST_GIT_CACHE.record_available_if_current(expected_gen);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,19 +498,13 @@ async fn probe_host_git_binary() -> Result<bool, ()> {
     if valid { Ok(true) } else { Err(()) }
 }
 
-pub(super) async fn host_git_available(
+async fn host_git_available_uncached_or_cached(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
     principal: &crate::auth::Principal,
     id: &str,
     workspace: &Workspace,
 ) -> Result<bool, Error> {
-    #[cfg(test)]
-    let _ = TEST_GIT_PROBE_COUNT.try_with(|count| count.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    #[cfg(test)]
-    if let Ok(Some(available)) = TEST_GIT_AVAILABLE.try_with(|v| *v) {
-        return Ok(available);
-    }
     let unavailable =
         || error(Status::SERVICE_UNAVAILABLE, "Git availability could not be checked. Retry the operation.");
     for _ in 0..4 {
@@ -514,6 +535,97 @@ pub(super) async fn host_git_available(
         }
     }
     Err(unavailable())
+}
+
+pub(super) async fn host_git_available(
+    app: &Shared,
+    endpoint: &Arc<Endpoint>,
+    principal: &crate::auth::Principal,
+    id: &str,
+    workspace: &Workspace,
+) -> Result<bool, Error> {
+    #[cfg(test)]
+    let _ = TEST_GIT_PROBE_COUNT.try_with(|count| count.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    #[cfg(test)]
+    if let Ok(Some(available)) = TEST_GIT_AVAILABLE.try_with(|v| *v) {
+        return Ok(available);
+    }
+    host_git_available_uncached_or_cached(app, endpoint, principal, id, workspace).await
+}
+
+/// Authorizes a project-scoped session list while avoiding a redundant sequential `git --version`
+/// spawn when `HOST_GIT_CACHE` is cold and a fresh `worktrees::inventory` scan can prove host Git
+/// availability and project ownership in one pass.
+/// Returns `Ok(true)` when Git is available and `project_id` is owned, `Ok(false)` when host Git
+/// is unavailable (so callers can apply Git-absent fallback or reject cursors), or `Err(...)` on
+/// foreign project / cancellation / upstream errors.
+async fn authorize_project_with_git_check(
+    prechecked_git: Option<bool>,
+    app: &Shared,
+    endpoint: &Arc<Endpoint>,
+    principal: &crate::auth::Principal,
+    id: &str,
+    workspace: &Workspace,
+    project_id: &str,
+) -> Result<bool, Error> {
+    if let Some(available) = prechecked_git {
+        if !available {
+            return Ok(false);
+        }
+        if !crate::worktrees::native_project(app, workspace, project_id).await? {
+            return Err(foreign());
+        }
+        return Ok(true);
+    }
+    #[cfg(test)]
+    let _ = TEST_GIT_PROBE_COUNT.try_with(|count| count.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    #[cfg(test)]
+    if let Ok(Some(available)) = TEST_GIT_AVAILABLE.try_with(|v| *v) {
+        if !available {
+            return Ok(false);
+        }
+        if !crate::worktrees::native_project(app, workspace, project_id).await? {
+            return Err(foreign());
+        }
+        return Ok(true);
+    }
+    if principal.0.is_cancelled() {
+        return Err(crate::auth::unauthorized());
+    }
+    if !app.native.current(endpoint) {
+        return Err(upstream_error());
+    }
+    if !app.workspace(id).is_ok_and(|current| current.id == workspace.id && current.path == workspace.path) {
+        return Err(not_found());
+    }
+    match HOST_GIT_CACHE.peek() {
+        Some(true) => {
+            if !crate::worktrees::native_project(app, workspace, project_id).await? {
+                return Err(foreign());
+            }
+            return Ok(true);
+        }
+        Some(false) => return Ok(false),
+        None => {}
+    }
+    let status = tokio::select! {
+        biased;
+        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
+        _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
+        status = crate::worktrees::native_project_with_git_status(app, workspace, project_id) => status,
+    };
+    match status {
+        crate::worktrees::NativeProjectStatus::FreshMatched => Ok(true),
+        crate::worktrees::NativeProjectStatus::FreshForeign => Err(foreign()),
+        crate::worktrees::NativeProjectStatus::FreshMissingGit => Ok(false),
+        crate::worktrees::NativeProjectStatus::NeedsHostGitProbe { cached_match } => {
+            if !host_git_available_uncached_or_cached(app, endpoint, principal, id, workspace).await? {
+                return Ok(false);
+            }
+            if cached_match == Some(true) { Ok(true) } else { Err(foreign()) }
+        }
+    }
 }
 
 pub(super) struct AuthorizeArgs<'a> {
@@ -593,12 +705,21 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
                 return Ok(SessionListAuth { filter, explicit: true });
             }
             CursorScope::Project(project_id) => {
-                if scope_requires_git
-                    && !resolve_git_available(git_available, app, endpoint, principal, id, workspace).await?
-                {
-                    return Err(foreign());
-                }
-                if !crate::worktrees::native_project(app, workspace, project_id).await? {
+                if scope_requires_git {
+                    if !authorize_project_with_git_check(
+                        git_available,
+                        app,
+                        endpoint,
+                        principal,
+                        id,
+                        workspace,
+                        project_id,
+                    )
+                    .await?
+                    {
+                        return Err(foreign());
+                    }
+                } else if !crate::worktrees::native_project(app, workspace, project_id).await? {
                     return Err(foreign());
                 }
                 let filter = SessionListFilter {
@@ -632,7 +753,8 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
         if subpath.is_some_and(|p| !matches!(p, "" | ".")) || !crate::opencode::valid_id(project_id) {
             return Err(foreign());
         }
-        if !resolve_git_available(git_available, app, endpoint, principal, id, workspace).await? {
+        if !authorize_project_with_git_check(git_available, app, endpoint, principal, id, workspace, project_id).await?
+        {
             if !owns_project_without_git(app, endpoint, principal, id, workspace, project_id).await? {
                 return Err(foreign());
             }
@@ -648,9 +770,6 @@ pub(super) async fn authorize(args: AuthorizeArgs<'_>) -> Result<SessionListAuth
                 .collect();
             target.query_pairs_mut().clear().extend_pairs(kept).append_pair("directory", opened);
             return Ok(SessionListAuth { filter: None, explicit: true });
-        }
-        if !crate::worktrees::native_project(app, workspace, project_id).await? {
-            return Err(foreign());
         }
         return Ok(SessionListAuth {
             filter: Some(SessionListFilter {

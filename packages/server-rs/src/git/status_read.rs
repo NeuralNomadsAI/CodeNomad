@@ -541,15 +541,53 @@ where
     Ok((uc, ws))
 }
 
-async fn new_file(dir: &Path, filter_flags: &[String], p: &str) -> Result<Counts, Error> {
-    let full = dir.join(p);
-    let full = full.to_str().ok_or_else(|| bad("Invalid path"))?;
-    let output =
-        run(dir, &diff_args(filter_flags, &["--numstat"], &["--no-index", "--", "/dev/null", full]), 4096).await?;
-    if !matches!(output.code, 0 | 1) {
-        return Err(bad("Unable to read untracked file"));
-    }
-    Ok(simple(&output.text()).unwrap_or_default())
+async fn sniff_binary_prefix(dir: PathBuf, path: String) -> bool {
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        if crate::files::links::guard(&dir, &path).is_err() {
+            return false;
+        }
+        let target = crate::files::links::target(&dir, &path);
+        let Ok(meta) = std::fs::metadata(&target) else {
+            return false;
+        };
+        if !meta.is_file() {
+            return false;
+        }
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+        }
+        let Ok(mut file) = opts.open(&target) else {
+            return false;
+        };
+        let Ok(opened_meta) = file.metadata() else {
+            return false;
+        };
+        if !opened_meta.is_file() {
+            return false;
+        }
+        let mut buf = [0u8; BINARY_SNIFF_BYTES];
+        let mut total = 0usize;
+        while total < BINARY_SNIFF_BYTES {
+            match file.read(&mut buf[total..]) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if buf[total..total + n].contains(&0) {
+                        return true;
+                    }
+                    total += n;
+                }
+                Err(_) => return false,
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false)
 }
 #[derive(Deserialize)]
 pub struct StatusQuery {
@@ -713,46 +751,87 @@ pub async fn diff(
     })
     .await
     .map_err(|_| bad("Selected path is unavailable"))??;
-    let filter_flags = super::config_guard::filter_disables(&w.path).await?;
-    let mut args = diff_args(&filter_flags, &["--numstat", "--find-renames", "--find-copies"], &[]);
-    if stage {
-        args.push("--cached");
-    }
-    args.extend(["--", &p]);
-    if let Some(old) = &old
-        && old != &p
-    {
-        args.push(old);
-    }
-    let mut binary = simple(&metadata(&w.path, &args).await?);
-    if binary.is_none() && !stage && !working_link {
-        let target_path = crate::files::links::target(&w.path, &p);
-        let is_file = tokio::task::spawn_blocking(move || target_path.is_file()).await.unwrap_or(false);
-        if is_file {
-            binary = Some(new_file(&w.path, &filter_flags, &p).await?);
-        }
-    }
     let mut output = json!({"path":p,"originalPath":old,"scope":q.scope,"before":"","after":"","isBinary":false});
     let image = mime(&p);
+    let current = format!(":./{p}");
+
+    if image.is_none() && !working_link {
+        let filter_flags = super::config_guard::filter_disables(&w.path).await?;
+        let mut args = diff_args(&filter_flags, &["--numstat", "--find-renames", "--find-copies"], &[]);
+        if stage {
+            args.push("--cached");
+        }
+        args.extend(["--", &p]);
+        if let Some(old) = &old
+            && old != &p
+        {
+            args.push(old);
+        }
+        let (before, after) = if stage {
+            let head_rev = format!("HEAD:./{}", old.as_deref().unwrap_or(&p));
+            let (meta_res, before_res, after_res) = tokio::join!(
+                metadata(&w.path, &args),
+                blob(&w.path, &head_rev, "show", TWO_MIB),
+                blob(&w.path, &current, "cat-file", TWO_MIB),
+            );
+            let binary = simple(&meta_res?);
+            if binary.is_some_and(|v| v.2) {
+                output["isBinary"] = json!(true);
+                return Ok(Json(output));
+            }
+            (before_res?, after_res?)
+        } else {
+            let (meta_res, before_res, after_res) = tokio::join!(
+                metadata(&w.path, &args),
+                blob(&w.path, &current, "cat-file", TWO_MIB),
+                working_tree_side(w.path.clone(), p.clone(), TWO_MIB),
+            );
+            let binary = simple(&meta_res?);
+            if binary.is_some_and(|v| v.2) {
+                output["isBinary"] = json!(true);
+                return Ok(Json(output));
+            }
+            if binary.is_none() {
+                if let Ok(Some(bytes)) = &after_res {
+                    if bytes[..bytes.len().min(BINARY_SNIFF_BYTES)].contains(&0) {
+                        output["isBinary"] = json!(true);
+                        return Ok(Json(output));
+                    }
+                } else if after_res.is_err() && sniff_binary_prefix(w.path.clone(), p.clone()).await {
+                    output["isBinary"] = json!(true);
+                    return Ok(Json(output));
+                }
+            }
+            let mut before = before_res?;
+            if before.is_none()
+                && let Some(old) = &old
+            {
+                before = blob(&w.path, &format!(":./{old}"), "cat-file", TWO_MIB).await?;
+            }
+            (before, after_res?)
+        };
+        let output = tokio::task::spawn_blocking(move || {
+            super::sides(&mut output, None, before, after);
+            output
+        })
+        .await
+        .map_err(|_| bad("Selected path is unavailable"))?;
+        app.workspace(&id)?;
+        return Ok(Json(output));
+    }
+
     let regular_bound = if image.is_some() { files::MAX } else { TWO_MIB };
     let (before_link, after_link) = if stage && image.is_some() {
         (git_link(&w.path, old.as_deref().unwrap_or(&p), true).await?, git_link(&w.path, &p, false).await?)
-    } else if !stage && (image.is_some() || working_link) {
+    } else {
         let before = git_link(&w.path, &p, false).await?
             || if let Some(old) = &old { git_link(&w.path, old, false).await? } else { false };
         (before, working_link)
-    } else {
-        (false, false)
     };
     let linked = before_link || after_link;
     let image = image.filter(|_| !linked);
-    if !linked && image.is_none() && binary.is_some_and(|v| v.2) {
-        output["isBinary"] = json!(true);
-        return Ok(Json(output));
-    }
     let before_bound = if before_link { TWO_MIB } else { regular_bound };
     let after_bound = if after_link { TWO_MIB } else { regular_bound };
-    let current = format!(":./{p}");
     let mut before = if stage {
         blob(&w.path, &format!("HEAD:./{}", old.as_deref().unwrap_or(&p)), "show", before_bound).await?
     } else {

@@ -950,3 +950,48 @@ async fn live_host_git_probe_caches_spawns_and_invalidation_forces_reprobe() {
     assert!(third);
     assert_eq!(super::test_host_git_spawn_count() - before, 2, "invalidation must force a fresh git --version spawn");
 }
+
+#[tokio::test]
+async fn cold_project_session_list_avoids_redundant_git_version_and_warms_host_git_cache() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("session-list-cold-project-no-git-version").await;
+
+    super::invalidate_host_git_cache();
+    assert!(!crate::worktrees::is_inventory_warm(&h.app, &h.ws), "inventory cache must start cold");
+    let spawns_before = super::test_host_git_spawn_count();
+
+    let send_live = |suffix: &str| {
+        let app = h.app.clone();
+        let uri = format!("{}{suffix}", h.ws.proxy_path);
+        async move {
+            let mut req = Request::builder().method(Method::GET).uri(uri).body(Body::empty()).unwrap();
+            req.extensions_mut().insert(Principal(CancellationToken::new()));
+            let resp = match super::super::relay(State(app), req).await {
+                Ok(resp) => resp,
+                Err(err) => err.into_response(),
+            };
+            resp.status()
+        }
+    };
+
+    // 1. Cold `GET /api/session?project=proj_owned` proves Git via the fresh worktree scan
+    //    without spawning a separate `git --version`, and populates `HOST_GIT_CACHE`.
+    assert_eq!(send_live("/api/session?project=proj_owned").await, Status::OK);
+    assert_eq!(
+        super::test_host_git_spawn_count(),
+        spawns_before,
+        "cold project session list must not spawn a redundant git --version"
+    );
+    assert_eq!(super::HOST_GIT_CACHE.cached(), Some(true), "successful worktree Git probe must warm HOST_GIT_CACHE");
+
+    // 2. If `HOST_GIT_CACHE` is explicitly invalidated while the worktree cache stays warm,
+    //    the next project session list still probes live host Git availability.
+    super::invalidate_host_git_cache();
+    assert!(crate::worktrees::is_inventory_warm(&h.app, &h.ws));
+    assert_eq!(send_live("/api/session?project=proj_owned").await, Status::OK);
+    assert_eq!(
+        super::test_host_git_spawn_count(),
+        spawns_before + 1,
+        "invalidated HOST_GIT_CACHE with warm worktree snapshot must re-probe live host Git"
+    );
+}

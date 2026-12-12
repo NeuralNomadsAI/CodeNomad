@@ -17,8 +17,10 @@ pub(crate) use cache::{
 pub(super) use cache::{
     authority_revision, event_revision, history_catalogue, http_list, media_http_read, receipt_catalogue, revision,
 };
+pub(crate) use config as config_watch;
+use futures_util::future::BoxFuture;
 pub use layout::readable_checkout;
-pub(super) use layout::{CONFIG_CHANGED_ERROR, inventory_read};
+pub(super) use layout::{CONFIG_CHANGED_ERROR, inventory_read, precheck_root, probe_root_checkout_with_pre};
 pub(crate) use layout::{Physical, RootCheckout, probe_root_checkout};
 use layout::{checkout, config_changed_error, git_layout_gone};
 use serde_json::{Value, json};
@@ -105,6 +107,99 @@ struct Root {
     local: Physical,
     main: Physical,
 }
+
+pub(super) enum PrefetchedRefresh {
+    InFlight(BoxFuture<'static, Result<Duration, Error>>),
+    Done(Result<Duration, Error>),
+}
+
+pub(super) enum PrefetchedNative {
+    LocationInFlight(BoxFuture<'static, Result<(Value, Duration), Error>>),
+    LocationDone { here: Result<(Value, Duration), Error>, refresh: Option<PrefetchedRefresh> },
+}
+
+pub(super) fn start_prefetched_location(
+    ctx: &ScanContext,
+    w: &Workspace,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    deadline: tokio::time::Instant,
+    phases: &ScanPhases,
+) -> Option<BoxFuture<'static, Result<(Value, Duration), Error>>> {
+    let native_dir = w.location["directory"].as_str()?.to_owned();
+    let ctx = ctx.clone();
+    let w = w.clone();
+    let endpoint = Arc::clone(endpoint);
+    Some(Box::pin(ScanPhases::sibling(Some(phases), Phase::Location, async move {
+        let timeout = remaining_budget(deadline)?;
+        let started = std::time::Instant::now();
+        let here = catalogue_native(
+            &ctx,
+            &w,
+            Some(&endpoint),
+            Method::GET,
+            "/api/location",
+            &[("location[directory]", native_dir.as_str())],
+            None,
+            128 * 1024,
+            timeout,
+        )
+        .await?;
+        Ok::<_, Error>((here, started.elapsed()))
+    })))
+}
+
+pub(super) async fn maybe_start_prefetched_refresh(
+    ctx: &ScanContext,
+    w: &Workspace,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    here: &Value,
+    deadline: tokio::time::Instant,
+    phases: &ScanPhases,
+) -> Option<BoxFuture<'static, Result<Duration, Error>>> {
+    if !w.path.starts_with(&ctx.scope) {
+        return None;
+    }
+    let project = here["project"]["id"].as_str().filter(|p| crate::opencode::valid_id(p))?.to_owned();
+    let main_raw = here["project"]["canonical"].as_str()?.to_owned();
+    let here_dir_raw = here["directory"].as_str()?.to_owned();
+    let expected_path = w.path.clone();
+    let scope = ctx.scope.clone();
+    let safe = inventory_read(move || {
+        physical(&here_dir_raw).as_ref() == Some(&expected_path)
+            && physical(&main_raw).is_some_and(|main_path| main_path.starts_with(&scope))
+    })
+    .await
+    .unwrap_or(false);
+    if !safe {
+        return None;
+    }
+    let ctx = ctx.clone();
+    let w = w.clone();
+    let endpoint = Arc::clone(endpoint);
+    Some(Box::pin(ScanPhases::sibling(Some(phases), Phase::NativeRefresh, async move {
+        let started = std::time::Instant::now();
+        let refresh_budget = remaining_budget(deadline)?.min(REFRESH_TIMEOUT);
+        catalogue_native(
+            &ctx,
+            &w,
+            Some(&endpoint),
+            Method::POST,
+            "/api/worktree/refresh",
+            &[],
+            Some(json!({"projectID": project})),
+            16384,
+            refresh_budget,
+        )
+        .await?;
+        // Give the SSE bridge task a turn to process any `worktree.updated` emitted by this
+        // `POST /api/worktree/refresh`, then record the post-refresh epoch immediately so an
+        // error before `GET /api/worktree` cannot self-invalidate and bypass error backoff.
+        tokio::task::yield_now().await;
+        let observed = cache::advance_refresh_epoch(&ctx.cache, ctx.refresh_flight);
+        ctx.observed_epoch.fetch_max(observed, Ordering::Relaxed);
+        Ok::<_, Error>(started.elapsed())
+    })))
+}
 async fn catalogue_native(
     ctx: &ScanContext,
     w: &Workspace,
@@ -134,77 +229,13 @@ async fn catalogue_native(
     current().then_some(result).ok_or_else(|| native_error())
 }
 
-async fn root_at(
+async fn root_from_location(
     ctx: &ScanContext,
     w: &Workspace,
     scoped: bool,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
-    timeout: std::time::Duration,
-    prechecked_local: Option<Physical>,
-    mut phases: Option<&mut ScanPhases>,
+    local: Physical,
+    here: Value,
 ) -> Result<Root, Error> {
-    let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;
-    let (here, local) = match prechecked_local {
-        Some(local) => {
-            if let Some(p) = phases.as_deref_mut() {
-                p.enter(Phase::Location);
-            }
-            let here = catalogue_native(
-                ctx,
-                w,
-                endpoint,
-                Method::GET,
-                "/api/location",
-                &[("location[directory]", native_dir)],
-                None,
-                128 * 1024,
-                timeout,
-            )
-            .await?;
-            if let Some(p) = phases.as_deref_mut() {
-                p.enter(Phase::RootProof);
-            }
-            (here, local)
-        }
-        None => {
-            if let Some(p) = phases.as_deref_mut() {
-                p.enter(Phase::Location);
-            }
-            let location_fut = async {
-                let started = std::time::Instant::now();
-                let res = catalogue_native(
-                    ctx,
-                    w,
-                    endpoint,
-                    Method::GET,
-                    "/api/location",
-                    &[("location[directory]", native_dir)],
-                    None,
-                    128 * 1024,
-                    timeout,
-                )
-                .await?;
-                Ok::<_, Error>((res, started.elapsed()))
-            };
-            let checkout_fut = ScanPhases::sibling(phases.as_deref(), Phase::RootProof, async {
-                let started = std::time::Instant::now();
-                let res = checkout(&w.path).await?;
-                Ok::<_, Error>((res, started.elapsed()))
-            });
-            match tokio::try_join!(Box::pin(location_fut), Box::pin(checkout_fut)) {
-                Ok(((here, loc_elapsed), (local, chk_elapsed))) => {
-                    if let Some(p) = phases.as_deref_mut() {
-                        p.clear_active();
-                        p.record(Phase::Location, loc_elapsed);
-                        p.record(Phase::RootProof, chk_elapsed);
-                        p.enter(Phase::RootProof);
-                    }
-                    (here, local)
-                }
-                Err(err) => return Err(err),
-            }
-        }
-    };
     let project =
         here["project"]["id"].as_str().filter(|p| crate::opencode::valid_id(p)).ok_or_else(|| native_error())?;
     let main_raw = here["project"]["canonical"].as_str().map(str::to_owned).ok_or_else(|| native_error())?;
@@ -238,6 +269,105 @@ async fn root_at(
         return Err(native_error());
     }
     Ok(Root { project: project.into(), local, main })
+}
+
+async fn root_at(
+    ctx: &ScanContext,
+    w: &Workspace,
+    scoped: bool,
+    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    timeout: std::time::Duration,
+    prechecked_local: Option<Physical>,
+    phases: Option<&mut ScanPhases>,
+) -> Result<Root, Error> {
+    root_at_with_prefetched(ctx, w, scoped, endpoint, timeout, prechecked_local, None, phases).await
+}
+
+async fn root_at_with_prefetched(
+    ctx: &ScanContext,
+    w: &Workspace,
+    scoped: bool,
+    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    timeout: std::time::Duration,
+    prechecked_local: Option<Physical>,
+    prefetched_location: Option<BoxFuture<'static, Result<(Value, Duration), Error>>>,
+    mut phases: Option<&mut ScanPhases>,
+) -> Result<Root, Error> {
+    let native_dir = w.location["directory"].as_str().ok_or_else(|| native_error())?;
+    let (here, local) = match prechecked_local {
+        Some(local) => {
+            let here = if let Some(loc_fut) = prefetched_location {
+                let (here, loc_elapsed) = loc_fut.await?;
+                if let Some(p) = phases.as_deref_mut() {
+                    p.record(Phase::Location, loc_elapsed);
+                }
+                here
+            } else {
+                if let Some(p) = phases.as_deref_mut() {
+                    p.enter(Phase::Location);
+                }
+                catalogue_native(
+                    ctx,
+                    w,
+                    endpoint,
+                    Method::GET,
+                    "/api/location",
+                    &[("location[directory]", native_dir)],
+                    None,
+                    128 * 1024,
+                    timeout,
+                )
+                .await?
+            };
+            if let Some(p) = phases.as_deref_mut() {
+                p.enter(Phase::RootProof);
+            }
+            (here, local)
+        }
+        None => {
+            if let Some(p) = phases.as_deref_mut() {
+                p.enter(Phase::Location);
+            }
+            let location_fut = async {
+                if let Some(loc_fut) = prefetched_location {
+                    loc_fut.await
+                } else {
+                    let started = std::time::Instant::now();
+                    let res = catalogue_native(
+                        ctx,
+                        w,
+                        endpoint,
+                        Method::GET,
+                        "/api/location",
+                        &[("location[directory]", native_dir)],
+                        None,
+                        128 * 1024,
+                        timeout,
+                    )
+                    .await?;
+                    Ok::<_, Error>((res, started.elapsed()))
+                }
+            };
+            let checkout_fut = ScanPhases::sibling(phases.as_deref(), Phase::RootProof, async {
+                let started = std::time::Instant::now();
+                let res = checkout(&w.path).await?;
+                Ok::<_, Error>((res, started.elapsed()))
+            });
+            match tokio::try_join!(Box::pin(location_fut), Box::pin(checkout_fut)) {
+                Ok(((here, loc_elapsed), (local, chk_elapsed))) => {
+                    if let Some(p) = phases.as_deref_mut() {
+                        p.clear_active();
+                        p.record(Phase::Location, loc_elapsed);
+                        p.record(Phase::RootProof, chk_elapsed);
+                        p.enter(Phase::RootProof);
+                    }
+                    (here, local)
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    };
+    root_from_location(ctx, w, scoped, local, here).await
 }
 /// Root-only session mutations need the opened checkout's proof, independent of sibling inventory size.
 pub(crate) async fn root_supported_with(
@@ -433,6 +563,7 @@ async fn resolve_root_and_config(
     endpoint: Option<&Arc<crate::opencode::Endpoint>>,
     deadline: tokio::time::Instant,
     prechecked_local: Option<Physical>,
+    prefetched: Option<PrefetchedNative>,
     phases: &mut ScanPhases,
 ) -> Result<(Root, config::EffectiveConfig), Error> {
     match prechecked_local {
@@ -442,6 +573,62 @@ async fn resolve_root_and_config(
                     && pre_local.admin.starts_with(&ctx.scope)
                     && pre_local.common.starts_with(&ctx.scope)) =>
         {
+            let prefetched_loc = match prefetched {
+                Some(PrefetchedNative::LocationDone { here, refresh }) => {
+                    let (here, loc_elapsed) = here?;
+                    phases.record(Phase::Location, loc_elapsed);
+                    let cfg_root = pre_local.root.clone();
+                    let cfg_common = pre_local.common.clone();
+                    let cfg_admin = pre_local.admin.clone();
+                    let config_fut = ScanPhases::sibling(Some(phases), Phase::ConfigBefore, async {
+                        let started = std::time::Instant::now();
+                        let cfg = config::EffectiveConfig::load(&cfg_root, &cfg_common, &cfg_admin).await?;
+                        Ok::<_, Error>((cfg, started.elapsed()))
+                    });
+                    let root_fut = ScanPhases::sibling(Some(phases), Phase::RootProof, async {
+                        let started = std::time::Instant::now();
+                        let root = root_from_location(ctx, w, scoped, pre_local, here).await?;
+                        Ok::<_, Error>((root, started.elapsed()))
+                    });
+                    return if read == CatalogueRead::Refresh {
+                        match refresh {
+                            Some(PrefetchedRefresh::InFlight(refresh_fut)) => {
+                                let ((root, root_elapsed), (cfg, cfg_elapsed), refresh_elapsed) =
+                                    tokio::try_join!(Box::pin(root_fut), Box::pin(config_fut), refresh_fut)?;
+                                phases.record(Phase::RootProof, root_elapsed);
+                                phases.record(Phase::ConfigBefore, cfg_elapsed);
+                                phases.record(Phase::NativeRefresh, refresh_elapsed);
+                                Ok((root, cfg))
+                            }
+                            Some(PrefetchedRefresh::Done(refresh_res)) => {
+                                let ((root, root_elapsed), (cfg, cfg_elapsed)) =
+                                    tokio::try_join!(Box::pin(root_fut), Box::pin(config_fut))?;
+                                phases.record(Phase::RootProof, root_elapsed);
+                                phases.record(Phase::ConfigBefore, cfg_elapsed);
+                                let refresh_elapsed = refresh_res?;
+                                phases.record(Phase::NativeRefresh, refresh_elapsed);
+                                Ok((root, cfg))
+                            }
+                            None => {
+                                let ((root, root_elapsed), (cfg, cfg_elapsed)) =
+                                    tokio::try_join!(Box::pin(root_fut), Box::pin(config_fut))?;
+                                phases.record(Phase::RootProof, root_elapsed);
+                                phases.record(Phase::ConfigBefore, cfg_elapsed);
+                                refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases).await?;
+                                Ok((root, cfg))
+                            }
+                        }
+                    } else {
+                        let ((root, root_elapsed), (cfg, cfg_elapsed)) =
+                            tokio::try_join!(Box::pin(root_fut), Box::pin(config_fut))?;
+                        phases.record(Phase::RootProof, root_elapsed);
+                        phases.record(Phase::ConfigBefore, cfg_elapsed);
+                        Ok((root, cfg))
+                    };
+                }
+                Some(PrefetchedNative::LocationInFlight(fut)) => Some(fut),
+                None => None,
+            };
             let cfg_root = pre_local.root.clone();
             let cfg_common = pre_local.common.clone();
             let cfg_admin = pre_local.admin.clone();
@@ -450,13 +637,14 @@ async fn resolve_root_and_config(
                 let cfg = config::EffectiveConfig::load(&cfg_root, &cfg_common, &cfg_admin).await?;
                 Ok::<_, Error>((cfg, started.elapsed()))
             }));
-            let mut root_fut = Box::pin(root_at(
+            let mut root_fut = Box::pin(root_at_with_prefetched(
                 ctx,
                 w,
                 scoped,
                 endpoint,
                 remaining_budget(deadline)?,
                 Some(pre_local),
+                prefetched_loc,
                 Some(&mut *phases),
             ));
             enum First {
@@ -506,9 +694,42 @@ async fn resolve_root_and_config(
             }
         }
         prechecked => {
-            let root =
-                root_at(ctx, w, scoped, endpoint, remaining_budget(deadline)?, prechecked, Some(&mut *phases)).await?;
-            phases.leave();
+            let (root, prefetched_refresh) = match prefetched {
+                Some(PrefetchedNative::LocationDone { here, refresh }) => {
+                    let (here, loc_elapsed) = here?;
+                    phases.record(Phase::Location, loc_elapsed);
+                    let local = match prechecked {
+                        Some(local) => local,
+                        None => checkout(&w.path).await?,
+                    };
+                    phases.enter(Phase::RootProof);
+                    let root = root_from_location(ctx, w, scoped, local, here).await?;
+                    phases.leave();
+                    (root, refresh)
+                }
+                Some(PrefetchedNative::LocationInFlight(loc_fut)) => {
+                    let root = root_at_with_prefetched(
+                        ctx,
+                        w,
+                        scoped,
+                        endpoint,
+                        remaining_budget(deadline)?,
+                        prechecked,
+                        Some(loc_fut),
+                        Some(&mut *phases),
+                    )
+                    .await?;
+                    phases.leave();
+                    (root, None)
+                }
+                None => {
+                    let root =
+                        root_at(ctx, w, scoped, endpoint, remaining_budget(deadline)?, prechecked, Some(&mut *phases))
+                            .await?;
+                    phases.leave();
+                    (root, None)
+                }
+            };
             let config = if read == CatalogueRead::Refresh {
                 let config_fut = ScanPhases::sibling(Some(phases), Phase::ConfigBefore, async {
                     let started = std::time::Instant::now();
@@ -516,10 +737,28 @@ async fn resolve_root_and_config(
                         config::EffectiveConfig::load(&root.local.root, &root.local.common, &root.local.admin).await?;
                     Ok::<_, Error>((cfg, started.elapsed()))
                 });
-                let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
-                let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), Box::pin(config_fut))?;
-                phases.record(Phase::ConfigBefore, cfg_elapsed);
-                cfg
+                match prefetched_refresh {
+                    Some(PrefetchedRefresh::InFlight(refresh_fut)) => {
+                        let (refresh_elapsed, (cfg, cfg_elapsed)) =
+                            tokio::try_join!(refresh_fut, Box::pin(config_fut))?;
+                        phases.record(Phase::NativeRefresh, refresh_elapsed);
+                        phases.record(Phase::ConfigBefore, cfg_elapsed);
+                        cfg
+                    }
+                    Some(PrefetchedRefresh::Done(refresh_res)) => {
+                        let refresh_elapsed = refresh_res?;
+                        phases.record(Phase::NativeRefresh, refresh_elapsed);
+                        let (cfg, cfg_elapsed) = config_fut.await?;
+                        phases.record(Phase::ConfigBefore, cfg_elapsed);
+                        cfg
+                    }
+                    None => {
+                        let refresh_fut = refresh_native_worktrees(ctx, w, endpoint, &root.project, deadline, phases);
+                        let (_, (cfg, cfg_elapsed)) = tokio::try_join!(Box::pin(refresh_fut), Box::pin(config_fut))?;
+                        phases.record(Phase::ConfigBefore, cfg_elapsed);
+                        cfg
+                    }
+                }
             } else {
                 phases.enter(Phase::ConfigBefore);
                 let cfg =
@@ -563,31 +802,44 @@ async fn fetch_worktree_candidates(
     let remaining = remaining_budget(deadline)?;
     let observation = cache::next_observation();
     phases.enter(Phase::NativeList);
-    let entries = catalogue_native(
-        ctx,
-        w,
-        endpoint,
-        Method::GET,
-        "/api/worktree",
-        &[("projectID", project)],
-        None,
-        4 << 20,
-        remaining,
-    )
-    .await;
-    drop(listing);
-    let entries = entries?;
-    #[cfg(test)]
-    cache::after_native_list().await;
+    let native_list_fut = async move {
+        let started = std::time::Instant::now();
+        let entries = catalogue_native(
+            ctx,
+            w,
+            endpoint,
+            Method::GET,
+            "/api/worktree",
+            &[("projectID", project)],
+            None,
+            4 << 20,
+            remaining,
+        )
+        .await;
+        drop(listing);
+        let elapsed = started.elapsed();
+        let entries = entries?;
+        #[cfg(test)]
+        cache::after_native_list().await;
+        Ok::<_, Error>((entries, elapsed))
+    };
+    let git_list_fut = ScanPhases::sibling(Some(phases), Phase::GitWorktreeList, async {
+        let started = std::time::Instant::now();
+        let text =
+            crate::git::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
+        Ok::<_, Error>((text, started.elapsed()))
+    });
+    let ((entries, native_elapsed), (annotations, git_elapsed)) =
+        tokio::try_join!(Box::pin(native_list_fut), Box::pin(git_list_fut))?;
+    phases.clear_active();
+    phases.record(Phase::NativeList, native_elapsed);
+    phases.record(Phase::GitWorktreeList, git_elapsed);
     let entries = entries.as_array().ok_or_else(|| native_error())?;
     phases.entries = entries.len();
     let service_roots: Vec<String> = entries
         .iter()
         .map(|entry| entry["directory"].as_str().map(str::to_owned).ok_or_else(|| native_error()))
         .collect::<Result<Vec<_>, _>>()?;
-    phases.enter(Phase::GitWorktreeList);
-    let annotations =
-        crate::git::run_probe(main_root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
     phases.enter(Phase::Resolve);
     let scope_for_resolve = ctx.scope.clone();
     let local_root = local_root.to_path_buf();
@@ -850,13 +1102,36 @@ async fn catalogue_in_at_timed(
     prechecked_local: Option<Physical>,
     phases: &mut ScanPhases,
 ) -> Result<Catalogue, Error> {
+    catalogue_in_at_timed_with_prefetch(ctx, w, read, scoped, endpoint, timeout, prechecked_local, None, phases).await
+}
+
+async fn catalogue_in_at_timed_with_prefetch(
+    ctx: &ScanContext,
+    w: &Workspace,
+    read: CatalogueRead,
+    scoped: bool,
+    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    timeout: std::time::Duration,
+    prechecked_local: Option<Physical>,
+    prefetched: Option<PrefetchedNative>,
+    phases: &mut ScanPhases,
+) -> Result<Catalogue, Error> {
     let deadline = tokio::time::Instant::now() + timeout;
     let outcome = tokio::time::timeout_at(
         deadline,
         Box::pin(async {
-            let (Root { project, local, main }, config) =
-                Box::pin(resolve_root_and_config(ctx, w, read, scoped, endpoint, deadline, prechecked_local, phases))
-                    .await?;
+            let (Root { project, local, main }, config) = Box::pin(resolve_root_and_config(
+                ctx,
+                w,
+                read,
+                scoped,
+                endpoint,
+                deadline,
+                prechecked_local,
+                prefetched,
+                phases,
+            ))
+            .await?;
             #[cfg(test)]
             if ctx.cache.lock().unwrap().test_fail_after_refresh {
                 return Err(native_error());

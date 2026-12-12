@@ -8,7 +8,7 @@ mod inventory;
 pub mod linked;
 pub mod ownership;
 
-pub(crate) use inventory::{Physical, ScopeRoot, emit_git_changed, scope_root};
+pub(crate) use inventory::{Physical, ScopeRoot, config_watch, emit_git_changed, scope_root};
 
 pub(crate) fn inventory_revision(app: &App) -> u64 {
     inventory::revision(app)
@@ -189,9 +189,25 @@ pub async fn exact_root_supported(app: &App, workspace: &Workspace) -> Result<bo
     }
 }
 
-pub async fn native_project(app: &App, workspace: &Workspace, project: &str) -> Result<bool, Error> {
+pub(crate) enum NativeProjectStatus {
+    /// Fresh inventory scan (`from_cache == false`) proved host Git is present and project matches.
+    FreshMatched,
+    /// Fresh inventory scan (`from_cache == false`) proved host Git is present and project does not match (or NonGit).
+    FreshForeign,
+    /// Fresh inventory scan (`from_cache == false`) proved host Git is missing (`RootCheckout::MissingGit`).
+    FreshMissingGit,
+    /// Worktree inventory was already cached (`from_cache == true`) or the scan failed; caller
+    /// must verify live host Git availability separately when `HOST_GIT_CACHE` is cold.
+    NeedsHostGitProbe { cached_match: Option<bool> },
+}
+
+pub(crate) async fn native_project_with_git_status(
+    app: &App,
+    workspace: &Workspace,
+    project: &str,
+) -> NativeProjectStatus {
     if !crate::opencode::valid_id(project) || project == "global" {
-        return Ok(false);
+        return NativeProjectStatus::FreshForeign;
     }
     let hit = match crate::automation::diagnostics::suppress(inventory::http_read(
         app,
@@ -201,33 +217,91 @@ pub async fn native_project(app: &App, workspace: &Workspace, project: &str) -> 
     .await
     {
         Ok(hit) => hit,
-        Err(_) => return Ok(false),
+        Err(_) => return NativeProjectStatus::NeedsHostGitProbe { cached_match: None },
     };
     let check_live = |cat: &std::sync::Arc<linked::Catalogue>, path: &std::path::Path| {
         let cat = std::sync::Arc::clone(cat);
         let path = path.to_path_buf();
         tokio::task::spawn_blocking(move || cat.root_live_for(&path))
     };
-    if let inventory::HttpSnapshot::Git(cat) = hit.snapshot {
-        let live = !hit.from_cache || check_live(&cat, &workspace.path).await.unwrap_or(false);
-        if live {
-            if cat.project == project {
-                return Ok(true);
+    match hit.snapshot {
+        inventory::HttpSnapshot::Git(cat) => {
+            let live = !hit.from_cache || check_live(&cat, &workspace.path).await.unwrap_or(false);
+            if live {
+                if cat.project == project {
+                    return if hit.from_cache {
+                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(true) }
+                    } else {
+                        NativeProjectStatus::FreshMatched
+                    };
+                }
+                if !hit.from_cache || hit.refreshed_on_miss {
+                    return if hit.from_cache {
+                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
+                    } else {
+                        NativeProjectStatus::FreshForeign
+                    };
+                }
             }
-            if !hit.from_cache || hit.refreshed_on_miss {
-                return Ok(false);
+            let retry_mode =
+                if live { inventory::ReadMode::RefreshOnMiss(hit.generation) } else { inventory::ReadMode::Fresh };
+            let refreshed = match crate::automation::diagnostics::suppress(inventory::http_read(
+                app, workspace, retry_mode,
+            ))
+            .await
+            {
+                Ok(res) => res,
+                Err(_) => return NativeProjectStatus::NeedsHostGitProbe { cached_match: None },
+            };
+            match refreshed.snapshot {
+                inventory::HttpSnapshot::Git(c) => {
+                    let matched = c.project == project;
+                    if refreshed.from_cache {
+                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(matched) }
+                    } else if matched {
+                        NativeProjectStatus::FreshMatched
+                    } else {
+                        NativeProjectStatus::FreshForeign
+                    }
+                }
+                inventory::HttpSnapshot::MissingGit => {
+                    if refreshed.from_cache {
+                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
+                    } else {
+                        NativeProjectStatus::FreshMissingGit
+                    }
+                }
+                inventory::HttpSnapshot::NonGit => {
+                    if refreshed.from_cache {
+                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
+                    } else {
+                        NativeProjectStatus::FreshForeign
+                    }
+                }
             }
         }
-        let retry_mode =
-            if live { inventory::ReadMode::RefreshOnMiss(hit.generation) } else { inventory::ReadMode::Fresh };
-        let refreshed =
-            match crate::automation::diagnostics::suppress(inventory::http_read(app, workspace, retry_mode)).await {
-                Ok(res) => res,
-                Err(_) => return Ok(false),
-            };
-        return Ok(refreshed.snapshot.catalogue().is_some_and(|c| c.project == project));
+        inventory::HttpSnapshot::MissingGit => {
+            if hit.from_cache {
+                NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
+            } else {
+                NativeProjectStatus::FreshMissingGit
+            }
+        }
+        inventory::HttpSnapshot::NonGit => {
+            if hit.from_cache {
+                NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
+            } else {
+                NativeProjectStatus::FreshForeign
+            }
+        }
     }
-    Ok(false)
+}
+
+pub async fn native_project(app: &App, workspace: &Workspace, project: &str) -> Result<bool, Error> {
+    Ok(matches!(
+        native_project_with_git_status(app, workspace, project).await,
+        NativeProjectStatus::FreshMatched | NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(true) }
+    ))
 }
 
 pub async fn list(

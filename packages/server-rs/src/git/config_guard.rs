@@ -8,19 +8,142 @@
 //! and `GIT_NO_LAZY_FETCH=1`.
 use super::{bad, run};
 use crate::Error;
-use std::path::Path;
+use crate::worktrees::config_watch::{
+    ConfigEnvSnapshot, ConfigStamp, candidate_config_paths, include_if_condition_is_watch_safe, is_null_device,
+    pre_config_stamps, resolve_include_target, resolve_origin_path, stamp_all, stamps_match,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    ffi::OsString,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
+};
 
-/// Collect `-c filter.<name>.{clean,smudge,process,required}` overrides disabling every
-/// filter driver defined in effective Git configuration across all scopes (system,
-/// `~/.gitconfig`, XDG global, local, `config.worktree`, and includes) so passive
-/// working-tree reads never invoke external filter commands referenced by `.gitattributes`.
-/// Limit: Git has no single-process `--no-filters` flag that preserves `.gitattributes`
-/// `text`/`eol`/`binary` semantics; upgrade to a native flag if Git adds one.
-pub async fn filter_disables(dir: &Path) -> Result<Vec<String>, Error> {
-    let args = ["config", "--show-scope", "--includes", "--name-only", "-z", "--list"];
-    let out = run(dir, &args, 256 * 1024).await?.ok()?;
-    let mut names = std::collections::BTreeSet::new();
-    collect_filter_names(&out.text(), &mut names)?;
+const FILTER_CACHE_CAP: usize = 32;
+const MAX_FILTER_CONFIG_BYTES: usize = 4 << 20;
+
+#[derive(Clone, PartialEq, Eq)]
+struct GuardEnv {
+    config: ConfigEnvSnapshot,
+    ceiling: Option<OsString>,
+    path: Option<OsString>,
+    #[cfg(test)]
+    dubious_root: Option<OsString>,
+}
+
+impl GuardEnv {
+    fn current() -> Self {
+        Self {
+            config: ConfigEnvSnapshot::current(),
+            ceiling: std::env::var_os("GIT_CEILING_DIRECTORIES"),
+            path: std::env::var_os("PATH"),
+            #[cfg(test)]
+            dubious_root: std::env::var_os("CNRS_TEST_DUBIOUS_CHECKOUT_ROOT"),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct CachedFilters {
+    env: GuardEnv,
+    common: PathBuf,
+    admin: PathBuf,
+    files: Vec<(PathBuf, Option<ConfigStamp>)>,
+    /// `Some(flags)` when every watched path was pre-stamped before `git config` and verified
+    /// unchanged afterward; `None` remembers newly discovered include paths so the next call
+    /// can pre-stamp them without a TOCTOU window.
+    flags: Option<Vec<String>>,
+}
+
+struct MissContext {
+    canonical: PathBuf,
+    env: GuardEnv,
+    common: PathBuf,
+    admin: PathBuf,
+    base_paths: Vec<PathBuf>,
+    pre_stamps: Option<BTreeMap<PathBuf, Option<ConfigStamp>>>,
+}
+
+enum Lookup {
+    Hit(Vec<String>),
+    Miss(Option<MissContext>),
+}
+
+static FILTER_CACHE: LazyLock<Mutex<VecDeque<(PathBuf, CachedFilters)>>> =
+    LazyLock::new(|| Mutex::new(VecDeque::new()));
+
+#[cfg(test)]
+fn clear_filter_cache() {
+    FILTER_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+fn lookup_or_prepare(dir: &Path) -> Lookup {
+    let Ok(canonical) = dunce::canonicalize(dir) else {
+        return Lookup::Miss(None);
+    };
+    let env = GuardEnv::current();
+    let Some((common, admin, _)) = pre_config_stamps(&canonical, false) else {
+        return Lookup::Miss(None);
+    };
+    let existing = {
+        let guard = FILTER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        guard.iter().find(|(k, _)| k == &canonical).map(|(_, v)| v.clone())
+    };
+    if let Some(entry) = &existing
+        && entry.env == env
+        && entry.common == common
+        && entry.admin == admin
+        && let Some(flags) = &entry.flags
+        && stamps_match(&entry.files)
+    {
+        let mut guard = FILTER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = guard.iter().position(|(k, _)| k == &canonical)
+            && let Some(item) = guard.remove(pos)
+        {
+            guard.push_back(item);
+        }
+        return Lookup::Hit(flags.clone());
+    }
+    let base_paths = candidate_config_paths(&common, &admin, &env.config);
+    let mut pre_paths = BTreeSet::new();
+    if let Some(paths) = &base_paths {
+        pre_paths.extend(paths.iter().cloned());
+    }
+    if let Some(entry) = &existing
+        && entry.env == env
+        && entry.common == common
+        && entry.admin == admin
+    {
+        pre_paths.extend(entry.files.iter().map(|(p, _)| p.clone()));
+    }
+    let pre_stamps = if base_paths.is_some() {
+        let ordered: Vec<PathBuf> = pre_paths.into_iter().collect();
+        stamp_all(&ordered)
+    } else {
+        None
+    };
+    Lookup::Miss(Some(MissContext {
+        canonical,
+        env,
+        common,
+        admin,
+        base_paths: base_paths.unwrap_or_default(),
+        pre_stamps,
+    }))
+}
+
+fn record_filter_key(key: &str, out: &mut BTreeSet<String>) {
+    let Some((section, rest)) = key.split_once('.') else { return };
+    if !section.eq_ignore_ascii_case("filter") {
+        return;
+    }
+    let Some((name, _var)) = rest.rsplit_once('.') else { return };
+    if !name.is_empty() && !name.contains(['\0', '\n', '\r']) {
+        out.insert(name.to_owned());
+    }
+}
+
+fn build_filter_flags(names: BTreeSet<String>) -> Vec<String> {
     let mut flags = Vec::with_capacity(names.len() * 8);
     for name in names {
         flags.push("-c".into());
@@ -32,24 +155,155 @@ pub async fn filter_disables(dir: &Path) -> Result<Vec<String>, Error> {
         flags.push("-c".into());
         flags.push(format!("filter.{name}.required=false"));
     }
+    flags
+}
+
+/// Parse `git config --show-origin --show-scope --includes --null --list` output, collecting
+/// filter driver names and all config files whose stamps must remain unchanged to reuse them.
+/// Returns `Ok(watch_ok)` where `watch_ok == false` fails closed (disables caching).
+fn parse_origin_listing(
+    listing: &str,
+    root: Option<&Path>,
+    env: Option<&ConfigEnvSnapshot>,
+    watched_paths: &mut BTreeSet<PathBuf>,
+    names: &mut BTreeSet<String>,
+) -> Result<bool, Error> {
+    let mut watch_ok = root.is_some() && env.is_some();
+    let mut parts = listing.split_terminator('\0');
+    while let Some(scope) = parts.next() {
+        if scope.is_empty() {
+            return Err(bad("Git configuration could not be read"));
+        }
+        let origin = parts.next().ok_or_else(|| bad("Git configuration could not be read"))?;
+        let entry = parts.next().ok_or_else(|| bad("Git configuration could not be read"))?;
+        let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+        let origin_path = if origin == "command line:" {
+            None
+        } else if let Some(file_path) = origin.strip_prefix("file:") {
+            if is_null_device(Path::new(file_path)) {
+                None
+            } else if let Some(resolved) = root.and_then(|r| resolve_origin_path(r, file_path)) {
+                watched_paths.insert(resolved.clone());
+                Some(resolved)
+            } else {
+                watch_ok = false;
+                None
+            }
+        } else {
+            watch_ok = false;
+            None
+        };
+
+        if key.eq_ignore_ascii_case("include.path") {
+            if is_null_device(Path::new(value)) {
+                // Including the null device cannot load any configuration.
+            } else if let Some(target) = env.and_then(|e| resolve_include_target(origin_path.as_deref(), value, e)) {
+                watched_paths.insert(target);
+            } else {
+                watch_ok = false;
+            }
+        } else if key.as_bytes().get(..10).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"includeif.")) {
+            let lower = key.to_ascii_lowercase();
+            if !include_if_condition_is_watch_safe(&lower) {
+                watch_ok = false;
+            }
+            if lower.ends_with(".path") && is_null_device(Path::new(value)) {
+                // Including the null device cannot load any configuration.
+            } else if lower.ends_with(".path")
+                && let Some(target) = env.and_then(|e| resolve_include_target(origin_path.as_deref(), value, e))
+            {
+                watched_paths.insert(target);
+            } else {
+                watch_ok = false;
+            }
+        }
+
+        record_filter_key(key, names);
+    }
+    Ok(watch_ok)
+}
+
+fn evict_cache_key(canonical: &Path) {
+    let mut guard = FILTER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pos) = guard.iter().position(|(k, _)| k == canonical) {
+        guard.remove(pos);
+    }
+}
+
+fn finish_config_read(listing: &str, miss: Option<MissContext>) -> Result<Vec<String>, Error> {
+    let mut watched_paths: BTreeSet<PathBuf> =
+        miss.as_ref().map(|m| m.base_paths.iter().cloned().collect()).unwrap_or_default();
+    let mut names = BTreeSet::new();
+    let watch_ok = parse_origin_listing(
+        listing,
+        miss.as_ref().map(|m| m.canonical.as_path()),
+        miss.as_ref().map(|m| &m.env.config),
+        &mut watched_paths,
+        &mut names,
+    )?;
+    let flags = build_filter_flags(names);
+
+    if let Some(miss) = miss {
+        let all_paths: Vec<PathBuf> = watched_paths.into_iter().collect();
+        if watch_ok
+            && let Some(pre) = miss.pre_stamps
+            && let Some(post) = stamp_all(&all_paths)
+            && pre.iter().all(|(path, stamp)| post.get(path) == Some(stamp))
+        {
+            let all_prestamped = post.keys().all(|path| pre.contains_key(path));
+            let entry = CachedFilters {
+                env: miss.env,
+                common: miss.common,
+                admin: miss.admin,
+                files: post.into_iter().collect(),
+                flags: all_prestamped.then(|| flags.clone()),
+            };
+            let mut guard = FILTER_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(pos) = guard.iter().position(|(k, _)| k == &miss.canonical) {
+                guard.remove(pos);
+            }
+            while guard.len() >= FILTER_CACHE_CAP {
+                guard.pop_front();
+            }
+            guard.push_back((miss.canonical, entry));
+        } else {
+            evict_cache_key(&miss.canonical);
+        }
+    }
+
     Ok(flags)
 }
 
-fn collect_filter_names(listing: &str, out: &mut std::collections::BTreeSet<String>) -> Result<(), Error> {
+/// Collect `-c filter.<name>.{clean,smudge,process,required}` overrides disabling every
+/// filter driver defined in effective Git configuration across all scopes (system,
+/// `~/.gitconfig`, XDG global, local, `config.worktree`, and includes) so passive
+/// working-tree reads never invoke external filter commands referenced by `.gitattributes`.
+/// Limit: Git has no single-process `--no-filters` flag that preserves `.gitattributes`
+/// `text`/`eol`/`binary` semantics; upgrade to a native flag if Git adds one.
+pub async fn filter_disables(dir: &Path) -> Result<Vec<String>, Error> {
+    let dir_owned = dir.to_path_buf();
+    let miss = match tokio::task::spawn_blocking(move || lookup_or_prepare(&dir_owned)).await {
+        Ok(Lookup::Hit(flags)) => return Ok(flags),
+        Ok(Lookup::Miss(miss)) => miss,
+        Err(_) => None,
+    };
+    let args = ["config", "--show-origin", "--show-scope", "--includes", "--null", "--list"];
+    let out = run(dir, &args, MAX_FILTER_CONFIG_BYTES).await?.ok()?;
+    let listing = out.text();
+    tokio::task::spawn_blocking(move || finish_config_read(&listing, miss))
+        .await
+        .map_err(|_| bad("Git configuration could not be read"))?
+}
+
+#[cfg(test)]
+fn collect_filter_names(listing: &str, out: &mut BTreeSet<String>) -> Result<(), Error> {
     let mut parts = listing.split('\0');
     while let Some(scope) = parts.next() {
         if scope.is_empty() {
             break;
         }
         let raw = parts.next().ok_or_else(|| bad("Git configuration could not be read"))?;
-        let Some((section, rest)) = raw.split_once('.') else { continue };
-        if !section.eq_ignore_ascii_case("filter") {
-            continue;
-        }
-        let Some((name, _var)) = rest.rsplit_once('.') else { continue };
-        if !name.is_empty() && !name.contains(['\0', '\n', '\r']) {
-            out.insert(name.to_owned());
-        }
+        record_filter_key(raw, out);
     }
     Ok(())
 }
@@ -157,5 +411,122 @@ mod tests {
             assert!(found.contains(expected), "missing filter {expected} in {found:?}");
         }
         let _ = std::fs::remove_dir_all(env_root);
+    }
+
+    #[tokio::test]
+    async fn filter_disables_caches_by_file_stamps_and_invalidates_on_config_edit() {
+        use crate::worktrees::fence_test_trace::REQUEST;
+        use std::sync::{Arc, Mutex as StdMutex};
+
+        let _serial = crate::git::test_git_serial().await;
+        clear_filter_cache();
+        let base = crate::shared::test_dir("config-guard-stamp-cache");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["config", "filter.first.clean", "cat"]);
+
+        let run_counted = |dir: &Path, tag: &'static str| {
+            let dir = dir.to_path_buf();
+            async move {
+                let trace = Arc::new(StdMutex::new(Vec::new()));
+                let flags = REQUEST.scope((tag, trace.clone()), filter_disables(&dir)).await.unwrap();
+                let expected = format!("{tag} git command config");
+                let count = trace.lock().unwrap().iter().filter(|line| line.as_str() == expected).count();
+                (flags, count)
+            }
+        };
+
+        // 1. Cold call spawns `git config`; immediate repeat hits file-stamp cache with 0 spawns.
+        let (flags1, calls1) = run_counted(&repo, "cold").await;
+        assert_eq!(calls1, 1);
+        assert!(flags1.iter().any(|f| f == "filter.first.clean="));
+        let (flags2, calls2) = run_counted(&repo, "warm").await;
+        assert_eq!(calls2, 0, "unchanged config files must reuse cached filter flags without spawning git");
+        assert_eq!(flags2, flags1);
+
+        // 2. Editing `.git/config` invalidates the cached entry immediately.
+        git(&repo, &["config", "filter.second.smudge", "cat"]);
+        let (flags3, calls3) = run_counted(&repo, "edited").await;
+        assert_eq!(calls3, 1, "editing repo config must invalidate cache");
+        assert!(flags3.iter().any(|f| f == "filter.second.smudge="));
+        let (flags4, calls4) = run_counted(&repo, "warm-after-edit").await;
+        assert_eq!(calls4, 0);
+        assert_eq!(flags4, flags3);
+
+        // 3. `include.path` target is pre-stamped before caching and invalidates when modified.
+        let included = base.join("included.gitconfig");
+        std::fs::write(&included, "[filter \"incfilter\"]\n\tclean = cat\n").unwrap();
+        git(&repo, &["config", "include.path", &included.to_string_lossy().replace('\\', "/")]);
+        let (inc1, inc_calls1) = run_counted(&repo, "inc-discover").await;
+        assert_eq!(inc_calls1, 1);
+        assert!(inc1.iter().any(|f| f == "filter.incfilter.clean="));
+        let (inc2, inc_calls2) = run_counted(&repo, "inc-prestamp").await;
+        assert_eq!(inc_calls2, 1, "newly discovered include target must pre-stamp before serving cached flags");
+        assert_eq!(inc2, inc1);
+        let (inc3, inc_calls3) = run_counted(&repo, "inc-hit").await;
+        assert_eq!(inc_calls3, 0, "pre-stamped include target must hit cache when unchanged");
+        assert_eq!(inc3, inc1);
+
+        std::fs::write(&included, "[filter \"incfilter\"]\n\tclean = cat\n[filter \"incfilter2\"]\n\tprocess = cat\n")
+            .unwrap();
+        let (inc4, inc_calls4) = run_counted(&repo, "inc-edited").await;
+        assert_eq!(inc_calls4, 1, "editing included config file must invalidate cache");
+        assert!(inc4.iter().any(|f| f == "filter.incfilter2.process="));
+
+        // 4. Non-watch-safe `includeIf "onbranch:..."` fails closed (never serves cached flags).
+        let branch_inc = base.join("branch.gitconfig");
+        std::fs::write(&branch_inc, "[filter \"brfilter\"]\n\tclean = cat\n").unwrap();
+        git(&repo, &["config", "includeIf.onbranch:main.path", &branch_inc.to_string_lossy().replace('\\', "/")]);
+        let (_, br_calls1) = run_counted(&repo, "onbranch-1").await;
+        let (_, br_calls2) = run_counted(&repo, "onbranch-2").await;
+        assert_eq!(br_calls1, 1);
+        assert_eq!(br_calls2, 1, "onbranch includeIf must fail closed and never serve cached flags");
+
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn origin_parser_fails_closed_on_non_stampable_origin_or_include() {
+        let base = crate::shared::test_dir("config-guard-origin-parse");
+        let env = ConfigEnvSnapshot::current();
+
+        // Non-file origin (`blob:`) still collects filter names but fails closed on watch_ok.
+        let mut watched = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        let ok = parse_origin_listing(
+            "local\0blob:deadbeef\0filter.fromblob.clean\ncat\0",
+            Some(&base),
+            Some(&env),
+            &mut watched,
+            &mut names,
+        )
+        .unwrap();
+        assert!(!ok, "non-file origin must disable caching");
+        assert!(names.contains("fromblob"));
+
+        // Rejected relative parent-escape include fails closed on watch_ok.
+        let cfg = base.join("config");
+        std::fs::write(&cfg, "[user]\n\tname = a\n").unwrap();
+        let mut watched2 = BTreeSet::new();
+        let mut names2 = BTreeSet::new();
+        let ok2 = parse_origin_listing(
+            &format!("local\0file:{}\0include.path\n../escape.gitconfig\0", cfg.display()),
+            Some(&base),
+            Some(&env),
+            &mut watched2,
+            &mut names2,
+        )
+        .unwrap();
+        assert!(!ok2, "unwatchable include.path target must disable caching");
+
+        // Truncated listing returns BAD_REQUEST.
+        let mut watched3 = BTreeSet::new();
+        let mut names3 = BTreeSet::new();
+        let err = parse_origin_listing("local\0file:/tmp/x\0", Some(&base), Some(&env), &mut watched3, &mut names3)
+            .unwrap_err();
+        assert_eq!(err.0, axum::http::StatusCode::BAD_REQUEST);
+
+        let _ = std::fs::remove_dir_all(base);
     }
 }

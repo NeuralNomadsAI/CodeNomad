@@ -101,9 +101,9 @@ pub struct Page {
     offset: u64,
     head: Option<String>,
 }
-async fn log_page(dir: &Path, head: &str, offset: u64) -> Result<String, Error> {
+async fn run_log_page(dir: &Path, head: &str, offset: u64) -> Result<super::Output, Error> {
     let skip_arg = format!("--skip={offset}");
-    git(
+    run(
         dir,
         &[
             "log",
@@ -115,8 +115,12 @@ async fn log_page(dir: &Path, head: &str, offset: u64) -> Result<String, Error> 
             head,
             "--",
         ],
+        TWO_MIB,
     )
     .await
+}
+async fn log_page(dir: &Path, head: &str, offset: u64) -> Result<String, Error> {
+    Ok(run_log_page(dir, head, offset).await?.ok()?.text())
 }
 pub async fn history(
     State(app): State<Shared>,
@@ -135,6 +139,27 @@ pub async fn history(
         let (branch_raw, text) =
             tokio::try_join!(git(&w.path, &["branch", "--show-current"]), log_page(&w.path, &resolved, q.offset))?;
         (Some(resolved), branch_raw, Some(text))
+    } else if q.offset == 0 {
+        let (log_out, branch_raw) =
+            tokio::try_join!(run_log_page(&w.path, "HEAD", 0), git(&w.path, &["branch", "--show-current"]))?;
+        if log_out.code == 0 {
+            let text = log_out.text();
+            let head = match text.split('\0').next().filter(|s| sha(s)).map(str::to_owned) {
+                Some(head) => Some(head),
+                None => {
+                    let h = run(&w.path, &["rev-parse", "--verify", "--quiet", "HEAD"], 1024).await?;
+                    if h.code == 1 { None } else { Some(h.ok()?.text().trim().to_owned()) }
+                }
+            };
+            (head, branch_raw, Some(text))
+        } else {
+            let h = run(&w.path, &["rev-parse", "--verify", "--quiet", "HEAD"], 1024).await?;
+            if h.code == 1 {
+                (None, branch_raw, None)
+            } else {
+                return Err(bad("Git read failed"));
+            }
+        }
     } else {
         let (h, branch_raw) = tokio::try_join!(
             run(&w.path, &["rev-parse", "--verify", "--quiet", "HEAD"], 1024),

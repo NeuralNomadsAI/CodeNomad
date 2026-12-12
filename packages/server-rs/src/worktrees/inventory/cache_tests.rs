@@ -1533,3 +1533,21 @@ async fn error_between_self_invalidating_refresh_and_native_get_arms_backoff_wit
     assert_eq!(h.refreshes(), 3, "passive pre-GET error must not spin in follow-up retries");
     assert_eq!(h.gets(), 1);
 }
+
+#[tokio::test]
+async fn cold_fresh_scan_overlaps_location_refresh_and_worktree_list() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("cold-fresh-overlap").await;
+    h.add_linked("sibling").await;
+
+    let first = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    let cat1 = first.snapshot.catalogue().expect("cold fresh scan must return Git catalogue");
+    assert_eq!(cat1.trees.len(), 2);
+    assert_eq!(h.refreshes(), 1);
+    assert_eq!(h.gets(), 1);
+
+    let second = h.list_json(Some("true")).await;
+    assert_eq!(second["worktrees"].as_array().unwrap().len(), 2);
+    assert_eq!(h.refreshes(), 2);
+    assert_eq!(h.gets(), 2);
+}

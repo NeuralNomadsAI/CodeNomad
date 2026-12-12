@@ -1,6 +1,7 @@
 use super::super::{
-    Catalogue, CatalogueRead, Physical, ROOT_REGISTRATION_MISSING, RootCheckout, SCAN_TIMEOUT, ScanContext,
-    catalogue_in_at_timed, inventory_read, probe_root_checkout,
+    Catalogue, CatalogueRead, Physical, PrefetchedNative, PrefetchedRefresh, ROOT_REGISTRATION_MISSING, RootCheckout,
+    SCAN_TIMEOUT, ScanContext, catalogue_in_at_timed_with_prefetch, inventory_read, maybe_start_prefetched_refresh,
+    precheck_root, probe_root_checkout_with_pre, start_prefetched_location,
     timing::{Phase, SLOW_SCAN_WARN, ScanPhases},
 };
 use super::{
@@ -96,41 +97,133 @@ async fn run_http_scan(
                     prechecked = Some(Ok(RootCheckout::Git(Ok(Box::new((**local).clone())))));
                 }
             }
-            let (probed, pre_acquired) = if let Some(res) = prechecked {
-                (Ok(res), None)
-            } else if pinned_endpoint.is_none() && ctx.native().endpoint().is_some_and(|ep| ctx.native().current(&ep)) {
-                phases.enter(Phase::ProbeRoot);
-                let mut probe_fut = Box::pin(tokio::time::timeout_at(deadline, probe_root_checkout(w)));
-                let mut acquire_fut = Box::pin(ctx.native().acquire(deadline));
-                let mut acquired = None;
-                let probed = loop {
-                    tokio::select! {
-                        biased;
-                        res = &mut probe_fut => break res,
-                        res = &mut acquire_fut, if acquired.is_none() => {
-                            acquired = Some(res);
-                        }
-                    }
-                };
-                phases.leave();
-                let pre_acquired = match &probed {
-                    Ok(Ok(RootCheckout::Git(Ok(_)))) => match acquired {
-                        Some(res) => Some(res),
-                        None => {
-                            phases.enter(Phase::Acquire);
-                            let res = acquire_fut.await;
-                            phases.leave();
-                            Some(res)
-                        }
-                    },
-                    _ => None,
-                };
-                (probed, pre_acquired)
+            let (probed, pre_acquired, prefetched_native) = if let Some(res) = prechecked {
+                (Ok(res), None, None)
             } else {
                 phases.enter(Phase::ProbeRoot);
-                let probed = tokio::time::timeout_at(deadline, Box::pin(probe_root_checkout(w))).await;
-                phases.leave();
-                (probed, None)
+                let pre = match tokio::time::timeout_at(deadline, precheck_root(w)).await {
+                    Ok(Ok(pre)) => pre,
+                    Ok(Err(err)) => {
+                        phases.leave();
+                        return Err((err, None, 0));
+                    }
+                    Err(_) => {
+                        phases.leave();
+                        phases.timed_out = true;
+                        return Err((crate::opencode::upstream_error(), None, 0));
+                    }
+                };
+                let spec_endpoint = match pinned_endpoint {
+                    Some(ep) if ctx.native().current(ep) => Some(Arc::clone(ep)),
+                    Some(_) => None,
+                    None => ctx.native().endpoint().filter(|ep| ctx.native().current(ep)),
+                };
+                let spec_loc = if pre.is_some()
+                    && let Some(ep) = spec_endpoint.as_ref()
+                {
+                    start_prefetched_location(ctx, w, ep, deadline, &phases)
+                } else {
+                    None
+                };
+                if let Some(mut loc_fut) = spec_loc {
+                    let spec_ep = spec_endpoint.unwrap();
+                    let mut probe_fut =
+                        Box::pin(tokio::time::timeout_at(deadline, probe_root_checkout_with_pre(w, pre)));
+                    enum Stage1 {
+                        Probed(Result<Result<RootCheckout, Error>, tokio::time::error::Elapsed>),
+                        Located(Result<(serde_json::Value, std::time::Duration), Error>),
+                    }
+                    let stage1 = tokio::select! {
+                        biased;
+                        probed = &mut probe_fut => Stage1::Probed(probed),
+                        loc = &mut loc_fut => Stage1::Located(loc),
+                    };
+                    let (probed, loc_res, refresh_fut, refresh_res) = match stage1 {
+                        Stage1::Probed(probed) => (probed, None, None, None),
+                        Stage1::Located(loc) => {
+                            let refresh_fut = if read == CatalogueRead::Refresh
+                                && let Ok((ref here, _)) = loc
+                            {
+                                maybe_start_prefetched_refresh(ctx, w, &spec_ep, here, deadline, &phases).await
+                            } else {
+                                None
+                            };
+                            if let Some(mut rf) = refresh_fut {
+                                enum Stage2 {
+                                    Probed(Result<Result<RootCheckout, Error>, tokio::time::error::Elapsed>),
+                                    Refreshed(Result<std::time::Duration, Error>),
+                                }
+                                let stage2 = tokio::select! {
+                                    biased;
+                                    probed = &mut probe_fut => Stage2::Probed(probed),
+                                    refresh = &mut rf => Stage2::Refreshed(refresh),
+                                };
+                                match stage2 {
+                                    Stage2::Probed(probed) => (probed, Some(loc), Some(rf), None),
+                                    Stage2::Refreshed(refresh) => (probe_fut.await, Some(loc), None, Some(refresh)),
+                                }
+                            } else {
+                                (probe_fut.await, Some(loc), None, None)
+                            }
+                        }
+                    };
+                    phases.leave();
+                    let keep_prefetched =
+                        matches!(probed, Ok(Ok(RootCheckout::Git(Ok(_))))) && ctx.native().current(&spec_ep);
+                    let prefetched = if keep_prefetched {
+                        match loc_res {
+                            Some(here) => {
+                                let refresh = match (refresh_res, refresh_fut) {
+                                    (Some(res), _) => Some(PrefetchedRefresh::Done(res)),
+                                    (None, Some(fut)) => Some(PrefetchedRefresh::InFlight(fut)),
+                                    (None, None) => None,
+                                };
+                                Some(PrefetchedNative::LocationDone { here, refresh })
+                            }
+                            None => Some(PrefetchedNative::LocationInFlight(loc_fut)),
+                        }
+                    } else {
+                        None
+                    };
+                    let pre_acquired =
+                        if pinned_endpoint.is_none() && keep_prefetched { Some(Ok(spec_ep)) } else { None };
+                    (probed, pre_acquired, prefetched)
+                } else if pinned_endpoint.is_none()
+                    && ctx.native().endpoint().is_some_and(|ep| ctx.native().current(&ep))
+                {
+                    let mut probe_fut =
+                        Box::pin(tokio::time::timeout_at(deadline, probe_root_checkout_with_pre(w, pre)));
+                    let mut acquire_fut = Box::pin(ctx.native().acquire(deadline));
+                    let mut acquired = None;
+                    let probed = loop {
+                        tokio::select! {
+                            biased;
+                            res = &mut probe_fut => break res,
+                            res = &mut acquire_fut, if acquired.is_none() => {
+                                acquired = Some(res);
+                            }
+                        }
+                    };
+                    phases.leave();
+                    let pre_acquired = match &probed {
+                        Ok(Ok(RootCheckout::Git(Ok(_)))) => match acquired {
+                            Some(res) => Some(res),
+                            None => {
+                                phases.enter(Phase::Acquire);
+                                let res = acquire_fut.await;
+                                phases.leave();
+                                Some(res)
+                            }
+                        },
+                        _ => None,
+                    };
+                    (probed, pre_acquired, None)
+                } else {
+                    let probed =
+                        tokio::time::timeout_at(deadline, Box::pin(probe_root_checkout_with_pre(w, pre))).await;
+                    phases.leave();
+                    (probed, None, None)
+                }
             };
             let probed = match probed {
                 Ok(res) => res,
@@ -178,7 +271,7 @@ async fn run_http_scan(
                         phases.timed_out = true;
                         return Err((crate::opencode::upstream_error(), Some(endpoint), 0));
                     }
-                    match Box::pin(catalogue_in_at_timed(
+                    match Box::pin(catalogue_in_at_timed_with_prefetch(
                         ctx,
                         w,
                         read,
@@ -186,6 +279,7 @@ async fn run_http_scan(
                         Some(&endpoint),
                         remaining,
                         Some(*local),
+                        prefetched_native,
                         &mut phases,
                     ))
                     .await
