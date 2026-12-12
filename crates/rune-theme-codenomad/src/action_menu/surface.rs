@@ -97,7 +97,6 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
         .gap(metric("columnGap"))
         .items_center()
         .radius(metric("borderRadius"))
-        .aria_disabled(item.disabled)
         .no_focus_ring()
         .focus_highlight(t.color("menu-item-hover-bg"))
         .child(slot)
@@ -110,7 +109,9 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
     if let Some(description) = &item.description {
         entry = entry.description(description).help(description);
     }
-    let mut row = entry.build_menu_item(key, false);
+    let mut row = entry
+        .build_menu_item(key, false)
+        .aria_disabled(item.disabled);
     if item.selected {
         row = row.fill(t.color("menu-item-selected-bg"));
     }

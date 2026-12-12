@@ -73,7 +73,7 @@ pub(crate) fn field_trigger_el(spec: FieldTriggerChrome<'_>) -> El {
         .build_trigger()
         .key(spec.key)
         .has_popup(HasPopup::Listbox)
-        .aria_disabled(reachable_disabled);
+        .aria_disabled(spec.disabled);
     if let Some(controls) = spec.controls {
         trigger = trigger.controls(controls);
     }

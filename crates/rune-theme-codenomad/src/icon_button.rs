@@ -684,12 +684,13 @@ impl<S: 'static> IconButton<S> {
         if let Some(key) = self.key {
             btn = btn.key(key);
         }
-        let help = if self.use_label_as_help {
-            Some(self.label)
-        } else {
-            self.help
-        };
-        if let Some(help) = help {
+        if self.use_label_as_help {
+            btn = btn.help(self.label);
+        } else if let Some(help) = self.help {
+            // Kit supplies an empty description which suppresses Rune's help fallback.
+            if self.description.is_none() && help != self.label {
+                btn = btn.description(&help);
+            }
             btn = btn.help(help);
         }
         if let Some(desc) = self.description {
