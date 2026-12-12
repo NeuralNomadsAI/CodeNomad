@@ -331,17 +331,6 @@ impl Detail {
             task_key: Some(task_key),
         });
     }
-    pub fn more(&mut self) {
-        if !self.busy()
-            && self
-                .snapshot
-                .as_ref()
-                .is_some_and(|s| s.end < s.header.tasks.page.total)
-        {
-            self.pending = Some(Demand::More);
-        }
-    }
-
     pub fn attention(&mut self) {
         if !self.busy()
             && self
@@ -476,6 +465,15 @@ impl Detail {
         }
         if self.active.is_some() {
             return changed;
+        }
+        if !self.failed
+            && self.pending.is_none()
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.end < s.header.tasks.page.total)
+        {
+            self.pending = Some(Demand::More);
         }
         let Some(demand) = self.pending.take() else {
             return changed;

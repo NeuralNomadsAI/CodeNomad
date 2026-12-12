@@ -9,21 +9,12 @@ use crate::{
 use codenomad_client::missions::{DirectoryPage, DirectoryRows, Status, Window};
 
 impl Panel {
-    pub(in crate::missions) fn more(&mut self, kind: Kind) {
-        let lane = &self.lanes[kind as usize];
-        if let Some(read) = lane.failed {
-            self.start(kind, read);
-        } else if self.has_more(kind) {
-            self.start(kind, Read::More);
-        }
-    }
-
     pub(in crate::missions) fn busy(&self, kind: Kind) -> bool {
         self.lanes[kind as usize].active.is_some()
     }
 
     pub(in crate::missions) fn failed(&self, kind: Kind) -> bool {
-        self.lanes[kind as usize].failed.is_some()
+        self.lanes[kind as usize].failed
     }
 
     pub(in crate::missions) fn loaded(&self, kind: Kind) -> bool {
@@ -62,7 +53,7 @@ impl Panel {
             Kind::Cleanups => self.backend.mission_cleanups(project, offset, order),
         };
         let Ok(opened) = opened else {
-            lane.failed = Some(read);
+            lane.failed = true;
             return;
         };
         self.serial = self.serial.wrapping_add(1);

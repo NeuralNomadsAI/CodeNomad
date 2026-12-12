@@ -51,7 +51,7 @@ enum Read {
 struct Lane {
     active: Option<(u64, CancelToken)>,
     window: Option<Window>,
-    failed: Option<Read>,
+    failed: bool,
     owed: bool,
     seen: HashSet<(String, Option<String>)>,
 }
@@ -441,7 +441,7 @@ impl Panel {
             cancel.cancel();
         }
         lane.owed = false;
-        lane.failed = None;
+        lane.failed = false;
         lane.window = Some(Window {
             order: "order-1".into(),
             offset: 0,

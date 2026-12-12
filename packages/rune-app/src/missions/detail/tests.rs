@@ -2,6 +2,65 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn selected_mission_loads_remaining_tasks_without_another_click() {
+    crate::platform::block_on(async {
+        let http = crate::files::test_http::Http::new().await;
+        let mut detail = Detail::default();
+        detail.observe("mission", 1);
+        let order = "a".repeat(43);
+        let header = serde_json::from_value(json!({
+            "root":{"version":1,"id":"mission","projectID":"project","projectCanonical":"/repo",
+                "status":"active","template":"custom","coordinatorSessionId":"session","revision":1,"excerpt":"",
+                "createdAt":1,"updatedAt":1,"historyTruncated":false,"bodies":{}},
+            "collections":{},
+            "tasks":{"page":{"order":order,"offset":0,"end":50,"total":51,"counts":{"ready":51},"reports":0},
+                "pins":[],"reportPins":[],"version":"v1"}
+        })).unwrap();
+        let task = |i| {
+            json!({
+                "id":format!("n-{i}"),"key":format!("task-{i}"),"title":"Task","role":"worker",
+                "status":"ready","order":i,"blockedBy":[],"reportCount":0,"createdAt":1,"updatedAt":1,
+                "dependents":0,"outstandingExecution":false
+            })
+        };
+        let rows = (0..50)
+            .map(|i| serde_json::from_value(task(i)).unwrap())
+            .collect();
+        detail.staged = Some((
+            Demand::Refresh,
+            Ok(Answer::New(header, rows, HashMap::new(), 50)),
+        ));
+        let reads = Reads::default();
+        let wake: Wake = std::sync::Arc::new(|| {});
+        let poll =
+            |d: &mut Detail| d.poll(&http.backend, "project", "mission", Some(1), &reads, &wake);
+        poll(&mut detail);
+        let request = http.accept().await;
+        assert_eq!(request.body["task"]["offset"], 50);
+        let text = json!({
+            "taskPage":{"order":order,"offset":50,"end":51,"total":51,"counts":{"ready":51},"reports":0},
+            "tasks":[task(50)],"reports":[]
+        }).to_string();
+        request.reply(200, json!({
+            "available":true,"version":1,"projectID":"project","missionID":"mission","source":"tasks","revision":1,
+            "discardedEvents":0,"controlUnavailable":false,"notificationUnavailable":false,"cleanupUnavailable":false,
+            "page":{"total":1,"digest":codenomad_client::missions::content_digest(&format!("[{text}]")),
+                "pieces":[{"index":0,"offset":0,"characters":text.len(),"text":text}]}
+        })).await;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while detail.busy() {
+                poll(&mut detail);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(detail.authoritative());
+        assert_eq!(detail.snapshot.unwrap().tasks.len(), 51);
+    });
+}
+
+#[test]
 fn never_publishes_a_header_or_task_page_below_an_observed_revision() {
     let mut detail = Detail::default();
     detail.observe("mission", 8);

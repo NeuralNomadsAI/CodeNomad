@@ -256,7 +256,6 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         };
         body = body.child(empty);
     }
-    body = body.child(page_footer(ui, scoped.clone(), Kind::Summaries));
     // Selected mission pinned off-page still shows its detail below the loaded page;
     // a selected descendant hidden under a collapsed ancestor keeps live callouts and any open editor visible.
     let selected_on_page = ui
@@ -345,41 +344,38 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         }
         body = body.child(cleanups);
     }
-    if !pending_cleanups.is_empty()
-        || ui.failed(Kind::Cleanups)
-        || (ui.busy(Kind::Cleanups) && !ui.busy(Kind::Summaries))
-    {
-        body = body.child(page_footer(ui, scoped.clone(), Kind::Cleanups));
-    }
-    if ui.calendars.failed {
-        let retry_cal = scoped.clone();
+    let directory_failed = ui.failed(Kind::Summaries) || ui.failed(Kind::Cleanups);
+    let reading = ui.busy(Kind::Summaries) || ui.busy(Kind::Cleanups) || ui.calendars.busy_read();
+    if directory_failed || ui.calendars.failed {
+        let retry = scoped.clone();
+        let reason = t("missions.control.error.title");
+        if !ui.loaded(Kind::Summaries) && directory_failed {
+            body = body.child(mtheme::callout(reason, CalloutTone::Danger, "alert"));
+        }
         body = body.child(
-            mtheme::column()
-                .child(
-                    mtheme::callout(
-                        t("missions.control.reader.unavailable"),
-                        CalloutTone::Warning,
-                        "alert",
-                    )
-                    .key("mission-calendars-error"),
+            layout::action_row().pad(Space::Sm).child(
+                theme::button(
+                    t("missionsPanel.reader.retry"),
+                    Flat,
+                    reading,
+                    move |s, tx| {
+                        if let Some(panel) = retry.get(s).0 {
+                            if directory_failed {
+                                panel.refresh();
+                            } else {
+                                panel.refresh_calendars();
+                            }
+                            tx.instant();
+                        }
+                    },
                 )
-                .child(
-                    layout::action_row().pad(Space::Sm).child(
-                        theme::button(
-                            t("missionsPanel.reader.retry"),
-                            Flat,
-                            ui.calendars.busy_read(),
-                            move |s, tx| {
-                                if let Some(panel) = retry_cal.get(s).0 {
-                                    panel.refresh_calendars();
-                                    tx.instant();
-                                }
-                            },
-                        )
-                        .key("mission-calendars-retry"),
-                    ),
-                ),
+                .key("mission-inventory-retry")
+                .description(reason)
+                .help(reason),
+            ),
         );
+    } else if ui.busy(Kind::Summaries) && !ui.loaded(Kind::Summaries) {
+        body = body.child(theme::note(t("missions.control.loading"), "status"));
     }
     let refresh = scoped.clone();
     let toolbar_scoped = scoped.clone();
@@ -461,12 +457,8 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
         },
     )
     .key("missions-refresh");
-    let (selection_toolbar, overflow_overlay) = build_selection_toolbar(
-        ui,
-        toolbar_scoped,
-        staged,
-        on_reader_open,
-    );
+    let (selection_toolbar, overflow_overlay) =
+        build_selection_toolbar(ui, toolbar_scoped, staged, on_reader_open);
     let search_field = (!ui.summaries.is_empty()).then_some(field);
     let panel = mtheme::panel()
         .key("missions-panel")
@@ -488,44 +480,6 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
     }
     overlays.extend(editor_layers);
     mtheme::panel_with_overlays(panel, overlays)
-}
-
-fn page_footer<S: 'static>(ui: &Panel, owner: Scoped<S>, kind: Kind) -> El {
-    let mut footer = mtheme::column();
-    if ui.busy(kind) && !(kind == Kind::Cleanups && ui.busy(Kind::Summaries)) {
-        footer = footer.child(theme::note(t("missions.control.loading"), "status"));
-    } else if ui.failed(kind) {
-        footer = footer
-            .child(mtheme::callout(
-                t("missionsPanel.pages.failed"),
-                CalloutTone::Danger,
-                "alert",
-            ))
-            .child(layout::action_row().pad(Space::Sm).child(theme::button(
-                t("missionsPanel.reader.retry"),
-                Flat,
-                false,
-                move |s, tx| {
-                    if let Some(panel) = owner.get(s).0 {
-                        panel.more(kind);
-                        tx.instant();
-                    }
-                },
-            )));
-    } else if ui.has_more(kind) {
-        footer = footer.child(layout::action_row().pad(Space::Sm).child(theme::button(
-            t("missionsPanel.pages.more"),
-            Flat,
-            false,
-            move |s, tx| {
-                if let Some(panel) = owner.get(s).0 {
-                    panel.more(kind);
-                    tx.instant();
-                }
-            },
-        )));
-    }
-    footer
 }
 
 #[cfg(test)]
