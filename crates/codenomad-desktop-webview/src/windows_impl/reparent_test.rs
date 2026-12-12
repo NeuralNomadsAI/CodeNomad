@@ -69,7 +69,7 @@ fn evaluate(host: &PlatformWebView, expression: &str) -> Value {
         &view,
         "Runtime.evaluate",
         json!({
-            "expression": expression, "returnByValue": true, "awaitPromise": true
+            "expression": expression, "returnByValue": true, "awaitPromise": true, "userGesture": true
         }),
         move |value| *slot.borrow_mut() = value
     ));
@@ -79,10 +79,7 @@ fn evaluate(host: &PlatformWebView, expression: &str) -> Value {
     response["result"]["value"].clone()
 }
 
-#[test]
-#[ignore = "requires a Windows desktop and the WebView2 runtime"]
-fn live_page_survives_round_trip_between_native_parents() {
-    let (main, floating) = (Parent::new(), Parent::new());
+fn live_page(main: &Parent, name: &str) -> (PlatformWebView, std::path::PathBuf) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -91,7 +88,7 @@ fn live_page_survives_round_trip_between_native_parents() {
         write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
             <!doctype html><body style='height:5000px'><input id='field'><input id='check' type='checkbox'><input id='upload' type='file'>").unwrap();
     });
-    let dir = std::env::temp_dir().join(format!("cn-reparent-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cn-{name}-{}", std::process::id()));
     let mut guest = PlatformWebView::create(
         CreateConfig {
             parent: main.handle(),
@@ -121,6 +118,45 @@ fn live_page_survives_round_trip_between_native_parents() {
             .iter()
             .any(|e| matches!(e, WebViewEvent::NavigationCompleted { success: true, .. }))
     });
+    (guest, dir)
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and the WebView2 runtime"]
+fn popup_replies_to_the_live_form_and_a_new_tab_navigates_in_place() {
+    let main = Parent::new();
+    let (mut guest, dir) = live_page(&main, "popup");
+    let reply = evaluate(
+        &guest,
+        r#"new Promise(resolve => {
+            field.value = 'draft';
+            const url = URL.createObjectURL(new Blob([
+                `<script>opener.postMessage('selected', location.origin); window.close()</script>`
+            ], {type: 'text/html'}));
+            const child = window.open(url, 'select', 'width=600,height=800');
+            window.onmessage = event => {
+                if (event.source !== child || event.origin !== location.origin) return;
+                URL.revokeObjectURL(url);
+                const timer = setInterval(() => {
+                    if (!child.closed) return;
+                    clearInterval(timer);
+                    resolve([event.data, field.value, location.pathname]);
+                }, 20);
+            };
+        })"#,
+    );
+    assert_eq!(reply, json!(["selected", "draft", "/"]));
+    evaluate(&guest, "window.open('#next', '_blank'); true");
+    pump_until(|| evaluate(&guest, "location.hash") == "#next");
+    guest.close();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and the WebView2 runtime"]
+fn live_page_survives_round_trip_between_native_parents() {
+    let (main, floating) = (Parent::new(), Parent::new());
+    let (mut guest, dir) = live_page(&main, "reparent");
     let token = evaluate(
         &guest,
         r#"(() => {

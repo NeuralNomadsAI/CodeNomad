@@ -15,7 +15,7 @@ use objc2::{
     runtime::{AnyObject, Bool, NSObject, ProtocolObject},
     sel,
 };
-use objc2_app_kit::NSView;
+use objc2_app_kit::{NSBackingStoreType, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     MainThreadMarker, NSError, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieName,
@@ -26,8 +26,8 @@ use objc2_foundation::{
 use objc2_web_kit::{
     WKContentWorld, WKDownload, WKDownloadDelegate, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKUIDelegate, WKWebView, WKWebViewConfiguration,
-    WKWebsiteDataStore, WKWindowFeatures,
+    WKNavigationResponsePolicy, WKUIDelegate, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -38,6 +38,7 @@ use std::{
 
 struct Inner {
     kind: ViewKind,
+    direct: bool,
     disposed: bool,
     allow_next_offline_load: bool,
     allowed_sidecar_scope: Option<(String, String)>,
@@ -68,6 +69,23 @@ impl Inner {
 
 struct DelegateIvars {
     inner: Weak<RefCell<Inner>>,
+    popups: RefCell<Vec<Popup>>,
+    is_popup: bool,
+}
+
+struct Popup {
+    window: Retained<NSWindow>,
+    _delegate: Retained<RuneWebViewDelegate>,
+    _state: Rc<RefCell<Inner>>,
+}
+
+impl Drop for Popup {
+    fn drop(&mut self) {
+        self.window.setDelegate(None);
+        if self.window.contentView().is_some() {
+            self.window.close();
+        }
+    }
 }
 
 define_class!(
@@ -82,7 +100,7 @@ define_class!(
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide_navigation_action(
             &self,
-            web_view: &WKWebView,
+            _web_view: &WKWebView,
             action: &WKNavigationAction,
             decision_handler: &Block<dyn Fn(WKNavigationActionPolicy)>,
         ) {
@@ -96,16 +114,16 @@ define_class!(
                 .unwrap_or_default();
             let target_frame = unsafe { action.targetFrame() };
 
-            // `targetFrame == nil` indicates `target="_blank"` / `window.open`: the page is
-            // replaced in this view, like a same-tab link, so Back returns.
+            // Only the UI delegate receives the window features that distinguish a popup.
             if target_frame.is_none() {
-                let replace = inner_rc.try_borrow().is_ok_and(|g| {
+                let allowed = inner_rc.try_borrow().is_ok_and(|g| {
                     !g.disposed && g.kind != ViewKind::OfflineHtml && g.url_allowed_for_view(&uri)
                 });
-                decision_handler.call((WKNavigationActionPolicy::Cancel,));
-                if replace {
-                    let _ = load_url_on_webview(web_view, &uri);
-                }
+                decision_handler.call((if allowed {
+                    WKNavigationActionPolicy::Allow
+                } else {
+                    WKNavigationActionPolicy::Cancel
+                },));
                 return;
             }
 
@@ -266,6 +284,13 @@ define_class!(
                 return;
             };
             let url = webview_url_string(web_view);
+            if self.ivars().is_popup
+                && let Some(window) = web_view.window()
+            {
+                window.setTitle(&NSString::from_str(
+                    &url.as_deref().and_then(extract_origin).unwrap_or_default(),
+                ));
+            }
             let (can_go_back, can_go_forward) = read_history_flags(web_view);
             if let Ok(mut guard) = inner_rc.try_borrow_mut()
                 && !guard.disposed
@@ -353,38 +378,139 @@ define_class!(
         }
     }
 
+    unsafe impl NSWindowDelegate for RuneWebViewDelegate {
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, notification: &objc2_foundation::NSNotification) {
+            if let Some(window) = notification
+                .object()
+                .and_then(|o| o.downcast::<NSWindow>().ok())
+            {
+                window.setContentView(None);
+            }
+        }
+    }
+
     unsafe impl WKUIDelegate for RuneWebViewDelegate {
+        #[unsafe(method(webViewDidClose:))]
+        fn web_view_did_close(&self, web_view: &WKWebView) {
+            if self.ivars().is_popup
+                && let Some(window) = web_view.window()
+            {
+                window.close();
+            }
+        }
+
         #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
         fn create_web_view_for_action(
             &self,
             web_view: &WKWebView,
-            _configuration: &WKWebViewConfiguration,
+            configuration: &WKWebViewConfiguration,
             action: &WKNavigationAction,
-            _features: &WKWindowFeatures,
+            features: &WKWindowFeatures,
         ) -> Option<Retained<WKWebView>> {
-            // `window.open`: replace the page in this view instead of opening a window.
-            if let Some(inner_rc) = self.ivars().inner.upgrade() {
-                let uri = unsafe { action.request().URL() }
-                    .and_then(|u| u.absoluteString())
-                    .map(|s| s.to_string())
-                    .unwrap_or_default();
-                let replace = inner_rc.try_borrow().is_ok_and(|g| {
-                    !g.disposed && g.kind != ViewKind::OfflineHtml && g.url_allowed_for_view(&uri)
-                });
-                if replace {
-                    let _ = load_url_on_webview(web_view, &uri);
-                }
+            let inner = self.ivars().inner.upgrade()?;
+            let uri = unsafe { action.request().URL() }?
+                .absoluteString()?
+                .to_string();
+            let state = inner.try_borrow().ok()?;
+            if state.disposed
+                || state.kind == ViewKind::OfflineHtml
+                || !state.url_allowed_for_view(&uri)
+            {
+                return None;
             }
-            None
+            let direct = state.direct;
+            let origin = state.current_origin.clone();
+            drop(state);
+            let (width, height) = unsafe { (features.width(), features.height()) };
+            let popup = unsafe { features.toolbarsVisibility() }
+                .map_or(width.is_some() || height.is_some(), |v| !v.boolValue());
+            if !direct || !popup {
+                let _ = load_url_on_webview(web_view, &uri);
+                return None;
+            }
+            let size = CGSize::new(
+                width.map_or(600.0, |w| w.doubleValue().clamp(240.0, 1600.0)),
+                height.map_or(800.0, |h| h.doubleValue().clamp(160.0, 1200.0)),
+            );
+            self.open_popup(configuration, size, origin)
         }
     }
 );
 
 impl RuneWebViewDelegate {
     fn new(inner: Weak<RefCell<Inner>>, mtm: MainThreadMarker) -> Retained<Self> {
-        let alloc = mtm.alloc::<Self>().set_ivars(DelegateIvars { inner });
+        Self::with_role(inner, mtm, false)
+    }
+
+    fn with_role(
+        inner: Weak<RefCell<Inner>>,
+        mtm: MainThreadMarker,
+        is_popup: bool,
+    ) -> Retained<Self> {
+        let alloc = mtm.alloc::<Self>().set_ivars(DelegateIvars {
+            inner,
+            popups: RefCell::default(),
+            is_popup,
+        });
         // SAFETY: `NSObject::init` on a freshly allocated subclass instance on the main thread.
         unsafe { msg_send![super(alloc), init] }
+    }
+
+    fn open_popup(
+        &self,
+        configuration: &WKWebViewConfiguration,
+        size: CGSize,
+        origin: Option<String>,
+    ) -> Option<Retained<WKWebView>> {
+        let mtm = MainThreadMarker::new()?;
+        let frame = CGRect::new(CGPoint::new(0.0, 0.0), size);
+        let state = Rc::new(RefCell::new(Inner {
+            kind: ViewKind::WebPreview,
+            direct: true,
+            disposed: false,
+            allow_next_offline_load: false,
+            allowed_sidecar_scope: None,
+            current_origin: origin,
+            navigation: None,
+            pending_initial_url: None,
+            cookies_pending: 0,
+            last_frame: None,
+            last_visible: None,
+            events: VecDeque::new(),
+            wake: std::sync::Arc::new(|| {}),
+        }));
+        let delegate = Self::with_role(Rc::downgrade(&state), mtm, true);
+        // WebKit binds window.opener only when we return a fresh view with its supplied configuration.
+        let (window, child) = unsafe {
+            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+                mtm.alloc(),
+                frame,
+                NSWindowStyleMask::Titled
+                    | NSWindowStyleMask::Closable
+                    | NSWindowStyleMask::Resizable,
+                NSBackingStoreType::Buffered,
+                false,
+            );
+            window.setReleasedWhenClosed(false);
+            let child = WKWebView::initWithFrame_configuration(mtm.alloc(), frame, configuration);
+            child.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+            child.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+            (window, child)
+        };
+        window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        window.setContentView(Some(&child));
+        window.center();
+        let mut popups = self.ivars().popups.try_borrow_mut().ok()?;
+        popups.retain(|p| p.window.contentView().is_some());
+        popups.push(Popup {
+            window: window.clone(),
+            _delegate: delegate,
+            _state: state,
+        });
+        drop(popups);
+        window.makeKeyAndOrderFront(None);
+        Some(child)
     }
 
     fn emit_load_failed(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
@@ -665,6 +791,9 @@ impl PlatformWebView {
 
         let inner = Rc::new(RefCell::new(Inner {
             kind: config.kind,
+            direct: config.kind == ViewKind::WebPreview
+                && !config.restricted
+                && allowed_sidecar_scope.is_none(),
             disposed: false,
             allow_next_offline_load: false,
             allowed_sidecar_scope,
@@ -684,10 +813,20 @@ impl PlatformWebView {
         let wk_config = unsafe { WKWebViewConfiguration::new(mtm) };
         unsafe {
             wk_config.setWebsiteDataStore(&store);
+            if inner.borrow().direct {
+                let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    mtm.alloc(),
+                    &NSString::from_str(include_str!("webkit-popup.js")),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    false,
+                );
+                wk_config.userContentController().addUserScript(&script);
+            }
             let prefs = wk_config.preferences();
             #[allow(deprecated)]
-            // A remote page reaches the system browser only from a user gesture.
-            prefs.setJavaScriptCanOpenWindowsAutomatically(!config.restricted);
+            prefs.setJavaScriptCanOpenWindowsAutomatically(
+                !config.restricted && config.kind == ViewKind::SideCar,
+            );
         }
 
         let [width, height] = config.initial_mobile.unwrap_or([1, 1]).map(f64::from);
@@ -906,6 +1045,7 @@ impl PlatformWebView {
         };
         let inner = Rc::new(RefCell::new(Inner {
             kind: ViewKind::OfflineHtml,
+            direct: false,
             disposed: false,
             allow_next_offline_load: true,
             allowed_sidecar_scope: None,
