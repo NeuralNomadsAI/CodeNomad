@@ -32,8 +32,12 @@ fn selected_mission_loads_remaining_tasks_without_another_click() {
         ));
         let reads = Reads::default();
         let wake: Wake = std::sync::Arc::new(|| {});
-        let poll =
-            |d: &mut Detail| d.poll(&http.backend, "project", "mission", Some(1), &reads, &wake);
+        let poll = |d: &mut Detail| {
+            d.poll(&http.backend, "project", "mission", Some(1), &reads, &wake);
+            if d.continue_tasks() {
+                d.poll(&http.backend, "project", "mission", None, &reads, &wake);
+            }
+        };
         poll(&mut detail);
         let request = http.accept().await;
         assert_eq!(request.body["task"]["offset"], 50);
@@ -49,6 +53,12 @@ fn selected_mission_loads_remaining_tasks_without_another_click() {
         .unwrap();
         assert!(detail.failed && detail.header_authoritative());
         assert!(!detail.authoritative());
+        detail.lookup_task(None, Some("task-50"));
+        assert!(
+            detail.busy(),
+            "a failed continuation must not block a reader link"
+        );
+        detail.cancel_lookup();
         detail.retry();
         poll(&mut detail);
         let request = http.accept().await;

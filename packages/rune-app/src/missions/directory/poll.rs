@@ -436,7 +436,8 @@ impl Panel {
                 }
             }
         }
-        if started_lookup
+        // A direct reader link takes precedence over filling the rest of the panel.
+        if (started_lookup || self.visible && self.detail.continue_tasks())
             && let Some(snapshot) = &self.detail.snapshot
             && let Some(project) = self
                 .project

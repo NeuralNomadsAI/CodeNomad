@@ -260,7 +260,7 @@ impl Detail {
         self.pending = self.retry.clone();
     }
     pub fn lookup_task(&mut self, task_id: Option<&str>, task_key: Option<&str>) {
-        if self.busy() || self.failed {
+        if self.busy() || (self.failed && !self.header_authoritative()) {
             return;
         }
         let Some(snapshot) = &self.snapshot else {
@@ -340,6 +340,20 @@ impl Detail {
             task_key: Some(task_key),
         });
     }
+    pub fn continue_tasks(&mut self) -> bool {
+        if self.busy()
+            || self.failed
+            || self
+                .snapshot
+                .as_ref()
+                .is_none_or(|s| s.end >= s.header.tasks.page.total)
+        {
+            return false;
+        }
+        self.pending = Some(Demand::More);
+        true
+    }
+
     pub fn attention(&mut self) {
         if !self.busy()
             && self
@@ -444,22 +458,16 @@ impl Detail {
                     if let Some(changed) = error.downcast_ref::<RevisionChanged>() {
                         self.observed = self.observed.max(Some(changed.0));
                     }
-                    if let Demand::Lookup { task_id, task_key } = demand {
-                        if error.is::<DirectoryChanged>() || error.is::<RevisionChanged>() {
-                            self.refresh();
-                        } else {
-                            self.lookup_failed =
-                                Some((task_id.unwrap_or_default(), task_key.unwrap_or_default()));
-                        }
+                    let changed = error.is::<DirectoryChanged>() || error.is::<RevisionChanged>();
+                    if changed && matches!(demand, Demand::More | Demand::Lookup { .. }) {
+                        self.refresh();
+                        false
+                    } else if let Demand::Lookup { task_id, task_key } = demand {
+                        self.lookup_failed =
+                            Some((task_id.unwrap_or_default(), task_key.unwrap_or_default()));
                         false
                     } else {
-                        self.retry = Some(
-                            if error.is::<DirectoryChanged>() || error.is::<RevisionChanged>() {
-                                Demand::Refresh
-                            } else {
-                                demand
-                            },
-                        );
+                        self.retry = Some(if changed { Demand::Refresh } else { demand });
                         true
                     }
                 }
@@ -474,15 +482,6 @@ impl Detail {
         }
         if self.active.is_some() {
             return changed;
-        }
-        if !self.failed
-            && self.pending.is_none()
-            && self
-                .snapshot
-                .as_ref()
-                .is_some_and(|s| s.end < s.header.tasks.page.total)
-        {
-            self.pending = Some(Demand::More);
         }
         let Some(demand) = self.pending.take() else {
             return changed;
