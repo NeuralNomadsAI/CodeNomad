@@ -3,7 +3,8 @@ mod parse;
 #[cfg(test)]
 mod tests;
 
-use super::layout::{ConfigStamp, config_stamp_unchecked, inventory_read};
+pub(crate) use super::layout::{ConfigStamp, pre_config_stamps_with_root};
+use super::layout::{config_stamp_unchecked, inventory_read};
 use super::scan::RootVerifier;
 use crate::{Error, worktrees::linked::native_error};
 use parse::include_if_file_is_topology_safe;
@@ -28,7 +29,7 @@ const OVERRIDE_ENV_KEYS: &[&str] = &[
 ];
 
 #[derive(Clone, PartialEq, Eq)]
-struct ConfigEnvSnapshot {
+pub(crate) struct ConfigEnvSnapshot {
     global: Option<OsString>,
     system: Option<OsString>,
     no_system: Option<OsString>,
@@ -42,7 +43,7 @@ struct ConfigEnvSnapshot {
 }
 
 impl ConfigEnvSnapshot {
-    fn current() -> Self {
+    pub(crate) fn current() -> Self {
         Self {
             global: std::env::var_os("GIT_CONFIG_GLOBAL"),
             system: std::env::var_os("GIT_CONFIG_SYSTEM"),
@@ -181,7 +182,7 @@ async fn raw_effective_config(root: &Path) -> Result<String, Error> {
     output.ok().map(|valid| valid.text()).map_err(|_| native_error())
 }
 
-fn is_null_device(path: &Path) -> bool {
+pub(crate) fn is_null_device(path: &Path) -> bool {
     let text = path.to_string_lossy();
     #[cfg(windows)]
     {
@@ -285,7 +286,7 @@ fn default_system_config_paths() -> Vec<PathBuf> {
         .clone()
 }
 
-fn candidate_config_paths(common: &Path, admin: &Path, env: &ConfigEnvSnapshot) -> Option<Vec<PathBuf>> {
+pub(crate) fn candidate_config_paths(common: &Path, admin: &Path, env: &ConfigEnvSnapshot) -> Option<Vec<PathBuf>> {
     let mut paths = BTreeSet::new();
     let mut insert_admitted = |path: PathBuf| -> Option<()> {
         if !admit_local_path(&path) {
@@ -347,7 +348,7 @@ fn candidate_config_paths(common: &Path, admin: &Path, env: &ConfigEnvSnapshot) 
     Some(paths.into_iter().collect())
 }
 
-fn stamp_all(paths: &[PathBuf]) -> Option<BTreeMap<PathBuf, Option<ConfigStamp>>> {
+pub(crate) fn stamp_all(paths: &[PathBuf]) -> Option<BTreeMap<PathBuf, Option<ConfigStamp>>> {
     let mut out = BTreeMap::new();
     for path in paths {
         if !admit_local_path(path) {
@@ -359,11 +360,11 @@ fn stamp_all(paths: &[PathBuf]) -> Option<BTreeMap<PathBuf, Option<ConfigStamp>>
     Some(out)
 }
 
-fn stamps_match(expected: &[(PathBuf, Option<ConfigStamp>)]) -> bool {
+pub(crate) fn stamps_match(expected: &[(PathBuf, Option<ConfigStamp>)]) -> bool {
     expected.iter().all(|(path, stamp)| admit_local_path(path) && config_stamp_unchecked(path).as_ref() == Some(stamp))
 }
 
-fn resolve_origin_path(root: &Path, raw: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_origin_path(root: &Path, raw: &str) -> Option<PathBuf> {
     if is_rejected_raw_path(raw) {
         return None;
     }
@@ -371,7 +372,7 @@ fn resolve_origin_path(root: &Path, raw: &str) -> Option<PathBuf> {
     admit_local_path(&resolved).then_some(resolved)
 }
 
-fn resolve_include_target(origin: Option<&Path>, value: &str, env: &ConfigEnvSnapshot) -> Option<PathBuf> {
+pub(crate) fn resolve_include_target(origin: Option<&Path>, value: &str, env: &ConfigEnvSnapshot) -> Option<PathBuf> {
     if value.is_empty() || value.contains('\0') {
         return None;
     }
@@ -435,7 +436,7 @@ fn read_bounded_config_file(path: &Path) -> Option<Vec<u8>> {
     (bytes.len() <= MAX_INCLUDE_IF_BYTES).then_some(bytes)
 }
 
-fn include_if_condition_is_watch_safe(key: &str) -> bool {
+pub(crate) fn include_if_condition_is_watch_safe(key: &str) -> bool {
     let Some(cond) = key.strip_prefix("includeif.").and_then(|rest| rest.strip_suffix(".path")) else {
         return false;
     };

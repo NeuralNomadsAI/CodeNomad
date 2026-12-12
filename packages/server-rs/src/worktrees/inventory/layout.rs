@@ -27,11 +27,13 @@ fn meta_stamp(meta: &std::fs::Metadata) -> Option<MetaStamp> {
 }
 
 #[derive(Clone, Debug, Hash, PartialEq)]
-pub(super) struct ConfigStamp {
+pub(crate) struct ConfigStamp {
     entry: MetaStamp,
     identity: Option<String>,
     target: Option<(PathBuf, MetaStamp, String)>,
 }
+
+pub(super) type PreConfigStamps = (PathBuf, PathBuf, [Option<ConfigStamp>; 2]);
 
 #[derive(Clone, Debug, Hash, PartialEq)]
 pub(crate) struct Physical {
@@ -73,7 +75,7 @@ pub(super) fn config_stamp(path: &Path) -> Option<Option<ConfigStamp>> {
     config_stamp_unchecked(path)
 }
 
-pub(super) fn config_stamp_unchecked(path: &Path) -> Option<Option<ConfigStamp>> {
+pub(crate) fn config_stamp_unchecked(path: &Path) -> Option<Option<ConfigStamp>> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Some(Some(ConfigStamp {
             entry: meta_stamp(&meta)?,
@@ -310,7 +312,15 @@ fn separate_marker(root: &Path, common: &Path) -> Result<Vec<u8>, MarkerError> {
     Ok(marker)
 }
 
-pub(super) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
+pub(crate) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
+    let (_root, common, admin, stamps) = pre_config_stamps_with_root(path, exact_root)?;
+    Some((common, admin, stamps))
+}
+
+pub(crate) fn pre_config_stamps_with_root(
+    path: &Path,
+    exact_root: bool,
+) -> Option<(PathBuf, PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
     let mut cur = dunce::canonicalize(crate::bench::checked_fixture_path(path).ok()?).ok()?;
     if exact_root && cur != path {
         return None;
@@ -324,7 +334,7 @@ pub(super) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBu
                 let common = dunce::canonicalize(&marker).ok()?;
                 let s0 = config_stamp(&common.join("config"))?;
                 let s1 = config_stamp(&common.join("config.worktree"))?;
-                return Some((common.clone(), common, [s0, s1]));
+                return Some((cur, common.clone(), common, [s0, s1]));
             }
             Ok(meta) if meta.is_file() => {
                 let bytes = small(&marker)?;
@@ -370,7 +380,7 @@ pub(super) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBu
                 };
                 let s0 = config_stamp(&common.join("config"))?;
                 let s1 = config_stamp(&admin.join("config.worktree"))?;
-                return Some((common, admin, [s0, s1]));
+                return Some((cur, common, admin, [s0, s1]));
             }
             _ => {}
         }
@@ -457,10 +467,7 @@ pub(super) fn physical_checkout(
     })
 }
 
-/// Single `git::run_probe` root probe (`PROBE_SLOTS` + 15 s) that simultaneously classifies
-/// non-Git / missing-Git workspaces and captures the root `Physical` checkout so
-/// `catalogue` / `repo_target` / `worktrees::list` never spawn `rev-parse` twice.
-pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootCheckout, Error> {
+pub(super) async fn precheck_root(workspace: &Workspace) -> Result<Option<PreConfigStamps>, Error> {
     let path = workspace.path.clone();
     let (canonical_ok, pre) = inventory_read(move || {
         let ok = dunce::canonicalize(&path).ok().as_ref() == Some(&path);
@@ -473,12 +480,24 @@ pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootChe
         crate::bench::route_trace(format_args!("root-proof canonical path changed"));
         return Err(crate::worktrees::probe_error());
     }
+    Ok(pre)
+}
+
+pub(super) async fn probe_root_checkout_with_pre(
+    workspace: &Workspace,
+    pre: Option<PreConfigStamps>,
+) -> Result<RootCheckout, Error> {
+    let git_cache_gen = crate::opencode::proxy::host_git_cache_generation();
     let args = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"];
     match crate::git::run_probe(&workspace.path, &args, 128 * 1024).await {
         Ok(out) if out.code == 0 => {
+            crate::opencode::proxy::record_host_git_available_if_current(git_cache_gen);
             Ok(RootCheckout::Git(parse_checkout(workspace.path.clone(), out.text(), pre).await.map(Box::new)))
         }
-        Ok(out) if out.not_a_repository() => Ok(RootCheckout::NonGit),
+        Ok(out) if out.not_a_repository() => {
+            crate::opencode::proxy::record_host_git_available_if_current(git_cache_gen);
+            Ok(RootCheckout::NonGit)
+        }
         Err(err) if crate::git::is_missing_git(&err) => Ok(RootCheckout::MissingGit),
         Ok(out) => {
             crate::bench::route_trace(format_args!("root-proof git exited {}", out.code));
@@ -491,6 +510,14 @@ pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootChe
     }
 }
 
+/// Single `git::run_probe` root probe (`PROBE_SLOTS` + 15 s) that simultaneously classifies
+/// non-Git / missing-Git workspaces and captures the root `Physical` checkout so
+/// `catalogue` / `repo_target` / `worktrees::list` never spawn `rev-parse` twice.
+pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootCheckout, Error> {
+    let pre = precheck_root(workspace).await?;
+    probe_root_checkout_with_pre(workspace, pre).await
+}
+
 pub(super) async fn checkout(path: &Path) -> Result<Physical, Error> {
     // Capture config stamps BEFORE `git rev-parse` (TS `git-worktrees.ts:92-135`) so a mid-probe
     // config edit cannot pair an old `rev-parse` root with a newly written config stamp.
@@ -501,6 +528,7 @@ pub(super) async fn checkout(path: &Path) -> Result<Physical, Error> {
     .await
     .ok()
     .flatten();
+    let git_cache_gen = crate::opencode::proxy::host_git_cache_generation();
     let text = crate::git::run_probe(
         path,
         &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"],
@@ -509,6 +537,7 @@ pub(super) async fn checkout(path: &Path) -> Result<Physical, Error> {
     .await?
     .ok()?
     .text();
+    crate::opencode::proxy::record_host_git_available_if_current(git_cache_gen);
     parse_checkout(path.to_path_buf(), text, pre).await
 }
 

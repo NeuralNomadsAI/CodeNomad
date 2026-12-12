@@ -703,8 +703,8 @@ async fn status_combines_diff_passes_and_skips_whitespace_pass_when_no_modified_
     let _ =
         status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 64).await.unwrap();
 
-    // 1. Clean repo with hide_whitespace=true: 4 git calls (config, cached diff, unstaged diff, ls-files),
-    // skipping the --ignore-all-space pass because there are no modified unstaged files.
+    // 1. Clean repo with hide_whitespace=true: 3 git calls (cached diff, unstaged diff, ls-files),
+    // reusing cached filter_disables and skipping --ignore-all-space because there are no modified files.
     let clean_timing = Arc::new(GitTiming::default());
     let clean_resp = with_timing(
         clean_timing.clone(),
@@ -715,10 +715,10 @@ async fn status_combines_diff_passes_and_skips_whitespace_pass_when_no_modified_
     let clean_body = axum::body::to_bytes(clean_resp.into_body(), TWO_MIB).await.unwrap();
     let clean_rows: Value = serde_json::from_slice(&clean_body).unwrap();
     assert_eq!(clean_rows, json!([]));
-    assert_eq!(clean_timing.calls(), 4, "clean status should run 4 git commands, not 7");
+    assert_eq!(clean_timing.calls(), 3, "clean status should run 3 git commands (filter_disables cached)");
 
     // 2. Modified whitespace-only file + staged rename + real modified file + untracked file:
-    // 5 git calls total (includes scoped --ignore-all-space), with exact status/numstat/whitespace flags.
+    // 4 git calls total (includes scoped --ignore-all-space, filter_disables cached), with exact flags.
     raw_git(&f.root, &["mv", "beta.txt", "beta_renamed.txt"]);
     std::fs::write(f.root.join("alpha.txt"), "hello   world\nsecond line\n").unwrap();
     std::fs::write(f.root.join("untracked.txt"), "a\nb\n").unwrap();
@@ -743,7 +743,7 @@ async fn status_combines_diff_passes_and_skips_whitespace_pass_when_no_modified_
     let untracked = rows.iter().find(|r| r["path"] == "untracked.txt").unwrap();
     assert_eq!(untracked["unstagedStatus"], "untracked");
     assert_eq!(untracked["unstagedAdditions"], 2);
-    assert_eq!(dirty_timing.calls(), 5, "dirty status with modified file should run 5 git commands, not 7");
+    assert_eq!(dirty_timing.calls(), 4, "dirty status with modified file should run 4 git commands");
 }
 
 #[tokio::test]
@@ -779,8 +779,8 @@ async fn status_falls_back_to_separate_passes_and_unscoped_whitespace_when_combi
     .unwrap();
     assert_eq!(
         unstaged_timing.calls(),
-        6,
-        "unstaged combined truncation must reuse --raw and run only --numstat (6 calls, never > dev's 7)"
+        5,
+        "unstaged combined truncation must reuse --raw and run only --numstat (5 calls with cached filter_disables)"
     );
     assert!(
         resp.headers().get(status_read::TRUNCATED_HEADER).is_none(),
@@ -821,7 +821,7 @@ async fn status_falls_back_to_separate_passes_and_unscoped_whitespace_when_combi
     )
     .await
     .unwrap();
-    assert_eq!(both_timing.calls(), 7, "both-sides fallback must never exceed dev's 7 Git commands");
+    assert_eq!(both_timing.calls(), 6, "both-sides fallback with cached filter_disables must run 6 Git commands");
     assert!(resp.headers().get(status_read::TRUNCATED_HEADER).is_none());
     let body = axum::body::to_bytes(resp.into_body(), TWO_MIB).await.unwrap();
     let rows: Value = serde_json::from_slice(&body).unwrap();
@@ -1023,4 +1023,144 @@ async fn history_and_commit_details_reuse_verified_common_dir_and_raw_diff_tree(
     .unwrap()
     .0;
     assert_eq!(reachable["files"][0]["path"], "note.txt");
+}
+
+#[tokio::test]
+async fn git_diff_parallel_covers_unstaged_staged_binary_and_untracked() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("p95-git-diff-parallel").await;
+
+    std::fs::write(f.root.join(".gitattributes"), "*.dat binary\n").unwrap();
+    std::fs::write(f.root.join("text.txt"), "base\n").unwrap();
+    std::fs::write(f.root.join("attr.dat"), "old text\n").unwrap();
+    raw_git(&f.root, &["add", ".gitattributes", "text.txt", "attr.dat"]);
+    raw_git(&f.root, &["commit", "--quiet", "-m", "base"]);
+
+    // Prepare staged + unstaged text edits, .gitattributes binary edits, untracked text/binary, and staged NUL binary.
+    std::fs::write(f.root.join("text.txt"), "staged\n").unwrap();
+    std::fs::write(f.root.join("attr.dat"), "staged attr\n").unwrap();
+    std::fs::write(f.root.join("staged_bin.bin"), b"\x00\x01staged-binary\xff").unwrap();
+    raw_git(&f.root, &["add", "text.txt", "attr.dat", "staged_bin.bin"]);
+    std::fs::write(f.root.join("text.txt"), "worktree\n").unwrap();
+    std::fs::write(f.root.join("attr.dat"), "worktree attr\n").unwrap();
+    std::fs::write(f.root.join("untracked.txt"), "hello untracked\n").unwrap();
+    std::fs::write(f.root.join("untracked_attr.dat"), "plain text with binary gitattribute\n").unwrap();
+    std::fs::write(f.root.join("untracked.bin"), b"abc\0def").unwrap();
+
+    let diff_call = |path: &str, scope: &str| {
+        let app = f.app.clone();
+        let id = f.id.clone();
+        let query: status_read::DiffQuery = serde_json::from_value(json!({"path": path, "scope": scope})).unwrap();
+        async move {
+            status_read::diff(State(app), Route((id, "root".into())), axum::extract::Query(query)).await.unwrap().0
+        }
+    };
+
+    // Unstaged text diff compares index (`staged\n`) to worktree (`worktree\n`); second call
+    // reuses cached filter_disables and runs only diff --numstat + cat-file in parallel (2 calls).
+    let unstaged_text = diff_call("text.txt", "unstaged").await;
+    assert_eq!(unstaged_text["isBinary"], false);
+    assert_eq!(unstaged_text["before"], "staged\n");
+    assert_eq!(unstaged_text["after"], "worktree\n");
+
+    let tracked_timing = Arc::new(GitTiming::default());
+    let unstaged_text2 = with_timing(tracked_timing.clone(), diff_call("text.txt", "unstaged")).await;
+    assert_eq!(unstaged_text2, unstaged_text);
+    assert_eq!(tracked_timing.calls(), 2, "warm tracked unstaged diff must run only diff --numstat and cat-file");
+
+    // Staged text diff compares HEAD (`base\n`) to index (`staged\n`).
+    let staged_text = diff_call("text.txt", "staged").await;
+    assert_eq!(staged_text["isBinary"], false);
+    assert_eq!(staged_text["before"], "base\n");
+    assert_eq!(staged_text["after"], "staged\n");
+
+    // `.gitattributes` binary attribute is preserved on tracked unstaged, tracked staged, and untracked files.
+    let unstaged_attr = diff_call("attr.dat", "unstaged").await;
+    assert_eq!(unstaged_attr["isBinary"], true);
+    assert_eq!(unstaged_attr["before"], "");
+    assert_eq!(unstaged_attr["after"], "");
+
+    let staged_attr = diff_call("attr.dat", "staged").await;
+    assert_eq!(staged_attr["isBinary"], true);
+    assert_eq!(staged_attr["before"], "");
+    assert_eq!(staged_attr["after"], "");
+
+    let untracked_attr = diff_call("untracked_attr.dat", "unstaged").await;
+    assert_eq!(untracked_attr["isBinary"], true, "untracked file matching *.dat binary must honor .gitattributes");
+    assert_eq!(untracked_attr["before"], "");
+    assert_eq!(untracked_attr["after"], "");
+
+    // Staged NUL binary returns isBinary: true.
+    let staged_bin = diff_call("staged_bin.bin", "staged").await;
+    assert_eq!(staged_bin["isBinary"], true);
+
+    // Untracked text and untracked NUL binary preserve exact diff classification via git diff --no-index.
+    let untracked_text = diff_call("untracked.txt", "unstaged").await;
+    assert_eq!(untracked_text["isBinary"], false);
+    assert_eq!(untracked_text["before"], "");
+    assert_eq!(untracked_text["after"], "hello untracked\n");
+
+    let untracked_bin = diff_call("untracked.bin", "unstaged").await;
+    assert_eq!(untracked_bin["isBinary"], true);
+    assert_eq!(untracked_bin["before"], "");
+    assert_eq!(untracked_bin["after"], "");
+}
+
+#[tokio::test]
+async fn git_history_single_wave_handles_normal_and_unborn_head() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("p95-git-history-single-wave").await;
+
+    // 1. Unborn HEAD returns head: null, empty commits, hasMore: false, and current branch name.
+    let unborn = history::history(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        axum::extract::Query(serde_json::from_value(json!({})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(unborn["head"], Value::Null);
+    assert_eq!(unborn["commits"], json!([]));
+    assert_eq!(unborn["hasMore"], false);
+    assert!(unborn["branch"].as_str().is_some_and(|b| !b.is_empty()));
+
+    // 2. Normal repo with head=None, offset=0 resolves head from the first log commit in 1 wave (2 git calls).
+    std::fs::write(f.root.join("a.txt"), "one\n").unwrap();
+    raw_git(&f.root, &["add", "a.txt"]);
+    raw_git(&f.root, &["commit", "--quiet", "-m", "first"]);
+    std::fs::write(f.root.join("a.txt"), "two\n").unwrap();
+    raw_git(&f.root, &["add", "a.txt"]);
+    raw_git(&f.root, &["commit", "--quiet", "-m", "second"]);
+    let expected_head = raw_git(&f.root, &["rev-parse", "HEAD"]);
+
+    let timing = Arc::new(GitTiming::default());
+    let trace = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let page = crate::worktrees::fence_test_trace::REQUEST
+        .scope(
+            ("hist-wave", trace.clone()),
+            with_timing(
+                timing.clone(),
+                history::history(
+                    State(f.app.clone()),
+                    Route((f.id.clone(), "root".into())),
+                    axum::extract::Query(serde_json::from_value(json!({})).unwrap()),
+                ),
+            ),
+        )
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(page["head"], expected_head);
+    assert_eq!(page["hasMore"], false);
+    let commits = page["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 2);
+    assert_eq!(commits[0]["id"], expected_head);
+    assert_eq!(commits[0]["subject"], "second");
+    assert_eq!(commits[1]["subject"], "first");
+    assert_eq!(timing.calls(), 2, "initial git-history page must run only log + branch (no rev-parse)");
+    assert!(
+        !trace.lock().unwrap().iter().any(|line| line == "hist-wave git command rev-parse"),
+        "initial git-history page must not spawn rev-parse HEAD"
+    );
 }
