@@ -122,6 +122,7 @@ pub fn overlay<S: 'static>(
         .label(props.question_label)
         .disabled(props.pending)
         .auto_grow(3, 6)
+        .scroll_bar_styled(crate::layout::scroll_bar_style())
         .on_edit(on_edit)
         .on_key(on_question_key)
         .build(field)
@@ -246,7 +247,7 @@ pub fn overlay<S: 'static>(
         )
         .child(header)
         .child(divider())
-        .child(body);
+        .child(body.hover_scrollbar());
 
     if props.has_answer {
         let mut footer_items = Vec::new();

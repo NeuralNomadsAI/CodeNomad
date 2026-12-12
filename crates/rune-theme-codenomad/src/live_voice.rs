@@ -467,7 +467,7 @@ pub fn dock<S: 'static>(
         .child(divider())
         .child(toolbar)
         .child(divider())
-        .child(transcript);
+        .child(transcript.hover_scrollbar());
 
     k.elevate(panel, &k.elevation.floating)
         .pin(Some(left), Some(top), None, None)
@@ -663,7 +663,7 @@ pub fn consent_dialog<S: 'static>(
         )
         .child(header)
         .child(divider())
-        .child(body)
+        .child(body.hover_scrollbar())
         .child(divider())
         .child(footer);
 

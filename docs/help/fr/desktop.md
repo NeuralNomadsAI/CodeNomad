@@ -88,6 +88,8 @@ Sur macOS, supprimer un profil laisse intacts son stockage WebKit géré par le 
 
 ## Zoom et géométrie des panneaux {#zoom-panels}
 
+Survolez un contenu qui déborde pour afficher sa barre de défilement. Dans un tableau Markdown trop large, faites glisser la barre du bas pour voir les autres colonnes sans déplacer la conversation.
+
 1. Utilisez **Affichage → Zoom avant**, **Zoom arrière** ou **Taille réelle** (`Ctrl++`, `Ctrl+-`, `Ctrl+0` sous Windows et Linux ; `Cmd++`, `Cmd+-`, `Cmd+0` sur macOS).
 2. Utilisez **Volet gauche** et **Volet droit** aux coins fixes extérieurs de l’en-tête pour basculer les panneaux. Épinglez/désépinglez les tiroirs si la disposition le permet.
 3. Si les commandes ne tiennent plus, réduisez le zoom ou élargissez la fenêtre ; les dispositions étroites déplacent les commandes dans les menus et ferment les panneaux qui ne tiennent plus.

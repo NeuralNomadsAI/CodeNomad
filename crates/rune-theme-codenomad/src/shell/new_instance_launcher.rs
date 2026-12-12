@@ -120,7 +120,8 @@ pub fn popover<S: 'static>(
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .children(rows);
+        .children(rows)
+        .hover_scrollbar();
 
     let surface = crate::window_frame::WindowFrame::new(title)
         .key(key)

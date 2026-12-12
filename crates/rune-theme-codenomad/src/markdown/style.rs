@@ -208,6 +208,7 @@ fn codenomad_markdown_links(
             .table_header_pad(t.space(Space::Md).px(), t.space(Space::Sm).px())
             .table_full_width(false)
             .table_tabular_figures(true)
+            .table_scroll_bar(t.color("scrollbar-thumb"), t.color("scrollbar-thumb-hover"))
             .syntax_highlight(highlight)
             .syntax_theme(codenomad_syntax_theme(kit, dark))
             .diagram_max_items(crate::document_reader::MERMAID_MAX_ITEMS),

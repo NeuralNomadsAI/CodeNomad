@@ -472,7 +472,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
             selection_toolbar,
             search_field,
         ))
-        .child(body);
+        .child(body.hover_scrollbar());
     let mut overlays =
         Vec::with_capacity(editor_layers.len() + usize::from(overflow_overlay.is_some()));
     if let Some(overlay) = overflow_overlay {

@@ -114,7 +114,7 @@ pub(super) fn view(s: &State, ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El 
         }
         body = body.child(group);
     }
-    body
+    body.hover_scrollbar()
 }
 
 fn section_bulk_action(s: &State, ui: &Ui, section: Section) -> Option<El> {

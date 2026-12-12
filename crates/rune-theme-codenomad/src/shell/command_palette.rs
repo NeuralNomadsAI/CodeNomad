@@ -119,6 +119,7 @@ pub fn list(title: &str, viewport_height: f32, rows: impl IntoIterator<Item = El
             stick_bottom: false,
         })
         .children(rows)
+        .hover_scrollbar()
 }
 
 pub fn category_heading(label: &str) -> El {
@@ -274,7 +275,8 @@ pub fn prune_confirm_dialog<S: 'static>(
             )
             .scroll(ScrollSpec {
                 stick_bottom: false,
-            });
+            })
+            .hover_scrollbar();
     }
     let body = col().full_width().pad(Space::Md).child(choices);
     let card = crate::window_frame::WindowFrame::new(title)

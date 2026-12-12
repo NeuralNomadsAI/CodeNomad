@@ -200,7 +200,8 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         )
         .child(
             ui.tree_scroll
-                .apply::<State>(theme::viewport(contents, true), "workspace-tree-scroll"),
+                .apply::<State>(theme::viewport(contents, true), "workspace-tree-scroll")
+                .hover_scrollbar(),
         );
     let surface = if ui.shell_managed {
         surface

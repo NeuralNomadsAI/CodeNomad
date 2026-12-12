@@ -489,6 +489,7 @@ fn markdown_style(dark: bool) -> Box<MarkdownStyle> {
 pub fn markdown<S: 'static>(
     dark: bool,
     text: &str,
+    viewport_width: Option<f32>,
     diagram_label: &'static str,
     details_label: &str,
     details_state: DetailsState,
@@ -514,10 +515,15 @@ pub fn markdown<S: 'static>(
                 image.clone(),
             );
             let source = crate::markdown::file_markdown(text);
+            let mut style = markdown_style(dark);
+            if let Some(width) = viewport_width {
+                *style = (*style)
+                    .text_width((width - 2.0 * tokens(dark).space(Space::Lg).px()).max(1.0));
+            }
             crate::markdown::render_document_markdown(
                 dark,
                 source.as_ref(),
-                *markdown_style(dark),
+                *style,
                 diagram_label,
                 open,
                 std::rc::Rc::new(move |index: usize, src: &str| wrap((section, index), src)),
@@ -637,6 +643,7 @@ mod mermaid_tests {
                     markdown(
                         false,
                         md,
+                        None,
                         "Mermaid diagram",
                         "Details",
                         DetailsState::default(),

@@ -89,6 +89,7 @@ pub fn diff_body<S: 'static>(
     };
     let view = rune_kit::diff::DiffView::new(get, get_mut)
         .key(key)
+        .scroll_bar_styled(crate::layout::scroll_bar_style())
         .code_font(code_font)
         .header_height(0.0)
         .labels(crate::git_diff::diff_labels(locale));

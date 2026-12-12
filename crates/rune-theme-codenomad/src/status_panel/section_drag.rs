@@ -114,7 +114,7 @@ pub fn status_sections_viewport<S: 'static>(
     col()
         .key("status-sections-viewport")
         .full_width()
-        .child(scroller)
+        .child(scroller.hover_scrollbar())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

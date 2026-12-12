@@ -230,7 +230,8 @@ pub fn plugin_dialog<S: 'static>(
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .child(body);
+        .child(body)
+        .hover_scrollbar();
     let mut frame = crate::window_frame::WindowFrame::new(title)
         .key(key)
         .description(description.unwrap_or_default())

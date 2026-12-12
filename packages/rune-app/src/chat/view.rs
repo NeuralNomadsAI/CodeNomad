@@ -3,6 +3,7 @@ use rune::{Cx, El};
 use rune_theme_codenomad::{
     empty_state::{self, EmptyStateCopy},
     interruption, layout,
+    layout::Layout,
 };
 
 const NARROW_EMPTY_WIDTH: f32 = 768.0;
@@ -119,9 +120,15 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
                     cx,
                     true,
                     "no-session-empty-viewport",
-                )),
+                ))
+                .hover_scrollbar(),
         )
         .child(composer::view::view(s, layout, caret_pins, None, more));
+    let body = if scroll_stack {
+        body.hover_scrollbar()
+    } else {
+        body
+    };
     layout::with_overlays(body, overlays)
 }
 
@@ -171,9 +178,14 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         history.child(shell::history_loading())
     };
-    interruption::session_surface(layout)
+    let surface = interruption::session_surface(layout)
         .child(layout::thin_scroll_bar(history))
-        .child(rune_theme_codenomad::shell::pending_composer_shell(layout))
+        .child(rune_theme_codenomad::shell::pending_composer_shell(layout));
+    if layout.scrolls_stack() {
+        surface.hover_scrollbar()
+    } else {
+        surface
+    }
 }
 
 pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
@@ -373,6 +385,11 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
             ),
     );
+    let body = if scroll_stack {
+        body.hover_scrollbar()
+    } else {
+        body
+    };
     let body = crate::timeline::wrap_session_with_rail(s, cx, body);
     crate::timeline::search::overlay(s, cx, &mut overlays);
     if s.paging {

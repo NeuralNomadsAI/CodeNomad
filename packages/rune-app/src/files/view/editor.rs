@@ -2,6 +2,7 @@ use super::{State, document_action_tx, layout, t, theme};
 use crate::files::{Ui, document::editor::Decision};
 use crate::settings::shortcuts;
 use rune::{El, TextEdit};
+use rune_theme_codenomad::layout::Layout;
 
 pub(super) fn source(
     s: &State,
@@ -169,6 +170,11 @@ pub(super) fn source(
             let view = view
                 .key(scroll_key.as_str())
                 .on_scroll_offset(move |scroll| viewport.observe(scroll.offset, source_layout));
+            let view = if wrap {
+                view.hover_scrollbar()
+            } else {
+                view.hover_scrollbars_xy()
+            };
             if editable && projection.is_some() {
                 let save = document_action_tx(s, |ui, _| ui.save_document(ui.document.scope()));
                 view.on_key(move |s, key, tx| {

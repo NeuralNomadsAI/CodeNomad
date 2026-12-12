@@ -28,6 +28,7 @@ const WINDOW_MEASURE_CACHE_LIMIT: usize = 256;
 
 #[derive(Clone, Copy)]
 struct WindowMeasureEntry {
+    table_width: Option<f32>,
     budget: usize,
     len: usize,
     ptr: usize,
@@ -378,6 +379,13 @@ fn prose_for(
                 } else {
                     HIGHLIGHT_LIMIT
                 };
+            let table_width = s
+                .transcript_display
+                .window_measure_cache
+                .borrow()
+                .entries
+                .get(&group)
+                .and_then(|entry| entry.table_width);
             let stamp = (
                 (
                     (throttled_stream && !truncated).then_some(version),
@@ -389,6 +397,7 @@ fn prose_for(
                     active_locale,
                     &link_stamp,
                     bare_frame_stamp,
+                    table_width.map(f32::to_bits),
                 ),
                 (
                     &unwrapped,
@@ -432,6 +441,7 @@ fn prose_for(
                     bare.has_links().then_some(&bare_resolve);
                 markdown::prose_with_images_and_bare_paths(
                     shown,
+                    table_width,
                     streaming,
                     truncated,
                     highlight_code,
@@ -619,6 +629,30 @@ fn window_with_total_mode(
             .focusable(steps > 0 && retained_hidden == 0)
             .tab_index(-1),
     );
+    // Kit needs the actual column width to build a table scrollbar. Measure
+    // outside the Markdown memo so panel resizes also update cached messages.
+    if parts.len() == 1 && shown.contains('|') {
+        let scope = s.input_scope.clone();
+        let target = key.clone();
+        body = body.on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
+            if s.current_scope(&scope)
+                && width.is_finite()
+                && width > 0.0
+                && let Some(entry) = s
+                    .transcript_display
+                    .window_measure_cache
+                    .borrow_mut()
+                    .entries
+                    .get_mut(&target)
+                && entry.table_width != Some(width)
+            {
+                entry.table_width = Some(width);
+                s.revision += 1;
+            } else {
+                tx.live_only();
+            }
+        });
+    }
     if hidden > 0 {
         let status = catalogue::format(
             locale(),
@@ -742,6 +776,7 @@ fn measure_single_cached<'a>(
     let retained = provided_retained.unwrap_or_else(|| units(one));
     let (shown, count, retained_hidden, more) = prefix_measured(&[one], budget, retained);
     let entry = WindowMeasureEntry {
+        table_width: cache.entries.get(key).and_then(|entry| entry.table_width),
         budget,
         len,
         ptr,

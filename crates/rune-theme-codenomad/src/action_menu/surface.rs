@@ -1,5 +1,6 @@
 //! Shared menu surface, item rows, and item icons for [`super`].
 use super::Item;
+use crate::layout::Layout;
 use crate::{Length, kit, layout, tokens};
 use rune::{El, Icon, Tx};
 use rune_kit::{Placement, popover};
@@ -173,7 +174,7 @@ pub fn surface<S: 'static>(
         Some(max_w) => content.max_w(max_w).children(rows),
         None => content
             .min_h(0.0)
-            .child(popover::fit_scroll(rune::col().children(rows))),
+            .child(popover::fit_scroll(rune::col().children(rows)).hover_scrollbar()),
     };
     let content = rune_kit::headless::Listbox::new(key)
         .as_menu()

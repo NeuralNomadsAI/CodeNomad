@@ -253,7 +253,8 @@ pub(crate) fn view_with_open<S: 'static>(
         .child(
             theme::scroll()
                 .remaining()
-                .child(mtheme::reader_column(content)),
+                .child(mtheme::reader_column(content))
+                .hover_scrollbar(),
         )
 }
 

@@ -507,7 +507,7 @@ fn reader_content(s: &State) -> El {
                                 highlights.map(|h| (h.ranges, h.active)),
                             ),
                             || {
-                                theme::source_view(
+                                let view = theme::source_view(
                                     dark,
                                     theme::source_with_highlights(
                                         dark,
@@ -518,7 +518,12 @@ fn reader_content(s: &State) -> El {
                                         highlights,
                                     ),
                                     wrap,
-                                )
+                                );
+                                if wrap {
+                                    view.hover_scrollbar()
+                                } else {
+                                    view.hover_scrollbars_xy()
+                                }
                             },
                         )
                     })
@@ -557,6 +562,7 @@ fn reader_content(s: &State) -> El {
                                 .child(theme::markdown(
                                     dark,
                                     text,
+                                    view_width,
                                     t("markdown.mermaid.diagram"),
                                     t("rune.details"),
                                     ui.presentation.details.clone(),
@@ -605,6 +611,7 @@ fn reader_content(s: &State) -> El {
                         }
                         false
                     })
+                    .hover_scrollbar()
                 }
             }
         };

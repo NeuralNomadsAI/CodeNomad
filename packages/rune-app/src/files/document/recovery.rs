@@ -60,7 +60,8 @@ fn view(drafts: &Drafts, cx: &mut Cx<Drafts>) -> El {
                                 )
                                 .label(format!("{}: {path}", t("markdown.copy"))),
                             )
-                    })),
+                    }))
+                    .hover_scrollbar(),
             )
     })
     .locale_direction(crate::strings::locale())

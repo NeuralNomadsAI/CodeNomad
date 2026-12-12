@@ -110,6 +110,7 @@ pub fn record(
                     stick_bottom: false,
                 })
                 .child(text(body).wrap_anywhere().role("status"))
+                .hover_scrollbar()
         } else {
             text(body).wrap_anywhere()
         })

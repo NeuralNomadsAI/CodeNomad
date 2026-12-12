@@ -88,6 +88,8 @@ macOS’ta bir profili silmek, sistemin yönettiği WebKit deposunu ve site veri
 
 ## Yakınlaştırma ve panel geometrisi {#zoom-panels}
 
+Kaydırma çubuğunu görmek için imleci alana sığmayan içeriğin üzerine getirin. Geniş bir Markdown tablosunda konuşmayı kaydırmadan diğer sütunları görmek için alttaki çubuğu sürükleyin.
+
 1. **Görünüm → Yakınlaştır**, **Uzaklaştır** veya **Gerçek boyut** öğesini kullanın (Windows ve Linux'ta `Ctrl++`, `Ctrl+-`, `Ctrl+0`; macOS'ta `Cmd++`, `Cmd+-`, `Cmd+0`).
 2. Paneller arasında geçiş yapmak için sabit dış başlık köşelerinde **Sol panel** ve **Sağ panel** öğesini kullanın. Bu düzen izin verdiğinde çekmeceleri sabitleyin/sabitlemeyi kaldırın.
 3. Kontroller sığmıyorsa yakınlaştırmayı azaltın veya pencereyi genişletin; dar düzenler kontrolleri menülere taşır ve sığmayan panelleri kapatır.

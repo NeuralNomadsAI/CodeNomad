@@ -317,13 +317,14 @@ impl Card {
         if let Some(gap) = self.gap {
             root = root.separate(gap);
         }
-        if let Some(spec) = self.scroll {
-            root = root.scroll(spec);
-        }
         if self.no_motion {
             root = root.motion(rune::Spring::NONE);
         }
-        root.children(self.children)
+        let root = root.children(self.children);
+        match self.scroll {
+            Some(spec) => root.scroll(spec).hover_scrollbar(),
+            None => root,
+        }
     }
 }
 

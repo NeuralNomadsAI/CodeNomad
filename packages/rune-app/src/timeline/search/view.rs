@@ -493,7 +493,8 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                             } else {
                                 result
                             }))
-                        })),
+                        }))
+                        .hover_scrollbar(),
                 );
             }
             if let Some(hit) = model.selected.and_then(|index| page.hits.get(index))
@@ -568,7 +569,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             })
             .child(toolbar)
             .child(search_bar)
-            .child(frame),
+            .child(frame.hover_scrollbar()),
     )
 }
 
@@ -625,7 +626,7 @@ fn preview(
         screen::action_tx(&s.input_scope, super::open_result),
     )
     .key("history-search-open");
-    search::preview(title, worktree, age, open, body)
+    search::preview(title, worktree, age, open, body.hover_scrollbar())
         .inset_surface()
         .pad(Space::Sm)
         .separate(Space::Xs)

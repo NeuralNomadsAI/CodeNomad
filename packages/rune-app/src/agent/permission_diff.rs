@@ -263,7 +263,11 @@ pub(super) fn view(agent: &super::Ui, scope: &Rc<()>, permission: &Permission) -
         body = body.child(form_controls::field_description(t(status)).role("status"));
     }
     let source = tool_card::search_code(review.page_text(source), "", false, true, None);
-    let body = body.child(tool_card::tool_pane(source, true).key(source_key));
+    let body = body.child(
+        tool_card::tool_pane(source, true)
+            .key(source_key)
+            .hover_scrollbar(),
+    );
     Some(transcript::diff_frame(
         heading,
         Some(&label),
