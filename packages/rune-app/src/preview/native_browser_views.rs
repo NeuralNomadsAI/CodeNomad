@@ -293,7 +293,8 @@ pub(super) fn proxy_ready(s: &mut State, session: &str, url: &str) {
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let mut changed = evict_overflow(s, None);
+    // Reap after main-window sync: a failed detach can briefly park the active
+    // guest until that sync moves it back into the visible slot.
     let events: Vec<_> = s
         .preview
         .parked
@@ -303,7 +304,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             (!events.is_empty()).then(|| (id.clone(), events))
         })
         .collect();
-    changed |= !events.is_empty();
+    let changed = !events.is_empty();
     for (id, events) in events {
         super::apply_session_events(s, &id, events, tx);
     }

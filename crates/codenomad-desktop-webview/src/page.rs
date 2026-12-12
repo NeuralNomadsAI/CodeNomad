@@ -272,14 +272,6 @@ impl PageOp {
             }
         }
     }
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(crate) fn is_cleanup(&self) -> bool {
-        matches!(
-            self,
-            Self::ReleaseHandles | Self::SetFileChooserIntercept { enabled: false }
-        )
-    }
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]

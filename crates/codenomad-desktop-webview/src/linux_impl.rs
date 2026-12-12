@@ -111,10 +111,7 @@ impl PlatformWebView {
             .inner
             .try_borrow()
             .map_err(|_| WebViewError::RuntimeInitFailed)?;
-        if state.disposed
-            || state.kind != ViewKind::WebPreview
-            || (!op.is_cleanup() && state.last_visible != Some(true))
-        {
+        if state.disposed || state.kind != ViewKind::WebPreview {
             return Err(WebViewError::RuntimeInitFailed);
         }
         drop(state);
@@ -152,8 +149,7 @@ impl PlatformWebView {
             .inner
             .try_borrow()
             .map_err(|_| WebViewError::RuntimeInitFailed)?;
-        if state.disposed || state.kind != ViewKind::WebPreview || state.last_visible != Some(true)
-        {
+        if state.disposed || state.kind != ViewKind::WebPreview {
             return Err(WebViewError::RuntimeInitFailed);
         }
         drop(state);
