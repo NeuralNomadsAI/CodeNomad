@@ -84,6 +84,28 @@ async fn project<T: Send + 'static>(
     tasks.join_next().await.expect("one history projection")
 }
 
+async fn is_rpc_error(
+    body: Vec<u8>,
+    mem: Option<tokio::sync::OwnedSemaphorePermit>,
+    kinds: &'static [&'static str],
+) -> Result<(bool, Vec<u8>, Option<tokio::sync::OwnedSemaphorePermit>), ()> {
+    if body.len() > 32 * 1024 {
+        project(move |cancel| {
+            let found = parse_envelope(&body, || !cancel.is_cancelled()).is_some_and(|envelope| {
+                raw_str_eq(envelope.tag, "RpcError") && kinds.iter().any(|k| raw_str_eq(envelope.kind, k))
+            });
+            (found, body, mem)
+        })
+        .await
+        .map_err(|_| ())
+    } else {
+        let found = parse_envelope(&body, || true).is_some_and(|envelope| {
+            raw_str_eq(envelope.tag, "RpcError") && kinds.iter().any(|k| raw_str_eq(envelope.kind, k))
+        });
+        Ok((found, body, mem))
+    }
+}
+
 #[cfg(test)]
 #[tokio::test]
 async fn history_disconnect_releases_a_running_projection_reservation() {
@@ -297,50 +319,59 @@ pub async fn handle(
             Err((Status::FORBIDDEN, body)) => return (Status::FORBIDDEN, body.clone()).into_response(),
             Err(_) => return blocked("unavailable"),
         };
-        // Release the heavy-memory slot across plugin/readiness waiting so slow cold worktrees
-        // never starve warm sessions waiting on `WINDOW_SLOTS` / `OUTLINE_SLOTS`.
-        drop(capture_slot);
         let work = async {
-            let directory = match placement.prepare_readiness(&app, &id).await {
-                Ok(directory) => directory,
-                Err(Recheck::Conflict) => return blocked("conflict"),
-                Err(_) => return blocked("unavailable"),
+            let reserve_mem = |reserve_bytes: usize| {
+                let app = &app;
+                let id = &id;
+                async move {
+                    let workspace_closed = async {
+                        loop {
+                            let notified = app.workspace_closed.notified();
+                            if !placement.operation_current_fast(app, id) {
+                                return;
+                            }
+                            notified.await;
+                        }
+                    };
+                    tokio::select! {
+                        biased;
+                        _ = workspace_closed => None,
+                        permit = crate::shared::reserve_response_memory(pool, reserve_bytes) => permit.ok(),
+                    }
+                }
             };
-            let slot = match acquire_slot().await {
-                Some(permit) => permit,
-                None => return blocked("unavailable"),
-            };
-            // Revalidate after readiness while holding the navigation slot.
-            match placement.current(&app, &id, session).await {
-                Recheck::Current => {}
-                Recheck::Conflict => return blocked("conflict"),
-                Recheck::Unavailable => return blocked("unavailable"),
-            }
+            let (directory, used_cached_readiness, mut slot) =
+                if let Some(directory) = placement.check_cached_readiness(&app, &id).await {
+                    (directory, true, Some(capture_slot))
+                } else {
+                    // Release the heavy-memory slot across plugin/readiness waiting so slow cold
+                    // worktrees never starve warm sessions waiting on `WINDOW_SLOTS` / `OUTLINE_SLOTS`.
+                    drop(capture_slot);
+                    let directory = match placement.prepare_readiness_until(&app, &id, deadline).await {
+                        Ok(directory) => directory,
+                        Err(Recheck::Conflict) => return blocked("conflict"),
+                        Err(_) => return blocked("unavailable"),
+                    };
+                    let slot = match acquire_slot().await {
+                        Some(permit) => permit,
+                        None => return blocked("unavailable"),
+                    };
+                    // Revalidate after cold readiness while holding the navigation slot.
+                    match placement.current(&app, &id, session).await {
+                        Recheck::Current => {}
+                        Recheck::Conflict => return blocked("conflict"),
+                        Recheck::Unavailable => return blocked("unavailable"),
+                    }
+                    (directory, false, Some(slot))
+                };
             let rpc_limit = 24 * 1024 * 1024 + 64 * 1024;
             // Outline expands JSON into a `Value` tree. Window projects bytes in place,
             // with up to 8 MiB more for decoding one deferred image URI.
             let reserve_bytes =
                 if action == "window" { rpc_limit + if defer { 8 * 1024 * 1024 } else { 0 } } else { 56 * 1024 * 1024 };
-            let mut mem = {
-                let workspace_closed = async {
-                    loop {
-                        let notified = app.workspace_closed.notified();
-                        if !placement.operation_current_fast(&app, &id) {
-                            return;
-                        }
-                        notified.await;
-                    }
-                };
-                tokio::select! {
-                    biased;
-                    _ = workspace_closed => return blocked("unavailable"),
-                    permit = crate::shared::reserve_response_memory(pool, reserve_bytes) => {
-                        match permit {
-                            Ok(permit) => Some(permit),
-                            Err(_) => return blocked("unavailable"),
-                        }
-                    }
-                }
+            let mut mem = match reserve_mem(reserve_bytes).await {
+                Some(permit) => Some(permit),
+                None => return blocked("unavailable"),
             };
             let rpc_timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
             if rpc_timeout.is_zero() {
@@ -360,8 +391,64 @@ pub async fn handle(
             let Ok((mut status, mut body)) =
                 rpc_with_limit(&app, &placement.endpoint, directory, method, rpc_input, rpc_timeout, rpc_limit).await
             else {
+                if used_cached_readiness {
+                    placement.invalidate_cached_readiness(&app);
+                }
                 return blocked("unavailable");
             };
+            if used_cached_readiness && matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND) {
+                let Ok((retry_readiness, returned_body, returned_mem)) =
+                    is_rpc_error(body, mem, &["rpc.unavailable", "rpc.method_not_found"]).await
+                else {
+                    placement.invalidate_cached_readiness(&app);
+                    return blocked("unavailable");
+                };
+                body = returned_body;
+                mem = returned_mem;
+                if retry_readiness {
+                    placement.invalidate_cached_readiness(&app);
+                    body.clear();
+                    body.shrink_to_fit();
+                    drop(mem.take());
+                    drop(slot.take());
+                    match placement.prepare_readiness_until(&app, &id, deadline).await {
+                        Ok(_) => {}
+                        Err(Recheck::Conflict) => return blocked("conflict"),
+                        Err(_) => return blocked("unavailable"),
+                    }
+                    slot = match acquire_slot().await {
+                        Some(permit) => Some(permit),
+                        None => return blocked("unavailable"),
+                    };
+                    match placement.current(&app, &id, session).await {
+                        Recheck::Current => {}
+                        Recheck::Conflict => return blocked("conflict"),
+                        Recheck::Unavailable => return blocked("unavailable"),
+                    }
+                    mem = match reserve_mem(reserve_bytes).await {
+                        Some(permit) => Some(permit),
+                        None => return blocked("unavailable"),
+                    };
+                    let retry_timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if retry_timeout.is_zero() {
+                        return blocked("unavailable");
+                    }
+                    let Ok(retried) = rpc_with_limit(
+                        &app,
+                        &placement.endpoint,
+                        directory,
+                        method,
+                        rpc_input,
+                        retry_timeout,
+                        rpc_limit,
+                    )
+                    .await
+                    else {
+                        return blocked("unavailable");
+                    };
+                    (status, body) = retried;
+                }
+            }
             let fallback_method = if action == "outline" {
                 Some("outline")
             } else if window_filter.is_some() {
@@ -372,25 +459,13 @@ pub async fn handle(
             if let Some(fallback_method) = fallback_method
                 && matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND)
             {
-                let fallback = if body.len() > 32 * 1024 {
-                    let Ok((found, returned_body, returned_mem)) = project(move |cancel| {
-                        let found = parse_envelope(&body, || !cancel.is_cancelled()).is_some_and(|envelope| {
-                            raw_str_eq(envelope.tag, "RpcError") && raw_str_eq(envelope.kind, "rpc.method_not_found")
-                        });
-                        (found, body, mem)
-                    })
-                    .await
-                    else {
-                        return blocked("unavailable");
-                    };
-                    body = returned_body;
-                    mem = returned_mem;
-                    found
-                } else {
-                    parse_envelope(&body, || true).is_some_and(|envelope| {
-                        raw_str_eq(envelope.tag, "RpcError") && raw_str_eq(envelope.kind, "rpc.method_not_found")
-                    })
+                let Ok((fallback, returned_body, returned_mem)) =
+                    is_rpc_error(body, mem, &["rpc.method_not_found"]).await
+                else {
+                    return blocked("unavailable");
                 };
+                body = returned_body;
+                mem = returned_mem;
                 if fallback {
                     // Release the first RPC buffer before reading the fallback so two ~24 MiB
                     // bodies never coexist under a single reservation.
@@ -402,6 +477,9 @@ pub async fn handle(
                         Recheck::Unavailable => return blocked("unavailable"),
                     }
                     let fallback_timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if fallback_timeout.is_zero() {
+                        return blocked("unavailable");
+                    }
                     let Ok(fallback) = rpc_with_limit(
                         &app,
                         &placement.endpoint,

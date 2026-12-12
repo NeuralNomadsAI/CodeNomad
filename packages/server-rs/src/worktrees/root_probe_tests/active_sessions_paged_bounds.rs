@@ -41,25 +41,30 @@ async fn active_sessions_paged_catches_oob_other_project_move_and_deletion_absen
     // 2 = deleted (absent from scoped catalogue, 404 SessionNotFoundError on point read).
     let ses_b_state = Arc::new(AtomicUsize::new(0));
     let flip_after_first_list = Arc::new(AtomicUsize::new(0));
+    let force_step4 = Arc::new(AtomicBool::new(false));
     let list_calls = Arc::new(AtomicUsize::new(0));
 
     let router = Router::new().fallback(any({
-        let (root, linked, other_project_dir, ses_b_state, flip_after_first_list, list_calls) = (
+        let (root, linked, other_project_dir, ses_b_state, flip_after_first_list, force_step4, list_calls, app) = (
             root.clone(),
             linked.clone(),
             other_project_dir.clone(),
             ses_b_state.clone(),
             flip_after_first_list.clone(),
+            force_step4.clone(),
             list_calls.clone(),
+            h.app.clone(),
         );
         move |req: Request<Body>| {
-            let (root, linked, other_project_dir, ses_b_state, flip_after_first_list, list_calls) = (
+            let (root, linked, other_project_dir, ses_b_state, flip_after_first_list, force_step4, list_calls, app) = (
                 root.clone(),
                 linked.clone(),
                 other_project_dir.clone(),
                 ses_b_state.clone(),
                 flip_after_first_list.clone(),
+                force_step4.clone(),
                 list_calls.clone(),
+                app.clone(),
             );
             async move {
                 match (req.method().clone(), req.uri().path()) {
@@ -78,6 +83,9 @@ async fn active_sessions_paged_catches_oob_other_project_move_and_deletion_absen
                     .into_response(),
                     (Method::GET, "/api/session") => {
                         let call = list_calls.fetch_add(1, Ordering::SeqCst);
+                        if force_step4.load(Ordering::SeqCst) && call == 0 {
+                            app.note_session_placement_change(Some("ses_a"));
+                        }
                         let target_state = flip_after_first_list.load(Ordering::SeqCst);
                         if target_state != 0 && call >= 1 {
                             ses_b_state.store(target_state, Ordering::SeqCst);
@@ -124,9 +132,12 @@ async fn active_sessions_paged_catches_oob_other_project_move_and_deletion_absen
         assert!(reply["data"].get("ses_a").is_some(), "{label} Step 4: {reply}");
         assert!(reply["data"].get("ses_b").is_none(), "{label} Step 4 must omit ses_b: {reply}");
 
-        // 2. Caught by Step 5c (disappears during Step 5b proof.live hook -> fails closed 502).
+        // 2. Caught by Step 5c after Step 4 reconciliation (disappears during Step 5b proof.live
+        //    hook -> fails closed 502).
         flip_after_first_list.store(0, Ordering::SeqCst);
         ses_b_state.store(0, Ordering::SeqCst);
+        list_calls.store(0, Ordering::SeqCst);
+        force_step4.store(true, Ordering::SeqCst);
         let state_hook = ses_b_state.clone();
         let linked_match = linked.to_string_lossy().into_owned();
         crate::opencode::proxy::active_sessions::set_test_proof_hook(
@@ -140,6 +151,7 @@ async fn active_sessions_paged_catches_oob_other_project_move_and_deletion_absen
         let err = page_result(&h).await.unwrap_err();
         assert_eq!(err, StatusCode::BAD_GATEWAY, "{label} Step 5c must fail closed 502");
         crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
+        force_step4.store(false, Ordering::SeqCst);
 
         // 3. Caught by CancelWrite during a stalled write.
         ses_b_state.store(0, Ordering::SeqCst);
@@ -195,10 +207,10 @@ async fn active_sessions_paged_catches_oob_move_between_confirm_fwd_and_confirm_
                     }))
                     .into_response(),
                     (Method::GET, "/api/session") => {
-                        // Call 0 = Step 2, Call 1 = Step 4, Call 2 = Step 5c confirm-fwd,
-                        // Call 3 = Step 5c confirm-rev: move `ses_z` (sorted LAST!) out-of-band.
+                        // On calm path: Call 0 = Step 2, Call 1 = Step 5c confirm-fwd,
+                        // Call 2 = Step 5c confirm-rev: move `ses_z` (sorted LAST!) out-of-band.
                         let call = list_calls.fetch_add(1, Ordering::SeqCst);
-                        let z_dir = if call >= 3 { &foreign } else { &linked };
+                        let z_dir = if call >= 2 { &foreign } else { &linked };
                         Json(json!({
                             "data": [
                                 {"id": "ses_a", "projectID": "project_fwd_rev", "location": {"directory": root}},
@@ -223,7 +235,7 @@ async fn active_sessions_paged_catches_oob_move_between_confirm_fwd_and_confirm_
         StatusCode::BAD_GATEWAY,
         "confirm-rev must cover the last target and reject an out-of-band move after confirm-fwd"
     );
-    assert_eq!(list_calls.load(Ordering::SeqCst), 4);
+    assert_eq!(list_calls.load(Ordering::SeqCst), 3);
     server.abort();
 }
 
@@ -309,9 +321,9 @@ async fn active_sessions_paged_long_history_plus_global_session_stays_complete_w
     assert!(reply.get("incomplete").is_none(), "{reply}");
     assert!(reply["data"].get("ses_owned").is_some(), "{reply}");
     assert!(reply["data"].get("ses_global").is_some(), "{reply}");
-    // Step 2 reads 2 pages (ses_global absent), while Step 4 + Step 5c fwd/rev only target ses_owned
-    // (1 page each) -> 5 catalogue reads total, never walking page 3+.
-    assert_eq!(list_calls.load(Ordering::SeqCst), 5);
+    // Step 2 reads 2 pages (ses_global absent), while calm-path Step 5c fwd/rev only target
+    // ses_owned (1 page each) -> 4 catalogue reads total, never walking page 3+.
+    assert_eq!(list_calls.load(Ordering::SeqCst), 4);
     server.abort();
 }
 
@@ -585,8 +597,8 @@ async fn active_sessions_paged_conflicting_duplicate_across_pages_falls_back_per
     assert!(reply["data"].get("ses_02_ok").is_some(), "{reply}");
     assert!(reply["data"].get("ses_03_later").is_some(), "{reply}");
     // Conflicting ses_01_dup is evicted from batch_place and resolved/confirmed via per-ID lookups
-    // (Step 2, Step 4, Step 5c fwd & rev), while ses_02_ok stays on the batch path without point reads.
-    assert_eq!(per_id_calls.load(Ordering::SeqCst), 4);
+    // (Step 2, Step 5c fwd & rev on calm path), while ses_02_ok stays on the batch path without point reads.
+    assert_eq!(per_id_calls.load(Ordering::SeqCst), 3);
     server.abort();
 }
 
@@ -597,13 +609,26 @@ async fn active_sessions_paged_excludes_catalogue_row_with_workspace_id() {
     // 0 = ses_moves_remote is local, 1 = ses_moves_remote carries location.workspaceID.
     let moves_remote_has_ws = Arc::new(AtomicBool::new(false));
     let flip_after_first_list = Arc::new(AtomicBool::new(false));
+    let force_step4 = Arc::new(AtomicBool::new(false));
     let list_calls = Arc::new(AtomicUsize::new(0));
     let router = Router::new().fallback(any({
-        let (root, moves_remote_has_ws, flip_after_first_list, list_calls) =
-            (root.clone(), moves_remote_has_ws.clone(), flip_after_first_list.clone(), list_calls.clone());
+        let (root, moves_remote_has_ws, flip_after_first_list, force_step4, list_calls, app) = (
+            root.clone(),
+            moves_remote_has_ws.clone(),
+            flip_after_first_list.clone(),
+            force_step4.clone(),
+            list_calls.clone(),
+            h.app.clone(),
+        );
         move |req: Request<Body>| {
-            let (root, moves_remote_has_ws, flip_after_first_list, list_calls) =
-                (root.clone(), moves_remote_has_ws.clone(), flip_after_first_list.clone(), list_calls.clone());
+            let (root, moves_remote_has_ws, flip_after_first_list, force_step4, list_calls, app) = (
+                root.clone(),
+                moves_remote_has_ws.clone(),
+                flip_after_first_list.clone(),
+                force_step4.clone(),
+                list_calls.clone(),
+                app.clone(),
+            );
             async move {
                 match (req.method().clone(), req.uri().path()) {
                     (Method::GET, "/api/location") => Json(json!({
@@ -621,6 +646,9 @@ async fn active_sessions_paged_excludes_catalogue_row_with_workspace_id() {
                     .into_response(),
                     (Method::GET, "/api/session") => {
                         let call = list_calls.fetch_add(1, Ordering::SeqCst);
+                        if force_step4.load(Ordering::SeqCst) && call == 0 {
+                            app.note_session_placement_change(Some("ses_local"));
+                        }
                         if flip_after_first_list.load(Ordering::SeqCst) && call >= 1 {
                             moves_remote_has_ws.store(true, Ordering::SeqCst);
                         }
@@ -649,7 +677,7 @@ async fn active_sessions_paged_excludes_catalogue_row_with_workspace_id() {
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
     // 1. Catalogue row with location.workspaceID is classified foreign in batch_place without point reads;
-    //    a row gaining location.workspaceID before Step 4 is omitted by Step 4.
+    //    a row gaining location.workspaceID before Step 5c falls back to Step 4 and is omitted.
     flip_after_first_list.store(true, Ordering::SeqCst);
     let reply = page_result(&h).await.unwrap();
     assert_eq!(reply["paginated"], json!(true));
@@ -661,9 +689,11 @@ async fn active_sessions_paged_excludes_catalogue_row_with_workspace_id() {
         "row gaining location.workspaceID before Step 4 must be omitted: {reply}"
     );
 
-    // 2. Row gaining location.workspaceID between Step 5b and Step 5c fails closed with 502.
+    // 2. Row gaining location.workspaceID between Step 5b and Step 5c after Step 4 fails closed with 502.
     flip_after_first_list.store(false, Ordering::SeqCst);
     moves_remote_has_ws.store(false, Ordering::SeqCst);
+    list_calls.store(0, Ordering::SeqCst);
+    force_step4.store(true, Ordering::SeqCst);
     let ws_hook = moves_remote_has_ws.clone();
     crate::opencode::proxy::active_sessions::set_test_proof_hook(
         h.id,
@@ -674,6 +704,7 @@ async fn active_sessions_paged_excludes_catalogue_row_with_workspace_id() {
     let err = page_result(&h).await.unwrap_err();
     assert_eq!(err, StatusCode::BAD_GATEWAY, "Step 5c must fail closed when row gains workspaceID");
     crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
+    force_step4.store(false, Ordering::SeqCst);
     server.abort();
 }
 

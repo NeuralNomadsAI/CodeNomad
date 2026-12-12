@@ -325,7 +325,7 @@ async fn confirm_per_id(
         };
         matches!(res, Ok(Some(ref dir)) if dir == &expected_dir)
     }))
-    .buffered(8);
+    .buffered(super::POINT_READ_CONCURRENCY);
     while let Some(ok) = checks.next().await {
         if !ok {
             return false;

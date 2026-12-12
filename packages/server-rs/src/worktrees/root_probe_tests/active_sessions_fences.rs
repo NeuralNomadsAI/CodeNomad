@@ -28,12 +28,14 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
     //    HTTP 200 has been selected.
     let mode = Arc::new(AtomicUsize::new(1));
     let ses_a_moved = Arc::new(AtomicBool::new(false));
+    let force_step4 = Arc::new(AtomicBool::new(false));
     let ses_a_calls = Arc::new(AtomicUsize::new(0));
     let ses_a_in_moved = Arc::new(AtomicBool::new(false));
     let ses_z_seen = Arc::new(AtomicUsize::new(0));
 
     let mode_srv = mode.clone();
     let ses_a_moved_srv = ses_a_moved.clone();
+    let force_step4_srv = force_step4.clone();
     let ses_a_calls_srv = ses_a_calls.clone();
     let ses_a_in_moved_srv = ses_a_in_moved.clone();
     let ses_z_seen_srv = ses_z_seen.clone();
@@ -45,6 +47,7 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
     let router = Router::new().fallback(any(move |req: Request<Body>| {
         let mode = mode_srv.load(Ordering::SeqCst);
         let ses_a_moved = ses_a_moved_srv.clone();
+        let force_step4 = force_step4_srv.clone();
         let ses_a_calls = ses_a_calls_srv.clone();
         let ses_a_in_moved = ses_a_in_moved_srv.clone();
         let ses_z_seen = ses_z_seen_srv.clone();
@@ -75,7 +78,10 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
                     _ => Status::NOT_IMPLEMENTED.into_response(),
                 },
                 (Method::GET, "/api/session/ses_a") => {
-                    ses_a_calls.fetch_add(1, Ordering::SeqCst);
+                    let call = ses_a_calls.fetch_add(1, Ordering::SeqCst);
+                    if force_step4.load(Ordering::SeqCst) && call == 0 {
+                        app.note_session_placement_change(Some("ses_a"));
+                    }
                     let dir = if ses_a_moved.load(Ordering::SeqCst) { &outside } else { &linked };
                     Json(json!({"data": {"id": "ses_a", "projectID": "project_r10", "location": {"directory": dir}}}))
                         .into_response()
@@ -121,9 +127,9 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
     });
     h.app.native.replace_test_endpoint(addr);
 
-    // 1. Move `ses_a` out of the workspace during Step 5's filesystem proof pass (AFTER Step 4's
-    //    lookup) while withholding its SSE event (no `note_session_placement_change`).
-    //    Publication must fail closed with 502 instead of publishing the moved session.
+    // 1a. Calm path: `ses_a` moves out during Step 5b's filesystem proof pass with SSE withheld.
+    //     Calm-path `confirm-fwd` catches the mismatch, falls back to Step 4 reconciliation, and
+    //     omits `ses_a` instead of publishing it.
     let ses_a_moved_hook = ses_a_moved.clone();
     crate::opencode::proxy::active_sessions::set_test_proof_hook(
         h.ws.id,
@@ -131,6 +137,28 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
             ses_a_moved_hook.store(true, Ordering::SeqCst);
         })),
     );
+    let mut calm_req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("{}/api/session/active", h.ws.proxy_path))
+        .body(Body::empty())
+        .unwrap();
+    calm_req.extensions_mut().insert(Principal(CancellationToken::new()));
+    let calm_res = crate::opencode::proxy::relay(State(h.app.clone()), calm_req).await.unwrap();
+    assert_eq!(calm_res.status(), Status::OK);
+    let calm_body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(calm_res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert!(
+        calm_body["data"].get("ses_a").is_none(),
+        "session moved out during calm Step 5b with SSE withheld must never publish: {calm_body}"
+    );
+    assert!(ses_a_moved.load(Ordering::SeqCst), "proof hook must have executed");
+
+    // 1b. Reconciled path: move `ses_a` out of the workspace during Step 5's filesystem proof pass
+    //     (AFTER Step 4's lookup) while withholding its SSE event (no `note_session_placement_change`).
+    //     Publication must fail closed with 502 instead of publishing the moved session.
+    ses_a_moved.store(false, Ordering::SeqCst);
+    ses_a_calls.store(0, Ordering::SeqCst);
+    force_step4.store(true, Ordering::SeqCst);
     let mut withheld_req = Request::builder()
         .method(Method::GET)
         .uri(format!("{}/api/session/active", h.ws.proxy_path))
@@ -139,6 +167,7 @@ async fn active_sessions_fences_withheld_sse_moves_inbound_moves_and_post_status
     withheld_req.extensions_mut().insert(Principal(CancellationToken::new()));
     let withheld_err = crate::opencode::proxy::relay(State(h.app.clone()), withheld_req).await.unwrap_err();
     crate::opencode::proxy::active_sessions::set_test_proof_hook(h.ws.id, None);
+    force_step4.store(false, Ordering::SeqCst);
     assert_eq!(
         withheld_err.0,
         Status::BAD_GATEWAY,

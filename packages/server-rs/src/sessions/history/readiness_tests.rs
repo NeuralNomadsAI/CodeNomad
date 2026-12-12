@@ -41,6 +41,9 @@ struct MockState {
     root: String,
     cold_dir: String,
     plugin_polls: AtomicUsize,
+    session_reads: AtomicUsize,
+    rpc_calls: AtomicUsize,
+    fail_next_rpc: Mutex<Option<&'static str>>,
     plugin_reply: Mutex<Value>,
     hold_cold_plugin: Arc<Notify>,
     cold_entered: AtomicUsize,
@@ -73,6 +76,7 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
     if method == Method::GET
         && let Some(sid) = path.strip_prefix("/api/session/")
     {
+        state.session_reads.fetch_add(1, Relaxed);
         let dir = if sid.starts_with("ses_cold") { state.cold_dir.clone() } else { state.root.clone() };
         return Json(json!({
             "data": {
@@ -99,6 +103,18 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
         .into_response();
     }
     if method == Method::POST && path == "/api/rpc/codenomad.session-pruning/window" {
+        state.rpc_calls.fetch_add(1, Relaxed);
+        if let Some(kind) = state.fail_next_rpc.lock().unwrap().take() {
+            return (
+                Status::BAD_REQUEST,
+                Json(json!({
+                    "_tag": "RpcError",
+                    "type": kind,
+                    "message": "scope disposed"
+                })),
+            )
+                .into_response();
+        }
         return Json(json!({
             "output": {
                 "status": "window",
@@ -116,6 +132,7 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
 
 struct Harness {
     _dir: TempDir,
+    app: Arc<App>,
     state: Arc<MockState>,
     base: String,
     workspace_id: String,
@@ -138,6 +155,9 @@ impl Harness {
             root: workspace_dir.to_string_lossy().into_owned(),
             cold_dir: cold_dir.to_string_lossy().into_owned(),
             plugin_polls: AtomicUsize::new(0),
+            session_reads: AtomicUsize::new(0),
+            rpc_calls: AtomicUsize::new(0),
+            fail_next_rpc: Mutex::new(None),
             plugin_reply: Mutex::new(plugin_reply),
             hold_cold_plugin: Arc::new(Notify::new()),
             cold_entered: AtomicUsize::new(0),
@@ -201,12 +221,13 @@ impl Harness {
         let router = Router::new()
             .merge(sessions::routes(CancellationToken::new()))
             .layer(from_fn_with_state(app.clone(), auth::admit))
-            .with_state(app);
+            .with_state(app.clone());
         let server_task = tokio::spawn(async move {
             axum::serve(server_listener, router).await.unwrap();
         });
         Self {
             _dir: dir,
+            app,
             state,
             base: format!("http://{server_addr}"),
             workspace_id: ws_id.to_string(),
@@ -278,4 +299,99 @@ async fn cold_readiness_waits_do_not_starve_warm_window_slots() {
     h.state.hold_cold_plugin.notify_waiters();
     assert_eq!(cold_a.await.unwrap()["status"], "window");
     assert_eq!(cold_b.await.unwrap()["status"], "window");
+}
+
+#[tokio::test]
+async fn cached_readiness_skips_plugin_poll_and_mid_recheck_and_retries_fail_closed_on_rpc_error() {
+    let h = Harness::new(json!([{ "id": "codenomad", "state": { "status": "active" } }])).await;
+    let presence_dir = h._dir.0.join("presence");
+    fs::create_dir_all(&presence_dir).unwrap();
+    let lease_path = presence_dir.join(format!("{}.lease", Uuid::new_v4()));
+    fs::write(&lease_path, "").unwrap();
+    let _lease_guard = crate::extensions::lifecycle::install_test_readiness_lease(
+        h.app.native.endpoint().unwrap(),
+        lease_path.clone(),
+    );
+
+    let stop_follower = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let challenges = Arc::new(AtomicUsize::new(0));
+    let incarnation = Uuid::new_v4().to_string();
+    let scope_path = lease_path.with_file_name(format!("{incarnation}.scope"));
+    let follower = {
+        let lease_path = lease_path.clone();
+        let stop = stop_follower.clone();
+        let challenges = challenges.clone();
+        let incarnation = incarnation.clone();
+        let scope_path = scope_path.clone();
+        std::thread::spawn(move || {
+            let folder = PathBuf::from(format!("{}.prepare", lease_path.display()));
+            while !stop.load(Relaxed) {
+                if let Ok(entries) = fs::read_dir(&folder) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.extension().and_then(|x| x.to_str()) != Some("json") {
+                            continue;
+                        }
+                        let ack_path = path.with_extension("ack");
+                        if ack_path.exists() {
+                            continue;
+                        }
+                        if let Ok(text) = fs::read_to_string(&path)
+                            && let Ok(mut value) = serde_json::from_str::<Value>(&text)
+                        {
+                            let directory = value["directory"].as_str().unwrap().to_owned();
+                            value["incarnation"] = json!(incarnation);
+                            if !scope_path.exists() {
+                                fs::write(
+                                    &scope_path,
+                                    json!({"version": 1, "directory": directory, "incarnation": incarnation})
+                                        .to_string(),
+                                )
+                                .unwrap();
+                            }
+                            fs::write(&ack_path, value.to_string()).unwrap();
+                            challenges.fetch_add(1, Relaxed);
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    };
+
+    // 1. Cold call: full readiness (1 /api/plugin, 1 challenge, 3 session reads, 1 RPC).
+    assert_eq!(h.window("ses_warm_1").await["status"], "window");
+    assert_eq!(h.state.plugin_polls.load(Relaxed), 1);
+    assert_eq!(challenges.load(Relaxed), 1);
+    assert_eq!(h.state.session_reads.load(Relaxed), 3);
+    assert_eq!(h.state.rpc_calls.load(Relaxed), 1);
+
+    // 2. Warm call in the same directory: skips /api/plugin, challenge, and intermediate placement.current().
+    assert_eq!(h.window("ses_warm_2").await["status"], "window");
+    assert_eq!(h.state.plugin_polls.load(Relaxed), 1);
+    assert_eq!(challenges.load(Relaxed), 1);
+    assert_eq!(h.state.session_reads.load(Relaxed), 5);
+    assert_eq!(h.state.rpc_calls.load(Relaxed), 2);
+
+    // 3. Cached RPC failure (`rpc.unavailable` and `rpc.method_not_found`) invalidates cache,
+    //    runs full readiness + intermediate placement.current(), and retries the RPC once.
+    for (idx, kind) in ["rpc.unavailable", "rpc.method_not_found"].into_iter().enumerate() {
+        *h.state.fail_next_rpc.lock().unwrap() = Some(kind);
+        assert_eq!(h.window(&format!("ses_retry_{idx}")).await["status"], "window");
+        assert_eq!(h.state.plugin_polls.load(Relaxed), 2 + idx);
+        assert_eq!(challenges.load(Relaxed), 2 + idx);
+        assert_eq!(h.state.session_reads.load(Relaxed), 5 + (idx + 1) * 3);
+        assert_eq!(h.state.rpc_calls.load(Relaxed), 2 + (idx + 1) * 2);
+    }
+
+    // 4. Removing `<incarnation>.scope` on disk invalidates the cached readiness entry.
+    fs::remove_file(&scope_path).unwrap();
+    assert_eq!(h.window("ses_after_scope_rm").await["status"], "window");
+    assert_eq!(h.state.plugin_polls.load(Relaxed), 4);
+    assert_eq!(challenges.load(Relaxed), 4);
+    assert_eq!(h.state.session_reads.load(Relaxed), 14);
+    assert_eq!(h.state.rpc_calls.load(Relaxed), 7);
+
+    stop_follower.store(true, Relaxed);
+    follower.join().unwrap();
 }

@@ -711,9 +711,44 @@ pub fn start(
     })))
 }
 
+fn owner_for(app: &Shared, endpoint: &Arc<crate::opencode::Endpoint>) -> Option<Arc<Owner>> {
+    if !app.native.current(endpoint) {
+        return None;
+    }
+    #[cfg(test)]
+    if let Some(owner) = test_lease_for(endpoint) {
+        return Some(owner);
+    }
+    let state = STATE.lock().unwrap();
+    if !state.active || !state.prepared.as_ref().is_some_and(|prepared| Arc::ptr_eq(prepared, endpoint)) {
+        return None;
+    }
+    state.current.and_then(|i| state.installations[i].readiness.clone())
+}
+
+/// Fast hot-path check: returns true when `(endpoint, directory)` already passed readiness on the
+/// active lease and the lease + `<incarnation>.scope` file identity still hold on disk.
+pub async fn check_cached_ready(app: &Shared, endpoint: &Arc<crate::opencode::Endpoint>, directory: &str) -> bool {
+    let Some(owner) = owner_for(app, endpoint) else {
+        return false;
+    };
+    owner.check_cached(endpoint, directory).await && app.native.current(endpoint)
+}
+
+/// Evicts any cached readiness entry for `(endpoint, directory)`.
+pub fn invalidate_cached_ready(app: &Shared, endpoint: &Arc<crate::opencode::Endpoint>, directory: &str) {
+    if let Some(owner) = owner_for(app, endpoint) {
+        owner.invalidate_cached(endpoint, directory);
+    }
+}
+
 /// Returns true when the lifecycle is inactive or this exact captured endpoint already owns the
 /// active session-pruning readiness lease (TS `desktop-plugin-lifecycle.ts:147-154`).
 pub fn has_ready_lease(app: &Shared, endpoint: &Arc<crate::opencode::Endpoint>) -> bool {
+    #[cfg(test)]
+    if test_lease_for(endpoint).is_some() {
+        return app.native.current(endpoint);
+    }
     let state = STATE.lock().unwrap();
     if !state.active {
         return true;
@@ -746,6 +781,10 @@ pub async fn ready_at(
     deadline: tokio::time::Instant,
     still_valid: impl Fn() -> bool,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    if test_lease_for(endpoint).is_some() {
+        return ready_strict_at(app, endpoint, directory, deadline, still_valid).await;
+    }
     if !STATE.lock().unwrap().active {
         return Ok(());
     }
@@ -783,7 +822,7 @@ pub async fn ready_strict_at(
             return Err("Pruning lease does not match captured connection".into());
         }
         return owner
-            .prepare_while(directory, deadline, || app.native.current(endpoint) && still_valid())
+            .prepare_while(Some(endpoint), directory, deadline, || app.native.current(endpoint) && still_valid())
             .await
             .map(|_| ());
     }
@@ -799,7 +838,10 @@ pub async fn ready_strict_at(
         state.current.and_then(|i| state.installations[i].readiness.clone())
     };
     let owner = owner.ok_or("Pruning presence unavailable for captured connection")?;
-    owner.prepare_while(directory, deadline, || app.native.current(endpoint) && still_valid()).await.map(|_| ())
+    owner
+        .prepare_while(Some(endpoint), directory, deadline, || app.native.current(endpoint) && still_valid())
+        .await
+        .map(|_| ())
 }
 
 #[cfg(test)]
