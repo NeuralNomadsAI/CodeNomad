@@ -61,31 +61,19 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
     let items = match &entry.kind {
         recent::RecentKind::Folder => {
             let rename_path = entry.path.clone();
-            let rename_tab_key = entry.open_tab_key.clone();
             let rename_seed = entry.display_name.clone();
             let rename_return = trigger_key;
             let mut rename_item = action_menu::Item::new(
                 "rename",
                 t("folderSelection.recent.rename"),
                 screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
-                    if let Some(tab_key) = rename_tab_key.as_deref()
-                        && workspace::tab_rename_seed(s, tab_key).is_some()
-                    {
-                        tab_rename::open_for_tab_with_return_focus(
-                            s,
-                            tab_key,
-                            Some(rename_return.clone()),
-                            tx,
-                        );
-                    } else {
-                        tab_rename::open_for_folder(
-                            s,
-                            &rename_path,
-                            &rename_seed,
-                            Some(rename_return.clone()),
-                            tx,
-                        );
-                    }
+                    tab_rename::open_for_folder(
+                        s,
+                        &rename_path,
+                        &rename_seed,
+                        Some(rename_return.clone()),
+                        tx,
+                    );
                 }),
             );
             rename_item.icon = Some(Rc::new(|| action_menu::item_icon(&icons::PENCIL)));

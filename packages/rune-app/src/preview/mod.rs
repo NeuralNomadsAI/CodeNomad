@@ -592,6 +592,8 @@ pub(crate) fn open_sidecar_with_backend(
     crate::timeline::search::close(s);
     let preview = SideCarPreview::new(sidecar, backend);
     let request = preview.remote.is_some() && !preview.backend.client.relayed();
+    // Only the initial mount gets a layout report at unchanged dimensions.
+    s.preview.viewport_bounds = None;
     show_sidecar(s, preview, request, tx);
     poll_remote_registration(s, tx);
 }
@@ -605,7 +607,6 @@ fn show_sidecar(s: &mut State, preview: SideCarPreview, request: bool, tx: &mut 
     if request {
         request_sidecar_content(s, &preview);
     }
-    s.preview.viewport_bounds = None;
     release_sidecar(s.preview.active_sidecar.replace(preview));
     if s.preview.platform.active_key() == Some(&(ViewKind::SideCar, key)) {
         if url.is_empty() {
@@ -626,6 +627,9 @@ pub(crate) fn refresh_remote_sidecar(s: &mut State, tx: &mut Tx) {
         && let Some(remote) = &mut active.remote
     {
         remote.registrations = Default::default();
+        if remote.release.is_none() && s.preview.sidecar_flight.is_none() {
+            remote.verified = false;
+        }
         poll_remote_registration(s, tx);
     }
 }
@@ -999,7 +1003,10 @@ fn navigate_session_history_url(s: &mut State, session_id: &str, url: &str, tx: 
 
 pub(crate) fn reload(s: &mut State, tx: &mut Tx) {
     if let Some(sidecar) = &s.preview.active_sidecar {
-        if s.preview
+        if sidecar.backend.client.relayed() && sidecar.remote_release().is_none() {
+            refresh_remote_sidecar(s, tx);
+        } else if s
+            .preview
             .is_target(ViewKind::SideCar, &sidecar.platform_key())
         {
             s.preview.platform.reload();

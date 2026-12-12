@@ -747,6 +747,8 @@ fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
             tab_count_after_open + 1,
             "clicking an already-open remote SideCar must focus its existing tab without creating a duplicate"
         );
+        let bounds = [0.0, 40.0, 1120.0, 720.0];
+        rt.update(|s, tx| crate::preview::measure_viewport(s, bounds, tx));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while rt
             .state
@@ -764,6 +766,7 @@ fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
             });
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        assert_eq!(rt.state.preview.viewport_bounds, Some(bounds));
         rt.update(workspace::new_tab);
         server.store.lock().unwrap().clear();
         rt.update(|s, tx| workspace::select(s, &sidecar_tab_key, tx));
