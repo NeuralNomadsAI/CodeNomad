@@ -134,6 +134,8 @@ pub fn rune_asset_path<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
         "/" => Some("/index.html"),
         "/app.js"
         | "/app_bg.wasm"
+        | "/highlights.wasm"
+        | "/mermaid.wasm"
         | "/boot.js"
         | "/favicon.png"
         | "/favicon-unread.png"

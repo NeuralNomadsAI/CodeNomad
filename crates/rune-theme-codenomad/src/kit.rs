@@ -8,9 +8,9 @@ use crate::{
 use rune::{Color, Spring, TextStyle};
 use rune_kit::{
     ButtonMetrics, BySize, CheckboxColors, DialogMetrics, Elevation, FieldMetrics,
-    IconButtonMetrics, KeybindMetrics, Kit, MenuMetrics, Metrics, Motion, Palette, PopoverMetrics,
-    PopupRowMetrics, ProgressMetrics, Radius, SegmentedMetrics, SelectMetrics, StateColors,
-    SwitchLook, SwitchMetrics, TextAreaMetrics, Type, css, glyphs,
+    IconButtonMetrics, KeybindMetrics, Kit, MenuCheckPlacement, MenuMetrics, Metrics, Motion,
+    Palette, PopoverMetrics, PopupRowMetrics, ProgressMetrics, Radius, SegmentedMetrics,
+    SelectMetrics, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, Type, css, glyphs,
 };
 use std::{ops::Deref, rc::Rc, sync::OnceLock};
 
@@ -435,6 +435,7 @@ fn fill_overlay_metrics(
     metrics.popup_row = Some(PopupRowMetrics {
         height: control_height,
         radius: radius.sm,
+        selected_fill: None,
     });
     metrics.select = Some(SelectMetrics {
         chevron: icon_sm,
@@ -457,6 +458,9 @@ fn fill_overlay_metrics(
         border_width: 0.0,
         border_color: None,
         fill: None,
+        check_placement: MenuCheckPlacement::Trailing,
+        check_color: None,
+        selected_fill: None,
     });
 }
 
@@ -728,6 +732,7 @@ mod tests {
                 Some(PopupRowMetrics {
                     height: control_h,
                     radius: 0.0,
+                    selected_fill: None,
                 })
             );
             assert_eq!(
@@ -759,6 +764,9 @@ mod tests {
                     border_width: 0.0,
                     border_color: None,
                     fill: None,
+                    check_placement: MenuCheckPlacement::Trailing,
+                    check_color: None,
+                    selected_fill: None,
                 })
             );
         }

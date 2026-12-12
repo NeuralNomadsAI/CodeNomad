@@ -555,6 +555,10 @@ async fn packed_rune_wasm_serves_brotli_and_identity_from_the_same_file() {
     encoder.shutdown().await.unwrap();
     let compressed = encoder.into_inner();
     fs::write(ui.join("app_bg.wasm.br"), &compressed).unwrap();
+    let modules = ["highlights.wasm", "mermaid.wasm"];
+    for module in modules {
+        fs::write(ui.join(module), &raw).unwrap();
+    }
     let manifest = serde_json::json!({
         "wasmStorage": "brotli",
         "files": [{"file": "app_bg.wasm", "raw": raw.len(), "brotli": compressed.len()}]
@@ -565,6 +569,12 @@ async fn packed_rune_wasm_serves_brotli_and_identity_from_the_same_file() {
     let mut server = Server::start(root, Path::new(env!("CARGO_BIN_EXE_codenomad-rs")), &args);
     let (_, url, _) = server.ready().await;
     let client = reqwest::Client::builder().no_proxy().no_brotli().no_gzip().no_deflate().build().unwrap();
+    for module in modules {
+        let response = client.get(format!("{url}/{module}")).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["content-type"], "application/wasm");
+        assert_eq!(response.bytes().await.unwrap().as_ref(), raw);
+    }
     let url = format!("{url}/app_bg.wasm");
     let mut tags = Vec::new();
     for (encoding, content_encoding, expected) in [(None, None, &raw), (Some("br"), Some("br"), &compressed)] {
