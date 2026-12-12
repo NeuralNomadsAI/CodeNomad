@@ -30,7 +30,6 @@ pub(crate) struct Detached {
     workspace_id: Option<String>,
     window: WindowHandle,
     visible: bool,
-    bounds: Option<[f32; 4]>,
     docked_bounds: Option<[f32; 4]>,
     pub(super) platform: PlatformHost,
     /// Until the destination and controller are ready the guest keeps its old parent.
@@ -177,6 +176,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
                 on_created,
             );
             let window = tx.open_shared_window(spec);
+            s.preview.detached_bounds = None;
             s.preview.detached_window = Some(window.clone());
             (window, Some(locale))
         }
@@ -187,7 +187,6 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         workspace_id,
         window,
         visible: true,
-        bounds: None,
         docked_bounds,
         pending: platform.webview().is_some().then_some(Transfer::Detach),
         next_detach: None,
@@ -212,6 +211,9 @@ pub(crate) fn redock(s: &mut State, tx: &mut Tx) {
         if detached.platform.unavailable_key().is_some() {
             // Initialization failed: there is no live document to transfer.
             detached.platform.close();
+            if let Some(entry) = s.preview.sessions.get_mut(&detached.session_id) {
+                entry.error = None;
+            }
         } else if !detached.platform.document().ready
             || detached.platform.document().geometry_held()
         {
@@ -410,8 +412,11 @@ pub(super) fn sync(s: &mut State) {
         .platform
         .set_site(entry.and_then(super::SessionPreview::site));
     let error = entry.is_some_and(|entry| entry.error.is_some());
-    let visible = shown && !error && !detached.viewport_picker_open && detached.bounds.is_some();
-    let bounds = detached.bounds.map(|rect| rect.map(|value| value * zoom));
+    let bounds = s
+        .preview
+        .detached_bounds
+        .map(|rect| rect.map(|value| value * zoom));
+    let visible = shown && !error && !detached.viewport_picker_open && bounds.is_some();
     detached
         .platform
         .sync_geometry(Some(&detached.window), bounds, visible, preset);
@@ -579,8 +584,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     let session_id = detached.session_id.clone();
-    let events = detached.platform.poll_events();
+    let mut events = detached.platform.poll_events();
     let mut changed = !events.is_empty();
+    if detached.pending.is_some() && detached.platform.unavailable_key().is_some() {
+        // The failed controller is retired by the transfer. Its error must not
+        // cover the replacement document in the main window.
+        events.clear();
+    }
     // Let an already aimed pointer action finish against its original viewport.
     // Moving the child earlier could resize the page between hit test and press.
     if detached.pending.is_some() && detached.platform.document().geometry_held() {
@@ -822,13 +832,13 @@ fn measure(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
             t("sessionPreview.title")
         }));
     }
-    if detached.bounds == Some(rect) {
+    if s.preview.detached_bounds == Some(rect) {
         if !title_changed {
             tx.live_only();
         }
         return;
     }
-    detached.bounds = Some(rect);
+    s.preview.detached_bounds = Some(rect);
     super::sync(s);
 }
 
@@ -858,8 +868,9 @@ fn body(s: &State) -> El {
         return rune::el();
     };
     let native = detached.platform.is_native_active();
-    let compact = detached
-        .bounds
+    let compact = s
+        .preview
+        .detached_bounds
         .is_some_and(|[_, _, width, _]| theme::compact_toolbar(width));
     let mut overlays = Vec::new();
     let picker = super::viewport_picker::view_detached(
