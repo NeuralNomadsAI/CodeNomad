@@ -10,7 +10,7 @@ use super::{bad, run};
 use crate::Error;
 use crate::worktrees::config_watch::{
     ConfigEnvSnapshot, ConfigStamp, candidate_config_paths, include_if_condition_is_watch_safe, is_null_device,
-    pre_config_stamps, resolve_include_target, resolve_origin_path, stamp_all, stamps_match,
+    pre_config_stamps_with_root, resolve_include_target, resolve_origin_path, stamp_all, stamps_match,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -57,6 +57,7 @@ struct CachedFilters {
 
 struct MissContext {
     canonical: PathBuf,
+    repo_root: PathBuf,
     env: GuardEnv,
     common: PathBuf,
     admin: PathBuf,
@@ -82,7 +83,7 @@ fn lookup_or_prepare(dir: &Path) -> Lookup {
         return Lookup::Miss(None);
     };
     let env = GuardEnv::current();
-    let Some((common, admin, _)) = pre_config_stamps(&canonical, false) else {
+    let Some((repo_root, common, admin, _)) = pre_config_stamps_with_root(&canonical, false) else {
         return Lookup::Miss(None);
     };
     let existing = {
@@ -124,6 +125,7 @@ fn lookup_or_prepare(dir: &Path) -> Lookup {
     };
     Lookup::Miss(Some(MissContext {
         canonical,
+        repo_root,
         env,
         common,
         admin,
@@ -236,7 +238,7 @@ fn finish_config_read(listing: &str, miss: Option<MissContext>) -> Result<Vec<St
     let mut names = BTreeSet::new();
     let watch_ok = parse_origin_listing(
         listing,
-        miss.as_ref().map(|m| m.canonical.as_path()),
+        miss.as_ref().map(|m| m.repo_root.as_path()),
         miss.as_ref().map(|m| &m.env.config),
         &mut watched_paths,
         &mut names,
@@ -453,6 +455,17 @@ mod tests {
         let (flags4, calls4) = run_counted(&repo, "warm-after-edit").await;
         assert_eq!(calls4, 0);
         assert_eq!(flags4, flags3);
+
+        // 2b. Opening a nested subfolder resolves relative `file:.git/config` origins against
+        //     the repository root so the second call hits the file-stamp cache.
+        let sub = repo.join("nested");
+        std::fs::create_dir_all(&sub).unwrap();
+        let (sub1, sub_calls1) = run_counted(&sub, "sub-cold").await;
+        assert_eq!(sub_calls1, 1);
+        assert_eq!(sub1, flags4);
+        let (sub2, sub_calls2) = run_counted(&sub, "sub-warm").await;
+        assert_eq!(sub_calls2, 0, "relative file:.git/config origins must resolve against repo root for subfolders");
+        assert_eq!(sub2, sub1);
 
         // 3. `include.path` target is pre-stamped before caching and invalidates when modified.
         let included = base.join("included.gitconfig");

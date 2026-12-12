@@ -229,17 +229,17 @@ pub(crate) async fn native_project_with_git_status(
             let live = !hit.from_cache || check_live(&cat, &workspace.path).await.unwrap_or(false);
             if live {
                 if cat.project == project {
-                    return if hit.from_cache {
-                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(true) }
-                    } else {
+                    return if hit.git_probed == Some(true) {
                         NativeProjectStatus::FreshMatched
+                    } else {
+                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(true) }
                     };
                 }
                 if !hit.from_cache || hit.refreshed_on_miss {
-                    return if hit.from_cache {
-                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
-                    } else {
+                    return if hit.git_probed == Some(true) {
                         NativeProjectStatus::FreshForeign
+                    } else {
+                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
                     };
                 }
             }
@@ -256,42 +256,40 @@ pub(crate) async fn native_project_with_git_status(
             match refreshed.snapshot {
                 inventory::HttpSnapshot::Git(c) => {
                     let matched = c.project == project;
-                    if refreshed.from_cache {
-                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(matched) }
-                    } else if matched {
-                        NativeProjectStatus::FreshMatched
+                    if refreshed.git_probed == Some(true) {
+                        if matched { NativeProjectStatus::FreshMatched } else { NativeProjectStatus::FreshForeign }
                     } else {
-                        NativeProjectStatus::FreshForeign
+                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(matched) }
                     }
                 }
                 inventory::HttpSnapshot::MissingGit => {
-                    if refreshed.from_cache {
-                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
-                    } else {
+                    if refreshed.git_probed == Some(false) {
                         NativeProjectStatus::FreshMissingGit
+                    } else {
+                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
                     }
                 }
                 inventory::HttpSnapshot::NonGit => {
-                    if refreshed.from_cache {
-                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
-                    } else {
+                    if refreshed.git_probed == Some(true) {
                         NativeProjectStatus::FreshForeign
+                    } else {
+                        NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
                     }
                 }
             }
         }
         inventory::HttpSnapshot::MissingGit => {
-            if hit.from_cache {
-                NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
-            } else {
+            if hit.git_probed == Some(false) {
                 NativeProjectStatus::FreshMissingGit
+            } else {
+                NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
             }
         }
         inventory::HttpSnapshot::NonGit => {
-            if hit.from_cache {
-                NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
-            } else {
+            if hit.git_probed == Some(true) {
                 NativeProjectStatus::FreshForeign
+            } else {
+                NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }
             }
         }
     }

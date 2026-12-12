@@ -1541,6 +1541,7 @@ async fn cold_fresh_scan_overlaps_location_refresh_and_worktree_list() {
     h.add_linked("sibling").await;
 
     let first = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    assert_eq!(first.git_probed, Some(true));
     let cat1 = first.snapshot.catalogue().expect("cold fresh scan must return Git catalogue");
     assert_eq!(cat1.trees.len(), 2);
     assert_eq!(h.refreshes(), 1);
@@ -1550,4 +1551,54 @@ async fn cold_fresh_scan_overlaps_location_refresh_and_worktree_list() {
     assert_eq!(second["worktrees"].as_array().unwrap().len(), 2);
     assert_eq!(h.refreshes(), 2);
     assert_eq!(h.gets(), 2);
+
+    let make_ws = |dir: PathBuf| {
+        let canon = dunce::canonicalize(&dir).unwrap();
+        let id = Uuid::new_v4();
+        let ws = Workspace {
+            id,
+            request_id: None,
+            path: canon.clone(),
+            name: None,
+            status: "running",
+            proxy_path: format!("/workspaces/{id}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({"directory": canon}),
+            temporary: None,
+        };
+        h.app.inner.lock().unwrap().workspaces.push(ws.clone());
+        ws
+    };
+
+    // NonGit workspace must never emit POST /api/worktree/refresh and marks git_probed = Some(true).
+    let non_git_dir = h._dir.0.join("plain-non-git");
+    std::fs::create_dir_all(&non_git_dir).unwrap();
+    let non_git_ws = make_ws(non_git_dir);
+    let non_git_hit = http_read(&h.app, &non_git_ws, ReadMode::Fresh).await.unwrap();
+    assert!(matches!(non_git_hit.snapshot, HttpSnapshot::NonGit));
+    assert_eq!(non_git_hit.git_probed, Some(true));
+    assert_eq!(h.refreshes(), 2, "NonGit scan must never trigger POST /api/worktree/refresh");
+
+    // FallbackNonGit (broken `.git` file) must leave git_probed = None and never trigger refresh.
+    let broken_dir = h._dir.0.join("broken-gitfile");
+    std::fs::create_dir_all(&broken_dir).unwrap();
+    std::fs::write(broken_dir.join(".git"), "not-a-gitdir-header\n").unwrap();
+    let broken_ws = make_ws(broken_dir);
+    let broken_hit = http_read(&h.app, &broken_ws, ReadMode::Fresh).await.unwrap();
+    assert!(matches!(broken_hit.snapshot, HttpSnapshot::NonGit));
+    assert_eq!(broken_hit.git_probed, None, "FallbackNonGit must not claim host Git availability was proved");
+    assert_eq!(h.refreshes(), 2, "FallbackNonGit scan must never trigger POST /api/worktree/refresh");
+
+    // Conflicting Git checkout (different repo than /api/location's project root) must fail
+    // with 409 Conflict without ever triggering POST /api/worktree/refresh.
+    let conflict_dir = h._dir.0.join("conflict-repo");
+    std::fs::create_dir_all(&conflict_dir).unwrap();
+    git_ok(&conflict_dir, &["init", "--quiet"]).await;
+    let conflict_ws = make_ws(conflict_dir);
+    let conflict_err = http_read(&h.app, &conflict_ws, ReadMode::Fresh).await.err().unwrap();
+    assert_eq!(conflict_err.0, Status::CONFLICT);
+    assert_eq!(h.refreshes(), 2, "conflicting checkout must never trigger speculative POST /api/worktree/refresh");
 }

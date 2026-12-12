@@ -3,7 +3,7 @@ mod parse;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use super::layout::{ConfigStamp, pre_config_stamps};
+pub(crate) use super::layout::{ConfigStamp, pre_config_stamps_with_root};
 use super::layout::{config_stamp_unchecked, inventory_read};
 use super::scan::RootVerifier;
 use crate::{Error, worktrees::linked::native_error};

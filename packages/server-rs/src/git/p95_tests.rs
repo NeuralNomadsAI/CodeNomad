@@ -1044,6 +1044,7 @@ async fn git_diff_parallel_covers_unstaged_staged_binary_and_untracked() {
     std::fs::write(f.root.join("text.txt"), "worktree\n").unwrap();
     std::fs::write(f.root.join("attr.dat"), "worktree attr\n").unwrap();
     std::fs::write(f.root.join("untracked.txt"), "hello untracked\n").unwrap();
+    std::fs::write(f.root.join("untracked_attr.dat"), "plain text with binary gitattribute\n").unwrap();
     std::fs::write(f.root.join("untracked.bin"), b"abc\0def").unwrap();
 
     let diff_call = |path: &str, scope: &str| {
@@ -1055,11 +1056,17 @@ async fn git_diff_parallel_covers_unstaged_staged_binary_and_untracked() {
         }
     };
 
-    // Unstaged text diff compares index (`staged\n`) to worktree (`worktree\n`).
+    // Unstaged text diff compares index (`staged\n`) to worktree (`worktree\n`); second call
+    // reuses cached filter_disables and runs only diff --numstat + cat-file in parallel (2 calls).
     let unstaged_text = diff_call("text.txt", "unstaged").await;
     assert_eq!(unstaged_text["isBinary"], false);
     assert_eq!(unstaged_text["before"], "staged\n");
     assert_eq!(unstaged_text["after"], "worktree\n");
+
+    let tracked_timing = Arc::new(GitTiming::default());
+    let unstaged_text2 = with_timing(tracked_timing.clone(), diff_call("text.txt", "unstaged")).await;
+    assert_eq!(unstaged_text2, unstaged_text);
+    assert_eq!(tracked_timing.calls(), 2, "warm tracked unstaged diff must run only diff --numstat and cat-file");
 
     // Staged text diff compares HEAD (`base\n`) to index (`staged\n`).
     let staged_text = diff_call("text.txt", "staged").await;
@@ -1067,7 +1074,7 @@ async fn git_diff_parallel_covers_unstaged_staged_binary_and_untracked() {
     assert_eq!(staged_text["before"], "base\n");
     assert_eq!(staged_text["after"], "staged\n");
 
-    // `.gitattributes` binary attribute is preserved on both unstaged and staged scopes.
+    // `.gitattributes` binary attribute is preserved on tracked unstaged, tracked staged, and untracked files.
     let unstaged_attr = diff_call("attr.dat", "unstaged").await;
     assert_eq!(unstaged_attr["isBinary"], true);
     assert_eq!(unstaged_attr["before"], "");
@@ -1078,17 +1085,20 @@ async fn git_diff_parallel_covers_unstaged_staged_binary_and_untracked() {
     assert_eq!(staged_attr["before"], "");
     assert_eq!(staged_attr["after"], "");
 
+    let untracked_attr = diff_call("untracked_attr.dat", "unstaged").await;
+    assert_eq!(untracked_attr["isBinary"], true, "untracked file matching *.dat binary must honor .gitattributes");
+    assert_eq!(untracked_attr["before"], "");
+    assert_eq!(untracked_attr["after"], "");
+
     // Staged NUL binary returns isBinary: true.
     let staged_bin = diff_call("staged_bin.bin", "staged").await;
     assert_eq!(staged_bin["isBinary"], true);
 
-    // Untracked text and untracked NUL binary are classified in memory without spawning `git diff --no-index`.
-    let untracked_timing = Arc::new(GitTiming::default());
-    let untracked_text = with_timing(untracked_timing.clone(), diff_call("untracked.txt", "unstaged")).await;
+    // Untracked text and untracked NUL binary preserve exact diff classification via git diff --no-index.
+    let untracked_text = diff_call("untracked.txt", "unstaged").await;
     assert_eq!(untracked_text["isBinary"], false);
     assert_eq!(untracked_text["before"], "");
     assert_eq!(untracked_text["after"], "hello untracked\n");
-    assert_eq!(untracked_timing.calls(), 2, "untracked diff must run only diff --numstat and cat-file (no --no-index)");
 
     let untracked_bin = diff_call("untracked.bin", "unstaged").await;
     assert_eq!(untracked_bin["isBinary"], true);

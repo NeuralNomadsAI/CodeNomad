@@ -116,12 +116,15 @@ pub(crate) struct CachedHttp {
     pub refreshed_on_miss: bool,
     pub generation: u64,
     pub registered_only: bool,
+    /// Host Git availability proven by this exact read (`Some(true)` for fresh Git/NonGit,
+    /// `Some(false)` for fresh MissingGit, `None` for cache hits or `FallbackNonGit`).
+    pub git_probed: Option<bool>,
 }
 
 type CachedError = (Status, Value, bool);
 type SseFlightResult = Option<Option<Arc<Catalogue>>>;
 type SseRead = SharedFuture<BoxFuture<'static, SseFlightResult>>;
-type HttpFlightSuccess = (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, bool, u64);
+type HttpFlightSuccess = (HttpSnapshot, Option<Arc<crate::opencode::Endpoint>>, u64, bool, u64, Option<bool>);
 type HttpFlightError = (CachedError, Option<Arc<crate::opencode::Endpoint>>, u64);
 type HttpFlightResult = Option<Result<HttpFlightSuccess, HttpFlightError>>;
 type HttpRead = SharedFuture<BoxFuture<'static, HttpFlightResult>>;

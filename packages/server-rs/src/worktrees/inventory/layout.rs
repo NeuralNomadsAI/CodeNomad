@@ -313,6 +313,14 @@ fn separate_marker(root: &Path, common: &Path) -> Result<Vec<u8>, MarkerError> {
 }
 
 pub(crate) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
+    let (_root, common, admin, stamps) = pre_config_stamps_with_root(path, exact_root)?;
+    Some((common, admin, stamps))
+}
+
+pub(crate) fn pre_config_stamps_with_root(
+    path: &Path,
+    exact_root: bool,
+) -> Option<(PathBuf, PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
     let mut cur = dunce::canonicalize(crate::bench::checked_fixture_path(path).ok()?).ok()?;
     if exact_root && cur != path {
         return None;
@@ -326,7 +334,7 @@ pub(crate) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBu
                 let common = dunce::canonicalize(&marker).ok()?;
                 let s0 = config_stamp(&common.join("config"))?;
                 let s1 = config_stamp(&common.join("config.worktree"))?;
-                return Some((common.clone(), common, [s0, s1]));
+                return Some((cur, common.clone(), common, [s0, s1]));
             }
             Ok(meta) if meta.is_file() => {
                 let bytes = small(&marker)?;
@@ -372,7 +380,7 @@ pub(crate) fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBu
                 };
                 let s0 = config_stamp(&common.join("config"))?;
                 let s1 = config_stamp(&admin.join("config.worktree"))?;
-                return Some((common, admin, [s0, s1]));
+                return Some((cur, common, admin, [s0, s1]));
             }
             _ => {}
         }

@@ -995,3 +995,58 @@ async fn cold_project_session_list_avoids_redundant_git_version_and_warms_host_g
         "invalidated HOST_GIT_CACHE with warm worktree snapshot must re-probe live host Git"
     );
 }
+
+#[tokio::test]
+async fn fallback_non_git_probes_host_git_available_instead_of_returning_fresh_foreign() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("session-list-fallback-non-git").await;
+    let broken_dir = h._dir.0.join("broken-gitfile");
+    std::fs::create_dir_all(&broken_dir).unwrap();
+    std::fs::write(broken_dir.join(".git"), "not-a-gitdir-header\n").unwrap();
+    let broken_canon = dunce::canonicalize(&broken_dir).unwrap();
+    let broken_id = Uuid::new_v4();
+    let broken_ws = crate::Workspace {
+        id: broken_id,
+        request_id: None,
+        path: broken_canon.clone(),
+        name: None,
+        status: "ready",
+        proxy_path: format!("/workspaces/{broken_id}/instance"),
+        binary_id: PathBuf::from("opencode"),
+        binary_label: "opencode".into(),
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        location: json!({"directory": broken_canon}),
+        temporary: None,
+    };
+    h.app.inner.lock().unwrap().workspaces.push(broken_ws.clone());
+
+    super::invalidate_host_git_cache();
+    let status = crate::worktrees::native_project_with_git_status(&h.app, &broken_ws, "proj_owned").await;
+    assert!(
+        matches!(status, crate::worktrees::NativeProjectStatus::NeedsHostGitProbe { cached_match: Some(false) }),
+        "FallbackNonGit must require host_git_available instead of claiming FreshForeign"
+    );
+
+    // Cold project session list against FallbackNonGit must invoke host_git_available (`git --version`),
+    // ensuring a broken host Git binary/shim surfaces 503 rather than collapsing into 403.
+    crate::worktrees::linked::invalidate_blocking(&h.app);
+    super::invalidate_host_git_cache();
+    let spawns_before = super::test_host_git_spawn_count();
+    let mut req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("{}/api/session?project=proj_owned", broken_ws.proxy_path))
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut().insert(Principal(CancellationToken::new()));
+    let resp = match super::super::relay(State(h.app.clone()), req).await {
+        Ok(resp) => resp,
+        Err(err) => err.into_response(),
+    };
+    assert_eq!(resp.status(), Status::FORBIDDEN);
+    assert_eq!(
+        super::test_host_git_spawn_count(),
+        spawns_before + 1,
+        "FallbackNonGit with cold HOST_GIT_CACHE must probe host_git_available"
+    );
+}
