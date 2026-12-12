@@ -189,6 +189,7 @@
   "commands.removeSessionTechnicalParts.label": "Supprimer les outils et raisonnements de la session",
   "commands.removeSessionTechnicalParts.older": "Tous les messages au-delà des 64 Mo les plus récents",
   "commands.removeSessionTechnicalParts.reasoning": "Pensées",
+  "commands.removeSessionTechnicalParts.scanSkipped": "Messages ignorés lors de l’analyse de l’historique : {count}.",
   "commands.removeSessionTechnicalParts.tools": "Outils",
   "commands.removeSessionTechnicalParts.trimmed": "Anciens messages déjà supprimés : {count}.",
   "commands.scrubSessions.description": "Supprimer les sessions vérifiées comme vides et inactives.",

@@ -189,6 +189,7 @@
   "commands.removeSessionTechnicalParts.label": "セッションのツールと推論を削除",
   "commands.removeSessionTechnicalParts.older": "直近の64 MBより前のすべてのメッセージ",
   "commands.removeSessionTechnicalParts.reasoning": "推論",
+  "commands.removeSessionTechnicalParts.scanSkipped": "履歴の確認時にスキップしたメッセージ：{count} 件。",
   "commands.removeSessionTechnicalParts.tools": "ツール",
   "commands.removeSessionTechnicalParts.trimmed": "削除済みの古いメッセージ：{count} 件。",
   "commands.scrubSessions.description": "空で非アクティブと確認できたセッションを削除します。",

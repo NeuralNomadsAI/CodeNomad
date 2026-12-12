@@ -189,6 +189,7 @@
   "commands.removeSessionTechnicalParts.label": "Sitzungs-Tools und Denkprozesse entfernen",
   "commands.removeSessionTechnicalParts.older": "Alle Nachrichten vor den neuesten 64 MB",
   "commands.removeSessionTechnicalParts.reasoning": "Denkprozesse",
+  "commands.removeSessionTechnicalParts.scanSkipped": "Beim Prüfen des Verlaufs übersprungene Nachrichten: {count}.",
   "commands.removeSessionTechnicalParts.tools": "Tools",
   "commands.removeSessionTechnicalParts.trimmed": "Bereits gelöschte ältere Nachrichten: {count}.",
   "commands.scrubSessions.description": "Nachweislich leere, inaktive Sitzungen entfernen.",

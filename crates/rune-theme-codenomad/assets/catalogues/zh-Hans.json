@@ -189,6 +189,7 @@
   "commands.removeSessionTechnicalParts.label": "删除会话工具和推理",
   "commands.removeSessionTechnicalParts.older": "最近 64 MB 之前的所有消息",
   "commands.removeSessionTechnicalParts.reasoning": "推理",
+  "commands.removeSessionTechnicalParts.scanSkipped": "扫描历史记录时跳过了 {count} 条消息。",
   "commands.removeSessionTechnicalParts.tools": "工具",
   "commands.removeSessionTechnicalParts.trimmed": "已删除的旧消息：{count} 条。",
   "commands.scrubSessions.description": "移除已确认是空白且不活跃的会话。",

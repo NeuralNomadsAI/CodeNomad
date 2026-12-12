@@ -183,6 +183,7 @@ impl Backend {
         {
             return Err(PruneBlocked("conflict".into()).into());
         }
+        let deferred_scan = plan.technical.is_none();
         let mut technical = if let Some(trim) = plan.older {
             let expected = if choice.older {
                 outcome.trim_unconfirmed = true;
@@ -225,7 +226,10 @@ impl Backend {
         technical.candidates.retain(|c| {
             (choice.tools && c.tool_count != 0) || (choice.reasoning && c.reasoning_count != 0)
         });
-        outcome.skipped = technical.skipped;
+        // A preflight scan already disclosed its skipped rows in the dialog.
+        if deferred_scan {
+            outcome.skipped = technical.skipped;
+        }
         outcome.failed = self
             .execute_session_prune(&technical.candidates, only)
             .await?

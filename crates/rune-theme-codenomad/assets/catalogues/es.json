@@ -189,6 +189,7 @@
   "commands.removeSessionTechnicalParts.label": "Eliminar herramientas y razonamientos de la sesión",
   "commands.removeSessionTechnicalParts.older": "Todos los mensajes anteriores a los 64 MB más recientes",
   "commands.removeSessionTechnicalParts.reasoning": "Razonamientos",
+  "commands.removeSessionTechnicalParts.scanSkipped": "Mensajes omitidos al analizar el historial: {count}.",
   "commands.removeSessionTechnicalParts.tools": "Herramientas",
   "commands.removeSessionTechnicalParts.trimmed": "Mensajes antiguos ya eliminados: {count}.",
   "commands.scrubSessions.description": "Eliminar sesiones verificadas como vacías e inactivas.",

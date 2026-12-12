@@ -189,6 +189,7 @@
   "commands.removeSessionTechnicalParts.label": "הסר כלים וחשיבה מהסשן",
   "commands.removeSessionTechnicalParts.older": "כל ההודעות שלפני 64 המ״ב האחרונים",
   "commands.removeSessionTechnicalParts.reasoning": "חשיבה",
+  "commands.removeSessionTechnicalParts.scanSkipped": "הודעות שדולגו בסריקת ההיסטוריה: {count}.",
   "commands.removeSessionTechnicalParts.tools": "כלים",
   "commands.removeSessionTechnicalParts.trimmed": "הודעות ישנות שכבר נמחקו: {count}.",
   "commands.scrubSessions.description": "הסרת סשנים שאומתו כריקים ולא פעילים.",

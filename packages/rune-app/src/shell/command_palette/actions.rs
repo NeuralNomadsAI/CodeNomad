@@ -625,8 +625,11 @@ fn poll_flight(s: &mut State, tx: &mut Tx, flight: Flight) -> bool {
                         let loc = crate::settings::app_locale(s);
                         if plan.skipped > 0 {
                             let skipped = plan.skipped.to_string();
-                            let body =
-                                catalogue::format(loc, "history.skipped", &[("count", &skipped)]);
+                            let body = catalogue::format(
+                                loc,
+                                "commands.removeSessionTechnicalParts.scanSkipped",
+                                &[("count", &skipped)],
+                            );
                             prune_failure(s, &scope, body, return_focus);
                         } else {
                             with_locale(loc, || {
@@ -763,7 +766,10 @@ fn poll_flight(s: &mut State, tx: &mut Tx, flight: Flight) -> bool {
                         ));
                     }
                     if outcome.skipped > 0 {
-                        lines.push(count("history.skipped", outcome.skipped));
+                        lines.push(count(
+                            "commands.removeSessionTechnicalParts.scanSkipped",
+                            outcome.skipped,
+                        ));
                     }
                     if !lines.is_empty() && outcome.trimmed > 0 {
                         lines.insert(
@@ -888,7 +894,7 @@ pub(super) fn prune_confirm_overlay(s: &State) -> Option<rune::El> {
     } else if let Some((_, _, skipped)) = confirm.counts.filter(|v| v.2 > 0) {
         catalogue::format(
             render_locale,
-            "history.skipped",
+            "commands.removeSessionTechnicalParts.scanSkipped",
             &[("count", &skipped.to_string())],
         )
     } else {

@@ -189,6 +189,7 @@
   "commands.removeSessionTechnicalParts.label": "Remove Session Tools and Reasoning",
   "commands.removeSessionTechnicalParts.older": "All messages before the most recent 64 MB",
   "commands.removeSessionTechnicalParts.reasoning": "Reasoning",
+  "commands.removeSessionTechnicalParts.scanSkipped": "Messages skipped during the history scan: {count}.",
   "commands.removeSessionTechnicalParts.tools": "Tools",
   "commands.removeSessionTechnicalParts.trimmed": "Older messages already deleted: {count}.",
   "commands.scrubSessions.description": "Remove verified empty, inactive sessions.",

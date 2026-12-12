@@ -189,6 +189,7 @@
   "commands.removeSessionTechnicalParts.label": "Удалить инструменты и рассуждения сессии",
   "commands.removeSessionTechnicalParts.older": "Все сообщения до последних 64 МБ",
   "commands.removeSessionTechnicalParts.reasoning": "Рассуждения",
+  "commands.removeSessionTechnicalParts.scanSkipped": "Пропущено сообщений при проверке истории: {count}.",
   "commands.removeSessionTechnicalParts.tools": "Инструменты",
   "commands.removeSessionTechnicalParts.trimmed": "Уже удалено старых сообщений: {count}.",
   "commands.scrubSessions.description": "Удалить сеансы, подтверждённые как пустые и неактивные.",

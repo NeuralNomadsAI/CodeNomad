@@ -189,6 +189,7 @@
   "commands.removeSessionTechnicalParts.label": "Oturum Araçlarını ve Akıl Yürütmeyi Kaldır",
   "commands.removeSessionTechnicalParts.older": "En son 64 MB’tan önceki tüm mesajlar",
   "commands.removeSessionTechnicalParts.reasoning": "Akıl yürütme",
+  "commands.removeSessionTechnicalParts.scanSkipped": "Geçmiş taranırken atlanan mesaj sayısı: {count}.",
   "commands.removeSessionTechnicalParts.tools": "Araçlar",
   "commands.removeSessionTechnicalParts.trimmed": "Silinmiş eski mesaj sayısı: {count}.",
   "commands.scrubSessions.description": "Boş ve etkin olmadığı doğrulanan oturumları kaldırın.",
