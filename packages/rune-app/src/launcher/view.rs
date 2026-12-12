@@ -277,15 +277,23 @@ fn hero_section(s: &State) -> El {
 /// The local/primary host computer as an icon and name (used for the permanent first source row
 /// even while a saved remote server is selected).
 fn local_source_display(l: &launcher::Launcher) -> (&'static theme::SourceIcon, String) {
-    let host = launcher::saved_server::host(l);
+    host_display(
+        launcher::saved_server::host(l),
+        launcher::saved_server::host_version_meta(l).and_then(|meta| meta.local_request),
+    )
+}
+
+pub(crate) fn host_display(
+    host: Option<&crate::backend::Backend>,
+    local_request: Option<bool>,
+) -> (&'static theme::SourceIcon, String) {
     let host_paired = host.is_some_and(|backend| backend.client.is_paired_device());
-    let host_remote =
-        match launcher::saved_server::host_version_meta(l).and_then(|meta| meta.local_request) {
-            Some(local) => !local,
-            None => host.is_some_and(|backend| {
-                !codenomad_client::http::is_loopback_http_url(&backend.base)
-            }),
-        };
+    let host_remote = match local_request {
+        Some(local) => !local,
+        None => {
+            host.is_some_and(|backend| !codenomad_client::http::is_loopback_http_url(&backend.base))
+        }
+    };
     if host_paired {
         (
             &theme::MONITOR_SMARTPHONE,

@@ -142,13 +142,17 @@ impl SideCarsSection {
                         PreferencesWatch::task(remote.backend.clone(), None, wake.clone());
                     self.watch = Some(watch);
                     crate::platform::spawn(task);
+                    // The catalogue can outlive its subscription while Settings is closed.
+                    changed |= remote
+                        .cache
+                        .ensure_loaded(Some(&remote.backend), Some(&wake), true);
                 }
                 if let Some(watch) = &self.watch {
                     let (reconnected, events) = watch.take_sidecars();
                     for event in events {
                         changed |= remote.cache.apply_event(event);
                     }
-                    if reconnected {
+                    if reconnected | watch.take_server_changed() {
                         changed |=
                             remote
                                 .cache

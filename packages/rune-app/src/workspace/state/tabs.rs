@@ -917,6 +917,21 @@ fn same_remote_server(a: &crate::backend::Backend, b: &crate::backend::Backend) 
     }
 }
 
+impl Ui {
+    pub(crate) fn update_remote_sidecar(
+        &mut self,
+        backend: &crate::backend::Backend,
+        updated: &codenomad_client::sidecars::SideCar,
+    ) {
+        if let Some((item, owner)) = &mut self.entries[self.active].remote_sidecar
+            && item.id == updated.id
+            && owner.client.same_connection(&backend.client)
+        {
+            *item = updated.clone();
+        }
+    }
+}
+
 pub(crate) fn open_tab_for_remote_sidecar(
     s: &State,
     server: &crate::backend::Backend,

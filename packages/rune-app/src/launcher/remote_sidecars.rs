@@ -33,7 +33,14 @@ pub(crate) fn open_remote_sidecar(
     tx: &mut rune::Tx,
 ) -> bool {
     if let Some(key) = crate::workspace::open_tab_for_remote_sidecar(s, &backend, &sidecar.id) {
+        let already_active = crate::workspace::active_sidecar_tab_key(s).as_ref() == Some(&key);
         crate::workspace::select(s, &key, tx);
+        if crate::workspace::active_sidecar_tab_key(s).as_ref() != Some(&key) {
+            return false;
+        }
+        if already_active {
+            crate::preview::refresh_remote_sidecar(s, tx);
+        }
         remember(s, backend, &sidecar.id);
         return true;
     }
@@ -55,32 +62,53 @@ pub(crate) struct RemoteSideCars {
     /// The connection generation the list belongs to.
     generation: Option<u64>,
     items: Vec<SideCar>,
+    refresh: ListRefresh,
+}
+
+/// One reader per visible surface. Dropping it cancels the previous selection's read.
+#[derive(Clone, Default)]
+pub(crate) struct ListRefresh {
     flight: Option<Receiver<Result<Vec<SideCar>>>>,
     next_read: Option<Instant>,
 }
 
-impl RemoteSideCars {
-    fn finish(&mut self, now: Instant) -> bool {
-        let Some(flight) = &self.flight else {
-            return false;
-        };
-        let result = flight.try_recv();
-        if matches!(result, Err(TryRecvError::Empty)) {
-            return false;
+impl ListRefresh {
+    pub(crate) fn poll(
+        &mut self,
+        backend: &Backend,
+        wake: &codenomad_client::Wake,
+        tx: &mut rune::Tx,
+    ) -> Option<Result<Vec<SideCar>>> {
+        let now = Instant::now();
+        if let Some(flight) = &self.flight {
+            let result = match flight.try_recv() {
+                Err(TryRecvError::Empty) => return None,
+                result => result.ok(),
+            };
+            self.flight = None;
+            self.next_read = Some(now + REFRESH);
+            tx.wake_after(REFRESH);
+            return result;
         }
-        self.flight = None;
-        self.next_read = Some(now + REFRESH);
-        if let Ok(Ok(items)) = result
-            && self.items != items
+        if let Some(next) = self.next_read
+            && now < next
         {
-            self.items = items;
-            return true;
+            tx.wake_after(next.saturating_duration_since(now));
+            return None;
         }
-        false
-    }
-
-    fn due(&self, now: Instant) -> bool {
-        self.flight.is_none() && self.next_read.is_none_or(|next| now >= next)
+        let (out, rx) = bounded(1);
+        self.flight = Some(rx);
+        let wake = wake.clone();
+        let backend = backend.clone();
+        crate::platform::spawn(async move {
+            if let Some(result) =
+                until_closed(&out, codenomad_client::sidecars::list(&backend)).await
+            {
+                let _ = out.send(result).await;
+                wake();
+            }
+        });
+        None
     }
 }
 
@@ -125,24 +153,11 @@ pub(super) fn poll(
     let Some(backend) = backend else {
         return changed;
     };
-    let now = Instant::now();
-    changed |= list.finish(now);
-    if list.due(now) {
-        let (out, rx) = bounded(1);
-        list.flight = Some(rx);
-        let wake = wake.clone();
-        crate::platform::spawn(async move {
-            if let Some(result) =
-                until_closed(&out, codenomad_client::sidecars::list(&backend)).await
-            {
-                let _ = out.send(result).await;
-                wake();
-            }
-        });
-    } else if list.flight.is_none()
-        && let Some(next) = list.next_read
+    if let Some(Ok(items)) = list.refresh.poll(&backend, wake, tx)
+        && list.items != items
     {
-        tx.wake_after(next.saturating_duration_since(now));
+        list.items = items;
+        changed = true;
     }
     changed
 }

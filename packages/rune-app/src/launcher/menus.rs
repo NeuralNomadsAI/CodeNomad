@@ -645,6 +645,9 @@ pub(crate) fn remember_sidecar_recent(s: &mut State, sidecar_id: &str, now_ms: u
     if id.is_empty() {
         return;
     }
+    if crate::settings::sidecar_recents_raw(s).is_none() {
+        return;
+    }
     if let Some(l) = s.screen.launcher_mut() {
         l.removed_sidecar_recents.remove(id);
         l.local_sidecar_recents
@@ -653,9 +656,6 @@ pub(crate) fn remember_sidecar_recent(s: &mut State, sidecar_id: &str, now_ms: u
         if l.local_sidecar_recents.len() > MAX_RECENT_FOLDERS {
             l.local_sidecar_recents.drain(MAX_RECENT_FOLDERS..);
         }
-    }
-    if crate::settings::sidecar_recents_raw(s).is_none() {
-        return;
     }
     let mut changes = serde_json::Map::new();
     for (overflow_id, _) in crate::settings::sidecar_recents(s)
@@ -683,12 +683,12 @@ pub(crate) fn remove_sidecar_recent(s: &mut State, sidecar_id: &str, tx: &mut Tx
         tx.instant();
         return;
     }
-    if let Some(l) = s.screen.launcher_mut() {
-        l.local_sidecar_recents
-            .retain(|(existing, _)| existing != id);
-        l.removed_sidecar_recents.insert(id.to_owned());
-    }
     if crate::settings::sidecar_recents_raw(s).is_some() {
+        if let Some(l) = s.screen.launcher_mut() {
+            l.local_sidecar_recents
+                .retain(|(existing, _)| existing != id);
+            l.removed_sidecar_recents.insert(id.to_owned());
+        }
         let mut changes = serde_json::Map::new();
         changes.insert(id.to_owned(), serde_json::Value::Null);
         queue_sidecar_recents_patch(s, changes, true);
@@ -711,6 +711,8 @@ pub(super) fn poll_sidecar_recent_save(s: &mut State) -> bool {
         let notify = *notify_on_error;
         l.sidecar_recent_save_job = None;
         if !same_host {
+            l.local_sidecar_recents.clear();
+            l.removed_sidecar_recents.clear();
             l.pending_sidecar_recent_patch.clear();
             l.pending_sidecar_recent_notify = false;
             return Some(None);
@@ -736,15 +738,9 @@ pub(super) fn poll_sidecar_recent_save(s: &mut State) -> bool {
             if let Some((changes, next_notify)) = next_queued {
                 spawn_sidecar_recents_patch(s, changes, next_notify);
             } else {
-                let open_ids: std::collections::HashSet<String> =
-                    crate::workspace::open_host_sidecar_tabs(s)
-                        .into_iter()
-                        .map(|(id, _)| id)
-                        .collect();
                 if let Some(l) = s.screen.launcher_mut() {
                     l.local_sidecar_recents.clear();
-                    // Keep explicit removals only while an open tab would otherwise re-list them.
-                    l.removed_sidecar_recents.retain(|id| open_ids.contains(id));
+                    l.removed_sidecar_recents.clear();
                 }
                 crate::settings::apply_sidecar_recents_snapshot(s, &value);
             }

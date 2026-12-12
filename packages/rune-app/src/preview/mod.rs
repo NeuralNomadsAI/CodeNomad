@@ -591,9 +591,18 @@ pub(crate) fn open_sidecar_with_backend(
 ) {
     crate::timeline::search::close(s);
     let preview = SideCarPreview::new(sidecar, backend);
+    let request = preview.remote.is_some() && !preview.backend.client.relayed();
+    show_sidecar(s, preview, request, tx);
+    poll_remote_registration(s, tx);
+}
+
+fn show_sidecar(s: &mut State, preview: SideCarPreview, request: bool, tx: &mut Tx) {
     let url = preview.current_url.clone();
     let key = preview.platform_key();
-    if preview.remote.is_some() {
+    if let Some((_, backend, stale)) = s.preview.sidecar_flight.take() {
+        s.preview.draining_proxy_flights.push((backend, stale));
+    }
+    if request {
         request_sidecar_content(s, &preview);
     }
     s.preview.viewport_bounds = None;
@@ -612,6 +621,61 @@ pub(crate) fn open_sidecar_with_backend(
     tx.instant();
 }
 
+pub(crate) fn refresh_remote_sidecar(s: &mut State, tx: &mut Tx) {
+    if let Some(active) = &mut s.preview.active_sidecar
+        && let Some(remote) = &mut active.remote
+    {
+        remote.registrations = Default::default();
+        poll_remote_registration(s, tx);
+    }
+}
+
+// A tab remembers the registration's ID and connection. Only a fresh list can authorize
+// its initial endpoint; later reads replace the capability when that endpoint changes.
+fn poll_remote_registration(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(active) = &mut s.preview.active_sidecar else {
+        return false;
+    };
+    let Some(remote) = active
+        .remote
+        .as_mut()
+        .filter(|_| active.backend.client.relayed())
+    else {
+        return false;
+    };
+    let Some(result) = remote.registrations.poll(&active.backend, &s.wake, tx) else {
+        return false;
+    };
+    let Ok(items) = result else {
+        if !remote.verified {
+            active.error = Some(strings::t("rune.connect_error").to_owned());
+            return true;
+        }
+        return false;
+    };
+    let Some(item) = items.into_iter().find(|item| item.id == active.sidecar.id) else {
+        close_active(s, tx);
+        return true;
+    };
+    if remote.verified && active.sidecar == item {
+        return false;
+    }
+    if let Some(ui) = &mut s.workspace {
+        ui.update_remote_sidecar(&active.backend, &item);
+    }
+    let running = item.status.is_running();
+    let mut next = SideCarPreview::new(item, active.backend.clone());
+    if let Some(state) = &mut next.remote {
+        state.registrations = std::mem::take(&mut remote.registrations);
+        state.verified = true;
+    }
+    if !running {
+        next.error = Some(strings::t("sidecars.open.notRunning").to_owned());
+    }
+    show_sidecar(s, next, running, tx);
+    true
+}
+
 /// Asks the local host for a content capability standing for a saved server's SideCar. The
 /// remote server proxies it like any of its previews: an isolated origin, no cookies and none of
 /// the application privileges a host SideCar has.
@@ -620,15 +684,7 @@ fn request_sidecar_content(s: &mut State, preview: &SideCarPreview) {
     let backend = preview.backend.clone();
     let session = format!("sidecar:{}", preview.sidecar.id);
     let target = preview.remote_target();
-    if let Some((_, stale_backend, stale)) =
-        s.preview
-            .sidecar_flight
-            .replace((preview.platform_key(), backend.clone(), rx))
-    {
-        s.preview
-            .draining_proxy_flights
-            .push((stale_backend, stale));
-    }
+    s.preview.sidecar_flight = Some((preview.platform_key(), backend.clone(), rx));
     let wake = s.wake.clone();
     platform::spawn(async move {
         let _ = out
@@ -1437,6 +1493,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Ok(Err(_)) | Err(codenomad_client::TryRecvError::Closed) => false,
             Err(codenomad_client::TryRecvError::Empty) => true,
         });
+    changed |= poll_remote_registration(s, tx);
     changed |= poll_sidecar_content(s);
 
     // 1b. Drain active per-session backend proxy preview creations (remote & wasm32).

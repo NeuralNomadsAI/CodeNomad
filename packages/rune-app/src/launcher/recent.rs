@@ -395,7 +395,6 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
             ordered_recent
                 .sort_by(|(id_a, ts_a), (id_b, ts_b)| ts_b.cmp(ts_a).then_with(|| id_a.cmp(id_b)));
             let subtitle = strings::t("folderSelection.recent.sidecar").to_owned();
-            let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
             for (id, ts) in ordered_recent {
                 if l.removed_sidecar_recents.contains(&id) {
                     continue;
@@ -403,7 +402,6 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
                 let Some(sidecar) = configured.get(&id) else {
                     continue;
                 };
-                seen_ids.insert(id.clone());
                 entries.push(RecentEntry {
                     kind: RecentKind::SideCar(sidecar.clone()),
                     path: sidecar.id.clone(),
@@ -413,25 +411,6 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
                     open_elsewhere: false,
                     project_id: None,
                     last_accessed: Some(ts),
-                });
-            }
-            for (id, tab_key) in open_host_sidecars.into_iter().rev() {
-                if seen_ids.contains(&id) || l.removed_sidecar_recents.contains(&id) {
-                    continue;
-                }
-                let Some(sidecar) = configured.get(&id) else {
-                    continue;
-                };
-                seen_ids.insert(id);
-                entries.push(RecentEntry {
-                    kind: RecentKind::SideCar(sidecar.clone()),
-                    path: sidecar.id.clone(),
-                    display_name: sidecar.name.clone(),
-                    display_path: subtitle.clone(),
-                    open_tab_key: Some(tab_key),
-                    open_elsewhere: false,
-                    project_id: None,
-                    last_accessed: None,
                 });
             }
         }

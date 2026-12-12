@@ -453,7 +453,7 @@ impl State {
             return None;
         }
         let title = t("settings.opencode.server.title");
-        let local_label = t("folderSelection.browseMenu.thisComputer").to_owned();
+        let (_, local_label) = crate::launcher::view::host_display(prefs.backend.as_ref(), None);
         let mut labels: Vec<String> = Vec::with_capacity(servers.len() + 1);
         let mut targets: Vec<Target> = Vec::with_capacity(servers.len() + 1);
         labels.push(local_label);

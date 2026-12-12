@@ -381,23 +381,42 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
             rt.update(|s, tx| {
                 launcher::poll(s, tx);
             });
-            if patches
-                .lock()
+            if rt
+                .state
+                .screen
+                .launcher()
                 .unwrap()
-                .iter()
-                .any(|p| p["sidecarRecents"]["proxy"].is_null())
+                .sidecar_recent_save_job
+                .is_none()
             {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(
-            patches
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|p| p["sidecarRecents"]["proxy"].is_null()),
+            patches.lock().unwrap().iter().any(|p| p["sidecarRecents"]
+                .get("proxy")
+                .is_some_and(serde_json::Value::is_null)),
             "removing a recent SideCar must patch sidecarRecents.proxy = null"
+        );
+
+        // A different device can remove an entry even while this window has its tab open.
+        rt.update(|s, _| {
+            settings::fixture_state(s, serde_json::json!({"sidecarRecents": {}}));
+        });
+        assert!(workspace::open_tab_for_host_sidecar(&rt.state, "docs").is_some());
+        assert!(
+            recent::collect_recent_entries(&rt.state)
+                .iter()
+                .all(recent::RecentEntry::is_folder)
+        );
+        rt.update(|s, _| {
+            settings::fixture_state(s, serde_json::json!({"sidecarRecents": {"docs": 3000}}));
+        });
+        assert!(
+            recent::collect_recent_entries(&rt.state)
+                .iter()
+                .any(|e| e.path == "docs" && e.open_tab_key.is_some())
         );
 
         // Browsing a saved remote server must never leak local recent SideCars.
@@ -434,6 +453,7 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct CrudMockServer {
     pub(crate) backend: crate::backend::Backend,
+    pub(crate) store: Arc<Mutex<Vec<serde_json::Value>>>,
     pub(crate) requests: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
     hold_post: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -619,6 +639,7 @@ impl CrudMockServer {
         }
         Self {
             backend,
+            store,
             requests,
             hold_post,
             stop,
@@ -712,6 +733,7 @@ fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
         );
 
         // Clicking the SideCar row focuses the existing tab instead of opening a duplicate.
+        server.store.lock().unwrap()[0]["port"] = 4500.into();
         let (rx, ry) = rt.find("recent-sidecar-docs").unwrap();
         rt.pointer_down(rx, ry);
         rt.pointer_up(rx, ry);
@@ -725,6 +747,38 @@ fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
             tab_count_after_open + 1,
             "clicking an already-open remote SideCar must focus its existing tab without creating a duplicate"
         );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while rt
+            .state
+            .preview
+            .active_sidecar
+            .as_ref()
+            .unwrap()
+            .sidecar
+            .port
+            != 4500
+        {
+            assert!(std::time::Instant::now() < deadline, "stale remote port");
+            rt.update(|s, tx| {
+                crate::preview::poll(s, tx);
+            });
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        rt.update(workspace::new_tab);
+        server.store.lock().unwrap().clear();
+        rt.update(|s, tx| workspace::select(s, &sidecar_tab_key, tx));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while workspace::open_tab_for_remote_sidecar(&rt.state, &relayed_tab1, "docs").is_some() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "deleted SideCar still open"
+            );
+            rt.update(|s, tx| {
+                crate::preview::poll(s, tx);
+            });
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(rt.state.preview.active_sidecar.is_none());
     });
 }
 

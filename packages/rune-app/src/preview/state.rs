@@ -189,6 +189,8 @@ pub(crate) struct SideCarPreview {
 /// The content capability a saved server's SideCar is shown through.
 #[derive(Clone, Default)]
 pub(crate) struct RemoteContent {
+    pub(super) registrations: crate::launcher::remote_sidecars::ListRefresh,
+    pub(super) verified: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) bridge: Option<codenomad_client::previews::Lease>,
     /// The content address standing for the SideCar's root, once issued.

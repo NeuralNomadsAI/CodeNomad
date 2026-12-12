@@ -67,7 +67,10 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
                     .poll_target(&mut h.shared.borrow_mut(), ServersSupport::Usable, true);
             });
             rt.frame(0.05);
-            if shared.borrow().managed_sidecars().loaded() && !rt.state.section.busy() {
+            if shared.borrow().managed_sidecars().loaded()
+                && !shared.borrow().managed_sidecars().loading()
+                && !rt.state.section.busy()
+            {
                 break;
             }
             assert!(
@@ -123,6 +126,10 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
     click(&mut rt, "sidecar-delete-monitor");
     settle(&mut rt);
     assert_eq!(shared.borrow().managed_sidecars().items().len(), 1);
+    rt.state.section.close();
+    server.store.lock().unwrap().clear();
+    settle(&mut rt);
+    assert!(shared.borrow().managed_sidecars().items().is_empty());
     assert!(
         server
             .requests
