@@ -249,6 +249,36 @@ pub enum WebViewEvent {
     NavigationBlocked,
 }
 
+/// A pending parent transfer needs the one-shot initialization result even if
+/// the first page fills the queue with navigation events before the first poll.
+#[cfg(any(test, target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn queue_event(events: &mut std::collections::VecDeque<WebViewEvent>, event: WebViewEvent) {
+    if events.len() >= 128 {
+        let index = events
+            .iter()
+            .position(|e| !matches!(e, WebViewEvent::Ready | WebViewEvent::InitFailed(_)));
+        events.remove(index.unwrap_or(0));
+    }
+    events.push_back(event);
+}
+
+#[test]
+fn startup_survives_a_burst_of_history_events() {
+    let mut events = std::collections::VecDeque::new();
+    queue_event(&mut events, WebViewEvent::Ready);
+    for i in 0..256 {
+        queue_event(
+            &mut events,
+            WebViewEvent::SourceChanged(format!("https://example.test/{i}")),
+        );
+    }
+    assert_eq!(events.len(), 128);
+    assert!(matches!(events.front(), Some(WebViewEvent::Ready)));
+    assert!(
+        matches!(events.back(), Some(WebViewEvent::SourceChanged(url)) if url.ends_with("/255"))
+    );
+}
+
 /// Latest-wins queue of operations issued before async controller/cookie initialization completes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PendingOps {

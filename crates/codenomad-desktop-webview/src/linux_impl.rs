@@ -47,10 +47,7 @@ struct Inner {
 
 impl Inner {
     fn push_event(&mut self, event: WebViewEvent) {
-        if self.events.len() >= 128 {
-            self.events.pop_front();
-        }
-        self.events.push_back(event);
+        crate::queue_event(&mut self.events, event);
         (self.wake)();
     }
 
