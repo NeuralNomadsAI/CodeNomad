@@ -374,7 +374,7 @@ pub(crate) fn panel_body_with_model_prefs<S: 'static>(
                 .help(reason),
             ),
         );
-    } else if ui.busy(Kind::Summaries) && !ui.loaded(Kind::Summaries) {
+    } else if !shown && (ui.busy(Kind::Summaries) || partial) {
         body = body.child(theme::note(t("missions.control.loading"), "status"));
     }
     let refresh = scoped.clone();
