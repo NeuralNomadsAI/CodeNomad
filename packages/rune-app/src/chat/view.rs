@@ -220,7 +220,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             || git::session_worktree(s, &mut overlays),
         )
     });
-    overlays.extend(super::media::preview(s));
+    overlays.extend(super::media::preview(s, cx.is_reduced_motion()));
     super::message_actions::overlays(s, &mut overlays);
     let has_controls =
         !crate::shell::header_mounted(s) && crate::settings::transcript_filters::available(s);

@@ -290,6 +290,7 @@
   "filesPanel.gitInit.unsupported": "此 OpenCode 版本无法在此初始化 Git 仓库。",
   "filesPanel.image.after": "之后",
   "filesPanel.image.before": "之前",
+  "filesPanel.image.fit": "适应窗口",
   "filesPanel.listingTooLarge": "{path}：超过 4,096 个条目。",
   "filesPanel.noSessionSelected": "选择会话以预览文件。",
   "filesPanel.readOnly": "只读",

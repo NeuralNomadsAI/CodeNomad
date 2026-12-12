@@ -8,9 +8,10 @@ use crate::{
 use rune::{Color, Spring, TextStyle};
 use rune_kit::{
     ButtonMetrics, BySize, CheckboxColors, DialogMetrics, Elevation, FieldMetrics, IconButtonLook,
-    IconButtonMetrics, KeybindMetrics, Kit, MenuCheckPlacement, MenuMetrics, Metrics, Motion,
-    Palette, PopoverMetrics, PopupRowMetrics, ProgressMetrics, Radius, SegmentedMetrics,
-    SelectMetrics, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, Type, css, glyphs,
+    IconButtonMetrics, ImageZoomMetrics, KeybindMetrics, Kit, MenuCheckPlacement, MenuMetrics,
+    Metrics, Motion, Palette, PopoverMetrics, PopupRowMetrics, ProgressMetrics, Radius,
+    SegmentedMetrics, SelectMetrics, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, Type,
+    css, glyphs,
 };
 use std::{ops::Deref, rc::Rc, sync::OnceLock};
 
@@ -437,6 +438,14 @@ fn fill_overlay_metrics(
         border_width: 0.0,
         border_color: None,
         close_button_size: None,
+    });
+    metrics.image_zoom = Some(ImageZoomMetrics {
+        bar_radius: radius.lg,
+        preview_bar_fill: Some(c("surface-overlay")),
+        stage_backdrop_fill: Some(c("surface-canvas")),
+        stage_bar_fill: Some(c("surface-overlay")),
+        stage_bar_border_width: t.metric("actionMenu", "borderTopWidth").px(),
+        stage_bar_border_color: Some(c("border-base")),
     });
     metrics.popup_row = Some(PopupRowMetrics {
         height: control_height,

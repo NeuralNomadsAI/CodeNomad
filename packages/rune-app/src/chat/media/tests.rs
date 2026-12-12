@@ -69,7 +69,7 @@ fn inline_user_and_tool_images_render_while_active_content_stays_a_label() {
     for _ in 0..8 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(rt.find("close-attachment-preview").is_some());
+    assert!(rt.find(rune_kit::image_zoom::CLOSE_KEY).is_some());
     assert!(rt.find("attachment-image-hover").is_none());
     rt.key(rune::KeyEvent {
         key: rune::Key::Escape,
@@ -78,7 +78,7 @@ fn inline_user_and_tool_images_render_while_active_content_stays_a_label() {
     for _ in 0..8 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(rt.find("close-attachment-preview").is_none());
+    assert!(rt.find(rune_kit::image_zoom::CLOSE_KEY).is_none());
     assert!(
         rt.elements()
             .iter()

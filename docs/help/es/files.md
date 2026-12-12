@@ -56,7 +56,7 @@ En la vista previa Markdown renderizada, selecciona el encabezado de una secció
 | --- | --- |
 | Texto del espacio de trabajo, incluido el código fuente Markdown | Editable con Guardar explícito |
 | `.html` / `.htm` del Workspace | Vista previa renderizada sin conexión; **Mostrar fuente** para editar |
-| Imagen del espacio de trabajo | Vista previa de imagen de solo lectura |
+| Imagen del espacio de trabajo | Vista previa de solo lectura. Usa **+** y **−** para cambiar el zoom, arrastra la imagen para moverla o elige **Ajustar a la ventana** para restablecer la vista. |
 | Otro contenido binario | Alternativa de vista previa no disponible, de solo lectura |
 | Diferencia de texto de Cambios/Commits | Comparación de solo lectura, no un editor para ninguno de los lados |
 | Diferencia de imagen de Git | Imágenes Antes/Después de las revisiones exactas comparadas |

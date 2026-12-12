@@ -352,7 +352,31 @@ fn reader_content(s: &State) -> El {
                 Some(image) if image.error().is_some() => {
                     git_panel::note(t("toolCall.image.unavailable"), "alert")
                 }
-                Some(image) if image.is_ready() => theme::image(image, &target.path),
+                Some(image) if image.is_ready() => {
+                    let id = image.id();
+                    let owner = s.input_scope.clone();
+                    theme::image(
+                        image,
+                        &target.path,
+                        crate::strings::locale(),
+                        &ui.presentation.image_zoom,
+                        move |s: &mut State| {
+                            if s.current_scope(&owner)
+                                && let Some(ui) = &mut s.files
+                                && ui.document.scope() == scope
+                                && ui
+                                    .presentation
+                                    .image
+                                    .as_ref()
+                                    .is_some_and(|im| im.id() == id)
+                            {
+                                return ui.presentation.image_zoom.as_mut();
+                            }
+                            // A late layout or drag from a closed reader has no live target.
+                            s.rejected_zoom.get_or_insert_with(Box::default).as_mut()
+                        },
+                    )
+                }
                 _ => git_panel::note(t("instanceInfo.loading"), "status"),
             },
             Kind::Text(format) => {

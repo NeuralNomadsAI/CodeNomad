@@ -41,6 +41,7 @@ pub(crate) struct Pictures {
     images: HashMap<String, Entry>,
     waiting: VecDeque<String>,
     preview: Option<(String, String, Image)>,
+    zoom: rune_kit::image_zoom::ImageZoom,
     hover: Option<(String, String)>,
     access_tick: u64,
     state_revision: u64,
@@ -275,6 +276,22 @@ impl Pictures {
 
     pub(crate) fn preview_open(&self) -> bool {
         self.preview.is_some()
+    }
+
+    pub(crate) fn poll_zoom(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        self.preview.is_some() && self.zoom.poll(now, tx)
+    }
+
+    fn enlarge(&mut self, lookup: &str, anchor: &str, name: &str) {
+        self.hover = None;
+        if let Some(image) = self
+            .images
+            .get(lookup)
+            .and_then(|entry| entry.image.clone())
+        {
+            self.zoom.reset();
+            self.preview = Some((anchor.to_owned(), name.to_owned(), image));
+        }
     }
 
     #[cfg(test)]
@@ -974,15 +991,9 @@ pub fn attachment_chip(
             t("messageItem.attachment.enlarge"),
             anchor.clone(),
             screen::action(&s.input_scope, move |s| {
-                let pictures = &mut s.transcript_display.pictures;
-                pictures.hover = None;
-                if let Some(image) = pictures
-                    .images
-                    .get(&lookup)
-                    .and_then(|entry| entry.image.clone())
-                {
-                    pictures.preview = Some((anchor.clone(), preview_name.clone(), image));
-                }
+                s.transcript_display
+                    .pictures
+                    .enlarge(&lookup, &anchor, &preview_name);
             }),
         )
     });
@@ -1106,15 +1117,9 @@ fn view_on_platform(
                 screen::action(&s.input_scope, {
                     let anchor = anchor.clone();
                     move |s| {
-                        let pictures = &mut s.transcript_display.pictures;
-                        pictures.hover = None;
-                        if let Some(image) = pictures
-                            .images
-                            .get(&lookup)
-                            .and_then(|entry| entry.image.clone())
-                        {
-                            pictures.preview = Some((anchor.clone(), preview_name.clone(), image));
-                        }
+                        s.transcript_display
+                            .pictures
+                            .enlarge(&lookup, &anchor, &preview_name);
                     }
                 }),
             )
@@ -1168,17 +1173,21 @@ fn external_url(source: &PictureSource, unavailable: bool, web: bool) -> Option<
     }
 }
 
-pub(super) fn preview(s: &State) -> Option<El> {
+pub(super) fn preview(s: &State, reduced_motion: bool) -> Option<El> {
     let pictures = &s.transcript_display.pictures;
     if let Some((anchor, name, image)) = &pictures.preview {
+        let close = screen::action(&s.input_scope, |s| {
+            s.transcript_display.pictures.preview = None
+        });
         return attachment::picture_preview(
             image,
             name,
-            t("settings.close"),
+            crate::strings::locale(),
             anchor,
-            |s: &mut State| {
-                s.transcript_display.pictures.preview = None;
-            },
+            &pictures.zoom,
+            |s: &mut State| &mut s.transcript_display.pictures.zoom,
+            reduced_motion,
+            move |s, _| close(s),
         );
     }
     let (anchor, name) = pictures.hover.as_ref()?;

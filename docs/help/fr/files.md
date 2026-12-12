@@ -56,7 +56,7 @@ Dans l’aperçu Markdown rendu, sélectionnez le titre d’une section de déta
 | --- | --- |
 | Texte du Workspace, dont le source Markdown | Modifiable avec enregistrement explicite |
 | `.html` / `.htm` du Workspace | Aperçu rendu hors ligne ; **Afficher la source** pour modifier |
-| Image du Workspace | Aperçu d’image en lecture seule |
+| Image du Workspace | Aperçu en lecture seule. Utilisez **+** et **−** pour zoomer, faites glisser l’image pour la déplacer ou choisissez **Ajuster à la fenêtre** pour rétablir la vue. |
 | Autre contenu binaire | Solution de repli en lecture seule indiquant l’aperçu indisponible |
 | Diff texte Changements/Commits | Comparaison en lecture seule, pas un éditeur pour l’un ou l’autre côté |
 | Diff d’image Git | Images avant/après provenant exactement des révisions comparées |

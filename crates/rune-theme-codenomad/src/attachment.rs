@@ -102,57 +102,49 @@ pub fn picture_hover(image: &rune::Image, label: &str, anchor: &str) -> Option<E
     ))
 }
 
+pub(crate) fn zoom_labels(locale: &str) -> [&'static str; 4] {
+    [
+        "window.menu.native.zoomOut",
+        "filesPanel.image.fit",
+        "window.menu.native.zoomIn",
+        "window.menu.native.zoom",
+    ]
+    .map(|key| crate::catalogue::message(locale, key).expect("image control label"))
+}
+
 pub fn picture_preview<S: 'static>(
     image: &rune::Image,
     label: &str,
-    close_label: &str,
+    locale: &str,
     return_focus: &str,
-    close: impl Fn(&mut S) + Clone + 'static,
+    zoom: &rune_kit::image_zoom::ImageZoom,
+    lens: impl for<'a> Fn(&'a mut S) -> &'a mut rune_kit::image_zoom::ImageZoom + 'static,
+    reduced_motion: bool,
+    close: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> Option<El> {
-    let [_, height] = image.size()?;
-    let preview = picture_pixels_with_max_h(image, label, height as f32)?;
-    let theme = tokens(layout::dark());
-    let header = crate::window_frame::UtilityHeader::new(label)
-        .surface(crate::window_frame::HeaderSurface::Plain)
-        .no_pad()
-        .heading_role(false)
-        .close_control(
-            crate::window_control::close_button(
-                crate::window_control::CloseKind::Window,
-                close_label,
-                {
-                    let close = close.clone();
-                    move |s: &mut S, _| close(s)
-                },
-            )
-            .key("close-attachment-preview")
-            .autofocus(),
-        )
-        .build();
+    let [width, height] = image.size()?;
+    let [out, fit, into, _] = zoom_labels(locale);
+    let close_label =
+        crate::catalogue::message(locale, "sessionPreview.close").expect("close label");
+    let pixels = rune::el()
+        .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+        .role("img")
+        .label(label);
+    let k = crate::kit(layout::dark());
+    let preview = rune_kit::image_zoom::Preview::new(lens, [width as f32, height as f32], pixels)
+        .label(label)
+        .labels(out, fit, into, close_label)
+        .focus_return(return_focus)
+        .on_close(close)
+        .build_auto(zoom, &k, reduced_motion);
     Some(
         rune::col()
             .key("attachment-preview")
             .absolute(0.0, 0.0)
             .full_width()
             .full_height()
-            .pad(Space::Md)
-            .fill(theme.color("surface-overlay"))
-            .role("dialog")
-            .label(label)
-            // Same top-right × as the other transcript-covering previews.
-            .child(header)
-            // The header stays at the top; the image fits within the remaining viewport space.
-            .child(
-                rune::col()
-                    .full_width()
-                    .remaining()
-                    .shrink()
-                    .min_w(0.0)
-                    .center()
-                    .child(preview),
-            )
-            .focus_return(return_focus)
-            .modal(true, close),
+            .fill(k.c.surface_raised)
+            .child(preview),
     )
 }
 

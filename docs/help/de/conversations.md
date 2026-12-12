@@ -52,6 +52,7 @@ Dies sind Ausführungsentscheidungen für spätere Eingaben, keine Änderungen a
 Bei aktivierter Startwiederherstellung stellt die Desktop-App Dateien und eingefügte Bilder in gespeicherten Entwürfen innerhalb der Anhangsgrenzen wieder her.
 
 Das Überfahren eines Bildanhangs zeigt eine Vorschau; mit **Bild vergrößern** öffnen Sie eine größere Ansicht.
+Mit **+** und **−** zoomen Sie. Wählen Sie die Prozentangabe, um das Bild ans Fenster anzupassen. **Esc** setzt zuerst den Zoom zurück und schließt dann die Vorschau.
 
 1. Schreiben Sie in der ausgewählten Unterhaltung. Ein Unterhaltungswechsel behält deren Entwurf, statt ihn zu senden.
 2. Wählen Sie für Dateien dieses Geräts **Datei anhängen…** im Menü **Weitere Aktionen** des Eingabefelds oder legen Sie sie ab bzw. fügen Sie sie ein; oder geben Sie `@` ein, um Projektdateien, Agenten oder Skills auszuwählen.

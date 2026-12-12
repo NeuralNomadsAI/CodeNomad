@@ -56,7 +56,7 @@ Dosya yenilendiğinde veya okuyucu yeniden boyutlandırıldığında ilk görün
 | --- | --- |
 | Markdown kaynağı dahil çalışma alanı metni | Açık Kaydet ile düzenlenebilir |
 | Workspace `.html` / `.htm` | Çevrimdışı işlenmiş önizleme; **Kaynağı göster** ile düzenleme |
-| Çalışma alanı resmi | Salt okunur resim önizlemesi |
+| Çalışma alanı resmi | Salt okunur önizleme. Yakınlaştırmak ve uzaklaştırmak için **+** ve **−** düğmelerini kullanın, taşımak için resmi sürükleyin veya görünümü sıfırlamak için **Pencereye sığdır** seçeneğini belirleyin. |
 | Diğer ikili içerik | Salt okunur, önizlemenin kullanılamadığını belirten alternatif görünüm |
 | Değişiklikler/Commitler metin farkı | Her iki tarafı da düzenlemeyen salt okunur karşılaştırma |
 | Git görüntü farkı | Tam olarak karşılaştırılan revizyonlardan önceki/sonraki görüntüler |

@@ -18,6 +18,7 @@ pub struct Presentation {
     pub details: rune_theme_codenomad::document_reader::DetailsState,
     code_revision: u64,
     pub image: Option<rune::Image>,
+    pub image_zoom: Box<rune_kit::image_zoom::StageZoom>,
     pub kind: Option<Kind>,
     pub search: super::search::FileSearch,
     pub copied_until: Option<f64>,
@@ -34,6 +35,7 @@ impl Presentation {
             details: Default::default(),
             code_revision: 0,
             image: None,
+            image_zoom: Box::default(),
             kind: None,
             search: Default::default(),
             copied_until: None,
@@ -48,7 +50,9 @@ impl Presentation {
         self.unwrapped_blocks.clear();
         self.details = Default::default();
         self.code_revision = 0;
-        self.image = None;
+        if self.image.take().is_some() {
+            *self.image_zoom = Default::default();
+        }
         self.kind = None;
         self.search.reset();
         self.copied_until = None;
@@ -72,6 +76,7 @@ impl Presentation {
             return 0;
         }
         self.image = None;
+        *self.image_zoom = Default::default();
         self.receipt = 0;
         self.ready = false;
         self.cache = rune::ImageCache::new(wake);
@@ -110,10 +115,14 @@ impl Presentation {
                     Content::Binary => Kind::Binary,
                 },
             );
-        self.image = reader
+        let image = reader
             .preview()
             .filter(|_| self.kind == Some(Kind::Image))
             .map(|preview| self.cache.load(preview.bytes.clone()));
+        if image.as_ref().map(rune::Image::id) != self.image.as_ref().map(rune::Image::id) {
+            *self.image_zoom = Default::default();
+        }
+        self.image = image;
         self.ready = self.image.as_ref().is_some_and(rune::Image::is_ready);
         true
     }
