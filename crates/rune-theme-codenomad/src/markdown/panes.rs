@@ -141,6 +141,9 @@ pub fn search_code(
             .padding(0.0, 0.0)
             .line_numbers(false)
             .internal_scroll(false)
+            // Only the text leaf wraps. An unbounded gutter hint avoids a
+            // shared width observer across differently sized transcript rows.
+            .wrap_width(Some(f32::MAX))
             .selectable(true)
             // Match Rune's default selectable text, including unwrapped lines.
             .selection_color(rune::Color::WHITE.alpha(0.2))
