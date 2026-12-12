@@ -290,6 +290,7 @@
   "filesPanel.gitInit.unsupported": "Эта версия OpenCode не может инициализировать здесь Git-репозиторий.",
   "filesPanel.image.after": "После",
   "filesPanel.image.before": "До",
+  "filesPanel.image.fit": "Вписать в окно",
   "filesPanel.listingTooLarge": "{path}: больше 4 096 элементов.",
   "filesPanel.noSessionSelected": "Выберите сессию, чтобы просматривать файлы.",
   "filesPanel.readOnly": "Только чтение",

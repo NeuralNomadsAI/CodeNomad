@@ -290,6 +290,7 @@
   "filesPanel.gitInit.unsupported": "この OpenCode バージョンではここで Git リポジトリを初期化できません。",
   "filesPanel.image.after": "変更後",
   "filesPanel.image.before": "変更前",
+  "filesPanel.image.fit": "ウィンドウに合わせる",
   "filesPanel.listingTooLarge": "{path}：項目が4,096件を超えています。",
   "filesPanel.noSessionSelected": "ファイルをプレビューするにはセッションを選択してください。",
   "filesPanel.readOnly": "読み取り専用",

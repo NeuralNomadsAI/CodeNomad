@@ -52,6 +52,7 @@ These are execution choices for subsequent sends, not edits to earlier responses
 With startup restoration enabled, the desktop app restores files and pasted images in saved drafts, within the attachment limits.
 
 Hover over an image attachment to preview it, or use **Enlarge image** to open it at a larger size.
+Use **+** and **−** to zoom. Select the percentage to fit the image to the window. **Esc** resets the zoom first, then closes the preview.
 
 1. Compose in the selected conversation. Switching conversations retains its draft rather than sending it.
 2. Choose **Attach file…** in the composer's **More actions** menu, or drop or paste, for files from this device; or type `@` to select project files, agents or skills.

@@ -58,26 +58,32 @@ pub fn split(main: El, tree: Option<El>, width: f32, expanded: bool) -> El {
         .child(main)
         .children(tree.map(|tree| rune::col().w(width).h_full().min_h(0.0).child(tree)))
 }
-pub fn image(image: &rune::Image, label: &str) -> El {
-    let Some([width, height]) = image.size() else {
+pub fn image<S: 'static>(
+    image: &rune::Image,
+    path: &str,
+    locale: &str,
+    zoom: &rune_kit::image_zoom::StageZoom,
+    lens: impl for<'a> Fn(&'a mut S) -> &'a mut rune_kit::image_zoom::StageZoom + 'static,
+) -> El {
+    let Some(natural) = image.intrinsic_size() else {
         return rune::el();
     };
-    // Intrinsic SVG metadata: https://github.com/anomalyco/rune/issues/1361.
-    rune::col()
-        .grow(1.0)
-        .min_h(0.0)
-        .w_full()
-        .padding(tokens(crate::layout::dark()).space(Space::Lg).px())
-        .center()
-        .child(
-            rune::el()
-                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
-                .aspect_fit(width as f32 / height as f32)
-                .max_w(width as f32)
-                .max_h(height as f32)
-                .role("img")
-                .label(label),
+    let pixels = rune::el()
+        .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+        .role("img")
+        .label(path);
+    let [out, fit, into, group] = crate::attachment::zoom_labels(locale);
+    rune_kit::image_zoom::Stage::new(lens, natural, pixels)
+        .grows(
+            path.rsplit('.')
+                .next()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg")),
         )
+        .labels(into, out, fit, group)
+        .build_auto(zoom, &kit(crate::layout::dark()))
+        // A fresh StageZoom needs its own layout notification even when the
+        // replacement image arrives in a viewport of exactly the same size.
+        .key(format!("file-image-{:?}", image.id()))
 }
 pub fn header(
     title: &str,

@@ -290,6 +290,7 @@
   "filesPanel.gitInit.unsupported": "Cette version d'OpenCode ne peut pas initialiser de dépôt Git ici.",
   "filesPanel.image.after": "Après",
   "filesPanel.image.before": "Avant",
+  "filesPanel.image.fit": "Ajuster à la fenêtre",
   "filesPanel.listingTooLarge": "{path} : plus de 4 096 entrées.",
   "filesPanel.noSessionSelected": "Sélectionnez une session pour prévisualiser les fichiers.",
   "filesPanel.readOnly": "Lecture seule",

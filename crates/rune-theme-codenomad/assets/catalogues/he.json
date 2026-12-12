@@ -290,6 +290,7 @@
   "filesPanel.gitInit.unsupported": "גרסת OpenCode זו אינה יכולה לאתחל כאן מאגר Git.",
   "filesPanel.image.after": "אחרי",
   "filesPanel.image.before": "לפני",
+  "filesPanel.image.fit": "התאמה לחלון",
   "filesPanel.listingTooLarge": "{path}: יותר מ־4,096 פריטים.",
   "filesPanel.noSessionSelected": "בחר סשן לתצוגה מקדימה של קבצים.",
   "filesPanel.readOnly": "לקריאה בלבד",

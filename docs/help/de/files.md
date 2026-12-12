@@ -56,7 +56,7 @@ Wählen Sie in der gerenderten Markdown-Vorschau die Überschrift eines Detailab
 | --- | --- |
 | Arbeitsbereichstext einschließlich Markdown-Quelltext | Mit explizitem Speichern bearbeitbar |
 | Workspace-`.html` / `.htm` | Gerenderte Offline-Vorschau; **Quellcode anzeigen** zum Bearbeiten |
-| Arbeitsbereichsbild | Schreibgeschützte Bildvorschau |
+| Arbeitsbereichsbild | Schreibgeschützte Vorschau. Mit **+** und **−** zoomen, durch Ziehen verschieben und mit **An Fenster anpassen** die Ansicht zurücksetzen. |
 | Andere Binärinhalte | Schreibgeschützter Hinweis auf nicht verfügbare Vorschau |
 | Text-Diff aus Änderungen/Commits | Schreibgeschützter Vergleich, kein Editor für eine der Seiten |
 | Git-Bild-Diff | Vorher-/Nachher-Bilder aus exakt den verglichenen Revisionen |

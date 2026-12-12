@@ -56,7 +56,7 @@ In the rendered Markdown preview, select a details summary to expand or collapse
 | --- | --- |
 | Workspace text, including Markdown source | Editable with explicit Save |
 | Workspace `.html` / `.htm` | Offline rendered preview; **Show source** edits |
-| Workspace image | Read-only image preview |
+| Workspace image | Read-only preview. Use **+** and **−** to zoom, drag to pan, or select **Fit to window** to reset. |
 | Other binary content | Read-only unavailable-preview fallback |
 | Changes/Commits text diff | Read-only comparison, not an editor for either side |
 | Git image diff | Before/After images from the exact compared revisions |

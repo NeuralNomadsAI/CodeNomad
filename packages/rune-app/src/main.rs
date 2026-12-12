@@ -77,6 +77,7 @@ struct State {
     #[cfg(target_arch = "wasm32")]
     web_composer_input_epoch: u64,
     rejected_edit: Box<TextEdit>,
+    rejected_zoom: Option<Box<rune_kit::image_zoom::StageZoom>>,
     workspace: Option<workspace::Ui>,
     shell: Box<shell::Panels>,
     command_palette: Box<shell::command_palette::Palette>,
@@ -184,6 +185,7 @@ fn init() -> State {
         #[cfg(target_arch = "wasm32")]
         web_composer_input_epoch: 0,
         rejected_edit: Box::new(TextEdit::new("")),
+        rejected_zoom: None,
         workspace: None,
         shell: Default::default(),
         command_palette: Default::default(),
