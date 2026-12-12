@@ -78,6 +78,35 @@ fn keeps_selection_until_complete_coverage_and_filters_search_rows() {
 }
 
 #[test]
+fn automatic_paging_seeds_only_the_initial_completions() {
+    let mut panel = panel();
+    let completed = |id| {
+        let mut row = summary(id, id);
+        row.status = Status::Completed;
+        row
+    };
+    let mut load = |order, first, last| {
+        assert!(panel.accept(
+            Kind::Summaries,
+            Read::Refresh,
+            page("project", order, 0, 3, vec![first]),
+        ));
+        assert!(panel.accept(
+            Kind::Summaries,
+            Read::More,
+            page("project", order, 1, 3, vec![completed("old"), last]),
+        ));
+    };
+    load("initial", summary("first", "First"), summary("last", "Last"));
+    load("refresh", completed("first"), completed("last"));
+    assert!(panel.seen_completed.contains("old"));
+    assert!(!panel.seen_completed.contains("first"));
+    assert!(!panel.seen_completed.contains("last"));
+    panel.select("last");
+    assert!(panel.seen_completed.contains("last"));
+}
+
+#[test]
 fn filtering_reaches_the_last_mission_without_manual_paging() {
     use codenomad_client::missions::content_digest;
     use serde_json::json;

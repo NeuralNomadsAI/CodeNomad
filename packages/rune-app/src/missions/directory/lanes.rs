@@ -137,11 +137,9 @@ impl Panel {
                 }) {
                     return false;
                 }
-                if (!self.seen_initialized && read == Read::Refresh) || read == Read::More {
-                    if read == Read::Refresh {
-                        self.seen_initialized = true;
-                    }
-                    for row in &self.summaries {
+                if !self.seen_initialized {
+                    self.seen_initialized = page.window.end == page.window.total;
+                    for row in &self.summaries[page.window.offset as usize..page.window.end as usize] {
                         if row.status == Status::Completed {
                             self.seen_completed.insert(row.id.clone());
                         }
