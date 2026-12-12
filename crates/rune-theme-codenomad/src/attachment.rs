@@ -122,7 +122,7 @@ pub fn picture_preview<S: 'static>(
     reduced_motion: bool,
     close: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> Option<El> {
-    let [width, height] = image.size()?;
+    let natural = image.intrinsic_size()?;
     let [out, fit, into, _] = zoom_labels(locale);
     let close_label =
         crate::catalogue::message(locale, "sessionPreview.close").expect("close label");
@@ -131,7 +131,7 @@ pub fn picture_preview<S: 'static>(
         .role("img")
         .label(label);
     let k = crate::kit(layout::dark());
-    let preview = rune_kit::image_zoom::Preview::new(lens, [width as f32, height as f32], pixels)
+    let preview = rune_kit::image_zoom::Preview::new(lens, natural, pixels)
         .label(label)
         .labels(out, fit, into, close_label)
         .focus_return(return_focus)

@@ -60,21 +60,25 @@ pub fn split(main: El, tree: Option<El>, width: f32, expanded: bool) -> El {
 }
 pub fn image<S: 'static>(
     image: &rune::Image,
-    label: &str,
+    path: &str,
     locale: &str,
     zoom: &rune_kit::image_zoom::StageZoom,
     lens: impl for<'a> Fn(&'a mut S) -> &'a mut rune_kit::image_zoom::StageZoom + 'static,
 ) -> El {
-    let Some([width, height]) = image.size() else {
+    let Some(natural) = image.intrinsic_size() else {
         return rune::el();
     };
     let pixels = rune::el()
         .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
         .role("img")
-        .label(label);
+        .label(path);
     let [out, fit, into, group] = crate::attachment::zoom_labels(locale);
-    rune_kit::image_zoom::Stage::new(lens, [width as f32, height as f32], pixels)
-        .grows(false)
+    rune_kit::image_zoom::Stage::new(lens, natural, pixels)
+        .grows(
+            path.rsplit('.')
+                .next()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg")),
+        )
         .labels(into, out, fit, group)
         .build_auto(zoom, &kit(crate::layout::dark()))
         // A fresh StageZoom needs its own layout notification even when the
