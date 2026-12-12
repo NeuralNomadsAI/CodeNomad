@@ -1345,7 +1345,39 @@ fn mentions_preserve_files_during_debounce_and_cache_catalogue_within_checkout()
         );
         assert!(picker.entries.iter().any(|item| item.label() == "reviewer"));
 
-        // 4. Invalidating mentions while closed triggers a fresh catalogue read on next open.
+        // 4. Invalidating mentions while open and closing before the refresh completes must
+        //    keep the cache invalidated so reopening `@` starts a fresh catalogue read.
+        picker.mentions_changed(&s.reads, &s.wake);
+        assert!(
+            picker.mentions.catalog_read.is_some(),
+            "mentions_changed while open must start a catalogue refresh"
+        );
+        picker.close(&s.draft.text);
+        assert!(picker.mentions.catalog_read.is_none());
+        s.draft.replace_text("reopen @r");
+        picker.changed(&s.draft, &s.reads, &s.wake);
+        assert!(
+            picker.mentions.catalog_read.is_some(),
+            "reopening @ after closing an in-flight catalogue_changed refresh must reload the catalogue"
+        );
+        let (reopen_cancel, _) = bounded(1);
+        let (reopen_tx, reopen_rx) = bounded(1);
+        picker.mentions.catalog_read = Some(Read {
+            _cancel: reopen_cancel,
+            replies: reopen_rx,
+        });
+        reopen_tx
+            .try_send(Reply {
+                directory: "/repo".into(),
+                items: vec![Item::Agent(named("reviewer"))],
+                error: false,
+            })
+            .ok()
+            .unwrap();
+        assert!(picker.poll(&s.reads, &s.wake, tx));
+        assert!(picker.mentions.catalog_read.is_none());
+
+        // 5. Invalidating mentions while closed triggers a fresh catalogue read on next open.
         picker.close(&s.draft.text);
         picker.mentions_changed(&s.reads, &s.wake);
         s.draft.replace_text("again @r");
@@ -1355,7 +1387,7 @@ fn mentions_preserve_files_during_debounce_and_cache_catalogue_within_checkout()
             "mentions_changed while closed must invalidate cached catalogue for the next open"
         );
 
-        // 5. Binding a different worktree clears the cached mentions catalogue.
+        // 6. Binding a different worktree clears the cached mentions catalogue.
         let mut other_worktree = backend.clone();
         other_worktree.session_directory = Some("/repo-wt2".into());
         picker.bind(other_worktree);

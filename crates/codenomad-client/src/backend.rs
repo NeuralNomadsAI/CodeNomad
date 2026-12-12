@@ -967,6 +967,8 @@ impl Backend {
             futures_lite::future::zip(self.read_latest_window(), self.check_cold_placement()).await;
         let (stamp, mut page, metadata, native) = match (window, placement) {
             (_, Err(error)) if error.is::<ColdPlacementChanged>() => return Err(error),
+            (Err(error), _) if crate::http::authentication_expired(&error) => return Err(error),
+            (_, Err(error)) if crate::http::authentication_expired(&error) => return Err(error),
             (Ok((stamp, page, metadata)), Ok(native)) => (stamp, page, metadata, native),
             (Err(error), _) | (_, Err(error)) => return Err(error),
         };

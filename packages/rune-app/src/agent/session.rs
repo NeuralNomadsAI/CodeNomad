@@ -670,9 +670,7 @@ impl Ui {
         let changed = self.running != running;
         let refresh = (!self.known && !(self.online && self.reading)) || changed;
         self.running = running;
-        if changed || self.known {
-            self.activity_during_job |= self.reading || self.busy;
-        }
+        self.activity_during_job |= self.reading || self.busy;
         if refresh {
             self.refresh_session(false);
         }

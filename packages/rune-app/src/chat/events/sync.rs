@@ -141,7 +141,7 @@ pub(super) fn handle_sync(
     }
     if let Some(a) = s.agent.as_mut()
         && !a.is_scope_missing()
-        && (!a.online || (!a.known && !a.is_reading()) || (a.known && a.running != page.running))
+        && (!a.online || (!a.known && !a.is_reading()) || a.running != page.running)
     {
         a.online = true;
         if !s.composer.picker.commands_settled() {
@@ -363,13 +363,26 @@ mod tests {
         );
 
         // 2. Initial sync arriving while that read is still in flight must NOT bump
-        //    permissions/forms generations or queue a trailing session read.
+        //    permissions/forms generations or queue a trailing session read when `running` matches.
         let step = handle_sync(&mut s, Event::Sync(empty_page(false)), true, false, None);
         assert!(matches!(step, Step::Applied));
         let after_in_flight = s.agent.as_ref().unwrap().test_refresh_state();
         assert_eq!(
             after_in_flight, before,
             "handle_sync must not cancel or re-queue an active AgentHint(true) refresh"
+        );
+
+        // 2b. A sync with `running: true` arriving while `!known && reading` (when local `running`
+        //     defaults to `false`) MUST still trigger a refresh so running state and controls catch up.
+        let step = handle_sync(&mut s, Event::Sync(empty_page(true)), true, false, None);
+        assert!(matches!(step, Step::Applied));
+        let after_running_sync = s.agent.as_ref().unwrap().test_refresh_state();
+        assert!(
+            after_running_sync.0
+                && after_running_sync.1
+                && after_running_sync.2 > before.2
+                && after_running_sync.3 > before.3,
+            "handle_sync(running: true) during !known && reading must queue a trailing session read and refresh permissions/forms"
         );
 
         // 3. When the initial read fails (`!known && !reading`), handle_sync MUST retry.
@@ -381,7 +394,9 @@ mod tests {
         assert!(matches!(step, Step::Applied));
         let after_failed = s.agent.as_ref().unwrap().test_refresh_state();
         assert!(
-            after_failed.0 && after_failed.2 > before.2 && after_failed.3 > before.3,
+            after_failed.0
+                && after_failed.2 > after_running_sync.2
+                && after_failed.3 > after_running_sync.3,
             "handle_sync must refresh when !known and no read is in flight"
         );
 

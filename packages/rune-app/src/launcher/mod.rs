@@ -41,6 +41,8 @@ mod sessions;
 pub(crate) mod sidecar_catalog;
 mod stream;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use sessions::bind as bind_for_test;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
 #[cfg(test)]
 pub(crate) use sessions::fixture_pending_selection;

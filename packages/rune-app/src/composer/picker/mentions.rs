@@ -97,6 +97,7 @@ impl Mentions {
         reads: &Reads,
         wake: &Waker,
     ) {
+        self.catalog_loaded = false;
         if self.catalog_read.is_some() {
             self.catalog_dirty = true;
         } else if let Some(backend) = backend {

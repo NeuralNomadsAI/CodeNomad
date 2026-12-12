@@ -185,6 +185,47 @@ fn terminal_event_fences_only_activity_in_a_pending_control_response() {
 }
 
 #[test]
+fn observed_running_false_during_initial_unknown_read_fences_stale_running_session_result() {
+    let (jobs, incoming) = super::bounded(1);
+    let (stop, _) = super::bounded(1);
+    let (out, results) = super::bounded(1);
+    let mut ui = super::Ui::new(super::Handle::test(jobs, stop, results));
+    assert!(matches!(incoming.try_recv(), Ok(super::Job::Read(true, 0))));
+    ui.online = true;
+    assert!(!ui.known && ui.reading && !ui.running);
+
+    ui.observe_running(false);
+    assert!(ui.trailing.is_none());
+    assert!(incoming.try_recv().is_err());
+
+    let stale = agent_api::Snapshot {
+        models: Some(vec![]),
+        current: None,
+        agent: None,
+        directory: Some("/repo".into()),
+        is_child: false,
+        session_known: true,
+        root_directory: None,
+        usage: None,
+        running: true,
+        permissions: Some(vec![]),
+        forms: Some(vec![]),
+    };
+    assert!(
+        out.try_send(super::Result::Session(stale, None, false, 0))
+            .is_ok()
+    );
+    assert!(ui.poll());
+    assert!(ui.known);
+    assert!(!ui.reading);
+    assert!(
+        !ui.running,
+        "stale Result::Session(running: true) must not overwrite ObservedRunning(false) received during the initial !known read"
+    );
+    assert!(incoming.try_recv().is_err());
+}
+
+#[test]
 fn quota_model_waits_for_a_snapshot_requested_after_the_native_change() {
     use super::{Handle, Job, Result, Ui, bounded};
     let (jobs, read) = bounded(1);
