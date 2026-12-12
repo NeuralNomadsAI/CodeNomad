@@ -370,7 +370,12 @@ pub fn search_code(
     } else {
         Vec::new()
     };
-    crate::markdown::code_block(source, spans, query, wrap, tool_mono_font(), Space::Md)
+    // Keep the text leaf at the same path as live ANSI output so a selection
+    // survives when a command completes.
+    code_body(
+        crate::timeline::search::ink(rune::rich(source, spans), source, query),
+        wrap,
+    )
 }
 
 pub(crate) fn srgb_hex(rgb: u32) -> Color {

@@ -23,7 +23,7 @@ pub use panes::{
     STEP_DETACH_THRESHOLD, code, copy_button, diff_pane, follow_tool_pane, hold_frame,
     language_for_path, link_menu, search_code, steps_pane, tool_pane,
 };
-pub(crate) use panes::{code_block, code_body, code_viewport};
+pub(crate) use panes::{code_body, code_viewport};
 #[cfg(target_arch = "wasm32")]
 pub use panes::{wake_on_web_renderer_load, web_renderers};
 use search::prose_ranges_with_images;

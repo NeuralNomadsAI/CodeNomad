@@ -129,26 +129,9 @@ pub fn search_code(
     } else {
         Vec::new()
     };
-    code_block(
-        source,
-        spans,
-        query,
-        wrap,
-        tokens(dark).text(TextRole::Mono),
-        Space::Sm,
-    )
-}
-
-pub(crate) fn code_block(
-    source: &str,
-    spans: Vec<rune::Span>,
-    query: Option<crate::timeline::search::Query<'_>>,
-    wrap: bool,
-    font: rune::TextStyle,
-    padding: Space,
-) -> El {
     use crate::{layout::Layout, timeline::search};
-    let kit = crate::kit(dark());
+    let kit = crate::kit(dark);
+    let font = tokens(dark).text(TextRole::Mono);
     // CodeView's unwrapped mode drops by_line caching. Keep the natural
     // width of long lines inside the transcript's horizontal viewport.
     let viewport = if wrap {
@@ -175,7 +158,7 @@ pub(crate) fn code_block(
     rune::col()
         .full_width()
         .inset_surface()
-        .pad(padding)
+        .pad(Space::Sm)
         .child(viewport)
 }
 

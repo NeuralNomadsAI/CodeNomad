@@ -193,11 +193,10 @@ impl SourceLayout {
             let trimmed = raw.trim_end_matches('\r');
             if target <= line_end {
                 let byte = trimmed.floor_char_boundary(target - line_start);
-                let snapshot = self.snapshot(trimmed);
                 if self.wrap_width.is_some() {
-                    return Some((0.0, y + snapshot.y_for_byte(byte)));
+                    return Some((0.0, y + self.snapshot(trimmed).y_for_byte(byte)));
                 }
-                return Some((snapshot.x_for_byte(byte), y));
+                return Some((rune::text::advance(&trimmed[..byte], self.style), y));
             }
             y += self.line_height(trimmed);
             line_start = line_end + 1;

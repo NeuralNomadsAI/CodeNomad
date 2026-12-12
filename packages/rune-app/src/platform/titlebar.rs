@@ -399,26 +399,30 @@ fn menus(s: &State, compact: bool, skip_tab: bool) -> El {
         return row();
     }
     let active = s.titlebar_menu.open;
-    let bar = shell::titlebar_menubar(t("window.menu.ariaLabel"));
+    let label = t("window.menu.ariaLabel");
+    let region = row().role("navigation").label(label);
+    let bar = shell::titlebar_menubar(label);
     if compact {
-        return bar.child(
-            shell::titlebar_menu_compact_button(
-                COMPACT_MENU_KEY,
-                t("window.menu.ariaLabel"),
-                active.is_some(),
-                move |s: &mut State, tx| {
-                    if s.titlebar_menu.open.is_some() {
-                        s.titlebar_menu.dismiss();
-                        tx.instant();
-                    } else {
-                        open_menu(s, OpenMenu::Compact, tx);
-                    }
-                },
-            )
-            .tab_index(if skip_tab { -1 } else { 0 }),
+        return region.child(
+            bar.child(
+                shell::titlebar_menu_compact_button(
+                    COMPACT_MENU_KEY,
+                    t("window.menu.ariaLabel"),
+                    active.is_some(),
+                    move |s: &mut State, tx| {
+                        if s.titlebar_menu.open.is_some() {
+                            s.titlebar_menu.dismiss();
+                            tx.instant();
+                        } else {
+                            open_menu(s, OpenMenu::Compact, tx);
+                        }
+                    },
+                )
+                .tab_index(if skip_tab { -1 } else { 0 }),
+            ),
         );
     }
-    bar.children(Menu::ALL.map(|menu| {
+    region.child(bar.children(Menu::ALL.map(|menu| {
         let key = menu.key();
         shell::titlebar_menu_button(
             key,
@@ -444,7 +448,7 @@ fn menus(s: &State, compact: bool, skip_tab: bool) -> El {
             },
         )
         .tab_index(if skip_tab { -1 } else { 0 })
-    }))
+    })))
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
