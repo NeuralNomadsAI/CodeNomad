@@ -256,9 +256,13 @@ fn return_to_tab(s: &mut State) {
     s.preview
         .shown
         .insert((detached.tab_key, detached.session_id.clone()));
-    s.preview
-        .parked
-        .redock(detached.session_id, detached.platform);
+    // A pending or failed proxy load may have only a logical history entry.
+    // Keep that entry in sessions without evicting a live page for an empty slot.
+    if detached.platform.is_native_active() || detached.platform.document().ready {
+        s.preview
+            .parked
+            .redock(detached.session_id, detached.platform);
+    }
 }
 
 #[test]
