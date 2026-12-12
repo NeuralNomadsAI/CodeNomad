@@ -363,6 +363,7 @@ struct Lease {
     expires: Instant,
     cancelled: Cancelled,
     file_chooser_intercepted: bool,
+    measured_input: bool,
     inflight: Option<InFlight>,
 }
 
@@ -478,6 +479,14 @@ impl Bridge {
         self.sessions.get(session).is_some_and(|work| {
             work.flight.is_some() || work.lease.as_ref().is_some_and(Lease::live)
         })
+    }
+
+    /// A pointer sequence uses the viewport measured by its first geometry read.
+    pub(super) fn holds_geometry(&self, session: &str) -> bool {
+        self.sessions
+            .get(session)
+            .and_then(|work| work.lease.as_ref())
+            .is_some_and(|lease| lease.measured_input && lease.live())
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -878,6 +887,7 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
                 expires,
                 cancelled,
                 file_chooser_intercepted: false,
+                measured_input: false,
                 inflight: None,
             });
             s.preview.native_browser_hold.note_activity(&backend, tx);
@@ -1027,6 +1037,7 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
                 lease.file_chooser_intercepted = false;
             }
             let is_screenshot = matches!(op, PageOp::Screenshot);
+            lease.measured_input |= matches!(op, PageOp::Geometry { .. } | PageOp::Viewport);
             let expected_doc = doc.read_token.as_deref();
             let failure = if !doc.visible
                 && matches!(
@@ -1494,6 +1505,7 @@ mod tests {
             expires: Instant::now() + Duration::from_secs(60),
             cancelled: Arc::new(|| false),
             file_chooser_intercepted: false,
+            measured_input: false,
             inflight: None,
         };
         assert!(lease_valid(s, &lease, false));

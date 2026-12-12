@@ -207,7 +207,12 @@ pub(crate) fn redock(s: &mut State, tx: &mut Tx) {
         if detached.platform.unavailable_key().is_some() {
             // Initialization failed: there is no live document to transfer.
             detached.platform.close();
-        } else if !detached.platform.document().ready {
+        } else if !detached.platform.document().ready
+            || s.preview
+                .native_browser_bridge
+                .as_ref()
+                .is_some_and(|bridge| bridge.holds_geometry(&detached.session_id))
+        {
             detached.pending = Some(Transfer::Redock);
             tx.instant();
             return;
@@ -570,7 +575,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let session_id = detached.session_id.clone();
     let events = detached.platform.poll_events();
     let mut changed = !events.is_empty();
-    if detached.pending == Some(Transfer::Redock) {
+    // Let an already aimed pointer action finish against its original viewport.
+    // Moving the child earlier could resize the page between hit test and press.
+    if detached.pending.is_some()
+        && s.preview
+            .native_browser_bridge
+            .as_ref()
+            .is_some_and(|bridge| bridge.holds_geometry(&session_id))
+    {
+        tx.wake_after(std::time::Duration::from_millis(16));
+    } else if detached.pending == Some(Transfer::Redock) {
         if detached.platform.document().ready
             || detached.platform.unavailable_key().is_some()
             || detached.platform.webview().is_none()
