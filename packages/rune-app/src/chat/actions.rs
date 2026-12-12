@@ -816,6 +816,13 @@ impl Display {
             | super::links::bare_paths::poll(s, now, tx)
             | clock;
         let dirty = timeline | focus_changed;
+        #[cfg(target_arch = "wasm32")]
+        let dirty = if s.transcript_display.diffs.sync_renderers() {
+            s.revision += 1;
+            true
+        } else {
+            dirty
+        };
         if changed {
             s.transcript_display.stream.pending |=
                 s.messages.iter().enumerate().rev().any(|(index, row)| {

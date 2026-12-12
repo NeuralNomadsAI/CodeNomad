@@ -24,6 +24,8 @@ pub use panes::{
     STEP_DETACH_THRESHOLD, code, copy_button, diff_pane, follow_tool_pane, hold_frame,
     language_for_path, link_menu, search_code, steps_pane, tool_pane,
 };
+#[cfg(target_arch = "wasm32")]
+pub use panes::{wake_on_web_renderer_load, web_renderers};
 use search::prose_ranges_with_images;
 pub use search::{
     ImageSearch, LiftedImage, prose_has_highlight_with_images, prose_has_match,

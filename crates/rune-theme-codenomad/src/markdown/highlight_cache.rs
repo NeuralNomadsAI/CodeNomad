@@ -276,6 +276,11 @@ pub(super) fn cached_syntax_spans(dark: bool, language: &str, source: &str) -> V
         &syntax::Highlighter::builtin().highlight(Some(language), source),
         0,
     );
+    // The browser's first request starts the lazy lexer. Don't cache its fallback.
+    #[cfg(target_arch = "wasm32")]
+    if syntax::web_ready_generation() == 0 {
+        return spans;
+    }
     if source.len() <= MAX_SYNTAX_ENTRY_SOURCE_BYTES {
         SPAN_CACHE.with_borrow_mut(|cache| {
             cache.insert(appearance, theme, language, source, spans.clone());

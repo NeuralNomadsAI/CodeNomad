@@ -17,11 +17,14 @@ pub(super) fn frame(
     copy: El,
 ) -> El {
     let dark = layout::dark();
-    let diagram =
-        (!unfinished && !source_only && source.encode_utf16().take(50_001).count() <= 50_000)
-            .then(|| document_reader::mermaid(dark, source))
-            .flatten();
-    let preview = diagram.is_some();
+    let diagram = if unfinished || source_only {
+        None
+    } else if source.encode_utf16().take(50_001).count() > 50_000 {
+        Some(Err(document_reader::MermaidFallback::Failed))
+    } else {
+        Some(document_reader::mermaid(dark, source))
+    };
+    let preview = matches!(diagram, Some(Ok(_)));
     let mut actions = Vec::new();
     if !unfinished && (preview || source_only) {
         let label = t(if preview {
@@ -38,7 +41,7 @@ pub(super) fn frame(
         actions.push(wrap);
     }
     actions.push(copy);
-    let body = if let Some(diagram) = diagram {
+    let body = if let Some(Ok(diagram)) = diagram {
         document_reader::mermaid_frame(
             dark,
             diagram
@@ -46,9 +49,10 @@ pub(super) fn frame(
                 .label(t("markdown.mermaid.diagram")),
         )
     } else {
+        let failed = matches!(diagram, Some(Err(document_reader::MermaidFallback::Failed)));
         col()
             .full_width()
-            .children((!unfinished && !source_only).then(|| text(t("markdown.mermaid.failed"))))
+            .children(failed.then(|| text(t("markdown.mermaid.failed"))))
             .child(card)
     };
     transcript::code_block_frame(Some("mermaid"), actions, body).key(key)

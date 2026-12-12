@@ -1,4 +1,4 @@
-// Compile the shared app separately, then package the exact wasm artifact without Cargo.
+// Package the prebuilt app with the lazy WASM modules from the same Rune revision.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
@@ -32,13 +32,15 @@ const version = versions[0]
 const bindgen = values.bindgen ?? process.env.RUNE_WASM_BINDGEN ?? 'wasm-bindgen'
 // The server decodes this stream on demand for clients that request identity.
 const wasmBrotliQuality = values['brotli-only-wasm'] ? 9 : undefined
-async function run(binary, args) {
+async function run(binary, args, cwd = root) {
   return await new Promise((resolve, reject) => {
-    const child = spawn(binary, args, {cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']})
+    const child = spawn(binary, args, {cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']})
     let stdout = '', output = ''
     child.stdout.on('data', chunk => {stdout += chunk; output += chunk; if (output.length > 1024 * 1024) child.kill()})
     child.stderr.on('data', chunk => {output += chunk; if (output.length > 1024 * 1024) child.kill()})
-    child.once('error', () => reject(Error(`Cannot run ${binary}. Install wasm-bindgen-cli ${version} outside this task or set RUNE_WASM_BINDGEN to the matching executable.`)))
+    child.once('error', error => reject(binary === bindgen
+      ? Error(`Cannot run ${binary}. Install wasm-bindgen-cli ${version} or set RUNE_WASM_BINDGEN to the matching executable.`)
+      : error))
     child.once('close', code => code === 0 ? resolve(stdout.trim()) : reject(Error(`${path.basename(binary)} failed (${code}): ${output.slice(-4000)}`)))
   })
 }
@@ -66,6 +68,13 @@ async function compressedSize(file, transform) {let count = 0; await pipeline(cr
 async function compressBuffer(file, transform) {const chunks = []; await pipeline(createReadStream(file), transform, new Writable({write(chunk, _encoding, done) {chunks.push(chunk); done()}})); return Buffer.concat(chunks)}
 try {
   await run(bindgen, ['--target', 'web', '--out-dir', staging, '--out-name', 'app', '--remove-name-section', values.wasm])
+  await copyFile(path.resolve(rune, '../rune-highlights/vendor/highlights.wasm'), path.join(staging, 'highlights.wasm'))
+  const runeRoot = path.resolve(rune, '../..')
+  const guest = path.join(runeRoot, 'tools/mermaid-wasm')
+  const guestTarget = path.join(target, 'mermaid-wasm')
+  await run(process.env.CARGO || 'cargo', ['rustc', '--release', '--locked', '--target', 'wasm32-unknown-unknown',
+    '--target-dir', guestTarget, '--', `--remap-path-prefix=${runeRoot}=/rune`, '-C', 'link-arg=--max-memory=67108864'], guest)
+  await copyFile(path.join(guestTarget, 'wasm32-unknown-unknown/release/mermaid_wasm.wasm'), path.join(staging, 'mermaid.wasm'))
   for (const font of ['Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf']) {
     await copyFile(path.join(rune, 'assets/web', font), path.join(staging, font))
   }

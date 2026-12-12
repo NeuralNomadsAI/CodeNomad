@@ -191,7 +191,7 @@ class CodeNomadActivity : RuneActivity() {
         const val QR_PAIRING_MIME: String = "application/vnd.codenomad.qr-pairing"
         const val ERROR_CAMERA_PERMISSION_DENIED: String = "camera_permission_denied"
         const val ERROR_CAMERA_UNAVAILABLE: String = "camera_unavailable"
-        private const val REQUEST_CODE_QR_SCAN: Int = 0x5256
+        private const val REQUEST_CODE_QR_SCAN: Int = 0x434E
         private const val REQUEST_CODE_CAMERA_PERMISSION: Int = 0x5257
     }
 }

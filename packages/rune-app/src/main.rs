@@ -247,6 +247,8 @@ fn setup(s: &mut State, wake: rune::Waker) {
     platform::web_form_cap::install();
     #[cfg(target_arch = "wasm32")]
     let wake = shell::notifications::with_background_wake(s, wake);
+    #[cfg(target_arch = "wasm32")]
+    rune_theme_codenomad::markdown::wake_on_web_renderer_load(wake.clone());
     #[cfg(not(target_arch = "wasm32"))]
     platform::updater::register_main_waker(wake.clone());
     s.wake = wake.clone();
