@@ -4,6 +4,44 @@ import { test } from "node:test"
 import { previewTrim, trimTransaction } from "./trim"
 import { storageKey, validateClaimFence } from "./claim-fence"
 
+test("a retained summary keeps its replay anchor and active instruction updates survive prefix deletion", async () => {
+  const db = new DatabaseSync(":memory:")
+  const scope = { directory: "/repo", projectID: "p", sessionID: "s" }
+  const read = () => previewTrim(db, scope, new AbortController().signal)
+  try {
+    db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,directory TEXT,project_id TEXT,workspace_id TEXT,revert TEXT);
+      INSERT INTO session_v2 VALUES('s','/repo','p',NULL,NULL);
+      CREATE TABLE instruction_state(session_id TEXT PRIMARY KEY,epoch_start INTEGER);
+      INSERT INTO instruction_state VALUES('s',3);
+      CREATE TABLE kv(key TEXT PRIMARY KEY,value TEXT,time_created INTEGER,time_updated INTEGER);
+      CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,data TEXT);
+      INSERT INTO session_message VALUES
+        ('obsolete','s','system',1,'{"metadata":{"notice":"instructions"}}'),
+        ('old','s','user',2,'{}'),
+        ('update','s','system',3,'{"metadata":{"notice":"instructions"},"text":"new rules"}'),
+        ('ordinary','s','system',4,'{"text":"ordinary"}'),
+        ('a','s','user',5,'{}'),('answer','s','assistant',6,'{}'),
+        ('b','s','user',7,'{}'),
+        ('summary','s','compaction',20,'{"status":"completed","metadata":{"keepID":"answer"}}');`)
+    for (let seq = 8; seq < 16; seq++) {
+      db.prepare(`INSERT INTO session_message VALUES(?,'s','assistant',?,json_object('text',printf('%*s',8388608,'')))`)
+        .run(`body${seq}`, seq)
+    }
+    const { revision, count, keepID } = await read()
+    assert.equal(keepID, "a")
+    assert.equal(count, 3)
+    const apply = () => trimTransaction(db, { sessionID: "s", revision, count, keepID: "a" }, () => undefined, "receipt/")
+    db.exec("UPDATE instruction_state SET epoch_start=4")
+    assert.deepEqual(apply(), { status: "blocked", reason: "conflict" })
+    db.exec("UPDATE instruction_state SET epoch_start=3")
+    const result = apply()
+    assert.equal(result.status, "pruned")
+    assert.deepEqual(db.prepare("SELECT id FROM session_message WHERE seq<=7 ORDER BY seq").all().map(row => row.id),
+      ["update", "a", "answer", "b"])
+    assert.equal((await read()).revision, result.revision)
+  } finally { db.close() }
+})
+
 test("trim freezes the complete prefix before pruning and preserves the crossing turn, other sessions and shared blobs", async () => {
   const db = new DatabaseSync(":memory:")
   const scope = { directory: "/repo", projectID: "p", sessionID: "s" }

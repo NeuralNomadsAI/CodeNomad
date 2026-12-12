@@ -24,40 +24,61 @@ const KEEP_BYTES = 64 * 1024 * 1024
 const MAX_BYTES = 512 * 1024 * 1024
 const MAX_ROWS = 250_000
 
-// Hash exact stored bodies, including split parts. No blob hydration or JSON
-// decoding. Keep the whole turn crossing the threshold, including its prompt.
+// OpenCode renders the epoch baseline plus these chronological changes. Older
+// epochs have already folded their notices into the current baseline.
+function activeInstructions(db: DatabaseSync) {
+  const state = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='instruction_state' AND type='table'").get()
+  const epoch = state ? "coalesce((SELECT i.epoch_start FROM instruction_state i WHERE i.session_id=session_message.session_id),0)" : "0"
+  return `CASE WHEN type='system' AND seq>=${epoch} THEN json_extract(data,'$.metadata.notice') IS 'instructions' ELSE 0 END`
+}
+
+// Hash exact stored bodies, including split parts. Keep the whole turn crossing
+// the threshold and any earlier turns needed by retained compactions.
 function* snapshot(db: DatabaseSync, sessionID: string) {
   const split = messageStorage(db).split
   const body = `CASE WHEN typeof(data)='text' AND octet_length(data)<=${MAX_BYTES} THEN CAST(data AS BLOB) END`
   const parts = split && db.prepare(`SELECT session_id,ordinal,type,call_id,${body} AS body
     FROM session_part WHERE message_id=? ORDER BY ordinal`)
-  const rows = db.prepare(`SELECT id,seq,type,${body} AS body FROM session_message
+  const protect = activeInstructions(db)
+  const rows = db.prepare(`SELECT id,seq,type,${body} AS body,${protect} AS instruction,
+    CASE WHEN type='compaction' AND json_extract(data,'$.status')='completed' THEN
+      (SELECT anchor.seq FROM session_message anchor WHERE anchor.session_id=session_message.session_id
+        AND anchor.id=json_extract(session_message.data,'$.metadata.keepID')) END AS anchor
+    FROM session_message
     WHERE session_id=? ORDER BY seq DESC`)
   const hash = createHash("sha256").update(JSON.stringify([sessionID, KEEP_BYTES]))
   let bytes = 0, entries = 0, count = 0, previous = Infinity
-  let boundary: { keepID: string; seq: number; retained: string } | undefined
+  let required = Infinity
+  let boundary: { keepID: string; seq: number; retained: typeof hash } | undefined
+  let keepNotice = false
   function append(body: unknown, fields: unknown[]) {
     if (!(body instanceof Uint8Array) || ++entries > MAX_ROWS || (bytes += body.byteLength) > MAX_BYTES)
       throw new Error("Unsupported cleanup snapshot")
-    hash.update(JSON.stringify([...fields, body.byteLength])).update(body)
+    const header = JSON.stringify([...fields, body.byteLength])
+    hash.update(header).update(body)
+    if (keepNotice) boundary!.retained.update(header).update(body)
   }
   for (const row of rows.iterate(sessionID)) {
     const seq = row.seq
     if (typeof row.id !== "string" || typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0 || seq >= previous)
       throw new Error("Invalid transcript order")
     previous = seq
-    if (boundary) count++
+    // A summary reconstructs recent text from keepID through the summary.
+    // Following anchors while walking backwards also covers nested windows.
+    if (!boundary && row.anchor !== null) required = Math.min(required, Number(row.anchor))
+    keepNotice = Boolean(boundary && row.instruction)
+    if (boundary && !keepNotice) count++
     append(row.body, ["message", row.id, seq, row.type])
     if (parts) for (const part of parts.iterate(row.id)) {
       if (part.session_id !== sessionID) throw new Error("Invalid part owner")
       append(part.body, ["part", part.ordinal, part.type, part.call_id])
     }
-    if (!boundary && bytes >= KEEP_BYTES && row.type === "user") {
-      boundary = { keepID: row.id, seq, retained: hash.copy().digest("hex") }
+    if (!boundary && bytes >= KEEP_BYTES && seq <= required && row.type === "user") {
+      boundary = { keepID: row.id, seq, retained: hash.copy() }
     }
     yield
   }
-  return { revision: hash.digest("hex"), count, boundary }
+  return { revision: hash.digest("hex"), count, boundary, protect }
 }
 
 export async function previewTrim(db: DatabaseSync, scope: HistoryScope, signal: AbortSignal) {
@@ -96,10 +117,10 @@ function checkCascades(db: DatabaseSync) {
     throw new Error("Missing part cascade")
 }
 
-function releaseMedia(db: DatabaseSync, sessionID: string, before: number) {
+function releaseMedia(db: DatabaseSync, sessionID: string, before: number, predicate: string) {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='blob_ref' AND type='table'").get()) return
   const refs = db.prepare(`DELETE FROM blob_ref WHERE session_id=? AND message_id IN
-    (SELECT id FROM session_message WHERE session_id=? AND seq<?) RETURNING hash`).all(sessionID, sessionID, before)
+    (SELECT id FROM session_message WHERE ${predicate}) RETURNING hash`).all(sessionID, sessionID, before)
   const collect = db.prepare("DELETE FROM blob WHERE hash=? AND NOT EXISTS (SELECT 1 FROM blob_ref WHERE hash=?)")
   for (const { hash } of refs) collect.run(hash, hash)
 }
@@ -124,15 +145,17 @@ export function trimTransaction(db: DatabaseSync, request: TrimRequest,
     const { boundary } = step.value
     if (!boundary || boundary.keepID !== keepID || step.value.revision !== revision || step.value.count !== count)
       return { status: "blocked", reason: "conflict" }
-    releaseMedia(db, sessionID, boundary.seq)
-    const deleted = db.prepare("DELETE FROM session_message WHERE session_id=? AND seq<?").run(sessionID, boundary.seq)
+    const predicate = `session_id=? AND seq<? AND NOT (${step.value.protect})`
+    releaseMedia(db, sessionID, boundary.seq, predicate)
+    const deleted = db.prepare(`DELETE FROM session_message WHERE ${predicate}`).run(sessionID, boundary.seq)
     if (deleted.changes !== count) return { status: "blocked", reason: "conflict" }
+    const retained = boundary.retained.digest("hex")
     const now = Date.now()
     if (db.prepare("INSERT INTO kv(key,value,time_created,time_updated) VALUES(?,?,?,?)")
-      .run(key, JSON.stringify(boundary.retained), now, now).changes !== 1)
+      .run(key, JSON.stringify(retained), now, now).changes !== 1)
       return { status: "blocked", reason: "unsupported_storage" }
     db.exec("COMMIT")
-    return { status: "pruned", messageID: keepID, removedCount: count, revision: boundary.retained }
+    return { status: "pruned", messageID: keepID, removedCount: count, revision: retained }
   } finally { if (db.isTransaction) db.exec("ROLLBACK") }
 }
 

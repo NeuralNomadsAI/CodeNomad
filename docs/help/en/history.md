@@ -56,6 +56,8 @@ Compaction changes the context OpenCode uses to continue the session. Earlier st
 
 ## Remove tools and reasoning {#technical-cleanup}
 
+Cleanup keeps active instruction updates and any earlier exchanges OpenCode needs to reconstruct a retained summary. The retained history can therefore exceed 64 MB.
+
 1. Choose the one-response action, or run **Remove Session Tools and Reasoning** for the selected session.
 2. For session cleanup, **Reasoning** and **Tools** are selected by default. You can clear either or both.
 3. **All messages before the most recent 64 MB** is off by default. If selected, cleanup first deletes older exchanges, including your prompts and replies. The most recent 64 MB of stored messages and parts are measured before cleanup. The exchange crossing the cutoff stays together. Check the message count, then confirm **Remove**.

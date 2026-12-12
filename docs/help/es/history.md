@@ -56,6 +56,8 @@ La compactación cambia el contexto que usa OpenCode para continuar la sesión. 
 
 ## Eliminar herramientas y razonamiento {#technical-cleanup}
 
+Se conservan las actualizaciones de instrucciones activas y los intercambios que OpenCode necesita para reconstruir el contexto de un resumen conservado. Por eso el historial restante puede superar los 64 MB.
+
 1. Elige la acción de una respuesta o ejecuta **Eliminar herramientas y razonamientos de la sesión** para la sesión seleccionada.
 2. Para toda la sesión, **Razonamientos** y **Herramientas** están marcadas por defecto. Puedes desmarcar una o ambas.
 3. **Todos los mensajes anteriores a los 64 MB más recientes** está desmarcada por defecto. Si la marcas, primero se eliminan los intercambios antiguos, incluidas preguntas y respuestas. Los 64 MB se calculan sobre los mensajes y partes guardados antes de la limpieza. Se conserva entero el intercambio que cruza el límite. Revisa el número de mensajes y confirma con **Eliminar**.

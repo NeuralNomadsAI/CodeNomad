@@ -56,6 +56,8 @@ Le compactage modifie le contexte qu’OpenCode utilise pour poursuivre la sessi
 
 ## Retirer les outils et raisonnements {#technical-cleanup}
 
+Le nettoyage conserve les mises à jour d’instructions actives et les échanges nécessaires à OpenCode pour reconstituer le contexte d’un résumé conservé. L’historique restant peut donc dépasser 64 Mo.
+
 1. Choisissez l’action d’une seule réponse, ou exécutez **Supprimer les outils et raisonnements de la session** pour la session sélectionnée.
 2. Pour une session, **Pensées** et **Outils** sont cochées par défaut. Vous pouvez décocher l’une ou les deux cases.
 3. La case **Tous les messages au-delà des 64 Mo les plus récents** est décochée par défaut. Si vous la cochez, les anciens échanges sont supprimés en premier, questions et réponses comprises. Les 64 Mo sont mesurés sur les messages et leurs contenus enregistrés avant nettoyage. L’échange à cheval sur la limite reste entier. Vérifiez le nombre de messages, puis confirmez avec **Supprimer**.

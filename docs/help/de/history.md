@@ -56,6 +56,8 @@ Die Komprimierung ändert den Kontext, mit dem OpenCode die Sitzung fortsetzt. F
 
 ## Werkzeuge und Denkprozesse entfernen {#technical-cleanup}
 
+Die Bereinigung behält aktive Anweisungsänderungen und ältere Nachrichten, die OpenCode für den Kontext einer gespeicherten Zusammenfassung benötigt. Der verbleibende Verlauf kann daher 64 MB überschreiten.
+
 1. Wählen Sie die Einzelantwort-Aktion oder führen Sie **Sitzungs-Tools und Denkprozesse entfernen** für die ausgewählte Sitzung aus.
 2. Bei der Sitzungsbereinigung sind **Denkprozesse** und **Tools** vorausgewählt. Sie können eine oder beide Optionen abwählen.
 3. **Alle Nachrichten vor den neuesten 64 MB** ist standardmäßig aus. Falls aktiviert, werden zuerst ältere Nachrichten einschließlich Fragen und Antworten gelöscht. Die neuesten 64 MB umfassen gespeicherte Nachrichten und deren Teile vor der Bereinigung. Der Austausch an der Grenze bleibt vollständig erhalten. Prüfen Sie die Anzahl und bestätigen Sie mit **Entfernen**.

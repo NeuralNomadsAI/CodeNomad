@@ -60,10 +60,16 @@ daemon restart.
    The independent whole-exchange option uses `trim.ts`. Count the stored
    message and split-part payload bytes backwards in sequence order through
    64 MiB, retaining the user prompt that begins the crossing exchange.
+   Extend the retained window through each retained compaction's `metadata.keepID`
+   and its enclosing prompt. OpenCode reconstructs recent text from this range
+   (`session/history.ts`, `withRecentText`). Keep older system notices with
+   `metadata.notice: "instructions"` from `instruction_state.epoch_start` on:
+   OpenCode renders that baseline plus these chronological changes. Without
+   epoch information retain all instruction notices.
    Under the write lock rederive the boundary and match the full transcript
    digest, retained ID and deletion count. Allow only the native split-part
    cascade from messages. Release media references of the removed messages
-   and collect only their unreferenced blobs. Delete the prefix in one
+   and collect only their unreferenced blobs. Delete eligible rows in one
    transaction and leave the retained sequence numbers intact.
 5. Insert a content-free receipt in the same transaction; commit or roll back both.
    An identical retry that passes authorization returns its stored receipt before

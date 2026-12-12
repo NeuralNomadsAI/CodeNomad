@@ -56,6 +56,8 @@ Sıkıştırma, OpenCode’un oturumu sürdürmek için kullandığı bağlamı 
 
 ## Araçları ve akıl yürütmeyi kaldırın {#technical-cleanup}
 
+Etkin talimat güncellemeleri ve OpenCode’un saklanan bir özetin bağlamını yeniden oluşturması için gereken eski yazışmalar korunur. Bu nedenle kalan geçmiş 64 MB’ı aşabilir.
+
 1. Tek yanıtlı eylemi seçin veya seçilen oturum için **Oturum Araçlarını ve Akıl Yürütmeyi Kaldır** öğesini çalıştırın.
 2. Oturum temizliğinde **Akıl yürütme** ve **Araçlar** varsayılan olarak seçilidir. Birinin veya her ikisinin işaretini kaldırabilirsiniz.
 3. **En son 64 MB’tan önceki tüm mesajlar** varsayılan olarak kapalıdır. Seçerseniz sorular ve yanıtlar dahil eski yazışmalar önce silinir. Son 64 MB, temizlikten önce kayıtlı mesajlar ve parçaları üzerinden hesaplanır. Sınırdaki soru ve yanıt birlikte korunur. Sayıyı kontrol edip **Kaldır** ile onaylayın.
