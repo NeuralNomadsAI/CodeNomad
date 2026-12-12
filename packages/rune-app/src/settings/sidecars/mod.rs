@@ -138,6 +138,7 @@ enum ReconcileState {
 
 struct MutationFlight {
     owner: super::ServerOwner,
+    remote: bool,
     binding_epoch: u64,
     prefs_gen: u64,
     drop_generation: u64,

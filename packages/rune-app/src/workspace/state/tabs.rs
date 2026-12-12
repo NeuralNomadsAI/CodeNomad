@@ -919,6 +919,11 @@ pub(crate) fn open_tab_for_host_sidecar(s: &State, sidecar_id: &str) -> Option<S
 }
 
 fn same_remote_server(a: &crate::backend::Backend, b: &crate::backend::Backend) -> bool {
+    // Closing a Settings observer expires its live attestation, not the relay identity.
+    if a.client.relayed() || b.client.relayed() {
+        return a.client.same_relay_generation(&b.client)
+            && a.client.server_identity() == b.client.server_identity();
+    }
     if a.base != b.base || a.client.attestation_revoked() || b.client.attestation_revoked() {
         return false;
     }

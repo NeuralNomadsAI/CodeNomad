@@ -98,9 +98,15 @@ impl ListRefresh {
         let wake = wake.clone();
         let backend = backend.clone();
         crate::platform::spawn(async move {
-            if let Some(result) =
-                until_closed(&out, codenomad_client::sidecars::list(&backend)).await
-            {
+            let read = async {
+                if backend.client.needs_capability_recheck()
+                    || backend.client.has_unattested_stream_drop()
+                {
+                    backend.attest_server().await?;
+                }
+                codenomad_client::sidecars::list(&backend).await
+            };
+            if let Some(result) = until_closed(&out, read).await {
                 let _ = out.send(result).await;
                 wake();
             }

@@ -176,6 +176,35 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
     settle(&mut rt);
     assert!(shared.borrow().managed_backend().unwrap().client.relayed());
     assert!(!shared.borrow().sidecar_warning_pending());
+
+    // The host can require login after dispatch but before the settings window polls the reply.
+    let mut prefs = shared.borrow_mut();
+    let owner = crate::settings::ServerOwner::from_backend(prefs.managed_backend().unwrap());
+    rt.state
+        .section
+        .delete(&prefs, "docs".into(), (owner, prefs.binding_epoch()));
+    assert!(rt.state.section.busy());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(method, path, _)| method == "DELETE" && path.ends_with("/docs"))
+    {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    prefs.require_authentication();
+    while rt.state.section.busy() {
+        assert!(std::time::Instant::now() < deadline);
+        rt.state
+            .section
+            .poll_target(&mut prefs, ServersSupport::Usable, false);
+        std::thread::yield_now();
+    }
+    assert!(!prefs.sidecars.has_unconfirmed());
+    assert_eq!(prefs.parked_sidecar_writes.len(), 1);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -509,6 +538,7 @@ fn uncertain_sidecar_write_waits_for_post_mutation_read_and_preserves_newer_draf
     section.submitting = true;
     section.flight = Some(MutationFlight {
         owner: owner.clone(),
+        remote: false,
         binding_epoch: epoch,
         prefs_gen: prefs.authority_handle().load(Ordering::SeqCst),
         drop_generation: backend.client.drop_generation(),
@@ -698,6 +728,7 @@ fn sidecar_reconcile_fences_transport_drop_and_delete_preserves_newer_draft() {
     section.busy_id = Some("docs".into());
     section.flight = Some(MutationFlight {
         owner: owner.clone(),
+        remote: false,
         binding_epoch: epoch,
         prefs_gen: prefs.authority_handle().load(Ordering::SeqCst),
         drop_generation: backend.client.drop_generation(),

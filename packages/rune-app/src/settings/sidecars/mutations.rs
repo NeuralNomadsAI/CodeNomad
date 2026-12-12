@@ -146,6 +146,21 @@ fn spawn_verified_mutation(task: VerifiedMutationTask) {
     });
 }
 
+impl MutationFlight {
+    fn into_uncertain(self) -> UncertainSideCarWrite {
+        UncertainSideCarWrite {
+            owner: self.owner,
+            binding_epoch: self.binding_epoch,
+            is_form: self.is_form,
+            draft_rev: self.draft_rev,
+            expected_op: self.expected_op,
+            reconcile: ReconcileState::PendingStart,
+            #[cfg(any(mobile, test))]
+            close_warning_acknowledged: false,
+        }
+    }
+}
+
 fn reconcile_uncertain(
     prefs: &mut Preferences,
     settle: impl FnOnce(&Preferences, &UncertainSideCarWrite) -> bool,
@@ -308,6 +323,18 @@ impl SideCarsSection {
             let flight = self.flight.take().unwrap();
             self.submitting = false;
             self.busy_id = None;
+            // Host authentication can detach a remote cache before its request settles.
+            if flight.remote && prefs.sidecar_destination.is_none() {
+                self.record_mutation_error(
+                    flight.is_form,
+                    t("rune.connect_error").to_owned(),
+                    active,
+                );
+                if flight.binding_epoch == prefs.binding_epoch() {
+                    prefs.parked_sidecar_writes.push(flight.into_uncertain());
+                }
+                return true;
+            }
             let same_dispatch = Self::matches_owner(prefs, &flight.owner, flight.binding_epoch)
                 && prefs.authority_handle().load(Ordering::SeqCst) == flight.prefs_gen
                 && prefs.managed_backend().is_some_and(|backend| {
@@ -336,54 +363,27 @@ impl SideCarsSection {
                     Ok(MutationOutcome::Uncertain {
                         is_form, message, ..
                     }) => {
-                        prefs.managed_sidecars_mut().uncertain = Some(UncertainSideCarWrite {
-                            owner: flight.owner,
-                            binding_epoch: flight.binding_epoch,
-                            is_form,
-                            draft_rev: flight.draft_rev,
-                            expected_op: flight.expected_op,
-                            reconcile: ReconcileState::PendingStart,
-                            #[cfg(any(mobile, test))]
-                            close_warning_acknowledged: false,
-                        });
+                        prefs.managed_sidecars_mut().uncertain = Some(flight.into_uncertain());
                         self.record_mutation_error(is_form, message, active);
                     }
                     Err(()) => {
-                        prefs.managed_sidecars_mut().uncertain = Some(UncertainSideCarWrite {
-                            owner: flight.owner,
-                            binding_epoch: flight.binding_epoch,
-                            is_form: flight.is_form,
-                            draft_rev: flight.draft_rev,
-                            expected_op: flight.expected_op,
-                            reconcile: ReconcileState::PendingStart,
-                            #[cfg(any(mobile, test))]
-                            close_warning_acknowledged: false,
-                        });
                         self.record_mutation_error(
                             flight.is_form,
                             t("rune.connect_error").to_owned(),
                             active,
                         );
+                        prefs.managed_sidecars_mut().uncertain = Some(flight.into_uncertain());
                     }
                 }
             } else if Self::same_server_session(prefs, &flight.owner, flight.binding_epoch) {
                 // Auth or transport dropped after dispatch (or reconnected before poll): do not
                 // publish a pre-drop response over a newer list; reconcile against a fresh list.
-                prefs.managed_sidecars_mut().uncertain = Some(UncertainSideCarWrite {
-                    owner: flight.owner,
-                    binding_epoch: flight.binding_epoch,
-                    is_form: flight.is_form,
-                    draft_rev: flight.draft_rev,
-                    expected_op: flight.expected_op,
-                    reconcile: ReconcileState::PendingStart,
-                    #[cfg(any(mobile, test))]
-                    close_warning_acknowledged: false,
-                });
                 self.record_mutation_error(
                     flight.is_form,
                     t("rune.connect_error").to_owned(),
                     active,
                 );
+                prefs.managed_sidecars_mut().uncertain = Some(flight.into_uncertain());
             } else {
                 self.record_mutation_error(
                     flight.is_form,
@@ -488,6 +488,7 @@ impl SideCarsSection {
         let (out, rx) = bounded(1);
         self.flight = Some(MutationFlight {
             owner: draft_owner.clone(),
+            remote: prefs.sidecar_destination.is_some(),
             binding_epoch: draft_epoch,
             prefs_gen,
             drop_generation: prepared_gen,
@@ -553,6 +554,7 @@ impl SideCarsSection {
         let expected_owner = expected.0;
         self.flight = Some(MutationFlight {
             owner: expected_owner.clone(),
+            remote: prefs.sidecar_destination.is_some(),
             binding_epoch: expected.1,
             prefs_gen,
             drop_generation: prepared_gen,

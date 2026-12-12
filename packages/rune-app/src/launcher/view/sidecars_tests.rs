@@ -702,6 +702,24 @@ fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
         let sidecar_tab_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
         let tab_count_after_open = rt.state.workspace.as_ref().unwrap().tab_count();
 
+        // Closing Settings releases its observer but the tab still belongs to this relay.
+        let (watch, task) = codenomad_client::settings::PreferencesWatch::task(
+            relayed_tab1.clone(),
+            None,
+            Arc::new(|| {}),
+        );
+        crate::platform::spawn(task);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !watch.is_connected() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let stopped = watch.stop();
+        while !stopped.is_closed() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
         // Open a new blank tab and connect to the same saved server via relayed_tab2 (different client_id).
         rt.update(|s, tx| {
             workspace::new_tab(s, tx);
