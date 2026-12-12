@@ -87,10 +87,10 @@ pub(crate) fn emit_from(
 }
 
 // An expired connection can no longer resolve notification preferences.
-pub(crate) fn local_error(s: &mut State, body: &str) {
+pub(crate) fn local_error(s: &mut State, title: &str, body: &str) {
     publish_with_variant(
         s,
-        crate::strings::t("window.title.main"),
+        title,
         body,
         Variant::Error,
         None,

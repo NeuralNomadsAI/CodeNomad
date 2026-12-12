@@ -95,12 +95,20 @@ impl Backend {
     pub async fn preview_cleanup(&self) -> Result<CleanupPlan> {
         self.action_session()?;
         let mut older = None;
-        let (preview, unsupported) = match self.trim_preview().await {
+        let (preview, preview_error) = match self.trim_preview().await {
             Ok(reply) => (reply, None),
-            Err(err) => match err.downcast_ref::<PruneBlocked>() {
-                Some(b) if b.0 == "unsupported_storage" => (None, Some(err)),
-                _ => return Err(err),
-            },
+            Err(err) => {
+                let blocked = err.downcast_ref::<PruneBlocked>().map(|b| b.0.as_str());
+                if matches!(blocked, Some("unsupported_storage" | "unavailable"))
+                    || err
+                        .downcast_ref::<reqwest::Error>()
+                        .is_some_and(|e| e.is_timeout())
+                {
+                    (None, Some(err))
+                } else {
+                    return Err(err);
+                }
+            }
         };
         if let Some(reply) = preview {
             let count = reply["count"]
@@ -124,7 +132,7 @@ impl Backend {
         let technical = if older.is_none() {
             let plan = self.plan_session_prune().await?;
             if plan.candidates.is_empty()
-                && let Some(err) = unsupported
+                && let Some(err) = preview_error
             {
                 return Err(err);
             }
@@ -299,12 +307,22 @@ fn unsupported_prefix_still_allows_verified_technical_cleanup() {
 #[test]
 fn blocked_prefix_preview_does_not_report_an_empty_history() {
     crate::timeline::tests::http_probe(
-        vec![(
-            "POST /api/workspaces/workspace/session-pruning/preview HTTP/1.1",
-            Some(json!({"sessionID":"session","scope":"older"})),
-            json!({"status":"blocked","reason":"unavailable"}),
-            false,
-        )],
+        vec![
+            (
+                "POST /api/workspaces/workspace/session-pruning/preview HTTP/1.1",
+                Some(json!({"sessionID":"session","scope":"older"})),
+                json!({"status":"blocked","reason":"unavailable"}),
+                false,
+            ),
+            (
+                "POST /api/workspaces/workspace/session-history/query HTTP/1.1",
+                Some(
+                    json!({"sessionID":"session","query":"","purpose":"prune","includeTechnical":true}),
+                ),
+                json!({"status":"page","cursor":null,"skipped":0,"candidates":[]}),
+                false,
+            ),
+        ],
         async |backend, _| {
             let err = backend.preview_cleanup().await.err().unwrap();
             assert_eq!(err.downcast_ref::<PruneBlocked>().unwrap().0, "unavailable");

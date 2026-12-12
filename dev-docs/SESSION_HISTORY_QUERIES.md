@@ -325,8 +325,8 @@ Technical planning then scans the retained history, checking its digest
 against the receipt, or the full history against the original preview when keeping
 the prefix. A changed snapshot requires a new confirmation. With no removable
 prefix or an older broker rejecting the preview route (400/404), technical
-planning runs before confirmation. If the prefix snapshot cannot handle the
-storage, only independently verified technical candidates can be offered.
+planning runs before confirmation. If a prefix snapshot times out or cannot
+handle the storage, only independently verified technical candidates can be offered.
 Other blocked previews report the refusal.
 Forks without an idle marker keep their first group of prompts together.
 Idle markers delimit turns and contribute to the digest only. The client tracks

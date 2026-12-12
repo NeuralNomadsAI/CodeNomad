@@ -68,6 +68,7 @@ enum Flight {
     PruneApply {
         scope: Rc<()>,
         backend: Backend,
+        title: String,
         return_focus: Option<String>,
         rx: Receiver<CleanupOutcome>,
     },
@@ -422,6 +423,7 @@ pub(super) fn confirm_prune(s: &mut State, tx: &mut Tx) {
     s.command_palette.actions.cleanups.push(Flight::PruneApply {
         scope,
         backend,
+        title: s.chat_title.trim().chars().take(180).collect(),
         return_focus,
         rx: done_rx,
     });
@@ -709,6 +711,7 @@ fn poll_flight(s: &mut State, tx: &mut Tx, flight: Flight) -> bool {
         Flight::PruneApply {
             scope,
             backend,
+            title,
             return_focus,
             rx,
         } => match rx.try_recv() {
@@ -789,7 +792,12 @@ fn poll_flight(s: &mut State, tx: &mut Tx, flight: Flight) -> bool {
                         prune_failure(s, &scope, lines.join("\n"), return_focus);
                     } else {
                         if !lines.is_empty() {
-                            notifications::local_error(s, &lines.join("\n"));
+                            let source = if title.is_empty() {
+                                backend.session.clone()
+                            } else {
+                                format!("{title} · {}", backend.session)
+                            };
+                            notifications::local_error(s, &source, &lines.join("\n"));
                         } else if outcome.trimmed == 0 && outcome.pruned == 0 {
                             with_locale(loc, || {
                                 notifications::emit(
@@ -813,6 +821,7 @@ fn poll_flight(s: &mut State, tx: &mut Tx, flight: Flight) -> bool {
                 s.command_palette.actions.cleanups.push(Flight::PruneApply {
                     scope,
                     backend,
+                    title,
                     return_focus,
                     rx,
                 });
