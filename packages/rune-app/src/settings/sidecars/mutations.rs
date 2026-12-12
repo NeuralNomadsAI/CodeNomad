@@ -264,19 +264,14 @@ fn reconcile_uncertain(
             }
         }
         ReconcileState::Failed { after_seq, .. } => {
-            if let Some(ok) = prefs
+            if prefs
                 .managed_sidecars()
                 .ok_load_seq_for(&backend)
-                .filter(|ok| *ok > after_seq)
+                .is_some_and(|ok| ok > after_seq)
             {
-                if !settle(prefs, &uncertain) {
-                    uncertain.reconcile = ReconcileState::Failed {
-                        after_seq: ok,
-                        drop_generation: cur_gen,
-                        stream_drop_epoch: cur_stream,
-                    };
-                    prefs.managed_sidecars_mut().uncertain = Some(uncertain);
-                }
+                // A first read may race a delayed commit. A later successful refresh lets
+                // the user retry explicitly, preserving the draft on disagreement.
+                settle(prefs, &uncertain);
                 changed = true;
             } else {
                 prefs.managed_sidecars_mut().uncertain = Some(uncertain);
