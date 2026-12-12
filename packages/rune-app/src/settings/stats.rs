@@ -6,7 +6,7 @@ use super::Preferences;
 use super::providers::Target;
 use crate::platform;
 use codenomad_client::{
-    Receiver, Sender, bounded,
+    Receiver, Sender, TryRecvError, bounded,
     settings::stats::{self, Cached, Proof, Snapshot},
 };
 use std::time::Duration;
@@ -231,14 +231,7 @@ impl Dashboard {
             self.invalidate((now + EVENT_DEBOUNCE).max(self.activity_after));
         }
         let mut paint = new_scope || changed || previous != hints;
-        while let Some(reply) = self
-            .flight
-            .as_ref()
-            .and_then(|flight| flight.replies.try_recv().ok())
-        {
-            self.receive(reply, now);
-            paint = true;
-        }
+        paint |= self.drain_flight(now);
         if let Some(due) = self.due.filter(|_| !self.busy) {
             if due <= now {
                 self.stop();
@@ -247,6 +240,30 @@ impl Dashboard {
                 paint = true;
             } else {
                 tx.wake_after(Duration::from_secs_f64(due - now));
+            }
+        }
+        paint
+    }
+
+    fn drain_flight(&mut self, now: f64) -> bool {
+        let mut paint = false;
+        loop {
+            match self.flight.as_ref().map(|flight| flight.replies.try_recv()) {
+                Some(Ok(reply)) => {
+                    self.receive(reply, now);
+                    paint = true;
+                }
+                Some(Err(TryRecvError::Closed)) => {
+                    let missing_fresh = self.flight.as_ref().is_some_and(|flight| !flight.fresh);
+                    self.stop();
+                    if missing_fresh {
+                        self.failed = true;
+                        self.stale = true;
+                        paint = true;
+                    }
+                    break;
+                }
+                Some(Err(TryRecvError::Empty)) | None => break,
             }
         }
         paint

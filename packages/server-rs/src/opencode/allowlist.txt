@@ -45,4 +45,3 @@ POST ^/api/session/[^/]+/permission/[^/]+/reply$
 POST ^/api/session/[^/]+/form/[^/]+/reply$
 DELETE ^/api/session/[^/]+/form/[^/]+$
 GET ^/api/experimental/session/[^/]+/log$
-GET ^/api/vcs/status$

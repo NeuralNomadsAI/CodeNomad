@@ -6,7 +6,7 @@ use crate::{
     strings::t,
 };
 use codenomad_client::{
-    Receiver, Sender, bounded,
+    Receiver, Sender, TryRecvError, bounded,
     settings::integrations::{
         self as api, AttachOutcome, BindingState, DetachOutcome, HostOffer, HostState,
         IntegrationError, IntegrationFamily, IntegrationScope, IntegrationView,
@@ -673,17 +673,18 @@ impl Panel {
     }
 
     fn poll_read(&mut self, now: f64) -> bool {
-        let Some(reply) = self.read_flight.as_ref().and_then(|flight| {
-            flight
-                .rx
-                .try_recv()
-                .ok()
-                .map(|r| (flight.epoch, flight.session_epoch, r))
-        }) else {
-            return false;
+        let (epoch, session_epoch, reply) = match self
+            .read_flight
+            .as_ref()
+            .map(|flight| (flight.epoch, flight.session_epoch, flight.rx.try_recv()))
+        {
+            Some((epoch, session_epoch, Ok(reply))) => (epoch, session_epoch, reply),
+            Some((epoch, session_epoch, Err(TryRecvError::Closed))) => {
+                (epoch, session_epoch, ReadReply::Failed)
+            }
+            Some((_, _, Err(TryRecvError::Empty))) | None => return false,
         };
         self.read_flight = None;
-        let (epoch, session_epoch, reply) = reply;
         if epoch == self.epoch && session_epoch == self.session_epoch {
             match reply {
                 ReadReply::Loaded(directory, snapshot) => {
@@ -833,23 +834,25 @@ impl Panel {
         let mut changed = false;
         let mut remaining = Vec::with_capacity(self.detail_flights.len());
         for flight in self.detail_flights.drain(..) {
-            if let Ok(reply) = flight.rx.try_recv() {
-                if flight.epoch == self.epoch && flight.session_epoch == self.session_epoch {
-                    match reply {
-                        DetailReply::Binding(id, state) => {
-                            self.bindings.insert(id, state);
+            match flight.rx.try_recv() {
+                Ok(reply) => {
+                    if flight.epoch == self.epoch && flight.session_epoch == self.session_epoch {
+                        match reply {
+                            DetailReply::Binding(id, state) => {
+                                self.bindings.insert(id, state);
+                            }
+                            DetailReply::Offers(id, Ok(list)) => {
+                                self.offers.insert(id, list);
+                            }
+                            DetailReply::Offers(id, Err(_)) => {
+                                self.offers.remove(&id);
+                            }
                         }
-                        DetailReply::Offers(id, Ok(list)) => {
-                            self.offers.insert(id, list);
-                        }
-                        DetailReply::Offers(id, Err(_)) => {
-                            self.offers.remove(&id);
-                        }
+                        changed = true;
                     }
-                    changed = true;
                 }
-            } else if !flight.rx.is_closed() {
-                remaining.push(flight);
+                Err(TryRecvError::Empty) => remaining.push(flight),
+                Err(TryRecvError::Closed) => {}
             }
         }
         self.detail_flights = remaining;
@@ -857,12 +860,10 @@ impl Panel {
     }
 
     fn poll_attach_probe(&mut self) -> bool {
-        let Some(result) = self
-            .attach_probe
-            .as_ref()
-            .and_then(|probe| probe.rx.try_recv().ok())
-        else {
-            return false;
+        let result = match self.attach_probe.as_ref().map(|probe| probe.rx.try_recv()) {
+            Some(Ok(result)) => Some(result),
+            Some(Err(TryRecvError::Closed)) => None,
+            Some(Err(TryRecvError::Empty)) | None => return false,
         };
         let Some(probe) = self.attach_probe.take() else {
             return false;
@@ -881,7 +882,7 @@ impl Panel {
             return true;
         }
         match result {
-            Ok(offers) => {
+            Some(Ok(offers)) => {
                 let compatible: Vec<_> = offers.into_iter().filter(|o| o.protocol_ok).collect();
                 if compatible.is_empty() {
                     self.notice = Some(Notice {
@@ -912,10 +913,10 @@ impl Panel {
                     });
                 }
             }
-            Err(IntegrationError::RouteUnsupported) => {
+            Some(Err(IntegrationError::RouteUnsupported)) => {
                 self.load = LoadState::Unsupported;
             }
-            Err(_) => {
+            Some(Err(_)) | None => {
                 self.notice = Some(Notice {
                     text: t("integrations.error.retry").to_owned(),
                     error: true,
@@ -992,11 +993,11 @@ impl Panel {
     fn poll_mutation(&mut self) -> bool {
         let reply = match self.mutation.as_ref().map(|flight| flight.rx.try_recv()) {
             Some(Ok(reply)) => reply,
-            Some(Err(_)) if self.mutation.as_ref().is_some_and(|f| f.rx.is_closed()) => {
+            Some(Err(TryRecvError::Closed)) => {
                 self.mutation = None;
                 return true;
             }
-            _ => return false,
+            Some(Err(TryRecvError::Empty)) | None => return false,
         };
         self.mutation = None;
         match reply {
@@ -1076,4 +1077,79 @@ fn native_attachable(entry: &IntegrationView) -> bool {
             .as_ref()
             .and_then(|s| s.host.as_ref())
             .is_none_or(|h| h.state != HostState::Unsupported)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poll_read_clears_flight_and_marks_error_when_channel_closes() {
+        let (cancel, _cancelled) = bounded(1);
+        let (out, rx) = bounded(1);
+        let mut panel = Panel {
+            load: LoadState::Loading,
+            read_flight: Some(ReadFlight {
+                cancel,
+                rx,
+                epoch: 0,
+                session_epoch: 0,
+            }),
+            ..Panel::default()
+        };
+        assert!(!panel.poll_read(1.0));
+        assert!(panel.reading());
+        assert!(matches!(panel.load, LoadState::Loading));
+
+        drop(out);
+        assert!(panel.poll_read(2.0));
+        assert!(!panel.reading());
+        assert!(matches!(panel.load, LoadState::Error));
+    }
+
+    #[test]
+    fn poll_attach_probe_clears_flight_and_sets_retry_notice_when_channel_closes() {
+        crate::strings::with_locale("en", || {
+            let (cancel, _cancelled) = bounded(1);
+            let (out, rx) = bounded(1);
+            let mut panel = Panel {
+                scope: Some((
+                    "http://127.0.0.1:9".into(),
+                    "ws_1".into(),
+                    Some("ses_1".into()),
+                )),
+                online: true,
+                directory: Some("/repo".into()),
+                session: Some("ses_1".into()),
+                load: LoadState::Ready(IntegrationsSnapshot {
+                    directory: "/repo".into(),
+                    catalog_state: api::CatalogState::Fresh,
+                    fetched_at: None,
+                    integrations: vec![],
+                    ambiguous_sources: vec![],
+                }),
+                attach_probe: Some(AttachProbe {
+                    id: "blender".into(),
+                    app_name: "Blender".into(),
+                    expected_offer: None,
+                    authority: 0,
+                    epoch: 0,
+                    session_epoch: 0,
+                    directory: "/repo".into(),
+                    session_id: "ses_1".into(),
+                    cancel,
+                    rx,
+                }),
+                ..Panel::default()
+            };
+            assert!(!panel.poll_attach_probe());
+            assert!(panel.busy());
+            assert!(panel.notice.is_none());
+
+            drop(out);
+            assert!(panel.poll_attach_probe());
+            assert!(!panel.busy());
+            assert!(panel.notice.as_ref().is_some_and(|n| n.error));
+        });
+    }
 }

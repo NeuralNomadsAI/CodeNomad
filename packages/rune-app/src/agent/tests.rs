@@ -4825,3 +4825,116 @@ fn failed_own_permission_reply_invalidates_only_acted_loaded_detail() {
         "failed own permission reply must not disturb unrelated external permission diff"
     );
 }
+
+#[test]
+fn bounded_one_full_channels_preserve_trailing_refreshes_and_verify_idle() {
+    let (jobs, jobs_rx) = super::bounded(1);
+    let (permissions, perm_rx) = super::bounded(1);
+    let (forms, forms_rx) = super::bounded(1);
+    let (catalog, catalog_rx) = super::bounded(2);
+    let (stop, _stop_rx) = super::bounded(1);
+    let (_out, results) = super::bounded(8);
+    let mut ui = super::Ui::new(super::Handle {
+        connection: None,
+        workspace_id: None,
+        session_id: "ses_active".into(),
+        jobs,
+        permissions,
+        permission_mutations: None,
+        form_mutations: None,
+        session_forms: None,
+        forms,
+        catalog,
+        stop,
+        results,
+    });
+    ui.test_mark_ready();
+    ui.reading = false;
+    ui.permissions_lane.reading = false;
+    ui.forms_lane.reading = false;
+    ui.catalog_reading = false;
+    while jobs_rx.try_recv().is_ok() {}
+    while perm_rx.try_recv().is_ok() {}
+    while forms_rx.try_recv().is_ok() {}
+    while catalog_rx.try_recv().is_ok() {}
+
+    // Full `handle.permissions` (e.g. a queued PermissionDetail) marks trailing instead of dropping.
+    ui.handle
+        .permissions
+        .try_send(super::PendingJob::PermissionDetail(
+            None,
+            "perm_1".into(),
+            0,
+        ))
+        .unwrap();
+    ui.refresh_permissions();
+    assert!(!ui.permissions_lane.reading);
+    assert!(ui.permissions_lane.trailing);
+    assert!(matches!(
+        perm_rx.try_recv(),
+        Ok(super::PendingJob::PermissionDetail(..))
+    ));
+    ui.poll();
+    assert!(ui.permissions_lane.reading);
+    assert!(!ui.permissions_lane.trailing);
+    assert!(matches!(
+        perm_rx.try_recv(),
+        Ok(super::PendingJob::Read(generation)) if generation == ui.permissions_lane.generation
+    ));
+
+    // Full `handle.jobs` (e.g. a queued VerifyIdle) marks session trailing instead of dropping.
+    ui.handle
+        .jobs
+        .try_send(super::Job::VerifyIdle("idle_1".into(), "/repo".into()))
+        .unwrap();
+    ui.refresh_session(true);
+    assert!(!ui.reading);
+    assert_eq!(ui.trailing, Some(true));
+    assert!(matches!(jobs_rx.try_recv(), Ok(super::Job::VerifyIdle(..))));
+    ui.poll();
+    assert!(ui.reading);
+    assert!(ui.trailing.is_none());
+    assert!(matches!(jobs_rx.try_recv(), Ok(super::Job::Read(true, _))));
+
+    // Full `handle.jobs` while dispatching VerifyIdle requeues instead of losing the check.
+    ui.reading = false;
+    ui.busy = false;
+    ui.trailing = None;
+    ui.attention.observe_session(true, Some("/repo"));
+    ui.attention.execution(Some("exec_2".into()));
+    ui.handle
+        .jobs
+        .try_send(super::Job::VerifyIdle("exec_1".into(), "/repo".into()))
+        .unwrap();
+    ui.poll();
+    assert!(matches!(
+        jobs_rx.try_recv(),
+        Ok(super::Job::VerifyIdle(id, _)) if id == "exec_1"
+    ));
+    ui.poll();
+    assert!(matches!(
+        jobs_rx.try_recv(),
+        Ok(super::Job::VerifyIdle(id, dir)) if id == "exec_2" && dir == "/repo"
+    ));
+
+    // Full `handle.catalog` marks catalog_trailing instead of dropping model refresh.
+    ui.handle
+        .catalog
+        .try_send(super::CatalogJob::Agents("/repo".into(), 0))
+        .unwrap();
+    ui.handle
+        .catalog
+        .try_send(super::CatalogJob::Providers("/repo".into(), 0))
+        .unwrap();
+    ui.refresh_catalog("/repo".into());
+    assert!(!ui.catalog_reading);
+    assert_eq!(ui.catalog_trailing.as_deref(), Some("/repo"));
+    while catalog_rx.try_recv().is_ok() {}
+    ui.poll();
+    assert!(ui.catalog_reading);
+    assert!(ui.catalog_trailing.is_none());
+    assert!(matches!(
+        catalog_rx.try_recv(),
+        Ok(super::CatalogJob::Models(dir, _)) if dir == "/repo"
+    ));
+}

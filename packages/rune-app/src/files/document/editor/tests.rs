@@ -779,3 +779,22 @@ fn line_target_survives_when_preview_resolves_before_project_read() {
         http.quiet().await;
     });
 }
+
+#[test]
+fn poll_clears_project_read_and_sets_error_when_channel_closes() {
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let wake: Wake = Arc::new(|| {});
+    let mut reader = Reader::new(backend.clone(), Reads::default(), wake.clone());
+    let mut editor = Editor::new(backend, Store::default(), "test".into(), wake);
+    let (out, rx) = bounded(1);
+    editor.project_read = Some(rx);
+
+    assert!(!editor.poll(&mut reader));
+    assert!(editor.project_read.is_some());
+    assert!(!editor.project_error());
+
+    drop(out);
+    assert!(editor.poll(&mut reader));
+    assert!(editor.project_read.is_none());
+    assert!(editor.project_error());
+}

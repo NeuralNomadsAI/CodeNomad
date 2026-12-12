@@ -9,10 +9,19 @@ impl Ui {
             Some(target_session) => PendingJob::ReadSession(target_session.clone(), generation),
             None => PendingJob::Read(generation),
         };
-        if self.handle.permissions.try_send(job).is_ok() {
-            self.permissions_lane.reading = true;
-            self.permissions_lane.started = started;
-            self.permissions_lane.hint_during_job = false;
+        match self.handle.permissions.try_send(job) {
+            Ok(()) => {
+                self.permissions_lane.reading = true;
+                if generation == self.permissions_lane.generation {
+                    self.permissions_lane.trailing = false;
+                }
+                self.permissions_lane.started = started;
+                self.permissions_lane.hint_during_job = false;
+            }
+            Err(error) if error.is_full() => {
+                self.permissions_lane.trailing = true;
+            }
+            Err(_) => {}
         }
     }
 

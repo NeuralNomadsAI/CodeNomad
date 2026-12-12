@@ -92,6 +92,14 @@ impl Attention {
         Some((id.clone(), directory))
     }
 
+    pub(crate) fn requeue_verify_idle(&mut self, id: &str) {
+        if let Some((current, sent)) = self.execution.as_mut()
+            && current.as_str() == id
+        {
+            *sent = false;
+        }
+    }
+
     pub(crate) fn invalidate_kind(&mut self, kind: usize) {
         self.deferred_requests[kind] = None;
     }

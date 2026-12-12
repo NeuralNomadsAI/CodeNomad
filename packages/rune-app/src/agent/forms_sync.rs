@@ -110,13 +110,19 @@ impl Ui {
             Some((_, owner)) => PendingJob::ReconcileFormOwner(owner.clone(), generation),
             None => PendingJob::Read(generation),
         };
-        if self.handle.forms.try_send(job).is_ok() {
-            self.forms_lane.reading = true;
-            if generation == self.forms_lane.generation {
-                self.forms_lane.trailing = false;
+        match self.handle.forms.try_send(job) {
+            Ok(()) => {
+                self.forms_lane.reading = true;
+                if generation == self.forms_lane.generation {
+                    self.forms_lane.trailing = false;
+                }
+                self.forms_lane.started = started;
+                self.forms_lane.hint_during_job = false;
             }
-            self.forms_lane.started = started;
-            self.forms_lane.hint_during_job = false;
+            Err(error) if error.is_full() => {
+                self.forms_lane.trailing = true;
+            }
+            Err(_) => {}
         }
     }
     pub(super) fn reset_forms_followup(&mut self) {
@@ -136,13 +142,19 @@ impl Ui {
             return;
         }
         let started = codenomad_client::stream::pending_observation();
-        if tx.try_send(generation).is_ok() {
-            self.session_forms_reading = true;
-            if generation == self.forms_lane.generation {
-                self.session_forms_trailing = false;
+        match tx.try_send(generation) {
+            Ok(()) => {
+                self.session_forms_reading = true;
+                if generation == self.forms_lane.generation {
+                    self.session_forms_trailing = false;
+                }
+                self.session_forms_started = started;
+                self.forms_lane.hint_during_job = false;
             }
-            self.session_forms_started = started;
-            self.forms_lane.hint_during_job = false;
+            Err(error) if error.is_full() => {
+                self.session_forms_trailing = true;
+            }
+            Err(_) => {}
         }
     }
 
