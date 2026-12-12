@@ -753,6 +753,15 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     } else {
                         if !lines.is_empty() && (!unauthorized || outcome.trimmed > 0) {
                             notifications::emit(s, Category::Settings, None, lines.join("\n"));
+                        } else if !unauthorized && outcome.trimmed == 0 && outcome.pruned == 0 {
+                            with_locale(loc, || {
+                                notifications::emit(
+                                    s,
+                                    Category::Settings,
+                                    None,
+                                    t("commands.removeSessionTechnicalParts.empty.title"),
+                                );
+                            });
                         }
                         if let Some(target) = return_focus {
                             tx.return_focus(target, tx.focus_visible());

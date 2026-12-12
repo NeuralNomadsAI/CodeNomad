@@ -22,8 +22,9 @@ function applyPruneInTransaction(
   request: { sessionID: string; messageID: string; revision: string },
   selected: PruneRequest | undefined,
   receiptPrefix?: string,
-  only?: "tool" | "reasoning",
+  candidate?: PruneBatchCandidate,
 ): { result: PruneResult; bytes: number } {
+  const only = candidate?.only
   const key = receiptPrefix && receiptPrefix + createHash("sha256")
     .update(canonicalContent(selected
       ? { ...request, indexes: [...selected.indexes].sort((a, b) => a - b) }
@@ -53,6 +54,12 @@ function applyPruneInTransaction(
   }
   const preview = previewContent(projection.data)
   if (preview.status !== "preview") return { result: preview, bytes }
+  if (candidate?.toolCount !== undefined || candidate?.reasoningCount !== undefined) {
+    const tools = preview.parts.reduce((count, part) => count + (part.type === "tool" ? 1 : 0), 0)
+    if (tools !== candidate.toolCount || preview.parts.length - tools !== candidate.reasoningCount) {
+      return { result: { status: "blocked", reason: "conflict" }, bytes }
+    }
+  }
   const indexes = selected?.indexes ?? preview.parts.filter(part => !only || part.type === only).map(part => part.index)
   if (!indexes.length) return { result: { status: "blocked", reason: "not_deletable" }, bytes }
   const plan = planPrune(data, { ...request, indexes }, projection.data)
@@ -104,6 +111,8 @@ export function pruneTransaction(
 export interface PruneBatchCandidate {
   messageID: string
   revision: string
+  toolCount?: number
+  reasoningCount?: number
   only?: "tool" | "reasoning"
 }
 
@@ -141,7 +150,7 @@ export function pruneBatchSlice(
       db.exec("SAVEPOINT prune_item")
       let applied: { result: PruneResult; bytes: number } | undefined
       try {
-        applied = applyPruneInTransaction(db, storage, request, undefined, receiptPrefix, candidate.only)
+        applied = applyPruneInTransaction(db, storage, request, undefined, receiptPrefix, candidate)
       } catch (error) {
         // Never continue if the outer transaction was aborted, busy, or savepoint rollback fails:
         // letting a half-applied prune commit or running later items unfenced would violate safety.

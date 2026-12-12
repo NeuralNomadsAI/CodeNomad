@@ -22,6 +22,8 @@ impl Default for CleanupSelection {
 }
 
 pub struct CleanupPlan {
+    connection: crate::http::Http,
+    directory: Option<String>,
     session: String,
     workspace: String,
     pub technical: Option<SessionPrunePlan>,
@@ -115,6 +117,8 @@ impl Backend {
             None
         };
         Ok(CleanupPlan {
+            connection: self.client.clone(),
+            directory: self.session_directory.clone(),
             workspace: self.workspace.clone(),
             session: self.session.clone(),
             older,
@@ -168,7 +172,9 @@ impl Backend {
         outcome: &mut CleanupOutcome,
     ) -> Result<()> {
         self.action_session()?;
-        if plan.workspace != self.workspace
+        if !plan.connection.same_connection(&self.client)
+            || plan.directory != self.session_directory
+            || plan.workspace != self.workspace
             || plan.session != self.session
             || !plan.selected(choice)
         {
@@ -238,6 +244,8 @@ fn committed_trim_survives_a_later_planning_error() {
         ],
         async move |backend, _| {
             let plan = CleanupPlan {
+                connection: backend.client.clone(),
+                directory: backend.session_directory.clone(),
                 session: backend.session.clone(),
                 workspace: backend.workspace.clone(),
                 older: Some(Trim {

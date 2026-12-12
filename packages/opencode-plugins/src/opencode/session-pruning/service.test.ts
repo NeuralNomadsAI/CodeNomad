@@ -229,6 +229,10 @@ test("pruneBatch executes in one challenge/event, isolates per-message conflicts
     assert.equal(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-abort-2'").get()!.data)).content.length, 3)
 
     const selective = { sessionID: "s", only: "tool", candidates: [candidates[17]] }
+    const mismatch = await handlers.pruneKindBatch({ ...selective,
+      candidates: [{ ...candidates[17], toolCount: 2 }] }, call)
+    assert.deepEqual(mismatch.results[0].result, { status: "blocked", reason: "conflict" })
+    assert.deepEqual(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-17'").get()!.data)).content, content)
     const tools = await handlers.pruneKindBatch(selective, call)
     assert.equal(tools.results[0].result.removedCount, 1)
     assert.deepEqual(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-17'").get()!.data)).content,
