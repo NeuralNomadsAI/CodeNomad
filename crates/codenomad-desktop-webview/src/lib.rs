@@ -249,6 +249,36 @@ pub enum WebViewEvent {
     NavigationBlocked,
 }
 
+/// A pending parent transfer needs the one-shot initialization result even if
+/// the first page fills the queue with navigation events before the first poll.
+#[cfg(any(test, target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn queue_event(events: &mut std::collections::VecDeque<WebViewEvent>, event: WebViewEvent) {
+    if events.len() >= 128 {
+        let index = events
+            .iter()
+            .position(|e| !matches!(e, WebViewEvent::Ready | WebViewEvent::InitFailed(_)));
+        events.remove(index.unwrap_or(0));
+    }
+    events.push_back(event);
+}
+
+#[test]
+fn startup_survives_a_burst_of_history_events() {
+    let mut events = std::collections::VecDeque::new();
+    queue_event(&mut events, WebViewEvent::Ready);
+    for i in 0..256 {
+        queue_event(
+            &mut events,
+            WebViewEvent::SourceChanged(format!("https://example.test/{i}")),
+        );
+    }
+    assert_eq!(events.len(), 128);
+    assert!(matches!(events.front(), Some(WebViewEvent::Ready)));
+    assert!(
+        matches!(events.back(), Some(WebViewEvent::SourceChanged(url)) if url.ends_with("/255"))
+    );
+}
+
 /// Latest-wins queue of operations issued before async controller/cookie initialization completes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PendingOps {
@@ -406,6 +436,26 @@ impl EmbeddedWebView {
             let _ = wake;
             Err(WebViewError::UnsupportedPlatform)
         }
+    }
+
+    /// Move the existing child to another live Rune window on the same UI thread.
+    /// The caller hides the child during the move and supplies fresh bounds before showing it.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn reparent(
+        &mut self,
+        window: raw_window_handle::WindowHandle<'_>,
+    ) -> Result<(), WebViewError> {
+        use raw_window_handle::RawWindowHandle;
+        // Consume the handle during the borrow, in particular the AppKit NSView.
+        let parent = match window.as_raw() {
+            RawWindowHandle::Win32(w) => ParentWindow::Win32(w.hwnd.get()),
+            RawWindowHandle::AppKit(w) => ParentWindow::AppKit(w.ns_view.as_ptr() as usize),
+            RawWindowHandle::Xlib(w) => ParentWindow::X11(w.window as u64),
+            RawWindowHandle::Xcb(w) => ParentWindow::X11(w.window.get().into()),
+            RawWindowHandle::Wayland(_) => ParentWindow::Wayland,
+            _ => return Err(WebViewError::InvalidWindowHandle),
+        };
+        self.inner.reparent(parent)
     }
 
     pub fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError> {

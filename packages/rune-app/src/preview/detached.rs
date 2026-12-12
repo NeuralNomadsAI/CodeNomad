@@ -3,7 +3,7 @@
 //! any conversation; closing the window closes the preview.
 //!
 //! One window serves the whole run (`keep_running`): docking the preview back hides it, so
-//! `on_close` only reports the person closing it.
+//! `on_close` distinguishes a failed first open from the person closing it.
 use super::{
     MAIN_WINDOW_ID, PlatformHost, ViewKind, active_backend, active_session_id, active_tab_key,
     cancel_session_proxy_flight, cleanup_proxy_token, native_browser_hold, needs_backend_proxy,
@@ -18,14 +18,23 @@ const WINDOW_KEY: &str = "session-web-preview";
 const DEFAULT_SIZE: (f32, f32) = (1024.0, 768.0);
 const MIN_SIZE: (f32, f32) = (480.0, 360.0);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transfer {
+    Detach,
+    Redock,
+}
+
 pub(crate) struct Detached {
     pub(super) session_id: String,
     pub(super) tab_key: String,
     workspace_id: Option<String>,
     window: WindowHandle,
     visible: bool,
-    bounds: Option<[f32; 4]>,
+    docked_bounds: Option<[f32; 4]>,
     pub(super) platform: PlatformHost,
+    /// Until the destination and controller are ready the guest keeps its old parent.
+    pending: Option<Transfer>,
+    next_detach: Option<(String, String)>,
     /// The tab's connection when detaching: navigation and proxying keep using it whatever tab
     /// the main window shows.
     connection: Option<Backend>,
@@ -97,15 +106,23 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         return;
     }
     redock(s, tx);
+    if let Some(previous) = &mut s.preview.detached {
+        if previous.pending == Some(Transfer::Redock) {
+            previous.next_detach = Some((tab_key, session_id));
+        }
+        return;
+    }
     let backend = native_browser_hold::target(s).filter(|b| b.session == session_id);
     s.preview
         .shown
         .remove(&(tab_key.clone(), session_id.clone()));
-    if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.clone())) {
-        s.preview.platform.close();
-    }
-    s.preview.parked.close_and_remove(&session_id);
-    s.preview.viewport_bounds = None;
+    let mut platform = if s.preview.is_target(ViewKind::WebPreview, &session_id) {
+        std::mem::take(&mut s.preview.platform)
+    } else {
+        s.preview.parked.remove(&session_id).unwrap_or_default()
+    };
+    platform.hide();
+    let docked_bounds = s.preview.viewport_bounds.take();
     let locale = crate::settings::app_locale(s);
     let connection = active_backend(s);
     let workspace_id = s
@@ -115,12 +132,12 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         .or_else(|| backend.as_ref().map(|b| b.workspace.clone()))
         .or_else(|| connection.as_ref().map(|b| b.workspace.clone()));
     let (window, title_locale) = match &s.preview.detached_window {
-        Some(window) => {
+        Some(window) if !window.is_closed() => {
             window.open();
             window.focus();
             (window.clone(), None)
         }
-        None => {
+        _ => {
             let title =
                 crate::strings::with_locale(locale, || t("sessionPreview.title").to_owned());
             let wake = s.wake.clone();
@@ -159,6 +176,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
                 on_created,
             );
             let window = tx.open_shared_window(spec);
+            s.preview.detached_bounds = None;
             s.preview.detached_window = Some(window.clone());
             (window, Some(locale))
         }
@@ -169,8 +187,10 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         workspace_id,
         window,
         visible: true,
-        bounds: None,
-        platform: PlatformHost::default(),
+        docked_bounds,
+        pending: platform.webview().is_some().then_some(Transfer::Detach),
+        next_detach: None,
+        platform,
         connection,
         hold_live: backend.is_some(),
         backend,
@@ -184,17 +204,94 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
 /// Returns the floating preview to its tab in the main window (the pressed toggle, or the
 /// session header's preview toggle).
 pub(crate) fn redock(s: &mut State, tx: &mut Tx) {
-    let Some(detached) = take(s) else {
+    let Some(detached) = s.preview.detached.as_mut() else {
         return;
     };
-    s.preview
-        .shown
-        .insert((detached.tab_key.clone(), detached.session_id.clone()));
+    if detached.pending != Some(Transfer::Detach) && detached.platform.webview().is_some() {
+        if detached.platform.unavailable_key().is_some() {
+            // Initialization failed: there is no live document to transfer.
+            detached.platform.close();
+            if let Some(entry) = s.preview.sessions.get_mut(&detached.session_id) {
+                entry.error = None;
+            }
+        } else if !detached.platform.document().ready
+            || detached.platform.document().geometry_held()
+        {
+            detached.pending = Some(Transfer::Redock);
+            tx.instant();
+            return;
+        } else {
+            detached.pending = None;
+            if detached
+                .platform
+                .transfer_to(s.preview.window.as_ref())
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+    return_to_tab(s);
     if let Some(main) = &s.preview.window {
         main.focus();
     }
     super::sync(s);
     tx.instant();
+}
+
+/// Park by owner, not by whatever session happens to be selected. Main-window
+/// sync promotes the guest immediately only when its tab is actually showing.
+fn return_to_tab(s: &mut State) {
+    let Some(detached) = s.preview.detached.take() else {
+        return;
+    };
+    detached.window.hide();
+    // A failed or cancelled detach may precede the next frame, in which
+    // case the unchanged docked rectangle will not be measured again.
+    if detached.pending == Some(Transfer::Detach)
+        && active_tab_key(s) == detached.tab_key
+        && active_session_id(s).as_deref() == Some(&detached.session_id)
+        && s.preview.viewport_bounds.is_none()
+    {
+        s.preview.viewport_bounds = detached.docked_bounds;
+    }
+    s.preview
+        .shown
+        .insert((detached.tab_key, detached.session_id.clone()));
+    // A pending or failed proxy load may have only a logical history entry.
+    // Keep that entry in sessions without evicting a live page for an empty slot.
+    if detached.platform.is_native_active() || detached.platform.document().ready {
+        s.preview
+            .parked
+            .redock(detached.session_id, detached.platform);
+    }
+}
+
+#[test]
+fn rollback_before_layout_restores_the_original_docked_rectangle() {
+    let mut s = crate::init();
+    s.screen = crate::Screen::Chat { launcher: None };
+    let id = "direct-session";
+    s.preview.sessions.insert(
+        id.into(),
+        super::SessionPreview::new(super::DEFAULT_PREVIEW_URL.into(), false),
+    );
+    let bounds = [20.0, 60.0, 800.0, 500.0];
+    let mut rt = rune::Runtime::new(
+        s,
+        |_, _| rune::el(),
+        (960.0, 640.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.update(super::toggle_active_session);
+    rt.state.preview.viewport_bounds = Some(bounds);
+    rt.update(detach_active);
+    let detached = rt.state.preview.detached.as_mut().unwrap();
+    // Headless Rune creates no OS controller; simulate its wait for the new window.
+    detached.pending = Some(Transfer::Detach);
+    rt.update(redock);
+    assert_eq!(rt.state.preview.viewport_bounds, Some(bounds));
+    assert!(super::is_showing_for_active_session(&rt.state));
 }
 
 /// Removes the floating preview without touching ownership, and hides its window.
@@ -207,7 +304,14 @@ pub(super) fn take(s: &mut State) -> Option<Detached> {
 
 /// The person closed the window: that closes the preview, like the toolbar's close button.
 pub(super) fn closed(s: &mut State, tx: &mut Tx) {
-    if let Some(detached) = take(s) {
+    if s.preview
+        .detached
+        .as_ref()
+        .is_some_and(|d| d.window.failure().is_some())
+    {
+        // Rune reports an unsuccessful first open through on_close before the next poll.
+        return_to_tab(s);
+    } else if let Some(detached) = take(s) {
         release(s, &detached.session_id, &detached.tab_key);
     }
     super::sync(s);
@@ -268,6 +372,9 @@ pub(super) fn sync(s: &mut State) {
     let Some(detached) = &mut s.preview.detached else {
         return;
     };
+    if detached.pending == Some(Transfer::Detach) {
+        return;
+    }
     let target = s
         .preview
         .sessions
@@ -305,8 +412,11 @@ pub(super) fn sync(s: &mut State) {
         .platform
         .set_site(entry.and_then(super::SessionPreview::site));
     let error = entry.is_some_and(|entry| entry.error.is_some());
-    let visible = shown && !error && !detached.viewport_picker_open && detached.bounds.is_some();
-    let bounds = detached.bounds.map(|rect| rect.map(|value| value * zoom));
+    let bounds = s
+        .preview
+        .detached_bounds
+        .map(|rect| rect.map(|value| value * zoom));
+    let visible = shown && !error && !detached.viewport_picker_open && bounds.is_some();
     detached
         .platform
         .sync_geometry(Some(&detached.window), bounds, visible, preset);
@@ -474,8 +584,61 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     let session_id = detached.session_id.clone();
-    let events = detached.platform.poll_events();
-    let changed = !events.is_empty();
+    let mut events = detached.platform.poll_events();
+    let mut changed = !events.is_empty();
+    if detached.pending.is_some() && detached.platform.unavailable_key().is_some() {
+        // The failed controller is retired by the transfer. Its error must not
+        // cover the replacement document in the main window.
+        events.clear();
+    }
+    // Let an already aimed pointer action finish against its original viewport.
+    // Moving the child earlier could resize the page between hit test and press.
+    if detached.pending.is_some() && detached.platform.document().geometry_held() {
+        tx.wake_after(std::time::Duration::from_millis(16));
+    } else if detached.pending == Some(Transfer::Redock) {
+        if detached.platform.document().ready
+            || detached.platform.unavailable_key().is_some()
+            || detached.platform.webview().is_none()
+        {
+            let next = detached.next_detach.take();
+            redock(s, tx);
+            if s.preview.detached.is_none()
+                && let Some((tab, session)) = next
+                && active_tab_key(s) == tab
+                && active_session_id(s).as_deref() == Some(&session)
+                && super::is_showing_for_active_session(s)
+            {
+                detach_active(s, tx);
+            }
+            changed = true;
+        }
+    } else if detached.pending == Some(Transfer::Detach) {
+        // The controller and the floating window can become ready in either order.
+        let failed = detached.window.is_closed()
+            || detached.window.failure().is_some()
+            || detached.platform.unavailable_key().is_some();
+        // A history fallback can retire the guest while the window opens. With
+        // nothing left to move, let sync create the requested history entry.
+        if failed
+            || detached.platform.webview().is_none()
+            || (detached.window.is_ready() && detached.platform.document().ready)
+        {
+            if failed
+                || detached
+                    .platform
+                    .transfer_to(Some(&detached.window))
+                    .is_err()
+            {
+                return_to_tab(s);
+            } else {
+                detached.pending = None;
+            }
+            changed = true;
+            tx.instant();
+        } else {
+            tx.wake_after(std::time::Duration::from_millis(50));
+        }
+    }
     super::apply_session_events(s, &session_id, events, tx);
     changed
 }
@@ -669,13 +832,13 @@ fn measure(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
             t("sessionPreview.title")
         }));
     }
-    if detached.bounds == Some(rect) {
+    if s.preview.detached_bounds == Some(rect) {
         if !title_changed {
             tx.live_only();
         }
         return;
     }
-    detached.bounds = Some(rect);
+    s.preview.detached_bounds = Some(rect);
     super::sync(s);
 }
 
@@ -705,8 +868,9 @@ fn body(s: &State) -> El {
         return rune::el();
     };
     let native = detached.platform.is_native_active();
-    let compact = detached
-        .bounds
+    let compact = s
+        .preview
+        .detached_bounds
         .is_some_and(|[_, _, width, _]| theme::compact_toolbar(width));
     let mut overlays = Vec::new();
     let picker = super::viewport_picker::view_detached(

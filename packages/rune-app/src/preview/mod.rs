@@ -113,6 +113,9 @@ pub(crate) struct Host {
     /// The floating preview's window, created once and hidden while unused.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     detached_window: Option<WindowHandle>,
+    /// Rune reports changes only. A second guest can inherit the same window layout.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    detached_bounds: Option<[f32; 4]>,
     pub(crate) owners: BrowserPreviewOwners,
     pub(crate) window: Option<WindowHandle>,
     pub(crate) sessions: HashMap<String, SessionPreview>,

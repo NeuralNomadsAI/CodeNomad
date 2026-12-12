@@ -14,6 +14,8 @@ pub(super) struct ParkedViews {
     order: VecDeque<String>,
     /// Set while `native_browser_bridge::poll` has temporarily extracted `Bridge` from `State`.
     eviction_suspended: bool,
+    /// One returning guest can wait behind a full set of busy agent views.
+    returned: Option<String>,
 }
 
 impl ParkedViews {
@@ -56,10 +58,18 @@ impl ParkedViews {
     }
 
     pub(super) fn insert(&mut self, session: String, host: PlatformHost) {
+        self.returned = None;
         self.remove_from_order(&session);
         // Dropping any replaced PlatformHost runs PlatformHost::drop -> close() once.
         drop(self.hosts.insert(session.clone(), host));
         self.order.push_back(session);
+    }
+
+    pub(super) fn redock(&mut self, session: String, host: PlatformHost) {
+        self.insert(session, host);
+        if self.len() > MAX_PARKED_VIEWS {
+            self.returned = self.order.back().cloned();
+        }
     }
 
     pub(super) fn touch(&mut self, session: &str) {
@@ -70,6 +80,9 @@ impl ParkedViews {
     }
 
     pub(super) fn ensure_slot(&mut self, session: &str) -> &mut PlatformHost {
+        if !self.hosts.contains_key(session) {
+            self.returned = None;
+        }
         self.remove_from_order(session);
         self.order.push_back(session.to_owned());
         self.hosts.entry(session.to_owned()).or_default()
@@ -77,16 +90,20 @@ impl ParkedViews {
 
     pub(super) fn remove(&mut self, session: &str) -> Option<PlatformHost> {
         self.remove_from_order(session);
-        self.hosts.remove(session)
+        let host = self.hosts.remove(session);
+        if self.len() <= MAX_PARKED_VIEWS || self.returned.as_deref() == Some(session) {
+            self.returned = None;
+        }
+        host
     }
 
     pub(super) fn close_and_remove(&mut self, session: &str) -> bool {
-        self.remove_from_order(session);
         // Dropping the removed PlatformHost invokes PlatformHost::drop -> close() once.
-        self.hosts.remove(session).is_some()
+        self.remove(session).is_some()
     }
 
     pub(super) fn clear(&mut self) {
+        self.returned = None;
         self.order.clear();
         // Dropping each PlatformHost invokes PlatformHost::drop -> close() once.
         self.hosts.clear();
@@ -101,7 +118,11 @@ impl ParkedViews {
     fn evict_lru(&mut self, max_len: usize, is_protected: impl Fn(&str) -> bool) -> Vec<String> {
         let mut evicted = Vec::new();
         while self.hosts.len() > max_len {
-            let Some(pos) = self.order.iter().position(|id| !is_protected(id)) else {
+            let Some(pos) = self
+                .order
+                .iter()
+                .position(|id| self.returned.as_ref() != Some(id) && !is_protected(id))
+            else {
                 break;
             };
             let Some(session) = self.order.remove(pos) else {
@@ -110,6 +131,9 @@ impl ParkedViews {
             // Dropping the evicted PlatformHost invokes PlatformHost::drop -> close() once.
             drop(self.hosts.remove(&session));
             evicted.push(session);
+        }
+        if self.len() <= max_len {
+            self.returned = None;
         }
         evicted
     }
@@ -279,7 +303,8 @@ pub(super) fn proxy_ready(s: &mut State, session: &str, url: &str) {
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let mut changed = evict_overflow(s, None);
+    // Reap after main-window sync: a failed detach can briefly park the active
+    // guest until that sync moves it back into the visible slot.
     let events: Vec<_> = s
         .preview
         .parked
@@ -289,7 +314,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             (!events.is_empty()).then(|| (id.clone(), events))
         })
         .collect();
-    changed |= !events.is_empty();
+    let changed = !events.is_empty();
     for (id, events) in events {
         super::apply_session_events(s, &id, events, tx);
     }
@@ -323,6 +348,41 @@ mod tests {
         let closes = Rc::new(Cell::new(0));
         s.preview.platform.track_close_for_test(Rc::clone(&closes));
         closes
+    }
+
+    #[test]
+    fn redock_preserves_the_returning_page_when_every_other_slot_is_busy() {
+        let mut s = crate::init();
+        for i in 0..MAX_PARKED_VIEWS {
+            let id = format!("ses_busy_{i}");
+            s.preview.parked.ensure_slot(&id);
+            s.preview
+                .native_browser_hold
+                .set_recent_activity_for_test(&id, Some(Instant::now() + Duration::from_secs(60)));
+        }
+        let mut returning = PlatformHost::default();
+        returning.document_mut().registration = "original".into();
+        s.preview.parked.redock("ses_return".into(), returning);
+        reap(&mut s);
+        select(&mut s, ViewKind::WebPreview, "ses_return");
+        assert_eq!(s.preview.platform.document().registration, "original");
+        assert_eq!(s.preview.parked.len(), MAX_PARKED_VIEWS);
+    }
+
+    #[test]
+    fn a_redocked_guest_returns_to_normal_eviction_when_the_cache_fits() {
+        let mut parked = ParkedViews::default();
+        for id in ["a", "b", "c", "d"] {
+            parked.ensure_slot(id);
+        }
+        parked.redock("returning".into(), PlatformHost::default());
+        assert_eq!(parked.evict_lru(MAX_PARKED_VIEWS, |id| id != "a"), ["a"]);
+        parked.ensure_slot("new");
+        assert_eq!(
+            parked.evict_lru(MAX_PARKED_VIEWS, |id| matches!(id, "b" | "c" | "d")),
+            ["returning"]
+        );
+        assert!(parked.contains_key("new"));
     }
 
     #[test]
@@ -485,7 +545,7 @@ mod tests {
         activate(&mut s, "ses_6", "https://example.test/6");
         assert_eq!(s.preview.parked.len(), MAX_PARKED_VIEWS + 1);
 
-        // Once automation activity expires, poll() reaps the overflow down to MAX_PARKED_VIEWS.
+        // Once automation activity expires, the preview poll reaps after main-window sync.
         for id in ["ses_0", "ses_2", "ses_3", "ses_4", "ses_5"] {
             s.preview
                 .native_browser_hold
@@ -498,7 +558,7 @@ mod tests {
             rune::Env::new(true, 1.0),
         );
         rt.update(|s, tx| {
-            assert!(poll(s, tx));
+            assert!(super::super::poll(s, tx));
         });
         assert_eq!(rt.state.preview.parked.len(), MAX_PARKED_VIEWS);
         assert!(!rt.state.preview.parked.contains_key("ses_0"));

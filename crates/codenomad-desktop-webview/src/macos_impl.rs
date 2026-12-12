@@ -53,10 +53,7 @@ struct Inner {
 
 impl Inner {
     fn push_event(&mut self, event: WebViewEvent) {
-        if self.events.len() >= 128 {
-            self.events.pop_front();
-        }
-        self.events.push_back(event);
+        crate::queue_event(&mut self.events, event);
         (self.wake)();
     }
 
@@ -559,10 +556,7 @@ impl PlatformWebView {
             .inner
             .try_borrow()
             .map_err(|_| WebViewError::RuntimeInitFailed)?;
-        if state.disposed
-            || state.kind != ViewKind::WebPreview
-            || (!op.is_cleanup() && state.last_visible != Some(true))
-        {
+        if state.disposed || state.kind != ViewKind::WebPreview {
             return Err(WebViewError::RuntimeInitFailed);
         }
         drop(state);
@@ -615,8 +609,7 @@ impl PlatformWebView {
             .inner
             .try_borrow()
             .map_err(|_| WebViewError::RuntimeInitFailed)?;
-        if state.disposed || state.kind != ViewKind::WebPreview || state.last_visible != Some(true)
-        {
+        if state.disposed || state.kind != ViewKind::WebPreview {
             return Err(WebViewError::RuntimeInitFailed);
         }
         drop(state);
@@ -776,6 +769,35 @@ impl PlatformWebView {
             webview: Some(webview),
             _delegate: Some(delegate),
         })
+    }
+
+    pub(crate) fn reparent(&mut self, parent: ParentWindow) -> Result<(), WebViewError> {
+        let _main = MainThreadMarker::new().ok_or(WebViewError::RuntimeInitFailed)?;
+        let ParentWindow::AppKit(address) = parent else {
+            return Err(WebViewError::InvalidWindowHandle);
+        };
+        let parent =
+            NonNull::new(address as *mut NSView).ok_or(WebViewError::InvalidWindowHandle)?;
+        let view = self
+            .webview
+            .as_ref()
+            .ok_or(WebViewError::RuntimeInitFailed)?;
+        // SAFETY: Rune supplies a live content view on the AppKit thread. Keep
+        // both the WKWebView and its old superview retained across the move.
+        unsafe {
+            let old = view.superview().ok_or(WebViewError::InvalidWindowHandle)?;
+            let destination = parent.as_ref();
+            destination.addSubview(view);
+            if !view
+                .superview()
+                .is_some_and(|v| std::ptr::eq(&*v, destination))
+            {
+                old.addSubview(view);
+                return Err(WebViewError::InvalidWindowHandle);
+            }
+        }
+        self.inner.borrow_mut().last_frame = None;
+        Ok(())
     }
 
     pub(crate) fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError> {
