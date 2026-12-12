@@ -19,7 +19,7 @@ pub fn editor_card(title: &str, close_button: El) -> El {
         .separate(Space::Xs)
         .close_control(close_button)
         .build_for(is_dark);
-    Card::canvas()
+    Card::transparent()
         .pad_style(CardPadding::None)
         .no_gap()
         .child(header)
