@@ -474,6 +474,18 @@ pub(crate) fn open_sidecar_in_tab(
     backend: Option<crate::backend::Backend>,
     tx: &mut Tx,
 ) -> bool {
+    if let Some(key) = open_tab_for_host_sidecar(s, &sidecar.id) {
+        select(s, &key, tx);
+        if active_sidecar_tab_key(s).as_ref() != Some(&key) {
+            return false;
+        }
+        crate::launcher::remember_sidecar_recent(
+            s,
+            &sidecar.id,
+            crate::launcher::recent::now_epoch_ms(),
+        );
+        return true;
+    }
     open_sidecar_tab_entry(s, sidecar, backend, None, tx)
 }
 

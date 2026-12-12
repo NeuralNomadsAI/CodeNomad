@@ -663,6 +663,15 @@ fn poll_remote_registration(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(ui) = &mut s.workspace {
         ui.update_remote_sidecar(&active.backend, &item);
     }
+    if remote.verified
+        && active.sidecar.port == item.port
+        && active.sidecar.insecure == item.insecure
+        && active.sidecar.prefix_mode == item.prefix_mode
+        && active.sidecar.status == item.status
+    {
+        active.sidecar = item;
+        return true;
+    }
     let running = item.status.is_running();
     let mut next = SideCarPreview::new(item, active.backend.clone());
     if let Some(state) = &mut next.remote {

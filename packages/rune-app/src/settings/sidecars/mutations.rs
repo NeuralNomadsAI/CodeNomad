@@ -385,7 +385,6 @@ impl SideCarsSection {
                     active,
                 );
             } else {
-                prefs.managed_sidecars_mut().uncertain = None;
                 self.record_mutation_error(
                     flight.is_form,
                     t("rune.connect_error").to_owned(),

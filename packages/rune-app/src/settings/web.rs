@@ -239,7 +239,9 @@ impl Panel {
     #[cfg(mobile)]
     pub(super) fn has_unresolved_writes(&self, prefs: &Preferences) -> bool {
         self.sidecars.busy()
+            || prefs.sidecars.has_unconfirmed()
             || prefs.managed_sidecars().has_unconfirmed()
+            || !prefs.parked_sidecar_writes.is_empty()
             || self.memory_editor.busy()
             || self.config_files.busy()
             || self.config_files.has_unconfirmed_write()
@@ -275,7 +277,7 @@ impl Panel {
                 // Recheck dirty/busy guards before clearing drafts.
                 request_close_panel(self, prefs);
             } else if prefs.has_unconfirmed_writes()
-                || prefs.managed_sidecars().has_unacknowledged_unconfirmed()
+                || prefs.sidecar_warning_pending()
                 || self.config_files.has_unconfirmed_write()
             {
                 self.save_warning = true;
@@ -768,7 +770,7 @@ fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
         panel.save_warning = false;
         prefs.memory.acknowledge_write_failure();
         panel.config_files.acknowledge_unconfirmed_write();
-        prefs.managed_sidecars_mut().acknowledge_close_warning();
+        prefs.acknowledge_sidecar_writes();
         close_panel(panel, prefs);
         return;
     } else if panel.closing_drain.is_some() {
@@ -780,7 +782,7 @@ fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
         panel.closing_drain = Some(drain);
         return;
     } else if prefs.has_unconfirmed_writes()
-        || prefs.managed_sidecars().has_unacknowledged_unconfirmed()
+        || prefs.sidecar_warning_pending()
         || panel.config_files.has_unconfirmed_write()
     {
         panel.info.close();
@@ -798,7 +800,7 @@ fn acknowledge_save_warning(s: &mut State) {
     let mut prefs = s.settings.shared.borrow_mut();
     prefs.memory.acknowledge_write_failure();
     panel.config_files.acknowledge_unconfirmed_write();
-    prefs.managed_sidecars_mut().acknowledge_close_warning();
+    prefs.acknowledge_sidecar_writes();
     close_panel(panel, &mut prefs);
 }
 

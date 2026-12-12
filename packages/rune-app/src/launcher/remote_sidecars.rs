@@ -18,9 +18,6 @@ pub(crate) fn open_recent_sidecar(s: &mut crate::State, sidecar: SideCar, tx: &m
         if let Some(backend) = browsed_server(l).cloned() {
             open_remote_sidecar(s, sidecar, backend, tx);
         }
-    } else if let Some(key) = crate::workspace::open_tab_for_host_sidecar(s, &sidecar.id) {
-        super::remember_sidecar_recent(s, &sidecar.id, super::recent::now_epoch_ms());
-        crate::workspace::select(s, &key, tx);
     } else {
         crate::workspace::open_sidecar_in_tab(s, sidecar, None, tx);
     }

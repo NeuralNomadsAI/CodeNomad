@@ -67,17 +67,26 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
                     .poll_target(&mut h.shared.borrow_mut(), ServersSupport::Usable, true);
             });
             rt.frame(0.05);
-            if shared.borrow().managed_sidecars().loaded()
-                && !shared.borrow().managed_sidecars().loading()
-                && !rt.state.section.busy()
-            {
+            let prefs = shared.borrow();
+            let cache = prefs.managed_sidecars();
+            let backend = prefs.managed_backend();
+            if backend.is_some_and(|b| cache.listed(b).is_some()) && !rt.state.section.busy() {
                 break;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "{}",
-                rt.accessibility_json()
+                "loading={}, error={:?}, verified={}, connected={}, requests={:?}",
+                cache.loading(),
+                cache.error(),
+                backend.is_some_and(crate::settings::ServerOwner::backend_verified),
+                rt.state
+                    .section
+                    .watch
+                    .as_ref()
+                    .is_some_and(|w| w.is_connected()),
+                server.requests.lock().unwrap()
             );
+            drop(prefs);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     };
@@ -138,10 +147,35 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
             .iter()
             .all(|(_, path, _)| path.starts_with("/api/backends/studio/"))
     );
+    // A read that disagrees with a pending delete blocks only the originating server.
+    {
+        let mut prefs = shared.borrow_mut();
+        let backend = prefs.managed_backend().unwrap();
+        let write = UncertainSideCarWrite {
+            owner: crate::settings::ServerOwner::from_backend(backend),
+            binding_epoch: prefs.binding_epoch(),
+            is_form: false,
+            draft_rev: None,
+            expected_op: ExpectedSideCarOp::Deleted { id: "docs".into() },
+            reconcile: ReconcileState::Failed {
+                after_seq: prefs.managed_sidecars().ok_load_seq_for(backend).unwrap(),
+                drop_generation: backend.client.drop_generation(),
+                stream_drop_epoch: backend.client.stream_drop_epoch(),
+            },
+            close_warning_acknowledged: false,
+        };
+        prefs.managed_sidecars_mut().uncertain = Some(write);
+    }
     rt.state
         .section
         .choose(&mut shared.borrow_mut(), Target::Local);
-    assert!(shared.borrow().managed_sidecars().items().is_empty());
+    assert!(rt.state.section.server.is_local());
+    assert!(!shared.borrow().managed_sidecars().mutation_blocked());
+    assert!(shared.borrow().sidecar_warning_pending());
+    shared.borrow_mut().sidecar_request = Some(Target::Remote("studio".into()));
+    settle(&mut rt);
+    assert!(shared.borrow().managed_backend().unwrap().client.relayed());
+    assert!(!shared.borrow().sidecar_warning_pending());
 }
 
 #[cfg(not(target_arch = "wasm32"))]

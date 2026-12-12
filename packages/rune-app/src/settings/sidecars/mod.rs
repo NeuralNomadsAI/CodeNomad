@@ -149,7 +149,7 @@ struct MutationFlight {
     _guard: Option<ActiveMutationGuard>,
 }
 
-struct UncertainSideCarWrite {
+pub(super) struct UncertainSideCarWrite {
     owner: super::ServerOwner,
     binding_epoch: u64,
     is_form: bool,
