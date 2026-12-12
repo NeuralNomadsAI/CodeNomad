@@ -557,28 +557,47 @@ fn connect_with(l: &mut Launcher, request_access: bool) {
                 });
             }
         };
-        let server = backend.attest_server().await?;
-        if expected_server.is_some_and(|expected| expected != server) {
-            return Ok(Reply::ConnectFailed {
-                error: "remoteBrowse.incompatible",
-                password_required: false,
-                clear_saved_pairing: false,
-            });
-        }
-        let projects = backend.projects().await?;
-        let recents = codenomad_client::settings::Owner::State
-            .read(&backend)
-            .await
-            .ok()
-            .and_then(|state| {
-                state
-                    .get("recentFolders")
-                    .and_then(serde_json::Value::as_array)
-                    .cloned()
-                    .or_else(|| Some(Vec::new()))
-            });
+        let (server, meta, projects, recents_state) = if expected_server.is_none() {
+            let (attested, (projects, recents_state)) = codenomad_client::runtime::zip(
+                backend.attest_server_meta(),
+                codenomad_client::runtime::zip(
+                    backend.projects(),
+                    codenomad_client::settings::Owner::State.read(&backend),
+                ),
+            )
+            .await;
+            let (server, meta) = attested?;
+            (server, meta, projects?, recents_state)
+        } else {
+            let (server, meta) = backend.attest_server_meta().await?;
+            if expected_server.is_some_and(|expected| expected != server) {
+                return Ok(Reply::ConnectFailed {
+                    error: "remoteBrowse.incompatible",
+                    password_required: false,
+                    clear_saved_pairing: false,
+                });
+            }
+            let (projects, recents_state) = codenomad_client::runtime::zip(
+                backend.projects(),
+                codenomad_client::settings::Owner::State.read(&backend),
+            )
+            .await;
+            (server, meta, projects?, recents_state)
+        };
+        let version_meta = super::VersionMeta::from_json(&meta);
+        let recents = recents_state.ok().and_then(|state| {
+            state
+                .get("recentFolders")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .or_else(|| Some(Vec::new()))
+        });
         Ok(Reply::SavedServerConnected(
-            backend, projects, server, recents,
+            backend,
+            projects,
+            server,
+            version_meta,
+            recents,
         ))
     });
 }

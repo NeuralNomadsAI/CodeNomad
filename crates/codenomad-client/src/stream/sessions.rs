@@ -1,5 +1,5 @@
 //! Native session relay, child observations and scoped lifecycle hints.
-use super::{Backend, Input, Result, Sender, SeqCst, State, children, mission_events};
+use super::{Backend, FenceWatch, Input, Result, Sender, SeqCst, State, children, mission_events};
 use crate::{inbox::InboxWire, transport::WorkspaceEvent};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -15,11 +15,15 @@ pub(super) fn note_inbox_frame(
     history_revision: Option<&AtomicU64>,
     upstream: Option<&AtomicBool>,
     disconnect_mark: Option<&AtomicU64>,
+    fence_watch: Option<&FenceWatch>,
     data: &str,
 ) -> u64 {
     if data.len() > super::limits::FRAME_LIMIT {
         if let Some(rev) = history_revision {
             rev.fetch_add(1, SeqCst);
+            if let Some(watch) = fence_watch {
+                watch.notify();
+            }
         }
         return inbox.record_ingress();
     }
@@ -47,6 +51,7 @@ pub(super) fn note_inbox_frame(
                 history_revision,
                 upstream,
                 disconnect_mark,
+                fence_watch,
                 &value,
             )
         })
@@ -131,6 +136,7 @@ pub(super) fn note_inbox_value(
     history_revision: Option<&AtomicU64>,
     upstream: Option<&AtomicBool>,
     disconnect_mark: Option<&AtomicU64>,
+    fence_watch: Option<&FenceWatch>,
     value: &Value,
 ) -> u64 {
     let mark = if matches_inbox_value(workspace, session, session_directory, value) {
@@ -138,6 +144,7 @@ pub(super) fn note_inbox_value(
     } else {
         0
     };
+    let mut fenced = false;
     if value["instanceId"] == workspace
         && value["type"] == "instance.eventStatus"
         && value["status"] != "connected"
@@ -147,12 +154,17 @@ pub(super) fn note_inbox_value(
         }
         if let Some(up) = upstream {
             up.store(false, SeqCst);
+            fenced = true;
         }
     }
     if let Some(rev) = history_revision
         && matches_history_boundary(workspace, session, session_directory, value)
     {
         rev.fetch_add(1, SeqCst);
+        fenced = true;
+    }
+    if fenced && let Some(watch) = fence_watch {
+        watch.notify();
     }
     mark
 }
@@ -235,7 +247,7 @@ pub(super) async fn relay(
         }
     {
         // Bump history_revision before awaiting any channel send so boundary events fence concurrent offers immediately.
-        state.history_revision.fetch_add(1, SeqCst);
+        state.bump_history_revision();
     }
     if own && value["type"] == "instance.event" {
         if native["type"] == "session.deleted" && native["data"]["sessionID"] == b.session {
@@ -435,7 +447,7 @@ pub(super) async fn relay(
             state.upstream.swap(false, SeqCst)
         };
         if (ready && apply_ready != was_ready) || (!ready && was_ready) {
-            state.history_revision.fetch_add(1, SeqCst);
+            state.bump_history_revision();
         }
         if apply_ready && !was_ready {
             out.send(Input::Workspace(
@@ -451,7 +463,7 @@ pub(super) async fn relay(
             ))
             .await?;
         }
-        let version = state.version.fetch_add(1, SeqCst) + 1;
+        let version = state.bump_version();
         out.send(if ready {
             Input::Available(epoch, version, inbox_mark)
         } else {
@@ -463,7 +475,7 @@ pub(super) async fn relay(
         && native["type"] == "session.synthetic"
         && native["data"]["sessionID"] == b.session
     {
-        let version = state.version.fetch_add(1, SeqCst) + 1;
+        let version = state.bump_version();
         if native["data"]["text"]
             .as_str()
             .is_some_and(|t| t.len() <= 256 * 1024)
@@ -500,7 +512,7 @@ pub(super) async fn relay(
             && let Some(event) = super::session_attention(native, &b.session)
         {
             if matches!(event, WorkspaceEvent::SessionRequest { .. }) {
-                state.interruption_revision.fetch_add(1, SeqCst);
+                state.bump_interruption_revision();
             }
             out.send(Input::Workspace(epoch, event)).await?;
         }
@@ -508,7 +520,7 @@ pub(super) async fn relay(
             state.inbox.advance_applied(inbox_mark);
             return Ok(());
         }
-        let version = state.version.fetch_add(1, SeqCst) + 1;
+        let version = state.bump_version();
         if native["type"]
             .as_str()
             .is_some_and(|kind| kind.starts_with("session.execution."))
@@ -519,7 +531,7 @@ pub(super) async fn relay(
             native["type"].as_str(),
             Some("session.moved" | "session.deleted" | "session.revert.committed")
         ) {
-            state.history_revision.fetch_add(1, SeqCst);
+            state.bump_history_revision();
         }
         if moved_away && let Some((cancel, _)) = &state.placement {
             // Closing the signal fences the current body and every later read on this wire.
@@ -761,6 +773,7 @@ fn revert_staged_and_cleared_bump_history_revision_while_normal_deltas_do_not() 
                     Some(state.history_revision.as_ref()),
                     Some(state.upstream.as_ref()),
                     Some(state.disconnect_mark.as_ref()),
+                    Some(state.fence_watch.as_ref()),
                     &frame.to_string(),
                 );
                 assert!(
@@ -788,6 +801,7 @@ fn revert_staged_and_cleared_bump_history_revision_while_normal_deltas_do_not() 
                 Some(state.history_revision.as_ref()),
                 Some(state.upstream.as_ref()),
                 Some(state.disconnect_mark.as_ref()),
+                Some(state.fence_watch.as_ref()),
                 &connected_frame.to_string(),
             );
             let before_disconnect = state.history_revision.load(SeqCst);
@@ -804,6 +818,7 @@ fn revert_staged_and_cleared_bump_history_revision_while_normal_deltas_do_not() 
                 Some(state.history_revision.as_ref()),
                 Some(state.upstream.as_ref()),
                 Some(state.disconnect_mark.as_ref()),
+                Some(state.fence_watch.as_ref()),
                 &disconnect_frame.to_string(),
             );
             assert!(disconnect_mark > earlier_connected_mark);
@@ -855,6 +870,7 @@ fn revert_staged_and_cleared_bump_history_revision_while_normal_deltas_do_not() 
                 Some(state.history_revision.as_ref()),
                 Some(state.upstream.as_ref()),
                 Some(state.disconnect_mark.as_ref()),
+                Some(state.fence_watch.as_ref()),
                 &connected_frame.to_string(),
             );
             relay(

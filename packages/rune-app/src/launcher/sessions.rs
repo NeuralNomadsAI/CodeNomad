@@ -1381,10 +1381,17 @@ fn bind_at(
     if let Some(l) = s.screen.launcher_mut() {
         l.visits
             .record(&b.session, visit, l.listed_sessions.contains(&b.session));
+        let mut sessions_changed = false;
         if let Some(row) = l.sessions.iter_mut().find(|row| row.id == b.session) {
-            row.title.clone_from(&title);
+            if row.title != title {
+                row.title.clone_from(&title);
+                sessions_changed = true;
+            }
         } else if let Some(row) = l.linked.rows.iter_mut().find(|row| row.id == b.session) {
-            row.title.clone_from(&title);
+            if row.title != title {
+                row.title.clone_from(&title);
+                sessions_changed = true;
+            }
         } else {
             insert_opened_by_activity(
                 &mut l.sessions,
@@ -1395,6 +1402,9 @@ fn bind_at(
                 l.connection.as_ref(),
                 l.project.as_ref(),
             );
+            sessions_changed = true;
+        }
+        if sessions_changed {
             l.bump_sessions_revision();
         }
     }

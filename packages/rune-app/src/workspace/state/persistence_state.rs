@@ -112,9 +112,15 @@ impl Ui {
         if let Some(store) = &self.persistence.store {
             store.watch_openings(self.openings.clone());
         }
+        let stashed_key = stashed.map(|s| (s.tab_key.as_str(), s.project.id.as_str()));
+        let same_stashed = self
+            .staged_stashed
+            .as_ref()
+            .map(|(k, p)| (k.as_str(), p.as_str()))
+            == stashed_key;
         if self.persistence.read_error
             || !self.ready
-            || (stashed.is_none() && self.staged_revision == Some(self.revision))
+            || (self.staged_revision == Some(self.revision) && same_stashed)
         {
             return;
         }
@@ -122,49 +128,50 @@ impl Ui {
             return;
         };
         #[cfg(not(target_arch = "wasm32"))]
-        if stashed.is_none() {
+        {
             if self.persistence.suppresses_snapshot(self.revision) {
                 store.stage(&[], &[]);
             } else {
                 store.stage_pending();
             }
             self.staged_revision = Some(self.revision);
-            return;
+            self.staged_stashed = stashed.map(|s| (s.tab_key.clone(), s.project.id.clone()));
         }
-        let mut records: Vec<_> = self
-            .entries
-            .iter()
-            .filter_map(|e| {
-                Some((
-                    e.binding.as_ref()?.base.clone(),
-                    e.project.as_ref()?.id.clone(),
-                ))
-            })
-            .collect();
-        if let Some(stashed) = stashed {
-            records.push((stashed.backend.base.clone(), stashed.project.id.clone()));
-        }
-        if self.persistence.suppresses_snapshot(self.revision) {
-            store.stage(&[], &records);
-            if stashed.is_none() {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut records: Vec<_> = self
+                .entries
+                .iter()
+                .filter_map(|e| {
+                    Some((
+                        e.binding.as_ref()?.base.clone(),
+                        e.project.as_ref()?.id.clone(),
+                    ))
+                })
+                .collect();
+            if let Some(stashed) = stashed {
+                records.push((stashed.backend.base.clone(), stashed.project.id.clone()));
+            }
+            if self.persistence.suppresses_snapshot(self.revision) {
+                store.stage(&[], &records);
                 self.staged_revision = Some(self.revision);
-            }
-            return;
-        }
-        let bytes = match super::super::encode_for_save(&self.snapshot_with_stashed(stashed)) {
-            Ok((bytes, partial)) => {
-                self.persistence.partial = partial;
-                bytes
-            }
-            Err(_) => {
-                store.stage(&[], &[]);
-                self.persistence.write_error = true;
+                self.staged_stashed = stashed.map(|s| (s.tab_key.clone(), s.project.id.clone()));
                 return;
             }
-        };
-        store.stage(&bytes, &records);
-        if stashed.is_none() {
+            let bytes = match super::super::encode_for_save(&self.snapshot_with_stashed(stashed)) {
+                Ok((bytes, partial)) => {
+                    self.persistence.partial = partial;
+                    bytes
+                }
+                Err(_) => {
+                    store.stage(&[], &[]);
+                    self.persistence.write_error = true;
+                    return;
+                }
+            };
+            store.stage(&bytes, &records);
             self.staged_revision = Some(self.revision);
+            self.staged_stashed = stashed.map(|s| (s.tab_key.clone(), s.project.id.clone()));
         }
     }
 

@@ -1,4 +1,4 @@
-use super::{Backend, Launcher, Project, Reply, State, TextEdit, Tx};
+use super::{Backend, Launcher, Project, Reply, State, TextEdit, Tx, VersionMeta};
 use codenomad_client::{Receiver, bounded};
 
 pub(super) enum RenewOutcome {
@@ -6,6 +6,7 @@ pub(super) enum RenewOutcome {
         backend: Box<Backend>,
         projects: Option<Vec<Project>>,
         server_id: String,
+        version_meta: Option<VersionMeta>,
     },
     Denied,
     Transient,
@@ -154,8 +155,18 @@ pub(super) async fn finish_pairing(
     expected_server: Option<String>,
     store_dir: Option<std::path::PathBuf>,
 ) -> codenomad_client::history::Result<Reply> {
-    let server_id = match paired.backend.attest_server().await {
-        Ok(id) => id,
+    let (attested, projects) = if expected_server.is_none() {
+        let (attested, projects) = codenomad_client::runtime::zip(
+            paired.backend.attest_server_meta(),
+            paired.backend.projects(),
+        )
+        .await;
+        (attested, Some(projects))
+    } else {
+        (paired.backend.attest_server_meta().await, None)
+    };
+    let (server_id, meta) = match attested {
+        Ok(attested) => attested,
         Err(err) if codenomad_client::http::authentication_expired(&err) => {
             return Ok(Reply::ConnectFailed {
                 error: "remoteBrowse.pairingExpired",
@@ -178,7 +189,11 @@ pub(super) async fn finish_pairing(
             clear_saved_pairing: false,
         });
     }
-    let projects = match paired.backend.projects().await {
+    let projects = match projects {
+        Some(projects) => projects,
+        None => paired.backend.projects().await,
+    };
+    let projects = match projects {
         Ok(projects) => projects,
         Err(err) if codenomad_client::http::authentication_expired(&err) => {
             return Ok(Reply::ConnectFailed {
@@ -202,7 +217,12 @@ pub(super) async fn finish_pairing(
     ) {
         let _ = crate::platform::paired_device::save(store_dir.as_deref(), &saved);
     }
-    Ok(Reply::Connected(paired.backend, projects, server_id))
+    Ok(Reply::Connected(
+        paired.backend,
+        projects,
+        server_id,
+        VersionMeta::from_json(&meta),
+    ))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -250,8 +270,16 @@ fn start_saved_pairing_job(
                 clear_saved_pairing: true,
             });
         };
-        let server_id = match backend.attest_server().await {
-            Ok(id) => id,
+        let (attested, projects) = if expected_server.is_none() {
+            let (attested, projects) =
+                codenomad_client::runtime::zip(backend.attest_server_meta(), backend.projects())
+                    .await;
+            (attested, Some(projects))
+        } else {
+            (backend.attest_server_meta().await, None)
+        };
+        let (server_id, meta) = match attested {
+            Ok(attested) => attested,
             Err(err) if codenomad_client::http::authentication_expired(&err) => {
                 if let Ok(status) = backend.auth_status_details().await
                     && !status.authenticated
@@ -288,7 +316,11 @@ fn start_saved_pairing_job(
                 clear_saved_pairing: false,
             });
         }
-        let projects = match backend.projects().await {
+        let projects = match projects {
+            Some(projects) => projects,
+            None => backend.projects().await,
+        };
+        let projects = match projects {
             Ok(projects) => projects,
             Err(err) if codenomad_client::http::authentication_expired(&err) => {
                 if let Ok(status) = backend.auth_status_details().await
@@ -319,7 +351,12 @@ fn start_saved_pairing_job(
                 });
             }
         };
-        Ok(Reply::Connected(backend, projects, server_id))
+        Ok(Reply::Connected(
+            backend,
+            projects,
+            server_id,
+            VersionMeta::from_json(&meta),
+        ))
     });
 }
 
@@ -629,8 +666,15 @@ pub fn connect(s: &mut State, _: &mut Tx) {
             }
             Err(err) => return Err(err),
         };
-        let server_id = match b.attest_server().await {
-            Ok(id) => id,
+        let (attested, projects) = if expected_server.is_none() {
+            let (attested, projects) =
+                codenomad_client::runtime::zip(b.attest_server_meta(), b.projects()).await;
+            (attested, Some(projects))
+        } else {
+            (b.attest_server_meta().await, None)
+        };
+        let (server_id, meta) = match attested {
+            Ok(attested) => attested,
             Err(err) if codenomad_client::http::authentication_expired(&err) => {
                 if let Ok(status) = b.auth_status_details().await
                     && !status.authenticated
@@ -654,7 +698,11 @@ pub fn connect(s: &mut State, _: &mut Tx) {
         if expected_server.is_some_and(|expected| expected != server_id) {
             return Err("Server identity changed during authentication".into());
         }
-        let projects = match b.projects().await {
+        let projects = match projects {
+            Some(projects) => projects,
+            None => b.projects().await,
+        };
+        let projects = match projects {
             Ok(projects) => projects,
             Err(err) if codenomad_client::http::authentication_expired(&err) => {
                 if let Ok(status) = b.auth_status_details().await
@@ -676,7 +724,12 @@ pub fn connect(s: &mut State, _: &mut Tx) {
             }
             Err(err) => return Err(err),
         };
-        Ok(Reply::Connected(b, projects, server_id))
+        Ok(Reply::Connected(
+            b,
+            projects,
+            server_id,
+            VersionMeta::from_json(&meta),
+        ))
     });
 }
 
@@ -729,11 +782,11 @@ pub(super) fn start_managed_renewal(l: &mut Launcher, expired: &Backend) -> bool
             backend.client.require_attestation();
             // Keep the same renewed cookie across bounded attestation retries if /api/meta's
             // response was lost after the server already marked the cookie delivered.
-            let mut server_id = None;
+            let mut attested = None;
             for attempt in 0..MAX_ATTEST_ATTEMPTS {
-                match backend.attest_server().await {
-                    Ok(id) => {
-                        server_id = Some(id);
+                match backend.attest_server_meta().await {
+                    Ok(meta) => {
+                        attested = Some(meta);
                         break;
                     }
                     Err(err) if codenomad_client::http::authentication_expired(&err) => {
@@ -746,7 +799,7 @@ pub(super) fn start_managed_renewal(l: &mut Launcher, expired: &Backend) -> bool
                     Err(_) => return RenewOutcome::Transient,
                 }
             }
-            let Some(server_id) = server_id else {
+            let Some((server_id, meta)) = attested else {
                 return RenewOutcome::Transient;
             };
             if expected_server.is_some_and(|expected| expected != server_id) {
@@ -768,6 +821,7 @@ pub(super) fn start_managed_renewal(l: &mut Launcher, expired: &Backend) -> bool
                 backend: Box::new(backend),
                 projects,
                 server_id,
+                version_meta: VersionMeta::from_json(&meta),
             }
         }
         .await;
@@ -804,6 +858,7 @@ pub(super) fn poll_managed_renewal(s: &mut State, selected: Option<String>, tx: 
             backend,
             projects,
             server_id,
+            version_meta,
         } => {
             if let Some(l) = s.screen.launcher_mut() {
                 l.managed_renewal_failed_for = None;
@@ -811,7 +866,15 @@ pub(super) fn poll_managed_renewal(s: &mut State, selected: Option<String>, tx: 
                 l.projects_stale = projects.is_none();
                 l.error = projects.is_none().then_some("rune.list_error");
             }
-            super::apply_connected(s, *backend, projects, server_id, selected, tx);
+            super::apply_connected_with_meta(
+                s,
+                *backend,
+                projects,
+                server_id,
+                version_meta,
+                selected,
+                tx,
+            );
         }
         RenewOutcome::Transient => {
             let retried = s.screen.launcher_mut().is_some_and(|l| {
@@ -849,9 +912,19 @@ pub fn refresh_projects(s: &mut State) {
         }
         if let Some(backend) = l.connection.clone() {
             l.job("rune.list_error", async move {
-                let server_id = backend.attest_server().await?;
-                let projects = backend.projects().await?;
-                Ok(Reply::Connected(backend, projects, server_id))
+                let (attested, projects) = codenomad_client::runtime::zip(
+                    backend.attest_server_meta(),
+                    backend.projects(),
+                )
+                .await;
+                let (server_id, meta) = attested?;
+                let projects = projects?;
+                Ok(Reply::Connected(
+                    backend,
+                    projects,
+                    server_id,
+                    VersionMeta::from_json(&meta),
+                ))
             });
         }
         return;
@@ -953,9 +1026,19 @@ pub(super) fn poll_boot(l: &mut Launcher) -> bool {
                 backend.client.require_attestation();
                 l.connection = Some(backend.clone());
                 l.job("rune.list_error", async move {
-                    let server_id = backend.attest_server().await?;
-                    let projects = backend.projects().await?;
-                    Ok(Reply::Connected(backend, projects, server_id))
+                    let (attested, projects) = codenomad_client::runtime::zip(
+                        backend.attest_server_meta(),
+                        backend.projects(),
+                    )
+                    .await;
+                    let (server_id, meta) = attested?;
+                    let projects = projects?;
+                    Ok(Reply::Connected(
+                        backend,
+                        projects,
+                        server_id,
+                        VersionMeta::from_json(&meta),
+                    ))
                 });
             }
             Err(_) => l.error = Some("rune.connect_error"),

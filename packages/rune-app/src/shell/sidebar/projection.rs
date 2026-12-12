@@ -36,7 +36,9 @@ struct ProjectionKey {
     show_search: bool,
     selected_id: Option<String>,
     active_chat_id: Option<String>,
-    catalogue_hash: u64,
+    sessions_revision: u64,
+    sessions_len: usize,
+    linked_len: usize,
     archived_version: u64,
     children_version: u64,
     favorites_version: u64,
@@ -421,21 +423,6 @@ fn collect_filter_candidates(
     }
 }
 
-fn hash_catalogue(l: &launcher::Launcher) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    l.sessions.len().hash(&mut hasher);
-    for row in &l.sessions {
-        row.id.hash(&mut hasher);
-        row.title.hash(&mut hasher);
-    }
-    l.linked.rows.len().hash(&mut hasher);
-    for row in &l.linked.rows {
-        row.id.hash(&mut hasher);
-        row.title.hash(&mut hasher);
-    }
-    hasher.finish()
-}
-
 fn hash_worktree_options(options: &[WorktreeOption]) -> u64 {
     let mut hasher = DefaultHasher::new();
     options.len().hash(&mut hasher);
@@ -503,7 +490,9 @@ pub(super) fn visible_rows_with_options(
         show_search: l.show_search,
         selected_id: selected_id.map(str::to_owned),
         active_chat_id: active_chat_id.map(str::to_owned),
-        catalogue_hash: hash_catalogue(l),
+        sessions_revision: l.sessions_revision,
+        sessions_len: l.sessions.len(),
+        linked_len: l.linked.rows.len(),
         archived_version: backend.map_or(0, |b| b.archived_sessions_version()),
         children_version: backend.map_or(0, |b| b.session_children_version()),
         favorites_version: session_actions::favorites_version(s),

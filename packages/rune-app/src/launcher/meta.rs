@@ -42,6 +42,10 @@ fn fetch(s: &mut State, backend: crate::backend::Backend, delay_ms: u64) {
 }
 
 pub(super) fn sync(s: &mut State) -> bool {
+    sync_with_attested(s, None)
+}
+
+pub(super) fn sync_with_attested(s: &mut State, attested: Option<VersionMeta>) -> bool {
     let backend = update_backend(s).filter(|_| {
         s.screen
             .launcher()
@@ -79,7 +83,21 @@ pub(super) fn sync(s: &mut State) -> bool {
             ..Refresh::default()
         };
         if let Some(backend) = backend {
-            fetch(s, backend, 0);
+            if let Some(meta) = attested {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let _ = s
+                        .desktop_updates
+                        .observe_feed(meta.update_feed.as_deref(), true);
+                }
+                if let Some(delay) =
+                    next_refresh_delay_ms(Some(&meta), false, &mut s.version_refresh.retry_count)
+                {
+                    fetch(s, backend, delay);
+                }
+            } else {
+                fetch(s, backend, 0);
+            }
         }
         return true;
     }
@@ -334,6 +352,49 @@ fn multi_backend_toggle_reprobes_meta_without_clobbering_current_meta() {
         s.screen.launcher().unwrap().version_meta.as_ref(),
         Some(&initial)
     );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn attested_meta_avoids_redundant_immediate_fetch_until_multi_backend_changes() {
+    let mut s = crate::init();
+    let mut launcher = super::Launcher::fixture();
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    launcher.connection = Some(backend);
+    launcher.connection_generation = 1;
+    let attested = VersionMeta {
+        server_version: Some("2.0.0".into()),
+        servers_usable: Some(true),
+        local_request: Some(true),
+        ..Default::default()
+    };
+    launcher.version_meta = Some(attested.clone());
+    s.screen = crate::Screen::Launcher(Box::new(launcher));
+    crate::settings::fixture_config_doc(
+        &mut s,
+        serde_json::json!({ "settings": { "multiBackend": false } }),
+    );
+
+    assert!(sync_with_attested(&mut s, Some(attested.clone())));
+    assert!(
+        s.version_refresh.flight.is_none(),
+        "attested meta without update feed must skip redundant immediate /api/meta fetch"
+    );
+    assert!(
+        !sync(&mut s),
+        "subsequent poll sync must not start a redundant /api/meta fetch"
+    );
+    assert!(s.version_refresh.flight.is_none());
+
+    crate::settings::fixture_config_doc(
+        &mut s,
+        serde_json::json!({ "settings": { "multiBackend": true } }),
+    );
+    assert!(
+        sync(&mut s),
+        "toggling multiBackend must still re-probe /api/meta"
+    );
+    assert!(s.version_refresh.flight.is_some());
 }
 
 #[cfg(test)]

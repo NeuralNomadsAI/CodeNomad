@@ -45,6 +45,7 @@ pub(super) fn stash(s: &mut State) {
             l.sidecar_catalog.reset();
             entry.selected_server = crate::launcher::saved_server::capture(l);
             entry.project = l.project.clone();
+            let had_rows = !l.sessions.is_empty() || !l.linked.rows.is_empty();
             entry.sessions = std::mem::take(&mut l.sessions);
             entry.listed_sessions = std::mem::take(&mut l.listed_sessions);
             entry.creation_uncertain = l.creation_uncertain;
@@ -53,6 +54,9 @@ pub(super) fn stash(s: &mut State) {
             l.adopt_recovered_for = None;
             entry.next = l.next.take();
             entry.linked = std::mem::take(&mut l.linked);
+            if had_rows {
+                l.bump_sessions_revision();
+            }
             entry.consumed_cursors = std::mem::take(&mut l.consumed_cursors);
             entry.visits = std::mem::take(&mut l.visits);
             entry.sidebar_edits = Some((

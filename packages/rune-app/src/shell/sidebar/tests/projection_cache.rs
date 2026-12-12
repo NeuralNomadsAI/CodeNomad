@@ -342,13 +342,15 @@ fn projection_cache_invalidates_on_pending_forget_confirmed_absent_selection_ren
         l.project = Some(project.clone());
         l.sessions = sessions_copy;
     }
+    let mut pad = 0usize;
     while workspace::session_status_version(&s) + 1 < tab0_status_v {
         workspace::fixture_session_marker(
             &mut s,
-            "ses_main",
+            &format!("ses_pad_{pad}"),
             None,
             workspace::SessionRowStatus::Working,
         );
+        pad += 1;
     }
     workspace::fixture_session_marker(
         &mut s,
@@ -454,5 +456,133 @@ fn rows_mark_read_short_circuits_when_tree_has_no_clearable_badges() {
         workspace::session_badge_state(&rt.state, "second"),
         Some(workspace::SessionRowStatus::Idle),
         "unrelated sibling badge must remain untouched"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn bind_title_update_bumps_sessions_revision_and_invalidates_projection_cache() {
+    let mut s = ready_project_state();
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let backend_root = test_backend(&project.id, "ses_root");
+    let backend_linked = test_backend(&project.id, "ses_linked");
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(backend_root.clone());
+        l.sessions = vec![Session {
+            id: "ses_root".into(),
+            title: "Root Old".into(),
+        }];
+        l.linked.rows = vec![Session {
+            id: "ses_linked".into(),
+            title: "Linked Old".into(),
+        }];
+        l.bump_sessions_revision();
+    }
+
+    let rows = |s: &crate::State| visible_rows_with_options(s, s.screen.launcher().unwrap(), &[]);
+    let mut tx = Tx::default();
+
+    // 1. Bind `ses_root` once so `selected_id` and `active_chat_id` stay unchanged on re-bind.
+    crate::launcher::bind_for_test(
+        &mut s,
+        backend_root.clone(),
+        "Root Old".into(),
+        None,
+        "root",
+        &mut tx,
+    );
+    let (before_root, _) = rows(&s);
+    assert_eq!(
+        before_root
+            .iter()
+            .find(|r| r.id == "ses_root")
+            .unwrap()
+            .title,
+        "Root Old"
+    );
+    let rev_before_root = s.screen.launcher().unwrap().sessions_revision;
+
+    crate::launcher::bind_for_test(
+        &mut s,
+        backend_root,
+        "Root New".into(),
+        None,
+        "root",
+        &mut tx,
+    );
+    assert!(
+        s.screen.launcher().unwrap().sessions_revision > rev_before_root,
+        "bind updating a session title in l.sessions must bump sessions_revision"
+    );
+    let (after_root, _) = rows(&s);
+    assert!(
+        !Rc::ptr_eq(&before_root, &after_root),
+        "bind title change in l.sessions must invalidate ProjectionCache"
+    );
+    assert_eq!(
+        after_root.iter().find(|r| r.id == "ses_root").unwrap().title,
+        "Root New"
+    );
+
+    // 2. Same check for a linked worktree session in `l.linked.rows`.
+    crate::launcher::bind_for_test(
+        &mut s,
+        backend_linked.clone(),
+        "Linked Old".into(),
+        None,
+        "wt",
+        &mut tx,
+    );
+    let (before_linked, _) = rows(&s);
+    assert_eq!(
+        before_linked
+            .iter()
+            .find(|r| r.id == "ses_linked")
+            .unwrap()
+            .title,
+        "Linked Old"
+    );
+    let rev_before_linked = s.screen.launcher().unwrap().sessions_revision;
+
+    crate::launcher::bind_for_test(
+        &mut s,
+        backend_linked.clone(),
+        "Linked New".into(),
+        None,
+        "wt",
+        &mut tx,
+    );
+    let rev_after_linked = s.screen.launcher().unwrap().sessions_revision;
+    assert!(
+        rev_after_linked > rev_before_linked,
+        "bind updating a session title in l.linked.rows must bump sessions_revision"
+    );
+    let (after_linked, _) = rows(&s);
+    assert!(
+        !Rc::ptr_eq(&before_linked, &after_linked),
+        "bind title change in l.linked.rows must invalidate ProjectionCache"
+    );
+    assert_eq!(
+        after_linked
+            .iter()
+            .find(|r| r.id == "ses_linked")
+            .unwrap()
+            .title,
+        "Linked New"
+    );
+
+    // Re-binding with an unchanged title must not spuriously bump `sessions_revision`.
+    crate::launcher::bind_for_test(
+        &mut s,
+        backend_linked,
+        "Linked New".into(),
+        None,
+        "wt",
+        &mut tx,
+    );
+    assert_eq!(
+        s.screen.launcher().unwrap().sessions_revision,
+        rev_after_linked
     );
 }

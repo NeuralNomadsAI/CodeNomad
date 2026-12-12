@@ -25,6 +25,7 @@ pub(super) struct Mentions {
     pub(super) catalog: Vec<Item>,
     pub(super) files: Vec<Item>,
     pub(super) catalog_read: Option<Read>,
+    catalog_loaded: bool,
     catalog_dirty: bool,
     pub(super) file_read: Option<Read>,
     catalog_error: bool,
@@ -33,13 +34,25 @@ pub(super) struct Mentions {
 
 impl Mentions {
     pub(super) fn reset(&mut self) {
-        self.catalog.clear();
         self.files.clear();
         self.catalog_read = None;
         self.catalog_dirty = false;
         self.file_read = None;
         self.catalog_error = false;
         self.file_error = false;
+    }
+
+    pub(super) fn invalidate_catalog(&mut self) {
+        self.catalog_loaded = false;
+        if self.catalog_read.is_some() {
+            self.catalog_dirty = true;
+        }
+    }
+
+    pub(super) fn reuse_checkout(&mut self, previous: Self) {
+        self.directory = previous.directory;
+        self.catalog = previous.catalog;
+        self.catalog_loaded = previous.catalog_loaded;
     }
 
     pub(super) fn loading(&self) -> bool {
@@ -58,16 +71,20 @@ impl Mentions {
         reads: &Reads,
         wake: &Waker,
     ) {
-        self.files.clear();
+        if opening || backend.is_none() {
+            self.files.clear();
+        }
         self.file_read = None;
         self.file_error = false;
         let Some(backend) = backend else { return };
-        if opening {
+        if opening && (!self.catalog_loaded || self.catalog_error) {
             self.catalogue_changed(Some(backend), reads, wake);
         }
         self.file_read = Some(Read::start(
             backend,
-            self.directory.clone(),
+            self.directory
+                .clone()
+                .or_else(|| backend.session_directory.clone()),
             Lookup::Files(text.into()),
             reads,
             wake,
@@ -80,6 +97,7 @@ impl Mentions {
         reads: &Reads,
         wake: &Waker,
     ) {
+        self.catalog_loaded = false;
         if self.catalog_read.is_some() {
             self.catalog_dirty = true;
         } else if let Some(backend) = backend {
@@ -97,7 +115,10 @@ impl Mentions {
             } else {
                 self.observe(&reply);
                 self.catalog_error = reply.error;
-                if !reply.error || self.catalog.is_empty() {
+                if !reply.error {
+                    self.catalog = reply.items;
+                    self.catalog_loaded = true;
+                } else if self.catalog.is_empty() {
                     self.catalog = reply.items;
                 }
             }

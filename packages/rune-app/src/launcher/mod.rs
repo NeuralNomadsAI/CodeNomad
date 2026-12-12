@@ -41,6 +41,8 @@ mod sessions;
 pub(crate) mod sidecar_catalog;
 mod stream;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use sessions::bind as bind_for_test;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind_restored as bind_restored_for_test;
 #[cfg(test)]
 pub(crate) use sessions::fixture_pending_selection;
@@ -79,9 +81,11 @@ pub(crate) use menus::{
     remove_sidecar_recent, rename_recent,
 };
 pub(crate) use placement::place;
+#[cfg(test)]
 use poll::apply_connected;
 #[cfg(test)]
 pub(crate) use poll::apply_connected_for_test;
+use poll::apply_connected_with_meta;
 pub use poll::poll;
 pub(crate) use poll::session_loaded;
 pub use projects::{choose_project, open, open_temporary_folder, restore};
@@ -263,11 +267,12 @@ pub struct Launcher {
     wake: rune::Waker,
 }
 enum Reply {
-    Connected(Backend, Vec<Project>, String),
+    Connected(Backend, Vec<Project>, String, Option<VersionMeta>),
     SavedServerConnected(
         Backend,
         Vec<Project>,
         String,
+        Option<VersionMeta>,
         Option<Vec<serde_json::Value>>,
     ),
     SavedServerForgotten,

@@ -43,6 +43,43 @@ impl Handle {
         (Self::test(jobs, stop, results), stop_rx)
     }
     #[cfg(test)]
+    pub(crate) fn test_connected_for_session(session_id: &str) -> (Self, Box<dyn std::any::Any>) {
+        let (jobs, jobs_rx) = bounded(8);
+        let (permissions, perms_rx) = bounded(8);
+        let (forms, forms_rx) = bounded(8);
+        let (session_forms, session_forms_rx) = bounded(8);
+        let (catalog, catalog_rx) = bounded(8);
+        let (stop, stop_rx) = bounded(1);
+        let (results_tx, results) = bounded(4);
+        let handle = Self {
+            connection: None,
+            workspace_id: None,
+            session_id: session_id.to_owned(),
+            jobs,
+            permissions,
+            permission_mutations: None,
+            forms,
+            session_forms: Some(session_forms),
+            form_mutations: None,
+            catalog,
+            stop,
+            results,
+        };
+        (
+            handle,
+            Box::new((
+                jobs_rx,
+                perms_rx,
+                forms_rx,
+                session_forms_rx,
+                catalog_rx,
+                stop_rx,
+                results_tx,
+            )),
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_for_session(session_id: &str) -> Self {
         let (jobs, _) = bounded(1);
         let (stop, _) = bounded(1);

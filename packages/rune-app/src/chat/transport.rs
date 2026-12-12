@@ -229,25 +229,44 @@ async fn authenticate_and_run_bound(
 ) {
     let result = target.authenticate(&password, token.as_deref()).await;
     drop((password, token));
-    #[cfg(not(target_arch = "wasm32"))]
-    if result.is_ok() && target.attest_server().await.is_err() {
-        // Keep the admitted cookie for Retry; the startup token was single-use.
-        publish(&out, &wake, Event::authentication_required(target)).await;
-        return;
-    }
     match result {
-        Ok(()) => match target.prompt_directory().await {
-            Ok(directory) => {
-                target.session_directory = Some(directory);
-                run_bound(Ok(target), out, input, wake, reading, None, None).await;
+        Ok(()) => {
+            #[cfg(not(target_arch = "wasm32"))]
+            let directory = if reading.is_some() {
+                let (attested, directory) = codenomad_client::runtime::zip(
+                    target.attest_server(),
+                    target.prompt_directory(),
+                )
+                .await;
+                if attested.is_err() {
+                    // Keep the admitted cookie for Retry; the startup token was single-use.
+                    publish(&out, &wake, Event::authentication_required(target)).await;
+                    return;
+                }
+                directory
+            } else {
+                if target.attest_server().await.is_err() {
+                    // Keep the admitted cookie for Retry; the startup token was single-use.
+                    publish(&out, &wake, Event::authentication_required(target)).await;
+                    return;
+                }
+                target.prompt_directory().await
+            };
+            #[cfg(target_arch = "wasm32")]
+            let directory = target.prompt_directory().await;
+            match directory {
+                Ok(directory) => {
+                    target.session_directory = Some(directory);
+                    run_bound(Ok(target), out, input, wake, reading, None, None).await;
+                }
+                Err(error) if codenomad_client::http::authentication_expired(&error) => {
+                    publish(&out, &wake, Event::authentication_required(target)).await;
+                    drop(out);
+                    wake();
+                }
+                Err(error) => run_bound(Err(error), out, input, wake, None, None, None).await,
             }
-            Err(error) if codenomad_client::http::authentication_expired(&error) => {
-                publish(&out, &wake, Event::authentication_required(target)).await;
-                drop(out);
-                wake();
-            }
-            Err(error) => run_bound(Err(error), out, input, wake, None, None, None).await,
-        },
+        }
         Err(error) if codenomad_client::http::authentication_expired(&error) => {
             publish(&out, &wake, Event::authentication_required(target)).await;
             drop(out);

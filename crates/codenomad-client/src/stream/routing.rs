@@ -72,6 +72,7 @@ pub(super) async fn dispatch_marked(
             Some(state.history_revision.as_ref()),
             Some(state.upstream.as_ref()),
             Some(state.disconnect_mark.as_ref()),
+            Some(state.fence_watch.as_ref()),
             &value,
         )
     };

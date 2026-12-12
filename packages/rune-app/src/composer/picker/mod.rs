@@ -127,11 +127,19 @@ impl Picker {
             self.backend = Some(backend);
             return;
         }
+        let same_checkout = self
+            .backend
+            .as_ref()
+            .is_some_and(|prev| prev.same_checkout(&backend));
         let intent = self.commands.intent.take();
+        let previous_mentions = same_checkout.then(|| std::mem::take(&mut self.mentions));
         *self = Self {
             backend: Some(backend),
             ..Self::default()
         };
+        if let Some(previous) = previous_mentions {
+            self.mentions.reuse_checkout(previous);
+        }
         self.commands.intent = intent;
     }
 
@@ -140,6 +148,7 @@ impl Picker {
         self.commands = previous.commands;
         self.skip_initial_command_refresh = self.commands_settled() || self.commands.loading();
         self.commands.intent = intent;
+        self.mentions.reuse_checkout(previous.mentions);
         self.backend = Some(backend.clone());
     }
 
@@ -172,6 +181,8 @@ impl Picker {
         if self.open() && !self.slash() {
             self.mentions
                 .catalogue_changed(self.backend.as_ref(), reads, wake);
+        } else {
+            self.mentions.invalidate_catalog();
         }
     }
 

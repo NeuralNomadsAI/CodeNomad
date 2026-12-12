@@ -17,6 +17,28 @@ impl Ui {
         self.sync_pending_known();
     }
 
+    pub(crate) fn is_reading(&self) -> bool {
+        self.reading
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_refresh_state(&self) -> (bool, bool, u64, u64) {
+        (
+            self.reading,
+            self.trailing.is_some(),
+            self.permissions_lane.generation,
+            self.forms_lane.generation,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_finish_session_read(&mut self, known: bool, running: bool) {
+        self.reading = false;
+        self.trailing = None;
+        self.known = known;
+        self.running = running;
+    }
+
     pub(crate) fn is_scope_missing(&self) -> bool {
         self.scope_missing
     }
@@ -645,7 +667,8 @@ impl Ui {
     }
 
     pub(crate) fn observe_running(&mut self, running: bool) {
-        let refresh = !self.known || self.running != running;
+        let changed = self.running != running;
+        let refresh = (!self.known && !(self.online && self.reading)) || changed;
         self.running = running;
         self.activity_during_job |= self.reading || self.busy;
         if refresh {

@@ -399,15 +399,21 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
 
 pub(super) fn apply_renamed_title(s: &mut State, session_id: &str, title: &str) {
     if let Some(l) = s.screen.launcher_mut() {
+        let mut catalogue_changed = false;
         for row in &mut l.sessions {
-            if row.id == session_id {
+            if row.id == session_id && row.title != title {
                 row.title = title.to_owned();
+                catalogue_changed = true;
             }
         }
         for row in &mut l.linked.rows {
-            if row.id == session_id {
+            if row.id == session_id && row.title != title {
                 row.title = title.to_owned();
+                catalogue_changed = true;
             }
+        }
+        if catalogue_changed {
+            l.bump_sessions_revision();
         }
         for row in &mut l.search_results.rows {
             if row.id == session_id {

@@ -173,6 +173,7 @@ struct SubscriberSignals {
     history_revision: Option<Arc<std::sync::atomic::AtomicU64>>,
     upstream: Option<Arc<std::sync::atomic::AtomicBool>>,
     disconnect_mark: Option<Arc<std::sync::atomic::AtomicU64>>,
+    fence_watch: Option<Arc<super::FenceWatch>>,
 }
 
 struct Subscriber {
@@ -346,6 +347,7 @@ impl Subscriber {
                 self.signals.history_revision.as_deref(),
                 self.signals.upstream.as_deref(),
                 self.signals.disconnect_mark.as_deref(),
+                self.signals.fence_watch.as_deref(),
                 data,
             )
         } else {
@@ -356,6 +358,9 @@ impl Subscriber {
     fn note_inbox_skipped(&self) -> u64 {
         if let Some(rev) = &self.signals.history_revision {
             rev.fetch_add(1, SeqCst);
+            if let Some(watch) = &self.signals.fence_watch {
+                watch.notify();
+            }
         }
         self.signals
             .inbox
@@ -1050,9 +1055,18 @@ pub(crate) struct Hub {
     next_connection: AtomicU64,
     location_revisions: Mutex<LocationRevisions>,
     window_watches: Mutex<Vec<(String, String, crate::Sender<()>)>>,
+    fence_watch: super::FenceWatch,
 }
 
 impl Hub {
+    pub(crate) fn subscribe_fence(&self) -> crate::Receiver<()> {
+        self.fence_watch.subscribe()
+    }
+
+    pub(crate) fn notify_fence(&self) {
+        self.fence_watch.notify();
+    }
+
     pub(crate) fn watch_window(&self, workspace: &str, session: &str) -> crate::Receiver<()> {
         let (send, receive) = crate::bounded(1);
         let mut watches = self.window_watches.lock().unwrap();
@@ -1156,6 +1170,7 @@ impl Hub {
         rev.placement_gap = rev.placement_gap.wrapping_add(1);
         drop(rev);
         self.window_watches.lock().unwrap().clear();
+        self.fence_watch.notify();
     }
 
     fn note_history_change(&self, workspace: &str, session: &str) {
@@ -1177,6 +1192,7 @@ impl Hub {
             .lock()
             .unwrap()
             .retain(|(ws, id, _)| ws != workspace || session.is_some_and(|session| id != session));
+        self.fence_watch.notify();
     }
 
     pub(crate) fn history_revision(&self, workspace: &str, session: &str) -> u64 {
@@ -1540,6 +1556,7 @@ pub(super) async fn read_shared(
             .catalogue
             .is_none()
             .then(|| state.disconnect_mark.clone()),
+        fence_watch: state.catalogue.is_none().then(|| state.fence_watch.clone()),
     };
     enum SubscribeStep {
         Ready(Subscription),

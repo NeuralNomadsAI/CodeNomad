@@ -228,9 +228,12 @@ pub fn restore(s: &mut State, saved: crate::workspace::Workspace) {
     };
     l.job("rune.restore_error", async move {
         let opening = pending.create(&saved.folder).await?;
-        let rows = backend.sessions(&opening.project, None).await?;
-        let bound = bind_saved_session(&backend, &opening.project, &saved).await?;
-        Ok(Reply::Opened(opening, rows, bound))
+        let (rows, bound) = codenomad_client::runtime::zip(
+            backend.sessions(&opening.project, None),
+            bind_saved_session(&backend, &opening.project, &saved),
+        )
+        .await;
+        Ok(Reply::Opened(opening, rows?, bound?))
     });
     l.pending_restore_intent = Some(intent);
 }
@@ -258,9 +261,12 @@ pub(crate) fn restore_opened(s: &mut State, project: Project, saved: crate::work
         return;
     }
     l.job("rune.restore_error", async move {
-        let rows = backend.sessions(&project, None).await?;
-        let bound = bind_saved_session(&backend, &project, &saved).await?;
-        Ok(Reply::RestoredProject(project, rows, bound))
+        let (rows, bound) = codenomad_client::runtime::zip(
+            backend.sessions(&project, None),
+            bind_saved_session(&backend, &project, &saved),
+        )
+        .await;
+        Ok(Reply::RestoredProject(project, rows?, bound?))
     });
     l.pending_restore_intent = Some(intent);
 }

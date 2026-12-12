@@ -39,6 +39,32 @@ mod browser;
 
 pub(super) type SessionDeletedHook = Arc<(Arc<dyn Fn() + Send + Sync>, AtomicBool)>;
 
+#[derive(Default)]
+pub(crate) struct FenceWatch(std::sync::Mutex<Vec<Sender<()>>>);
+
+impl FenceWatch {
+    /// Register a one-shot wakeup receiver before checking fence predicates so concurrent
+    /// invalidations cannot be missed.
+    pub(crate) fn subscribe(&self) -> crate::Receiver<()> {
+        let (tx, rx) = crate::bounded(1);
+        let mut waiters = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        waiters.retain(|waiter| !waiter.is_closed());
+        waiters.push(tx);
+        rx
+    }
+
+    pub(crate) fn notify(&self) {
+        let waiters = {
+            let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.is_empty() {
+                return;
+            }
+            std::mem::take(&mut *guard)
+        };
+        drop(waiters);
+    }
+}
+
 pub struct State {
     cancelled: AtomicBool,
     pub version: AtomicU64,
@@ -50,6 +76,7 @@ pub struct State {
     pub(crate) history_revision: Arc<AtomicU64>,
     pub(crate) interruption_revision: AtomicU64,
     pub(crate) execution_revision: AtomicU64,
+    pub(crate) fence_watch: Arc<FenceWatch>,
     pub(crate) inbox: crate::inbox::InboxWire,
     preferences: Option<(Sender<crate::transport::Event>, crate::Wake)>,
     preferences_notices: std::sync::OnceLock<Arc<[AtomicU64; 3]>>,
@@ -75,6 +102,7 @@ impl Default for State {
             history_revision: Arc::new(AtomicU64::new(0)),
             interruption_revision: AtomicU64::new(0),
             execution_revision: AtomicU64::new(0),
+            fence_watch: Arc::new(FenceWatch::default()),
             inbox: crate::inbox::InboxWire::default(),
             preferences: None,
             preferences_notices: std::sync::OnceLock::new(),
@@ -170,11 +198,32 @@ impl State {
         }
     }
 
+    pub(crate) fn subscribe_fence(&self) -> crate::Receiver<()> {
+        self.fence_watch.subscribe()
+    }
+
+    pub(crate) fn bump_version(&self) -> u64 {
+        let next = self.version.fetch_add(1, SeqCst) + 1;
+        self.fence_watch.notify();
+        next
+    }
+
+    pub(crate) fn bump_history_revision(&self) {
+        self.history_revision.fetch_add(1, SeqCst);
+        self.fence_watch.notify();
+    }
+
+    pub(crate) fn bump_interruption_revision(&self) {
+        self.interruption_revision.fetch_add(1, SeqCst);
+        self.fence_watch.notify();
+    }
+
     pub(crate) fn close_placement(&self) {
         self.inbox.invalidate_closed();
         if let Some((cancel, _)) = &self.placement {
             cancel.close();
         }
+        self.fence_watch.notify();
     }
 
     pub(crate) fn placement_closed(&self) -> bool {
@@ -193,6 +242,7 @@ impl State {
         self.cancelled.store(true, SeqCst);
         self.inbox.invalidate_closed();
         self.cancel_signal.0.close();
+        self.fence_watch.notify();
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -239,6 +289,7 @@ impl State {
     pub(crate) fn close_stream(&self) {
         self.inbox.invalidate_closed();
         self.closed.0.close();
+        self.fence_watch.notify();
     }
 
     async fn notify_preferences(
@@ -309,6 +360,7 @@ impl Drop for RunGuard {
         self.0.inbox.invalidate_closed();
         self.0.running.store(false, SeqCst);
         self.0.stopped.0.close();
+        self.0.fence_watch.notify();
     }
 }
 

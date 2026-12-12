@@ -898,6 +898,7 @@ fn stale_connected_reply_after_renewal_does_not_reinstall_expired_backend() {
                     temporary: false,
                 }],
                 "srv-managed".into(),
+                None,
             )))
             .await
             .unwrap();
