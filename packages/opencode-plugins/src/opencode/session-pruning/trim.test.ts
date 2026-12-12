@@ -40,6 +40,12 @@ test("a retained summary keeps its replay anchor and active instruction updates 
     assert.deepEqual(db.prepare("SELECT id FROM session_message WHERE seq<=7 ORDER BY seq").all().map(row => row.id),
       ["running", "update", "a", "answer", "b"])
     assert.equal((await read()).revision, result.revision)
+    db.exec(`DELETE FROM session_message WHERE id='summary';
+      INSERT INTO session_message VALUES ('idle','s','idle',4,'{}'),('end','s','idle',21,'{}')`)
+    // Both prompts are in one busy period: b steered the turn that a began.
+    const steered = await read()
+    assert.equal(steered.keepID, "a")
+    assert.equal(steered.count, 1)
   } finally { db.close() }
 })
 

@@ -60,6 +60,8 @@ daemon restart.
    The independent whole-exchange option uses `trim.ts`. Count the stored
    message and split-part payload bytes backwards in sequence order through
    64 MiB, retaining the user prompt that begins the crossing exchange.
+   The first prompt after the preceding `idle` opens the turn, including
+   later prompts steered into it. Sessions without markers use each prompt.
    Extend the retained window through each retained compaction's `metadata.keepID`
    and its enclosing prompt. OpenCode reconstructs recent text from this range
    (`session/history.ts`, `withRecentText`). Keep older system notices with

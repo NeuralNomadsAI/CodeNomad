@@ -42,6 +42,13 @@ function* snapshot(db: DatabaseSync, sessionID: string) {
   const parts = split && db.prepare(`SELECT session_id,ordinal,type,call_id,${body} AS body
     FROM session_part WHERE message_id=? ORDER BY ordinal`)
   const protect = protectedMessages(db)
+  // OpenCode's session/diff.ts groups steered prompts until idle. Sessions
+  // without any idle markers use each prompt as a separate turn.
+  const grouped = db.prepare("SELECT 1 FROM session_message WHERE session_id=? AND type='idle' LIMIT 1").get(sessionID)
+  const openingPrompt = db.prepare(`SELECT min(seq) AS first FROM session_message
+    WHERE session_id=? AND type='user' AND seq>coalesce((
+      SELECT max(seq) FROM session_message WHERE session_id=? AND type='idle' AND seq<?
+    ),-1)`)
   const rows = db.prepare(`SELECT id,seq,type,${body} AS body,${protect} AS protected,
     CASE WHEN type='compaction' AND json_extract(data,'$.status')='completed' THEN
       (SELECT anchor.seq FROM session_message anchor WHERE anchor.session_id=session_message.session_id
@@ -76,7 +83,8 @@ function* snapshot(db: DatabaseSync, sessionID: string) {
       append(part.body, ["part", part.ordinal, part.type, part.call_id])
     }
     if (!boundary && bytes >= KEEP_BYTES && seq <= required && row.type === "user") {
-      boundary = { keepID: row.id, seq, retained: hash.copy() }
+      if (grouped) required = Number(openingPrompt.get(sessionID, sessionID, seq)?.first)
+      if (!grouped || seq === required) boundary = { keepID: row.id, seq, retained: hash.copy() }
     }
     yield
   }
