@@ -34,7 +34,17 @@ pub fn copy_button<S: 'static>(label: &str, copy: impl Fn(&mut S, &mut rune::Tx)
 }
 
 pub fn hold_frame(key: String, stamp: impl std::hash::Hash, build: impl FnOnce() -> El) -> El {
+    #[cfg(target_arch = "wasm32")]
+    let stamp = (web_renderers(), stamp);
     rune::memo(key, (crate::layout::appearance_key(), stamp), build)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn web_renderers() -> (u64, u64) {
+    (
+        syntax::web_ready_generation(),
+        rune_kit::mermaid::web_ready_generation(),
+    )
 }
 
 pub const STEP_DETACH_THRESHOLD: f32 = 24.0;

@@ -32,9 +32,9 @@ const version = versions[0]
 const bindgen = values.bindgen ?? process.env.RUNE_WASM_BINDGEN ?? 'wasm-bindgen'
 // The server decodes this stream on demand for clients that request identity.
 const wasmBrotliQuality = values['brotli-only-wasm'] ? 9 : undefined
-async function run(binary, args) {
+async function run(binary, args, cwd = root) {
   return await new Promise((resolve, reject) => {
-    const child = spawn(binary, args, {cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']})
+    const child = spawn(binary, args, {cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']})
     let stdout = '', output = ''
     child.stdout.on('data', chunk => {stdout += chunk; output += chunk; if (output.length > 1024 * 1024) child.kill()})
     child.stderr.on('data', chunk => {output += chunk; if (output.length > 1024 * 1024) child.kill()})
@@ -69,10 +69,10 @@ async function compressBuffer(file, transform) {const chunks = []; await pipelin
 try {
   await run(bindgen, ['--target', 'web', '--out-dir', staging, '--out-name', 'app', '--remove-name-section', values.wasm])
   await copyFile(path.resolve(rune, '../rune-highlights/vendor/highlights.wasm'), path.join(staging, 'highlights.wasm'))
-  const guest = path.resolve(rune, '../../tools/mermaid-wasm/Cargo.toml')
+  const guest = path.resolve(rune, '../../tools/mermaid-wasm')
   const guestTarget = path.join(target, 'mermaid-wasm')
-  await run('cargo', ['rustc', '--release', '--locked', '--target', 'wasm32-unknown-unknown',
-    '--manifest-path', guest, '--target-dir', guestTarget, '--', '-C', 'link-arg=--max-memory=67108864'])
+  await run(process.env.CARGO || 'cargo', ['rustc', '--release', '--locked', '--target', 'wasm32-unknown-unknown',
+    '--target-dir', guestTarget, '--', '-C', 'link-arg=--max-memory=67108864'], guest)
   await copyFile(path.join(guestTarget, 'wasm32-unknown-unknown/release/mermaid_wasm.wasm'), path.join(staging, 'mermaid.wasm'))
   for (const font of ['Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf']) {
     await copyFile(path.join(rune, 'assets/web', font), path.join(staging, font))

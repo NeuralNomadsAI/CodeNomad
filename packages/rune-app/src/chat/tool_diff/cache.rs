@@ -33,9 +33,23 @@ pub(super) struct Entry {
 pub(in crate::chat) struct Cache {
     pub(super) entries: VecDeque<Entry>,
     detached: DiffState,
+    #[cfg(target_arch = "wasm32")]
+    renderers: (u64, u64),
 }
 
 impl Cache {
+    #[cfg(target_arch = "wasm32")]
+    pub(in crate::chat) fn sync_renderers(&mut self) -> bool {
+        let next = rune_theme_codenomad::markdown::web_renderers();
+        if next.0 != self.renderers.0 {
+            for entry in &mut self.entries {
+                entry.state.rest();
+                entry.state.invalidate_highlights();
+            }
+        }
+        std::mem::replace(&mut self.renderers, next) != next
+    }
+
     pub(in crate::chat) fn retained_bytes(&self) -> usize {
         self.entries.iter().fold(0usize, |total, entry| {
             total

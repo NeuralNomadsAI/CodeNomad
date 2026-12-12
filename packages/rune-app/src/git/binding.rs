@@ -20,6 +20,8 @@ pub(crate) struct Binding {
     preferences: Rc<Cell<DiffPreferences>>,
     placement_unconfirmed: Rc<RefCell<PlacementHolds>>,
     preview_closed_by_event: bool,
+    #[cfg(target_arch = "wasm32")]
+    syntax_generation: u64,
     #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
     pub scene: bool,
 }
@@ -32,6 +34,8 @@ impl Default for Binding {
             preferences: Rc::new(Cell::new(DiffPreferences::default())),
             placement_unconfirmed: Default::default(),
             preview_closed_by_event: false,
+            #[cfg(target_arch = "wasm32")]
+            syntax_generation: 0,
             #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
             scene: false,
         }
@@ -414,6 +418,18 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     }
     let before_inventory = owner.inventory_revision;
     let changed = owner.poll(now) || preference_changed || closed_picker;
+    #[cfg(target_arch = "wasm32")]
+    let changed = {
+        let generation = rune_kit::syntax::web_ready_generation();
+        if s.git.syntax_generation != generation {
+            s.git.syntax_generation = generation;
+            owner.reader.state.rest();
+            owner.reader.state.invalidate_highlights();
+            true
+        } else {
+            changed
+        }
+    };
     let inventory_changed = before_inventory != owner.inventory_revision;
     let change_slot = owner.requests.slot(super::Lane::Changes);
     let parked = if owner.requests.mutation.is_none() && !change_slot.busy() && !change_slot.dirty {

@@ -203,8 +203,12 @@ pub fn app<S: 'static>(
 ) -> App<S> {
     let mut app = App::new(spec)
         .on_close_request(close_request)
-        .on_close(closing)
-        .on_quit(closing);
+        .on_close(closing);
+    // Browser pagehide also fires for cached pages. The web store handles departure.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app = app.on_quit(closing);
+    }
     if let Some(mode) = text_smoothing() {
         app = app.font_smoothing(mode);
     }

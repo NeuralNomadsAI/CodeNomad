@@ -18,6 +18,8 @@ pub struct SearchHighlights<'a> {
 }
 
 pub fn hold_source(key: &str, version: impl std::hash::Hash, build: impl FnOnce() -> El) -> El {
+    #[cfg(target_arch = "wasm32")]
+    let version = (syntax::web_ready_generation(), version);
     rune::memo(
         key,
         (

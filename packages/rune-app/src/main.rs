@@ -45,8 +45,6 @@ pub const CODE: &str = "fn main() {\n    println!(\"Rune · Code Nomad\");\n}";
 pub use codenomad_client::Message;
 struct State {
     wake: codenomad_client::Wake,
-    #[cfg(target_arch = "wasm32")]
-    web_renderers: (u64, u64),
     agent: Option<agent::Ui>,
     files: Option<files::Ui>,
     html_preview: Box<files::html_preview::Host>,
@@ -155,8 +153,6 @@ impl Phase {
 fn init() -> State {
     State {
         wake: std::sync::Arc::new(|| {}),
-        #[cfg(target_arch = "wasm32")]
-        web_renderers: (0, 0),
         agent: None,
         files: None,
         git: Default::default(),
@@ -439,15 +435,6 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         changed |= platform::pairing::poll(s, tx);
-        let renderers = (
-            rune_kit::syntax::web_ready_generation(),
-            rune_kit::mermaid::web_ready_generation(),
-        );
-        if renderers != s.web_renderers {
-            s.web_renderers = renderers;
-            s.revision += 1;
-            changed = true;
-        }
     }
     changed |= launcher::poll(s, tx);
     git::defer_panel_reads(s);
