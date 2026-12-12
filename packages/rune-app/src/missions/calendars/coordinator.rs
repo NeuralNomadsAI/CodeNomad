@@ -1,6 +1,6 @@
 use crate::{missions::detail::CancelToken, platform, platform::reads::Reads};
 use codenomad_client::{
-    Receiver, Wake,
+    Receiver, TryRecvError, Wake,
     backend::Backend,
     bounded,
     catalog::{Project, Session, Sessions},
@@ -106,19 +106,118 @@ impl CoordinatorChoice {
     }
 
     pub fn poll(&mut self) -> bool {
-        let Some(result) = self.flight.as_ref().and_then(|(_, rx)| rx.try_recv().ok()) else {
-            return false;
+        let result = match self.flight.as_ref().map(|(_, rx)| rx.try_recv()) {
+            Some(Ok(result)) => Ok(result),
+            Some(Err(TryRecvError::Closed)) => Err(()),
+            Some(Err(TryRecvError::Empty)) | None => return false,
         };
         self.flight = None;
         match result {
-            Ok((project, mut page)) => {
-                page.rows.retain(|row| !row.id.starts_with("ses_cn_goal_"));
-                self.rows = page.rows;
+            Ok(Ok((project, page))) => {
+                if self.cursor.is_none() {
+                    self.rows.clear();
+                }
+                for row in page.rows {
+                    if !row.id.starts_with("ses_cn_goal_")
+                        && !self.rows.iter().any(|existing| existing.id == row.id)
+                    {
+                        self.rows.push(row);
+                    }
+                }
                 self.cursor = page.next.filter(|next| Some(next) != self.cursor.as_ref());
                 self.project = Some(project);
             }
-            Err(_) => self.failed = true,
+            Ok(Err(_)) | Err(()) => self.failed = true,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> Project {
+        Project {
+            id: "ws_1".into(),
+            path: "/repo".into(),
+            temporary: false,
+        }
+    }
+
+    fn session(id: &str, title: &str) -> Session {
+        Session {
+            id: id.into(),
+            title: title.into(),
+        }
+    }
+
+    #[test]
+    fn poll_appends_and_deduplicates_paginated_rows() {
+        let mut choice = CoordinatorChoice {
+            existing: true,
+            ..CoordinatorChoice::default()
+        };
+
+        let (cancel, _signal) = CancelToken::new();
+        let (out, rx) = bounded(1);
+        choice.flight = Some((cancel, rx));
+        out.try_send(Ok((
+            project(),
+            Sessions {
+                rows: vec![
+                    session("ses_1", "First"),
+                    session("ses_cn_goal_1", "Goal"),
+                    session("ses_2", "Second"),
+                ],
+                next: Some("cursor_2".into()),
+            },
+        )))
+        .unwrap();
+        assert!(choice.poll());
+        assert!(!choice.busy());
+        assert!(choice.has_more());
+        let ids: Vec<_> = choice.rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["ses_1", "ses_2"]);
+
+        let (cancel, _signal) = CancelToken::new();
+        let (out, rx) = bounded(1);
+        choice.flight = Some((cancel, rx));
+        out.try_send(Ok((
+            project(),
+            Sessions {
+                rows: vec![
+                    session("ses_2", "Second"),
+                    session("ses_cn_goal_2", "Goal 2"),
+                    session("ses_3", "Third"),
+                ],
+                next: None,
+            },
+        )))
+        .unwrap();
+        assert!(choice.poll());
+        assert!(!choice.busy());
+        assert!(!choice.has_more());
+        let ids: Vec<_> = choice.rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["ses_1", "ses_2", "ses_3"]);
+    }
+
+    #[test]
+    fn poll_clears_flight_and_marks_failed_when_channel_closes() {
+        let mut choice = CoordinatorChoice {
+            existing: true,
+            ..CoordinatorChoice::default()
+        };
+        let (cancel, _signal) = CancelToken::new();
+        let (out, rx) = bounded(1);
+        choice.flight = Some((cancel, rx));
+        assert!(!choice.poll());
+        assert!(choice.busy());
+        assert!(!choice.failed);
+
+        drop(out);
+        assert!(choice.poll());
+        assert!(!choice.busy());
+        assert!(choice.failed);
     }
 }

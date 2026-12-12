@@ -512,13 +512,18 @@ impl Ui {
     }
 
     pub(super) fn dispatch_catalog_read(&mut self, directory: String, generation: u64) {
-        if self
+        match self
             .handle
             .catalog
             .try_send(CatalogJob::Models(directory, generation))
-            .is_ok()
         {
-            self.catalog_reading = true;
+            Ok(()) => self.catalog_reading = true,
+            Err(error) if error.is_full() => {
+                if let CatalogJob::Models(directory, _) = error.into_inner() {
+                    self.catalog_trailing = Some(directory);
+                }
+            }
+            Err(_) => {}
         }
     }
     pub(crate) fn request_agents_once(&mut self, now: f64, tx: &mut rune::Tx) {

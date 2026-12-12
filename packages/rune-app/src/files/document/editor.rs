@@ -5,7 +5,7 @@ use super::{
     store::{Error, Key, Pending, SavedKey, Shared, Store, Writes, lock, version},
 };
 use crate::{files::reader::Reader, platform};
-use codenomad_client::{Receiver, Wake, backend::Backend, bounded, catalog::Project};
+use codenomad_client::{Receiver, TryRecvError, Wake, backend::Backend, bounded, catalog::Project};
 use rune::TextEdit;
 
 mod position;
@@ -702,34 +702,44 @@ impl Editor {
         }
     }
     pub fn poll(&mut self, reader: &mut Reader) -> bool {
-        if let Some(Ok(result)) = self.project_read.as_ref().map(Receiver::try_recv) {
-            self.project_read = None;
-            self.project_error = result.is_err();
-            if let Ok(project) = result {
-                self.native_project = Some(project);
-                if let Some(key) = self.key.clone() {
-                    let pending_target = self.pending_target;
-                    self.close();
-                    self.pending_target = pending_target;
-                    self.attach(key.directory, key.path);
+        let mut project_changed = false;
+        match self.project_read.as_ref().map(Receiver::try_recv) {
+            Some(Ok(result)) => {
+                self.project_read = None;
+                self.project_error = result.is_err();
+                project_changed = true;
+                if let Ok(project) = result {
+                    self.native_project = Some(project);
+                    if let Some(key) = self.key.clone() {
+                        let pending_target = self.pending_target;
+                        self.close();
+                        self.pending_target = pending_target;
+                        self.attach(key.directory, key.path);
+                    }
                 }
             }
+            Some(Err(TryRecvError::Closed)) => {
+                self.project_read = None;
+                self.project_error = true;
+                project_changed = true;
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
         }
         if !self.ready(reader) {
             if !self.active {
-                return false;
+                return project_changed;
             }
             let Some(shared) = self.draft.clone() else {
-                return false;
+                return project_changed;
             };
             let draft = lock(&shared);
-            return self.sync_edit_from_draft(&draft);
+            return project_changed | self.sync_edit_from_draft(&draft);
         }
         let Some(shared) = self.draft.clone() else {
-            return false;
+            return project_changed;
         };
         let receipt = reader.receipt();
-        let mut changed = false;
+        let mut changed = project_changed;
         if receipt.0 > self.receipt {
             self.receipt = receipt.0;
             changed = true;

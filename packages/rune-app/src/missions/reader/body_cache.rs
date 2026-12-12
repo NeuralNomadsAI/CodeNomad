@@ -3,7 +3,7 @@ use crate::platform::{
     reads::{self, Reads},
 };
 use codenomad_client::{
-    Receiver, Sender, Wake,
+    Receiver, Sender, TryRecvError, Wake,
     backend::Backend,
     bounded,
     history::Result,
@@ -349,18 +349,22 @@ impl BodyCache {
         let mut changed = false;
         let mut completed = Vec::new();
         for (key, entry) in &self.entries {
-            if let Some(flight) = &entry.flight
-                && let Ok(outcome) = flight.inbox.try_recv()
-            {
-                completed.push((
-                    key.clone(),
-                    flight.epoch,
-                    flight.offset,
-                    flight.digest.clone(),
-                    flight.dispatched_revision,
-                    outcome,
-                ));
-            }
+            let Some(flight) = &entry.flight else {
+                continue;
+            };
+            let outcome = match flight.inbox.try_recv() {
+                Ok(outcome) => Some(outcome),
+                Err(TryRecvError::Closed) => None,
+                Err(TryRecvError::Empty) => continue,
+            };
+            completed.push((
+                key.clone(),
+                flight.epoch,
+                flight.offset,
+                flight.digest.clone(),
+                flight.dispatched_revision,
+                outcome,
+            ));
         }
         for (key, epoch, offset, expected_digest, dispatched_revision, outcome) in completed {
             let Some(entry) = self.entries.get_mut(&key) else {
@@ -378,15 +382,15 @@ impl BodyCache {
             }
             changed = true;
             match outcome {
-                Ok(ContentOutcome::AuthExpired) => {
+                Some(Ok(ContentOutcome::AuthExpired)) => {
                     entry.status = BodyStatus::Error;
                     entry.parked = true;
                     entry.pending = None;
                     self.auth_expired = Some(backend.clone());
                 }
-                Ok(ContentOutcome::Refused {
+                Some(Ok(ContentOutcome::Refused {
                     revision, refusal, ..
-                }) => match refusal {
+                })) => match refusal {
                     ContentRefusal::ContentChanged => {
                         entry.pending = None;
                         if entry.restarts < MAX_RESTARTS {
@@ -423,10 +427,10 @@ impl BodyCache {
                         }
                     }
                 },
-                Ok(ContentOutcome::Slice { revision, slice }) => {
+                Some(Ok(ContentOutcome::Slice { revision, slice })) => {
                     accept_slice(entry, offset, revision, slice);
                 }
-                Err(_) => {
+                Some(Err(_)) | None => {
                     entry.status = BodyStatus::Error;
                     entry.parked = true;
                     entry.pending = None;
@@ -759,5 +763,47 @@ fn accept_slice(entry: &mut BodyEntry, offset: u64, revision: u64, slice: Conten
         && entry.fresh()
     {
         entry.restarts = 0;
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poll_flights_clears_flight_and_marks_error_when_channel_closes() {
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let key = (
+            "proj_1".to_owned(),
+            "msn_1".to_owned(),
+            ContentSelector::mission("objective"),
+        );
+        let (cancel, _cancelled) = bounded(1);
+        let (out, inbox) = bounded(1);
+        let mut cache = BodyCache::default();
+        cache.entries.insert(
+            key.clone(),
+            BodyEntry {
+                flight: Some(BodyFlight {
+                    epoch: 0,
+                    offset: 0,
+                    digest: None,
+                    dispatched_revision: Some(1),
+                    cancel,
+                    inbox,
+                }),
+                ..BodyEntry::default()
+            },
+        );
+        assert!(!cache.poll_flights(&backend));
+        assert!(cache.entries[&key].flight.is_some());
+        assert_eq!(cache.entries[&key].status, BodyStatus::Loading);
+
+        drop(out);
+        assert!(cache.poll_flights(&backend));
+        let entry = &cache.entries[&key];
+        assert!(entry.flight.is_none());
+        assert_eq!(entry.status, BodyStatus::Error);
+        assert!(entry.parked);
     }
 }

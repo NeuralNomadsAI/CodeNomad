@@ -257,3 +257,55 @@ fn stats_view_renders_model_and_daily_activity_bar_charts_across_themes_and_view
         }
     }
 }
+
+#[test]
+fn drain_flight_clears_busy_and_marks_failed_when_closed_before_fresh() {
+    let (cancel, _cancelled) = bounded(1);
+    let (out, replies) = bounded(3);
+    let mut dashboard = Dashboard {
+        busy: true,
+        flight: Some(Flight {
+            cancel,
+            replies,
+            observed: 0,
+            fresh: false,
+            rejected: false,
+            proof: Proof::default(),
+        }),
+        ..Dashboard::default()
+    };
+    assert!(!dashboard.drain_flight(1.0));
+    assert!(dashboard.busy && dashboard.flight.is_some() && !dashboard.failed);
+
+    drop(out);
+    assert!(dashboard.drain_flight(2.0));
+    assert!(!dashboard.busy && dashboard.flight.is_none() && dashboard.failed && dashboard.stale);
+
+    let (cancel, _cancelled) = bounded(1);
+    let (out, replies) = bounded(3);
+    let mut completed = Dashboard {
+        busy: true,
+        flight: Some(Flight {
+            cancel,
+            replies,
+            observed: 0,
+            fresh: false,
+            rejected: false,
+            proof: Proof::default(),
+        }),
+        ..Dashboard::default()
+    };
+    out.try_send(Reply::Fresh(Some(snapshot(
+        7,
+        proof("owner", None, "live"),
+    ))))
+    .unwrap();
+    drop(out);
+    assert!(completed.drain_flight(3.0));
+    assert!(
+        !completed.busy
+            && completed.flight.is_none()
+            && !completed.failed
+            && completed.snapshot.is_some()
+    );
+}

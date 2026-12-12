@@ -17,13 +17,16 @@ impl Ui {
             self.trailing = Some(self.trailing.unwrap_or(false) || catalog);
             return;
         }
-        if self
+        match self
             .handle
             .jobs
             .try_send(Job::Read(catalog, self.model_generation))
-            .is_ok()
         {
-            self.reading = true
+            Ok(()) => self.reading = true,
+            Err(error) if error.is_full() => {
+                self.trailing = Some(self.trailing.unwrap_or(false) || catalog);
+            }
+            Err(_) => {}
         }
     }
 
@@ -395,7 +398,12 @@ impl Ui {
                 if let Some(catalog) = self.trailing.take() {
                     self.refresh_session(catalog)
                 } else if let Some((id, directory)) = self.attention.verify_idle() {
-                    let _ = self.handle.jobs.try_send(Job::VerifyIdle(id, directory));
+                    if let Err(error) = self.handle.jobs.try_send(Job::VerifyIdle(id, directory))
+                        && error.is_full()
+                        && let Job::VerifyIdle(id, _) = error.into_inner()
+                    {
+                        self.attention.requeue_verify_idle(&id);
+                    }
                 }
             }
             if !self.permissions_lane.reading

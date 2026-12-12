@@ -604,3 +604,17 @@ fn mcp_slash_names_allow_encoded_slash_and_block_traversal_or_raw_slash() {
     assert!(ALLOWED.iter().any(|(m, pat)| *m == "GET" && pat.is_match("/api/integration/mcp_deadbeef12345678")));
     assert!(guarded("/api/integration/mcp_deadbeef12345678", &Method::GET));
 }
+
+#[test]
+fn allowlist_has_no_duplicate_entries_and_allows_vcs_status() {
+    let mut seen = std::collections::HashSet::new();
+    for line in include_str!("../allowlist.txt").lines() {
+        assert!(seen.insert(line), "duplicate allowlist entry: {line}");
+    }
+    for route in ["/api/vcs", "/api/vcs/status"] {
+        assert!(
+            ALLOWED.iter().any(|(m, pat)| *m == "GET" && pat.is_match(route)),
+            "expected allowlist to accept GET {route}"
+        );
+    }
+}

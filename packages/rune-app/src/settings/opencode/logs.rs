@@ -1,7 +1,7 @@
 use super::super::Preferences;
 use crate::{history::Result, platform, strings::t};
 use codenomad_client::{
-    Receiver, Sender, bounded,
+    Receiver, Sender, TryRecvError, bounded,
     settings::{OpenCodeLogs, opencode_logs},
 };
 use rune::{El, col, text};
@@ -63,23 +63,34 @@ impl State {
             self.last_binary = binary;
             changed = true;
         }
-        let done = self.flight.as_ref().and_then(|(_, rx)| rx.try_recv().ok());
-        if let Some(result) = done {
-            self.flight = None;
-            self.loading = false;
-            changed = true;
-            if self.open {
-                match result {
-                    Ok(snapshot) => {
-                        self.snapshot = Some(snapshot);
-                        self.error = false;
-                    }
-                    Err(_) => {
-                        self.snapshot = None;
-                        self.error = true;
+        match self.flight.as_ref().map(|(_, rx)| rx.try_recv()) {
+            Some(Ok(result)) => {
+                self.flight = None;
+                self.loading = false;
+                changed = true;
+                if self.open {
+                    match result {
+                        Ok(snapshot) => {
+                            self.snapshot = Some(snapshot);
+                            self.error = false;
+                        }
+                        Err(_) => {
+                            self.snapshot = None;
+                            self.error = true;
+                        }
                     }
                 }
             }
+            Some(Err(TryRecvError::Closed)) => {
+                self.flight = None;
+                self.loading = false;
+                changed = true;
+                if self.open {
+                    self.snapshot = None;
+                    self.error = true;
+                }
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
         }
         changed
     }
@@ -281,5 +292,25 @@ mod tests {
         assert!(no_nl_truncated);
         assert!(!no_nl_tail.is_empty());
         assert!(no_nl_tail.len() <= MAX_DISPLAY_BYTES);
+    }
+
+    #[test]
+    fn poll_clears_flight_and_sets_error_when_channel_closes() {
+        let prefs = Preferences::default();
+        let wake: rune::Waker = std::sync::Arc::new(|| {});
+        let (cancel, _cancelled) = bounded(1);
+        let (out, rx) = bounded(1);
+        let mut state = State {
+            open: true,
+            loading: true,
+            flight: Some((cancel, rx)),
+            ..State::default()
+        };
+        assert!(!state.poll(&prefs, &wake));
+        assert!(state.loading && state.flight.is_some() && !state.error);
+
+        drop(out);
+        assert!(state.poll(&prefs, &wake));
+        assert!(!state.loading && state.flight.is_none() && state.error);
     }
 }
