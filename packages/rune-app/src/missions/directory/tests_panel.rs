@@ -78,6 +78,33 @@ fn keeps_selection_until_complete_coverage_and_filters_search_rows() {
 }
 
 #[test]
+fn interrupted_initial_load_preserves_new_completions_and_rejects_a_deleted_prefix() {
+    let mut panel = panel();
+    let kind = Kind::Summaries;
+    assert!(panel.accept(
+        kind,
+        Read::Refresh,
+        page("project", "first", 0, 2, vec![summary("a", "Alpha")])
+    ));
+    panel.summaries.clear();
+    assert!(!panel.accept(
+        kind,
+        Read::More,
+        page("project", "first", 1, 2, vec![summary("b", "Beta")])
+    ));
+    assert!(panel.summaries.is_empty());
+
+    let mut completed = summary("a", "Alpha");
+    completed.status = Status::Completed;
+    assert!(panel.accept(
+        kind,
+        Read::Refresh,
+        page("project", "new", 0, 1, vec![completed])
+    ));
+    assert!(!panel.seen_completed.contains("a"));
+}
+
+#[test]
 fn automatic_paging_seeds_only_the_initial_completions() {
     let mut panel = panel();
     let completed = |id| {
@@ -97,7 +124,11 @@ fn automatic_paging_seeds_only_the_initial_completions() {
             page("project", order, 1, 3, vec![completed("old"), last]),
         ));
     };
-    load("initial", summary("first", "First"), summary("last", "Last"));
+    load(
+        "initial",
+        summary("first", "First"),
+        summary("last", "Last"),
+    );
     load("refresh", completed("first"), completed("last"));
     assert!(panel.seen_completed.contains("old"));
     assert!(!panel.seen_completed.contains("first"));

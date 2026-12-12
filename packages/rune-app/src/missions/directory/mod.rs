@@ -143,7 +143,7 @@ pub(crate) struct Panel {
     pub(super) briefs: super::briefs::Briefs,
     pub(super) expanded_missions: HashSet<String>,
     pub(super) seen_completed: HashSet<String>,
-    seen_initialized: bool,
+    initial_rows: Option<HashSet<String>>,
     pub(super) task_seen: super::TaskSeen,
     task_seen_changes: Vec<Acknowledgement>,
     #[cfg(not(test))]
@@ -223,7 +223,7 @@ impl Panel {
             briefs: Default::default(),
             expanded_missions: HashSet::new(),
             seen_completed: HashSet::new(),
-            seen_initialized: false,
+            initial_rows: Some(HashSet::new()),
             task_seen: super::TaskSeen::default(),
             task_seen_changes: Vec::new(),
             #[cfg(not(test))]

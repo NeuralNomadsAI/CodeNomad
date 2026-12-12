@@ -104,11 +104,7 @@ impl Panel {
             if self.one_time.settle_calendar_creation(&calendar_id)
                 && let Some(id) = mission_id
             {
-                let lane = &mut self.lanes[Kind::Summaries as usize];
-                if let Some((_, cancel)) = lane.active.take() {
-                    cancel.cancel();
-                }
-                lane.owed = false;
+                self.cancel_summary_read();
                 if let Some(pid) = parent_id {
                     self.expanded_missions.insert(pid.clone());
                     self.ensure_ancestors_expanded(&pid);
@@ -152,6 +148,7 @@ impl Panel {
         match one_time_effect {
             one_time::PollEffect::None => {}
             one_time::PollEffect::Created { id, parent_id } => {
+                self.cancel_summary_read();
                 if let Some(pid) = parent_id {
                     self.expanded_missions.insert(pid.clone());
                     self.ensure_ancestors_expanded(&pid);
@@ -165,6 +162,7 @@ impl Panel {
                 self.refresh();
             }
             one_time::PollEffect::Deleted(id) => {
+                self.cancel_summary_read();
                 self.summaries.retain(|row| row.id != id);
                 self.expanded_missions.remove(&id);
                 self.row_activities.remove(&id);
