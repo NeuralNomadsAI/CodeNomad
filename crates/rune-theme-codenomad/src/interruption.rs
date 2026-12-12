@@ -319,6 +319,18 @@ pub fn session_surface(layout: SessionLayout) -> El {
         root
     }
 }
+
+/// Keep the same path for editors, nested scroll offsets and selections
+/// when a permission prompt or a resize changes the stack's scroll mode.
+pub fn session_viewport(layout: SessionLayout, stack: El) -> El {
+    if layout.scroll_stack {
+        stack.hover_scrollbar()
+    } else {
+        let (_, _, area, viewport) = stack.wrap_scroll_area((file!(), line!(), column!()));
+        area.child(viewport)
+    }
+}
+
 pub fn history(layout: SessionLayout) -> El {
     let area = rune::col()
         .key("history")
