@@ -503,6 +503,33 @@ pub fn centered_backdrop(key: impl Into<String>, content: El) -> El {
     centered_backdrop_for(key, content, dark())
 }
 
+/// Mount Kit's scrim and focus trap in the host's local overlay coordinates.
+/// The panel keeps the caller's `*-dialog` key for focus and automation.
+pub(crate) fn centered_dialog(
+    key: &str,
+    role: &'static str,
+    panel: El,
+    close: Option<rune::TxHandler>,
+) -> El {
+    let id = key.strip_suffix("-dialog").expect("dialog panel key");
+    let mut dialog = rune_kit::headless::Dialog::new(id)
+        .open(true)
+        .role(role)
+        .content(panel)
+        .layer_box(col().center().pad(Space::Md));
+    if let Some(close) = close {
+        dialog = dialog.on_close_handler(close);
+    }
+    let mut layers = Vec::with_capacity(2);
+    dialog.build(&mut layers);
+    col()
+        .key(format!("{key}-backdrop"))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(tokens(dark()).color("overlay-scrim"))
+        .children(layers)
+        .raise()
+}
+
 /// Full-viewport `overlay-scrim` backdrop using an explicit `is_dark` theme flag.
 pub fn centered_backdrop_for(key: impl Into<String>, content: El, is_dark: bool) -> El {
     let t = tokens(is_dark);

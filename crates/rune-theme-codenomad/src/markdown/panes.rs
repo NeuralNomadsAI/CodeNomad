@@ -129,31 +129,82 @@ pub fn search_code(
     } else {
         Vec::new()
     };
-    code_body(
-        crate::timeline::search::ink(rich(source, spans), source, query),
+    code_block(
+        source,
+        spans,
+        query,
         wrap,
+        tokens(dark).text(TextRole::Mono),
+        Space::Sm,
     )
+}
+
+pub(crate) fn code_block(
+    source: &str,
+    spans: Vec<rune::Span>,
+    query: Option<crate::timeline::search::Query<'_>>,
+    wrap: bool,
+    font: rune::TextStyle,
+    padding: Space,
+) -> El {
+    use crate::{layout::Layout, timeline::search};
+    let kit = crate::kit(dark());
+    // CodeView's unwrapped mode drops by_line caching. Keep the natural
+    // width of long lines inside the transcript's horizontal viewport.
+    let viewport = if wrap {
+        let mut view = rune_kit::code_editor::CodeView::new(source)
+            .plain()
+            .style(font)
+            .padding(0.0, 0.0)
+            .line_numbers(false)
+            .internal_scroll(false)
+            .selectable(true)
+            .wrap_anywhere(true)
+            .by_line(true)
+            .spans(spans);
+        if let Some(query) = query {
+            view = view.text_highlights(search::highlights(source, query));
+        }
+        view.build(&kit)
+    } else {
+        let body = search::ink(rich(source, spans), source, query);
+        code_viewport(body, false, font)
+    };
+    rune::col()
+        .full_width()
+        .inset_surface()
+        .pad(padding)
+        .child(viewport)
 }
 
 pub(crate) fn code_body(body: El, wrap: bool) -> El {
     use crate::layout::Layout;
+    rune::col()
+        .full_width()
+        .inset_surface()
+        .pad(Space::Sm)
+        .child(code_viewport(
+            body,
+            wrap,
+            tokens(dark()).text(TextRole::Mono),
+        ))
+}
+
+pub(crate) fn code_viewport(body: El, wrap: bool, font: rune::TextStyle) -> El {
+    use crate::layout::Layout;
     let body = body
-        .font(tokens(dark()).text(TextRole::Mono))
+        .font(font)
+        .color(crate::kit(dark()).c.text_base)
         .by_line()
         .selectable(true)
         .literal_direction();
-    let viewport = if wrap {
+    if wrap {
         rune::col()
             .full_width()
             .child(body.full_width().wrap_anywhere())
     } else {
         rune::col().full_width().scroll_x().child(body)
-    };
-    rune::col()
-        .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
-        .child(viewport)
+    }
 }
 
 #[cfg(test)]

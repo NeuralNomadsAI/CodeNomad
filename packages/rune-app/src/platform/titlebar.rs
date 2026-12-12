@@ -399,57 +399,52 @@ fn menus(s: &State, compact: bool, skip_tab: bool) -> El {
         return row();
     }
     let active = s.titlebar_menu.open;
+    let bar = shell::titlebar_menubar(t("window.menu.ariaLabel"));
     if compact {
-        return row()
-            .role("navigation")
-            .label(t("window.menu.ariaLabel"))
-            .child(
-                shell::titlebar_menu_compact_button(
-                    COMPACT_MENU_KEY,
-                    t("window.menu.ariaLabel"),
-                    active.is_some(),
-                    move |s: &mut State, tx| {
-                        if s.titlebar_menu.open.is_some() {
-                            s.titlebar_menu.dismiss();
-                            tx.instant();
-                        } else {
-                            open_menu(s, OpenMenu::Compact, tx);
-                        }
-                    },
-                )
-                .tab_index(if skip_tab { -1 } else { 0 }),
-            );
-    }
-    row()
-        .role("navigation")
-        .label(t("window.menu.ariaLabel"))
-        .children(Menu::ALL.map(|menu| {
-            let key = menu.key();
-            shell::titlebar_menu_button(
-                key,
-                t(key),
-                active == Some(OpenMenu::Menu(menu)),
+        return bar.child(
+            shell::titlebar_menu_compact_button(
+                COMPACT_MENU_KEY,
+                t("window.menu.ariaLabel"),
+                active.is_some(),
                 move |s: &mut State, tx| {
-                    if s.titlebar_menu.open == Some(OpenMenu::Menu(menu)) {
+                    if s.titlebar_menu.open.is_some() {
                         s.titlebar_menu.dismiss();
                         tx.instant();
                     } else {
-                        open_menu(s, OpenMenu::Menu(menu), tx);
-                    }
-                },
-                move |s: &mut State, inside, tx| {
-                    if inside
-                        && matches!(s.titlebar_menu.open, Some(OpenMenu::Menu(_)))
-                        && s.titlebar_menu.open != Some(OpenMenu::Menu(menu))
-                    {
-                        s.titlebar_menu.open = Some(OpenMenu::Menu(menu));
-                        s.titlebar_menu.open_in_submenu = false;
-                        tx.instant();
+                        open_menu(s, OpenMenu::Compact, tx);
                     }
                 },
             )
-            .tab_index(if skip_tab { -1 } else { 0 })
-        }))
+            .tab_index(if skip_tab { -1 } else { 0 }),
+        );
+    }
+    bar.children(Menu::ALL.map(|menu| {
+        let key = menu.key();
+        shell::titlebar_menu_button(
+            key,
+            t(key),
+            active == Some(OpenMenu::Menu(menu)),
+            move |s: &mut State, tx| {
+                if s.titlebar_menu.open == Some(OpenMenu::Menu(menu)) {
+                    s.titlebar_menu.dismiss();
+                    tx.instant();
+                } else {
+                    open_menu(s, OpenMenu::Menu(menu), tx);
+                }
+            },
+            move |s: &mut State, inside, tx| {
+                if inside
+                    && matches!(s.titlebar_menu.open, Some(OpenMenu::Menu(_)))
+                    && s.titlebar_menu.open != Some(OpenMenu::Menu(menu))
+                {
+                    s.titlebar_menu.open = Some(OpenMenu::Menu(menu));
+                    s.titlebar_menu.open_in_submenu = false;
+                    tx.instant();
+                }
+            },
+        )
+        .tab_index(if skip_tab { -1 } else { 0 })
+    }))
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

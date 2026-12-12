@@ -49,15 +49,7 @@ pub(crate) fn field_trigger_el(spec: FieldTriggerChrome<'_>) -> El {
         .select
         .unwrap_or_else(|| rune_kit::SelectMetrics::kit(&k));
 
-    let mut trigger = row()
-        .key(spec.key)
-        .role("combobox")
-        .label(spec.label)
-        .has_popup(HasPopup::Listbox)
-        .expanded(open)
-        .disabled(spec.disabled && !reachable_disabled)
-        .aria_disabled(reachable_disabled)
-        .focusable(!spec.disabled || reachable_disabled)
+    let visual = row()
         .h(spec.height)
         .pl(if spec.centered && spec.leading.is_none() {
             10.0
@@ -71,11 +63,19 @@ pub(crate) fn field_trigger_el(spec: FieldTriggerChrome<'_>) -> El {
         .fill(t.color("surface-control"))
         .motion(Spring::NONE);
 
+    let mut trigger = rune_kit::headless::Select::new(spec.key.trim_end_matches("-trigger"))
+        .trigger(visual)
+        .label(spec.label)
+        .current_label(spec.current)
+        .disabled(spec.disabled && !reachable_disabled)
+        .open(open)
+        .has_popup(false)
+        .build_trigger()
+        .key(spec.key)
+        .has_popup(HasPopup::Listbox)
+        .aria_disabled(reachable_disabled);
     if let Some(controls) = spec.controls {
         trigger = trigger.controls(controls);
-    }
-    if let Some(val) = spec.current {
-        trigger = trigger.a11y_value(val);
     }
     if spec.disabled
         && let Some(reason) = spec.disabled_reason

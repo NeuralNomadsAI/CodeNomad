@@ -89,26 +89,29 @@ pub fn ink(el: El, text: &str, query: Option<Query<'_>>) -> El {
     let Some(query) = query else {
         return el;
     };
+    el.text_highlights(highlights(text, query))
+}
+
+pub(crate) fn highlights<'a>(
+    text: &str,
+    query: Query<'a>,
+) -> impl Iterator<Item = rune::TextHighlight> + 'a {
     let t = tokens(layout::dark());
-    el.text_highlights(
-        query
-            .ranges(text, 512)
-            .into_iter()
-            .enumerate()
-            .map(|(i, range)| {
-                if query.active
-                    && i == 0
-                    && query.claimed.is_none_or(|claimed| !claimed.replace(true))
-                {
-                    rune::TextHighlight::new(range, t.color("transcript-search-active"))
-                        .radius(0.0)
-                        .color(t.color("transcript-search-active-ink"))
-                        .key("history-search-match")
-                } else {
-                    rune::TextHighlight::new(range, t.color("transcript-search-mark")).radius(0.0)
-                }
-            }),
-    )
+    query
+        .ranges(text, 512)
+        .into_iter()
+        .enumerate()
+        .map(move |(i, range)| {
+            if query.active && i == 0 && query.claimed.is_none_or(|claimed| !claimed.replace(true))
+            {
+                rune::TextHighlight::new(range, t.color("transcript-search-active"))
+                    .radius(0.0)
+                    .color(t.color("transcript-search-active-ink"))
+                    .key("history-search-match")
+            } else {
+                rune::TextHighlight::new(range, t.color("transcript-search-mark")).radius(0.0)
+            }
+        })
 }
 
 pub fn terms(query: &str) -> Vec<String> {

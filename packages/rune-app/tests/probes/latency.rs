@@ -64,7 +64,6 @@ impl Cpu {
             rt.clear_color(),
         )
         .srgb_blend(rt.srgb_blend())
-        .native_surfaces(!rt.surfaces.is_empty())
         .font_smoothing(rt.font_smoothing());
         self.painter
             .paint(
@@ -88,7 +87,6 @@ impl Cpu {
             rt.clear_color(),
         )
         .srgb_blend(rt.srgb_blend())
-        .native_surfaces(!rt.surfaces.is_empty())
         .font_smoothing(rt.font_smoothing());
         self.background_painter
             .paint(

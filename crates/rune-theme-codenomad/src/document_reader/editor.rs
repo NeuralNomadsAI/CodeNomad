@@ -1,7 +1,7 @@
 use super::*;
 use crate::button::{Button, ButtonVariant, confirm_footer};
 use rune::{TextEdit, Tx};
-use rune_kit::TextArea;
+use rune_kit::code_editor::CodeEditor;
 use std::sync::OnceLock;
 
 mod anchor;
@@ -9,7 +9,7 @@ pub use anchor::{LineAnchor, SourceLayout};
 mod folding;
 pub use folding::{FoldGutter, fold_gutter, projected_source};
 
-// Rune's TextArea keeps the multiline editor; a full-width scroll surface determines wrap.
+// The outer reader owns both scroll axes and the projected line-number gutter.
 pub fn metrics(dark: bool) -> rune_kit::TextAreaMetrics {
     code_kit(dark)
         .metrics
@@ -32,7 +32,7 @@ pub fn field(
     label: &str,
     wrap: bool,
     viewport_width: Option<f32>,
-) -> TextArea {
+) -> CodeEditor {
     field_with_highlights(dark, path, edit, label, wrap, viewport_width, None)
 }
 
@@ -44,7 +44,7 @@ pub fn field_with_highlights(
     wrap: bool,
     viewport_width: Option<f32>,
     highlights: Option<SearchHighlights<'_>>,
-) -> TextArea {
+) -> CodeEditor {
     let m = metrics(dark);
     let viewport_width = viewport_width.map(|width| drawing_width(dark, &edit.text, width));
     let available = if wrap {
@@ -57,11 +57,25 @@ pub fn field_with_highlights(
             .fold(0.0, f32::max);
         Some((span.ceil() + 2.0 * m.padding + 1.0).max(viewport_width.unwrap_or_default()))
     };
-    TextArea::new(edit)
+    CodeEditor::new(edit)
         .label(label)
         .width(available)
+        .rows(3)
+        .padding(m.padding, m.padding)
+        .line_numbers(false)
+        .internal_scroll(false)
+        .wrap_anywhere(wrap)
+        .wrap_width(
+            available
+                .filter(|_| wrap)
+                .map(|w| (w - 2.0 * m.padding).max(1.0)),
+        )
+        .highlight_active_line(false)
+        .highlight_matching_brackets(false)
+        .indent_with_tab(false)
+        .auto_indent(false)
+        .line_home_end(false)
         .spellcheck(false)
-        .wrap_anywhere()
         .spans(source_spans(dark, path, &edit.text, highlights))
 }
 
@@ -73,7 +87,7 @@ pub fn editor_view(
     viewport_width: Option<f32>,
     anchor_watch: El,
 ) -> El {
-    // The gutter's wrap width excludes the TextArea's inner chrome; its logical lines
+    // The gutter's wrap width excludes the editor's inner padding; its logical lines
     // use the same line spacing as the editor.
     let width = if wrap {
         viewport_width.map(|width| source_width(dark, width))

@@ -1,12 +1,12 @@
 use super::{drawing_width, metrics};
 use rune::TextStyle;
-use rune::text::{RichLayoutOptions, TextSystem};
-use std::cell::RefCell;
+use rune::text::RichLayoutOptions;
+#[cfg(test)]
+use rune::text::TextSystem;
+use rune_kit::code_editor::{CodeLayoutOptions, CodeLayoutSnapshot};
 
 // Matches Rune's text commit slack (crates/rune/src/runtime/commit/text_layout.rs).
 const FIT_SLACK: f32 = 1.0 / 256.0;
-const LARGE_LINE_BYTES: usize = 8 * 1024;
-const EVICT_EVERY: u32 = 512;
 
 /// The logical gutter line, UTF-16 column of its top visible wrapped segment,
 /// and sub-line vertical offset within that segment.
@@ -42,16 +42,6 @@ pub struct SourceLayout {
     padding: f32,
 }
 
-struct LayoutCache {
-    epoch: u64,
-    text: TextSystem,
-    calls: u32,
-}
-
-thread_local! {
-    static CACHE: RefCell<Option<LayoutCache>> = const { RefCell::new(None) };
-}
-
 fn utf16_units(text: &str) -> usize {
     text.encode_utf16().count()
 }
@@ -76,6 +66,7 @@ fn is_plain_single_row(line: &str, wrap_width: Option<f32>) -> bool {
             && !line.as_bytes().iter().any(|&b| b == 0x0b || b == 0x0c))
 }
 
+#[cfg(test)]
 fn build_text_system(style: TextStyle) -> TextSystem {
     const PROBE: &str = "iW0m ";
     let live = rune::text::advance(PROBE, style);
@@ -91,43 +82,6 @@ fn build_text_system(style: TextStyle) -> TextSystem {
         return ts;
     }
     build(("Inter", "Inter"))
-}
-
-fn with_line_layout<R>(
-    line: &str,
-    style: TextStyle,
-    wrap_width: Option<f32>,
-    f: impl FnOnce(&rune::text::parley::Layout<rune::text::Ink>) -> R,
-) -> R {
-    let options = RichLayoutOptions::new()
-        .direction(rune::Direction::Ltr)
-        .wrap_anywhere();
-    let max_width = wrap_width.map(|w| w + FIT_SLACK);
-    CACHE.with_borrow_mut(|slot| {
-        let current = rune::text::font_epoch();
-        if slot.as_ref().is_none_or(|cache| cache.epoch != current) {
-            let text = build_text_system(style);
-            let epoch = rune::text::font_epoch();
-            *slot = Some(LayoutCache {
-                epoch,
-                text,
-                calls: 0,
-            });
-        }
-        let cache = slot.as_mut().expect("layout cache initialized");
-        cache.calls = cache.calls.wrapping_add(1);
-        if cache.calls.is_multiple_of(EVICT_EVERY) {
-            cache.text.end_commit();
-        }
-        let layout = cache
-            .text
-            .layout_rich_with(line, &[], style, 1.0, max_width, options);
-        let result = f(&layout);
-        if line.len() >= LARGE_LINE_BYTES {
-            cache.text.end_commit();
-        }
-        result
-    })
 }
 
 impl SourceLayout {
@@ -150,12 +104,35 @@ impl SourceLayout {
         self.wrap_width
     }
 
+    // Limit the snapshot to the target line: a full snapshot would copy and
+    // shape even the part of the document below the viewport.
+    fn snapshot(self, line: &str) -> CodeLayoutSnapshot {
+        CodeLayoutSnapshot::build(
+            line,
+            &[],
+            CodeLayoutOptions {
+                wrap_width: self.wrap_width.map(|w| w + FIT_SLACK),
+                wrap_anywhere: true,
+                ..CodeLayoutOptions::new(self.style)
+            },
+        )
+    }
+
     fn line_height(self, line: &str) -> f32 {
         if is_plain_single_row(line, self.wrap_width) {
             return self.style.line_px();
         }
-        with_line_layout(line, self.style, self.wrap_width, |layout| {
-            layout.height().max(self.style.line_px())
+        rune::text::measure_line_metrics_with(
+            line,
+            self.style,
+            self.wrap_width.map(|w| w + FIT_SLACK),
+            RichLayoutOptions::new()
+                .direction(rune::Direction::Ltr)
+                .wrap_anywhere(),
+        )
+        .last()
+        .map_or(self.style.line_px(), |row| {
+            row.block_max.max(self.style.line_px())
         })
     }
 
@@ -166,43 +143,22 @@ impl SourceLayout {
         }
         for (line, raw) in text.split('\n').enumerate() {
             let trimmed = raw.trim_end_matches('\r');
-            if is_plain_single_row(trimmed, self.wrap_width) {
-                let height = self.style.line_px();
-                if delta < height {
-                    return Some(LineAnchor {
-                        line,
-                        column: 0,
-                        subline: delta,
-                    });
-                }
+            let height = self.line_height(trimmed);
+            if delta >= height {
                 delta -= height;
                 continue;
             }
-            let matched = with_line_layout(trimmed, self.style, self.wrap_width, |layout| {
-                let height = layout.height().max(self.style.line_px());
-                if delta >= height {
-                    return Err(height);
-                }
-                let chosen = layout
-                    .lines()
-                    .find(|row| delta < row.metrics().block_max_coord)
-                    .or_else(|| layout.lines().next_back());
-                let (byte, top) = chosen.map_or((0, 0.0), |row| {
-                    (
-                        row.text_range().start.min(trimmed.len()),
-                        row.metrics().block_min_coord,
-                    )
-                });
-                Ok(LineAnchor {
-                    line,
-                    column: utf16_units(&trimmed[..byte]),
-                    subline: (delta - top).max(0.0),
-                })
+            let (byte, top) = if is_plain_single_row(trimmed, self.wrap_width) {
+                (0, 0.0)
+            } else {
+                let row = self.snapshot(trimmed).visual_row_at_y(delta)?;
+                (row.byte_start, row.y)
+            };
+            return Some(LineAnchor {
+                line,
+                column: utf16_units(&trimmed[..byte]),
+                subline: (delta - top).max(0.0),
             });
-            match matched {
-                Ok(anchor) => return Some(anchor),
-                Err(height) => delta -= height,
-            }
         }
         None
     }
@@ -216,31 +172,9 @@ impl SourceLayout {
                     let limit = (self.style.line_px() - 0.001).max(0.0);
                     return Some(y + anchor.subline.clamp(0.0, limit));
                 }
-                let offset = with_line_layout(trimmed, self.style, self.wrap_width, |layout| {
-                    let height = layout.height().max(self.style.line_px());
-                    let byte = byte_at_utf16_column(trimmed, anchor.column);
-                    let chosen = if anchor.column == 0 {
-                        layout.lines().next()
-                    } else {
-                        layout
-                            .lines()
-                            .find(|row| {
-                                let range = row.text_range();
-                                range.contains(&byte) || (range.is_empty() && range.start == byte)
-                            })
-                            .or_else(|| layout.lines().next_back())
-                    };
-                    let (row_top, row_h) = chosen.map_or((0.0, self.style.line_px()), |row| {
-                        let m = row.metrics();
-                        (
-                            m.block_min_coord,
-                            (m.block_max_coord - m.block_min_coord).max(self.style.line_px()),
-                        )
-                    });
-                    let subline = anchor.subline.clamp(0.0, (row_h - 0.001).max(0.0));
-                    (row_top + subline).min((height - 0.001).max(0.0))
-                });
-                return Some(y + offset);
+                let byte = byte_at_utf16_column(trimmed, anchor.column);
+                let row = self.snapshot(trimmed).visual_row_for_byte(byte)?;
+                return Some(y + row.y + anchor.subline.clamp(0.0, (row.height - 0.001).max(0.0)));
             }
             y += self.line_height(trimmed);
         }
@@ -258,39 +192,12 @@ impl SourceLayout {
             let line_end = line_start + raw.len();
             let trimmed = raw.trim_end_matches('\r');
             if target <= line_end {
-                let mut col_byte = (target - line_start).min(trimmed.len());
-                while col_byte > 0 && !trimmed.is_char_boundary(col_byte) {
-                    col_byte -= 1;
+                let byte = trimmed.floor_char_boundary(target - line_start);
+                let snapshot = self.snapshot(trimmed);
+                if self.wrap_width.is_some() {
+                    return Some((0.0, y + snapshot.y_for_byte(byte)));
                 }
-                if self.wrap_width.is_none() {
-                    let x = if col_byte == 0 {
-                        0.0
-                    } else {
-                        with_line_layout(&trimmed[..col_byte], self.style, None, |layout| {
-                            layout.full_width()
-                        })
-                    };
-                    return Some((x, y));
-                }
-                if is_plain_single_row(trimmed, self.wrap_width) {
-                    return Some((0.0, y));
-                }
-                let subline_y = with_line_layout(trimmed, self.style, self.wrap_width, |layout| {
-                    let chosen = if col_byte == 0 {
-                        layout.lines().next()
-                    } else {
-                        layout
-                            .lines()
-                            .find(|row| {
-                                let range = row.text_range();
-                                range.contains(&col_byte)
-                                    || (range.is_empty() && range.start == col_byte)
-                            })
-                            .or_else(|| layout.lines().next_back())
-                    };
-                    chosen.map_or(0.0, |row| row.metrics().block_min_coord)
-                });
-                return Some((0.0, y + subline_y));
+                return Some((snapshot.x_for_byte(byte), y));
             }
             y += self.line_height(trimmed);
             line_start = line_end + 1;

@@ -5,7 +5,7 @@ use crate::{
     layout::{self, Layout, dark},
     tokens, transcript,
 };
-use rune::{Color, El, ScrollSpec, Span, TextStyle, Tx, col, rich, row, text};
+use rune::{Color, El, ScrollSpec, Span, TextStyle, Tx, col, row, text};
 use rune_kit::{ControlSize, syntax};
 use std::rc::Rc;
 
@@ -338,24 +338,11 @@ pub fn tool_pane(content: El, large: bool) -> El {
 
 /// Shared thin small monospace code container used by both syntax-highlighted and ANSI tool output.
 pub(crate) fn code_body(body: El, wrap: bool) -> El {
-    let t = tokens(dark());
-    let body = body
-        .font(tool_mono_font())
-        .color(t.color("text-primary"))
-        .by_line()
-        .selectable(true)
-        .literal_direction();
-    let viewport = if wrap {
-        col().full_width().child(body.full_width().wrap_anywhere())
-    } else {
-        col().full_width().scroll_x().child(body)
-    };
     col()
         .full_width()
         .inset_surface()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Md).px())
-        .child(viewport)
+        .pad(Space::Md)
+        .child(crate::markdown::code_viewport(body, wrap, tool_mono_font()))
 }
 
 /// Monospace tool input/output block using Solid's thin small font and Shiki JSON palette.
@@ -383,10 +370,7 @@ pub fn search_code(
     } else {
         Vec::new()
     };
-    code_body(
-        crate::timeline::search::ink(rich(source, spans), source, query),
-        wrap,
-    )
+    crate::markdown::code_block(source, spans, query, wrap, tool_mono_font(), Space::Md)
 }
 
 pub(crate) fn srgb_hex(rgb: u32) -> Color {

@@ -5,7 +5,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
     window_frame::{
-        HeaderSurface, UtilityHeader, WindowElevation, WindowFrame, centered_backdrop,
+        HeaderSurface, UtilityHeader, WindowElevation, WindowFrame, centered_dialog,
         clamped_modal_width,
     },
 };
@@ -18,11 +18,6 @@ pub const RENAME_CONFIRM: &str = "session-rename-confirm";
 pub const DELETE_DIALOG: &str = "session-delete-dialog";
 pub const DELETE_CANCEL: &str = "session-delete-cancel";
 pub const DELETE_CONFIRM: &str = "session-delete-confirm";
-
-/// Full-viewport dark scrim backdrop centering a modal dialog card horizontally and vertically.
-pub(crate) fn centered_modal_backdrop(dialog_key: &str, card: El) -> El {
-    centered_backdrop(format!("{dialog_key}-backdrop"), card)
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::shell) fn rename_dialog_card<S: 'static>(
@@ -116,17 +111,9 @@ pub fn rename_dialog<S: 'static>(
         on_cancel.clone(),
         on_confirm,
     );
-    let card = elevated.on_key(on_key).modal_tx(true, move |s, tx| {
-        if !submitting {
-            on_cancel(s, tx);
-        }
-    });
-    let card = if submitting {
-        card.modal_click_outside(false)
-    } else {
-        card
-    };
-    centered_modal_backdrop(RENAME_DIALOG, card)
+    let dismiss =
+        (!submitting).then(|| rune::TxHandler::new(move |s: &mut S, tx| on_cancel(s, tx)));
+    centered_dialog(RENAME_DIALOG, "dialog", elevated.on_key(on_key), dismiss)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -206,10 +193,7 @@ pub fn delete_dialog<S: 'static>(
         on_cancel,
         on_confirm,
     );
-    let card = elevated
-        .on_key(on_key)
-        .modal_tx(true, |_: &mut S, _: &mut Tx| {});
-    centered_modal_backdrop(DELETE_DIALOG, card)
+    centered_dialog(DELETE_DIALOG, "alertdialog", elevated.on_key(on_key), None)
 }
 
 #[cfg(test)]
@@ -530,7 +514,10 @@ mod tests {
                         .w(360.0)
                         .h(260.0)
                         .child(host_btn)
-                        .child(centered_modal_backdrop("scoped-dialog", card));
+                        .child(crate::window_frame::centered_backdrop(
+                            "scoped-dialog-backdrop",
+                            card,
+                        ));
                     col()
                         .w_full()
                         .h_full()

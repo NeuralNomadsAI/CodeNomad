@@ -7,7 +7,7 @@ use crate::{
 };
 use rune::{Color, Spring, TextStyle};
 use rune_kit::{
-    ButtonMetrics, BySize, CheckboxColors, DialogMetrics, Elevation, FieldMetrics,
+    ButtonMetrics, BySize, CheckboxColors, DialogMetrics, Elevation, FieldMetrics, IconButtonLook,
     IconButtonMetrics, KeybindMetrics, Kit, MenuCheckPlacement, MenuMetrics, Metrics, Motion,
     Palette, PopoverMetrics, PopupRowMetrics, ProgressMetrics, Radius, SegmentedMetrics,
     SelectMetrics, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, Type, css, glyphs,
@@ -306,6 +306,12 @@ fn fill_control_metrics(
             radius: button_radius,
             icon: icon_lg,
         },
+    });
+    let (active, hover) = crate::Tokens::toggle_fills(c("icon-toggle-active-bg"));
+    metrics.icon_button_look = Some(IconButtonLook {
+        active_fill: Some(active),
+        active_hover: Some(hover),
+        active_ink: Some(c("text-primary")),
     });
     metrics.icon_button = Some(BySize {
         mini: IconButtonMetrics {

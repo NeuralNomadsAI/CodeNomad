@@ -483,13 +483,6 @@ impl Select {
             let opt_key = opt.key.clone().unwrap_or_else(|| format!("option{i}"));
             let (fill, hover) = option_row_colors(dark, selected, false, opt.disabled);
             let mut item = row()
-                .key(opt_key)
-                .role("option")
-                .label(opt.label.clone())
-                .position_in_set(i + 1, count)
-                .disabled(opt.disabled)
-                .focusable(!opt.disabled)
-                .focus_selected(selected)
                 .full_width()
                 .min_w(0.0)
                 .h(self.row_height)
@@ -533,7 +526,15 @@ impl Select {
                     item = choose(i, chosen, trigger_key.to_owned())(item);
                 }
             }
-            list = list.child(item);
+            // Same row wiring as Kit Select, with app-owned option keys for
+            // focus restoration and independently rendered icon triggers.
+            let option = rune_kit::headless::ListboxItem::new(&opt.id, &opt.label)
+                .disabled(opt.disabled)
+                .visual(item)
+                .build_virtual_option(i, count, selected)
+                .key(opt_key)
+                .focusable(!opt.disabled);
+            list = list.child(option);
         }
 
         let mut popover = overlay_surface(popover_key, name)
@@ -677,17 +678,25 @@ impl Select {
                 && !open
                 && let Some(step) = self.step_key.take()
             {
-                let step_opts: Vec<(String, String, bool)> = self
+                let step_opts = self
                     .options
                     .iter()
-                    .map(|o| (o.id.clone(), o.label.clone(), o.disabled))
+                    .map(|o| {
+                        (
+                            if self.match_by_id {
+                                o.id.clone()
+                            } else {
+                                o.label.clone()
+                            },
+                            o.disabled,
+                        )
+                    })
                     .collect();
                 trigger = step(
                     trigger,
                     step_opts,
                     self.selected_index,
                     self.current.clone(),
-                    self.match_by_id,
                 );
             }
         }
