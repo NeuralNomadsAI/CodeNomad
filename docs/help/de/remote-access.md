@@ -122,7 +122,7 @@ Der Servereditor enthält das Kontrollkästchen **TLS-Prüfung überspringen**. 
 
 Wählen Sie in einem leeren Tab eine Quelle unter **Durchsuchen**, wo **Dieser Computer** und Ihre gespeicherten Server sichtbar bleiben. Fügen Sie zum Koppeln eines neuen Servers den Link in **Serveradresse oder -link** ein. Die Auswahl eines gespeicherten Servers schaltet **Zuletzt verwendete Tabs** und **SideCars** auf diesen Server um; erforderliche Anmelde- oder Gerätefreigabe-Steuerelemente erscheinen direkt in **Zuletzt verwendete Tabs**. Sobald der Server verbunden ist, klicken Sie erneut auf den aktiven Server, wählen Sie seine Schaltfläche **Ordner auswählen** oder drücken Sie `Ctrl+O`, um **Zu einem Ordner wechseln** zu öffnen, navigieren Sie zum Zielordner und wählen Sie **Öffnen**.
 
-Lokale und entfernte Projekte teilen sich das Fenster. **Zuletzt verwendete Tabs** zeigt beim Durchsuchen die Einträge des ausgewählten Servers. In der gemischten Liste stehen Serversymbol und Servername bei den hier geöffneten Projekten. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
+**Zuletzt verwendete Tabs** zeigt den Ordnerverlauf des ausgewählten Servers, einschließlich der auf anderen Geräten geöffneten Ordner. Entfernen Sie einen Ordner aus dem Verlauf, gilt das für alle Geräte, die mit diesem Server verbunden sind. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
 
 Unter **Einstellungen → Server** wählt **Öffnen** den Server in **Durchsuchen** und verwendet einen bereits geöffneten leeren Tab, falls vorhanden.
 

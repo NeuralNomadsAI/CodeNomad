@@ -122,7 +122,7 @@ L’éditeur de serveur comporte la case **Ignorer la vérification TLS**. Le ch
 
 Dans un onglet vide, **Parcourir** garde **Cet ordinateur** et vos serveurs enregistrés visibles. Pour appairer un nouveau serveur distant, collez son lien dans **Adresse ou lien du serveur**. Sélectionnez un serveur enregistré pour basculer **Onglets récents** et **SideCars** vers ce serveur ; si une connexion ou une approbation d’appareil est nécessaire, ces contrôles s’affichent directement dans **Onglets récents**. Une fois connecté, cliquez de nouveau sur le serveur actif, choisissez son bouton **Parcourir les dossiers** ou appuyez sur `Ctrl+O` pour ouvrir **Aller à un dossier**, naviguez puis choisissez **Ouvrir**.
 
-Les projets locaux et distants partagent la même fenêtre. **Onglets récents** affiche les raccourcis du serveur parcouru ; les récents mixtes indiquent l’icône et le nom du serveur pour les projets ouverts ici. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
+**Onglets récents** affiche l’historique des dossiers du serveur sélectionné, y compris ceux ouverts depuis d’autres appareils. Retirer un dossier de cet historique le retire des récents sur tous les appareils connectés au même serveur. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
 
 Dans **Paramètres → Serveurs**, **Ouvrir** sélectionne le serveur dans **Parcourir** et réutilise un onglet vide s’il y en a un.
 

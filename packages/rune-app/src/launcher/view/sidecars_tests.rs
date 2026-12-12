@@ -429,9 +429,9 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
         rt.frame(0.02);
 
         // Chronological order: newer (9e12) -> docs (now) -> proxy (2000) -> older (1000)
-        // followed by any open untimestamped workspace tab (alpha).
+        // The window's open Alpha tab is absent from the host's recent folders.
         let collected = recent::collect_recent_entries(&rt.state);
-        let keys: Vec<&str> = collected.iter().take(4).map(|e| e.path.as_str()).collect();
+        let keys: Vec<&str> = collected.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(
             keys,
             vec![

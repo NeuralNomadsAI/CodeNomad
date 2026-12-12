@@ -3694,6 +3694,7 @@ fn recent_tabs_header_shows_server_name_for_remote_and_icon_only_for_local() {
             &mut s,
             serde_json::json!({
                 "locale": "en",
+                "recentFolders": [{"path": "/only-on-host"}],
                 "remoteServers": [
                     {
                         "id": "srv-studio",
@@ -3717,16 +3718,30 @@ fn recent_tabs_header_shows_server_name_for_remote_and_icon_only_for_local() {
         );
 
         // Switching to a saved server shows the server display name in the Recent tabs header.
+        assert!(rt.find(&recent::recent_row_key("/only-on-host")).is_some());
         let profile = settings::remote_servers_snapshot(&rt.state).remove(0);
         rt.update(|s, _| {
             let l = s.screen.launcher_mut().unwrap();
-            l.saved_server = Some(launcher::saved_server::Selection::fixture_connected(
+            let server = launcher::saved_server::Selection::fixture_connected(
                 profile,
                 holding_backend(),
                 "srv-remote".into(),
-            ));
+            );
+            *server.recent_folders.lock().unwrap() = Some(vec![
+                serde_json::json!({"path": "/opened-on-phone", "projectName": "Studio project"}),
+            ]);
+            launcher::saved_server::activate(l, Some(server));
         });
         rt.frame(0.02);
+        assert!(
+            rt.find(&recent::recent_row_key("/opened-on-phone"))
+                .is_some()
+        );
+        let entries = recent::collect_recent_entries(&rt.state);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, "/opened-on-phone");
+        assert_eq!(entries[0].display_name, "Studio project");
+        assert!(entries[0].open_tab_key.is_none());
         let recent_name = rt
             .elements()
             .into_iter()

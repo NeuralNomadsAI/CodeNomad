@@ -122,7 +122,7 @@ The server editor has a **Skip TLS verification** checkbox. The inline **Server 
 
 In an empty tab, **Browse** keeps **This computer** and your saved servers visible. Paste a pairing link into **Server address or link** to pair with a new remote server. Select a saved server to switch **Recent tabs** and **SideCars** to it; if sign-in or device approval is needed, those controls appear inline in **Recent tabs**. Once connected, click the active server again, choose its **Browse for a folder** button, or press `Ctrl+O` to open **Go to a folder**, then navigate and choose **Open**.
 
-Local and remote projects share the same window. **Recent tabs** shows the selected server’s shortcuts while you browse; mixed recents show the server icon and name for projects opened here. [Restore remote tabs](projects.md#restore-remote-tabs).
+**Recent tabs** shows the selected server’s folder history, including folders opened from other devices. Removing a folder from that history applies to all devices connected to the same server. [Restore remote tabs](projects.md#restore-remote-tabs).
 
 In **Settings → Servers**, **Open** selects the server in **Browse**, reusing an empty tab if one is open.
 

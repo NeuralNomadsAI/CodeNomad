@@ -286,6 +286,9 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     l.failed_detached_workspaces.clear();
     l.projects_refresh = None;
     l.projects_stale = false;
+    l.remote_recents = Default::default();
+    l.remote_recents.requested = l.saved_server.is_some() && l.connection.is_some();
+    l.recent_query = TextEdit::default();
     l.custom_names.clear();
     l.removed_recents.clear();
     l.clone.reset_for_connection_change();
@@ -585,13 +588,7 @@ fn connect_with(l: &mut Launcher, request_access: bool) {
             (server, meta, projects?, recents_state)
         };
         let version_meta = super::VersionMeta::from_json(&meta);
-        let recents = recents_state.ok().and_then(|state| {
-            state
-                .get("recentFolders")
-                .and_then(serde_json::Value::as_array)
-                .cloned()
-                .or_else(|| Some(Vec::new()))
-        });
+        let recents = recents_state.ok().and_then(super::remote_recents::folders);
         Ok(Reply::SavedServerConnected(
             backend,
             projects,

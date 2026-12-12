@@ -906,6 +906,9 @@ pub fn refresh_projects(s: &mut State) {
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
+    if l.saved_server.is_some() && l.project.is_none() {
+        l.remote_recents.requested = true;
+    }
     if l.server_id.is_none() {
         if l.pending || l.authentication_required || l.managed_renewal.is_some() {
             return;

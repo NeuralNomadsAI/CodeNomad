@@ -53,9 +53,12 @@ Instance launcher exclude registered temporary folders
 Explicit non-temporary opens update the selected server's `ui.recentFolders` with timestamps.
 Each connection serializes writes across tab switches without blocking input;
 the oldest access times are evicted above 200 entries. Restoring a saved tab
-preserves recency order. Saved-server Browse reads that server's recent folders.
-Keep history and live tab bindings scoped to the selected backend
-(`packages/rune-app/src/launcher/recent.rs`, `packages/rune-app/src/launcher/menus.rs`).
+preserves recency order. The selected server's history supplies folder rows,
+names and timestamps across devices. Window tabs supply Open badges and
+temporary-folder exclusions. The saved server's catalogue stream invalidates
+its history on UI state changes and reconnects. Refresh reads run while
+Browse is visible and yield to pending writes on that connection
+(`packages/rune-app/src/launcher/recent.rs`, `remote_recents.rs`, `menus.rs`).
 The host's `ui.remoteProjectHistory` keys saved-server entries by connection
 policy and normalized folder path. It keeps the greatest access timestamp
 for each key, retaining the newest 20 entries for active policies plus the
