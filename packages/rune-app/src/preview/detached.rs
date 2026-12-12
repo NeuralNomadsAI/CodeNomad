@@ -583,7 +583,12 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         let failed = detached.window.is_closed()
             || detached.window.failure().is_some()
             || detached.platform.unavailable_key().is_some();
-        if failed || (detached.window.is_ready() && detached.platform.document().ready) {
+        // A history fallback can retire the guest while the window opens. With
+        // nothing left to move, let sync create the requested history entry.
+        if failed
+            || detached.platform.webview().is_none()
+            || (detached.window.is_ready() && detached.platform.document().ready)
+        {
             if failed
                 || detached
                     .platform
