@@ -565,7 +565,7 @@ async fn call_pruning_rpc(
 ) -> Result<Vec<u8>, RpcCallError> {
     let url = endpoint
         .url
-        .join(&format!("/api/rpc/codenomad.session-pruning/{}", action.rpc_method()))
+        .join(&format!("/api/rpc/codenomad.session-pruning/{}", action.rpc_method(input)))
         .map_err(|_| RpcCallError::Failed)?;
     let response = app
         .native

@@ -2,7 +2,8 @@
 
 ## Status and safety boundary
 
-The bundled native plugin registers `preview` and `prune`. Unavailable
+The bundled native plugin registers `preview`, `prune`, `previewTrim`,
+`trimHistory`, `pruneBatch` and `pruneKindBatch`. Unavailable
 capability yields a localized refusal. Writes require explicit selection and
 the [audited storage and execution checks](SESSION_PRUNING_SAFETY.md).
 
@@ -31,6 +32,7 @@ generic RPC access closed.
   checked by `transaction.ts`. A failed projection counts as skipped.
 - `database-path.ts`: daemon-side OpenCode data-directory/environment conventions, with an optional path override.
 - `transaction.ts`: synchronous content-only CAS and atomic idempotency receipt.
+- `trim.ts`: whole-exchange cutoff, snapshot comparison, prefix deletion and receipt.
 - `message-storage.ts`: bounded native message relation for inline content and ordinal `session_part` rows followed by any inline tail; schema inspection selects the stored representation. Headers account for both stores before JSON materialization. Invalid part ownership, type or call identity is refused. Metadata-only rowid/sequence seeks retain their native tables.
 - `claim-fence.ts`: native execution-claim and database-identity checks.
 - `service.ts`: database connection and a fresh `ctx.storage` challenge.
@@ -113,13 +115,16 @@ Selections allow up to 100,001 unique indices (0-100,000), within a 1 MiB broker
 body. Each message must fit the 16 MiB stored and serialized native-read budgets,
 with or without media refs; larger messages fail closed.
 
-`POST /api/workspaces/:id/session-pruning/{preview,prune}` validates workspace
+`POST /api/workspaces/:id/session-pruning/{preview,prune}` routes the explicit
+`scope: "older"` bodies to `previewTrim` and `trimHistory`. The write requires
+the preview's first retained prompt ID, removed row count and SHA-256 digest.
+Both routes validate workspace
 ownership from the native session location and participates in the worktree deletion
 fence. It pins `codenomad.session-pruning`, the method and runtime location; the
 instance proxy blocks arbitrary RPC. Server authentication middleware protects
 these routes.
 
-Single-message and batch pruning call the broker's `is_ordinary_session` check
+Single-message, prefix and batch pruning call the broker's `is_ordinary_session` check
 before dispatch. It screens session ID, carrier metadata, model provider and
 title. The broker supports preview and history reads for technical carrier
 sessions (`packages/server-rs/src/sessions/pruning.rs`).

@@ -16,7 +16,7 @@ call the bundled `codenomad` plugin:
 
 - `POST /api/workspaces/:id/session-history/query` → `history`
 - `POST /api/workspaces/:id/session-history/ranked` → version-1 `historyRanked`
-- `POST /api/workspaces/:id/session-history/prune` → `pruneBatch`
+- `POST /api/workspaces/:id/session-history/prune` → `pruneBatch` or `pruneKindBatch`
 
 Never expose generic RPC, caller-supplied SQL, a database filename, replacement
 content or a caller-selected directory. The normal daemon and plugin provisioning
@@ -312,13 +312,24 @@ history contract for conversation search; generic RPC proxy access stays closed.
 
 ## Cleanup semantics
 
-Planning reads compact candidates from assistant rows containing message IDs,
+Reasoning and tools default on, and deleting whole older exchanges defaults
+off. `previewTrim` reads a bounded snapshot (250,000 messages and split parts,
+512 MiB of payloads). When there is a prefix older than the most recent 64 MiB,
+the dialog opens before technical planning. It displays the number of messages
+to remove when prefix deletion is selected. `trimHistory` commits that selection
+first. Technical planning then scans the retained history, checking its digest
+against the receipt, or the full history against the original preview when keeping
+the prefix. A changed snapshot requires a new confirmation. With no removable
+prefix or no trim capability, technical planning runs before confirmation.
+
+Technical planning reads compact candidates from assistant rows containing message IDs,
 content hashes and technical-part counts, reusing the verified database binding
 across pages. The client follows unique cursors until an explicit null, with
 256 KiB per response and 24 MiB across all planning responses. A failed or
-incomplete scan discards the plan. The confirmation reports eligible tools,
-reasoning and skipped content. Execution sends at most 512 candidates per RPC (falling
-back to 16-candidate chunks against an older broker or plugin instance). Each
+incomplete scan discards the plan. Execution sends at most 512 candidates per RPC.
+Selecting just one kind uses `pruneKindBatch` with `only: "tool" | "reasoning"`
+and a kind-specific receipt. Never fall back to `pruneBatch` for a single kind.
+Both kinds together support 16-candidate chunks against an older broker or plugin. Each
 batch opens one database connection with one fresh DB challenge and runs
 bounded synchronous `BEGIN IMMEDIATE` slices (yielding between slices and
 rechecking the durable native claim/ownership fence on each slice), isolating
@@ -327,7 +338,7 @@ and atomic per-message receipt, and emitting at most one `pruned` event after
 commit. Part indexes are computed from the authorized stored content inside that
 transaction.
 
-Text and message/session metadata remain intact. A changed message is refused
+Technical pruning retains text and message/session metadata. A changed message is refused
 rather than silently expanding what the user confirmed. Pre-compaction messages
 are included; active/incomplete content is skipped. Each candidate is isolated
 inside the batch transaction: a conflict rolls back only that message while

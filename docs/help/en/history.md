@@ -38,7 +38,7 @@ Search opens a collapsed result. If the result is hidden, show its type or tool 
 | Display filtering | **Message content**, or **Settings → Chat** | Shared transcript display preferences; hides/collapses content without deleting it |
 | Compaction | Palette **Compact Session** | Native summary/context compaction for the selected session, not technical-output deletion |
 | One-response cleanup | Message **More actions → Remove tools and reasoning from this response** | Permanently removes eligible completed technical parts; preserves final text |
-| Session technical cleanup | Palette **Remove Session Tools and Reasoning** | Plans across full stored session history, including pre-compaction messages; preserves final text and message/session metadata |
+| Session technical cleanup | Palette **Remove Session Tools and Reasoning** | Remove reasoning, tools or older messages |
 | Delete session | Session row **Delete session**, or selected-session delete | Recursively deletes the native conversation and its descendant subsessions/history after confirmation; no undo |
 | Scrub Sessions | Command palette | Broader session deletion, not a display or context-size setting |
 
@@ -57,12 +57,12 @@ Compaction changes the context OpenCode uses to continue the session. Earlier st
 ## Remove tools and reasoning {#technical-cleanup}
 
 1. Choose the one-response action, or run **Remove Session Tools and Reasoning** for the selected session.
-2. Review the planned tool/reasoning counts and any skipped-content warning.
-3. Confirm **Remove**. For whole-session work, follow the progress above the transcript and use its cancellation control if needed.
+2. For session cleanup, **Reasoning** and **Tools** are selected by default. You can clear either or both.
+3. **All messages before the most recent 64 MB** is off by default. If selected, cleanup first deletes older exchanges, including your prompts and replies. The most recent 64 MB of stored messages and parts are measured before cleanup. The exchange crossing the cutoff stays together. Check the message count, then confirm **Remove**.
 
-Only eligible completed tools and reasoning are removed. Active/incomplete content is not pruned, nor is a message larger than 16 MB as OpenCode reads it (attached files included), which counts as skipped content; changed content is refused rather than silently expanding what you confirmed. Final text and message/session metadata remain, but removed technical output has no undo. Preserve anything you need before confirming.
+In the remaining history, including before compaction, only the selected completed parts are removed. Final text stays. Incomplete or changed messages and messages over 16 MB as read by OpenCode (including attachments) are skipped or refused.
 
-Session cleanup is not atomic across the whole session. Successful earlier removals remain if a later message conflicts or fails. **Cancellation stops future batches; it does not roll back an already dispatched batch**, which may still commit.
+Deletion cannot be undone. If a later batch fails, earlier deletions still apply.
 
 ## Delete and scrub sessions {#delete-scrub}
 

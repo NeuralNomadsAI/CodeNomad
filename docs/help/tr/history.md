@@ -38,7 +38,7 @@ Arama, seçilen daraltılmış sonucu açar. Sonuç gizliyse **Mesaj içeriği**
 | Görüntü filtreleme | **Mesaj içeriği** veya **Ayarlar → Sohbet** | Paylaşılan konuşma dökümü görüntüleme tercihleri; içeriği silmeden gizler / daraltır |
 | Sıkıştırma | Palet **Session'ı Sıkıştır** | Teknik çıktının silinmesi değil, seçilen oturum için yerel özet/bağlam sıkıştırması |
 | Tek yanıtlı temizleme | Mesaj **Diğer eylemler → Bu yanıttan araçları ve akıl yürütmeyi kaldır** | Uygun tamamlanmış teknik parçaları kalıcı olarak kaldırır; son metni korur |
-| Oturumun teknik temizliği | Palet **Oturum Araçlarını ve Akıl Yürütmeyi Kaldır** | Sıkıştırma öncesi mesajlar dahil saklanan oturum geçmişinin tamamında planlama yapar; son metni ve mesaj/oturum meta verilerini korur |
+| Oturumun teknik temizliği | Palet **Oturum Araçlarını ve Akıl Yürütmeyi Kaldır** | Akıl yürütmeyi, araçları veya eski mesajları kaldır |
 | Oturumu sil | Oturum satırı **Session'ı sil** veya seçilen oturumun silinmesi | Onaylandıktan sonra yerel konuşmayı ve onun alt oturumlarını/geçmişini yinelemeli olarak siler; geri alma yok |
 | Session'ları Temizle | Komut paleti | Görüntüleme veya bağlam boyutu ayarı değil, daha kapsamlı oturum silme |
 
@@ -57,12 +57,12 @@ Sıkıştırma, OpenCode’un oturumu sürdürmek için kullandığı bağlamı 
 ## Araçları ve akıl yürütmeyi kaldırın {#technical-cleanup}
 
 1. Tek yanıtlı eylemi seçin veya seçilen oturum için **Oturum Araçlarını ve Akıl Yürütmeyi Kaldır** öğesini çalıştırın.
-2. Planlanan araç/akıl yürütme sayılarını ve atlanan içerik uyarılarını gözden geçirin.
-3. **Kaldır** öğesini onaylayın. Tüm oturum çalışması için konuşma dökümünün üzerindeki ilerlemeyi takip edin ve gerekirse iptal kontrolünü kullanın.
+2. Oturum temizliğinde **Akıl yürütme** ve **Araçlar** varsayılan olarak seçilidir. Birinin veya her ikisinin işaretini kaldırabilirsiniz.
+3. **En son 64 MB’tan önceki tüm mesajlar** varsayılan olarak kapalıdır. Seçerseniz sorular ve yanıtlar dahil eski yazışmalar önce silinir. Son 64 MB, temizlikten önce kayıtlı mesajlar ve parçaları üzerinden hesaplanır. Sınırdaki soru ve yanıt birlikte korunur. Sayıyı kontrol edip **Kaldır** ile onaylayın.
 
-Yalnızca uygun, tamamlanmış araçlar ve akıl yürütme parçaları kaldırılır. Etkin/tamamlanmamış içerik budanmaz; OpenCode'un okuduğu haliyle (ekli dosyalar dahil) boyutu 16 MB üzerinde olan bir mesaj da budanmaz ve atlanan içerik sayılır; onayladığınız kapsamı sessizce genişletmek yerine değişmiş içerik reddedilir. Son metin ve mesaj/oturum meta verileri korunur, ancak kaldırılan teknik çıktı geri alınamaz. Onaylamadan önce gereken her şeyi koruyun.
+Kalan geçmişte sıkıştırma öncesi dahil yalnızca seçilen tamamlanmış parçalar kaldırılır. Son metin korunur. Eksik, değişmiş veya OpenCode tarafından okunduğunda eklerle birlikte 16 MB’ı aşan mesajlar atlanır veya reddedilir.
 
-Oturum temizliği bütün oturum için atomik değildir. Sonraki mesaj çakışır veya başarısız olursa önceki başarılı kaldırmalar kalır. **İptal sonraki toplu işlemleri durdurur; zaten gönderilmiş toplu işlemi geri almaz**; o işlem yine de tamamlanabilir.
+Silme geri alınamaz. Sonraki bir grup başarısız olursa önceki silmeler geçerli kalır.
 
 ## Oturumları silme ve temizleme {#delete-scrub}
 

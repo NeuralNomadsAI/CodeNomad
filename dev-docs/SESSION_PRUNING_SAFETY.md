@@ -52,11 +52,19 @@ daemon restart.
     the audited, comment-free SQL after collapsing SQLite's ASCII token
     separators outside quotes. Commit only when the receipt insert wrote one row.
    Never rewrite/replay events to repair them or mutate V1 tables.
-4. Bound/read the row, check assistant completion, completed/error tool state,
+4. For technical content, bound/read the row, check assistant completion, completed/error tool state,
    known content kinds, selected technical indices and canonical SHA-256 revision.
    Reconstruct ordinal split parts followed by the inline tail. Delete only selected
    split rows and selected inline entries; retained split ordinals and bytes stay intact.
    Update only envelope `$.content`, with CAS against its exact stored row data.
+   The independent whole-exchange option uses `trim.ts`. Count the stored
+   message and split-part payload bytes backwards in sequence order through
+   64 MiB, retaining the user prompt that begins the crossing exchange.
+   Under the write lock rederive the boundary and match the full transcript
+   digest, retained ID and deletion count. Allow only the native split-part
+   cascade from messages. Release media references of the removed messages
+   and collect only their unreferenced blobs. Delete the prefix in one
+   transaction and leave the retained sequence numbers intact.
 5. Insert a content-free receipt in the same transaction; commit or roll back both.
    An identical retry that passes authorization returns its stored receipt before
    interpreting part indexes again. Receipts are retained indefinitely.
@@ -81,7 +89,8 @@ daemon instances away from its database.
   history is in the context window. Copied summaries, native checkpoints and forks
   keep their content. Provider-specific state continuation and budget estimates
   need their own validation.
-- **Persistence**: only selected V2 technical content changes, in split rows or inline arrays. Usage/cost record past
+- **Persistence**: the optional prefix deletion includes user prompts and replies.
+  Technical cleanup edits selected V2 parts in split rows or inline arrays. Usage/cost record past
   execution and stay unchanged.
 - **Physical storage**: freed SQLite pages become reusable. Physical compaction
   is separate maintenance.

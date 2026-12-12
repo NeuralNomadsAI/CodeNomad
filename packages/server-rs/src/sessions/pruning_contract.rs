@@ -35,8 +35,11 @@ pub(super) enum Action {
 }
 
 impl Action {
-    pub(super) fn rpc_method(self) -> &'static str {
+    pub(super) fn rpc_method(self, input: &Value) -> &'static str {
         match self {
+            Self::Preview if input.get("messageID").is_none() => "previewTrim",
+            Self::Prune if input.get("keepID").is_some() => "trimHistory",
+            Self::Batch if input.get("only").is_some() => "pruneKindBatch",
             Self::Preview => "preview",
             Self::Prune => "prune",
             Self::Batch => "pruneBatch",
@@ -87,6 +90,7 @@ pub(super) struct BatchCandidate {
 #[derive(Clone)]
 pub(super) enum ParsedKind {
     Preview,
+    TrimPreview,
     Prune { message_id: String, expected_removed: u64 },
     Batch { candidates: Vec<BatchCandidate> },
 }
@@ -101,7 +105,7 @@ pub(super) struct ParsedInput {
 impl ParsedInput {
     pub(super) fn blocked_response(&self) -> Response {
         match &self.kind {
-            ParsedKind::Preview | ParsedKind::Prune { .. } => {
+            ParsedKind::Preview | ParsedKind::TrimPreview | ParsedKind::Prune { .. } => {
                 Json(json!({ "status": "blocked", "reason": "unavailable" })).into_response()
             }
             ParsedKind::Batch { candidates } => {
@@ -257,11 +261,28 @@ fn validate_input(action: Action, value: &Value) -> Option<ParsedInput> {
                 return None;
             }
             let session_id = valid_id(obj.get("sessionID")?)?.to_owned();
+            if value["scope"] == "older" {
+                let rpc_input = json!({ "sessionID": session_id });
+                return Some(ParsedInput { session_id, rpc_input, kind: ParsedKind::TrimPreview });
+            }
             let message_id = valid_id(obj.get("messageID")?)?.to_owned();
             let rpc_input = json!({ "sessionID": session_id, "messageID": message_id });
             Some(ParsedInput { session_id, rpc_input, kind: ParsedKind::Preview })
         }
         Action::Prune => {
+            if obj.len() == 5 && value["scope"] == "older" {
+                let session_id = valid_id(obj.get("sessionID")?)?.to_owned();
+                let message_id = valid_id(obj.get("keepID")?)?.to_owned();
+                let revision = valid_revision(obj.get("revision")?)?;
+                let expected_removed = exact_int_in(obj.get("count")?, 1, 250_000)?;
+                let rpc_input = json!({ "sessionID": session_id, "keepID": message_id,
+                    "revision": revision, "count": expected_removed });
+                return Some(ParsedInput {
+                    session_id,
+                    rpc_input,
+                    kind: ParsedKind::Prune { message_id, expected_removed },
+                });
+            }
             if obj.len() != 4 {
                 return None;
             }
@@ -291,7 +312,11 @@ fn validate_input(action: Action, value: &Value) -> Option<ParsedInput> {
             Some(ParsedInput { session_id, rpc_input, kind: ParsedKind::Prune { message_id, expected_removed } })
         }
         Action::Batch => {
-            if obj.len() != 2 {
+            let only = match obj.get("only") {
+                Some(kind) => Some(kind.as_str().filter(|s| matches!(*s, "tool" | "reasoning"))?),
+                None => None,
+            };
+            if obj.len() != 2 + usize::from(only.is_some()) {
                 return None;
             }
             let session_id = valid_id(obj.get("sessionID")?)?.to_owned();
@@ -320,10 +345,20 @@ fn validate_input(action: Action, value: &Value) -> Option<ParsedInput> {
                     "toolCount": tool_count,
                     "reasoningCount": reasoning_count,
                 }));
-                candidates
-                    .push(BatchCandidate { message_id, expected_removed: tool_count.checked_add(reasoning_count) });
+                let expected_removed = match only {
+                    Some("tool") => Some(tool_count),
+                    Some("reasoning") => Some(reasoning_count),
+                    _ => tool_count.checked_add(reasoning_count),
+                };
+                if only.is_some() && expected_removed == Some(0) {
+                    return None;
+                }
+                candidates.push(BatchCandidate { message_id, expected_removed });
             }
-            let rpc_input = json!({ "sessionID": session_id, "candidates": rpc_candidates });
+            let mut rpc_input = json!({ "sessionID": session_id, "candidates": rpc_candidates });
+            if let Some(kind) = only {
+                rpc_input["only"] = json!(kind);
+            }
             Some(ParsedInput { session_id, rpc_input, kind: ParsedKind::Batch { candidates } })
         }
     }
@@ -339,6 +374,28 @@ fn valid_blocked(obj: &Map<String, Value>) -> Option<Value> {
     } else {
         None
     }
+}
+
+#[test]
+fn cleanup_never_dispatches_a_narrow_choice_as_a_whole_message_prune() {
+    let candidate = json!({"messageID":"m","revision":"a".repeat(64),"toolCount":2,"reasoningCount":1});
+    let mut batch = json!({"sessionID":"s","only":"reasoning","candidates":[candidate]});
+    let parsed = validate_input(Action::Batch, &batch).unwrap();
+    assert_eq!(Action::Batch.rpc_method(&parsed.rpc_input), "pruneKindBatch");
+    let receipt = |n: u64| {
+        json!({"results":[{"messageID":"m","result":{
+        "messageID":"m","status":"pruned","removedCount":n,"revision":"b".repeat(64)}}]})
+    };
+    assert!(validate_output(&parsed, &receipt(1)).is_some());
+    assert!(validate_output(&parsed, &receipt(3)).is_none());
+    batch["only"] = json!("anything");
+    assert!(validate_input(Action::Batch, &batch).is_none());
+
+    let mut trim = json!({"sessionID":"s","scope":"older","keepID":"keep","count":8,"revision":"a".repeat(64)});
+    let parsed = validate_input(Action::Prune, &trim).unwrap();
+    assert_eq!(Action::Prune.rpc_method(&parsed.rpc_input), "trimHistory");
+    trim.as_object_mut().unwrap().remove("scope");
+    assert!(validate_input(Action::Prune, &trim).is_none());
 }
 
 fn validate_prune_result(value: &Value, expected_message_id: &str, expected_removed: Option<u64>) -> Option<Value> {
@@ -366,6 +423,21 @@ fn validate_prune_result(value: &Value, expected_message_id: &str, expected_remo
 pub(super) fn validate_output(parsed: &ParsedInput, output: &Value) -> Option<Value> {
     let obj = output.as_object()?;
     match &parsed.kind {
+        ParsedKind::TrimPreview => {
+            if let Some(blocked) = valid_blocked(obj) {
+                return Some(blocked);
+            }
+            if obj.len() != 4 || output["status"] != "preview" {
+                return None;
+            }
+            let revision = valid_revision(obj.get("revision")?)?;
+            let count = exact_int_in(obj.get("count")?, 0, 250_000)?;
+            let keep = obj.get("keepID")?;
+            if (count == 0 && !keep.is_null()) || (count > 0 && valid_id(keep).is_none()) {
+                return None;
+            }
+            Some(json!({"status":"preview","revision":revision,"count":count,"keepID":keep}))
+        }
         ParsedKind::Preview => {
             if let Some(blocked) = valid_blocked(obj) {
                 return Some(blocked);

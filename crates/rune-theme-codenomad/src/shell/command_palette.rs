@@ -225,6 +225,8 @@ pub fn prune_scan_status(label: &str) -> El {
 #[allow(clippy::too_many_arguments)]
 pub fn prune_confirm_dialog<S: 'static>(
     title: &str,
+    options: [El; 3],
+    can_confirm: bool,
     message: &str,
     cancel_label: &str,
     confirm_label: &str,
@@ -244,7 +246,7 @@ pub fn prune_confirm_dialog<S: 'static>(
         .on_press_tx(on_cancel)
         .build();
     let confirm_btn = crate::button::Button::danger(confirm_label)
-        .disabled(submitting)
+        .disabled(submitting || !can_confirm)
         .key(PRUNE_CONFIRM)
         .on_press_tx(on_confirm)
         .build();
@@ -253,16 +255,30 @@ pub fn prune_confirm_dialog<S: 'static>(
         .title_role(TextRole::Label)
         .pad_uniform(Space::Sm)
         .build();
-    let body = col()
-        .full_width()
-        .pad(Space::Md)
-        .separate(Space::Md)
-        .child(
+    let mut choices = col().full_width().separate(Space::Sm).children(options);
+    if !message.is_empty() {
+        choices = choices.child(
             text(message)
                 .text_role(TextRole::Small)
                 .color(t.color("text-secondary"))
                 .wrap(),
-        )
+        );
+    }
+    if viewport.1 > 0.0 {
+        choices = choices
+            .max_h(
+                (viewport.1 - 2.0 * TOOLBAR_HEIGHT - 4.0 * t.space(Space::Md).px())
+                    .max(TOOLBAR_HEIGHT),
+            )
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            });
+    }
+    let body = col()
+        .full_width()
+        .pad(Space::Md)
+        .separate(Space::Sm)
+        .child(choices)
         .child(crate::button::confirm_footer(cancel_btn, confirm_btn));
     let card = crate::window_frame::WindowFrame::new(title)
         .alert()

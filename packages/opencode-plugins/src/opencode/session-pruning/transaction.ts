@@ -22,11 +22,12 @@ function applyPruneInTransaction(
   request: { sessionID: string; messageID: string; revision: string },
   selected: PruneRequest | undefined,
   receiptPrefix?: string,
+  only?: "tool" | "reasoning",
 ): { result: PruneResult; bytes: number } {
   const key = receiptPrefix && receiptPrefix + createHash("sha256")
     .update(canonicalContent(selected
       ? { ...request, indexes: [...selected.indexes].sort((a, b) => a - b) }
-      : { ...request, allTechnical: true })).digest("hex")
+      : only ? { ...request, only } : { ...request, allTechnical: true })).digest("hex")
   if (key) {
     const receipt = db.prepare("SELECT value FROM kv WHERE key=?").get(key)
     if (typeof receipt?.value === "string") {
@@ -52,7 +53,7 @@ function applyPruneInTransaction(
   }
   const preview = previewContent(projection.data)
   if (preview.status !== "preview") return { result: preview, bytes }
-  const indexes = selected?.indexes ?? preview.parts.map(part => part.index)
+  const indexes = selected?.indexes ?? preview.parts.filter(part => !only || part.type === only).map(part => part.index)
   if (!indexes.length) return { result: { status: "blocked", reason: "not_deletable" }, bytes }
   const plan = planPrune(data, { ...request, indexes }, projection.data)
   if (plan.status !== "planned") return { result: plan, bytes }
@@ -103,6 +104,7 @@ export function pruneTransaction(
 export interface PruneBatchCandidate {
   messageID: string
   revision: string
+  only?: "tool" | "reasoning"
 }
 
 export interface PruneBatchSliceBudget {
@@ -139,7 +141,7 @@ export function pruneBatchSlice(
       db.exec("SAVEPOINT prune_item")
       let applied: { result: PruneResult; bytes: number } | undefined
       try {
-        applied = applyPruneInTransaction(db, storage, request, undefined, receiptPrefix)
+        applied = applyPruneInTransaction(db, storage, request, undefined, receiptPrefix, candidate.only)
       } catch (error) {
         // Never continue if the outer transaction was aborted, busy, or savepoint rollback fails:
         // letting a half-applied prune commit or running later items unfenced would violate safety.

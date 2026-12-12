@@ -1,12 +1,13 @@
 import { Plugin } from "@opencode/plugin"
 import { Rpc } from "@opencode/plugin/rpc"
-import { messageTargetSchema, pruneRequestSchema, pruningRpcDefinition } from "./contract"
+import { messageTargetSchema, pruneRequestSchema, pruneResultSchema, pruningRpcDefinition } from "./contract"
 import { previewContent } from "./planner"
 import { readPruningPreview } from "./preview-store"
-import { pruneBoundMessage } from "./service"
+import { pruneBoundMessage, trimBoundHistory } from "./service"
+import { previewTrim, trimInput, trimPreviewInput, trimPreviewResult } from "./trim"
 import { pruningDatabasePath } from "./database-path"
 import { readLocationRef, sameLocation } from "./location"
-import { historyQuerySchema, historyNativeResultSchema, pruneBatchSchema, pruneBatchResultSchema } from "./history-contract"
+import { historyQuerySchema, historyNativeResultSchema, pruneBatchSchema, pruneKindBatchSchema, pruneBatchResultSchema } from "./history-contract"
 import { queryBoundHistory, pruneBoundBatch } from "./history-service"
 import { navigationWindowFilteredInputSchema, navigationWindowInputSchema, navigationWindowResultSchema, outlineInputSchema, outlineLayoutResultSchema, outlineResultSchema, outlinePreviewInputSchema, outlinePreviewResultSchema, sessionAttachmentInputSchema, sessionAttachmentResultSchema } from "./navigation-contract"
 import { readOutlinePreviews } from "./outline-preview"
@@ -27,6 +28,9 @@ export const SessionPruningRpc = Rpc.define({ ...pruningRpcDefinition, methods: 
   history: { input: historyQuerySchema, output: historyNativeResultSchema },
   historyRanked: { input: historyRankedInputSchema, output: historyRankedResultSchema },
   pruneBatch: { input: pruneBatchSchema, output: pruneBatchResultSchema },
+  pruneKindBatch: { input: pruneKindBatchSchema, output: pruneBatchResultSchema },
+  previewTrim: { input: trimPreviewInput, output: trimPreviewResult },
+  trimHistory: { input: trimInput, output: pruneResultSchema },
   window: { input: navigationWindowInputSchema, output: navigationWindowResultSchema },
   windowUserFilesV1: { input: navigationWindowInputSchema, output: navigationWindowResultSchema },
   windowFilteredV1: { input: navigationWindowFilteredInputSchema, output: navigationWindowResultSchema },
@@ -79,6 +83,19 @@ export default Plugin.define({
       pruneBatch: (input, call) => pruneBoundBatch(ctx, input, call.signal, async (sessionID, result) => {
         await registration.events.emit("pruned", { sessionID, messageID: result.messageID, revision: result.revision })
       }),
+      pruneKindBatch: (input, call) => pruneBoundBatch(ctx, input, call.signal, async (sessionID, result) => {
+        await registration.events.emit("pruned", { sessionID, messageID: result.messageID, revision: result.revision })
+      }, undefined, true),
+      previewTrim: (input, call) => withHistoryDatabase(ctx, input.sessionID, call.signal,
+        (db, scope) => previewTrim(db, scope, call.signal), readOpts),
+      trimHistory: async (input, call) => {
+        const request = trimInput.parse(input)
+        const result = await trimBoundHistory(ctx, request, call.signal)
+        if (result.status === "pruned") await registration.events.emit("pruned", {
+          sessionID: request.sessionID, messageID: result.messageID, revision: result.revision,
+        }).catch(() => {})
+        return result
+      },
       preview: async (input) => {
         const target = messageTargetSchema.parse(input)
         const session = await ctx.session.get({ sessionID: target.sessionID })

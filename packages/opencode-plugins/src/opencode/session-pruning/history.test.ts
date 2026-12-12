@@ -36,6 +36,25 @@ async function all(db: DatabaseSync, owner = scope, value: Record<string, unknow
   return pages
 }
 
+test("selective receipts cannot authorize another kind or a whole technical prune", () => {
+  const db = fixture(2)
+  try {
+    for (const [i, only] of (["tool", "reasoning"] as const).entries()) {
+      const messageID = `m-${i}`
+      const candidate = { messageID, revision: revision(content) }
+      const apply = (kind?: typeof only) => pruneBatchSlice(db, "s", [{ ...candidate, only: kind }], 0, () => undefined, "receipt/").entries[0]!.result
+      const result = apply(only)
+      assert.equal(result.status, "pruned")
+      assert.equal(result.removedCount, 1)
+      assert.deepEqual(apply(only), result)
+      assert.equal(apply().status, "blocked")
+      assert.equal(apply(only === "tool" ? "reasoning" : "tool").status, "blocked")
+      const row = db.prepare("SELECT data FROM session_message WHERE id=?").get(messageID)!
+      assert.deepEqual(JSON.parse(String(row.data)).content, content.filter(p => p.type !== only))
+    }
+  } finally { db.close() }
+})
+
 test("counts and searches beyond 200 messages without returning transcripts", async () => {
   const db = fixture(257)
   try {

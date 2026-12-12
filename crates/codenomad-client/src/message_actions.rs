@@ -6,6 +6,9 @@ use crate::{
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 
+mod cleanup;
+pub use cleanup::{CleanupPlan, CleanupSelection};
+
 const DEADLINE: Duration = Duration::from_secs(15);
 const COMPACT_DEADLINE: Duration = Duration::from_secs(60);
 const BATCH_PRUNE_DEADLINE: Duration = Duration::from_secs(30);
@@ -704,9 +707,10 @@ impl Backend {
     /// Execute `POST /api/workspaces/:id/session-history/prune` in bounded batches of up to 512
     /// candidates (falling back to 16-candidate chunks if an older server rejects the larger batch),
     /// returning blocked reason codes for any messages that could not be pruned.
-    pub async fn execute_session_prune(
+    async fn execute_session_prune(
         &self,
         candidates: &[SessionPruneCandidate],
+        only: Option<&str>,
     ) -> Result<Vec<String>> {
         self.action_session()?;
         let url = format!(
@@ -730,17 +734,22 @@ impl Backend {
                     })
                 })
                 .collect();
+            let mut body = json!({ "sessionID": self.session, "candidates": payload });
+            if let Some(kind) = only {
+                body["only"] = json!(kind);
+            }
             let response = self
                 .client
                 .post(&url)
                 .timeout(BATCH_PRUNE_DEADLINE)
-                .json(&json!({ "sessionID": self.session, "candidates": payload }))
+                .json(&body)
                 .send()
                 .await?;
             if matches!(
                 response.status(),
                 reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::PAYLOAD_TOO_LARGE
-            ) && chunk.len() > LEGACY_PRUNE_BATCH_SIZE
+            ) && only.is_none()
+                && chunk.len() > LEGACY_PRUNE_BATCH_SIZE
             {
                 batch_size = LEGACY_PRUNE_BATCH_SIZE;
                 continue;
@@ -749,7 +758,13 @@ impl Backend {
             let results = reply["results"]
                 .as_array()
                 .ok_or("invalid batch prune response")?;
-            for entry in results {
+            if results.len() != chunk.len() {
+                return Err("incomplete batch prune response".into());
+            }
+            for (entry, candidate) in results.iter().zip(chunk) {
+                if entry["messageID"] != candidate.message_id {
+                    return Err("unexpected batch prune receipt".into());
+                }
                 let res = &entry["result"];
                 if res["status"].as_str() == Some("blocked") {
                     let reason = res["reason"]
@@ -757,6 +772,8 @@ impl Backend {
                         .filter(|s| !s.is_empty())
                         .unwrap_or("unavailable");
                     blocked_reasons.push(reason.to_owned());
+                } else if res["status"] != "pruned" || res["messageID"] != candidate.message_id {
+                    return Err("unexpected batch prune result".into());
                 }
             }
             offset = end;
@@ -890,7 +907,7 @@ mod tests {
             let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
             backend.workspace = "ws_1".into();
             backend.session = "ses_1".into();
-            let blocked = backend.execute_session_prune(&candidates(25)).await.unwrap();
+            let blocked = backend.execute_session_prune(&candidates(25), None).await.unwrap();
             assert_eq!(blocked, vec!["conflict".to_owned()]);
             server.await.unwrap();
 
@@ -921,7 +938,7 @@ mod tests {
             let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
             backend.workspace = "ws_1".into();
             backend.session = "ses_1".into();
-            let blocked = backend.execute_session_prune(&candidates(25)).await.unwrap();
+            let blocked = backend.execute_session_prune(&candidates(25), None).await.unwrap();
             assert!(blocked.is_empty());
             assert_eq!(server.await.unwrap(), vec![25, 16, 9]);
         });
