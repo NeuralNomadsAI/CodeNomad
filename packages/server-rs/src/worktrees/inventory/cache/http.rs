@@ -194,7 +194,8 @@ async fn run_http_scan(
                                     Stage2::Located(loc) => (probe_fut.await, Some(loc)),
                                 };
                                 phases.leave();
-                                let keep = is_git && ctx.native().current(&ep);
+                                let keep =
+                                    matches!(probed, Ok(Ok(RootCheckout::Git(Ok(_))))) && ctx.native().current(&ep);
                                 let prefetched = if keep {
                                     Some(match loc_res {
                                         Some(res) => PrefetchedLocation::Done(res),
@@ -209,7 +210,7 @@ async fn run_http_scan(
                                 let probed = probe_fut.await;
                                 phases.leave();
                                 let pre_acquired = match &probed {
-                                    Ok(Ok(RootCheckout::Git(Ok(_)))) => Some(Ok(ep)),
+                                    Ok(Ok(RootCheckout::Git(Ok(_)))) if ctx.native().current(&ep) => Some(Ok(ep)),
                                     _ => None,
                                 };
                                 (probed, pre_acquired, None)
