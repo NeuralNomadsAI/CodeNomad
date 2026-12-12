@@ -76,6 +76,9 @@ pub async fn set_enabled(
             crate::settings::Failure::HostOnly => remote_memory_disabled(),
             _ => preference(),
         })?;
+        if value {
+            app.memory_sync.invalidate();
+        }
         invalidate(&app.events);
         crate::extensions::lifecycle::sync_now();
         enabled(app)

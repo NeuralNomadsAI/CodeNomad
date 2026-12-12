@@ -13,9 +13,80 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use std::{sync::Mutex, time::Duration};
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
 
 pub const KEY: &str = "codenomad.memory";
+const MAX_CLEANED_SESSIONS: usize = 512;
+
+/// Bounded per-app tracker of sessions confirmed clean of `codenomad.memory` while memory is
+/// disabled. Invalidated whenever memory is enabled or `codenomad.memory` is written.
+#[derive(Default)]
+pub struct SyncState {
+    inner: Mutex<SyncStateInner>,
+}
+
+#[derive(Default)]
+struct SyncStateInner {
+    generation: u64,
+    endpoint: Option<Weak<crate::opencode::Endpoint>>,
+    cleaned: HashSet<String>,
+    order: VecDeque<String>,
+}
+
+impl SyncState {
+    pub fn invalidate(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.generation = inner.generation.wrapping_add(1);
+        inner.cleaned.clear();
+        inner.order.clear();
+    }
+
+    pub fn invalidate_session(&self, session: &str) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.generation = inner.generation.wrapping_add(1);
+        if inner.cleaned.remove(session) {
+            inner.order.retain(|s| s != session);
+        }
+    }
+
+    fn disabled_epoch_or_clean(&self, endpoint: &Arc<crate::opencode::Endpoint>, session: &str) -> Option<u64> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let same_endpoint =
+            inner.endpoint.as_ref().and_then(Weak::upgrade).is_some_and(|alive| Arc::ptr_eq(&alive, endpoint));
+        if same_endpoint && inner.cleaned.contains(session) {
+            return None;
+        }
+        Some(inner.generation)
+    }
+
+    fn mark_cleaned(&self, endpoint: &Arc<crate::opencode::Endpoint>, session: &str, expected_generation: u64) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.generation != expected_generation {
+            return;
+        }
+        let same_endpoint =
+            inner.endpoint.as_ref().and_then(Weak::upgrade).is_some_and(|alive| Arc::ptr_eq(&alive, endpoint));
+        if !same_endpoint {
+            inner.endpoint = Some(Arc::downgrade(endpoint));
+            inner.cleaned.clear();
+            inner.order.clear();
+        }
+        if inner.cleaned.insert(session.to_owned()) {
+            inner.order.push_back(session.to_owned());
+            while inner.cleaned.len() > MAX_CLEANED_SESSIONS {
+                if let Some(oldest) = inner.order.pop_front() {
+                    inner.cleaned.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+}
 
 pub fn reply(e: &MemoryError) -> Error {
     (Status::from_u16(e.code.status()).expect("status"), Json(model::error_body(e)))
@@ -314,10 +385,21 @@ fn encode_text(json_text: &str) -> String {
 
 /// `prepareSessionMemoryContext`: optional failures request removal.
 pub async fn prepare(app: &Shared, session: &str) -> Value {
+    let enabled = match service::enabled(app) {
+        Ok(enabled) => enabled,
+        Err(_) => return json!({"supported": true, "value": null}),
+    };
+    if enabled {
+        app.memory_sync.invalidate();
+    }
+    prepare_with_enabled(app, session, enabled).await
+}
+
+async fn prepare_with_enabled(app: &Shared, session: &str, enabled: bool) -> Value {
+    if !enabled {
+        return json!({"supported": true, "value": null});
+    }
     let attempt = async {
-        if !service::enabled(app)? {
-            return Ok(json!({"supported": true, "value": null}));
-        }
         match capability(app).await {
             "unsupported" => Ok(json!({"supported": false})),
             "supported" => {
@@ -332,7 +414,7 @@ pub async fn prepare(app: &Shared, session: &str) -> Value {
 
 async fn instruction(
     app: &Shared,
-    endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
+    endpoint: &Arc<crate::opencode::Endpoint>,
     session: &str,
     value: Option<&str>,
 ) -> bool {
@@ -348,17 +430,51 @@ async fn instruction(
         .request(if value.is_some() { Method::PUT } else { Method::DELETE }, url)
         .basic_auth("opencode", Some(&endpoint.password));
     let request = if let Some(value) = value { request.json(&json!({"value": value})) } else { request };
-    request.timeout(Duration::from_secs(2)).send().await.is_ok_and(|r| r.status().is_success())
+    request
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await
+        .is_ok_and(|r| r.status().is_success() || (value.is_none() && r.status() == Status::NOT_FOUND))
 }
 
 /// `syncSessionMemoryContext` before a prompt send: advisory, within one 2 s budget.
-pub async fn sync<F, Check>(app: &Shared, endpoint: &std::sync::Arc<crate::opencode::Endpoint>, session: &str, owns: F)
+pub async fn sync<F, Check>(app: &Shared, endpoint: &Arc<crate::opencode::Endpoint>, session: &str, owns: F)
 where
     F: Fn() -> Check,
     Check: std::future::Future<Output = bool>,
 {
+    let enabled = service::enabled(app).unwrap_or(false);
+    sync_with_enabled(app, endpoint, session, enabled, owns).await;
+}
+
+pub(crate) async fn sync_with_enabled<F, Check>(
+    app: &Shared,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    session: &str,
+    enabled: bool,
+    owns: F,
+) where
+    F: Fn() -> Check,
+    Check: std::future::Future<Output = bool>,
+{
+    if !enabled {
+        let Some(epoch) = app.memory_sync.disabled_epoch_or_clean(endpoint, session) else {
+            return;
+        };
+        let work = async {
+            if !owns().await {
+                return;
+            }
+            if instruction(app, endpoint, session, None).await {
+                app.memory_sync.mark_cleaned(endpoint, session, epoch);
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), work).await;
+        return;
+    }
+    app.memory_sync.invalidate();
     let work = async {
-        let context = prepare(app, session).await;
+        let context = prepare_with_enabled(app, session, true).await;
         if context["supported"] != true {
             return;
         }

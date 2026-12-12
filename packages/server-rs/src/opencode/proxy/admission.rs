@@ -29,6 +29,7 @@ pub(super) struct AdmittedSession {
     pub list_slug: Option<String>,
     pub verified_media_dirs: Vec<(String, PathBuf, Option<DirectoryAuthority>)>,
     pub extra_mutation_dirs: Vec<(String, PathBuf, String, DirectoryProof)>,
+    pub pending_env: Option<crate::opencode::session_environment::PendingSnapshot>,
 }
 
 pub(super) fn input_proof_error(send_input: bool, err: Error) -> Error {
@@ -179,8 +180,8 @@ pub(super) async fn admit_location_and_session(
                 return Err(error(Status::BAD_REQUEST, "Conflicting location context"));
             }
         }
-        let actual = if let Some(session) = session {
-            Some(if message_list {
+        let (actual, pending_env) = if let Some(session) = session {
+            if message_list {
                 // Drop the full up-to-16 MiB session record before releasing the admission slot;
                 // `message.list` only inspects `id` and `location.{directory,workspaceID}`.
                 let record = session_record_list_at(app, endpoint, session).await?;
@@ -198,24 +199,31 @@ pub(super) async fn admit_location_and_session(
                     };
                     location.insert("workspaceID".into(), kept);
                 }
-                json!({
-                    "id": record["id"].as_str().unwrap_or_default(),
-                    "location": Value::Object(location),
-                })
+                (
+                    Some(json!({
+                        "id": record["id"].as_str().unwrap_or_default(),
+                        "location": Value::Object(location),
+                    })),
+                    None,
+                )
             } else {
                 if trace_fence {
                     eprintln!("mutation-fence prompt {session}: read native session before admission");
                 }
-                session_record_before(app, endpoint, session, proof_budget).await.map_err(|e| {
+                let pending_env = send_input.then(|| {
+                    crate::opencode::session_environment::start_snapshot(app.settings.location.config.clone())
+                });
+                let record = session_record_before(app, endpoint, session, proof_budget).await.map_err(|e| {
                     if send_input && e.0 == Status::BAD_GATEWAY { pre_dispatch_unavailable() } else { e }
-                })?
-            })
+                })?;
+                (Some(record), pending_env)
+            }
         } else {
-            None
+            (None, None)
         };
-        Ok(actual)
+        Ok((actual, pending_env))
     });
-    let actual = if message_list {
+    let (actual, pending_env) = if message_list {
         tokio::select! {
             biased;
             _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
@@ -418,5 +426,6 @@ pub(super) async fn admit_location_and_session(
         list_slug,
         verified_media_dirs,
         extra_mutation_dirs,
+        pending_env,
     })
 }

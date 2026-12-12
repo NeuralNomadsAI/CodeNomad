@@ -97,6 +97,7 @@ pub(super) async fn prepare_relay(
         list_slug,
         verified_media_dirs,
         mut extra_mutation_dirs,
+        mut pending_env,
     } = admitted;
 
     let native_directory = actual.as_ref().and_then(|r| r["location"]["directory"].as_str());
@@ -401,6 +402,7 @@ pub(super) async fn prepare_relay(
         account_context_dir,
         account_verified_locs,
         receipt,
+        permission_refreshed,
     } = match Box::pin(mutation::prepare_mutation(mutation::MutationContext {
         recheck: &recheck,
         head: &head,
@@ -415,6 +417,7 @@ pub(super) async fn prepare_relay(
         prompt_input: &mut prompt_input,
         prompt_locations: &prompt_locations,
         extra_mutation_dirs: &extra_mutation_dirs,
+        pending_env: &mut pending_env,
         trace_fence,
         explicit: explicit || global_form_directory.is_some(),
         requested_dirs: &requested_dirs,
@@ -517,5 +520,6 @@ pub(super) async fn prepare_relay(
         proof_budget,
         project_instructions,
         guard_memory_mutation,
+        permission_refreshed,
     })))
 }

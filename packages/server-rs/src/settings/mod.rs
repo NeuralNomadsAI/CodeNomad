@@ -578,6 +578,9 @@ async fn patch_config(
         }
     };
     let saved = saved.map_err(Failure::response)?;
+    if name == "server" && saved.get("memoryEnabled") == Some(&Value::Bool(true)) {
+        app.memory_sync.invalidate();
+    }
     if binary_changed {
         let app_adopt = app.clone();
         // Detach so cancelling this HTTP request (e.g. remote device revocation) never leaves

@@ -54,6 +54,7 @@ pub(super) struct DispatchContext {
     pub proof_budget: ProofReadBudget,
     pub project_instructions: bool,
     pub guard_memory_mutation: bool,
+    pub permission_refreshed: bool,
 }
 
 pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, Error> {
@@ -95,6 +96,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
         proof_budget,
         project_instructions,
         guard_memory_mutation,
+        permission_refreshed,
     } = ctx;
     let dispatched_mutation = mutation.is_some();
     let observer = principal.0.clone();
@@ -164,11 +166,61 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     _ = super::wait_workspace_closed(&app, &id, &workspace) => return Ok(super::before_dispatch_error(not_found())),
                     result = Box::pin(recheck.verify()) => result,
                 };
-                let proof = match result {
-                    Ok((_, proof)) => proof,
+                let (fresh, mut proof) = match result {
+                    Ok(verified) => verified,
                     Err(e) if e.0 == Status::UNAUTHORIZED => return Ok(crate::auth::unauthorized_before_dispatch()),
                     Err(e) => return Ok(super::before_dispatch_error(e)),
                 };
+                if !permission_refreshed && crate::sessions::permission_mode::needs_refresh(&fresh) {
+                    let permission_proof = proof;
+                    let refresh = tokio::select! {
+                        biased;
+                        _ = detached.cancelled() => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
+                        _ = principal.0.cancelled() => return Ok(crate::auth::unauthorized_before_dispatch()),
+                        _ = app.native.wait_retired(&endpoint) => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
+                        _ = super::wait_workspace_closed(&app, &id, &workspace) => return Ok(super::before_dispatch_error(not_found())),
+                        result = Box::pin(crate::sessions::permission_mode::refresh_before_send_with_budget(
+                            &app,
+                            &endpoint,
+                            &fresh,
+                            &proof_budget,
+                            || {
+                                !detached.is_cancelled()
+                                    && principal.live().is_ok()
+                                    && app.native.current(&endpoint)
+                                    && recheck.location_live()
+                                    && permission_proof.current(&app)
+                            },
+                        )) => result,
+                    };
+                    match refresh {
+                        Ok(()) => {}
+                        Err(_) if principal.0.is_cancelled() => {
+                            return Ok(crate::auth::unauthorized_before_dispatch());
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "Session input refused before dispatch: permission refresh HTTP {}",
+                                e.0.as_u16()
+                            );
+                            let err = if e.0 == Status::BAD_GATEWAY { pre_dispatch_unavailable() } else { e };
+                            return Ok(super::before_dispatch_error(err));
+                        }
+                    }
+                    let result = tokio::select! {
+                        biased;
+                        _ = detached.cancelled() => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
+                        _ = principal.0.cancelled() => return Ok(crate::auth::unauthorized_before_dispatch()),
+                        _ = app.native.wait_retired(&endpoint) => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
+                        _ = super::wait_workspace_closed(&app, &id, &workspace) => return Ok(super::before_dispatch_error(not_found())),
+                        result = Box::pin(recheck.verify()) => result,
+                    };
+                    proof = match result {
+                        Ok((_, verified_proof)) => verified_proof,
+                        Err(e) if e.0 == Status::UNAUTHORIZED => return Ok(crate::auth::unauthorized_before_dispatch()),
+                        Err(e) => return Ok(super::before_dispatch_error(e)),
+                    };
+                }
                 if principal.0.is_cancelled() {
                     return Ok(crate::auth::unauthorized_before_dispatch());
                 }
@@ -228,6 +280,12 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             } else {
                 None
             };
+            if method == "PUT"
+                && super::memory_instruction_mutation(&route, &axum::http::Method::PUT)
+                && let Some(sid) = session.as_deref()
+            {
+                app.memory_sync.invalidate_session(sid);
+            }
             // Undici's default headers deadline for the TypeScript runtime transport;
             // `/api/session/active` shares one end-to-end deadline across acquisition, headers, filtering, and publication.
             let response = tokio::select! {

@@ -28,6 +28,7 @@ pub(super) struct PreparedMutation {
     pub account_context_dir: Option<String>,
     pub account_verified_locs: Vec<VerifiedAccountLocation>,
     pub receipt: Option<crate::sessions::receipts::Prepared>,
+    pub permission_refreshed: bool,
 }
 
 pub(super) enum MutationOutcome {
@@ -58,7 +59,7 @@ impl InputRecheck<'_> {
             .map_err(|_| crate::opencode::pre_dispatch_unavailable())?
     }
 
-    fn location_live(&self) -> bool {
+    pub(super) fn location_live(&self) -> bool {
         *self.initial_identity == directory_identity(&self.app.scope, self.native_directory, self.message_list)
             && self
                 .initial_identity
@@ -126,6 +127,7 @@ pub(super) struct MutationContext<'a> {
     pub prompt_locations:
         &'a [(String, crate::opencode::prompt::Location, (Arc<std::sync::atomic::AtomicBool>, tokio::time::Instant))],
     pub extra_mutation_dirs: &'a [(String, PathBuf, String, crate::worktrees::ownership::DirectoryProof)],
+    pub pending_env: &'a mut Option<crate::opencode::session_environment::PendingSnapshot>,
     pub trace_fence: bool,
     pub explicit: bool,
     pub requested_dirs: &'a [String],
@@ -159,6 +161,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         prompt_input,
         prompt_locations,
         extra_mutation_dirs,
+        pending_env,
         trace_fence,
         explicit,
         requested_dirs,
@@ -512,6 +515,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             return Err(foreign());
         }
     }
+    let mut permission_refreshed = false;
     if send_input {
         let session = session.ok_or_else(|| crate::opencode::pre_dispatch_unavailable())?;
         let mut url = endpoint.url.clone();
@@ -522,23 +526,31 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             "environment",
         ]);
         use crate::opencode::session_environment::unavailable;
-        let variables = recheck
-            .prompt_proof(crate::opencode::session_environment::snapshot(app.settings.location.config.clone()))
-            .await
-            .inspect_err(|_| {
-                eprintln!("Session input refused before dispatch: profile environment snapshot unavailable")
-            })?;
+        let env_snapshot = match pending_env.take() {
+            Some(pending) => recheck.prompt_proof(pending.finish()).await,
+            None => {
+                recheck
+                    .prompt_proof(
+                        crate::opencode::session_environment::start_snapshot(app.settings.location.config.clone())
+                            .finish(),
+                    )
+                    .await
+            }
+        }
+        .inspect_err(|_| {
+            eprintln!("Session input refused before dispatch: profile environment snapshot unavailable")
+        })?;
         if command && let Some(Value::Object(input)) = &input {
             input_authority
                 .extend(recheck.prompt_proof(crate::opencode::prompt::validate(app, workspace, input)).await?);
         }
-        match recheck.verify().await {
-            Ok(_) => {}
+        let (pre_env_fresh, _) = match recheck.verify().await {
+            Ok(proof) => proof,
             Err(e) if e.0 == Status::UNAUTHORIZED => {
                 return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
             }
             Err(e) => return Err(e),
-        }
+        };
         if prompt_locations.iter().any(|(raw, p, _)| {
             crate::worktrees::ownership::resolve_directory(raw).as_deref() != Some(std::path::Path::new(&p.directory))
         }) {
@@ -556,7 +568,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             .client
             .request(Method::PUT, url)
             .basic_auth("opencode", Some(&endpoint.password))
-            .json(&json!({"variables":variables}))
+            .json(&json!({"variables":env_snapshot.variables}))
             .timeout(Duration::from_secs(15).min(remaining))
             .send()
             .await
@@ -578,63 +590,76 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             // `syncSessionMemoryContext`: advisory, bounded to its own 2 s budget.
             let _ = tokio::time::timeout_at(
                 recheck.proof_budget.deadline,
-                crate::memory::sync(app, endpoint, session, || async { recheck.verify().await.is_ok() }),
+                crate::memory::sync_with_enabled(app, endpoint, session, env_snapshot.memory_enabled, || async {
+                    recheck.verify().await.is_ok()
+                }),
             )
             .await;
-            match recheck
-                .prompt_proof(crate::provider_usage::selection::before_send(
-                    app,
-                    endpoint,
-                    principal,
-                    session,
-                    |dir| async move { dir == directory && recheck.verify().await.is_ok() },
-                ))
-                .await
-            {
-                Ok(()) => {}
+            if env_snapshot.provider_auto_select {
+                match recheck
+                    .prompt_proof(crate::provider_usage::selection::before_send(
+                        app,
+                        endpoint,
+                        principal,
+                        session,
+                        |dir| async move { dir == directory && recheck.verify().await.is_ok() },
+                    ))
+                    .await
+                {
+                    Ok(()) => {}
+                    Err(e) if e.0 == Status::UNAUTHORIZED => {
+                        return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
+                    }
+                    Err(e) => {
+                        eprintln!("Session input refused before dispatch: account selection HTTP {}", e.0.as_u16());
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        if actual.as_ref().is_none_or(crate::sessions::permission_mode::needs_refresh)
+            || crate::sessions::permission_mode::needs_refresh(&pre_env_fresh)
+        {
+            let (fresh, permission_proof) = match recheck.verify().await {
+                Ok(proof) => proof,
                 Err(e) if e.0 == Status::UNAUTHORIZED => {
                     return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
                 }
+                Err(e) => return Err(e),
+            };
+            #[cfg(test)]
+            crate::worktrees::fence_test_trace::record("permission rules", "waiting for send refresh");
+            match crate::sessions::permission_mode::refresh_before_send_with_budget(
+                app,
+                endpoint,
+                &fresh,
+                recheck.proof_budget,
+                || {
+                    principal.live().is_ok()
+                        && app.native.current(endpoint)
+                        && recheck.location_live()
+                        && permission_proof.current(app)
+                },
+            )
+            .await
+            {
+                Ok(()) => {}
+                Err(_) if principal.0.is_cancelled() => {
+                    return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
+                }
                 Err(e) => {
-                    eprintln!("Session input refused before dispatch: account selection HTTP {}", e.0.as_u16());
-                    return Err(e);
+                    eprintln!("Session input refused before dispatch: permission refresh HTTP {}", e.0.as_u16());
+                    return Err(if e.0 == Status::BAD_GATEWAY {
+                        crate::opencode::pre_dispatch_unavailable()
+                    } else {
+                        e
+                    });
                 }
             }
+            #[cfg(test)]
+            crate::worktrees::fence_test_trace::record("permission rules", "send refresh finished");
+            permission_refreshed = true;
         }
-        let (fresh, permission_proof) = match recheck.verify().await {
-            Ok(proof) => proof,
-            Err(e) if e.0 == Status::UNAUTHORIZED => {
-                return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
-            }
-            Err(e) => return Err(e),
-        };
-        #[cfg(test)]
-        crate::worktrees::fence_test_trace::record("permission rules", "waiting for send refresh");
-        match crate::sessions::permission_mode::refresh_before_send_with_budget(
-            app,
-            endpoint,
-            &fresh,
-            recheck.proof_budget,
-            || {
-                principal.live().is_ok()
-                    && app.native.current(endpoint)
-                    && recheck.location_live()
-                    && permission_proof.current(app)
-            },
-        )
-        .await
-        {
-            Ok(()) => {}
-            Err(_) if principal.0.is_cancelled() => {
-                return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
-            }
-            Err(e) => {
-                eprintln!("Session input refused before dispatch: permission refresh HTTP {}", e.0.as_u16());
-                return Err(if e.0 == Status::BAD_GATEWAY { crate::opencode::pre_dispatch_unavailable() } else { e });
-            }
-        }
-        #[cfg(test)]
-        crate::worktrees::fence_test_trace::record("permission rules", "send refresh finished");
     }
     if account_mutation && route.starts_with("/api/credential/") {
         let pairs: Vec<(String, String)> = target
@@ -809,6 +834,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         account_context_dir,
         account_verified_locs,
         receipt,
+        permission_refreshed,
     }))
 }
 

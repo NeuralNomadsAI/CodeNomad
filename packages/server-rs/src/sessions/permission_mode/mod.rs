@@ -233,6 +233,15 @@ fn maybe_supervised(rules: &[Rule]) -> bool {
     rules::positions(rules, &rules::start()).next().is_some()
 }
 
+/// Returns `true` when `session["permissions"]` may require a pre-send supervised refresh
+/// (including malformed permissions so `refresh_before_send_with_budget` still fails closed).
+pub(crate) fn needs_refresh(session: &Value) -> bool {
+    match rules::parse(&session["permissions"]) {
+        Ok(initial) => maybe_supervised(&initial),
+        Err(()) => true,
+    }
+}
+
 struct Target<'a> {
     app: &'a App,
     endpoint: &'a Arc<Endpoint>,
