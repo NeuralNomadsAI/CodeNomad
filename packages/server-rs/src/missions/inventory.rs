@@ -32,14 +32,29 @@ pub(super) async fn page(
 
 /// Calendar edits and the unpaged HTTP list require a complete, single-revision inventory.
 pub(super) async fn all(app: &App, wid: &str, view: &str) -> Result<(OpenedWorkspace, Vec<Value>), Error> {
-    let (opened, mut first) = page(app, wid, view, 0).await?;
-    while first.missions.len() < first.total {
-        let (_, next) = page(app, wid, view, first.missions.len()).await?;
+    let (opened, mut current) = page(app, wid, view, 0).await?;
+    // Retry only the read, never the mutation whose response we are building.
+    let mut restarted = false;
+    let mut offset = current.missions.len();
+    while current.missions.len() < current.total {
+        let (_, next) = page(app, wid, view, offset).await?;
         opened.verify_fence(app, wid)?;
-        if next.order != first.order || next.total != first.total || !next.missions.iter().all(|d| opened.owns_doc(d)) {
-            return Err(error(Status::CONFLICT, "Mission inventory changed"));
+        if !next.missions.iter().all(|d| opened.owns_doc(d)) {
+            return Err(error(Status::CONFLICT, "Mission ownership changed"));
         }
-        first.missions.extend(next.missions);
+        if offset == 0 {
+            current = next;
+        } else if next.order != current.order || next.total != current.total {
+            if restarted {
+                return Err(error(Status::CONFLICT, "Mission inventory changed"));
+            }
+            restarted = true;
+            offset = 0;
+            continue;
+        } else {
+            current.missions.extend(next.missions);
+        }
+        offset = current.missions.len();
     }
-    Ok((opened, first.missions))
+    Ok((opened, current.missions))
 }
