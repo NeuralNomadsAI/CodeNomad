@@ -89,7 +89,8 @@ export function messageStorage(db: DatabaseSync) {
         const merged = `json_set(raw.data,'$.content',json(${content}))`
         const data = `CASE WHEN ${has} THEN CASE WHEN raw.type='assistant' AND ${count}<=${PARTS}
           AND ${bytes}<=${LIMIT} THEN CASE WHEN json_valid(raw.data) THEN CASE
-            WHEN json_type(raw.data,'$.content')='array' AND NOT ${invalid} THEN ${merged} END END END ELSE raw.data END`
+            WHEN json_type(raw.data,'$.content')='array' AND NOT ${invalid} THEN ${merged} END END END
+          ELSE CASE WHEN octet_length(raw.data)<=${LIMIT} THEN raw.data END END`
         const names = db.prepare("PRAGMA table_info(session_message)").all().map(column => String(column.name))
         if (names.includes("codenomad_stored_bytes")) throw new Error("Unsupported native message columns")
         const fields = names.map(name => name === "data" ? `${data} AS data`

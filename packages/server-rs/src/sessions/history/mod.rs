@@ -396,9 +396,20 @@ pub async fn handle(
                 }
                 return blocked("unavailable");
             };
+            let fallback_method = if action == "outline" {
+                Some("outline")
+            } else if window_filter.is_some() {
+                Some(fallback_window_method)
+            } else {
+                None
+            };
             if used_cached_readiness && matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND) {
-                let Ok((retry_readiness, returned_body, returned_mem)) =
-                    is_rpc_error(body, mem, &["rpc.unavailable", "rpc.method_not_found"]).await
+                let retry_kinds: &'static [&'static str] = if fallback_method.is_some() {
+                    &["rpc.unavailable"]
+                } else {
+                    &["rpc.unavailable", "rpc.method_not_found"]
+                };
+                let Ok((retry_readiness, returned_body, returned_mem)) = is_rpc_error(body, mem, retry_kinds).await
                 else {
                     placement.invalidate_cached_readiness(&app);
                     return blocked("unavailable");
@@ -449,13 +460,6 @@ pub async fn handle(
                     (status, body) = retried;
                 }
             }
-            let fallback_method = if action == "outline" {
-                Some("outline")
-            } else if window_filter.is_some() {
-                Some(fallback_window_method)
-            } else {
-                None
-            };
             if let Some(fallback_method) = fallback_method
                 && matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND)
             {

@@ -843,6 +843,10 @@ pub(super) async fn handle_active_sessions(
                                         owned_proofs.remove(&sid);
                                         active.remove(&sid);
                                         had_unresolved = true;
+                                        earliest_unresolved_foreign = Some(match earliest_unresolved_foreign.take() {
+                                            Some(prev) => prev.min(sid),
+                                            None => sid,
+                                        });
                                     }
                                     Ok(None) => break,
                                     Err(_) => {
@@ -949,9 +953,20 @@ pub(super) async fn handle_active_sessions(
                         owned_proofs.remove(sid);
                         had_unresolved = true;
                         removed_any = true;
+                        earliest_unresolved_foreign = Some(match earliest_unresolved_foreign.take() {
+                            Some(prev) => prev.min(sid.clone()),
+                            None => sid.clone(),
+                        });
                     }
                     live
                 });
+                if removed_any
+                    && let (Some(unresolved), Some(cursor)) =
+                        (earliest_unresolved_foreign.as_deref(), cursor_sid.as_deref())
+                    && unresolved <= cursor
+                {
+                    cursor_sid = None;
+                }
                 let mut surviving_targets: Vec<(String, String)> =
                     owned_proofs.iter().map(|(sid, proof)| (sid.clone(), proof.directory().to_owned())).collect();
                 surviving_targets.sort_by(|a, b| a.0.cmp(&b.0));

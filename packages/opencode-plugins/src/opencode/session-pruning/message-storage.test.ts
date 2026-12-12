@@ -780,3 +780,70 @@ test("unfiltered readNavigationWindow without referenceFiles fetches rows and da
   const storageSelects = queries.filter(q => q.includes("FROM (SELECT raw.rowid AS rowid"))
   assert.equal(storageSelects.length, 1, `expected single SQL pass over storage view, got ${storageSelects.length}: ${storageSelects.join(" | ")}`)
 })
+
+test("unfiltered singlePass guards inline MESSAGE_BYTES in SQL and stops stepping on WINDOW_BYTES overflow", async t => {
+  // 1. Oversized inline row (>16 MiB) in a split-schema DB yields NULL data in SQL and blocks.
+  const fBig = fixture(t)
+  fBig.db.exec("DELETE FROM session_message")
+  const over16 = JSON.stringify({ time: { created: 1 }, text: "x".repeat(16 * 1024 * 1024 + 64) })
+  fBig.db.prepare("INSERT INTO session_message VALUES('u_big','s','user',1,1,1,?)").run(over16)
+  const storage = messageStorage(fBig.db)
+  const rawRow = fBig.db.prepare(`SELECT ${storage.bytes()} AS bytes, data FROM ${storage.table} WHERE id='u_big'`).get()!
+  assert.ok(Number(rawRow.bytes) > 16 * 1024 * 1024)
+  assert.equal(rawRow.data, null, "oversized inline row must not materialize data in SQL")
+  assert.deepEqual(
+    await readNavigationWindow(fBig.db, fBig.scope, { kind: "latest" }, signal()),
+    { status: "blocked", reason: "unsupported_storage" },
+  )
+
+  // 2. Four 9 MiB inline rows (36 MiB > 24 MiB WINDOW_BYTES): cursor must stop at row 3 and never step row 4.
+  const fWin = fixture(t)
+  fWin.db.exec("DELETE FROM session_message")
+  const nineMiB = JSON.stringify({
+    time: { created: 1, completed: 2 },
+    content: [{ type: "text", text: "y".repeat(9 * 1024 * 1024) }],
+  })
+  const ins = fWin.db.prepare("INSERT INTO session_message VALUES(?,'s','assistant',?,1,1,?)")
+  for (let i = 1; i <= 4; i++) ins.run(`m${i}`, i, nineMiB)
+
+  let yieldedRows = 0
+  const proxy = new Proxy(fWin.db, {
+    get(target, prop) {
+      if (prop === "prepare") {
+        return (sql: string) => {
+          const stmt = target.prepare(sql)
+          if (!sql.includes("FROM (SELECT raw.rowid AS rowid")) return stmt
+          return new Proxy(stmt, {
+            get(s, sProp) {
+              if (sProp === "iterate") {
+                return (...args: any[]) => {
+                  const inner = s.iterate(...args)
+                  return (function* () {
+                    try {
+                      for (const row of inner) {
+                        yieldedRows++
+                        yield row
+                      }
+                    } finally {
+                      inner.return?.()
+                    }
+                  })()
+                }
+              }
+              const val = Reflect.get(s, sProp, s)
+              return typeof val === "function" ? val.bind(s) : val
+            },
+          })
+        }
+      }
+      const value = Reflect.get(target, prop, target)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+
+  assert.deepEqual(
+    await readNavigationWindow(proxy, fWin.scope, { kind: "latest" }, signal()),
+    { status: "blocked", reason: "unsupported_storage" },
+  )
+  assert.equal(yieldedRows, 3, `expected cursor to stop at 3rd 9 MiB row (27 MiB > 24 MiB), got ${yieldedRows}`)
+})

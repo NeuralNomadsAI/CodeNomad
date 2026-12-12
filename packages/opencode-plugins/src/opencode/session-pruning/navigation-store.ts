@@ -293,9 +293,27 @@ export async function readNavigationWindow(
     const selectCols = singlePass
       ? `id,type,seq,${storage.bytes()} AS bytes,${storage.split ? "data" : `CASE WHEN ${storage.bytes()} <= ${MESSAGE_BYTES} THEN data END AS data`}`
       : `id,type,seq,${storage.bytes()} AS bytes`
-    const select = (clause: string, args: SQLInputValue[], ascending: boolean, count: number) => db.prepare(
-      `SELECT ${selectCols} FROM ${storage.table} WHERE ${where} ${clause} ORDER BY seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
-    ).all(...params, ...args, count)
+    let scanBytes = 0
+    let scanBlocked = false
+    const select = (clause: string, args: SQLInputValue[], ascending: boolean, count: number) => {
+      const stmt = db.prepare(
+        `SELECT ${selectCols} FROM ${storage.table} WHERE ${where} ${clause} ORDER BY seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
+      )
+      if (!singlePass) return stmt.all(...params, ...args, count)
+      const collected: Array<Record<string, unknown>> = []
+      if (scanBlocked) return collected
+      // Step row-by-row and stop immediately on MESSAGE_BYTES / WINDOW_BYTES overflow so SQLite
+      // never materializes or reconstructs up to 200 rows at once past the 24 MiB window budget.
+      for (const row of stmt.iterate(...params, ...args, count)) {
+        const rowBytes = Number(row.bytes)
+        if (!Number.isFinite(rowBytes) || rowBytes > MESSAGE_BYTES || (scanBytes += rowBytes) > WINDOW_BYTES) {
+          scanBlocked = true
+          return []
+        }
+        collected.push(row)
+      }
+      return collected
+    }
     let rows: Array<Record<string, unknown>>
     let filteredHasOlder: boolean | undefined
     let filteredHasNewer: boolean | undefined
@@ -308,6 +326,7 @@ export async function readNavigationWindow(
             : target.kind === "before"
               ? [...select("AND seq < ?", [sequence!], false, 184).reverse(), ...select("AND seq >= ?", [sequence!], true, 16)]
               : [...select("AND seq <= ?", [sequence!], false, 16).reverse(), ...select("AND seq > ?", [sequence!], true, 184)]
+      if (scanBlocked) return { status: "blocked", reason: "unsupported_storage" }
     } else {
       const keepSql = buildKeepSql(activeFilter, storage.split)
       const scanTable = storage.split ? "session_message" : storage.table
