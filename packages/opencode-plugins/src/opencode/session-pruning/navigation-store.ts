@@ -12,7 +12,7 @@ export { readSessionOutline } from "./outline-index"
 const PAGE_SIZE = 200
 const MESSAGE_BYTES = 16 * 1024 * 1024
 const WINDOW_BYTES = 24 * 1024 * 1024
-const YIELD_EVERY = 16
+const YIELD_EVERY = 64
 const FILTER_SCAN_BATCH = 256
 const FILTER_MAX_SCAN = 16384
 const KNOWN_CONCRETE_TOOLS = new Set<string>(WINDOW_FILTER_TOOLS.filter(t => t !== "other"))
@@ -289,9 +289,31 @@ export async function readNavigationWindow(
       sequence = Number(anchor.seq)
     }
     const storage = messageStorage(db)
-    const select = (clause: string, args: SQLInputValue[], ascending: boolean, count: number) => db.prepare(
-      `SELECT id,type,seq,${storage.bytes()} AS bytes FROM ${storage.table} WHERE ${where} ${clause} ORDER BY seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
-    ).all(...params, ...args, count)
+    const singlePass = !activeFilter && !referenceFiles
+    const selectCols = singlePass
+      ? `id,type,seq,${storage.bytes()} AS bytes,${storage.split ? "data" : `CASE WHEN ${storage.bytes()} <= ${MESSAGE_BYTES} THEN data END AS data`}`
+      : `id,type,seq,${storage.bytes()} AS bytes`
+    let scanBytes = 0
+    let scanBlocked = false
+    const select = (clause: string, args: SQLInputValue[], ascending: boolean, count: number) => {
+      const stmt = db.prepare(
+        `SELECT ${selectCols} FROM ${storage.table} WHERE ${where} ${clause} ORDER BY seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
+      )
+      if (!singlePass) return stmt.all(...params, ...args, count)
+      const collected: Array<Record<string, unknown>> = []
+      if (scanBlocked) return collected
+      // Step row-by-row and stop immediately on MESSAGE_BYTES / WINDOW_BYTES overflow so SQLite
+      // never materializes or reconstructs up to 200 rows at once past the 24 MiB window budget.
+      for (const row of stmt.iterate(...params, ...args, count)) {
+        const rowBytes = Number(row.bytes)
+        if (!Number.isFinite(rowBytes) || rowBytes > MESSAGE_BYTES || (scanBytes += rowBytes) > WINDOW_BYTES) {
+          scanBlocked = true
+          return []
+        }
+        collected.push(row)
+      }
+      return collected
+    }
     let rows: Array<Record<string, unknown>>
     let filteredHasOlder: boolean | undefined
     let filteredHasNewer: boolean | undefined
@@ -304,6 +326,7 @@ export async function readNavigationWindow(
             : target.kind === "before"
               ? [...select("AND seq < ?", [sequence!], false, 184).reverse(), ...select("AND seq >= ?", [sequence!], true, 16)]
               : [...select("AND seq <= ?", [sequence!], false, 16).reverse(), ...select("AND seq > ?", [sequence!], true, 184)]
+      if (scanBlocked) return { status: "blocked", reason: "unsupported_storage" }
     } else {
       const keepSql = buildKeepSql(activeFilter, storage.split)
       const scanTable = storage.split ? "session_message" : storage.table
@@ -470,10 +493,11 @@ export async function readNavigationWindow(
       return { status: "blocked", reason: "unsupported_storage" }
     }
     const messages: Array<Record<string, unknown>> = []
-    // Unfiltered windows already passed MESSAGE_BYTES/WINDOW_BYTES checks for `rows` (<= 200 rows);
-    // fetch only those exact row IDs in one primary-key batch query instead of up to 200 point-reads.
+    // Unfiltered windows without `referenceFiles` already fetched `data` in the single initial pass.
+    // Unfiltered `referenceFiles` windows already passed MESSAGE_BYTES/WINDOW_BYTES checks for `rows`
+    // (<= 200 rows); fetch only non-user row IDs in one primary-key batch query.
     let prefetchedData: Map<string, unknown> | undefined
-    if (!activeFilter && rows.length > 0) {
+    if (!activeFilter && !singlePass && rows.length > 0) {
       const fetchIds = rows
         .filter(row => !(referenceFiles && row.type === "user"))
         .map(row => String(row.id))
@@ -486,15 +510,15 @@ export async function readNavigationWindow(
         for (const item of batch) prefetchedData.set(String(item.id), item.data)
       }
     }
-    const read = prefetchedData ? undefined : db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
-    const readBoundaryTime = db.prepare(
-      "SELECT json_extract(data,'$.time.created') AS created FROM session_message WHERE session_id=? AND id=?",
-    )
+    const read = singlePass || prefetchedData ? undefined : db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
+    const readBoundaryTime = boundarySeqs.size > 0
+      ? db.prepare("SELECT json_extract(data,'$.time.created') AS created FROM session_message WHERE session_id=? AND id=?")
+      : undefined
     const projectRow = (row: Record<string, unknown>):
       | { status: "ok"; message: Record<string, unknown>; bytes: number }
       | { status: "blocked"; reason: "conflict" | "unsupported_storage" } => {
       if (boundarySeqs.has(Number(row.seq))) {
-        const meta = readBoundaryTime.get(scope.sessionID!, String(row.id)) as { created?: unknown } | undefined
+        const meta = readBoundaryTime!.get(scope.sessionID!, String(row.id)) as { created?: unknown } | undefined
         if (!meta) return { status: "blocked", reason: "conflict" }
         const created = typeof meta.created === "number" && Number.isFinite(meta.created) ? meta.created : 0
         const message: Record<string, unknown> = {
@@ -511,7 +535,11 @@ export async function readNavigationWindow(
         if (!projection) return { status: "blocked", reason: "unsupported_storage" }
         data = projection
       } else {
-        const rawData = prefetchedData ? prefetchedData.get(String(row.id)) : read!.get(scope.sessionID!, String(row.id))?.data
+        const rawData = singlePass
+          ? row.data
+          : prefetchedData
+            ? prefetchedData.get(String(row.id))
+            : read!.get(scope.sessionID!, String(row.id))?.data
         if (typeof rawData !== "string") return { status: "blocked", reason: "conflict" }
         const parsed = JSON.parse(rawData) as Record<string, unknown>
         const prepared = activeFilter && row.type === "assistant"

@@ -478,12 +478,39 @@ impl Placement {
         }
     }
 
+    pub(super) async fn check_cached_readiness(&self, app: &Shared, id: &str) -> Option<&str> {
+        let directory = self.source["location"]["directory"].as_str()?;
+        if !crate::extensions::lifecycle::has_ready_lease(app, &self.endpoint) || !self.operation_current_fast(app, id)
+        {
+            return None;
+        }
+        if !crate::extensions::lifecycle::check_cached_ready(app, &self.endpoint, directory).await {
+            return None;
+        }
+        self.operation_current_fast(app, id).then_some(directory)
+    }
+
+    pub(super) fn invalidate_cached_readiness(&self, app: &Shared) {
+        if let Some(directory) = self.source["location"]["directory"].as_str() {
+            crate::extensions::lifecycle::invalidate_cached_ready(app, &self.endpoint, directory);
+        }
+    }
+
     pub(super) async fn prepare_readiness(&self, app: &Shared, id: &str) -> Result<&str, Recheck> {
+        self.prepare_readiness_until(app, id, tokio::time::Instant::now() + Duration::from_secs(5)).await
+    }
+
+    pub(super) async fn prepare_readiness_until(
+        &self,
+        app: &Shared,
+        id: &str,
+        budget: tokio::time::Instant,
+    ) -> Result<&str, Recheck> {
         let directory = self.source["location"]["directory"].as_str().ok_or(Recheck::Unavailable)?;
         // Share a single 5 s readiness budget across plugin catalogue activation and presence
         // challenge, matching TS `desktop-plugin-lifecycle.ts:135-154`. Provisioning already ran
         // once on connection acquisition (`Placement::capture`); do not re-provision here.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let deadline = budget.min(tokio::time::Instant::now() + Duration::from_secs(5));
         // Check that this exact captured endpoint already owns the active pruning readiness lease
         // BEFORE polling `/api/plugin` (matching TS `desktop-plugin-lifecycle.ts:147-154`).
         if !crate::extensions::lifecycle::has_ready_lease(app, &self.endpoint) {

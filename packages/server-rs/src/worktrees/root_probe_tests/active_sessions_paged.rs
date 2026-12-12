@@ -64,9 +64,10 @@ async fn active_sessions_paged_reads_fresh_activity_and_scoped_placements_withou
                             url::form_urlencoded::parse(req.uri().query().unwrap().as_bytes()).into_owned().collect();
                         assert_eq!(query.get("directory").map(String::as_str), root.to_str());
                         let list_call = lists.fetch_add(1, Ordering::SeqCst);
-                        // On page 2's Step 4 recheck (list_call >= 5), ses_005 has moved out of root.
-                        let ses5_moved = list_call >= 5;
-                        if list_call == 4 {
+                        // Page 1 runs 3 calm-path catalogue passes (0..3); on Page 2's Step 2
+                        // (list_call == 3), ses_005 moves out so Step 4 runs (list_call == 4).
+                        let ses5_moved = list_call >= 4;
+                        if list_call == 3 {
                             app.note_session_placement_change(Some("ses_005"));
                         }
                         let rows: Vec<_> = (0..100)
@@ -80,7 +81,7 @@ async fn active_sessions_paged_reads_fresh_activity_and_scoped_placements_withou
                         Json(json!({"_tag":"SessionNotFoundError","sessionID":"ses_other","message":"Session not found"})),
                     )
                         .into_response(),
-                    "/api/session/ses_005" if lists.load(Ordering::SeqCst) >= 5 => (
+                    "/api/session/ses_005" if lists.load(Ordering::SeqCst) >= 4 => (
                         StatusCode::NOT_FOUND,
                         Json(json!({"_tag":"SessionNotFoundError","sessionID":"ses_005","message":"Session not found"})),
                     )
@@ -107,9 +108,9 @@ async fn active_sessions_paged_reads_fresh_activity_and_scoped_placements_withou
     assert_eq!(idle["data"], json!({}));
     assert!(idle.get("incomplete").is_none());
     assert_eq!(active_reads.load(Ordering::SeqCst), 3);
-    // Each non-idle page runs 4 scoped catalogue passes (Step 2, Step 4, Step 5c forward + reverse)
-    // with zero point reads for stationary owned sessions.
-    assert_eq!(catalogue_reads.load(Ordering::SeqCst), 8);
+    // Page 1 runs 3 calm-path scoped catalogue passes (Step 2 + Step 5c forward/reverse), and
+    // Page 2 runs 4 passes (Step 2, Step 4 after placement change, Step 5c forward/reverse).
+    assert_eq!(catalogue_reads.load(Ordering::SeqCst), 7);
     assert_eq!(checkout_checks.load(Ordering::SeqCst), 2);
     crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
     server.abort();
@@ -314,9 +315,9 @@ async fn active_sessions_paged_recovers_session_updated_mid_scan_via_per_id_fall
     assert!(reply["data"].get("ses_a_in_page").is_some(), "{reply}");
     assert!(reply["data"].get("ses_mid_slipped").is_some(), "{reply}");
     assert!(reply["data"].get("ses_z_in_page").is_some(), "{reply}");
-    // Step 2 placement, Step 4 recheck, Step 5c forward, and Step 5c reverse each check
-    // the uncovered middle session per-ID without point-reading catalogue-placed sessions.
-    assert_eq!(per_id_calls.load(Ordering::SeqCst), 4);
+    // Step 2 placement, Step 5c forward, and Step 5c reverse each check the uncovered middle
+    // session per-ID on the calm path without point-reading catalogue-placed sessions.
+    assert_eq!(per_id_calls.load(Ordering::SeqCst), 3);
     server.abort();
 }
 
@@ -579,24 +580,29 @@ async fn active_sessions_paged_catches_oob_move_after_placement_and_inflight_bro
 
     let oob_moved = Arc::new(AtomicBool::new(false));
     let move_after_first_list = Arc::new(AtomicBool::new(false));
+    let force_step4 = Arc::new(AtomicBool::new(false));
     let list_calls = Arc::new(AtomicUsize::new(0));
     let router = Router::new().fallback(any({
-        let (root, linked, foreign, oob_moved, move_after_first_list, list_calls) = (
+        let (root, linked, foreign, oob_moved, move_after_first_list, force_step4, list_calls, app) = (
             root.clone(),
             linked.clone(),
             foreign.clone(),
             oob_moved.clone(),
             move_after_first_list.clone(),
+            force_step4.clone(),
             list_calls.clone(),
+            h.app.clone(),
         );
         move |req: Request<Body>| {
-            let (root, linked, foreign, oob_moved, move_after_first_list, list_calls) = (
+            let (root, linked, foreign, oob_moved, move_after_first_list, force_step4, list_calls, app) = (
                 root.clone(),
                 linked.clone(),
                 foreign.clone(),
                 oob_moved.clone(),
                 move_after_first_list.clone(),
+                force_step4.clone(),
                 list_calls.clone(),
+                app.clone(),
             );
             async move {
                 match (req.method().clone(), req.uri().path()) {
@@ -615,6 +621,9 @@ async fn active_sessions_paged_catches_oob_move_after_placement_and_inflight_bro
                     .into_response(),
                     (axum::http::Method::GET, "/api/session") => {
                         let call = list_calls.fetch_add(1, Ordering::SeqCst);
+                        if force_step4.load(Ordering::SeqCst) && call == 0 {
+                            app.note_session_placement_change(Some("ses_root"));
+                        }
                         if move_after_first_list.load(Ordering::SeqCst) && call >= 1 {
                             oob_moved.store(true, Ordering::SeqCst);
                         }
@@ -637,7 +646,8 @@ async fn active_sessions_paged_catches_oob_move_after_placement_and_inflight_bro
     h.app.native.replace_test_endpoint(listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
-    // 1. Out-of-band move between Step 2 placement and Step 4 recheck (SSE withheld) omits ses_linked.
+    // 1. Out-of-band move between Step 2 placement and Step 5c confirm-fwd (SSE withheld) falls
+    //    back to Step 4 reconciliation and omits ses_linked.
     move_after_first_list.store(true, Ordering::SeqCst);
     let step4_reply = page(&h).await;
     assert!(step4_reply["data"].get("ses_root").is_some(), "{step4_reply}");
@@ -646,9 +656,12 @@ async fn active_sessions_paged_catches_oob_move_after_placement_and_inflight_bro
         "Step 4 batched recheck must omit out-of-band moved session: {step4_reply}"
     );
 
-    // 2. Out-of-band move between Step 5b proof.live and Step 5c confirmation (SSE withheld) fails closed 502.
+    // 2. Out-of-band move between Step 5b proof.live and Step 5c confirmation after Step 4
+    //    reconciliation (SSE withheld) fails closed 502.
     move_after_first_list.store(false, Ordering::SeqCst);
     oob_moved.store(false, Ordering::SeqCst);
+    list_calls.store(0, Ordering::SeqCst);
+    force_step4.store(true, Ordering::SeqCst);
     let oob_hook = oob_moved.clone();
     let linked_match = linked.to_string_lossy().into_owned();
     crate::opencode::proxy::active_sessions::set_test_proof_hook(
@@ -667,6 +680,7 @@ async fn active_sessions_paged_catches_oob_move_after_placement_and_inflight_bro
     let step5c_err = crate::opencode::proxy::relay(State(h.app.clone()), step5c_req).await.unwrap_err();
     assert_eq!(step5c_err.0, StatusCode::BAD_GATEWAY, "Step 5c must fail closed on out-of-band move");
     crate::opencode::proxy::active_sessions::set_test_proof_hook(h.id, None);
+    force_step4.store(false, Ordering::SeqCst);
 
     // 3. Out-of-band move during a stalled CancelWrite aborts the response promptly.
     oob_moved.store(false, Ordering::SeqCst);

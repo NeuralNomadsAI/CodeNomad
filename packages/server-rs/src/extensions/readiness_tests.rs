@@ -168,3 +168,64 @@ async fn owner_wakes_immediately_on_ack_write_and_releases_watcher_on_close() {
     assert!(!folder.exists());
     fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
+
+#[tokio::test]
+async fn cached_readiness_hits_same_endpoint_and_invalidates_on_scope_lease_or_endpoint_change() {
+    let (dir, lease) = presence();
+    let owner = Owner::new(lease.clone());
+    let ep_a = Arc::new(crate::opencode::Endpoint {
+        url: reqwest::Url::parse("http://127.0.0.1:41001").unwrap(),
+        password: "pass".into(),
+        version: "2.5.1".into(),
+        pid: 101,
+    });
+    let ep_b = Arc::new(crate::opencode::Endpoint {
+        url: reqwest::Url::parse("http://127.0.0.1:41002").unwrap(),
+        password: "pass".into(),
+        version: "2.5.1".into(),
+        pid: 102,
+    });
+
+    assert!(!owner.check_cached(&ep_a, LOCATION).await);
+
+    let follower = follow(lease.clone(), |_| {}, exact);
+    let ack = owner.prepare_while(Some(&ep_a), LOCATION, tokio::time::Instant::now() + WAIT, || true).await.unwrap();
+    follower.join().unwrap().unwrap();
+    let incarnation = ack["incarnation"].as_str().unwrap().to_owned();
+    let scope_path = lease.with_file_name(format!("{incarnation}.scope"));
+
+    // Same endpoint + intact lease and scope file hits cache; different endpoint or directory misses.
+    assert!(owner.check_cached(&ep_a, LOCATION).await);
+    assert!(!owner.check_cached(&ep_b, LOCATION).await);
+    assert!(!owner.check_cached(&ep_a, "/other/dir").await);
+
+    // Explicit invalidation evicts the cached entry.
+    owner.invalidate_cached(&ep_a, LOCATION);
+    assert!(!owner.check_cached(&ep_a, LOCATION).await);
+
+    // Re-populate, then verify removing `<incarnation>.scope` misses and evicts.
+    let follower2 = follow(lease.clone(), |_| {}, exact);
+    let ack2 = owner.prepare_while(Some(&ep_a), LOCATION, tokio::time::Instant::now() + WAIT, || true).await.unwrap();
+    follower2.join().unwrap().unwrap();
+    let scope2 = lease.with_file_name(format!("{}.scope", ack2["incarnation"].as_str().unwrap()));
+    assert!(owner.check_cached(&ep_a, LOCATION).await);
+    fs::remove_file(&scope2).unwrap();
+    assert!(!owner.check_cached(&ep_a, LOCATION).await);
+
+    // Re-populate, then verify an expired lease misses and evicts.
+    let follower3 = follow(lease.clone(), |_| {}, exact);
+    let _ack3 = owner.prepare_while(Some(&ep_a), LOCATION, tokio::time::Instant::now() + WAIT, || true).await.unwrap();
+    follower3.join().unwrap().unwrap();
+    assert!(owner.check_cached(&ep_a, LOCATION).await);
+    let old = SystemTime::now() - Duration::from_secs(20);
+    fs::OpenOptions::new().write(true).open(&lease).unwrap().set_modified(old).unwrap();
+    assert!(!owner.check_cached(&ep_a, LOCATION).await);
+
+    let _ = fs::remove_file(&scope_path);
+    let folder = PathBuf::from(format!("{}.prepare", lease.display()));
+    for entry in fs::read_dir(&folder).unwrap().flatten() {
+        let _ = fs::remove_file(entry.path());
+    }
+    owner.close().await.unwrap();
+    fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}

@@ -10,11 +10,12 @@ use crate::extensions::artifact;
 use notify::{RecursiveMode, Watcher as _};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime},
@@ -24,6 +25,7 @@ use tokio::sync::Notify;
 pub const WAIT: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 8_192;
 const MAX_PENDING: usize = 32;
+const MAX_CACHED_LOCATIONS: usize = 64;
 const EXPIRY: Duration = Duration::from_secs(15);
 const UNSUPPORTED: &str = "Pruning Location readiness timed out or unsupported";
 
@@ -87,6 +89,10 @@ fn live_lease(lease: &Path) -> bool {
 fn read(path: &Path) -> Option<Value> {
     serde_json::from_slice(&artifact::read_bounded(path, MAX_BYTES).ok()??).ok()
 }
+fn read_with_identity(path: &Path) -> Option<(Value, artifact::Identity)> {
+    let (bytes, identity) = artifact::read_bounded_identity(path, MAX_BYTES).ok()??;
+    Some((serde_json::from_slice(&bytes).ok()?, identity))
+}
 
 /// Exclusive creation acquires cleanup ownership through the retained handle.
 struct Owned(PathBuf, File);
@@ -113,6 +119,13 @@ enum WatcherState {
     FailedUntil(tokio::time::Instant),
 }
 
+struct CachedLocation {
+    endpoint: Weak<crate::opencode::Endpoint>,
+    incarnation: String,
+    scope_identity: artifact::Identity,
+    last_used: tokio::time::Instant,
+}
+
 /// One owner per backend pruning lease; `close` drains requests before the lease goes.
 pub struct Owner {
     lease: PathBuf,
@@ -121,6 +134,7 @@ pub struct Owner {
     closed: AtomicBool,
     ack_notify: Arc<Notify>,
     watcher: Mutex<WatcherState>,
+    cached: Mutex<HashMap<String, CachedLocation>>,
     #[cfg(test)]
     fallback_delay: Option<Duration>,
 }
@@ -141,6 +155,7 @@ impl Owner {
             closed: AtomicBool::new(false),
             ack_notify: Arc::new(Notify::new()),
             watcher: Mutex::new(WatcherState::Idle),
+            cached: Mutex::new(HashMap::new()),
             #[cfg(test)]
             fallback_delay: None,
         }
@@ -201,7 +216,100 @@ impl Owner {
     /// A fresh challenge for one caller-authorized Location; returns the echoed ACK.
     #[cfg(test)]
     pub async fn prepare(&self, location: &str, deadline: tokio::time::Instant) -> Result<Value, String> {
-        self.prepare_while(location, deadline, || true).await
+        self.prepare_while(None, location, deadline, || true).await
+    }
+
+    fn record_cached(
+        &self,
+        endpoint: &Arc<crate::opencode::Endpoint>,
+        location: &str,
+        incarnation: &str,
+        scope_identity: artifact::Identity,
+    ) {
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        let mut cached = self.cached.lock().unwrap();
+        if self.closed.load(Ordering::SeqCst) {
+            cached.clear();
+            return;
+        }
+        cached.retain(|_, entry| entry.endpoint.strong_count() > 0);
+        if !cached.contains_key(location)
+            && cached.len() >= MAX_CACHED_LOCATIONS
+            && let Some(oldest) = cached.iter().min_by_key(|(_, entry)| entry.last_used).map(|(dir, _)| dir.clone())
+        {
+            cached.remove(&oldest);
+        }
+        cached.insert(
+            location.to_owned(),
+            CachedLocation {
+                endpoint: Arc::downgrade(endpoint),
+                incarnation: incarnation.to_owned(),
+                scope_identity,
+                last_used: tokio::time::Instant::now(),
+            },
+        );
+    }
+
+    /// Fast hot-path check: returns true when `(endpoint, location)` already completed a presence
+    /// challenge on this lease AND the parent directory, live lease, and exact `<incarnation>.scope`
+    /// file identity still hold on disk. Stale entries are evicted immediately.
+    pub async fn check_cached(&self, endpoint: &Arc<crate::opencode::Endpoint>, location: &str) -> bool {
+        if self.closed.load(Ordering::SeqCst) {
+            return false;
+        }
+        let (incarnation, scope_identity) = {
+            let mut cached = self.cached.lock().unwrap();
+            let Some(entry) = cached.get_mut(location) else {
+                return false;
+            };
+            match entry.endpoint.upgrade() {
+                Some(ep) if Arc::ptr_eq(&ep, endpoint) => {
+                    entry.last_used = tokio::time::Instant::now();
+                    (entry.incarnation.clone(), entry.scope_identity)
+                }
+                Some(_) => return false,
+                None => {
+                    cached.remove(location);
+                    return false;
+                }
+            }
+        };
+        let lease = self.lease.clone();
+        let scope_path = lease.with_file_name(format!("{incarnation}.scope"));
+        let valid = tokio::task::spawn_blocking(move || {
+            let Some(parent) = lease.parent() else {
+                return false;
+            };
+            plain_directory(parent).is_ok()
+                && live_lease(&lease)
+                && artifact::single_regular_identity(&scope_path).ok().flatten() == Some(scope_identity)
+        })
+        .await
+        .unwrap_or(false);
+        if !valid {
+            let mut cached = self.cached.lock().unwrap();
+            if cached.get(location).is_some_and(|entry| {
+                entry.incarnation == incarnation && entry.endpoint.upgrade().is_none_or(|ep| Arc::ptr_eq(&ep, endpoint))
+            }) {
+                cached.remove(location);
+            }
+            return false;
+        }
+        !self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Evicts any cached readiness entry for `(endpoint, location)` so the next caller runs a fresh
+    /// catalogue poll and presence challenge.
+    pub fn invalidate_cached(&self, endpoint: &Arc<crate::opencode::Endpoint>, location: &str) {
+        let mut cached = self.cached.lock().unwrap();
+        if cached
+            .get(location)
+            .is_some_and(|entry| entry.endpoint.upgrade().is_none_or(|ep| Arc::ptr_eq(&ep, endpoint)))
+        {
+            cached.remove(location);
+        }
     }
 
     /// Runs a fresh presence challenge while `still_valid()` holds, aborting and deleting the
@@ -209,6 +317,7 @@ impl Owner {
     /// is lost (TS `desktop-plugin-readiness.ts:118-164`).
     pub async fn prepare_while(
         &self,
+        endpoint: Option<&Arc<crate::opencode::Endpoint>>,
         location: &str,
         deadline: tokio::time::Instant,
         still_valid: impl Fn() -> bool,
@@ -278,13 +387,16 @@ impl Owner {
                 && ["version", "nonce", "lease", "directory", "expires"].iter().all(|k| ack[k] == value[k])
             {
                 let incarnation = ack["incarnation"].as_str().unwrap();
-                let scope = self.lease.with_file_name(format!("{incarnation}.scope"));
-                if let Some(scope) = read(&scope)
+                let scope_path = self.lease.with_file_name(format!("{incarnation}.scope"));
+                if let Some((scope, scope_identity)) = read_with_identity(&scope_path)
                     && keys(&scope) == ["directory", "incarnation", "version"]
                     && scope["version"] == 1
                     && scope["incarnation"] == incarnation
                     && scope["directory"] == location
                 {
+                    if let Some(endpoint) = endpoint {
+                        self.record_cached(endpoint, location, incarnation, scope_identity);
+                    }
                     return Ok(ack);
                 }
             }
@@ -312,6 +424,7 @@ impl Owner {
     /// Stops admission, joins pending requests, then removes our own empty folder.
     pub async fn close(&self) -> Result<(), String> {
         self.closed.store(true, Ordering::SeqCst);
+        self.cached.lock().unwrap().clear();
         self.ack_notify.notify_waiters();
         let mut drained = false;
         for _ in 0..120 {

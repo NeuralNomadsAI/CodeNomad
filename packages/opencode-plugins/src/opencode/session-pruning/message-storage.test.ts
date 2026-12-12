@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DatabaseSync } from "node:sqlite"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { createHash } from "node:crypto"
 import { messageStorage } from "./message-storage"
@@ -678,4 +680,170 @@ test("filtered window enforces 16 MiB per-message and exact 24 MiB window bounds
     await readNavigationWindow(fRef.db, fRef.scope, { kind: "after", messageID: "u1" }, signal(), true, filter),
     { status: "blocked", reason: "unsupported_storage" },
   )
+})
+
+test("messageStorage caches schema across separate DatabaseSync openings and invalidates on schema_version change", t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "cn-ms-cache-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dbPath = path.join(dir, "store.sqlite")
+
+  const spy = (db: DatabaseSync) => {
+    const queries: string[] = []
+    const proxy = new Proxy(db, {
+      get(target, prop) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            queries.push(sql)
+            return target.prepare(sql)
+          }
+        }
+        const value = Reflect.get(target, prop, target)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    return { proxy, queries }
+  }
+
+  // First open: schema with session_part -> cold miss inspects sqlite_schema and table_info.
+  const db1 = new DatabaseSync(dbPath)
+  try {
+    db1.exec(`CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,time_created INTEGER,time_updated INTEGER,data TEXT); ${partTable}`)
+    const s1 = spy(db1)
+    const st1 = messageStorage(s1.proxy)
+    assert.equal(st1.split, true)
+    assert.ok(s1.queries.some(q => q.includes("sqlite_schema")), "first open must inspect sqlite_schema")
+    assert.ok(s1.queries.some(q => q.includes("PRAGMA table_info(session_part)")), "first open must inspect session_part")
+    assert.ok(s1.queries.some(q => q.includes("PRAGMA table_info(session_message)")), "first open must inspect session_message")
+  } finally {
+    db1.close()
+  }
+
+  // Second open (new DatabaseSync handle for same file + unchanged schema_version): cache hit!
+  const db2 = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    const s2 = spy(db2)
+    const st2 = messageStorage(s2.proxy)
+    assert.equal(st2.split, true)
+    assert.deepEqual(s2.queries, ["PRAGMA schema_version"], "second open must hit cache with only PRAGMA schema_version")
+  } finally {
+    db2.close()
+  }
+
+  // Mutate schema (DROP TABLE session_part bumps schema_version): next open must invalidate and re-inspect.
+  const db3 = new DatabaseSync(dbPath)
+  try {
+    db3.exec("DROP TABLE session_part")
+    const s3 = spy(db3)
+    const st3 = messageStorage(s3.proxy)
+    assert.equal(st3.split, false)
+    assert.equal(st3.table, "session_message")
+    assert.ok(s3.queries.some(q => q.includes("sqlite_schema")), "schema_version change must invalidate cache")
+  } finally {
+    db3.close()
+  }
+
+  // Fourth open with updated schema_version: hits updated non-split cache entry.
+  const db4 = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    const s4 = spy(db4)
+    const st4 = messageStorage(s4.proxy)
+    assert.equal(st4.split, false)
+    assert.deepEqual(s4.queries, ["PRAGMA schema_version"], "updated schema_version entry must be cached")
+  } finally {
+    db4.close()
+  }
+})
+
+test("unfiltered readNavigationWindow without referenceFiles fetches rows and data in a single SQL pass", async t => {
+  const f = fixture(t)
+  split(f.db, 2)
+  const queries: string[] = []
+  const proxy = new Proxy(f.db, {
+    get(target, prop) {
+      if (prop === "prepare") {
+        return (sql: string) => {
+          queries.push(sql)
+          return target.prepare(sql)
+        }
+      }
+      const value = Reflect.get(target, prop, target)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+
+  const res = await readNavigationWindow(proxy, f.scope, { kind: "latest" }, signal())
+  assert.equal(res.status, "window")
+  if (res.status === "window") {
+    assert.equal(res.messages.length, 1)
+    assert.deepEqual(res.messages[0].content, content)
+  }
+  const storageSelects = queries.filter(q => q.includes("FROM (SELECT raw.rowid AS rowid"))
+  assert.equal(storageSelects.length, 1, `expected single SQL pass over storage view, got ${storageSelects.length}: ${storageSelects.join(" | ")}`)
+})
+
+test("unfiltered singlePass guards inline MESSAGE_BYTES in SQL and stops stepping on WINDOW_BYTES overflow", async t => {
+  // 1. Oversized inline row (>16 MiB) in a split-schema DB yields NULL data in SQL and blocks.
+  const fBig = fixture(t)
+  fBig.db.exec("DELETE FROM session_message")
+  const over16 = JSON.stringify({ time: { created: 1 }, text: "x".repeat(16 * 1024 * 1024 + 64) })
+  fBig.db.prepare("INSERT INTO session_message VALUES('u_big','s','user',1,1,1,?)").run(over16)
+  const storage = messageStorage(fBig.db)
+  const rawRow = fBig.db.prepare(`SELECT ${storage.bytes()} AS bytes, data FROM ${storage.table} WHERE id='u_big'`).get()!
+  assert.ok(Number(rawRow.bytes) > 16 * 1024 * 1024)
+  assert.equal(rawRow.data, null, "oversized inline row must not materialize data in SQL")
+  assert.deepEqual(
+    await readNavigationWindow(fBig.db, fBig.scope, { kind: "latest" }, signal()),
+    { status: "blocked", reason: "unsupported_storage" },
+  )
+
+  // 2. Four 9 MiB inline rows (36 MiB > 24 MiB WINDOW_BYTES): cursor must stop at row 3 and never step row 4.
+  const fWin = fixture(t)
+  fWin.db.exec("DELETE FROM session_message")
+  const nineMiB = JSON.stringify({
+    time: { created: 1, completed: 2 },
+    content: [{ type: "text", text: "y".repeat(9 * 1024 * 1024) }],
+  })
+  const ins = fWin.db.prepare("INSERT INTO session_message VALUES(?,'s','assistant',?,1,1,?)")
+  for (let i = 1; i <= 4; i++) ins.run(`m${i}`, i, nineMiB)
+
+  let yieldedRows = 0
+  const proxy = new Proxy(fWin.db, {
+    get(target, prop) {
+      if (prop === "prepare") {
+        return (sql: string) => {
+          const stmt = target.prepare(sql)
+          if (!sql.includes("FROM (SELECT raw.rowid AS rowid")) return stmt
+          return new Proxy(stmt, {
+            get(s, sProp) {
+              if (sProp === "iterate") {
+                return (...args: any[]) => {
+                  const inner = s.iterate(...args)
+                  return (function* () {
+                    try {
+                      for (const row of inner) {
+                        yieldedRows++
+                        yield row
+                      }
+                    } finally {
+                      inner.return?.()
+                    }
+                  })()
+                }
+              }
+              const val = Reflect.get(s, sProp, s)
+              return typeof val === "function" ? val.bind(s) : val
+            },
+          })
+        }
+      }
+      const value = Reflect.get(target, prop, target)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+
+  assert.deepEqual(
+    await readNavigationWindow(proxy, fWin.scope, { kind: "latest" }, signal()),
+    { status: "blocked", reason: "unsupported_storage" },
+  )
+  assert.equal(yieldedRows, 3, `expected cursor to stop at 3rd 9 MiB row (27 MiB > 24 MiB), got ${yieldedRows}`)
 })

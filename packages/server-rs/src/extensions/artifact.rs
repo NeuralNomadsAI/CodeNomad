@@ -355,6 +355,11 @@ pub fn single_regular(path: &Path) -> io::Result<Option<fs::Metadata>> {
     Ok(named_identity(path)?.filter(|(id, meta)| single_file(id, meta)).map(|(_, meta)| meta))
 }
 
+/// Identity of `path` when it is one regular, single-link file (never a link).
+pub fn single_regular_identity(path: &Path) -> io::Result<Option<Identity>> {
+    Ok(named_identity(path)?.filter(|(id, meta)| single_file(id, meta)).map(|(id, _)| id))
+}
+
 /// Whether the name still designates the file behind `file` (identity-checked cleanup).
 pub fn names(file: &File, path: &Path) -> bool {
     let Ok((held, _)) = handle_identity(file) else { return false };
@@ -385,6 +390,11 @@ pub fn directory_identity(path: &Path) -> Option<Identity> {
 
 /// Bounded, existing-only read of a regular single-link file.
 pub fn read_bounded(path: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
+    Ok(read_bounded_identity(path, max)?.map(|(bytes, _)| bytes))
+}
+
+/// Bounded, existing-only read of a regular single-link file together with its verified identity.
+pub fn read_bounded_identity(path: &Path, max: u64) -> io::Result<Option<(Vec<u8>, Identity)>> {
     let Some((named, meta)) = named_identity(path)? else { return Ok(None) };
     if !single_file(&named, &meta) || named.size > max {
         return Ok(None);
@@ -396,5 +406,5 @@ pub fn read_bounded(path: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
     }
     let mut bytes = Vec::with_capacity(held.size as usize);
     file.take(max + 1).read_to_end(&mut bytes)?;
-    Ok((bytes.len() as u64 <= max).then_some(bytes))
+    Ok((bytes.len() as u64 <= max).then_some((bytes, held)))
 }
