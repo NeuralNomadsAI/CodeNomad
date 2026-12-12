@@ -1,6 +1,6 @@
 use crate::{
     Receiver,
-    backend::{Backend, read_json_limited},
+    backend::{Backend, read_bytes_limited, read_json_limited},
     history::{Result, valid_id},
 };
 use serde_json::{Value, json};
@@ -9,7 +9,6 @@ use std::{collections::HashSet, time::Duration};
 const DEADLINE: Duration = Duration::from_secs(15);
 const COMPACT_DEADLINE: Duration = Duration::from_secs(60);
 const BATCH_PRUNE_DEADLINE: Duration = Duration::from_secs(30);
-const MAX_PRUNE_PAGES: usize = 512;
 const PRUNE_BATCH_SIZE: usize = 512;
 const LEGACY_PRUNE_BATCH_SIZE: usize = 16;
 const RECORD_LIMIT: usize = 256 * 1024;
@@ -622,7 +621,10 @@ impl Backend {
         let mut skipped = 0usize;
         let mut cursor: Option<String> = None;
         let mut seen_cursors = HashSet::new();
-        for _ in 0..MAX_PRUNE_PAGES {
+        // The plugin can yield after one expensive row. Budget compact
+        // responses by bytes rather than counting round trips.
+        let mut remaining = LIST_LIMIT;
+        loop {
             let mut body = json!({
                 "sessionID": self.session,
                 "purpose": "prune",
@@ -639,7 +641,10 @@ impl Backend {
                 .json(&body)
                 .send()
                 .await?;
-            let reply = read_json_limited(prune_response(response)?, RECORD_LIMIT).await?;
+            let bytes =
+                read_bytes_limited(prune_response(response)?, remaining.min(RECORD_LIMIT)).await?;
+            remaining -= bytes.len();
+            let reply: Value = serde_json::from_slice(&bytes)?;
             match reply["status"].as_str() {
                 Some("page") => {
                     skipped =
@@ -666,18 +671,14 @@ impl Backend {
                             }
                         }
                     }
-                    let next = reply["cursor"]
-                        .as_str()
-                        .filter(|c| !c.is_empty())
-                        .map(str::to_owned);
-                    match next {
-                        Some(next_cursor) => {
+                    match reply.get("cursor") {
+                        Some(Value::String(next_cursor)) if !next_cursor.is_empty() => {
                             if !seen_cursors.insert(next_cursor.clone()) {
                                 return Err(PruneBlocked("conflict".into()).into());
                             }
-                            cursor = Some(next_cursor);
+                            cursor = Some(next_cursor.clone());
                         }
-                        None => {
+                        Some(Value::Null) => {
                             return Ok(SessionPrunePlan {
                                 candidates,
                                 tool_count,
@@ -685,6 +686,7 @@ impl Backend {
                                 skipped,
                             });
                         }
+                        _ => return Err("invalid session prune cursor".into()),
                     }
                 }
                 Some("blocked") => {
@@ -697,7 +699,6 @@ impl Backend {
                 _ => return Err("unexpected session prune plan response".into()),
             }
         }
-        Err(PruneBlocked("conflict".into()).into())
     }
 
     /// Execute `POST /api/workspaces/:id/session-history/prune` in bounded batches of up to 512
@@ -829,6 +830,33 @@ mod tests {
         );
         stream.write_all(head.as_bytes()).await.unwrap();
         stream.write_all(&bytes).await.unwrap();
+    }
+
+    #[test]
+    fn session_prune_includes_candidates_beyond_512_pages() {
+        let route = "POST /api/workspaces/workspace/session-history/query HTTP/1.1";
+        let mut request = json!({
+            "sessionID":"session", "query":"", "includeTechnical":true, "purpose":"prune"
+        });
+        let mut steps = Vec::new();
+        for page in 0..=512 {
+            let next = (page < 512).then(|| format!("cursor-{}", page + 1));
+            let reply = json!({
+                "status":"page", "scanned":32, "skipped":1, "cursor":next,
+                "candidates":[{"messageID":format!("m-{page}"), "revision":"a".repeat(64),
+                    "toolCount":1, "reasoningCount":1}]
+            });
+            steps.push((route, Some(request.clone()), reply, false));
+            request["cursor"] = json!(next);
+        }
+        crate::timeline::tests::http_probe(steps, async |backend, _| {
+            let plan = backend.plan_session_prune().await.unwrap();
+            assert_eq!(plan.candidates, candidates(513));
+            assert_eq!(
+                (plan.tool_count, plan.reasoning_count, plan.skipped),
+                (513, 513, 513)
+            );
+        });
     }
 
     #[test]

@@ -314,8 +314,10 @@ history contract for conversation search; generic RPC proxy access stays closed.
 
 Planning reads compact candidates from assistant rows containing message IDs,
 content hashes and technical-part counts, reusing the verified database binding
-across pages. The confirmation reports eligible tools/reasoning and explicitly
-reports skipped content. Execution sends at most 512 candidates per RPC (falling
+across pages. The client follows unique cursors until an explicit null, with
+256 KiB per response and 24 MiB across all planning responses. A failed or
+incomplete scan discards the plan. The confirmation reports eligible tools,
+reasoning and skipped content. Execution sends at most 512 candidates per RPC (falling
 back to 16-candidate chunks against an older broker or plugin instance). Each
 batch opens one database connection with one fresh DB challenge and runs
 bounded synchronous `BEGIN IMMEDIATE` slices (yielding between slices and
