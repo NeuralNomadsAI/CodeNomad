@@ -345,8 +345,8 @@ inside the batch transaction: a conflict rolls back only that message while
 earlier and later valid messages commit.
 Rune confirms the plan before sending it and keeps the confirmation busy
 during submission. Any successful item triggers a history refresh in the
-current view. The result reports the failure count, including skipped
-content, when it is nonzero
+current view. The result distinguishes skipped messages from failed writes
+and carries the confirmed prefix deletion count through a later failure
 (`packages/rune-app/src/shell/command_palette/actions.rs`).
 
 A broker timeout after dispatch can return HTTP 200 with every candidate in

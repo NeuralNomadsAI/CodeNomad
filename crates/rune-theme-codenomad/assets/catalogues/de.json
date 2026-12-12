@@ -190,6 +190,7 @@
   "commands.removeSessionTechnicalParts.older": "Alle Nachrichten vor den neuesten 64 MB",
   "commands.removeSessionTechnicalParts.reasoning": "Denkprozesse",
   "commands.removeSessionTechnicalParts.tools": "Tools",
+  "commands.removeSessionTechnicalParts.trimmed": "Bereits gelöschte ältere Nachrichten: {count}.",
   "commands.scrubSessions.description": "Nachweislich leere, inaktive Sitzungen entfernen.",
   "commands.scrubSessions.keywords": "bereinigen, leer, sitzungen, entfernen, löschen",
   "commands.scrubSessions.label": "Sitzungen bereinigen",

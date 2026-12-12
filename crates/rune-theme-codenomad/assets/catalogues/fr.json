@@ -190,6 +190,7 @@
   "commands.removeSessionTechnicalParts.older": "Tous les messages au-delà des 64 Mo les plus récents",
   "commands.removeSessionTechnicalParts.reasoning": "Pensées",
   "commands.removeSessionTechnicalParts.tools": "Outils",
+  "commands.removeSessionTechnicalParts.trimmed": "Anciens messages déjà supprimés : {count}.",
   "commands.scrubSessions.description": "Supprimer les sessions vérifiées comme vides et inactives.",
   "commands.scrubSessions.keywords": "nettoyage, vide, sessions, supprimer, effacer",
   "commands.scrubSessions.label": "Nettoyer les sessions",

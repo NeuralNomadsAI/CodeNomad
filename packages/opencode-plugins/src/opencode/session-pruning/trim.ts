@@ -26,10 +26,12 @@ const MAX_ROWS = 250_000
 
 // OpenCode renders the epoch baseline plus these chronological changes. Older
 // epochs have already folded their notices into the current baseline.
-function activeInstructions(db: DatabaseSync) {
+function protectedMessages(db: DatabaseSync) {
   const state = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='instruction_state' AND type='table'").get()
   const epoch = state ? "coalesce((SELECT i.epoch_start FROM instruction_state i WHERE i.session_id=session_message.session_id),0)" : "0"
-  return `CASE WHEN type='system' AND seq>=${epoch} THEN json_extract(data,'$.metadata.notice') IS 'instructions' ELSE 0 END`
+  return `CASE WHEN type='system' AND seq>=${epoch} THEN json_extract(data,'$.metadata.notice') IS 'instructions'
+    WHEN type='shell' THEN json_extract(data,'$.time.completed') IS NULL OR json_extract(data,'$.status') IS 'running'
+    ELSE 0 END`
 }
 
 // Hash exact stored bodies, including split parts. Keep the whole turn crossing
@@ -39,8 +41,8 @@ function* snapshot(db: DatabaseSync, sessionID: string) {
   const body = `CASE WHEN typeof(data)='text' AND octet_length(data)<=${MAX_BYTES} THEN CAST(data AS BLOB) END`
   const parts = split && db.prepare(`SELECT session_id,ordinal,type,call_id,${body} AS body
     FROM session_part WHERE message_id=? ORDER BY ordinal`)
-  const protect = activeInstructions(db)
-  const rows = db.prepare(`SELECT id,seq,type,${body} AS body,${protect} AS instruction,
+  const protect = protectedMessages(db)
+  const rows = db.prepare(`SELECT id,seq,type,${body} AS body,${protect} AS protected,
     CASE WHEN type='compaction' AND json_extract(data,'$.status')='completed' THEN
       (SELECT anchor.seq FROM session_message anchor WHERE anchor.session_id=session_message.session_id
         AND anchor.id=json_extract(session_message.data,'$.metadata.keepID')) END AS anchor
@@ -50,13 +52,13 @@ function* snapshot(db: DatabaseSync, sessionID: string) {
   let bytes = 0, entries = 0, count = 0, previous = Infinity
   let required = Infinity
   let boundary: { keepID: string; seq: number; retained: typeof hash } | undefined
-  let keepNotice = false
+  let protectedRow = false
   function append(body: unknown, fields: unknown[]) {
     if (!(body instanceof Uint8Array) || ++entries > MAX_ROWS || (bytes += body.byteLength) > MAX_BYTES)
       throw new Error("Unsupported cleanup snapshot")
     const header = JSON.stringify([...fields, body.byteLength])
     hash.update(header).update(body)
-    if (keepNotice) boundary!.retained.update(header).update(body)
+    if (protectedRow) boundary?.retained.update(header).update(body)
   }
   for (const row of rows.iterate(sessionID)) {
     const seq = row.seq
@@ -66,8 +68,8 @@ function* snapshot(db: DatabaseSync, sessionID: string) {
     // A summary reconstructs recent text from keepID through the summary.
     // Following anchors while walking backwards also covers nested windows.
     if (!boundary && row.anchor !== null) required = Math.min(required, Number(row.anchor))
-    keepNotice = Boolean(boundary && row.instruction)
-    if (boundary && !keepNotice) count++
+    protectedRow = Boolean(row.protected)
+    if (boundary && !protectedRow) count++
     append(row.body, ["message", row.id, seq, row.type])
     if (parts) for (const part of parts.iterate(row.id)) {
       if (part.session_id !== sessionID) throw new Error("Invalid part owner")

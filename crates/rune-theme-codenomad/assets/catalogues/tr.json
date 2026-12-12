@@ -190,6 +190,7 @@
   "commands.removeSessionTechnicalParts.older": "En son 64 MB’tan önceki tüm mesajlar",
   "commands.removeSessionTechnicalParts.reasoning": "Akıl yürütme",
   "commands.removeSessionTechnicalParts.tools": "Araçlar",
+  "commands.removeSessionTechnicalParts.trimmed": "Silinmiş eski mesaj sayısı: {count}.",
   "commands.scrubSessions.description": "Boş ve etkin olmadığı doğrulanan oturumları kaldırın.",
   "commands.scrubSessions.keywords": "temizlik, boş, session'lar, kaldır, sil, arındır",
   "commands.scrubSessions.label": "Session'ları Temizle",

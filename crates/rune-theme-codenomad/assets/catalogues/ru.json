@@ -190,6 +190,7 @@
   "commands.removeSessionTechnicalParts.older": "Все сообщения до последних 64 МБ",
   "commands.removeSessionTechnicalParts.reasoning": "Рассуждения",
   "commands.removeSessionTechnicalParts.tools": "Инструменты",
+  "commands.removeSessionTechnicalParts.trimmed": "Уже удалено старых сообщений: {count}.",
   "commands.scrubSessions.description": "Удалить сеансы, подтверждённые как пустые и неактивные.",
   "commands.scrubSessions.keywords": "очистка, пустые, сессии, удалить, убрать",
   "commands.scrubSessions.label": "Очистить сессии",

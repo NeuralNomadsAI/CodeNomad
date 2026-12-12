@@ -190,6 +190,7 @@
   "commands.removeSessionTechnicalParts.older": "最近 64 MB 之前的所有消息",
   "commands.removeSessionTechnicalParts.reasoning": "推理",
   "commands.removeSessionTechnicalParts.tools": "工具",
+  "commands.removeSessionTechnicalParts.trimmed": "已删除的旧消息：{count} 条。",
   "commands.scrubSessions.description": "移除已确认是空白且不活跃的会话。",
   "commands.scrubSessions.keywords": "cleanup, blank, empty, sessions, remove, delete, scrub, 清理, 空白, 会话, 删除, 整理",
   "commands.scrubSessions.label": "清理会话",

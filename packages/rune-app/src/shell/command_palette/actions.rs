@@ -13,7 +13,9 @@ use crate::{
 };
 use codenomad_client::{
     Receiver, TryRecvError, bounded,
-    message_actions::{CleanupPlan, CleanupSelection, PruneBlocked, PruneUnavailable},
+    message_actions::{
+        CleanupOutcome, CleanupPlan, CleanupSelection, PruneBlocked, PruneUnavailable,
+    },
     session_actions::is_unauthorized,
 };
 use rune::Tx;
@@ -35,12 +37,6 @@ enum PruneScanError {
     Unauthorized,
     Unavailable,
     Blocked(String),
-    Failed(String),
-}
-
-enum PruneApplyResult {
-    Done { succeeded: usize, failed: usize },
-    Unauthorized,
     Failed(String),
 }
 
@@ -73,7 +69,7 @@ enum Flight {
         scope: Rc<()>,
         backend: Backend,
         return_focus: Option<String>,
-        rx: Receiver<PruneApplyResult>,
+        rx: Receiver<CleanupOutcome>,
     },
 }
 
@@ -415,20 +411,7 @@ pub(super) fn confirm_prune(s: &mut State, tx: &mut Tx) {
     let (done_tx, done_rx) = bounded(1);
     let wake = s.wake.clone();
     platform::spawn(async move {
-        let outcome = match req_backend.apply_cleanup(plan, selection).await {
-            Ok((succeeded, failed)) => PruneApplyResult::Done { succeeded, failed },
-            Err(err) => {
-                if is_unauthorized(err.as_ref()) {
-                    PruneApplyResult::Unauthorized
-                } else {
-                    PruneApplyResult::Failed(
-                        err.downcast_ref::<PruneBlocked>()
-                            .map(|e| e.0.clone())
-                            .unwrap_or_default(),
-                    )
-                }
-            }
-        };
+        let outcome = req_backend.apply_cleanup(plan, selection).await;
         let _ = done_tx.send(outcome).await;
         wake();
     });
@@ -715,48 +698,69 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Ok(outcome) => {
                 changed = true;
                 s.command_palette.actions.prune_confirm = None;
-                match outcome {
-                    PruneApplyResult::Unauthorized => {
-                        handle_unauthorized(s, &backend);
+                let unauthorized = outcome.error.as_deref().is_some_and(|e| is_unauthorized(e));
+                if s.current_scope(&scope) {
+                    if outcome.trimmed > 0
+                        || outcome.pruned > 0
+                        || (outcome.error.is_some() && !unauthorized)
+                    {
+                        crate::chat::message_actions::refresh_after_session_prune(s);
                     }
-                    PruneApplyResult::Done { succeeded, failed } => {
-                        if s.current_scope(&scope) {
-                            if succeeded > 0 {
-                                crate::chat::message_actions::refresh_after_session_prune(s);
-                            }
-                            if failed > 0 {
-                                let loc = crate::settings::app_locale(s);
-                                let key = if failed == 1 {
-                                    "commands.removeSessionTechnicalParts.failed.message.one"
-                                } else {
-                                    "commands.removeSessionTechnicalParts.failed.message.other"
-                                };
-                                let count = failed.to_string();
-                                let body = catalogue::format(loc, key, &[("count", &count)]);
-                                prune_failure(s, &scope, body, return_focus);
-                            } else if let Some(target) = return_focus {
-                                tx.return_focus(target, tx.focus_visible());
-                            }
+                    let loc = crate::settings::app_locale(s);
+                    let count =
+                        |key, n: usize| catalogue::format(loc, key, &[("count", &n.to_string())]);
+                    let mut lines = Vec::new();
+                    if let Some(err) = outcome.error.as_deref() {
+                        let reason = err.downcast_ref::<PruneBlocked>().map(|e| e.0.as_str());
+                        lines.push(with_locale(loc, || {
+                            t(match reason {
+                                Some("conflict") => "commands.removeSessionTechnicalParts.changed",
+                                Some("maintenance_required") => {
+                                    "session.pruning.maintenance_required"
+                                }
+                                Some("unsupported_storage") => {
+                                    "session.pruning.unsupported_storage"
+                                }
+                                _ => "session.pruning.unavailable",
+                            })
+                            .to_owned()
+                        }));
+                    }
+                    if outcome.failed > 0 {
+                        lines.push(count(
+                            if outcome.failed == 1 {
+                                "commands.removeSessionTechnicalParts.failed.message.one"
+                            } else {
+                                "commands.removeSessionTechnicalParts.failed.message.other"
+                            },
+                            outcome.failed,
+                        ));
+                    }
+                    if outcome.skipped > 0 {
+                        lines.push(count("history.skipped", outcome.skipped));
+                    }
+                    if !lines.is_empty() && outcome.trimmed > 0 {
+                        lines.insert(
+                            0,
+                            count(
+                                "commands.removeSessionTechnicalParts.trimmed",
+                                outcome.trimmed,
+                            ),
+                        );
+                    }
+                    if (outcome.error.is_some() && !unauthorized) || outcome.failed > 0 {
+                        prune_failure(s, &scope, lines.join("\n"), return_focus);
+                    } else {
+                        if !lines.is_empty() && (!unauthorized || outcome.trimmed > 0) {
+                            notifications::emit(s, Category::Settings, None, lines.join("\n"));
+                        }
+                        if let Some(target) = return_focus {
+                            tx.return_focus(target, tx.focus_visible());
                         }
                     }
-                    PruneApplyResult::Failed(detail) => {
-                        if s.current_scope(&scope) {
-                            crate::chat::message_actions::refresh_after_session_prune(s);
-                            let loc = crate::settings::app_locale(s);
-                            let body = with_locale(loc, || {
-                                t(match detail.as_str() {
-                                    "conflict" => "commands.removeSessionTechnicalParts.changed",
-                                    "maintenance_required" => {
-                                        "session.pruning.maintenance_required"
-                                    }
-                                    "unsupported_storage" => "session.pruning.unsupported_storage",
-                                    _ => "session.pruning.unavailable",
-                                })
-                                .to_owned()
-                            });
-                            prune_failure(s, &scope, body, return_focus);
-                        }
-                    }
+                }
+                if unauthorized {
+                    handle_unauthorized(s, &backend);
                 }
             }
             Err(TryRecvError::Empty) => {

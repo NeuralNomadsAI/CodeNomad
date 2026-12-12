@@ -34,6 +34,15 @@ struct Trim {
     revision: String,
 }
 
+#[derive(Debug, Default)]
+pub struct CleanupOutcome {
+    pub trimmed: usize,
+    pub pruned: usize,
+    pub failed: usize,
+    pub skipped: usize,
+    pub error: Option<crate::history::Error>,
+}
+
 impl CleanupPlan {
     pub fn older_count(&self) -> usize {
         self.older.as_ref().map_or(0, |trim| trim.count)
@@ -146,7 +155,18 @@ impl Backend {
         &self,
         plan: CleanupPlan,
         choice: CleanupSelection,
-    ) -> Result<(usize, usize)> {
+    ) -> CleanupOutcome {
+        let mut outcome = CleanupOutcome::default();
+        outcome.error = self.run_cleanup(plan, choice, &mut outcome).await.err();
+        outcome
+    }
+
+    async fn run_cleanup(
+        &self,
+        plan: CleanupPlan,
+        choice: CleanupSelection,
+        outcome: &mut CleanupOutcome,
+    ) -> Result<()> {
         self.action_session()?;
         if plan.workspace != self.workspace
             || plan.session != self.session
@@ -154,17 +174,16 @@ impl Backend {
         {
             return Err(PruneBlocked("conflict".into()).into());
         }
-        let mut succeeded = 0;
         let mut technical = if let Some(trim) = plan.older {
             let expected = if choice.older {
                 let revision = self.trim_older(&trim).await?;
-                succeeded = trim.count;
+                outcome.trimmed = trim.count;
                 revision
             } else {
                 trim.revision
             };
             if !choice.tools && !choice.reasoning {
-                return Ok((succeeded, 0));
+                return Ok(());
             }
             let technical = self.plan_session_prune().await?;
             let current = self.trim_preview().await?;
@@ -184,15 +203,71 @@ impl Backend {
         technical.candidates.retain(|c| {
             (choice.tools && c.tool_count != 0) || (choice.reasoning && c.reasoning_count != 0)
         });
-        let failed = self
+        outcome.skipped = technical.skipped;
+        outcome.failed = self
             .execute_session_prune(&technical.candidates, only)
             .await?
             .len();
-        Ok((
-            succeeded + technical.candidates.len() - failed,
-            failed.saturating_add(technical.skipped),
-        ))
+        outcome.pruned = technical.candidates.len() - outcome.failed;
+        Ok(())
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn committed_trim_survives_a_later_planning_error() {
+    let before = "a".repeat(64);
+    crate::timeline::tests::http_probe(
+        vec![
+            (
+                "POST /api/workspaces/workspace/session-pruning/prune HTTP/1.1",
+                Some(
+                    json!({"sessionID":"session","scope":"older","revision":before,"keepID":"keep","count":42}),
+                ),
+                json!({"status":"pruned","messageID":"keep","removedCount":42,"revision":"b".repeat(64)}),
+                false,
+            ),
+            (
+                "POST /api/workspaces/workspace/session-history/query HTTP/1.1",
+                Some(
+                    json!({"sessionID":"session","query":"","purpose":"prune","includeTechnical":true}),
+                ),
+                json!({"status":"blocked","reason":"conflict"}),
+                false,
+            ),
+        ],
+        async move |backend, _| {
+            let plan = CleanupPlan {
+                session: backend.session.clone(),
+                workspace: backend.workspace.clone(),
+                older: Some(Trim {
+                    keep_id: "keep".into(),
+                    revision: before,
+                    count: 42,
+                }),
+                technical: None,
+            };
+            let result = backend
+                .apply_cleanup(
+                    plan,
+                    CleanupSelection {
+                        older: true,
+                        ..Default::default()
+                    },
+                )
+                .await;
+            assert_eq!(result.trimmed, 42);
+            assert_eq!(
+                result
+                    .error
+                    .unwrap()
+                    .downcast_ref::<PruneBlocked>()
+                    .unwrap()
+                    .0,
+                "conflict"
+            );
+        },
+    );
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -230,7 +305,7 @@ fn confirmed_trim_precedes_planning_and_only_the_selected_kind_is_sent() {
                 Some(
                     json!({"sessionID":"session","query":"","purpose":"prune","includeTechnical":true}),
                 ),
-                json!({"status":"page","cursor":null,"candidates":[mixed,tools],"skipped":0}),
+                json!({"status":"page","cursor":null,"candidates":[mixed,tools],"skipped":1}),
                 false,
             ),
             (
@@ -254,7 +329,12 @@ fn confirmed_trim_precedes_planning_and_only_the_selected_kind_is_sent() {
                 tools: false,
                 reasoning: true,
             };
-            assert_eq!(backend.apply_cleanup(plan, choice).await.unwrap(), (43, 0));
+            let result = backend.apply_cleanup(plan, choice).await;
+            assert!(result.error.is_none());
+            assert_eq!(
+                (result.trimmed, result.pruned, result.failed, result.skipped),
+                (42, 1, 0, 1)
+            );
         },
     );
 }

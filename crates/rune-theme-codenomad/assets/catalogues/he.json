@@ -190,6 +190,7 @@
   "commands.removeSessionTechnicalParts.older": "כל ההודעות שלפני 64 המ״ב האחרונים",
   "commands.removeSessionTechnicalParts.reasoning": "חשיבה",
   "commands.removeSessionTechnicalParts.tools": "כלים",
+  "commands.removeSessionTechnicalParts.trimmed": "הודעות ישנות שכבר נמחקו: {count}.",
   "commands.scrubSessions.description": "הסרת סשנים שאומתו כריקים ולא פעילים.",
   "commands.scrubSessions.keywords": "ניקוי, ריק, סשנים, הסר, מחק",
   "commands.scrubSessions.label": "נקה סשנים",

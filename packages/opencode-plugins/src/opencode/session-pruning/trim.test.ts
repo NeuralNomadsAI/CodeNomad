@@ -16,6 +16,7 @@ test("a retained summary keeps its replay anchor and active instruction updates 
       CREATE TABLE kv(key TEXT PRIMARY KEY,value TEXT,time_created INTEGER,time_updated INTEGER);
       CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,data TEXT);
       INSERT INTO session_message VALUES
+        ('running','s','shell',0,'{"status":"running","time":{"created":1}}'),
         ('obsolete','s','system',1,'{"metadata":{"notice":"instructions"}}'),
         ('old','s','user',2,'{}'),
         ('update','s','system',3,'{"metadata":{"notice":"instructions"},"text":"new rules"}'),
@@ -37,7 +38,7 @@ test("a retained summary keeps its replay anchor and active instruction updates 
     const result = apply()
     assert.equal(result.status, "pruned")
     assert.deepEqual(db.prepare("SELECT id FROM session_message WHERE seq<=7 ORDER BY seq").all().map(row => row.id),
-      ["update", "a", "answer", "b"])
+      ["running", "update", "a", "answer", "b"])
     assert.equal((await read()).revision, result.revision)
   } finally { db.close() }
 })

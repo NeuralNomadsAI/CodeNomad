@@ -65,7 +65,8 @@ daemon restart.
    (`session/history.ts`, `withRecentText`). Keep older system notices with
    `metadata.notice: "instructions"` from `instruction_state.epoch_start` on:
    OpenCode renders that baseline plus these chronological changes. Without
-   epoch information retain all instruction notices.
+   epoch information retain all instruction notices. Retain running shells
+   and shells awaiting their terminal event so OpenCode can store the result.
    Under the write lock rederive the boundary and match the full transcript
    digest, retained ID and deletion count. Allow only the native split-part
    cascade from messages. Release media references of the removed messages

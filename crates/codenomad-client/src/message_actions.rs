@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 
 mod cleanup;
-pub use cleanup::{CleanupPlan, CleanupSelection};
+pub use cleanup::{CleanupOutcome, CleanupPlan, CleanupSelection};
 
 const DEADLINE: Duration = Duration::from_secs(15);
 const COMPACT_DEADLINE: Duration = Duration::from_secs(60);
