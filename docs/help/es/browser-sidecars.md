@@ -77,9 +77,9 @@ En Windows, los ajustes móviles aplican a la vista previa identidad Android/Chr
 1. Inicia la herramienta web por separado en el equipo del backend de CodeNomad, escuchando en `127.0.0.1:<port>`.
 2. Abre **Configuración → SideCars**. Introduce **Nombre** y **Puerto**; comprueba la **Ruta base** derivada (`/sidecars/<id>`).
 3. Establece **Protocolo** para que coincida con el servicio de destino y elige **Modo de prefijo**.
-4. Elige **Añadir SideCar** y ábrelo desde **Explorar → SideCars** (donde también puedes añadir, editar o eliminar SideCars directamente). [pestañas de proyecto](projects.md#open-project).
+4. Elige **Añadir SideCar** y luego **Abrir vista previa** junto al servicio en ejecución. [pestañas de proyecto](projects.md#open-project).
 
-Los SideCars locales abiertos se guardan en **Pestañas recientes** junto con las carpetas recientes.
+Los SideCars abiertos aparecen en **Pestañas recientes** de su servidor.
 
 | Opción | Efecto exacto |
 | --- | --- |
@@ -96,7 +96,7 @@ Un SideCar es una extensión de confianza de CodeNomad, no una vista previa aisl
 
 Las páginas de SideCar (`/sidecars/`) y sus WebSockets usan por defecto el bucle local del host. Para abrirlos desde otro dispositivo, activa **Abrir SideCars por HTTPS** en **Configuración → SideCars** en el host y usa un [navegador emparejado por HTTPS directo](remote-control.md#direct-https). El [túnel de Control remoto](remote-control.md#remote-surface) bloquea esas páginas y WebSockets. Los dispositivos emparejados pueden seguir usando la API de registro (`/api/sidecars`). Las vistas previas web (`/previews/`) tienen sus propios tokens de acceso y siguen disponibles mientras estén activadas.
 
-Mientras un servidor guardado está seleccionado en una pestaña vacía, **Explorar → SideCars** muestra sus SideCars, actualiza su estado automáticamente y te permite añadir, editar o eliminar entradas directamente. Puedes abrir cada SideCar cuando esté en ejecución. Se abre en una pestaña como vista previa web de ese servidor: aislado en su propio origen, sin el acceso ni las cookies de CodeNomad, y nunca en el navegador del sistema. Vuelve a abrir el SideCar desde **Explorar → SideCars** tras reiniciar.
+En una pestaña vacía, **Explorar → SideCars** abre la configuración del equipo seleccionado. Usa **Servidor** para cambiar de equipo y añadir, editar o eliminar sus SideCars. Los SideCars remotos se abren en pestañas de vista previa aisladas, sin acceso a CodeNomad ni a sus cookies.
 
 ## Ejemplo de OpenVSCode Server {#openvscode}
 

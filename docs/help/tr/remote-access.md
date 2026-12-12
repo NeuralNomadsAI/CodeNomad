@@ -122,7 +122,9 @@ Sunucu düzenleyicisinde **TLS doğrulamasını atla** onay kutusu vardır. **Su
 
 Boş bir sekmede **Gözat**, **Bu bilgisayar** öğesini ve kayıtlı sunucularınızı sürekli görünür tutar. Yeni bir uzak sunucuyu eşleştirmek için bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın. Bir kayıtlı sunucuyu seçtiğinizde **Son sekmeler** ve **SideCars** o sunucuya geçer; oturum açma veya cihaz onayı gerekiyorsa bu denetimler doğrudan **Son sekmeler** içinde görünür. Bağlandıktan sonra etkin sunucuya yeniden tıklayın, **Klasör seç** düğmesini kullanın veya `Ctrl+O` tuşuna basarak **Klasöre git** penceresini açın, klasöre gidin ve **Aç** düğmesini seçin.
 
-Yerel ve uzak projeler aynı pencerede açılır. Gezinirken **Son sekmeler** seçili sunucunun kısayollarını gösterir. Karma listede burada açtığınız projelerin sunucu simgesi ve adı görünür. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
+Uzak klasör seçici, sunucu satırının yanında açılır. Kapatmak için dışarı tıklayın veya `Esc` tuşuna basın. Windows, macOS ve Linux’ta masaüstü uygulaması yerel klasörler için sistemin klasör seçicisini kullanır.
+
+**Son sekmeler**, diğer cihazlardan açılan klasörler de dahil olmak üzere seçili sunucunun klasör geçmişini gösterir. Geçmişten kaldırdığınız klasör, aynı sunucuya bağlı tüm cihazların geçmişinden kaldırılır. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
 
 **Ayarlar → Sunucular** bölümünde **Aç**, sunucuyu **Gözat** içinde seçer ve varsa açık bir boş sekmeyi kullanır.
 

@@ -8,7 +8,6 @@ use crate::{
 };
 use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use rune_kit::Placement;
-use std::rc::Rc;
 
 pub const POPOVER_WIDTH: f32 = 288.0;
 const MIN_POPOVER_WIDTH: f32 = 220.0;
@@ -194,38 +193,15 @@ pub fn popup<S: 'static>(
                 .font(t.text(TextRole::Label))
                 .color(t.color("text-secondary")),
         );
-    let trigger = anchor.to_owned();
-    let dismiss = Rc::new(dismiss);
-    let body = col()
+    let body = super::popup_surface(anchor, dismiss)
         .key("transcript-filters")
         .role("dialog")
         .label(label)
         .description(description)
-        // The surface occludes controls beneath its padding and non-interactive text.
-        .preserve_focus_on_press(true)
-        .on_background_press(|_: &mut S, tx: &mut rune::Tx| tx.live_only())
         // Apply after `on_background_press`, which sets `focusable(false)`, so the
         // dialog container can receive programmatic focus when inner controls are disabled.
         .focusable(true)
         .tab_index(-1)
-        .on_secondary_press(|_: &mut S, _, tx| tx.live_only())
-        .on_any_press(move |_: &mut S, _, point, tx| {
-            if (0.0..point.w).contains(&point.x) && (0.0..point.h).contains(&point.y) {
-                tx.live_only();
-                return;
-            }
-            let dismiss = dismiss.clone();
-            tx.element_at_in(
-                &trigger,
-                point.window_x,
-                point.window_y,
-                move |s: &mut S, hit, tx| {
-                    if hit.is_none() {
-                        dismiss(s, tx);
-                    }
-                },
-            );
-        })
         .w(popup_width)
         .min_h(0.0)
         .fill(t.color("surface-overlay"))

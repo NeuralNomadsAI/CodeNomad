@@ -46,7 +46,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         layer.extend(shell::blank_cleanup::overlay(s));
         layer.extend(crate::git::discard_overlay(s));
         shell::new_instance_launcher::append_overlay(s, &mut layer);
-        shell::directory_browser::append_overlay(s, &mut layer);
+        shell::directory_browser::append_overlay(s, cx, &mut layer);
         shell::status_services::integration_layers(s, &mut layer);
         #[cfg(not(any(target_arch = "wasm32", mobile)))]
         layer.extend(chat::authentication::dialog(s));

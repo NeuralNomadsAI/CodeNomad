@@ -86,6 +86,15 @@ pub(crate) fn open_remote(s: &mut State) {
 }
 
 pub(crate) fn open_sidecars(s: &mut State) {
+    use super::opencode::remote::Target;
+    let target = s
+        .screen
+        .launcher()
+        .and_then(|l| l.saved_server.as_ref())
+        .map_or(Target::Local, |server| {
+            Target::Remote(server.profile.id.clone())
+        });
+    s.settings.shared.borrow_mut().sidecar_request = Some(target);
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     open_window(s, Some(Section::SideCars));
     #[cfg(any(target_arch = "wasm32", mobile))]

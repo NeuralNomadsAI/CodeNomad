@@ -41,8 +41,6 @@ pub(super) fn stash(s: &mut State) {
         entry.cache = Some(cache);
         entry.wanted_panels = s.shell.wanted;
         if let Some(l) = s.screen.launcher_mut() {
-            l.browse_sidecars = false;
-            l.sidecar_catalog.reset();
             entry.selected_server = crate::launcher::saved_server::capture(l);
             entry.project = l.project.clone();
             let had_rows = !l.sessions.is_empty() || !l.linked.rows.is_empty();
@@ -100,8 +98,6 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
     s.shell.wanted = item.wanted_panels;
     let mut server_switched = false;
     if let Some(l) = s.screen.launcher_mut() {
-        l.browse_sidecars = false;
-        l.sidecar_catalog.reset();
         server_switched = crate::launcher::saved_server::activate(l, item.selected_server.clone());
         let restored_project = (!item.background_only)
             .then(|| item.project.clone())
@@ -397,11 +393,12 @@ pub(super) fn select_destination(s: &mut State, id: &str, tx: &mut Tx) {
     };
     if s.workspace.as_ref().is_some_and(|ui| ui.active == index) {
         crate::shell::Panels::dismiss_outside(s, tx);
-        if !crate::preview::is_active_sidecar(s)
-            && let Some((_, opened)) = s
-                .workspace
-                .as_mut()
-                .and_then(|ui| ui.sidecar_activation.as_mut())
+        if crate::preview::is_active_sidecar(s) {
+            crate::preview::refresh_remote_sidecar(s, tx);
+        } else if let Some((_, opened)) = s
+            .workspace
+            .as_mut()
+            .and_then(|ui| ui.sidecar_activation.as_mut())
         {
             *opened = false;
             poll_sidecar_activation(s, tx);
@@ -465,7 +462,11 @@ pub(crate) fn open_remote_sidecar_in_tab(
             ui.changed();
         }
     };
-    open_sidecar_tab_entry(s, sidecar, Some(backend), Some(&set), tx)
+    if !open_sidecar_tab_entry(s, sidecar, Some(backend), Some(&set), tx) {
+        return false;
+    }
+    crate::launcher::remote_sidecars::remember(s, bound.1, &bound.0.id);
+    true
 }
 
 pub(crate) fn open_sidecar_in_tab(
@@ -474,6 +475,18 @@ pub(crate) fn open_sidecar_in_tab(
     backend: Option<crate::backend::Backend>,
     tx: &mut Tx,
 ) -> bool {
+    if let Some(key) = open_tab_for_host_sidecar(s, &sidecar.id) {
+        select(s, &key, tx);
+        if active_sidecar_tab_key(s).as_ref() != Some(&key) {
+            return false;
+        }
+        crate::launcher::remember_sidecar_recent(
+            s,
+            &sidecar.id,
+            crate::launcher::recent::now_epoch_ms(),
+        );
+        return true;
+    }
     open_sidecar_tab_entry(s, sidecar, backend, None, tx)
 }
 
@@ -907,6 +920,11 @@ pub(crate) fn open_tab_for_host_sidecar(s: &State, sidecar_id: &str) -> Option<S
 }
 
 fn same_remote_server(a: &crate::backend::Backend, b: &crate::backend::Backend) -> bool {
+    // Closing a Settings observer expires its live attestation, not the relay identity.
+    if a.client.relayed() || b.client.relayed() {
+        return a.client.same_relay_generation(&b.client)
+            && a.client.server_identity() == b.client.server_identity();
+    }
     if a.base != b.base || a.client.attestation_revoked() || b.client.attestation_revoked() {
         return false;
     }
@@ -914,6 +932,21 @@ fn same_remote_server(a: &crate::backend::Backend, b: &crate::backend::Backend) 
         (Some(id_a), Some(id_b)) => id_a == id_b,
         (None, None) => true,
         _ => false,
+    }
+}
+
+impl Ui {
+    pub(crate) fn update_remote_sidecar(
+        &mut self,
+        backend: &crate::backend::Backend,
+        updated: &codenomad_client::sidecars::SideCar,
+    ) {
+        if let Some((item, owner)) = &mut self.entries[self.active].remote_sidecar
+            && item.id == updated.id
+            && owner.client.same_connection(&backend.client)
+        {
+            *item = updated.clone();
+        }
     }
 }
 

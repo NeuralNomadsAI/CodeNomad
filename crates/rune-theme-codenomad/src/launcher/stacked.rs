@@ -207,7 +207,6 @@ mod tests {
         );
         launcher::shell(
             stacked,
-            false,
             None,
             el().w_full().h(120.0),
             launcher::columns(stacked, metrics, browse, recent),

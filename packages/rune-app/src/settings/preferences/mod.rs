@@ -43,6 +43,9 @@ pub(crate) struct Preferences {
     pub(super) missions: super::missions::Shared,
     pub(super) speech: super::speech::Shared,
     pub(crate) sidecars: super::sidecars::SharedSideCars,
+    pub(super) sidecar_request: Option<super::opencode::remote::Target>,
+    pub(super) sidecar_destination: Option<Box<super::sidecars::Destination>>,
+    pub(super) parked_sidecar_writes: Vec<super::sidecars::UncertainSideCarWrite>,
     sidecar_preview_events: Vec<(String, codenomad_client::transport::WorkspaceEvent)>,
     pub(super) startup: super::startup_state::StartupState,
     pub(super) opencode_install: super::opencode::install::Install,
@@ -137,7 +140,9 @@ impl Preferences {
             });
         self.unwatch();
         self.revoke_send_authority();
+        self.park_sidecar_destination();
         if !same_address {
+            self.parked_sidecar_writes.clear();
             self.seen_drops.clear();
             self.closing_stream_client_id = None;
             self.binding_epoch = self.binding_epoch.wrapping_add(1);
@@ -349,6 +354,7 @@ impl Preferences {
         self.memory.on_authentication_required();
         self.missions.on_transport_lost();
         self.sidecars.reset_for_owner(None);
+        self.park_sidecar_destination();
         self.state.settle_palette_mutation_on_auth_expired();
         self.opencode_install.cancel_check();
         if let Some(target) = &mut self.provider_target {

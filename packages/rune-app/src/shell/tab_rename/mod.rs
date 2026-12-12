@@ -168,12 +168,13 @@ pub(crate) fn open_for_folder(
     let mut input = TextEdit::new(initial_name);
     input.set_selection(0, initial_name.len());
     input.focused = true;
+    let tab_key = workspace::open_tab_for_folder(s, folder);
     let scope = s.input_scope.clone();
     let rename = &mut s.tab_rename;
     rename.open = true;
     rename.scope = Some(scope);
-    rename.tab_key = None;
-    rename.target_folder = Some(folder.to_owned());
+    rename.tab_key = tab_key;
+    rename.target_folder = rename.tab_key.is_none().then(|| folder.to_owned());
     rename.input = input;
     rename.return_focus = return_focus;
     tx.focus_when_shown(FOCUS, true);

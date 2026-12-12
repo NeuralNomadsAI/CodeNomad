@@ -15,6 +15,50 @@ const CREATE_PANEL_HEIGHT: f32 = 176.0;
 const MIN_LIST_HEIGHT: f32 = 96.0;
 const MAX_LIST_HEIGHT: f32 = 420.0;
 
+pub fn popup_height(viewport: f32, top: f32, row_height: f32) -> f32 {
+    let below = viewport - top - row_height;
+    let room = if below >= BASE_CHROME_HEIGHT + MIN_LIST_HEIGHT {
+        below
+    } else {
+        below.max(top)
+    };
+    (room - tokens(layout::dark()).space(Space::Md).px()).max(MIN_LIST_HEIGHT)
+}
+
+pub fn popup<S: 'static>(
+    anchor: &str,
+    key: &str,
+    title: &str,
+    body: El,
+    width: f32,
+    height: f32,
+    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = crate::kit(dark);
+    let surface = super::popup_surface(anchor, dismiss)
+        .key(key)
+        .role("dialog")
+        .label(title)
+        .w(width)
+        .min_h(0.0)
+        .max_h(height)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("border-base"))
+        .child(body);
+    rune_kit::popover::anchored(
+        &kit,
+        kit.elevate(surface, &kit.elevation.md),
+        anchor,
+        rune_kit::Placement::BottomStart,
+        t.popover_panel_gap(),
+    )
+}
+
 /// Scrollable folder listbox bounded to keep the dialog inside short viewports even when
 /// the inline "New folder" panel is open.
 pub fn list(

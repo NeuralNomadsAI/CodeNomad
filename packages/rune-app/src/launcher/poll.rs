@@ -22,9 +22,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         || s.screen
             .launcher()
             .is_none_or(|l| l.connection.is_none() || l.authentication_required);
-    if menu_unavailable && menus::recent_menu_open(s) {
-        menus::dismiss_recent_menu(s, tx);
-    }
     let sidecars_started = if !menu_unavailable
         || s.screen
             .launcher()
@@ -34,28 +31,46 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     } else {
         false
     };
-    let sidecars_catalog_changed = super::sidecar_catalog::poll(s);
     let wake = s.wake.clone();
-    let sidecars_visible = !menu_unavailable;
+    let home_visible = !menu_unavailable;
     #[cfg(target_arch = "wasm32")]
-    let sidecars_visible = sidecars_visible && !crate::platform::notifications_web::hidden();
+    let home_visible = home_visible && !crate::platform::notifications_web::hidden();
     let remote_sidecars_changed = s
         .screen
         .launcher_mut()
-        .is_some_and(|l| super::remote_sidecars::poll(l, sidecars_visible, &wake, tx));
+        .is_some_and(|l| super::remote_sidecars::poll(l, home_visible, &wake, tx));
     let menu_changed = meta_changed
-        | sidecars_catalog_changed
         | remote_sidecars_changed
         | rune_theme_codenomad::action_menu::poll(s, menus::recent_menu_state, tx)
         | clone::poll(s, tx)
         | disconnected::poll(s, tx)
         | sidecars_started;
+    // Drop reads overlapping a write before poll_recent_save retires that write.
+    let history_changed = s
+        .screen
+        .launcher_mut()
+        .is_some_and(|l| super::remote_recents::poll(l, home_visible));
     let save_changed = menus::poll_recent_save(s) | menus::poll_sidecar_recent_save(s);
+    let dismiss_menu = s
+        .screen
+        .launcher()
+        .and_then(|l| l.open_recent_menu.as_ref())
+        .is_some_and(|key| {
+            menu_unavailable
+                || !super::recent::collect_recent_entries(s)
+                    .iter()
+                    .any(|entry| entry.menu_key() == *key)
+        });
+    if dismiss_menu {
+        menus::dismiss_recent_menu(s, tx);
+    }
     let search_changed = search::poll(s);
     if search_changed {
         crate::shell::session_actions::prune_filtered_selection(s);
     }
     let browser_changed = menu_changed
+        | dismiss_menu
+        | history_changed
         | save_changed
         | search_changed
         | (cfg!(target_arch = "wasm32") && linked::poll(s));
@@ -307,6 +322,7 @@ pub(super) fn apply_connected_with_meta(
     l.managed_renewal_failed_for = None;
     l.managed_renewal_attempts = 0;
     l.projects_refresh = None;
+    l.remote_recents = Default::default();
     let connection_changed = !reauthenticated
         && l.connection
             .as_ref()
@@ -356,7 +372,11 @@ pub(super) fn apply_connected_with_meta(
     l.password = TextEdit::new("");
     saved_server::selected(l, tx);
     let selected_profile = l.saved_server.is_some();
-    if reauthenticated {
+    l.remote_recents.failed = l
+        .saved_server
+        .as_ref()
+        .is_some_and(|server| server.recent_folders.lock().unwrap().is_none());
+    if reauthenticated || selected_profile {
         connection::watch_catalogue(l);
     }
     let has_project = l.project.is_some();

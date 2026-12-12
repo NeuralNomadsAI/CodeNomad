@@ -171,7 +171,12 @@ pub(crate) fn current_recent_rows(s: &State) -> Option<Vec<serde_json::Value>> {
         .and_then(|b| l.recent_writes.iter().find(|q| q.matches(b)))
         .map(|q| q.rows.clone())
         .or_else(|| match &l.saved_server {
-            Some(server) => server.recent_folders.lock().unwrap().clone(),
+            Some(server) => server
+                .recent_folders
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|snapshot| snapshot.folders.clone()),
             None => crate::settings::recent_folders_raw(s),
         })
 }
@@ -288,6 +293,7 @@ use codenomad_client::settings::PatchOutcome;
 pub(super) struct RecentWrite {
     backend: Backend,
     saved: Option<saved_server::RecentFolders>,
+    merge: bool,
     base: Rows,
     sent: Rows,
     rows: Rows,
@@ -302,7 +308,7 @@ impl RecentWrite {
             .cloned()
     }
 
-    fn matches(&self, backend: &Backend) -> bool {
+    pub(super) fn matches(&self, backend: &Backend) -> bool {
         self.backend.client.same_connection(&backend.client)
             || self.backend.client.same_relay_generation(&backend.client)
     }
@@ -310,15 +316,16 @@ impl RecentWrite {
     fn start(
         backend: Backend,
         saved: Option<saved_server::RecentFolders>,
+        merge: bool,
         base: Rows,
         rows: Rows,
         wake: rune::Waker,
     ) -> Self {
         let (tx, rx) = bounded(1);
-        let remote = saved.is_some();
         let job = Self {
             backend: backend.clone(),
             saved,
+            merge,
             base: base.clone(),
             sent: rows.clone(),
             rows: rows.clone(),
@@ -326,9 +333,13 @@ impl RecentWrite {
         };
         crate::platform::spawn(async move {
             let owner = codenomad_client::settings::Owner::State;
-            let next = if remote {
+            let next = if merge {
                 match owner.read(&backend).await {
-                    Ok(value) => {
+                    Ok(value)
+                        if value.is_object()
+                            && (value["recentFolders"].is_array()
+                                || value["recentFolders"].is_null()) =>
+                    {
                         let current = value["recentFolders"]
                             .as_array()
                             .cloned()
@@ -341,7 +352,7 @@ impl RecentWrite {
                             merge_recent_folders_diff(&base, &rows, current)
                         })
                     }
-                    Err(_) => None,
+                    _ => None,
                 }
             } else {
                 Some(rows)
@@ -362,7 +373,7 @@ impl RecentWrite {
 }
 
 fn queue_recent_folders_patch(s: &mut State, rows: Rows) {
-    let base = current_recent_rows(s).unwrap_or_default();
+    let base = current_recent_rows(s);
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
@@ -372,7 +383,7 @@ fn queue_recent_folders_patch(s: &mut State, rows: Rows) {
     enqueue(l, backend, base, rows);
 }
 
-fn enqueue(l: &mut Launcher, backend: Backend, base: Rows, rows: Rows) {
+fn enqueue(l: &mut Launcher, backend: Backend, base: Option<Rows>, rows: Rows) {
     if let Some(q) = l.recent_writes.iter_mut().find(|q| q.matches(&backend)) {
         q.rows = rows;
     } else {
@@ -385,10 +396,13 @@ fn enqueue(l: &mut Launcher, backend: Backend, base: Rows, rows: Rows) {
                     .is_some_and(|b| b.client.same_connection(&backend.client))
             })
             .map(|server| server.recent_folders.clone());
+        // A cold host has the same partial view as a saved server, including trailing edits.
+        let merge = saved.is_some() || base.is_none();
         l.recent_writes.push(RecentWrite::start(
             backend,
             saved,
-            base,
+            merge,
+            base.unwrap_or_default(),
             rows,
             l.wake.clone(),
         ));
@@ -451,7 +465,7 @@ pub(crate) fn remember_recent_with_name(
         .is_some_and(|l| l.saved_server.is_some());
     let rows = match current_recent_rows(s) {
         Some(rows) => rows,
-        None if remote => Vec::new(),
+        None if remote || !crate::settings::state_loaded(s) => Vec::new(),
         None => return,
     };
     let mut next = upsert_recent_row(rows, folder, now_ms, custom_name);
@@ -482,16 +496,17 @@ pub(crate) fn remember_kept_recent(
         remember_recent_with_name(s, folder, now_ms, custom_name);
         return;
     }
-    let Some(base) = crate::settings::recent_folders_raw(s) else {
+    let base = crate::settings::recent_folders_raw(s);
+    if base.is_none() && crate::settings::state_loaded(s) {
         return;
-    };
+    }
     if let Some(l) = s.screen.launcher_mut() {
         let rows = l
             .recent_writes
             .iter()
             .find(|q| q.matches(backend))
             .map(|q| q.rows.clone())
-            .unwrap_or_else(|| base.clone());
+            .unwrap_or_else(|| base.clone().unwrap_or_default());
         let mut next = upsert_recent_row(rows, folder, now_ms, custom_name);
         trim_recents(&mut next);
         enqueue(l, backend.clone(), base, next.clone());
@@ -640,6 +655,11 @@ pub(crate) fn remember_sidecar_recent(s: &mut State, sidecar_id: &str, now_ms: u
     if id.is_empty() {
         return;
     }
+    if s.screen.launcher().and_then(saved_server::host).is_none()
+        || (crate::settings::state_loaded(s) && crate::settings::sidecar_recents_raw(s).is_none())
+    {
+        return;
+    }
     if let Some(l) = s.screen.launcher_mut() {
         l.removed_sidecar_recents.remove(id);
         l.local_sidecar_recents
@@ -648,9 +668,6 @@ pub(crate) fn remember_sidecar_recent(s: &mut State, sidecar_id: &str, now_ms: u
         if l.local_sidecar_recents.len() > MAX_RECENT_FOLDERS {
             l.local_sidecar_recents.drain(MAX_RECENT_FOLDERS..);
         }
-    }
-    if crate::settings::sidecar_recents_raw(s).is_none() {
-        return;
     }
     let mut changes = serde_json::Map::new();
     for (overflow_id, _) in crate::settings::sidecar_recents(s)
@@ -671,12 +688,19 @@ pub(crate) fn remove_sidecar_recent(s: &mut State, sidecar_id: &str, tx: &mut Tx
         return;
     }
     dismiss_recent_menu(s, tx);
-    if let Some(l) = s.screen.launcher_mut() {
-        l.local_sidecar_recents
-            .retain(|(existing, _)| existing != id);
-        l.removed_sidecar_recents.insert(id.to_owned());
+    if let Some(l) = s.screen.launcher_mut().filter(|l| l.saved_server.is_some()) {
+        if let Some(backend) = super::remote_sidecars::browsed_server(l).cloned() {
+            super::remote_recents::record(l, backend, id, None);
+        }
+        tx.instant();
+        return;
     }
     if crate::settings::sidecar_recents_raw(s).is_some() {
+        if let Some(l) = s.screen.launcher_mut() {
+            l.local_sidecar_recents
+                .retain(|(existing, _)| existing != id);
+            l.removed_sidecar_recents.insert(id.to_owned());
+        }
         let mut changes = serde_json::Map::new();
         changes.insert(id.to_owned(), serde_json::Value::Null);
         queue_sidecar_recents_patch(s, changes, true);
@@ -699,6 +723,8 @@ pub(super) fn poll_sidecar_recent_save(s: &mut State) -> bool {
         let notify = *notify_on_error;
         l.sidecar_recent_save_job = None;
         if !same_host {
+            l.local_sidecar_recents.clear();
+            l.removed_sidecar_recents.clear();
             l.pending_sidecar_recent_patch.clear();
             l.pending_sidecar_recent_notify = false;
             return Some(None);
@@ -724,15 +750,9 @@ pub(super) fn poll_sidecar_recent_save(s: &mut State) -> bool {
             if let Some((changes, next_notify)) = next_queued {
                 spawn_sidecar_recents_patch(s, changes, next_notify);
             } else {
-                let open_ids: std::collections::HashSet<String> =
-                    crate::workspace::open_host_sidecar_tabs(s)
-                        .into_iter()
-                        .map(|(id, _)| id)
-                        .collect();
                 if let Some(l) = s.screen.launcher_mut() {
                     l.local_sidecar_recents.clear();
-                    // Keep explicit removals only while an open tab would otherwise re-list them.
-                    l.removed_sidecar_recents.retain(|id| open_ids.contains(id));
+                    l.removed_sidecar_recents.clear();
                 }
                 crate::settings::apply_sidecar_recents_snapshot(s, &value);
             }
@@ -768,8 +788,7 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
         return false;
     };
     let mut home = None;
-    let mut failed = false;
-    let mut changed = false;
+    let (mut changed, mut failed) = super::remote_recents::settle_sidecars(l);
     let wake = l.wake.clone();
     let host = saved_server::host(l).cloned();
     l.recent_writes.retain_mut(|q| {
@@ -783,7 +802,7 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
         if let (Some(saved), PatchOutcome::Applied(value)) = (&q.saved, &outcome)
             && let Some(rows) = value["recentFolders"].as_array()
         {
-            *saved.lock().unwrap() = Some(rows.clone());
+            saved.lock().unwrap().get_or_insert_default().folders = rows.clone();
             if let Some(history) = l.saved_histories.iter_mut().find(|h| h.matches(&q.backend)) {
                 history.written = true;
             }
@@ -798,6 +817,7 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
             *q = RecentWrite::start(
                 q.backend.clone(),
                 q.saved.clone(),
+                q.merge,
                 base.clone(),
                 q.rows.clone(),
                 wake.clone(),

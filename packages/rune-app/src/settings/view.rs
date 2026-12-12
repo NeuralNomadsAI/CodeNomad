@@ -870,8 +870,10 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 Section::SideCars => (
                     "sidecars",
                     chrome::with_legacy_scale(|| {
-                        s.sidecars.view(
+                        s.sidecars.target_view(
                             &s.shared,
+                            s.servers_support(&prefs),
+                            &mut layers,
                             s.host_support.is_local(&prefs),
                             s.host_support.sidecars_allowed(&prefs),
                             |s: &mut Window| &mut *s.sidecars,

@@ -4,7 +4,7 @@ pub(super) mod install;
 pub(super) mod logging;
 mod login_start;
 mod logs;
-mod remote;
+pub(super) mod remote;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod remote_recovery_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -29,6 +29,22 @@ use service::{ConfirmKind, Feedback, ParsedStatus, ServiceAction, SetupExtras};
 use std::{cell::RefCell, rc::Rc};
 
 type StatusReply = std::result::Result<ParsedStatus, Option<RemoteAdmissionError>>;
+
+impl remote::ServerPicker for Status {
+    const KEY: &'static str = "opencode-server";
+
+    fn picker(&mut self) -> &mut remote::State {
+        &mut self.remote
+    }
+
+    fn choose(&mut self, prefs: &mut Preferences, target: remote::Target) {
+        self.select_target(prefs, target);
+    }
+
+    fn retry(&mut self) {
+        self.retry_remote();
+    }
+}
 
 struct ConfirmState {
     kind: ConfirmKind,

@@ -19,6 +19,196 @@ struct Harness {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn selected_server_owns_sidecar_list_edits_and_preview() {
+    use crate::settings::opencode::remote::{ServerPicker, ServersSupport, Target};
+    use serde_json::json;
+    let server = crate::launcher::view::sidecars_tests::CrudMockServer::start(vec![json!({
+        "id":"docs","name":"Remote Docs","port":4000,"kind":"port","status":"running",
+        "prefixMode":"strip","insecure":false,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"
+    })]);
+    let mut prefs = Preferences::default();
+    prefs.backend = Some(server.backend.clone());
+    prefs.main_wake = Some(std::sync::Arc::new(|| {}));
+    prefs.fixture_config_doc(json!({"settings":{"multiBackend":true}}));
+    prefs.fixture_state(json!({"remoteServers":[{
+        "id":"studio","name":"Studio","baseUrl":"https://studio.example:9898","skipTlsVerify":false
+    }]}));
+    prefs.sidecar_request = Some(Target::Remote("studio".into()));
+    let shared = Rc::new(RefCell::new(prefs));
+    let mut rt = Runtime::new(
+        Harness {
+            section: SideCarsSection::default(),
+            shared: shared.clone(),
+        },
+        |h, cx| {
+            layout::render(cx, |_| {
+                with_locale("en", || {
+                    let mut layers = Vec::new();
+                    let body = h.section.target_view(
+                        &h.shared,
+                        ServersSupport::Usable,
+                        &mut layers,
+                        true,
+                        true,
+                        |h: &mut Harness| &mut h.section,
+                    );
+                    layout::with_overlays(body, layers)
+                })
+            })
+        },
+        (920.0, 900.0),
+        Env::new(true, 1.0),
+    );
+    let settle = |rt: &mut Runtime<Harness>| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            rt.update(|h, _| {
+                h.section
+                    .poll_target(&mut h.shared.borrow_mut(), ServersSupport::Usable, true);
+            });
+            rt.frame(0.05);
+            let prefs = shared.borrow();
+            let cache = prefs.managed_sidecars();
+            let backend = prefs.managed_backend();
+            if backend.is_some_and(|b| cache.listed(b).is_some()) && !rt.state.section.busy() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "loading={}, error={:?}, verified={}, connected={}, requests={:?}",
+                cache.loading(),
+                cache.error(),
+                backend.is_some_and(crate::settings::ServerOwner::backend_verified),
+                rt.state
+                    .section
+                    .watch
+                    .as_ref()
+                    .is_some_and(|w| w.is_connected()),
+                server.requests.lock().unwrap()
+            );
+            drop(prefs);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    settle(&mut rt);
+    assert!(rt.find("sidecars-server-trigger").is_some());
+    assert!(rt.find("sidecar-open-external-docs").is_none());
+    assert!(rt.find("sidecars-direct-https-switch").is_none());
+    let click = |rt: &mut Runtime<Harness>, key: &str| {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+    };
+    click(&mut rt, "sidecar-open-preview-docs");
+    let pending = shared
+        .borrow_mut()
+        .managed_sidecars_mut()
+        .take_pending_open()
+        .unwrap();
+    assert!(pending.backend.client.relayed());
+    assert_eq!(pending.sidecar.name, "Remote Docs");
+    click(&mut rt, "sidecar-edit-docs");
+    rt.update(|h, _| h.section.port = TextEdit::new("4500"));
+    rt.frame(0.05);
+    click(&mut rt, "sidecars-form-submit");
+    settle(&mut rt);
+    assert_eq!(shared.borrow().managed_sidecars().items()[0].port, 4500);
+    assert!(shared.borrow().sidecars.items().is_empty());
+    assert!(server.requests.lock().unwrap().iter().any(
+        |(method, path, _)| method == "PUT" && path == "/api/backends/studio/api/sidecars/docs"
+    ));
+    rt.update(|h, _| {
+        let prefs = h.shared.borrow();
+        let backend = prefs.managed_backend().unwrap();
+        h.section.record_form_binding(Some((
+            crate::settings::ServerOwner::from_backend(backend),
+            prefs.binding_epoch(),
+        )));
+        h.section.name = TextEdit::new("Monitor");
+        h.section.port = TextEdit::new("4400");
+    });
+    rt.frame(0.05);
+    click(&mut rt, "sidecars-form-submit");
+    settle(&mut rt);
+    assert_eq!(shared.borrow().managed_sidecars().items().len(), 2);
+    click(&mut rt, "sidecar-delete-monitor");
+    settle(&mut rt);
+    assert_eq!(shared.borrow().managed_sidecars().items().len(), 1);
+    rt.state.section.close();
+    server.store.lock().unwrap().clear();
+    settle(&mut rt);
+    assert!(shared.borrow().managed_sidecars().items().is_empty());
+    assert!(
+        server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, path, _)| path.starts_with("/api/backends/studio/"))
+    );
+    // A read that disagrees with a pending delete blocks only the originating server.
+    {
+        let mut prefs = shared.borrow_mut();
+        let backend = prefs.managed_backend().unwrap();
+        let write = UncertainSideCarWrite {
+            owner: crate::settings::ServerOwner::from_backend(backend),
+            binding_epoch: prefs.binding_epoch(),
+            is_form: false,
+            draft_rev: None,
+            expected_op: ExpectedSideCarOp::Deleted { id: "docs".into() },
+            reconcile: ReconcileState::Failed {
+                after_seq: prefs.managed_sidecars().ok_load_seq_for(backend).unwrap(),
+                drop_generation: backend.client.drop_generation(),
+                stream_drop_epoch: backend.client.stream_drop_epoch(),
+            },
+            close_warning_acknowledged: false,
+        };
+        prefs.managed_sidecars_mut().uncertain = Some(write);
+    }
+    rt.state
+        .section
+        .choose(&mut shared.borrow_mut(), Target::Local);
+    assert!(rt.state.section.server.is_local());
+    assert!(!shared.borrow().managed_sidecars().mutation_blocked());
+    assert!(shared.borrow().sidecar_warning_pending());
+    shared.borrow_mut().sidecar_request = Some(Target::Remote("studio".into()));
+    settle(&mut rt);
+    assert!(shared.borrow().managed_backend().unwrap().client.relayed());
+    assert!(!shared.borrow().sidecar_warning_pending());
+
+    // The host can require login after dispatch but before the settings window polls the reply.
+    let mut prefs = shared.borrow_mut();
+    let owner = crate::settings::ServerOwner::from_backend(prefs.managed_backend().unwrap());
+    rt.state
+        .section
+        .delete(&prefs, "docs".into(), (owner, prefs.binding_epoch()));
+    assert!(rt.state.section.busy());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(method, path, _)| method == "DELETE" && path.ends_with("/docs"))
+    {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    prefs.require_authentication();
+    while rt.state.section.busy() {
+        assert!(std::time::Instant::now() < deadline);
+        rt.state
+            .section
+            .poll_target(&mut prefs, ServersSupport::Usable, false);
+        std::thread::yield_now();
+    }
+    assert!(!prefs.sidecars.has_unconfirmed());
+    assert_eq!(prefs.parked_sidecar_writes.len(), 1);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn sidecars_section_renders_list_edit_mode_and_sse_updates() {
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -348,6 +538,7 @@ fn uncertain_sidecar_write_waits_for_post_mutation_read_and_preserves_newer_draf
     section.submitting = true;
     section.flight = Some(MutationFlight {
         owner: owner.clone(),
+        remote: false,
         binding_epoch: epoch,
         prefs_gen: prefs.authority_handle().load(Ordering::SeqCst),
         drop_generation: backend.client.drop_generation(),
@@ -537,6 +728,7 @@ fn sidecar_reconcile_fences_transport_drop_and_delete_preserves_newer_draft() {
     section.busy_id = Some("docs".into());
     section.flight = Some(MutationFlight {
         owner: owner.clone(),
+        remote: false,
         binding_epoch: epoch,
         prefs_gen: prefs.authority_handle().load(Ordering::SeqCst),
         drop_generation: backend.client.drop_generation(),

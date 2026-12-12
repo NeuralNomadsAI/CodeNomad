@@ -1378,35 +1378,34 @@ fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
                 .unwrap_or_else(|| panic!("missing {key}"))
         };
 
-        // Corner actions sit near top-left/top-right window edges outside the 960px shell,
-        // stay within the 1400px viewport bounds, and use compact window-action height (~28px).
+        // The actions take their own row above the centred hero.
         let shell = find_el("launcher-home-shell");
         let temp = find_el("new-temporary-tab");
         let clone = find_el(launcher::clone::CLONE_BUTTON_KEY);
         assert!(
-            temp.rect[0] < shell.rect[0] && (temp.rect[0] - 24.0).abs() <= 2.0,
-            "Temporary tab button must anchor 24px from left edge outside centered shell: temp={:?} shell={:?}",
-            temp.rect,
+            clone.rect[0] < shell.rect[0] && (clone.rect[0] - 24.0).abs() <= 2.0,
+            "Clone button must anchor at the left edge: clone={:?} shell={:?}",
+            clone.rect,
             shell.rect
         );
         assert!(
-            clone.rect[0] + clone.rect[2] > shell.rect[0] + shell.rect[2]
-                && clone.rect[0] + clone.rect[2] <= 1400.0 - 20.0,
-            "Clone button must anchor at right corner inside 1400px viewport: clone={:?} shell={:?}",
-            clone.rect,
+            temp.rect[0] + temp.rect[2] > shell.rect[0] + shell.rect[2]
+                && temp.rect[0] + temp.rect[2] <= 1400.0 - 20.0,
+            "Temporary tab button must anchor at right corner: temp={:?} shell={:?}",
+            temp.rect,
             shell.rect
         );
         assert!(
             (temp.rect[1] - clone.rect[1]).abs() <= 1.0
-                && (temp.rect[1] - shell.rect[1]).abs() <= 4.0,
-            "corner actions must sit at top of Home canvas aligned with top inset: temp={:?} clone={:?} shell={:?}",
+                && temp.rect[1] + temp.rect[3] < shell.rect[1],
+            "corner actions must sit above the logo: temp={:?} clone={:?} shell={:?}",
             temp.rect,
             clone.rect,
             shell.rect
         );
         assert!(
-            temp.rect[3] <= 30.0 && clone.rect[3] <= 30.0,
-            "corner actions must use compact height: temp={:?} clone={:?}",
+            temp.rect[3] == clone.rect[3] && temp.rect[3] >= 30.0,
+            "corner actions must use regular buttons: temp={:?} clone={:?}",
             temp.rect,
             clone.rect
         );
@@ -1485,6 +1484,16 @@ fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
             }),
             "full version pill must render App and UI (bundled)"
         );
+
+        let wide_logo_top = find_el("launcher-hero-logo").rect[1];
+        rt.set_viewport((720.0, 900.0), 1.0);
+        rt.frame(1.0);
+        let narrow_logo = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("launcher-hero-logo"))
+            .unwrap();
+        assert!((narrow_logo.rect[1] - wide_logo_top).abs() <= 1.0);
 
         // On a short >=768px viewport, corner actions scroll with the Home container
         // instead of floating fixed over the cards.
@@ -1608,7 +1617,7 @@ fn server_add_blocks_pairing_without_secret_entry_and_reconnect_rearms_meta() {
 }
 
 #[test]
-fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
+fn home_browse_separates_sidecar_settings_from_sources_and_keeps_column_headers() {
     use std::{
         io::{Read, Write},
         net::TcpListener,
@@ -1685,13 +1694,13 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         rt.frame(0.02);
         let elements = rt.elements();
 
-        // Browse root lists This computer + single SideCars catalog entry (not flat SideCars
+        // Browse root lists This computer + single SideCars settings shortcut (not flat SideCars
         // nor + Nouveau SideCar) and sets the item count to 2.
         assert!(
             elements
                 .iter()
                 .any(|el| el.key.as_deref() == Some("launcher-browse-sidecars")),
-            "SideCars catalog row must render in Browse root"
+            "SideCars settings shortcut must render in Browse root"
         );
         assert!(
             elements
@@ -1712,7 +1721,7 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         assert_eq!(
             browse_count.text.as_deref(),
             Some("2 éléments"),
-            "Browse count must include This computer + SideCars catalog entry"
+            "Browse count must include This computer + SideCars settings shortcut"
         );
 
         // Home column headers are >= 50px tall.
@@ -1751,56 +1760,17 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
             focused_row.border_color
         );
 
-        // Clicking SideCars opens the catalog sub-view with Remote Proxy (Stopped, disabled),
-        // compact Back and + controls, and updates the item count to 1.
-        let (sx, sy) = rt
-            .find("launcher-browse-sidecars")
-            .expect("SideCars catalog row");
-        rt.pointer_down(sx, sy);
-        rt.pointer_up(sx, sy);
-        rt.frame(0.02);
-        let sub_els = rt.elements();
-        assert!(
-            sub_els
-                .iter()
-                .any(|el| el.key.as_deref() == Some("launcher-sidecar-remote-proxy")),
-            "SideCar row must render inside SideCars catalog sub-view"
-        );
-        fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-            if node.get("key").and_then(|v| v.as_str()) == Some(key) {
-                return Some(node);
-            }
-            node.get("children")?
-                .as_array()?
-                .iter()
-                .find_map(|child| find_a11y(child, key))
-        }
-        let a11y = rt.accessibility_json();
-        let sidecar_node =
-            find_a11y(&a11y, "launcher-sidecar-remote-proxy").expect("sidecar a11y node");
-        assert!(
-            sidecar_node["states"]
-                .as_array()
-                .is_some_and(|states| states.iter().any(|s| s.as_str() == Some("disabled"))),
-            "stopped SideCar row must be disabled: {sidecar_node}"
-        );
-        assert!(
-            sub_els
-                .iter()
-                .any(|el| el.key.as_deref() == Some("sidecars-catalog-add")),
-            "+ New SideCar header button must render inside SideCars catalog sub-view"
-        );
-        let sub_count = sub_els
+        let separator = elements
             .iter()
-            .find(|el| el.key.as_deref() == Some("launcher-browse-card-count"))
-            .expect("sub-view browse count");
-        assert_eq!(
-            sub_count.text.as_deref(),
-            Some("1 élément"),
-            "SideCars sub-view count must show configured SideCar count"
-        );
+            .find(|el| el.key.as_deref() == Some("sidecars-separator"))
+            .unwrap();
+        let sidecars = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("launcher-browse-sidecars"))
+            .unwrap();
+        assert!(separator.rect[1] >= this_computer.rect[1] + this_computer.rect[3]);
+        assert!(separator.rect[1] + separator.rect[3] <= sidecars.rect[1]);
 
-        // Authentication loss hides SideCars on Home, resets sub-view, and clears stale cached items.
         rt.update(|s, tx| {
             s.screen.launcher_mut().unwrap().authentication_required = true;
             launcher::poll(s, tx);
@@ -1809,14 +1779,10 @@ fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
         rt.frame(0.02);
         let auth_els = rt.elements();
         assert!(
-            !rt.state.screen.launcher().unwrap().browse_sidecars,
-            "SideCars sub-view must reset when authentication_required becomes true"
-        );
-        assert!(
             auth_els
                 .iter()
                 .all(|el| el.key.as_deref() != Some("launcher-browse-sidecars")),
-            "SideCars catalog row must not render while authentication_required is true"
+            "SideCars settings shortcut must not render while authentication_required is true"
         );
         assert!(
             auth_els
@@ -2771,7 +2737,7 @@ fn home_browse_lists_saved_servers_between_this_computer_and_sidecars_and_opens_
             this_computer[1] < studio[1]
                 && studio[1] < unnamed[1]
                 && unnamed[1] < sidecars_entry[1],
-            "saved servers must render after This computer and before SideCars catalog entry: browse={} studio={} unnamed={} sidecars={}",
+            "saved servers must render after This computer and before SideCars settings shortcut: browse={} studio={} unnamed={} sidecars={}",
             this_computer[1],
             studio[1],
             unnamed[1],
@@ -2781,7 +2747,7 @@ fn home_browse_lists_saved_servers_between_this_computer_and_sidecars_and_opens_
         let a11y = rt.accessibility_json().to_string();
         assert!(
             a11y.contains("4 items"),
-            "Browse count must include This computer + 2 saved servers + SideCars catalog entry: {a11y}"
+            "Browse count must include This computer + 2 saved servers + SideCars settings shortcut: {a11y}"
         );
         assert!(
             a11y.contains("Open a project on Studio")
@@ -3321,6 +3287,47 @@ fn saved_server_browse_stays_on_home_while_connecting_then_renders_inline_browse
             std::thread::sleep(Duration::from_millis(5));
         }
 
+        rt.frame(1.0);
+        let nodes = rt.elements();
+        let rect = |key| {
+            nodes
+                .iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let source = rect("launcher-saved-server-srv-studio-row");
+        let popup = rect("directory-browser");
+        assert!(
+            popup[1] >= source[1] + source[3] - 1.0,
+            "source={source:?} popup={popup:?}"
+        );
+        assert!((popup[0] - source[0]).abs() <= 2.0);
+        rt.pointer_down(8.0, source[1]);
+        rt.pointer_up(8.0, source[1]);
+        rt.frame(0.02);
+        assert!(!shell::directory_browser::is_open(&rt.state));
+        rt.update(|s, tx| {
+            shell::poll(s, tx);
+        });
+        rt.frame(1.0);
+        let (fx, fy) = rt.find("launcher-saved-server-srv-studio-browse").unwrap();
+        rt.pointer_down(fx, fy);
+        rt.pointer_up(fx, fy);
+        rt.frame(0.02);
+        assert!(
+            shell::directory_browser::is_open(&rt.state),
+            "folder trigger did not reopen the popup"
+        );
+        let until = Instant::now() + Duration::from_secs(5);
+        while rt.find("directory-browser-row-0").is_none() {
+            assert!(Instant::now() < until, "popup did not reopen");
+            rt.update(|s, tx| {
+                let _ = shell::poll(s, tx);
+            });
+            rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(5));
+        }
         // Navigate into /srv/alpha and open it on the saved server.
         let (ax, ay) = rt.find("directory-browser-row-0").unwrap();
         rt.pointer_down(ax, ay);
@@ -3694,6 +3701,7 @@ fn recent_tabs_header_shows_server_name_for_remote_and_icon_only_for_local() {
             &mut s,
             serde_json::json!({
                 "locale": "en",
+                "recentFolders": [{"path": "/only-on-host"}],
                 "remoteServers": [
                     {
                         "id": "srv-studio",
@@ -3717,16 +3725,30 @@ fn recent_tabs_header_shows_server_name_for_remote_and_icon_only_for_local() {
         );
 
         // Switching to a saved server shows the server display name in the Recent tabs header.
+        assert!(rt.find(&recent::recent_row_key("/only-on-host")).is_some());
         let profile = settings::remote_servers_snapshot(&rt.state).remove(0);
         rt.update(|s, _| {
             let l = s.screen.launcher_mut().unwrap();
-            l.saved_server = Some(launcher::saved_server::Selection::fixture_connected(
+            let server = launcher::saved_server::Selection::fixture_connected(
                 profile,
                 holding_backend(),
                 "srv-remote".into(),
-            ));
+            );
+            *server.recent_folders.lock().unwrap() = launcher::remote_recents::snapshot(
+                serde_json::json!({"recentFolders":[{"path": "/opened-on-phone", "projectName": "Studio project"}]}),
+            );
+            launcher::saved_server::activate(l, Some(server));
         });
         rt.frame(0.02);
+        assert!(
+            rt.find(&recent::recent_row_key("/opened-on-phone"))
+                .is_some()
+        );
+        let entries = recent::collect_recent_entries(&rt.state);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, "/opened-on-phone");
+        assert_eq!(entries[0].display_name, "Studio project");
+        assert!(entries[0].open_tab_key.is_none());
         let recent_name = rt
             .elements()
             .into_iter()

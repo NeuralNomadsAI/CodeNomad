@@ -9,6 +9,45 @@ use codenomad_client::{
 };
 use std::time::Duration;
 
+pub(crate) fn open_recent_sidecar(s: &mut crate::State, sidecar: SideCar, tx: &mut rune::Tx) {
+    if !sidecar.status.is_running() {
+        return;
+    }
+    let Some(l) = s.screen.launcher() else { return };
+    if l.saved_server.is_some() {
+        if let Some(backend) = browsed_server(l).cloned() {
+            open_remote_sidecar(s, sidecar, backend, tx);
+        }
+    } else {
+        crate::workspace::open_sidecar_in_tab(s, sidecar, None, tx);
+    }
+}
+
+pub(crate) fn open_remote_sidecar(
+    s: &mut crate::State,
+    sidecar: SideCar,
+    backend: Backend,
+    tx: &mut rune::Tx,
+) -> bool {
+    if let Some(key) = crate::workspace::open_tab_for_remote_sidecar(s, &backend, &sidecar.id) {
+        crate::workspace::select(s, &key, tx);
+        if crate::workspace::active_sidecar_tab_key(s).as_ref() != Some(&key) {
+            return false;
+        }
+        remember(s, backend, &sidecar.id);
+        return true;
+    }
+    crate::workspace::open_remote_sidecar_in_tab(s, sidecar, backend, tx)
+}
+
+pub(crate) fn remember(s: &mut crate::State, backend: Backend, id: &str) {
+    if backend.client.relayed()
+        && let Some(l) = s.screen.launcher_mut()
+    {
+        super::remote_recents::record(l, backend, id, Some(super::recent::now_epoch_ms()));
+    }
+}
+
 const REFRESH: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -16,83 +55,60 @@ pub(crate) struct RemoteSideCars {
     /// The connection generation the list belongs to.
     generation: Option<u64>,
     items: Vec<SideCar>,
+    refresh: ListRefresh,
+}
+
+/// One reader per visible surface. Dropping it cancels the previous selection's read.
+#[derive(Clone, Default)]
+pub(crate) struct ListRefresh {
     flight: Option<Receiver<Result<Vec<SideCar>>>>,
     next_read: Option<Instant>,
-    trailing_refresh: bool,
 }
 
-impl RemoteSideCars {
-    fn finish(&mut self, now: Instant) -> bool {
-        let Some(flight) = &self.flight else {
-            return false;
-        };
-        let result = flight.try_recv();
-        if matches!(result, Err(TryRecvError::Empty)) {
-            return false;
+impl ListRefresh {
+    pub(crate) fn poll(
+        &mut self,
+        backend: &Backend,
+        wake: &codenomad_client::Wake,
+        tx: &mut rune::Tx,
+    ) -> Option<Result<Vec<SideCar>>> {
+        let now = Instant::now();
+        if let Some(flight) = &self.flight {
+            let result = match flight.try_recv() {
+                Err(TryRecvError::Empty) => return None,
+                result => result.ok(),
+            };
+            self.flight = None;
+            self.next_read = Some(now + REFRESH);
+            tx.wake_after(REFRESH);
+            return result;
         }
-        self.flight = None;
-        self.next_read = if std::mem::take(&mut self.trailing_refresh) {
-            None
-        } else {
-            Some(now + REFRESH)
-        };
-        if let Ok(Ok(items)) = result
-            && self.items != items
+        if let Some(next) = self.next_read
+            && now < next
         {
-            self.items = items;
-            return true;
+            tx.wake_after(next.saturating_duration_since(now));
+            return None;
         }
-        false
+        let (out, rx) = bounded(1);
+        self.flight = Some(rx);
+        let wake = wake.clone();
+        let backend = backend.clone();
+        crate::platform::spawn(async move {
+            let read = async {
+                if backend.client.needs_capability_recheck()
+                    || backend.client.has_unattested_stream_drop()
+                {
+                    backend.attest_server().await?;
+                }
+                codenomad_client::sidecars::list(&backend).await
+            };
+            if let Some(result) = until_closed(&out, read).await {
+                let _ = out.send(result).await;
+                wake();
+            }
+        });
+        None
     }
-
-    fn due(&self, now: Instant) -> bool {
-        self.flight.is_none() && self.next_read.is_none_or(|next| now >= next)
-    }
-}
-
-/// Immediately schedules a fresh remote SideCars fetch (coalescing a trailing fetch if one is already in flight).
-pub(crate) fn refresh_now(l: &mut Launcher) {
-    if browsed_server(l).is_none() {
-        return;
-    }
-    l.remote_sidecars.next_read = None;
-    if l.remote_sidecars.flight.is_some() {
-        l.remote_sidecars.trailing_refresh = true;
-    }
-}
-
-pub(crate) fn apply_saved(l: &mut Launcher, generation: u64, sidecar: SideCar) {
-    if browsed_server(l).is_none() || l.connection_generation != generation {
-        return;
-    }
-    if l.remote_sidecars.generation != Some(generation) {
-        l.remote_sidecars.generation = Some(generation);
-        l.remote_sidecars.items.clear();
-    }
-    if let Some(slot) = l
-        .remote_sidecars
-        .items
-        .iter_mut()
-        .find(|item| item.id == sidecar.id)
-    {
-        *slot = sidecar;
-    } else {
-        l.remote_sidecars.items.push(sidecar);
-    }
-    l.remote_sidecars
-        .items
-        .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    refresh_now(l);
-}
-
-pub(crate) fn apply_deleted(l: &mut Launcher, generation: u64, id: &str) {
-    if browsed_server(l).is_none() || l.connection_generation != generation {
-        return;
-    }
-    if l.remote_sidecars.generation == Some(generation) {
-        l.remote_sidecars.items.retain(|item| item.id != id);
-    }
-    refresh_now(l);
 }
 
 /// The browsed saved server's connection, when its SideCars can be listed.
@@ -136,24 +152,11 @@ pub(super) fn poll(
     let Some(backend) = backend else {
         return changed;
     };
-    let now = Instant::now();
-    changed |= list.finish(now);
-    if list.due(now) {
-        let (out, rx) = bounded(1);
-        list.flight = Some(rx);
-        let wake = wake.clone();
-        crate::platform::spawn(async move {
-            if let Some(result) =
-                until_closed(&out, codenomad_client::sidecars::list(&backend)).await
-            {
-                let _ = out.send(result).await;
-                wake();
-            }
-        });
-    } else if list.flight.is_none()
-        && let Some(next) = list.next_read
+    if let Some(Ok(items)) = list.refresh.poll(&backend, wake, tx)
+        && list.items != items
     {
-        tx.wake_after(next.saturating_duration_since(now));
+        list.items = items;
+        changed = true;
     }
     changed
 }

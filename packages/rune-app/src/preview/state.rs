@@ -189,6 +189,8 @@ pub(crate) struct SideCarPreview {
 /// The content capability a saved server's SideCar is shown through.
 #[derive(Clone, Default)]
 pub(crate) struct RemoteContent {
+    pub(super) registrations: crate::launcher::remote_sidecars::ListRefresh,
+    pub(super) verified: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) bridge: Option<codenomad_client::previews::Lease>,
     /// The content address standing for the SideCar's root, once issued.
@@ -198,9 +200,12 @@ pub(crate) struct RemoteContent {
 }
 
 impl SideCarPreview {
+    pub(crate) fn isolated(backend: &Backend) -> bool {
+        backend.client.relayed() || backend.client.pinned_transport()
+    }
+
     pub(crate) fn new(sidecar: SideCar, backend: Backend) -> Self {
-        let remote = (backend.client.relayed() || backend.client.pinned_transport())
-            .then(RemoteContent::default);
+        let remote = Self::isolated(&backend).then(RemoteContent::default);
         let current_url = if remote.is_some() {
             String::new()
         } else {

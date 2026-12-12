@@ -1,6 +1,8 @@
 //! Preferences -> SideCars: list, live status via SSE, add/edit/delete, open in preview or external.
 mod cache;
 mod mutations;
+mod target;
+pub(super) use target::Destination;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -20,33 +22,6 @@ impl Drop for ActiveMutationGuard {
     fn drop(&mut self) {
         self.0.set(false);
     }
-}
-
-pub(crate) enum LauncherMutationEvent {
-    Saved {
-        client_id: String,
-        generation: u64,
-    },
-    Deleted {
-        client_id: String,
-        generation: u64,
-        id: String,
-    },
-    Failed {
-        client_id: String,
-        generation: u64,
-        is_form: bool,
-        message: String,
-        #[cfg(target_arch = "wasm32")]
-        unauthorized: bool,
-    },
-}
-
-struct LauncherMutationFlight {
-    flight: MutationFlight,
-    client_id: String,
-    generation: u64,
-    busy_id: Option<String>,
 }
 
 enum LoadOutcome {
@@ -118,8 +93,6 @@ pub(crate) struct SharedSideCars {
     pending_open: Option<PendingSideCarOpen>,
     uncertain: Option<UncertainSideCarWrite>,
     settings_mutation_active: Rc<Cell<bool>>,
-    launcher_flight: Option<LauncherMutationFlight>,
-    launcher_event: Option<LauncherMutationEvent>,
 }
 
 enum MutationOutcome {
@@ -165,6 +138,7 @@ enum ReconcileState {
 
 struct MutationFlight {
     owner: super::ServerOwner,
+    remote: bool,
     binding_epoch: u64,
     prefs_gen: u64,
     drop_generation: u64,
@@ -176,10 +150,9 @@ struct MutationFlight {
     _guard: Option<ActiveMutationGuard>,
 }
 
-struct UncertainSideCarWrite {
+pub(super) struct UncertainSideCarWrite {
     owner: super::ServerOwner,
     binding_epoch: u64,
-    from_launcher: bool,
     is_form: bool,
     draft_rev: Option<u64>,
     expected_op: ExpectedSideCarOp,
@@ -198,6 +171,9 @@ struct FormFingerprint {
 }
 
 pub(super) struct SideCarsSection {
+    server: super::opencode::remote::State,
+    host_visible: bool,
+    watch: Option<codenomad_client::settings::PreferencesWatch>,
     name: TextEdit,
     port: TextEdit,
     insecure: bool,
@@ -221,6 +197,9 @@ pub(super) struct SideCarsSection {
 impl Default for SideCarsSection {
     fn default() -> Self {
         Self {
+            server: Default::default(),
+            host_visible: false,
+            watch: None,
             name: TextEdit::new(""),
             port: TextEdit::new("3000"),
             insecure: false,
@@ -254,6 +233,9 @@ impl SideCarsSection {
     }
 
     pub(super) fn close(&mut self) {
+        self.host_visible = false;
+        self.watch = None;
+        self.server.dismiss_picker();
         self.prefix_help_open = false;
         self.direct_https_help_open = false;
         self.action_error = None;
@@ -323,8 +305,7 @@ impl SideCarsSection {
     fn same_server_session(prefs: &Preferences, owner: &super::ServerOwner, epoch: u64) -> bool {
         prefs.binding_epoch() == epoch
             && prefs
-                .backend
-                .as_ref()
+                .managed_backend()
                 .is_none_or(|backend| owner.same_backend_server(backend))
     }
 
@@ -333,9 +314,9 @@ impl SideCarsSection {
             && prefs.can_retry()
             && !prefs.transport_lost()
             && prefs.binding_epoch() == epoch
-            && prefs.sidecars_backend().is_some_and(|backend| {
+            && prefs.managed_backend().is_some_and(|backend| {
                 owner.verified_for_write(backend)
-                    && prefs.sidecars.owner.as_deref() == Some(backend.client_id.as_str())
+                    && prefs.managed_sidecars().owner.as_deref() == Some(backend.client_id.as_str())
             })
     }
 

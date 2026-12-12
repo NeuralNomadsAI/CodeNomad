@@ -19,9 +19,8 @@ use rune_theme_codenomad::{
 use std::rc::Rc;
 
 mod remote;
-mod sidecars;
 #[cfg(test)]
-mod sidecars_tests;
+pub(crate) mod sidecars_tests;
 #[cfg(test)]
 mod tests;
 
@@ -32,9 +31,6 @@ const DISCORD_URL: &str =
 fn escape(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if event.key != rune::Key::Escape || event.mods != rune::Mods::default() {
         return false;
-    }
-    if sidecars::back(s, tx) {
-        return true;
     }
     if let Some(l) = s.screen.launcher_mut()
         && !remote::needs_inline_panel(l)
@@ -65,31 +61,19 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
     let items = match &entry.kind {
         recent::RecentKind::Folder => {
             let rename_path = entry.path.clone();
-            let rename_tab_key = entry.open_tab_key.clone();
             let rename_seed = entry.display_name.clone();
             let rename_return = trigger_key;
             let mut rename_item = action_menu::Item::new(
                 "rename",
                 t("folderSelection.recent.rename"),
                 screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
-                    if let Some(tab_key) = rename_tab_key.as_deref()
-                        && workspace::tab_rename_seed(s, tab_key).is_some()
-                    {
-                        tab_rename::open_for_tab_with_return_focus(
-                            s,
-                            tab_key,
-                            Some(rename_return.clone()),
-                            tx,
-                        );
-                    } else {
-                        tab_rename::open_for_folder(
-                            s,
-                            &rename_path,
-                            &rename_seed,
-                            Some(rename_return.clone()),
-                            tx,
-                        );
-                    }
+                    tab_rename::open_for_folder(
+                        s,
+                        &rename_path,
+                        &rename_seed,
+                        Some(rename_return.clone()),
+                        tx,
+                    );
                 }),
             );
             rename_item.icon = Some(Rc::new(|| action_menu::item_icon(&icons::PENCIL)));
@@ -109,11 +93,17 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
         }
         recent::RecentKind::SideCar(sidecar) => {
             let remove_id = sidecar.id.clone();
+            let generation = l.connection_generation();
             let mut remove_item = action_menu::Item::new(
                 "remove",
                 t("folderSelection.recent.remove"),
                 screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
-                    launcher::remove_sidecar_recent(s, &remove_id, tx);
+                    if s.screen
+                        .launcher()
+                        .is_some_and(|l| l.connection_generation() == generation)
+                    {
+                        launcher::remove_sidecar_recent(s, &remove_id, tx);
+                    }
                 }),
             );
             remove_item.icon = Some(Rc::new(|| action_menu::item_icon(&theme::TRASH)));
@@ -275,15 +265,23 @@ fn hero_section(s: &State) -> El {
 /// The local/primary host computer as an icon and name (used for the permanent first source row
 /// even while a saved remote server is selected).
 fn local_source_display(l: &launcher::Launcher) -> (&'static theme::SourceIcon, String) {
-    let host = launcher::saved_server::host(l);
+    host_display(
+        launcher::saved_server::host(l),
+        launcher::saved_server::host_version_meta(l).and_then(|meta| meta.local_request),
+    )
+}
+
+pub(crate) fn host_display(
+    host: Option<&crate::backend::Backend>,
+    local_request: Option<bool>,
+) -> (&'static theme::SourceIcon, String) {
     let host_paired = host.is_some_and(|backend| backend.client.is_paired_device());
-    let host_remote =
-        match launcher::saved_server::host_version_meta(l).and_then(|meta| meta.local_request) {
-            Some(local) => !local,
-            None => host.is_some_and(|backend| {
-                !codenomad_client::http::is_loopback_http_url(&backend.base)
-            }),
-        };
+    let host_remote = match local_request {
+        Some(local) => !local,
+        None => {
+            host.is_some_and(|backend| !codenomad_client::http::is_loopback_http_url(&backend.base))
+        }
+    };
     if host_paired {
         (
             &theme::MONITOR_SMARTPHONE,
@@ -349,7 +347,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let busy = l.pending || l.managed_renewal.is_some();
     let viewport_width = theme::viewport_width(cx, s.shell.width());
     let stacked = theme::is_stacked(viewport_width);
-    let corner_actions = theme::uses_corner_actions(viewport_width);
     let hero = hero_section(s);
 
     let status = if l.saved_server.is_none() && (busy || l.error.is_some()) {
@@ -436,7 +433,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         );
         return theme::shell(
             stacked,
-            false,
             None,
             hero,
             theme::single_column(card),
@@ -475,28 +471,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
     });
     let top_actions = (temp_action.is_some() || clone_action.is_some())
-        .then(|| theme::top_actions(temp_action, clone_action));
+        .then(|| theme::top_actions(clone_action, temp_action));
 
-    // Left card: Permanent Sources list (`This computer`, saved servers, active source's SideCars
-    // entry + bottom server-add field), or the unified inline SideCars catalog sub-view.
     let saved_servers = if saved_servers_supported(s, l) {
         settings::remote_servers_snapshot(s)
     } else {
         Vec::new()
     };
     let remote = l.saved_server.as_ref();
-    let remote_server_backend = launcher::remote_sidecars::browsed_server(l);
-    let local_sidecars_supported = launcher::sidecars_supported(l);
     let active_sidecars_supported = if remote.is_some() {
-        remote_server_backend.is_some()
+        launcher::remote_sidecars::browsed_server(l).is_some()
     } else {
-        local_sidecars_supported
-    };
-    let browsing_sidecars = active_sidecars_supported && l.browse_sidecars;
-    let sidecars = if local_sidecars_supported {
-        settings::sidecars_snapshot(s)
-    } else {
-        Vec::new()
+        launcher::sidecars_supported(l)
     };
     let (local_icon, local_label) = local_source_display(l);
     let (source_icon, source_label) = source_display(s, l);
@@ -504,20 +490,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let browse_folder_help = settings::with_shortcut_label(s, browse_folder_label, "browse-folder");
     let switch_blocked =
         waiting || remote::approval_blocks_switch(l) || (busy && !l.saved_server_connecting);
-    let (browse_count, browse_body) = if browsing_sidecars {
-        if let Some(server) = remote_server_backend {
-            let items = launcher::remote_sidecars::items(l);
-            (
-                Some(recent::format_item_count(items.len())),
-                sidecars::view(s, l, items, Some(server), busy || waiting),
-            )
-        } else {
-            (
-                Some(recent::format_item_count(sidecars.len())),
-                sidecars::view(s, l, &sidecars, None, l.pending || waiting),
-            )
-        }
-    } else {
+    let (browse_count, browse_body) = {
         let count = Some(recent::format_item_count(
             1 + saved_servers.len() + usize::from(active_sidecars_supported),
         ));
@@ -653,19 +626,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             ));
         }
         if active_sidecars_supported {
-            body = body.child(theme::browse_row(
-                sidecars::CATALOG_ROW_KEY,
-                &theme::GLOBE,
-                t("settings.nav.sidecars"),
-                None,
-                None,
-                busy || waiting,
-                screen::action_tx(&scope, sidecars::enter),
-            ));
+            body = body
+                .child(theme::source_separator())
+                .child(theme::browse_row(
+                    "launcher-browse-sidecars",
+                    &theme::GLOBE,
+                    t("settings.nav.sidecars"),
+                    None,
+                    None,
+                    busy || waiting,
+                    screen::action_tx(&scope, |s, _| settings::open_sidecars(s)),
+                ));
         }
         (count, body)
     };
-    let allows_server_add = server_add_supported(s, l) && !browsing_sidecars;
+    let allows_server_add = server_add_supported(s, l);
     let stacked_metrics = theme::measure_stacked(
         cx,
         stacked,
@@ -690,11 +665,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Right card: Recent tabs (or inline connecting/approval/sign-in controls for the selected
     // saved server while the left Sources list remains interactive).
     let remote_inline = remote.filter(|_| remote::needs_inline_panel(l));
-    let retry = (remote_inline.is_none() && l.projects_stale).then(|| {
+    let history_failed = remote.is_some() && l.remote_recents.failed;
+    let retry = (remote_inline.is_none() && (l.projects_stale || history_failed)).then(|| {
         theme::subtle_button(
             "refresh-projects",
             t("sessionList.loadError.retry"),
-            l.pending || l.projects_refresh.is_some() || waiting,
+            l.pending
+                || l.projects_refresh.is_some()
+                || l.remote_recents.flight.is_some()
+                || waiting,
             screen::action_tx(&scope, |s: &mut State, _| {
                 launcher::refresh_projects(s);
             }),
@@ -791,7 +770,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 recent_disabled,
                 screen::action_tx(&scope, launcher::browse),
             );
-            theme::recent_empty_state(t("newInstanceLauncher.empty"), Some(browse_btn))
+            let message = if history_failed {
+                t("integrations.line.failed")
+            } else {
+                t("newInstanceLauncher.empty")
+            };
+            theme::recent_empty_state(message, Some(browse_btn))
         } else if recents.is_empty() {
             rune_theme_codenomad::feedback::EmptyState::row(t("newInstanceLauncher.noMatch"))
                 .pad(Space::Lg)
@@ -856,6 +840,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         };
                         let a11y_label = format!("{} · {}", entry.display_name, subtitle);
                         let target = sidecar.clone();
+                        let generation = l.connection_generation();
                         theme::recent_row(
                             &primary_key,
                             &theme::GLOBE,
@@ -870,7 +855,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                             &a11y_label,
                             recent_disabled || !sidecar.status.is_running(),
                             screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
-                                sidecars::open_or_focus(s, target.clone(), tx);
+                                if s.screen
+                                    .launcher()
+                                    .is_some_and(|l| l.connection_generation() == generation)
+                                {
+                                    launcher::open_recent_sidecar(s, target.clone(), tx);
+                                }
                             }),
                         )
                     }
@@ -901,7 +891,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     theme::shell(
         stacked,
-        corner_actions,
         top_actions,
         hero,
         theme::columns(stacked, stacked_metrics, browse_card, recent_card),

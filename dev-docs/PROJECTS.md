@@ -26,19 +26,18 @@ Uncertain creation is reconciled through its original request.
 ### Browse and recent tabs
 
 An empty tab presents Browse and Recent tabs. Browse keeps a permanent Sources
-list (`This computer`, saved servers and the active source's `SideCars` catalog
-entry, plus the server-add footer). Selecting a source switches `Recent tabs`
+list (`This computer`, saved servers, a separated `SideCars` settings shortcut
+and the server-add footer). Selecting a source switches `Recent tabs`
 and `SideCars` to that source; the active connected source exposes a trailing
 folder action (and `Ctrl+O` / re-clicking the active source / the empty-state
 browse button) that opens the native folder picker on desktop local hosts or
-`DirectoryBrowserDialog` (`packages/rune-app/src/shell/directory_browser/`) on
-saved servers and remote/web hosts. When a selected saved server is connecting,
+an anchored folder popup (`packages/rune-app/src/shell/directory_browser/`) on
+saved servers and remote/web hosts. The popup follows the source row, dismisses
+on outside press or Escape and fits the available viewport. When a selected saved server is connecting,
 awaiting device approval or requires sign-in, those controls render inline in
 the right panel while the left Sources list remains interactive. Entering
-`SideCars` opens the unified inline SideCars catalog and Create/Edit/Delete form
-for the active local or relayed remote server (`packages/rune-app/src/launcher/view/sidecars.rs`,
-`packages/rune-app/src/launcher/sidecar_catalog.rs`). Recent entries (folders,
-plus local SideCars recorded in `ui.sidecarRecents` on local Home) can be
+`SideCars` opens Settings with the source preselected. Recent entries (folders
+and SideCars recorded in the source's `ui.sidecarRecents`) can be
 filtered by name and path. A row opens a new occurrence (or focuses an open
 SideCar tab); the Open badge selects the matching tab in this window. A matching
 live backend record outside the window yields the Open elsewhere indicator.
@@ -53,9 +52,12 @@ Instance launcher exclude registered temporary folders
 Explicit non-temporary opens update the selected server's `ui.recentFolders` with timestamps.
 Each connection serializes writes across tab switches without blocking input;
 the oldest access times are evicted above 200 entries. Restoring a saved tab
-preserves recency order. Saved-server Browse reads that server's recent folders.
-Keep history and live tab bindings scoped to the selected backend
-(`packages/rune-app/src/launcher/recent.rs`, `packages/rune-app/src/launcher/menus.rs`).
+preserves recency order. The selected server's history supplies folder rows,
+names and timestamps across devices. Window tabs supply Open badges and
+temporary-folder exclusions. The saved server's catalogue stream invalidates
+its history on UI state changes and reconnects. Refresh reads run while
+Browse is visible and yield to pending writes on that connection
+(`packages/rune-app/src/launcher/recent.rs`, `remote_recents.rs`, `menus.rs`).
 The host's `ui.remoteProjectHistory` keys saved-server entries by connection
 policy and normalized folder path. It keeps the greatest access timestamp
 for each key, retaining the newest 20 entries for active policies plus the

@@ -204,8 +204,10 @@ impl Panel {
             prefs,
             self.shown && paired && self.section == Section::Servers,
         ) | leave_servers;
-        let sidecars_changed = self.sidecars.poll(
+        let support = self.servers_support(prefs);
+        let sidecars_changed = self.sidecars.poll_target(
             prefs,
+            support,
             self.shown && paired && self.section == Section::SideCars,
         );
         stats_changed | providers_changed | servers_changed | sidecars_changed | leave
@@ -238,6 +240,8 @@ impl Panel {
     pub(super) fn has_unresolved_writes(&self, prefs: &Preferences) -> bool {
         self.sidecars.busy()
             || prefs.sidecars.has_unconfirmed()
+            || prefs.managed_sidecars().has_unconfirmed()
+            || !prefs.parked_sidecar_writes.is_empty()
             || self.memory_editor.busy()
             || self.config_files.busy()
             || self.config_files.has_unconfirmed_write()
@@ -273,7 +277,7 @@ impl Panel {
                 // Recheck dirty/busy guards before clearing drafts.
                 request_close_panel(self, prefs);
             } else if prefs.has_unconfirmed_writes()
-                || prefs.sidecars.has_unacknowledged_unconfirmed()
+                || prefs.sidecar_warning_pending()
                 || self.config_files.has_unconfirmed_write()
             {
                 self.save_warning = true;
@@ -766,7 +770,7 @@ fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
         panel.save_warning = false;
         prefs.memory.acknowledge_write_failure();
         panel.config_files.acknowledge_unconfirmed_write();
-        prefs.sidecars.acknowledge_close_warning();
+        prefs.acknowledge_sidecar_writes();
         close_panel(panel, prefs);
         return;
     } else if panel.closing_drain.is_some() {
@@ -778,7 +782,7 @@ fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
         panel.closing_drain = Some(drain);
         return;
     } else if prefs.has_unconfirmed_writes()
-        || prefs.sidecars.has_unacknowledged_unconfirmed()
+        || prefs.sidecar_warning_pending()
         || panel.config_files.has_unconfirmed_write()
     {
         panel.info.close();
@@ -796,7 +800,7 @@ fn acknowledge_save_warning(s: &mut State) {
     let mut prefs = s.settings.shared.borrow_mut();
     prefs.memory.acknowledge_write_failure();
     panel.config_files.acknowledge_unconfirmed_write();
-    prefs.sidecars.acknowledge_close_warning();
+    prefs.acknowledge_sidecar_writes();
     close_panel(panel, &mut prefs);
 }
 
@@ -1089,8 +1093,10 @@ pub(super) fn view(
             (panel.shown && panel.section == Section::Stats).then_some(&mut panel.stats)
         }),
         Section::SideCars => chrome::with_legacy_scale(|| {
-            panel.sidecars.view(
+            panel.sidecars.target_view(
                 &s.settings.shared,
+                panel.servers_support(prefs),
+                &mut layers,
                 local,
                 panel.scope.sidecars_allowed(prefs),
                 |s: &mut State| &mut s.settings.web.sidecars,
@@ -1689,6 +1695,9 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
         return true;
     }
     if panel.section == Section::OpenCode && panel.opencode.dismiss_overlays() {
+        return true;
+    }
+    if panel.section == Section::SideCars && panel.sidecars.dismiss_picker() {
         return true;
     }
     if let Some(tx) = tx
