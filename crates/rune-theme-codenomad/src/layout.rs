@@ -667,6 +667,15 @@ pub fn scroll_bar_style() -> rune_kit::ScrollBarStyle {
         .thumb_only()
 }
 
+/// Match Kit's wrapper when scrolling is switched off, retaining descendant IDs.
+#[track_caller]
+pub(crate) fn plain_scroll_area(viewport: El) -> El {
+    let site = std::panic::Location::caller();
+    let (_, _, area, viewport) =
+        viewport.wrap_scroll_area((site.file(), site.line(), site.column()));
+    area.child(viewport)
+}
+
 /// Wraps a vertical scroll viewport with a thin always-visible scrollbar matching Solid
 /// `--scrollbar-thumb` / `--scrollbar-thumb-hover` (BA17).
 #[track_caller]
@@ -707,12 +716,14 @@ fn composer_bounds<S>(editor: El, minimum: f32, scroll_stack: Option<&rune::Cx<S
         cx.layout_size("composer")
             .is_none_or(|size| size[1] <= MAX_HEIGHT)
     }) {
-        return rune::col()
-            .key("scroll")
-            .w_full()
-            .min_h(minimum)
-            .max_h(MAX_HEIGHT)
-            .child(editor);
+        return plain_scroll_area(
+            rune::col()
+                .key("scroll")
+                .w_full()
+                .min_h(minimum)
+                .max_h(MAX_HEIGHT)
+                .child(editor),
+        );
     }
     // The editor owns the whole painted space, including blank lines above the minimum.
     rune::auto_grow(editor, 1, usize::MAX)

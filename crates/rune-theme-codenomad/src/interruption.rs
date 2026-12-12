@@ -326,8 +326,7 @@ pub fn session_viewport(layout: SessionLayout, stack: El) -> El {
     if layout.scroll_stack {
         stack.hover_scrollbar()
     } else {
-        let (_, _, area, viewport) = stack.wrap_scroll_area((file!(), line!(), column!()));
-        area.child(viewport)
+        crate::layout::plain_scroll_area(stack)
     }
 }
 

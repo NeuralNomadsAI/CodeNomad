@@ -288,14 +288,17 @@ fn prose_markdown_frames(
 // scroller is private, so let it take its natural width inside our viewport.
 fn fence_viewport(card: El, wrapped: bool) -> El {
     use rune_kit::ScrollBar;
-    let content = rune::col().min_w_frac(1.0);
-    let content = if wrapped { content.w_full() } else { content };
-    rune::col()
-        .key("code-viewport")
-        .w_full()
-        .scroll_x()
-        .child(content.child(card))
-        .scroll_bar_styled(crate::layout::scroll_bar_style().horizontal())
+    let viewport = rune::col().key("code-viewport").w_full();
+    if wrapped {
+        // A scroll_x parent measures its children at max-content width even
+        // with w_full. Keep the same path while restoring the width constraint.
+        crate::layout::plain_scroll_area(viewport.child(rune::col().w_full().child(card)))
+    } else {
+        viewport
+            .scroll_x()
+            .child(rune::col().min_w_frac(1.0).child(card))
+            .scroll_bar_styled(crate::layout::scroll_bar_style().horizontal())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

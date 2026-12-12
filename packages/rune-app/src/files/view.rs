@@ -499,6 +499,7 @@ fn reader_content(s: &State) -> El {
                     field.unwrap_or_else(|| {
                         theme::hold_source(
                             "file-source-scroll",
+                            wrap,
                             (
                                 &target.path,
                                 text,
@@ -507,7 +508,7 @@ fn reader_content(s: &State) -> El {
                                 highlights.map(|h| (h.ranges, h.active)),
                             ),
                             || {
-                                let view = theme::source_view(
+                                theme::source_view(
                                     dark,
                                     theme::source_with_highlights(
                                         dark,
@@ -518,12 +519,7 @@ fn reader_content(s: &State) -> El {
                                         highlights,
                                     ),
                                     wrap,
-                                );
-                                if wrap {
-                                    view.hover_scrollbar()
-                                } else {
-                                    view.hover_scrollbars_xy()
-                                }
+                                )
                             },
                         )
                     })

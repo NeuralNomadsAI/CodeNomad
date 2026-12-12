@@ -17,17 +17,31 @@ pub struct SearchHighlights<'a> {
     pub active: Option<usize>,
 }
 
-pub fn hold_source(key: &str, version: impl std::hash::Hash, build: impl FnOnce() -> El) -> El {
+pub fn hold_source(
+    key: &str,
+    wrap: bool,
+    version: impl std::hash::Hash,
+    build: impl FnOnce() -> El,
+) -> El {
     #[cfg(target_arch = "wasm32")]
     let version = (syntax::web_ready_generation(), version);
     rune::memo(
-        key,
+        // Memo sets the root key. Search and restoration must target the
+        // scrollable child, not its overlay container.
+        format!("{key}-scroll-area"),
         (
             crate::layout::appearance_key(),
             rune::text::font_epoch(),
             version,
         ),
-        build,
+        || {
+            let view = build().key(key);
+            if wrap {
+                view.hover_scrollbar()
+            } else {
+                view.hover_scrollbars_xy()
+            }
+        },
     )
 }
 
