@@ -26,11 +26,12 @@ const MAX_ROWS = 250_000
 
 // OpenCode renders the epoch baseline plus these chronological changes. Older
 // epochs have already folded their notices into the current baseline.
-function protectedMessages(db: DatabaseSync) {
+function protectedMessages(db: DatabaseSync, lastIdle: number) {
   const state = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='instruction_state' AND type='table'").get()
   const epoch = state ? "coalesce((SELECT i.epoch_start FROM instruction_state i WHERE i.session_id=session_message.session_id),0)" : "0"
   return `CASE WHEN type='system' AND seq>=${epoch} THEN json_extract(data,'$.metadata.notice') IS 'instructions'
     WHEN type='shell' THEN json_extract(data,'$.time.completed') IS NULL OR json_extract(data,'$.status') IS 'running'
+    WHEN type='idle' THEN seq=${lastIdle}
     ELSE 0 END`
 }
 
@@ -41,10 +42,12 @@ function* snapshot(db: DatabaseSync, sessionID: string) {
   const body = `CASE WHEN typeof(data)='text' AND octet_length(data)<=${MAX_BYTES} THEN CAST(data AS BLOB) END`
   const parts = split && db.prepare(`SELECT session_id,ordinal,type,call_id,${body} AS body
     FROM session_part WHERE message_id=? ORDER BY ordinal`)
-  const protect = protectedMessages(db)
   // OpenCode's session/diff.ts groups steered prompts until idle. Sessions
-  // without any idle markers use each prompt as a separate turn.
-  const grouped = db.prepare("SELECT 1 FROM session_message WHERE session_id=? AND type='idle' LIMIT 1").get(sessionID)
+  // without markers use each prompt as a separate turn. Preserve the final
+  // marker so a fork ending mid-turn keeps that distinction on the next trim.
+  const lastIdle = db.prepare("SELECT max(seq) AS last FROM session_message WHERE session_id=? AND type='idle'").get(sessionID)?.last ?? -1
+  if (typeof lastIdle !== "number" || !Number.isSafeInteger(lastIdle)) throw new Error("Invalid idle sequence")
+  const protect = protectedMessages(db, lastIdle)
   const openingPrompt = db.prepare(`SELECT min(seq) AS first FROM session_message
     WHERE session_id=? AND type='user' AND seq>coalesce((
       SELECT max(seq) FROM session_message WHERE session_id=? AND type='idle' AND seq<?
@@ -83,8 +86,8 @@ function* snapshot(db: DatabaseSync, sessionID: string) {
       append(part.body, ["part", part.ordinal, part.type, part.call_id])
     }
     if (!boundary && bytes >= KEEP_BYTES && seq <= required && row.type === "user") {
-      if (grouped) required = Number(openingPrompt.get(sessionID, sessionID, seq)?.first)
-      if (!grouped || seq === required) boundary = { keepID: row.id, seq, retained: hash.copy() }
+      if (lastIdle >= 0) required = Number(openingPrompt.get(sessionID, sessionID, seq)?.first)
+      if (lastIdle < 0 || seq === required) boundary = { keepID: row.id, seq, retained: hash.copy() }
     }
     yield
   }

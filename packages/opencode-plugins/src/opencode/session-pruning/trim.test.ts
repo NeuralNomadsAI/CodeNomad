@@ -46,6 +46,18 @@ test("a retained summary keeps its replay anchor and active instruction updates 
     const steered = await read()
     assert.equal(steered.keepID, "a")
     assert.equal(steered.count, 1)
+    // A fork can end before the final idle. A second cleanup must still
+    // recognize b as a follow-up, including when a is the first kept prompt.
+    db.exec(`DELETE FROM session_message WHERE id='end';
+      INSERT INTO session_message VALUES ('prior','s','user',2,'{}')`)
+    const fork = await read()
+    assert.equal(fork.keepID, "a")
+    const trimmed = trimTransaction(db, { sessionID: "s", revision: fork.revision, count: fork.count, keepID: "a" },
+      () => undefined, "receipt/")
+    assert.equal(trimmed.status, "pruned")
+    const again = await read()
+    assert.equal(again.count, 0)
+    assert.equal(again.revision, trimmed.revision)
   } finally { db.close() }
 })
 
