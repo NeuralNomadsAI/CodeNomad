@@ -22,9 +22,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         || s.screen
             .launcher()
             .is_none_or(|l| l.connection.is_none() || l.authentication_required);
-    if menu_unavailable && menus::recent_menu_open(s) {
-        menus::dismiss_recent_menu(s, tx);
-    }
     let sidecars_started = if !menu_unavailable
         || s.screen
             .launcher()
@@ -54,11 +51,25 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .launcher_mut()
         .is_some_and(|l| super::remote_recents::poll(l, home_visible));
     let save_changed = menus::poll_recent_save(s) | menus::poll_sidecar_recent_save(s);
+    let dismiss_menu = s
+        .screen
+        .launcher()
+        .and_then(|l| l.open_recent_menu.as_ref())
+        .is_some_and(|key| {
+            menu_unavailable
+                || !super::recent::collect_recent_entries(s)
+                    .iter()
+                    .any(|entry| entry.menu_key() == *key)
+        });
+    if dismiss_menu {
+        menus::dismiss_recent_menu(s, tx);
+    }
     let search_changed = search::poll(s);
     if search_changed {
         crate::shell::session_actions::prune_filtered_selection(s);
     }
     let browser_changed = menu_changed
+        | dismiss_menu
         | history_changed
         | save_changed
         | search_changed

@@ -198,7 +198,11 @@ impl SharedSideCars {
             }
             return false;
         }
-        if (self.loaded || self.parked) && !force {
+        // The observer wakes us after reattestation. Starting a rejected read here would
+        // wake the poller again immediately while the connection is still down.
+        if ((self.loaded || self.parked) && !force)
+            || !crate::settings::ServerOwner::backend_verified(backend)
+        {
             return false;
         }
         self.start_load(backend, wake);
@@ -215,7 +219,7 @@ impl SharedSideCars {
         let backend = backend?;
         self.reset_for_owner(Some(&backend.client_id));
         self.drop_stale_flight(backend);
-        if self.flight.is_some() {
+        if self.flight.is_some() || !crate::settings::ServerOwner::backend_verified(backend) {
             return None;
         }
         Some(self.start_load(backend, wake))

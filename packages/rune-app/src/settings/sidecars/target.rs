@@ -199,15 +199,20 @@ impl SideCarsSection {
             }
             changed |= remote.cache.poll(Some(&remote.backend));
             // The previous stream can finish closing after the replacement read started.
-            if active
-                && (refresh || remote.cache.stale_for(&remote.backend))
-                && super::super::ServerOwner::backend_verified(&remote.backend)
-            {
+            if active && (refresh || remote.cache.stale_for(&remote.backend)) {
                 changed |= remote
                     .cache
                     .ensure_loaded(Some(&remote.backend), wake.as_ref(), true);
             }
         }
+        let host_visible = active && self.server.is_local() && prefs.sidecar_destination.is_none();
+        if host_visible && !self.host_visible {
+            let backend = prefs.sidecars_backend().cloned();
+            changed |= prefs
+                .sidecars
+                .ensure_loaded(backend.as_ref(), wake.as_ref(), true);
+        }
+        self.host_visible = host_visible;
         if !self.server.is_local() && prefs.sidecar_destination.is_none() {
             return changed | (self.busy() && self.poll(prefs, false));
         }

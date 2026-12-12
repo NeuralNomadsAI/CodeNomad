@@ -172,6 +172,7 @@ struct FormFingerprint {
 
 pub(super) struct SideCarsSection {
     server: super::opencode::remote::State,
+    host_visible: bool,
     watch: Option<codenomad_client::settings::PreferencesWatch>,
     name: TextEdit,
     port: TextEdit,
@@ -197,6 +198,7 @@ impl Default for SideCarsSection {
     fn default() -> Self {
         Self {
             server: Default::default(),
+            host_visible: false,
             watch: None,
             name: TextEdit::new(""),
             port: TextEdit::new("3000"),
@@ -231,6 +233,7 @@ impl SideCarsSection {
     }
 
     pub(super) fn close(&mut self) {
+        self.host_visible = false;
         self.watch = None;
         self.server.dismiss_picker();
         self.prefix_help_open = false;
