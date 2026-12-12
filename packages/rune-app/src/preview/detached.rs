@@ -35,6 +35,7 @@ pub(crate) struct Detached {
     pub(super) platform: PlatformHost,
     /// Until the destination and controller are ready the guest keeps its old parent.
     pending: Option<Transfer>,
+    next_detach: Option<(String, String)>,
     /// The tab's connection when detaching: navigation and proxying keep using it whatever tab
     /// the main window shows.
     connection: Option<Backend>,
@@ -106,8 +107,11 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         return;
     }
     redock(s, tx);
-    if s.preview.detached.is_some() {
-        return; // The previous floating guest could not return to the main window.
+    if let Some(previous) = &mut s.preview.detached {
+        if previous.pending == Some(Transfer::Redock) {
+            previous.next_detach = Some((tab_key, session_id));
+        }
+        return;
     }
     let backend = native_browser_hold::target(s).filter(|b| b.session == session_id);
     s.preview
@@ -186,6 +190,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         bounds: None,
         docked_bounds,
         pending: platform.webview().is_some().then_some(Transfer::Detach),
+        next_detach: None,
         platform,
         connection,
         hold_live: backend.is_some(),
@@ -208,10 +213,7 @@ pub(crate) fn redock(s: &mut State, tx: &mut Tx) {
             // Initialization failed: there is no live document to transfer.
             detached.platform.close();
         } else if !detached.platform.document().ready
-            || s.preview
-                .native_browser_bridge
-                .as_ref()
-                .is_some_and(|bridge| bridge.holds_geometry(&detached.session_id))
+            || detached.platform.document().geometry_held()
         {
             detached.pending = Some(Transfer::Redock);
             tx.instant();
@@ -577,19 +579,23 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = !events.is_empty();
     // Let an already aimed pointer action finish against its original viewport.
     // Moving the child earlier could resize the page between hit test and press.
-    if detached.pending.is_some()
-        && s.preview
-            .native_browser_bridge
-            .as_ref()
-            .is_some_and(|bridge| bridge.holds_geometry(&session_id))
-    {
+    if detached.pending.is_some() && detached.platform.document().geometry_held() {
         tx.wake_after(std::time::Duration::from_millis(16));
     } else if detached.pending == Some(Transfer::Redock) {
         if detached.platform.document().ready
             || detached.platform.unavailable_key().is_some()
             || detached.platform.webview().is_none()
         {
+            let next = detached.next_detach.take();
             redock(s, tx);
+            if s.preview.detached.is_none()
+                && let Some((tab, session)) = next
+                && active_tab_key(s) == tab
+                && active_session_id(s).as_deref() == Some(&session)
+                && super::is_showing_for_active_session(s)
+            {
+                detach_active(s, tx);
+            }
             changed = true;
         }
     } else if detached.pending == Some(Transfer::Detach) {

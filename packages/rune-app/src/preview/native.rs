@@ -339,6 +339,7 @@ impl PlatformHost {
     /// CDP layout, hit testing and captures need a nonzero viewport even before Rune measures one.
     pub(super) fn ensure_hidden_bounds(&mut self, preset: Preset) {
         if !self.has_bounds
+            && !self.document.geometry_held()
             && let Some(view) = &mut self.view
             && let Some([width, height]) =
                 preset.dimensions().or_else(|| Preset::Desktop.dimensions())
@@ -365,7 +366,17 @@ impl PlatformHost {
         visible: bool,
         preset: Preset,
     ) -> bool {
-        if !visible {
+        let key = CachedGeometry::Visible {
+            logical_rect: logical_rect.map(|rect| rect.map(f32::to_bits)),
+            scale_bits: scale.to_bits(),
+            preset,
+        };
+        if visible && self.last_geometry == Some(key) {
+            return false;
+        }
+        // A gesture can start after reparenting but before the destination is
+        // measured. Keep its original coordinates until the operation completes.
+        if !visible || self.document.geometry_held() {
             self.document.visible = false;
             if self.last_geometry == Some(CachedGeometry::Hidden) {
                 return false;
@@ -373,14 +384,6 @@ impl PlatformHost {
             target.set_visible(false);
             self.last_geometry = Some(CachedGeometry::Hidden);
             return true;
-        }
-        let key = CachedGeometry::Visible {
-            logical_rect: logical_rect.map(|rect| rect.map(f32::to_bits)),
-            scale_bits: scale.to_bits(),
-            preset,
-        };
-        if self.last_geometry == Some(key) {
-            return false;
         }
         if let Some((bounds, zoom)) = logical_rect
             .and_then(|rect| Bounds::from_logical(rect, scale))
@@ -666,6 +669,17 @@ fn geometry_cache_skips_unchanged_updates_and_applies_resize_preset_scale_and_vi
     target.profile_ok = true;
     assert!(host.sync_geometry_on(&mut target, resized, 2.0, true, Preset::Mobile));
     assert!(!host.sync_geometry_on(&mut target, resized, 2.0, true, Preset::Mobile));
+
+    // A gesture acquired before destination layout keeps its measured viewport.
+    let gesture = host.document.geometry.clone();
+    let previous = target.bounds_calls;
+    assert!(host.sync_geometry_on(&mut target, rect, 1.0, true, Preset::Mobile));
+    assert_eq!(target.bounds_calls, previous);
+    assert!(!host.document.visible);
+    drop(gesture);
+    assert!(host.sync_geometry_on(&mut target, rect, 1.0, true, Preset::Mobile));
+    assert_eq!(target.bounds_calls, previous + 1);
+    assert!(host.document.visible);
 }
 
 #[test]

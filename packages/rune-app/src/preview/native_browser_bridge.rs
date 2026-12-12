@@ -363,7 +363,7 @@ struct Lease {
     expires: Instant,
     cancelled: Cancelled,
     file_chooser_intercepted: bool,
-    measured_input: bool,
+    measured_input: Option<std::rc::Rc<()>>,
     inflight: Option<InFlight>,
 }
 
@@ -481,14 +481,6 @@ impl Bridge {
         })
     }
 
-    /// A pointer sequence uses the viewport measured by its first geometry read.
-    pub(super) fn holds_geometry(&self, session: &str) -> bool {
-        self.sessions
-            .get(session)
-            .and_then(|work| work.lease.as_ref())
-            .is_some_and(|lease| lease.measured_input && lease.live())
-    }
-
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn busy(&self) -> bool {
         !self.sessions.is_empty()
@@ -510,6 +502,9 @@ impl Drop for Bridge {
 
 #[derive(Default)]
 pub(super) struct Document {
+    // A coordinate-based operation retains this token from measurement to release.
+    // It follows the document even when the bridge is temporarily out of State.
+    pub(super) geometry: std::rc::Rc<()>,
     pub(super) registration: String,
     pub(super) revision: u64,
     pub(super) navigation: u64,
@@ -533,6 +528,10 @@ pub(super) struct Document {
 }
 
 impl Document {
+    pub(super) fn geometry_held(&self) -> bool {
+        std::rc::Rc::strong_count(&self.geometry) > 1
+    }
+
     fn page_op_refusal(&self, op: &PageOp) -> Option<&'static str> {
         (self.site.is_some() && matches!(op, PageOp::Evaluate { .. }))
             .then_some("JavaScript evaluation is not supported in proxied previews")
@@ -670,6 +669,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 fn release_lease(s: &State, lease: Lease) {
+    if lease.measured_input.is_some() {
+        (s.wake)(); // apply any deferred destination geometry on the next sync
+    }
     if let Some(inflight) = lease.inflight {
         let _ = inflight
             .reply
@@ -887,7 +889,7 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
                 expires,
                 cancelled,
                 file_chooser_intercepted: false,
-                measured_input: false,
+                measured_input: None,
                 inflight: None,
             });
             s.preview.native_browser_hold.note_activity(&backend, tx);
@@ -1037,7 +1039,9 @@ fn dispatch_step(s: &mut State, tx: &mut Tx, bridge: &mut Bridge, step: PageStep
                 lease.file_chooser_intercepted = false;
             }
             let is_screenshot = matches!(op, PageOp::Screenshot);
-            lease.measured_input |= matches!(op, PageOp::Geometry { .. } | PageOp::Viewport);
+            if matches!(op, PageOp::Geometry { .. } | PageOp::Viewport) {
+                lease.measured_input = Some(doc.geometry.clone());
+            }
             let expected_doc = doc.read_token.as_deref();
             let failure = if !doc.visible
                 && matches!(
@@ -1505,7 +1509,7 @@ mod tests {
             expires: Instant::now() + Duration::from_secs(60),
             cancelled: Arc::new(|| false),
             file_chooser_intercepted: false,
-            measured_input: false,
+            measured_input: None,
             inflight: None,
         };
         assert!(lease_valid(s, &lease, false));
