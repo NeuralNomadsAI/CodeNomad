@@ -21,7 +21,7 @@ use rune_theme_codenomad::{
 
 pub(super) const PATH_AUTOFILL: rune::Autofill = rune::Autofill::Off;
 
-pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
+pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     if !is_open(s) || blocked_by_higher_modal(s) {
         return;
     }
@@ -326,7 +326,14 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         layout::viewport_size()
     };
     let modal_width = clamped_modal_width(viewport.0, 560.0, 1400.0);
-    let list = browser_theme::list(title, viewport.1, create_panel.is_some(), rows).key(LIST_KEY);
+    let anchor = browser
+        .anchor
+        .as_deref()
+        .and_then(|key| layout::window_layout(cx, key).map(|rect| (key, rect)));
+    let height = anchor.map_or(viewport.1, |(_, [_, y, _, h])| {
+        browser_theme::popup_height(viewport.1, y, h)
+    });
+    let list = browser_theme::list(title, height, create_panel.is_some(), rows).key(LIST_KEY);
     let can_confirm = !busy && browser.effective_target_path().is_some();
     let footer = rune_theme_codenomad::button::confirm_footer(
         button_tx(
@@ -359,6 +366,21 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
         .child(list)
         .child(footer);
 
+    if let Some((key, _)) = anchor {
+        layer.push(browser_theme::popup(
+            key,
+            DIALOG_KEY,
+            title,
+            body,
+            modal_width,
+            height,
+            screen::action_tx(&scope, |s, _| {
+                s.shell.directory_browser.dismiss_from_dialog();
+                (s.wake)();
+            }),
+        ));
+        return;
+    }
     let close_scope = scope.clone();
     layout::dialog(
         DIALOG_KEY,

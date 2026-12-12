@@ -230,8 +230,9 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     &mut prefs,
                     s.section == Section::Servers && s.confirm_close.is_none() && !s.closing,
                 ) | leave_servers;
-                let sidecars_changed = s.sidecars.poll(
+                let sidecars_changed = s.sidecars.poll_target(
                     &mut prefs,
+                    servers_support,
                     s.section == Section::SideCars && s.confirm_close.is_none() && !s.closing,
                 );
                 drop(prefs);
@@ -300,6 +301,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else if s.section == Section::Missions && s.missions.cancel_confirm() {
             } else if s.section == Section::Voice && s.speech.cancel_overlays() {
             } else if s.section == Section::Servers && s.servers.dismiss_overlay() {
+            } else if s.section == Section::SideCars && s.sidecars.dismiss_picker() {
             } else {
                 let cancelled = s.shared.borrow_mut().memory.cancel_cleanup_confirmation();
                 if !cancelled {

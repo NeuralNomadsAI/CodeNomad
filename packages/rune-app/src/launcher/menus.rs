@@ -171,7 +171,12 @@ pub(crate) fn current_recent_rows(s: &State) -> Option<Vec<serde_json::Value>> {
         .and_then(|b| l.recent_writes.iter().find(|q| q.matches(b)))
         .map(|q| q.rows.clone())
         .or_else(|| match &l.saved_server {
-            Some(server) => server.recent_folders.lock().unwrap().clone(),
+            Some(server) => server
+                .recent_folders
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|snapshot| snapshot.folders.clone()),
             None => crate::settings::recent_folders_raw(s),
         })
 }
@@ -671,6 +676,13 @@ pub(crate) fn remove_sidecar_recent(s: &mut State, sidecar_id: &str, tx: &mut Tx
         return;
     }
     dismiss_recent_menu(s, tx);
+    if let Some(l) = s.screen.launcher_mut().filter(|l| l.saved_server.is_some()) {
+        if let Some(backend) = super::remote_sidecars::browsed_server(l).cloned() {
+            super::remote_recents::record(l, backend, id, None);
+        }
+        tx.instant();
+        return;
+    }
     if let Some(l) = s.screen.launcher_mut() {
         l.local_sidecar_recents
             .retain(|(existing, _)| existing != id);
@@ -768,8 +780,7 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
         return false;
     };
     let mut home = None;
-    let mut failed = false;
-    let mut changed = false;
+    let (mut changed, mut failed) = super::remote_recents::settle_sidecars(l);
     let wake = l.wake.clone();
     let host = saved_server::host(l).cloned();
     l.recent_writes.retain_mut(|q| {
@@ -783,7 +794,7 @@ pub(super) fn poll_recent_save(s: &mut State) -> bool {
         if let (Some(saved), PatchOutcome::Applied(value)) = (&q.saved, &outcome)
             && let Some(rows) = value["recentFolders"].as_array()
         {
-            *saved.lock().unwrap() = Some(rows.clone());
+            saved.lock().unwrap().get_or_insert_default().folders = rows.clone();
             if let Some(history) = l.saved_histories.iter_mut().find(|h| h.matches(&q.backend)) {
                 history.written = true;
             }

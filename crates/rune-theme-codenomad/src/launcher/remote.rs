@@ -174,7 +174,7 @@ pub fn recent_empty_state(message: &str, action: Option<El>) -> El {
         .key("recent-empty-state")
         .full_width()
         .items_center()
-        .pad(Space::Lg)
+        .pad(Space::Md)
         .separate(Space::Md)
         .child(crate::feedback::EmptyState::row(message).centered().build());
     if let Some(btn) = action {

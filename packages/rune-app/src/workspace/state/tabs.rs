@@ -41,8 +41,6 @@ pub(super) fn stash(s: &mut State) {
         entry.cache = Some(cache);
         entry.wanted_panels = s.shell.wanted;
         if let Some(l) = s.screen.launcher_mut() {
-            l.browse_sidecars = false;
-            l.sidecar_catalog.reset();
             entry.selected_server = crate::launcher::saved_server::capture(l);
             entry.project = l.project.clone();
             let had_rows = !l.sessions.is_empty() || !l.linked.rows.is_empty();
@@ -100,8 +98,6 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
     s.shell.wanted = item.wanted_panels;
     let mut server_switched = false;
     if let Some(l) = s.screen.launcher_mut() {
-        l.browse_sidecars = false;
-        l.sidecar_catalog.reset();
         server_switched = crate::launcher::saved_server::activate(l, item.selected_server.clone());
         let restored_project = (!item.background_only)
             .then(|| item.project.clone())
@@ -465,7 +461,11 @@ pub(crate) fn open_remote_sidecar_in_tab(
             ui.changed();
         }
     };
-    open_sidecar_tab_entry(s, sidecar, Some(backend), Some(&set), tx)
+    if !open_sidecar_tab_entry(s, sidecar, Some(backend), Some(&set), tx) {
+        return false;
+    }
+    crate::launcher::remote_sidecars::remember(s, bound.1, &bound.0.id);
+    true
 }
 
 pub(crate) fn open_sidecar_in_tab(

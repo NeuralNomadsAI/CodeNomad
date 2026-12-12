@@ -341,8 +341,28 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
         });
     }
 
-    // Local recent SideCars (only on local Home when the host supports SideCars).
-    if super::sidecars_supported(l) {
+    if let Some(backend) = super::remote_sidecars::browsed_server(l) {
+        let times = super::remote_recents::sidecar_times(l, backend);
+        for sidecar in super::remote_sidecars::items(l) {
+            let Some(&time) = times.get(&sidecar.id) else {
+                continue;
+            };
+            entries.push(RecentEntry {
+                kind: RecentKind::SideCar(sidecar.clone()),
+                path: sidecar.id.clone(),
+                display_name: sidecar.name.clone(),
+                display_path: strings::t("folderSelection.recent.sidecar").to_owned(),
+                open_tab_key: crate::workspace::open_tab_for_remote_sidecar(
+                    s,
+                    backend,
+                    &sidecar.id,
+                ),
+                open_elsewhere: false,
+                project_id: None,
+                last_accessed: Some(time),
+            });
+        }
+    } else if super::sidecars_supported(l) {
         let configured: std::collections::HashMap<String, codenomad_client::sidecars::SideCar> =
             crate::settings::sidecars_snapshot(s)
                 .into_iter()

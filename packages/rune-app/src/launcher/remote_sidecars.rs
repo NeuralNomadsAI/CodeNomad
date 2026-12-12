@@ -9,6 +9,45 @@ use codenomad_client::{
 };
 use std::time::Duration;
 
+pub(crate) fn open_recent_sidecar(s: &mut crate::State, sidecar: SideCar, tx: &mut rune::Tx) {
+    if !sidecar.status.is_running() {
+        return;
+    }
+    let Some(l) = s.screen.launcher() else { return };
+    if l.saved_server.is_some() {
+        if let Some(backend) = browsed_server(l).cloned() {
+            open_remote_sidecar(s, sidecar, backend, tx);
+        }
+    } else if let Some(key) = crate::workspace::open_tab_for_host_sidecar(s, &sidecar.id) {
+        super::remember_sidecar_recent(s, &sidecar.id, super::recent::now_epoch_ms());
+        crate::workspace::select(s, &key, tx);
+    } else {
+        crate::workspace::open_sidecar_in_tab(s, sidecar, None, tx);
+    }
+}
+
+pub(crate) fn open_remote_sidecar(
+    s: &mut crate::State,
+    sidecar: SideCar,
+    backend: Backend,
+    tx: &mut rune::Tx,
+) -> bool {
+    if let Some(key) = crate::workspace::open_tab_for_remote_sidecar(s, &backend, &sidecar.id) {
+        crate::workspace::select(s, &key, tx);
+        remember(s, backend, &sidecar.id);
+        return true;
+    }
+    crate::workspace::open_remote_sidecar_in_tab(s, sidecar, backend, tx)
+}
+
+pub(crate) fn remember(s: &mut crate::State, backend: Backend, id: &str) {
+    if backend.client.relayed()
+        && let Some(l) = s.screen.launcher_mut()
+    {
+        super::remote_recents::record(l, backend, id, Some(super::recent::now_epoch_ms()));
+    }
+}
+
 const REFRESH: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -18,7 +57,6 @@ pub(crate) struct RemoteSideCars {
     items: Vec<SideCar>,
     flight: Option<Receiver<Result<Vec<SideCar>>>>,
     next_read: Option<Instant>,
-    trailing_refresh: bool,
 }
 
 impl RemoteSideCars {
@@ -31,11 +69,7 @@ impl RemoteSideCars {
             return false;
         }
         self.flight = None;
-        self.next_read = if std::mem::take(&mut self.trailing_refresh) {
-            None
-        } else {
-            Some(now + REFRESH)
-        };
+        self.next_read = Some(now + REFRESH);
         if let Ok(Ok(items)) = result
             && self.items != items
         {
@@ -48,51 +82,6 @@ impl RemoteSideCars {
     fn due(&self, now: Instant) -> bool {
         self.flight.is_none() && self.next_read.is_none_or(|next| now >= next)
     }
-}
-
-/// Immediately schedules a fresh remote SideCars fetch (coalescing a trailing fetch if one is already in flight).
-pub(crate) fn refresh_now(l: &mut Launcher) {
-    if browsed_server(l).is_none() {
-        return;
-    }
-    l.remote_sidecars.next_read = None;
-    if l.remote_sidecars.flight.is_some() {
-        l.remote_sidecars.trailing_refresh = true;
-    }
-}
-
-pub(crate) fn apply_saved(l: &mut Launcher, generation: u64, sidecar: SideCar) {
-    if browsed_server(l).is_none() || l.connection_generation != generation {
-        return;
-    }
-    if l.remote_sidecars.generation != Some(generation) {
-        l.remote_sidecars.generation = Some(generation);
-        l.remote_sidecars.items.clear();
-    }
-    if let Some(slot) = l
-        .remote_sidecars
-        .items
-        .iter_mut()
-        .find(|item| item.id == sidecar.id)
-    {
-        *slot = sidecar;
-    } else {
-        l.remote_sidecars.items.push(sidecar);
-    }
-    l.remote_sidecars
-        .items
-        .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    refresh_now(l);
-}
-
-pub(crate) fn apply_deleted(l: &mut Launcher, generation: u64, id: &str) {
-    if browsed_server(l).is_none() || l.connection_generation != generation {
-        return;
-    }
-    if l.remote_sidecars.generation == Some(generation) {
-        l.remote_sidecars.items.retain(|item| item.id != id);
-    }
-    refresh_now(l);
 }
 
 /// The browsed saved server's connection, when its SideCars can be listed.

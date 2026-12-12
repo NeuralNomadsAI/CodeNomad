@@ -16,11 +16,12 @@ pub(crate) struct Selection {
 }
 
 // Tab captures of a connection share the result of writes completed while another tab is active.
-pub(super) type RecentFolders = std::sync::Arc<std::sync::Mutex<Option<Vec<serde_json::Value>>>>;
+pub(super) type RecentFolders =
+    std::sync::Arc<std::sync::Mutex<Option<super::remote_recents::Snapshot>>>;
 
 pub(super) struct SavedHistory {
     client: codenomad_client::http::Http,
-    rows: RecentFolders,
+    pub(super) rows: RecentFolders,
     // A write overlapping a connect takes precedence over that connect's GET.
     pub(super) written: bool,
 }
@@ -34,7 +35,7 @@ impl SavedHistory {
     pub(super) fn connected(
         histories: &mut Vec<Self>,
         backend: &Backend,
-        recents: Option<Vec<serde_json::Value>>,
+        recents: Option<super::remote_recents::Snapshot>,
     ) -> RecentFolders {
         if let Some(history) = histories.iter().find(|h| h.matches(backend)) {
             if !history.written && recents.is_some() {
@@ -199,8 +200,6 @@ pub(crate) fn capture(l: &Launcher) -> Option<Selection> {
 }
 
 pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
-    l.browse_sidecars = false;
-    l.sidecar_catalog.reset();
     if l.saved_server.is_none() && selected.is_none() {
         return false;
     }
@@ -322,8 +321,6 @@ pub(crate) fn select(
         .is_some_and(|selected| same_destination(&selected.profile, &profile))
     {
         if l.connection.is_none() && !l.pending {
-            l.browse_sidecars = false;
-            l.sidecar_catalog.reset();
             connect(l);
         }
         return true;
@@ -342,8 +339,6 @@ pub(crate) fn select(
     if l.pending || l.managed_renewal.is_some() {
         return false;
     }
-    l.browse_sidecars = false;
-    l.sidecar_catalog.reset();
     let switched = activate(
         l,
         Some(Selection {
@@ -588,7 +583,7 @@ fn connect_with(l: &mut Launcher, request_access: bool) {
             (server, meta, projects?, recents_state)
         };
         let version_meta = super::VersionMeta::from_json(&meta);
-        let recents = recents_state.ok().and_then(super::remote_recents::folders);
+        let recents = recents_state.ok().and_then(super::remote_recents::snapshot);
         Ok(Reply::SavedServerConnected(
             backend,
             projects,

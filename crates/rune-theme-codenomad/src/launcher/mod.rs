@@ -2,7 +2,6 @@
 pub mod dialogs;
 mod icons;
 mod remote;
-mod sidecars;
 mod stacked;
 pub use crate::settings::icons::SERVER;
 pub use crate::shell::icons::{GLOBE, PENCIL};
@@ -14,10 +13,11 @@ pub use remote::{
     browse_folders_button, recent_empty_state, remote_error, remote_loading, remote_section,
     source_folder_action, source_row,
 };
-pub use sidecars::{
-    sidecar_browse_row, sidecar_form_field, sidecar_form_panel, sidecar_name_port_row,
-    sidecar_options_row, sidecar_row_action, sidecars_navigation_header,
-};
+pub fn source_separator() -> rune::El {
+    crate::primitives::horizontal_divider()
+        .key("sidecars-separator")
+        .a11y_hidden()
+}
 pub use stacked::{
     BROWSE_CARD_KEY, RECENT_CARD_KEY, StackedMetrics, measure_stacked, solve_stacked_heights,
 };
@@ -25,7 +25,7 @@ pub type SourceIcon = rune::Icon;
 
 use crate::{
     Length, Space, TextRole,
-    button::{Button, ControlSize},
+    button::{Button, ButtonSurface, ControlSize},
     icon_button::{IconButton, IconButtonProfile},
     layout::{self, Layout, dark},
     tokens,
@@ -35,8 +35,6 @@ use std::rc::Rc;
 
 /// Mirrors `@media (max-width: 639px)` in `styles/components/folder-home.css`.
 pub const MOBILE_BREAKPOINT: f32 = 640.0;
-/// Mirrors `@media (min-width: 768px)` in `styles/components/folder-home.css`.
-pub const CORNER_ACTIONS_BREAKPOINT: f32 = 768.0;
 const SHELL_MAX_WIDTH: f32 = 960.0;
 const LOGO_SIZE: f32 = 64.0;
 const HERO_TITLE_SIZE: f32 = 28.0;
@@ -58,10 +56,6 @@ pub fn viewport_width<S>(cx: &rune::Cx<S>, fallback: f32) -> f32 {
 
 pub fn is_stacked(viewport_width: f32) -> bool {
     viewport_width > 0.0 && viewport_width < MOBILE_BREAKPOINT
-}
-
-pub fn uses_corner_actions(viewport_width: f32) -> bool {
-    viewport_width <= 0.0 || viewport_width >= CORNER_ACTIONS_BREAKPOINT
 }
 
 pub fn menu_viewport_width(width: f32) -> f32 {
@@ -92,7 +86,6 @@ pub fn recent_header_right(
 
 pub fn shell(
     stacked: bool,
-    corner_actions: bool,
     actions: Option<El>,
     hero: El,
     main: El,
@@ -105,44 +98,35 @@ pub fn shell(
     } else {
         t.space(Space::Xl).px()
     };
-    let pad_y = if stacked {
-        t.space(Space::Md).px()
-    } else {
-        t.space(Space::Lg).px()
-    };
-    let (inline_actions, pinned_actions) = if corner_actions {
-        (
-            None,
-            actions.map(|bar| {
-                bar.key(stacked::ACTIONS_KEY)
-                    .px(t.space(Space::Xl).px())
-                    .pin(Some(0.0), Some(t.space(Space::Lg).px()), Some(0.0), None)
-            }),
-        )
-    } else {
-        (actions.map(|bar| bar.key(stacked::ACTIONS_KEY)), None)
-    };
+    let pad_y = t.space(Space::Md).px();
     let hero_wrap = col().key(stacked::HERO_KEY).full_width().child(hero);
     let status_wrap = status.map(|block| col().key(stacked::STATUS_KEY).full_width().child(block));
-    let footer_wrap = footer.map(|bar| col().key(stacked::FOOTER_KEY).full_width().child(bar));
+    let footer_wrap = footer.map(|bar| {
+        col()
+            .key(stacked::FOOTER_KEY)
+            .full_width()
+            .py(pad_y)
+            .child(bar)
+    });
     let inner = col()
         .key("launcher-home-shell")
         .full_width()
         .max_w(SHELL_MAX_WIDTH)
+        .grow(1.0)
         .separate(Space::Md)
-        .children(inline_actions)
         .child(hero_wrap)
         .child(main.grow(1.0))
         .children(status_wrap)
         .children(footer_wrap);
-    let container = row()
+    let container = col()
         .full_width()
         .grow(1.0)
-        .justify_center()
+        .items_center()
+        .separate(Space::Md)
         .px(pad_x)
         .py(pad_y)
-        .child(inner)
-        .children(pinned_actions);
+        .children(actions.map(|bar| bar.key(stacked::ACTIONS_KEY)))
+        .child(inner);
     let scroll_body = col()
         .key(stacked::VIEWPORT_KEY)
         .full_width()
@@ -209,7 +193,11 @@ pub fn version_pill<S: 'static>(
 }
 
 pub fn top_actions(left: Option<El>, right: Option<El>) -> El {
-    let mut bar = row().full_width().center_y().separate(Space::Sm);
+    let mut bar = row()
+        .full_width()
+        .center_y()
+        .flex_wrap()
+        .separate(Space::Sm);
     if let Some(left) = left {
         bar = bar.child(left);
     }
@@ -229,8 +217,8 @@ pub fn top_action_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     Button::secondary(label)
-        .control_size(ControlSize::Small)
-        .muted(true)
+        .surface(ButtonSurface::Canvas)
+        .control_size(ControlSize::Large)
         .icon(glyph)
         .icon_size(LINK_ICON_SIZE)
         .help(help)

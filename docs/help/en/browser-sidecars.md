@@ -77,9 +77,9 @@ On Windows desktop, mobile presets set Android/Chromium identity, orientation, t
 1. Start the web tool separately on the CodeNomad backend host, listening on `127.0.0.1:<port>`.
 2. Open **Settings → SideCars**. Enter **Name** and **Port**; check the derived **Base path** (`/sidecars/<id>`).
 3. Set **Protocol** to match the upstream service, and choose **Prefix mode**.
-4. Choose **Add SideCar**, then open it from **Browse → SideCars** (where you can also add, edit or delete SideCars inline). [project tabs](projects.md#open-project).
+4. Choose **Add SideCar**, then **Open preview** beside the running service. [project tabs](projects.md#open-project).
 
-Opened local SideCars are saved in **Recent tabs** alongside recent folders.
+Opened SideCars appear in **Recent tabs** for their server.
 
 | Choice | Exact effect |
 | --- | --- |
@@ -96,7 +96,7 @@ A SideCar is a trusted extension of CodeNomad, not a sandboxed preview: its page
 
 SideCar pages (`/sidecars/`) and WebSockets use host loopback by default. To open them from other devices, turn on **Open SideCars over HTTPS** in **Settings → SideCars** on the host and use a [browser paired over direct HTTPS](remote-control.md#direct-https). The [Remote Control tunnel](remote-control.md#remote-surface) blocks SideCar pages and WebSockets. Paired devices can still use the registration API (`/api/sidecars`). Live web previews (`/previews/`) use their own capability tokens and remain available while enabled.
 
-While a saved server is selected in an empty tab, **Browse → SideCars** lists that server's SideCars, refreshes their status automatically, and lets you add, edit or delete entries inline. You can open a SideCar once it is running. It opens in a tab as that server's web preview: sandboxed on its own origin, without CodeNomad's access or cookies, and never in your system browser. Reopen the SideCar from **Browse → SideCars** after restarting.
+In an empty tab, **Browse → SideCars** opens Settings with the current machine selected. Use **Server** to switch machines and add, edit or remove SideCars there. Remote SideCars open in isolated preview tabs without access to CodeNomad or its cookies.
 
 ## OpenVSCode Server recipe {#openvscode}
 

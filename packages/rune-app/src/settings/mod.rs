@@ -393,17 +393,19 @@ pub(crate) fn take_pending_sidecar_open(
     s: &mut State,
 ) -> Option<(codenomad_client::sidecars::SideCar, Backend)> {
     let mut prefs = s.settings.shared.borrow_mut();
-    let pending = prefs.sidecars.take_pending_open()?;
-    let preview_allowed = s.settings.sidecar_host_support.sidecars_allowed(&prefs) || {
-        #[cfg(any(target_arch = "wasm32", mobile, test))]
-        {
-            s.settings.web.sidecars_allowed(&prefs)
-        }
-        #[cfg(not(any(target_arch = "wasm32", mobile, test)))]
-        {
-            false
-        }
-    };
+    let pending = prefs.managed_sidecars_mut().take_pending_open()?;
+    let preview_allowed = pending.backend.client.relayed()
+        || s.settings.sidecar_host_support.sidecars_allowed(&prefs)
+        || {
+            #[cfg(any(target_arch = "wasm32", mobile, test))]
+            {
+                s.settings.web.sidecars_allowed(&prefs)
+            }
+            #[cfg(not(any(target_arch = "wasm32", mobile, test)))]
+            {
+                false
+            }
+        };
     if !preview_allowed
         || prefs.authentication_required()
         || !prefs.can_retry()
@@ -412,8 +414,8 @@ pub(crate) fn take_pending_sidecar_open(
         || !pending.owner.verified_for_write(&pending.backend)
         || pending.backend.client.drop_generation() != pending.drop_generation
         || pending.backend.client.stream_drop_epoch() != pending.stream_drop_epoch
-        || prefs.sidecars.owner() != Some(pending.backend.client_id.as_str())
-        || prefs.sidecars_backend().is_none_or(|backend| {
+        || prefs.managed_sidecars().owner() != Some(pending.backend.client_id.as_str())
+        || prefs.managed_backend().is_none_or(|backend| {
             backend.client_id != pending.backend.client_id
                 || !pending.owner.verified_for_write(backend)
         })
@@ -421,7 +423,7 @@ pub(crate) fn take_pending_sidecar_open(
         return None;
     }
     let live = prefs
-        .sidecars
+        .managed_sidecars()
         .items()
         .iter()
         .find(|item| item.id == pending.sidecar.id && item.status.is_running())?
@@ -499,74 +501,6 @@ pub(crate) fn remote_servers_snapshot(
     s: &State,
 ) -> Vec<codenomad_client::settings::servers::RemoteServerProfile> {
     s.settings.shared.borrow().remote_servers()
-}
-
-pub(crate) use sidecars::LauncherMutationEvent;
-
-pub(crate) fn refresh_local_sidecars(s: &State) {
-    let Some(host) = sidecar_host(s)
-        .filter(|b| b.client.supports("sidecars") && ServerOwner::backend_verified(b))
-    else {
-        return;
-    };
-    let mut prefs = s.settings.shared.borrow_mut();
-    if !prefs.authentication_required() {
-        prefs
-            .sidecars
-            .ensure_loaded(Some(host), Some(&s.wake), true);
-    }
-}
-
-pub(crate) fn local_sidecar_mutation_blocked(s: &State) -> bool {
-    s.settings.shared.borrow().sidecars.mutation_blocked()
-}
-
-pub(crate) fn local_sidecar_mutation_in_flight(s: &State) -> bool {
-    s.settings.shared.borrow().sidecars.has_launcher_flight()
-}
-
-pub(crate) fn local_sidecar_busy_id(s: &State) -> Option<String> {
-    s.settings
-        .shared
-        .borrow()
-        .sidecars
-        .launcher_busy_id()
-        .map(str::to_owned)
-}
-
-pub(crate) fn start_local_sidecar_save(
-    s: &State,
-    backend: &Backend,
-    generation: u64,
-    edit_id: Option<String>,
-    input: codenomad_client::sidecars::SideCarInput,
-    wake: &rune::Waker,
-) -> Result<(), String> {
-    s.settings
-        .shared
-        .borrow_mut()
-        .start_launcher_sidecar_save(backend, generation, edit_id, input, wake)
-}
-
-pub(crate) fn start_local_sidecar_delete(
-    s: &State,
-    backend: &Backend,
-    generation: u64,
-    id: String,
-    wake: &rune::Waker,
-) -> Result<(), String> {
-    s.settings
-        .shared
-        .borrow_mut()
-        .start_launcher_sidecar_delete(backend, generation, id, wake)
-}
-
-pub(crate) fn take_launcher_sidecar_event(s: &State) -> Option<LauncherMutationEvent> {
-    let mut prefs = s.settings.shared.borrow_mut();
-    if prefs.poll_launcher_sidecar_mutations() {
-        prefs.revision += 1;
-    }
-    prefs.sidecars.take_launcher_event()
 }
 
 pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {

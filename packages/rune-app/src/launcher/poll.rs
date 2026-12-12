@@ -34,7 +34,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     } else {
         false
     };
-    let sidecars_catalog_changed = super::sidecar_catalog::poll(s);
     let wake = s.wake.clone();
     let home_visible = !menu_unavailable;
     #[cfg(target_arch = "wasm32")]
@@ -44,7 +43,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .launcher_mut()
         .is_some_and(|l| super::remote_sidecars::poll(l, home_visible, &wake, tx));
     let menu_changed = meta_changed
-        | sidecars_catalog_changed
         | remote_sidecars_changed
         | rune_theme_codenomad::action_menu::poll(s, menus::recent_menu_state, tx)
         | clone::poll(s, tx)

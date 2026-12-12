@@ -32,6 +32,7 @@ mod projects;
 pub(crate) mod recent;
 mod remote_recents;
 pub(crate) mod remote_sidecars;
+pub(crate) use remote_sidecars::{open_recent_sidecar, open_remote_sidecar};
 #[cfg(target_arch = "wasm32")]
 mod reopen;
 mod reply;
@@ -39,7 +40,6 @@ pub(crate) mod saved_server;
 pub(crate) mod search;
 pub(crate) mod server_add;
 mod sessions;
-pub(crate) mod sidecar_catalog;
 mod stream;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use sessions::bind as bind_for_test;
@@ -135,7 +135,7 @@ pub(crate) fn local_picker(s: &State) -> bool {
     crate::platform::folder_picker_available() && !s.screen.launcher().is_some_and(remote_host)
 }
 
-/// Browse: this machine's folder picker where it has one, else the modal directory browser
+/// Browse: this machine's folder picker where it has one, else the directory browser
 /// targeting the active connection (local loopback web, paired remote, or saved server).
 pub fn browse(s: &mut State, tx: &mut Tx) {
     if s.screen.launcher().is_none() {
@@ -143,6 +143,8 @@ pub fn browse(s: &mut State, tx: &mut Tx) {
     }
     if local_picker(s) {
         crate::platform::browse(s, tx);
+    } else if crate::shell::directory_browser::is_open(s) {
+        crate::shell::directory_browser::close(s, tx);
     } else {
         crate::shell::directory_browser::open(s, None, tx);
     }
@@ -160,8 +162,6 @@ pub(crate) fn sidecars_supported(l: &Launcher) -> bool {
 pub struct Launcher {
     pub(crate) saved_server: Option<saved_server::Selection>,
     saved_server_connecting: bool,
-    pub(crate) browse_sidecars: bool,
-    pub(crate) sidecar_catalog: sidecar_catalog::SideCarCatalog,
     remote_sidecars: remote_sidecars::RemoteSideCars,
     home_server: Option<saved_server::Connection>,
     pub address: TextEdit,
@@ -202,6 +202,7 @@ pub struct Launcher {
     pub(crate) recent_query: TextEdit,
     recent_writes: Vec<menus::RecentWrite>,
     remote_recents: remote_recents::Refresh,
+    remote_sidecar_writes: Vec<remote_recents::SidecarWrite>,
     saved_histories: Vec<saved_server::SavedHistory>,
     sidecar_recent_save_job: Option<(
         String,
@@ -275,7 +276,7 @@ enum Reply {
         Vec<Project>,
         String,
         Option<VersionMeta>,
-        Option<Vec<serde_json::Value>>,
+        Option<remote_recents::Snapshot>,
     ),
     SavedServerForgotten,
     ConnectFailed {
@@ -491,8 +492,6 @@ impl Launcher {
         Self {
             saved_server: None,
             saved_server_connecting: false,
-            browse_sidecars: false,
-            sidecar_catalog: Default::default(),
             remote_sidecars: Default::default(),
             home_server: None,
             address: TextEdit::new(crate::platform::default_backend()),
@@ -532,6 +531,7 @@ impl Launcher {
             recent_query: TextEdit::new(""),
             recent_writes: Vec::new(),
             remote_recents: Default::default(),
+            remote_sidecar_writes: Vec::new(),
             saved_histories: Vec::new(),
             sidecar_recent_save_job: None,
             pending_sidecar_recent_patch: serde_json::Map::new(),

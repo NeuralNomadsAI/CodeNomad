@@ -27,6 +27,33 @@ pub use header_tabs::{
 pub use popup_fallback::{PopupMenuRequest, popup_fallback};
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
 use rune_kit::{ControlSize, SidebarRow, WindowTitlebar};
+
+/// Keep the trigger responsible for toggling its popup. Other outside presses pass through.
+fn popup_surface<S: 'static>(anchor: &str, dismiss: impl Fn(&mut S, &mut Tx) + 'static) -> El {
+    let trigger = anchor.to_owned();
+    let dismiss = std::rc::Rc::new(dismiss);
+    col()
+        .preserve_focus_on_press(true)
+        .on_background_press(|_: &mut S, tx: &mut Tx| tx.live_only())
+        .on_secondary_press(|_: &mut S, _, tx| tx.live_only())
+        .on_any_press(move |_: &mut S, _, point, tx| {
+            if (0.0..point.w).contains(&point.x) && (0.0..point.h).contains(&point.y) {
+                tx.live_only();
+                return;
+            }
+            let dismiss = dismiss.clone();
+            tx.element_at_in(
+                &trigger,
+                point.window_x,
+                point.window_y,
+                move |s: &mut S, hit, tx| {
+                    if hit.is_none() {
+                        dismiss(s, tx);
+                    }
+                },
+            );
+        })
+}
 pub use titlebar_menu::{
     TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_compact_button,
     titlebar_menu_popover, titlebar_menubar,

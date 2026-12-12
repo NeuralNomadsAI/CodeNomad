@@ -28,13 +28,13 @@ impl SideCarsSection {
             .unwrap_or_else(|| "your-sidecar".to_owned());
         let base_caption = format!("{}: /sidecars/{derived}", t("sidecars.basePath"));
         let current_binding = prefs
-            .sidecars_backend()
+            .managed_backend()
             .filter(|backend| {
                 !prefs.authentication_required()
                     && prefs.can_retry()
                     && !prefs.transport_lost()
                     && ServerOwner::backend_verified(backend)
-                    && prefs.sidecars.owner.as_deref() == Some(backend.client_id.as_str())
+                    && prefs.managed_sidecars().owner.as_deref() == Some(backend.client_id.as_str())
             })
             .map(|backend| {
                 (
@@ -170,7 +170,7 @@ impl SideCarsSection {
         let mut form_actions = layout::action_row().child(
             chrome::primary_action(
                 submit_label,
-                form_disabled || prefs.sidecars.mutation_blocked(),
+                form_disabled || prefs.managed_sidecars().mutation_blocked(),
                 move |s: &mut S| {
                     let prefs = submit_shared.borrow();
                     access(s).submit(&prefs, submit_binding.clone());
@@ -222,17 +222,19 @@ impl SideCarsSection {
             t("sidecars.settings.listTitle"),
             layout::button(
                 t("sidecars.refresh"),
-                prefs.sidecars.loading(),
+                prefs.managed_sidecars().loading(),
                 move |_: &mut S| {
                     let mut prefs = refresh_shared.borrow_mut();
-                    let backend = prefs.sidecars_backend().cloned();
+                    let backend = prefs.managed_backend().cloned();
                     let wake = prefs
                         .window_wake
                         .clone()
                         .or_else(|| prefs.main_wake.clone());
-                    prefs
-                        .sidecars
-                        .ensure_loaded(backend.as_ref(), wake.as_ref(), true);
+                    prefs.managed_sidecars_mut().ensure_loaded(
+                        backend.as_ref(),
+                        wake.as_ref(),
+                        true,
+                    );
                 },
             )
             .key("sidecars-refresh"),
@@ -241,13 +243,13 @@ impl SideCarsSection {
         if let Some(error) = self
             .action_error
             .as_deref()
-            .or_else(|| prefs.sidecars.error())
+            .or_else(|| prefs.managed_sidecars().error())
         {
             list_body = list_body.child(rune_theme_codenomad::feedback::inline_error(error));
         }
 
-        let items = prefs.sidecars.items();
-        if prefs.sidecars.loading() && items.is_empty() {
+        let items = prefs.managed_sidecars().items();
+        if prefs.managed_sidecars().loading() && items.is_empty() {
             list_body = list_body.child(rune_theme_codenomad::loading::card(t(
                 "sidecars.picker.loading",
             )));
@@ -303,7 +305,7 @@ impl SideCarsSection {
                             return;
                         }
                         let main_wake = prefs.main_wake.clone();
-                        prefs.sidecars.request_open(
+                        prefs.managed_sidecars_mut().request_open(
                             PendingSideCarOpen {
                                 sidecar: open_sidecar.clone(),
                                 backend: row_backend.clone(),
@@ -376,7 +378,7 @@ impl SideCarsSection {
                     t("settings.appearance.colorScheme.custom.delete"),
                     row_busy
                         || busy
-                        || prefs.sidecars.mutation_blocked()
+                        || prefs.managed_sidecars().mutation_blocked()
                         || delete_binding.is_none(),
                     move |s: &mut S| {
                         let Some(expected) = delete_binding.clone() else {
@@ -388,6 +390,11 @@ impl SideCarsSection {
                 )
                 .key(format!("sidecar-delete-{}", sidecar.id));
 
+                let mut actions = vec![open_preview_btn];
+                if prefs.sidecar_destination.is_none() {
+                    actions.push(open_ext_btn);
+                }
+                actions.extend([edit_btn, delete_btn]);
                 list_body = list_body.child(theme::sidecar_list_row(
                     format!("sidecar-row-{}", sidecar.id),
                     &sidecar.name,
@@ -395,7 +402,7 @@ impl SideCarsSection {
                     &base_detail,
                     status_label,
                     running,
-                    vec![open_preview_btn, open_ext_btn, edit_btn, delete_btn],
+                    actions,
                 ));
             }
         }

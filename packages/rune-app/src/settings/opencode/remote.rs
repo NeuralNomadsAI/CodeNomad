@@ -23,7 +23,7 @@ pub(in crate::settings) enum ServersSupport {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Target {
+pub(in crate::settings) enum Target {
     Local,
     Remote(String),
 }
@@ -44,8 +44,15 @@ pub(super) enum Admission {
     PinMismatch,
 }
 
+pub(in crate::settings) trait ServerPicker {
+    const KEY: &'static str;
+    fn picker(&mut self) -> &mut State;
+    fn choose(&mut self, prefs: &mut Preferences, target: Target);
+    fn retry(&mut self);
+}
+
 #[derive(Default)]
-pub(super) struct State {
+pub(in crate::settings) struct State {
     selected: Target,
     picker_open: bool,
     host_authority: Option<String>,
@@ -65,7 +72,7 @@ pub(super) struct State {
 }
 
 impl State {
-    pub(super) fn is_local(&self) -> bool {
+    pub(in crate::settings) fn is_local(&self) -> bool {
         self.selected == Target::Local
     }
 
@@ -73,7 +80,7 @@ impl State {
         self.is_local() || (self.admission == Some(Admission::Compatible) && self.backend.is_some())
     }
 
-    pub(super) fn backend(&self) -> Option<&Backend> {
+    pub(in crate::settings) fn backend(&self) -> Option<&Backend> {
         (self.admission == Some(Admission::Compatible))
             .then_some(self.backend.as_ref())
             .flatten()
@@ -114,7 +121,7 @@ impl State {
         self.install_unconfirmed = unconfirmed;
     }
 
-    pub(super) fn dismiss_picker(&mut self) -> bool {
+    pub(in crate::settings) fn dismiss_picker(&mut self) -> bool {
         if !self.picker_open {
             return false;
         }
@@ -142,7 +149,7 @@ impl State {
         self.invalidate_remote(false);
     }
 
-    pub(super) fn note_failure(&mut self, error: RemoteAdmissionError) -> bool {
+    pub(in crate::settings) fn note_failure(&mut self, error: RemoteAdmissionError) -> bool {
         if self.is_local() {
             return false;
         }
@@ -180,7 +187,7 @@ impl State {
         false
     }
 
-    pub(super) fn select(&mut self, target: Target) -> bool {
+    pub(in crate::settings) fn select(&mut self, target: Target) -> bool {
         self.picker_open = false;
         if self.selected == target {
             return false;
@@ -193,7 +200,20 @@ impl State {
         true
     }
 
-    pub(super) fn retry(&mut self) -> bool {
+    pub(in crate::settings) fn preselect(&mut self, prefs: &Preferences, target: Target) -> bool {
+        let host = prefs.backend.as_ref().map(|b| b.client_id.clone());
+        if self.host_authority != host {
+            self.host_authority = host;
+            self.clear_remote();
+        }
+        self.select(target)
+    }
+
+    pub(in crate::settings) fn profile(&self) -> Option<&RemoteServerProfile> {
+        self.admitted_profile.as_ref()
+    }
+
+    pub(in crate::settings) fn retry(&mut self) -> bool {
         if self.is_local()
             || !matches!(
                 self.admission,
@@ -223,7 +243,7 @@ impl State {
         }
     }
 
-    pub(super) fn sync(
+    pub(in crate::settings) fn sync(
         &mut self,
         prefs: &Preferences,
         support: ServersSupport,
@@ -419,15 +439,15 @@ impl State {
         changed
     }
 
-    pub(super) fn selector_view<S: 'static>(
+    pub(in crate::settings) fn selector_view<S: 'static, P: ServerPicker + 'static>(
         &self,
         prefs: &Preferences,
         support: ServersSupport,
         shared: &Rc<RefCell<Preferences>>,
         layers: &mut Vec<El>,
-        access: fn(&mut S) -> &mut super::Status,
+        access: fn(&mut S) -> &mut P,
     ) -> Option<El> {
-        const KEY: &str = "opencode-server";
+        let trigger_key = format!("{}-trigger", P::KEY);
         let servers = self.available_servers(prefs, support);
         if servers.is_empty() {
             return None;
@@ -450,7 +470,7 @@ impl State {
         let current = label_refs.get(selected_index).copied();
 
         let toggle = move |s: &mut S| {
-            let state = &mut access(s).remote;
+            let state = access(s).picker();
             state.picker_open = !state.picker_open;
             true
         };
@@ -458,18 +478,18 @@ impl State {
         let targets_for_choose = targets;
         let shared = shared.clone();
         let trigger = chrome::build_stacked_picker(
-            chrome::stepping_picker(KEY, title, &label_refs)
+            chrome::stepping_picker(P::KEY, title, &label_refs)
                 .selected_index(Some(selected_index))
                 .open(self.picker_open)
                 .on_toggle(move |s| {
                     press(s);
                 })
                 .on_close(move |s| {
-                    access(s).remote.picker_open = false;
+                    access(s).picker().picker_open = false;
                 })
                 .on_choose_index(move |s, index, _, _| {
                     if let Some(target) = targets_for_choose.get(index).cloned() {
-                        access(s).select_target(&mut shared.borrow_mut(), target);
+                        access(s).choose(&mut shared.borrow_mut(), target);
                     }
                 }),
             layers,
@@ -487,18 +507,18 @@ impl State {
                     event.key == rune::Key::Enter
                         && event.mods == rune::Mods::default()
                         && !tx.key_repeat()
-                        && !access(s).remote.picker_open
-                        && tx.focused() == Some("opencode-server-trigger")
+                        && !access(s).picker().picker_open
+                        && tx.focused() == Some(trigger_key.as_str())
                         && toggle(s)
                 })
                 .child(chrome::picker_row(title, None, trigger)),
         ))
     }
 
-    pub(super) fn status_card_view<S: 'static>(
+    pub(in crate::settings) fn status_card_view<S: 'static, P: ServerPicker + 'static>(
         &self,
         prefs: &Preferences,
-        access: fn(&mut S) -> &mut super::Status,
+        access: fn(&mut S) -> &mut P,
     ) -> El {
         let admission = self.admission.unwrap_or(Admission::Admitting);
         let (message_key, is_error, can_retry) = match admission {
@@ -530,7 +550,7 @@ impl State {
                         t("settings.opencode.update.retry"),
                         disabled,
                         move |s: &mut S| {
-                            access(s).retry_remote();
+                            access(s).retry();
                         },
                     )
                     .key("opencode-remote-retry"),

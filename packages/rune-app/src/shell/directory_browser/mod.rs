@@ -91,6 +91,7 @@ pub(crate) struct Browser {
     create_request_id: u64,
     create_in_flight: Option<CreateInFlight>,
     return_focus: Option<String>,
+    anchor: Option<String>,
     pending_restore_focus: Option<String>,
     on_select: Option<SelectCallback>,
     viewport: (f32, f32),
@@ -118,6 +119,7 @@ impl Browser {
         self.create_error = None;
         self.create_in_flight = None;
         self.return_focus = None;
+        self.anchor = None;
         self.pending_restore_focus = None;
         self.on_select = None;
     }
@@ -261,6 +263,14 @@ pub(crate) fn open_with_callback(
             None => prior,
         }
     };
+    let anchor = if on_select.is_none() && crate::shell::launcher_replaces_project(s) {
+        s.screen.launcher().map(|l| match &l.saved_server {
+            Some(server) => format!("launcher-saved-server-{}-row", server.profile.id),
+            None => "browse-row".to_owned(),
+        })
+    } else {
+        None
+    };
     Panels::dismiss_outside(s, tx);
     let scope = s.input_scope.clone();
     let seed = initial_path
@@ -277,6 +287,7 @@ pub(crate) fn open_with_callback(
     browser.path_input.focused = true;
     browser.ignore_pointer_hover = true;
     browser.return_focus = return_focus;
+    browser.anchor = anchor;
     browser.on_select = on_select;
     let fallback_on_error = seed.is_some();
     start_load(s, seed, fallback_on_error);
