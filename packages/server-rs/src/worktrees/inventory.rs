@@ -1,6 +1,6 @@
 //! The checkout inventory: `git worktree list` joined to native projects, cached for event routing.
 mod cache;
-mod config;
+pub(crate) mod config;
 mod layout;
 mod scan;
 mod timing;
@@ -20,9 +20,9 @@ pub(super) use cache::{
 pub(crate) use config as config_watch;
 use futures_util::future::BoxFuture;
 pub use layout::readable_checkout;
-pub(super) use layout::{CONFIG_CHANGED_ERROR, inventory_read, precheck_root, probe_root_checkout_with_pre};
+pub(super) use layout::{CONFIG_CHANGED_ERROR, inventory_read};
 pub(crate) use layout::{Physical, RootCheckout, probe_root_checkout};
-use layout::{checkout, config_changed_error, git_layout_gone};
+use layout::{checkout, config_changed_error, git_layout_gone, precheck_root, probe_root_checkout_with_pre};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
