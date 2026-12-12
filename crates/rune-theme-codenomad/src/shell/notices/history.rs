@@ -228,7 +228,8 @@ pub fn history<S: 'static>(
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .children(body_items),
+                .children(body_items)
+                .hover_scrollbar(),
         )
         .elevation(crate::window_frame::WindowElevation::Floating)
         .build();

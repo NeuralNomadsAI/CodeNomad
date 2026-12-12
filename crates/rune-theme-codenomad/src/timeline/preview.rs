@@ -83,7 +83,8 @@ pub fn surface(
                 })
                 .on_scroll_offset(on_scroll)
                 .pad(Space::Md)
-                .child(content),
+                .child(content)
+                .hover_scrollbar(),
             0.0,
         )
         .anchored_fit(marker, Side::Left, Align::Center, t.space(Space::Xs).px()),

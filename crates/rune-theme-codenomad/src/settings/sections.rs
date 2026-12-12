@@ -255,7 +255,7 @@ pub fn code_editor<S: 'static>(
         .width(None)
         .rows(24)
         .max_height(540.0)
-        .scroll_bar(true)
+        .scroll_bar_styled(crate::layout::scroll_bar_style())
         .disabled(disabled)
         .on_edit(on_edit)
         .on_change(on_change)

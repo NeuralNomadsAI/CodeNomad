@@ -17,17 +17,31 @@ pub struct SearchHighlights<'a> {
     pub active: Option<usize>,
 }
 
-pub fn hold_source(key: &str, version: impl std::hash::Hash, build: impl FnOnce() -> El) -> El {
+pub fn hold_source(
+    key: &str,
+    wrap: bool,
+    version: impl std::hash::Hash,
+    build: impl FnOnce() -> El,
+) -> El {
     #[cfg(target_arch = "wasm32")]
     let version = (syntax::web_ready_generation(), version);
     rune::memo(
-        key,
+        // Memo sets the root key. Search and restoration must target the
+        // scrollable child, not its overlay container.
+        format!("{key}-scroll-area"),
         (
             crate::layout::appearance_key(),
             rune::text::font_epoch(),
             version,
         ),
-        build,
+        || {
+            let view = build().key(key);
+            if wrap {
+                view.hover_scrollbar()
+            } else {
+                view.hover_scrollbars_xy()
+            }
+        },
     )
 }
 
@@ -489,6 +503,7 @@ fn markdown_style(dark: bool) -> Box<MarkdownStyle> {
 pub fn markdown<S: 'static>(
     dark: bool,
     text: &str,
+    viewport_width: Option<f32>,
     diagram_label: &'static str,
     details_label: &str,
     details_state: DetailsState,
@@ -514,10 +529,15 @@ pub fn markdown<S: 'static>(
                 image.clone(),
             );
             let source = crate::markdown::file_markdown(text);
+            let mut style = markdown_style(dark);
+            if let Some(width) = viewport_width {
+                *style = (*style)
+                    .text_width((width - 2.0 * tokens(dark).space(Space::Lg).px()).max(1.0));
+            }
             crate::markdown::render_document_markdown(
                 dark,
                 source.as_ref(),
-                *markdown_style(dark),
+                *style,
                 diagram_label,
                 open,
                 std::rc::Rc::new(move |index: usize, src: &str| wrap((section, index), src)),
@@ -637,6 +657,7 @@ mod mermaid_tests {
                     markdown(
                         false,
                         md,
+                        None,
                         "Mermaid diagram",
                         "Details",
                         DetailsState::default(),

@@ -22,6 +22,7 @@ pub enum ManualScroll {
 }
 
 pub fn scroll_list(list: El, on_manual_scroll: impl Fn(ManualScroll) + Clone + 'static) -> El {
+    use crate::layout::Layout;
     let on_wheel = on_manual_scroll.clone();
     popover::fit_scroll(list)
         .key(LIST_KEY)
@@ -37,6 +38,7 @@ pub fn scroll_list(list: El, on_manual_scroll: impl Fn(ManualScroll) + Clone + '
                 on_manual_scroll(ManualScroll::OffsetChanged);
             }
         })
+        .hover_scrollbar()
 }
 
 pub const COMMAND_LINES: Icon = Icon {

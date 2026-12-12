@@ -499,6 +499,7 @@ fn reader_content(s: &State) -> El {
                     field.unwrap_or_else(|| {
                         theme::hold_source(
                             "file-source-scroll",
+                            wrap,
                             (
                                 &target.path,
                                 text,
@@ -557,6 +558,7 @@ fn reader_content(s: &State) -> El {
                                 .child(theme::markdown(
                                     dark,
                                     text,
+                                    view_width,
                                     t("markdown.mermaid.diagram"),
                                     t("rune.details"),
                                     ui.presentation.details.clone(),
@@ -605,6 +607,7 @@ fn reader_content(s: &State) -> El {
                         }
                         false
                     })
+                    .hover_scrollbar()
                 }
             }
         };

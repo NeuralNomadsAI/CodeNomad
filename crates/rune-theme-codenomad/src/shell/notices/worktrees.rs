@@ -234,7 +234,7 @@ pub fn delete_dialog<S: 'static>(
             }
             list = list.child(item);
         }
-        body = body.child(list);
+        body = body.child(list.hover_scrollbar());
     }
 
     if can_force {
@@ -292,7 +292,8 @@ pub fn delete_dialog<S: 'static>(
                             .text_role(TextRole::Small)
                             .color(t.color("text-muted"))
                             .wrap_anywhere(),
-                    ),
+                    )
+                    .hover_scrollbar(),
             )
             .child(
                 row()
@@ -332,7 +333,7 @@ pub fn delete_dialog<S: 'static>(
         .shrink_content()
         .min_height_px(0.0)
         .header(header)
-        .child(body)
+        .child(body.hover_scrollbar())
         .footer(footer)
         .elevation(WindowElevation::Overlay)
         .build_for(dark)

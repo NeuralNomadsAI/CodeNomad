@@ -510,6 +510,7 @@ pub fn status_card(title: &str, detail: Option<&str>, actions: Vec<El>) -> El {
                 .pad(Space::Lg)
                 .child(card.build()),
         )
+        .hover_scrollbar()
 }
 
 /// Compact summary card showing the element targeted by a preview comment (tag/label + optional
@@ -678,7 +679,8 @@ pub fn sidecar_picker_body(rows: impl IntoIterator<Item = El>, footer: Option<El
                 .shrink()
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .children(rows),
+                .children(rows)
+                .hover_scrollbar(),
         )
         .children(footer)
 }

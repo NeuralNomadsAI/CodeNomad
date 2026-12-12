@@ -55,6 +55,7 @@ impl InnerScrollRegion {
 }
 
 pub(crate) fn inner_scroller(el: El, has_horizontal_child: bool) -> El {
+    use rune_theme_codenomad::layout::Layout;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     let pos = Arc::new([
@@ -86,6 +87,7 @@ pub(crate) fn inner_scroller(el: El, has_horizontal_child: bool) -> El {
         }
         false
     })
+    .hover_scrollbar()
 }
 
 pub(crate) fn inner_diff_scroller(el: El, can_x: bool, can_y: bool) -> El {

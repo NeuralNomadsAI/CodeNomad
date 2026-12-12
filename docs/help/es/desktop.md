@@ -88,6 +88,8 @@ En macOS, borrar un perfil deja intactos su almacén WebKit gestionado por el si
 
 ## Zoom y geometría de paneles {#zoom-panels}
 
+Pasa el puntero sobre el contenido que no cabe para ver la barra de desplazamiento. En una tabla Markdown ancha, arrastra la barra inferior para ver las demás columnas sin mover la conversación.
+
 1. Usa **Ver → Acercar**, **Alejar** o **Tamaño real** (`Ctrl++`, `Ctrl+-`, `Ctrl+0` en Windows y Linux; `Cmd++`, `Cmd+-`, `Cmd+0` en macOS).
 2. Usa **Panel izquierdo** y **Panel derecho** en las esquinas fijas de la cabecera exterior para alternar paneles. Fija/desfija los cajones cuando la disposición lo permita.
 3. Si los controles ya no caben, reduce el zoom o ensancha la ventana; las disposiciones estrechas trasladan controles a menús y cierran los paneles que ya no caben.

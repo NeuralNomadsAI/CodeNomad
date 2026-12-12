@@ -242,7 +242,8 @@ pub fn popup<S: 'static>(
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(rows),
+                .child(rows)
+                .hover_scrollbar(),
         );
     let pop = rune_kit::popover::anchored(
         &crate::kit(dark),

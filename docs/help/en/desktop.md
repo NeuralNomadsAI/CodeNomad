@@ -88,6 +88,8 @@ On macOS, deleting a profile leaves its system-managed WebKit store and website 
 
 ## Zoom and panel geometry {#zoom-panels}
 
+Hover over overflowing content to reveal its scrollbar. For a wide Markdown table, drag the bar along the bottom to see the other columns without moving the conversation.
+
 1. Use **View → Zoom In**, **Zoom Out** or **Actual Size** (`Ctrl++`, `Ctrl+-`, `Ctrl+0` on Windows and Linux; `Cmd++`, `Cmd+-`, `Cmd+0` on macOS).
 2. Use **Left panel** and **Right panel** at the fixed outer header corners to toggle panels. Pin/unpin drawers when that layout permits it.
 3. If controls no longer fit, reduce zoom or widen the window; narrow layouts move controls into menus and close panels that no longer fit.

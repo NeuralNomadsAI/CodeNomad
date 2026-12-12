@@ -196,7 +196,10 @@ pub fn hinted_literal_field(edit: &TextEdit, hint: &str) -> rune_kit::TextInput 
     literal_field(edit).placeholder(hint)
 }
 pub fn textarea(edit: &TextEdit) -> rune_kit::TextArea {
-    rune_kit::TextArea::new(edit).width(None).auto_grow(1, 1)
+    rune_kit::TextArea::new(edit)
+        .width(None)
+        .auto_grow(1, 1)
+        .scroll_bar_styled(scroll_bar_style())
 }
 pub fn hinted_textarea(edit: &TextEdit, hint: &str) -> rune_kit::TextArea {
     textarea(edit).placeholder(hint).auto_grow(1, 6)
@@ -445,7 +448,7 @@ pub fn composer_field_with_status(
     }
     let mut box_el = rune::col()
         .w_full()
-        .child(field)
+        .child(field.hover_scrollbar())
         .fill(t.color("surface-field"));
     if let Some((top, height)) = stack_caret_pin {
         box_el = box_el.child(caret_pin("stack-caret-pin", top, height));
@@ -653,6 +656,26 @@ pub fn transcript_rows_with_mode<S: 'static>(
     }
 }
 
+/// Overlay scrollbars surface on viewport hover or scroll. Empty track space
+/// stays available to controls at the edge of the viewport.
+pub fn scroll_bar_style() -> rune_kit::ScrollBarStyle {
+    let t = tokens(dark());
+    rune_kit::ScrollBarStyle::scroll_view(&kit(dark()))
+        .thumb(t.color("scrollbar-thumb"))
+        .thumb_hover(t.color("scrollbar-thumb-hover"))
+        .inside()
+        .thumb_only()
+}
+
+/// Match Kit's wrapper when scrolling is switched off, retaining descendant IDs.
+#[track_caller]
+pub(crate) fn plain_scroll_area(viewport: El) -> El {
+    let site = std::panic::Location::caller();
+    let (_, _, area, viewport) =
+        viewport.wrap_scroll_area((site.file(), site.line(), site.column()));
+    area.child(viewport)
+}
+
 /// Wraps a vertical scroll viewport with a thin always-visible scrollbar matching Solid
 /// `--scrollbar-thumb` / `--scrollbar-thumb-hover` (BA17).
 #[track_caller]
@@ -693,19 +716,27 @@ fn composer_bounds<S>(editor: El, minimum: f32, scroll_stack: Option<&rune::Cx<S
         cx.layout_size("composer")
             .is_none_or(|size| size[1] <= MAX_HEIGHT)
     }) {
-        return rune::col()
-            .key("scroll")
-            .w_full()
-            .min_h(minimum)
-            .max_h(MAX_HEIGHT)
-            .child(editor);
+        return plain_scroll_area(
+            rune::col()
+                .key("scroll")
+                .w_full()
+                .min_h(minimum)
+                .max_h(MAX_HEIGHT)
+                .child(editor),
+        );
     }
     // The editor owns the whole painted space, including blank lines above the minimum.
     rune::auto_grow(editor, 1, usize::MAX)
         .min_h(minimum)
         .max_h(MAX_HEIGHT)
+        .hover_scrollbar()
 }
 pub trait Layout {
+    /// Apply last, after the viewport key, children and scroll observers.
+    #[track_caller]
+    fn hover_scrollbar(self) -> El;
+    #[track_caller]
+    fn hover_scrollbars_xy(self) -> El;
     fn locale_direction(self, locale: &str) -> Self;
     fn literal_direction(self) -> Self;
     fn content_direction(self) -> Self;
@@ -1674,6 +1705,15 @@ mod tests {
     }
 }
 impl Layout for El {
+    fn hover_scrollbar(self) -> El {
+        rune_kit::ScrollBar::scroll_bar_styled(self, scroll_bar_style())
+    }
+
+    fn hover_scrollbars_xy(self) -> El {
+        let style = scroll_bar_style();
+        rune_kit::ScrollBar::scroll_bars_xy_styled(self, style, style.horizontal())
+    }
+
     fn locale_direction(self, locale: &str) -> Self {
         self.dir(if crate::catalogue::direction(locale) == "rtl" {
             rune::Direction::Rtl

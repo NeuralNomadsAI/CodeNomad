@@ -88,6 +88,8 @@ Unter macOS bleiben beim Löschen eines Profils dessen systemverwalteter WebKit-
 
 ## Zoom und Panel-Geometrie {#zoom-panels}
 
+Bewegen Sie den Mauszeiger über Inhalte, die nicht ganz ins Panel passen, um die Bildlaufleiste einzublenden. Ziehen Sie bei breiten Markdown-Tabellen die untere Leiste, um weitere Spalten zu sehen, ohne die Unterhaltung zu verschieben.
+
 1. Verwenden Sie **Ansicht → Vergrößern**, **Verkleinern** oder **Originalgröße** (`Ctrl++`, `Ctrl+-`, `Ctrl+0` unter Windows und Linux; `Cmd++`, `Cmd+-`, `Cmd+0` unter macOS).
 2. Verwenden Sie **Linke Seitenleiste** und **Rechte Seitenleiste** an den festen äußeren Kopfecken zum Umschalten. Heften/lösen Sie Schubladen, soweit das Layout dies erlaubt.
 3. Passen Bedienelemente nicht mehr, verringern Sie den Zoom oder verbreitern das Fenster; schmale Layouts verschieben Bedienelemente in Menüs und schließen Panels, die nicht mehr passen.

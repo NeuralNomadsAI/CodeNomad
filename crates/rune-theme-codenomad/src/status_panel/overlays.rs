@@ -1,4 +1,4 @@
-use crate::{Space, TextRole, kit, layout, tokens};
+use crate::{Space, TextRole, kit, layout, layout::Layout, tokens};
 use rune::{El, Key, Mods, Span, Tx, col, text};
 use rune_kit::{Placement, popover};
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -177,7 +177,11 @@ fn hint(
             .border(1.0, t.color("border-base"))
             .border_layout()
             .radius(0.0)
-            .child(popover::fit_scroll(paragraphs).key(format!("{content_key}-scroll")))
+            .child(
+                popover::fit_scroll(paragraphs)
+                    .key(format!("{content_key}-scroll"))
+                    .hover_scrollbar(),
+            )
             .on_hover_change_any(move |inside, _| {
                 set_active(&mut hover.0.borrow_mut().surface_hover, &hover_key, inside);
             });

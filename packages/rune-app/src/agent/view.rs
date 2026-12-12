@@ -725,7 +725,8 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
                                     tx.live_only();
                                 }
                             },
-                        )),
+                        ))
+                        .hover_scrollbar(),
                     crate::chat::reading::HOVER_PENDING_FIELDS,
                 ))
                 .child(footer.key("pending-actions"));

@@ -348,7 +348,8 @@ pub fn transcript_popup<S: 'static>(
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(content),
+                .child(content)
+                .hover_scrollbar(),
         )
         .build_surface_for(dark)
         .focus_return(trigger)

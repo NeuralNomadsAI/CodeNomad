@@ -150,7 +150,7 @@ pub fn view<S: 'static>(
     let window = WindowFrame::new(title)
         .key(key)
         .header(header)
-        .child(scroll_body)
+        .child(scroll_body.hover_scrollbar())
         .build_surface_for(dark)
         .absolute(left, top)
         .unmirrored()

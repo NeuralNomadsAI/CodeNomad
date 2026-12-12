@@ -140,6 +140,7 @@ pub fn model_visibility_list(label: &str, rows: impl IntoIterator<Item = El>) ->
         .border(1.0, t.color("border-base"))
         .fill(t.color("surface-canvas"))
         .children(rows)
+        .hover_scrollbar()
 }
 
 /// Single model visibility checkbox row.

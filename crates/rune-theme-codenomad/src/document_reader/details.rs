@@ -504,6 +504,7 @@ mod tests {
                     super::super::markdown::<DetailsState>(
                         false,
                         SOURCE,
+                        None,
                         "Diagram",
                         "Details",
                         state.clone(),

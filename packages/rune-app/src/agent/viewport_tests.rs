@@ -31,6 +31,13 @@ fn settle(rt: &mut Runtime<State>) {
         rt.frame(0.02);
     }
 }
+fn composer_element(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.path.contains("/composer/") && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing composer {key}"))
+}
+
 fn visible(rt: &Runtime<State>, key: &str) {
     let node = rt
         .elements()
@@ -190,16 +197,8 @@ fn permissions_keep_actions_visible_and_reason_reachable_across_viewports() {
                     s.draft.replace_text(&long);
                 });
                 settle(&mut rt);
-                let editor = rt
-                    .elements()
-                    .into_iter()
-                    .find(|node| node.path.ends_with("/composer/scroll/input"))
-                    .unwrap();
-                let viewport = rt
-                    .elements()
-                    .into_iter()
-                    .find(|node| node.path.ends_with("/composer/scroll"))
-                    .unwrap();
+                let editor = composer_element(&rt, "input");
+                let viewport = composer_element(&rt, "scroll");
                 assert!(editor.rect[3] > 320.0, "fixture must overflow the editor");
                 assert!(
                     viewport.rect[3] <= 320.0,
@@ -1957,11 +1956,8 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     assert_eq!(rt.state.draft.range(), (0, 0));
     let (scroll_top_f3, scroll_max_f3) = rt.state.tool_diff_preferences.composer_scroll.get();
     let comp_f3 = element_rect(&rt, "composer");
-    let caret_f3 = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.ends_with("/composer/scroll/input"))
-        .and_then(|e| e.caret)
+    let caret_f3 = composer_element(&rt, "input")
+        .caret
         .expect("focused composer input must expose a drawn caret on Ctrl+Home frame");
     assert!(
         scroll_max_f3 > 80.0
@@ -1973,11 +1969,8 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     settle(&mut rt);
     let (scroll_top, scroll_max_20) = rt.state.tool_diff_preferences.composer_scroll.get();
     let comp_20 = element_rect(&rt, "composer");
-    let caret_20 = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.ends_with("/composer/scroll/input"))
-        .and_then(|e| e.caret)
+    let caret_20 = composer_element(&rt, "input")
+        .caret
         .expect("focused composer input must expose a drawn caret");
     assert!(
         scroll_max_20 > 80.0
@@ -2046,11 +2039,8 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
         stack_28[3] <= 30.0,
         "expected ~28px stack, got {stack_28:?}"
     );
-    let caret_28 = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.ends_with("/composer/scroll/input"))
-        .and_then(|e| e.caret)
+    let caret_28 = composer_element(&rt, "input")
+        .caret
         .expect("focused composer input must expose a drawn caret");
     assert!(
         caret_28[1] >= stack_28[1] - 1.0
@@ -2063,11 +2053,8 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     settle(&mut rt);
     let end_len = rt.state.draft.text.len();
     assert_eq!(rt.state.draft.range(), (end_len, end_len));
-    let caret_end_28 = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.ends_with("/composer/scroll/input"))
-        .and_then(|e| e.caret)
+    let caret_end_28 = composer_element(&rt, "input")
+        .caret
         .expect("focused composer input must expose a drawn caret after Ctrl+End");
     assert!(
         caret_end_28[1] >= stack_28[1] - 1.0
@@ -2079,11 +2066,8 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     rt.key_up(ctrl_home);
     settle(&mut rt);
     assert_eq!(rt.state.draft.range(), (0, 0));
-    let caret_home_28 = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.ends_with("/composer/scroll/input"))
-        .and_then(|e| e.caret)
+    let caret_home_28 = composer_element(&rt, "input")
+        .caret
         .expect("focused composer input must expose a drawn caret after Ctrl+Home");
     assert!(
         caret_home_28[1] >= stack_28[1] - 1.0
@@ -2107,11 +2091,8 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     rt.ime(rune::Ime::Preedit(preedit, Some((end, end)), vec![]));
     settle(&mut rt);
     let stack_ime = element_rect(&rt, "session-stack");
-    let caret_ime = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.ends_with("/composer/scroll/input"))
-        .and_then(|e| e.caret)
+    let caret_ime = composer_element(&rt, "input")
+        .caret
         .expect("focused composer input must expose a drawn caret during IME preedit");
     assert!(
         caret_ime[1] >= stack_ime[1] - 1.0
@@ -2159,11 +2140,8 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     settle(&mut rt);
     assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (0, len_inv));
     let stack_inv = element_rect(&rt, "session-stack");
-    let caret_inv = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.ends_with("/composer/scroll/input"))
-        .and_then(|e| e.caret)
+    let caret_inv = composer_element(&rt, "input")
+        .caret
         .expect("focused composer must expose drawn caret after Select All inversion");
     assert!(
         caret_inv[1] >= stack_inv[1] - 1.0
@@ -2197,11 +2175,8 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     assert_eq!(rt.state.draft.text, "abcd\nefgh");
     assert_eq!((rt.state.draft.anchor, rt.state.draft.focus), (9, 9));
     let stack_same = element_rect(&rt, "session-stack");
-    let caret_same = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.ends_with("/composer/scroll/input"))
-        .and_then(|e| e.caret)
+    let caret_same = composer_element(&rt, "input")
+        .caret
         .expect("focused composer must expose drawn caret after same-length newline replacement");
     assert!(
         caret_same[1] >= stack_same[1] - 1.0
@@ -2719,11 +2694,8 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
         "Tab navigation must reach the composer on a 56px session-stack"
     );
     let stack_28 = element_rect(&rt, "session-stack");
-    let caret_28 = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.ends_with("/composer/scroll/input"))
-        .and_then(|e| e.caret)
+    let caret_28 = composer_element(&rt, "input")
+        .caret
         .expect("Tab-focused composer must expose a drawn caret");
     assert!(
         caret_28[1] >= stack_28[1] - 1.0

@@ -45,6 +45,7 @@ pub fn commit_input<S: 'static>(
         .label(label)
         .placeholder(label)
         .auto_grow(1, 6)
+        .scroll_bar_styled(crate::layout::scroll_bar_style())
         .on_edit(edit)
         .trailing(submit_btn)
         .build(&crate::field_kit(dark))

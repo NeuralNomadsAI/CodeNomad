@@ -151,7 +151,8 @@ pub fn shell(
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(container);
+        .child(container)
+        .hover_scrollbar();
     col()
         .key("launcher-home-root")
         .full_width()

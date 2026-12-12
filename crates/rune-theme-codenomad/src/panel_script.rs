@@ -120,6 +120,7 @@ pub fn field<S: 'static>(
         .label(label)
         .placeholder(placeholder)
         .auto_grow(rows, rows.max(12))
+        .scroll_bar_styled(layout::scroll_bar_style())
         .read_only(disabled)
         .on_edit(bind)
         .on_change(changed)

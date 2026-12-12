@@ -1,4 +1,5 @@
 //! Floating anchored model, agent, and thinking picker popovers matching Solid selectors.
+use crate::layout::Layout;
 use crate::{
     Space, TextRole, kit, layout,
     search_field::SearchField,
@@ -77,7 +78,7 @@ fn searchable_picker_popover<S: 'static>(
         .max_h(LIST_MAX_HEIGHT)
         .min_h(0.0)
         .shrink()
-        .child(popover::fit_scroll(list).key(list_key));
+        .child(popover::fit_scroll(list).key(list_key).hover_scrollbar());
 
     let width = clamped_popover_width(POPOVER_WIDTH, viewport_width);
     let min_width = POPOVER_MIN_WIDTH.min(width);
@@ -295,7 +296,11 @@ pub fn thinking_picker_popover<S: 'static>(
         .min_h(0.0)
         .shrink()
         .padding(t.space(Space::Xs).px())
-        .child(popover::fit_scroll(list).key("thinking-list"));
+        .child(
+            popover::fit_scroll(list)
+                .key("thinking-list")
+                .hover_scrollbar(),
+        );
 
     let max_width = clamped_popover_width(320.0, viewport_width);
     let min_width = 200.0_f32.min(max_width);

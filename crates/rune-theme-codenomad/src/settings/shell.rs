@@ -182,7 +182,8 @@ pub fn authentication_dialog_with_dismiss<S: 'static>(
         .children(target_label.map(|label| text(label).wrap().key("direct-recovery-target")))
         .children(fields)
         .children(error)
-        .child(crate::button::modal_footer(actions));
+        .child(crate::button::modal_footer(actions))
+        .hover_scrollbar();
     let modal = WindowFrame::new(title)
         .key("direct-recovery-dialog")
         .width_px(width)
@@ -245,7 +246,7 @@ pub fn modal_dialog<S: 'static>(
             .min_height_px(0.0)
             .max_width_px(modal_width)
             .header(header)
-            .child(scroll_body)
+            .child(scroll_body.hover_scrollbar())
             .build_surface_for(dark)
             .modal_tx(true, dismiss)
             .modal_click_outside(false),
@@ -288,7 +289,8 @@ pub fn embedded_section<S: 'static>(
                     stick_bottom: false,
                 })
                 .pad(Space::Md)
-                .child(body),
+                .child(body)
+                .hover_scrollbar(),
         )
         .modal(true, close)
         .modal_click_outside(false)
@@ -367,7 +369,8 @@ pub fn narrow_pane(section: &str, header: El, children: impl IntoIterator<Item =
                 })
                 .px(t.space(Space::Md).px())
                 .py(t.space(Space::Md).px())
-                .children(children),
+                .children(children)
+                .hover_scrollbar(),
         )
 }
 
@@ -444,7 +447,8 @@ pub fn pane(section: &str, title: &str, children: impl IntoIterator<Item = El>) 
                 })
                 .px(t.space(Space::Lg).px())
                 .py(t.space(Space::Md).px())
-                .children(children),
+                .children(children)
+                .hover_scrollbar(),
         )
 }
 

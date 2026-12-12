@@ -278,10 +278,27 @@ fn prose_markdown_frames(
 ) -> El {
     (*md)
         .code_wrap(wrapped)
-        .code_frame(frame)
+        .code_frame(move |card, code| frame(fence_viewport(card, code.wrapped), code))
         .diff_frame(diff_frame)
         .quote_frame(blockquote_frame(dark))
         .build(kit)
+}
+
+// Kit owns the highlighted code and selection. Its internal horizontal
+// scroller is private, so let it take its natural width inside our viewport.
+fn fence_viewport(card: El, wrapped: bool) -> El {
+    use rune_kit::ScrollBar;
+    let viewport = rune::col().key("code-viewport").w_full();
+    if wrapped {
+        // A scroll_x parent measures its children at max-content width even
+        // with w_full. Keep the same path while restoring the width constraint.
+        crate::layout::plain_scroll_area(viewport.child(rune::col().w_full().child(card)))
+    } else {
+        viewport
+            .scroll_x()
+            .child(rune::col().min_w_frac(1.0).child(card))
+            .scroll_bar_styled(crate::layout::scroll_bar_style().horizontal())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -311,7 +328,10 @@ pub(crate) fn render_document_markdown<S: 'static>(
                 .scroll_wide(true)
                 .code_wrap(move |index, src| wrap(index + code_offset, src))
                 .code_frame(move |body, code| {
-                    rune::col().w_full().child(code_header(code)).child(body)
+                    rune::col()
+                        .w_full()
+                        .child(code_header(code))
+                        .child(fence_viewport(body, code.wrapped))
                 })
                 .quote_frame(blockquote_frame(dark))
                 .on_link_tx(move |state, href, tx| open(state, href, tx))
@@ -362,6 +382,7 @@ pub fn prose_with_images<S: 'static>(
 ) -> El {
     prose_with_images_and_bare_paths(
         source,
+        None,
         streaming,
         truncated,
         highlight,
@@ -383,6 +404,7 @@ pub fn prose_with_images<S: 'static>(
 #[allow(clippy::too_many_arguments)]
 pub fn prose_with_images_and_bare_paths<S: 'static>(
     source: &str,
+    text_width: Option<f32>,
     streaming: bool,
     truncated: bool,
     highlight: bool,
@@ -401,7 +423,10 @@ pub fn prose_with_images_and_bare_paths<S: 'static>(
 ) -> El {
     let dark = dark();
     let kit = &*kit(dark);
-    let style = prose_style(kit, dark, highlight);
+    let mut style = prose_style(kit, dark, highlight);
+    if let Some(width) = text_width {
+        *style = (*style).text_width(width);
+    }
     let normalized = literal_breaks_with_images(source, truncated, fallback_label);
     let source = match bare_path_link {
         Some(resolve) => bare_paths::rewrite_markdown(&normalized, resolve).into_owned(),

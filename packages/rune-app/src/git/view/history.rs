@@ -99,5 +99,9 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         body =
             body.child(theme::note(t("instanceInfo.loading"), "status").key("git-history-loading"));
     }
-    col().full_width().remaining().child(filter_bar).child(body)
+    col()
+        .full_width()
+        .remaining()
+        .child(filter_bar)
+        .child(body.hover_scrollbar())
 }

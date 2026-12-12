@@ -143,6 +143,7 @@ pub fn model_bars(items: impl IntoIterator<Item = El>) -> El {
         .separate(Space::Xs)
         .border(1.0, t.color("border-base"))
         .children(items)
+        .hover_scrollbar()
 }
 
 pub fn model_bar(model: &str, steps: String, fraction: f32, name: String) -> El {

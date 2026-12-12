@@ -304,5 +304,8 @@ fn image_diff(ui: &Ui, path: &str, split: bool) -> El {
             side.full_width()
         });
     }
-    theme::scroll().key("git-image-diff").child(body)
+    theme::scroll()
+        .key("git-image-diff")
+        .child(body)
+        .hover_scrollbar()
 }

@@ -66,6 +66,7 @@ fn view(snapshot: &Snapshot, cx: &mut Cx<Snapshot>) -> El {
                 stick_bottom: false,
             })
             .child(rune_theme_codenomad::settings::log_block(&snapshot.tree))
+            .hover_scrollbar()
     })
     .locale_direction(snapshot.locale)
 }

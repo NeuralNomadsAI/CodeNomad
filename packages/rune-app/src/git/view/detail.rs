@@ -93,5 +93,5 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         body =
             body.child(theme::note(t("instanceInfo.loading"), "status").key("git-detail-loading"));
     }
-    body
+    body.hover_scrollbar()
 }

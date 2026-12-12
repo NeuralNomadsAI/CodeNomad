@@ -470,6 +470,7 @@ pub fn view<S: 'static>(
     };
     let mut view = rune_kit::diff::DiffView::new(get, get_mut)
         .key(key)
+        .scroll_bar_styled(crate::layout::scroll_bar_style())
         .code_font(code_font)
         .syntax_theme(diff_syntax_theme(&k))
         .labels(diff_labels(locale));

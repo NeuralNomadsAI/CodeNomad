@@ -46,6 +46,7 @@ pub fn list(
             stick_bottom: false,
         })
         .children(rows)
+        .hover_scrollbar()
 }
 
 /// Single-line square `--surface-field` address bar with an integrated Go (`→`) icon button

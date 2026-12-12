@@ -3,7 +3,7 @@
 
 use crate::{Space, kit, layout, tokens};
 use rune::{Color, El, TextStyle, Transition, col, el, icon, row, text};
-use rune_kit::{Kit, Placement, popover, scroll_bar};
+use rune_kit::{Kit, Placement, ScrollBar, popover};
 
 pub(crate) const DISABLED_OPTION_OPACITY: f32 = 0.5;
 pub(crate) const DISABLED_TRIGGER_OPACITY: f32 = 0.55;
@@ -42,16 +42,12 @@ pub(crate) fn overlay_surface(key: impl Into<String>, label: &str) -> El {
 
 /// Shared scrollable viewport for listbox rows (`{key}-scroll-area` with scrollbar & edge fade).
 pub(crate) fn scroll_viewport(key: &str, rows: El) -> El {
-    let k = kit(layout::dark());
-    scroll_bar(
-        &k,
-        &format!("{key}-scroll-area"),
-        "scroll",
-        popover::fit_scroll(rows),
-    )
-    .w_full()
-    .shrink()
-    .min_h(0.0)
+    popover::fit_scroll(rows)
+        .scroll_bar_styled(layout::scroll_bar_style())
+        .key(format!("{key}-scroll-area"))
+        .w_full()
+        .shrink()
+        .min_h(0.0)
 }
 
 /// Elevates and anchors an overlay surface to `anchor_key`, optionally constrained to `anchor_bounds`.

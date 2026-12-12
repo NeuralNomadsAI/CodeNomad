@@ -55,7 +55,7 @@ fn centered_modal<S: 'static>(
         .width_px(width)
         .min_height_px(0.0)
         .max_height_px(max_h)
-        .child(scroll_body)
+        .child(scroll_body.hover_scrollbar())
         .build_surface()
         .focus_group()
         .focusable(true)

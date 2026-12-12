@@ -264,6 +264,7 @@ fn unified_markdown_style_matches_solid_values() {
                     document_reader::markdown::<()>(
                         is_dark,
                         &format!("{HEADINGS_MD}\n\n> Reader quote\n\n```rust\nlet x = 1;\n```"),
+                        None,
                         "Diagram",
                         "Details",
                         document_reader::DetailsState::default(),

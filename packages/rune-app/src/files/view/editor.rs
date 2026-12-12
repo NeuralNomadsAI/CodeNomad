@@ -76,6 +76,7 @@ pub(super) fn source(
     }
     Some(theme::hold_source(
         &scroll_key,
+        wrap,
         (
             std::rc::Rc::as_ptr(&s.input_scope),
             scope,
@@ -166,9 +167,8 @@ pub(super) fn source(
             } else {
                 theme::editor::editor_view(dark, body, shown, wrap, view_width, watch)
             };
-            let view = view
-                .key(scroll_key.as_str())
-                .on_scroll_offset(move |scroll| viewport.observe(scroll.offset, source_layout));
+            let view =
+                view.on_scroll_offset(move |scroll| viewport.observe(scroll.offset, source_layout));
             if editable && projection.is_some() {
                 let save = document_action_tx(s, |ui, _| ui.save_document(ui.document.scope()));
                 view.on_key(move |s, key, tx| {
