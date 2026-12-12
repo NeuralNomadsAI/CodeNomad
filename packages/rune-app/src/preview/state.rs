@@ -200,9 +200,12 @@ pub(crate) struct RemoteContent {
 }
 
 impl SideCarPreview {
+    pub(crate) fn isolated(backend: &Backend) -> bool {
+        backend.client.relayed() || backend.client.pinned_transport()
+    }
+
     pub(crate) fn new(sidecar: SideCar, backend: Backend) -> Self {
-        let remote = (backend.client.relayed() || backend.client.pinned_transport())
-            .then(RemoteContent::default);
+        let remote = Self::isolated(&backend).then(RemoteContent::default);
         let current_url = if remote.is_some() {
             String::new()
         } else {

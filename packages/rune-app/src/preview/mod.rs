@@ -591,20 +591,24 @@ pub(crate) fn open_sidecar_with_backend(
 ) {
     crate::timeline::search::close(s);
     let preview = SideCarPreview::new(sidecar, backend);
-    let request = preview.remote.is_some() && !preview.backend.client.relayed();
     // Only the initial mount gets a layout report at unchanged dimensions.
     s.preview.viewport_bounds = None;
-    show_sidecar(s, preview, request, tx);
+    show_sidecar(s, preview, tx);
     poll_remote_registration(s, tx);
 }
 
-fn show_sidecar(s: &mut State, preview: SideCarPreview, request: bool, tx: &mut Tx) {
+fn show_sidecar(s: &mut State, preview: SideCarPreview, tx: &mut Tx) {
     let url = preview.current_url.clone();
     let key = preview.platform_key();
     if let Some((_, backend, stale)) = s.preview.sidecar_flight.take() {
         s.preview.draining_proxy_flights.push((backend, stale));
     }
-    if request {
+    if preview
+        .remote
+        .as_ref()
+        .is_some_and(|remote| remote.verified)
+        && preview.sidecar.status.is_running()
+    {
         request_sidecar_content(s, &preview);
     }
     release_sidecar(s.preview.active_sidecar.replace(preview));
@@ -640,11 +644,7 @@ fn poll_remote_registration(s: &mut State, tx: &mut Tx) -> bool {
     let Some(active) = &mut s.preview.active_sidecar else {
         return false;
     };
-    let Some(remote) = active
-        .remote
-        .as_mut()
-        .filter(|_| active.backend.client.relayed())
-    else {
+    let Some(remote) = &mut active.remote else {
         return false;
     };
     let Some(result) = remote.registrations.poll(&active.backend, &s.wake, tx) else {
@@ -685,7 +685,7 @@ fn poll_remote_registration(s: &mut State, tx: &mut Tx) -> bool {
     if !running {
         next.error = Some(strings::t("sidecars.open.notRunning").to_owned());
     }
-    show_sidecar(s, next, running, tx);
+    show_sidecar(s, next, tx);
     true
 }
 
@@ -1003,7 +1003,7 @@ fn navigate_session_history_url(s: &mut State, session_id: &str, url: &str, tx: 
 
 pub(crate) fn reload(s: &mut State, tx: &mut Tx) {
     if let Some(sidecar) = &s.preview.active_sidecar {
-        if sidecar.backend.client.relayed() && sidecar.remote_release().is_none() {
+        if sidecar.remote.is_some() && sidecar.remote_release().is_none() {
             refresh_remote_sidecar(s, tx);
         } else if s
             .preview
@@ -1214,7 +1214,14 @@ pub(crate) fn on_sidecar_updated(s: &mut State, owner: Option<&str>, updated: &S
         && active.backend.client_id == owner
         && active.sidecar.id == updated.id
     {
-        active.sidecar = updated.clone();
+        if let Some(remote) = &mut active.remote {
+            // The displayed endpoint belongs to the current capability until revalidation.
+            if &active.sidecar != updated {
+                remote.registrations = Default::default();
+            }
+        } else {
+            active.sidecar = updated.clone();
+        }
     }
 }
 

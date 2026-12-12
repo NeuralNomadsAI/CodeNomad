@@ -393,11 +393,12 @@ pub(super) fn select_destination(s: &mut State, id: &str, tx: &mut Tx) {
     };
     if s.workspace.as_ref().is_some_and(|ui| ui.active == index) {
         crate::shell::Panels::dismiss_outside(s, tx);
-        if !crate::preview::is_active_sidecar(s)
-            && let Some((_, opened)) = s
-                .workspace
-                .as_mut()
-                .and_then(|ui| ui.sidecar_activation.as_mut())
+        if crate::preview::is_active_sidecar(s) {
+            crate::preview::refresh_remote_sidecar(s, tx);
+        } else if let Some((_, opened)) = s
+            .workspace
+            .as_mut()
+            .and_then(|ui| ui.sidecar_activation.as_mut())
         {
             *opened = false;
             poll_sidecar_activation(s, tx);

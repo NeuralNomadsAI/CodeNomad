@@ -243,7 +243,7 @@ impl SideCarsSection {
             self.view(
                 shared,
                 local && local_request,
-                !local || sidecars_allowed,
+                local && sidecars_allowed,
                 access,
             )
         };

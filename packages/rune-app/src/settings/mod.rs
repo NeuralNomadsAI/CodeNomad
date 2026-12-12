@@ -394,7 +394,7 @@ pub(crate) fn take_pending_sidecar_open(
 ) -> Option<(codenomad_client::sidecars::SideCar, Backend)> {
     let mut prefs = s.settings.shared.borrow_mut();
     let pending = prefs.managed_sidecars_mut().take_pending_open()?;
-    let preview_allowed = pending.backend.client.relayed()
+    let preview_allowed = crate::preview::SideCarPreview::isolated(&pending.backend)
         || s.settings.sidecar_host_support.sidecars_allowed(&prefs)
         || {
             #[cfg(any(target_arch = "wasm32", mobile, test))]
@@ -461,8 +461,11 @@ pub(crate) fn can_pick_sidecar(s: &State) -> bool {
     let prefs = s.settings.shared.borrow();
     sidecar_host(s)
         .zip(prefs.sidecars_backend())
-        .is_some_and(|(host, owner)| host.client_id == owner.client_id)
-        && s.settings.sidecar_host_support.sidecars_allowed(&prefs)
+        .is_some_and(|(host, owner)| {
+            host.client_id == owner.client_id
+                && (crate::preview::SideCarPreview::isolated(host)
+                    || s.settings.sidecar_host_support.sidecars_allowed(&prefs))
+        })
 }
 
 /// The SideCars the authenticated host listed in its last successful read, kept current by its

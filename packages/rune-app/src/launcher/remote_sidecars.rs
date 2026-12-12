@@ -30,13 +30,9 @@ pub(crate) fn open_remote_sidecar(
     tx: &mut rune::Tx,
 ) -> bool {
     if let Some(key) = crate::workspace::open_tab_for_remote_sidecar(s, &backend, &sidecar.id) {
-        let already_active = crate::workspace::active_sidecar_tab_key(s).as_ref() == Some(&key);
         crate::workspace::select(s, &key, tx);
         if crate::workspace::active_sidecar_tab_key(s).as_ref() != Some(&key) {
             return false;
-        }
-        if already_active {
-            crate::preview::refresh_remote_sidecar(s, tx);
         }
         remember(s, backend, &sidecar.id);
         return true;

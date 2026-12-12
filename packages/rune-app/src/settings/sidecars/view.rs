@@ -288,11 +288,15 @@ impl SideCarsSection {
                 let open_sidecar = sidecar.clone();
                 let open_shared = shared.clone();
                 let open_binding = row_binding.clone();
+                let preview_allowed = sidecars_allowed
+                    || open_binding.as_ref().is_some_and(|(backend, _, _)| {
+                        crate::preview::SideCarPreview::isolated(backend)
+                    });
                 let open_preview_btn = layout::button(
                     t("sessionPreview.open.confirm"),
-                    !sidecars_allowed || !running || row_busy || open_binding.is_none(),
+                    !preview_allowed || !running || row_busy || open_binding.is_none(),
                     move |_: &mut S| {
-                        if !sidecars_allowed {
+                        if !preview_allowed {
                             return;
                         }
                         let Some((row_backend, row_owner, row_epoch)) = &open_binding else {
