@@ -115,13 +115,13 @@ La vérification d’une branche distante lit directement le dépôt saisi, sans
 
 ## Suivre l’arbre et lire les résultats {#tracking}
 
-Le chevron déplie ou replie les tâches d’une mission. Cliquez sur une ligne pour sélectionner la mission ou la tâche ; les actions de la sélection restent dans l’en-tête. Une mission sans tâche n’a pas de chevron. **Filtrer les missions** filtre le répertoire chargé. Les missions ponctuelles et récurrentes partagent une liste triée par activité récente, avec une exécution programmée en cours en tête.
+Le chevron déplie ou replie les tâches d’une mission. Cliquez sur une ligne pour sélectionner la mission ou la tâche ; les actions de la sélection restent dans l’en-tête. Une mission sans tâche n’a pas de chevron. **Filtrer les missions** filtre les missions à mesure qu’elles se chargent, de la plus récente à la plus ancienne.
 
 L’icône en forme d’œil affiche ou masque **Résumé** dans le lecteur central et suit votre sélection tant qu’elle reste activée. Sélectionnez la mission et choisissez **Ouvrir la conversation** pour son coordinateur, ou sélectionnez une tâche et choisissez **Ouvrir la conversation de la tâche** si l’action est disponible. Le mode conversation suit aussi la sélection. Chaque mode désactive l’autre. Cliquez à nouveau sur le bouton actif pour arrêter le suivi. **Plus d'actions** (⋯) propose les commandes d’interruption, d’enregistrement de configuration et de modification applicables.
 
 La sélection, les sections développées et le lecteur appartiennent à chaque onglet de projet et sont restaurés avec lui. Des onglets ouverts sur le même projet peuvent lire des rapports différents ou garder un rapport dans l’un et la conversation, un fichier ou un aperçu web dans l’autre. Ouvrir ou fermer un lecteur change uniquement cet onglet ; le travail des Missions et les confirmations de lecture des résultats terminés restent partagés dans la fenêtre.
 
-Les missions et tâches suivantes se chargent à l’approche de la fin. Si le chargement des tâches échoue, utilisez **Réessayer** pour continuer.
+Les missions et les tâches de la mission sélectionnée se chargent automatiquement. Si l’actualisation échoue, la dernière liste reste visible. Cliquez sur **Réessayer** pour la mettre à jour.
 
 ### Couleurs et états {#status-colours}
 

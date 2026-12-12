@@ -142,7 +142,7 @@ impl Panel {
     }
 
     fn recovery_ready(&self, source: &Source, header: &MapHeader, owner: &Lifecycle) -> bool {
-        self.detail.authoritative()
+        self.detail.header_authoritative()
             && owner.idle(source, header)
             && !self.inline_form_open()
             && !self.calendars.busy_mutation()

@@ -130,6 +130,27 @@ fn project_summary_emits_only_strict_client_summary_fields_including_draft_fallb
 }
 
 #[test]
+fn compact_inventory_preserves_summary_counts_and_calendar_status_across_windows() {
+    let mut doc = parent_doc();
+    doc["status"] = json!("paused");
+    doc["schedules"] = json!([{"id":"daily"}]);
+    let expected = project_summary(&doc);
+    doc["scheduled"] = json!(true);
+    doc["schedules"] = json!([]);
+    doc["taskCount"] = expected["taskCount"].clone();
+    doc["actorCount"] = expected["actorCount"].clone();
+    doc.as_object_mut().unwrap().remove("nodes");
+    assert_eq!(project_summary(&doc), expected);
+    let rows = [expected.to_string()];
+    let order = "a".repeat(43);
+    let req = json!({"window":{"offset":100,"order":order}});
+    let page = list_window("summaries", "proj_1", &rows, 101, &order, &req);
+    assert_eq!(page["window"], json!({"offset":100,"end":101,"total":101,"order":order}));
+    assert_eq!(page["page"]["pieces"][0]["text"], rows[0]);
+    assert_eq!(list_window("summaries", "proj_1", &rows, 101, "changed", &req)["available"], false);
+}
+
+#[test]
 fn oversized_summary_page_resumes_by_cursor_under_the_client_body_limit() {
     // 50 summaries with long, escaped and non-ASCII objectives exceed 64 KiB in one body.
     let rows: Vec<String> = (0..50)

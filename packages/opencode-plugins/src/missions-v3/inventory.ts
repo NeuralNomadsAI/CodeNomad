@@ -1,0 +1,64 @@
+import { createHash } from "node:crypto"
+import { Schema } from "effect"
+import { MissionDocV3Schema, type MissionDocV3 } from "./schema"
+
+const fields = MissionDocV3Schema.fields
+export const InventoryInput = Schema.Struct({
+  view: Schema.Literals(["summaries", "calendars"]),
+  offset: Schema.Number,
+})
+export const InventoryOutput = Schema.Struct({
+  order: Schema.String,
+  total: Schema.Number,
+  missions: Schema.Array(Schema.Struct({
+    id: fields.id, projectID: fields.projectID, projectCanonical: fields.projectCanonical,
+    parentID: fields.parentID, rootID: fields.rootID, sessionID: fields.sessionID,
+    title: fields.title, objective: fields.objective, status: fields.status,
+    revision: fields.revision, createdAt: fields.createdAt, updatedAt: fields.updatedAt,
+    taskCount: Schema.Number, actorCount: Schema.Number, scheduled: Schema.Boolean,
+    runs: fields.runs, schedules: fields.schedules,
+    template: fields.template, notes: fields.notes, profiles: fields.profiles,
+  })),
+})
+
+// Match the native panel's UTF-16 excerpt without splitting an astral character.
+function excerpt(text: string, units: number) {
+  return text.slice(0, units).replace(/[\uD800-\uDBFF]$/, "")
+}
+
+function row(doc: MissionDocV3, calendar: boolean) {
+  const { id, projectID, projectCanonical, parentID, rootID, sessionID, status, revision, createdAt, updatedAt, template } = doc
+  const actors = new Set([sessionID, ...doc.nodes.map(node => node.sessionID)].filter(Boolean))
+  return {
+    id, projectID, projectCanonical, parentID, rootID, status, revision, createdAt, updatedAt, template,
+    ...(sessionID !== undefined ? { sessionID } : {}),
+    taskCount: doc.nodes.length, actorCount: actors.size, scheduled: doc.schedules.length > 0,
+    title: calendar ? doc.title : excerpt(doc.title.trim(), 60),
+    objective: calendar ? doc.objective : excerpt(doc.objective, 1004),
+    runs: doc.runs.map(({ summary: _, ...run }) => run),
+    schedules: calendar ? doc.schedules.map(({ checkpoints: _, ...schedule }) => schedule) : [],
+    ...(calendar && doc.notes !== undefined ? { notes: doc.notes } : {}),
+    ...(calendar && doc.profiles ? { profiles: doc.profiles } : {}),
+  }
+}
+
+/** Project before crossing the RPC boundary. Task bodies, reports and rollups belong to detail reads. */
+export function inventory(docs: readonly MissionDocV3[], { view, offset }: typeof InventoryInput.Type): typeof InventoryOutput.Type {
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("Invalid inventory offset")
+  const calendar = view === "calendars"
+  const ordered = calendar
+    ? docs.filter(d => d.schedules.length && !["completed", "failed", "stopped"].includes(d.status))
+    : [...docs].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+  const order = createHash("sha256").update(JSON.stringify(ordered.map(d => [d.id, d.revision]))).digest("base64url")
+  const missions = []
+  let bytes = 0
+  for (const doc of ordered.slice(offset, offset + 50)) {
+    const item = row(doc, calendar)
+    if (calendar) {
+      bytes += Buffer.byteLength(JSON.stringify(item)) + 1
+      if (missions.length && bytes > 2 * 1024 * 1024) break
+    }
+    missions.push(item)
+  }
+  return { order, total: ordered.length, missions }
+}

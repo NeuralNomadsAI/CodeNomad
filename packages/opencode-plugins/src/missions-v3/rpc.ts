@@ -11,6 +11,7 @@ import {
   MissionTreeRollupSchema,
 } from "./schema"
 import { MissionStoreError } from "./store"
+import { inventory, InventoryInput, InventoryOutput } from "./inventory"
 
 export const CODENOMAD_MISSIONS_V3_RPC_ID = "codenomad.missions" as const
 
@@ -98,6 +99,8 @@ const missionErrors = {
 export const CODENOMAD_MISSIONS_V3_RPC = Rpc.define({
   id: CODENOMAD_MISSIONS_V3_RPC_ID,
   methods: {
+    inventory: { input: InventoryInput, output: InventoryOutput },
+    document: { input: GetInputSchema, output: Schema.Struct({ mission: MissionDocV3Schema }), errors: missionErrors },
     list: { input: ListInputSchema, output: ListOutputSchema },
     get: { input: GetInputSchema, output: GetOutputSchema, errors: missionErrors },
     create: { input: CreateInputSchema, output: MissionDocV3Schema, errors: missionErrors },
@@ -130,6 +133,13 @@ function runWithErrors<A, E>(
 
 export function registerMissionsV3Rpc(ctx: Plugin.Context, runtime: MissionRuntimeV3) {
   return ctx.rpc.register(CODENOMAD_MISSIONS_V3_RPC, {
+    inventory: input => Effect.promise(async () => inventory(await runtime.store.list(), input)),
+    document: (input, call) =>
+      runWithErrors(async () => {
+        const mission = await runtime.store.get(input.missionID)
+        if (!mission) throw new MissionStoreError("not-found", `Mission ${input.missionID} not found`)
+        return { mission }
+      }, call.error),
     list: () =>
       Effect.promise(async () => ({ missions: await runtime.listWithRollups() })),
     get: (input, call) =>

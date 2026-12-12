@@ -250,22 +250,6 @@ pub(super) fn detail<S: 'static>(
                     .key("mission-detail-retry"),
                 ),
             );
-    } else if detail
-        .snapshot
-        .as_ref()
-        .is_some_and(|s| s.end < s.header.tasks.page.total)
-    {
-        result = result.child(
-            mtheme::action_bar().child(
-                theme::button(t("missionsPanel.pages.more"), Flat, false, move |s, tx| {
-                    if let Some(panel) = owner.get(s).0 {
-                        panel.detail.more();
-                        tx.instant();
-                    }
-                })
-                .key("mission-tasks-more"),
-            ),
-        );
     }
     result
 }

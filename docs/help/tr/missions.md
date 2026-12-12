@@ -115,13 +115,13 @@ Uzak dal denetimi, yerel fetch yapmadan girdiğiniz depoyu doğrudan okur. Denet
 
 ## Ağaç ve sonuçlar {#tracking}
 
-Şevron, görevin alt işlerini açar veya daraltır. Satıra tıklamak görevi veya işi seçer; seçimle ilgili eylemler başlıkta kalır. İşi olmayan görevde şevron yoktur. **Görevleri filtrele** yüklenen dizini filtreler. Tek seferlik ve yinelenen görevler aynı listede, en yeni etkinlik başta olacak şekilde yer alır; süren zamanlanmış çalıştırma en üsttedir.
+Şevron, görevin alt işlerini açar veya daraltır. Satıra tıklamak görevi veya işi seçer; seçimle ilgili eylemler başlıkta kalır. İşi olmayan görevde şevron yoktur. **Görevleri filtrele** yüklenen görevleri en yeniden en eskiye doğru filtreler.
 
 Göz simgesi orta okuyucuda **Özet** görünümünü açıp kapatır ve açıkken seçiminizi izler. Koordinatöre gitmek için görevi seçip **Konuşmayı aç** seçeneğini kullanın. Alt iş için o işi seçip varsa **Görevin konuşmasını aç** seçeneğini kullanın. Konuşma modu da seçiminizi izler. Her mod diğerini kapatır. İzlemeyi durdurmak için etkin düğmeye tekrar basın. **Diğer eylemler** (⋯) menüsünde kullanılabilir kesme, yapılandırma kaydetme ve düzenleme komutları yer alır.
 
 Seçim, genişletilmiş bölümler ve okuyucu her proje sekmesine aittir ve onunla birlikte geri yüklenir. Aynı projeye ait sekmeler farklı raporları okuyabilir veya birinde raporu, diğerinde konuşmayı, dosyayı ya da web önizlemesini tutabilir. Okuyucuyu açmak veya kapatmak yalnızca o sekmeyi değiştirir; Görev çalışmaları ve tamamlanan sonuçların okundu onayları pencere içinde ortak kalır.
 
-Liste sonuna yaklaşınca yeni kayıtlar ve işler otomatik yüklenir. İşler yüklenemezse devam etmek için **Tekrar dene** kullanın.
+Görevler ve seçili görevin alt işleri otomatik yüklenir. Yenileme başarısız olursa önceki liste görünür kalır. Yenilemek için **Yeniden dene** seçeneğini kullanın.
 
 ### Renkler ve durumlar {#status-colours}
 

@@ -78,8 +78,159 @@ fn keeps_selection_until_complete_coverage_and_filters_search_rows() {
 }
 
 #[test]
-fn a_changed_order_parks_retry_at_the_first_window() {
+fn an_older_parent_loading_keeps_the_selected_child_visible_without_undoing_a_fold() {
     let mut panel = panel();
+    let child = || {
+        let mut row = summary("child", "Child");
+        row.parent_id = Some("parent".into());
+        row
+    };
+    let kind = Kind::Summaries;
+    assert!(panel.accept(
+        kind,
+        Read::Refresh,
+        page("project", "v1", 0, 2, vec![child()])
+    ));
+    panel.select("child");
+    let parent = || summary("parent", "Parent");
+    assert!(panel.accept(
+        kind,
+        Read::More,
+        page("project", "v1", 1, 2, vec![parent()])
+    ));
+    assert!(panel.is_mission_expanded("parent"));
+    panel.toggle_mission_expanded("parent");
+    assert!(panel.accept(
+        kind,
+        Read::Refresh,
+        page("project", "v2", 0, 2, vec![child(), parent()])
+    ));
+    assert!(!panel.is_mission_expanded("parent"));
+}
+
+#[test]
+fn interrupted_initial_load_preserves_new_completions_and_rejects_a_deleted_prefix() {
+    let mut panel = panel();
+    let kind = Kind::Summaries;
+    assert!(panel.accept(
+        kind,
+        Read::Refresh,
+        page("project", "first", 0, 2, vec![summary("a", "Alpha")])
+    ));
+    panel.summaries.clear();
+    assert!(!panel.accept(
+        kind,
+        Read::More,
+        page("project", "first", 1, 2, vec![summary("b", "Beta")])
+    ));
+    assert!(panel.summaries.is_empty());
+
+    let mut completed = summary("a", "Alpha");
+    completed.status = Status::Completed;
+    assert!(panel.accept(
+        kind,
+        Read::Refresh,
+        page("project", "new", 0, 1, vec![completed])
+    ));
+    assert!(!panel.seen_completed.contains("a"));
+}
+
+#[test]
+fn automatic_paging_seeds_only_the_initial_completions() {
+    let mut panel = panel();
+    let completed = |id| {
+        let mut row = summary(id, id);
+        row.status = Status::Completed;
+        row
+    };
+    let mut load = |order, first, last| {
+        assert!(panel.accept(
+            Kind::Summaries,
+            Read::Refresh,
+            page("project", order, 0, 3, vec![first]),
+        ));
+        assert!(panel.accept(
+            Kind::Summaries,
+            Read::More,
+            page("project", order, 1, 3, vec![completed("old"), last]),
+        ));
+    };
+    load(
+        "initial",
+        summary("first", "First"),
+        summary("last", "Last"),
+    );
+    load("refresh", completed("first"), completed("last"));
+    assert!(panel.seen_completed.contains("old"));
+    assert!(!panel.seen_completed.contains("first"));
+    assert!(!panel.seen_completed.contains("last"));
+    panel.select("last");
+    assert!(panel.seen_completed.contains("last"));
+}
+
+#[test]
+fn filtering_reaches_the_last_mission_without_manual_paging() {
+    use codenomad_client::missions::content_digest;
+    use serde_json::json;
+    crate::platform::block_on(async {
+        let http = crate::files::test_http::Http::new().await;
+        let mut panel = Panel::new(
+            http.backend.clone(),
+            Some("project".into()),
+            Reads::default(),
+            Arc::new(|| {}),
+        );
+        panel.visible = true;
+        panel.filter = TextEdit::new("Mission 104");
+        panel.lanes[Kind::Summaries as usize].failed = true;
+        panel.start(Kind::Summaries, Read::Refresh);
+        let order = "a".repeat(43);
+        for offset in [0, 50, 100] {
+            let request = http.accept().await;
+            assert_eq!(request.body["window"]["offset"], offset);
+            if offset > 0 {
+                assert_eq!(request.body["window"]["order"], order);
+            }
+            let end = (offset + 50).min(105);
+            let rows: Vec<_> = (offset..end)
+                .map(|i| {
+                    json!({
+                "id":format!("m-{i}"), "title":format!("Mission {i}"), "objective":"Demo",
+                "status":"active","runState":"running","coordinatorSessionId":format!("ses_{i}"),
+                "actorCount":1,"taskCount":0,"updatedAt":1,"revision":3
+            }).to_string()
+                })
+                .collect();
+            let pieces: Vec<_> = rows.iter().enumerate().map(|(index, text)| {
+                json!({"index":index,"offset":0,"characters":text.encode_utf16().count(),"text":text})
+            }).collect();
+            request.reply(200, json!({
+                "available":true,"version":1,"projectID":"project","source":"summaries",
+                "discardedEvents":0,"controlUnavailable":false,"notificationUnavailable":false,
+                "cleanupUnavailable":false,"finishHighWater":(offset == 0).then_some(0),
+                "window":{"order":order,"offset":offset,"end":end,"total":105},
+                "page":{"total":rows.len(),"digest":content_digest(&format!("[{}]", rows.join(","))),"pieces":pieces}
+            })).await;
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                while panel.summaries.len() < end {
+                    panel.poll();
+                    assert!(panel.busy(Kind::Summaries) || !panel.failed(Kind::Summaries));
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(!panel.failed(Kind::Summaries));
+        }
+        assert!(panel.covered(Kind::Summaries));
+        assert_eq!(panel.shown_rows().next().unwrap().id, "m-104");
+    });
+}
+
+#[test]
+fn a_changed_order_queues_a_fresh_read_without_a_sticky_error() {
+    let mut panel = panel();
+    panel.visible = true;
     let kind = Kind::Summaries;
     assert!(panel.accept(
         kind,
@@ -98,7 +249,8 @@ fn a_changed_order_parks_retry_at_the_first_window() {
         })
         .unwrap();
     assert!(panel.poll());
-    assert_eq!(panel.lanes[kind as usize].failed, Some(Read::Refresh));
+    assert!(!panel.failed(kind));
+    assert!(panel.refresh_due.is_some());
     assert_eq!(panel.summaries.len(), 1);
 }
 
@@ -548,11 +700,11 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
     rt.update(|s, _| s.0.select("m-paused"));
     assert!(rt.state.0.calendars.editor.is_none());
 
-    // A calendar read failure still surfaces a visible alert in the panel.
+    // A failed calendar refresh keeps the displayed rows and offers one retry.
     rt.update(|s, _| s.0.calendars.failed = true);
     rt.frame(0.02);
     let failed_tree = rt.accessibility_json();
-    assert!(find_key_tree(&failed_tree, "mission-calendars-error").is_some());
+    assert!(find_key_tree(&failed_tree, "mission-inventory-retry").is_some());
     rt.update(|s, _| s.0.calendars.failed = false);
     rt.frame(0.02);
 
@@ -736,7 +888,10 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
     rt.pointer_down(ox, oy);
     rt.pointer_up(ox, oy);
     rt.frame(0.02);
-    assert_eq!(rt.state.panel.take_pending_conversation(None), Some(("ses_offpage".into(), None)));
+    assert_eq!(
+        rt.state.panel.take_pending_conversation(None),
+        Some(("ses_offpage".into(), None))
+    );
     assert!(rt.state.panel.follow_conversation);
     rt.click("mission-toolbar-overview");
     rt.frame(0.02);
@@ -754,7 +909,10 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
         rt.click("mission-toolbar-open-conversation");
         rt.frame(0.02);
     }
-    assert_eq!(rt.state.panel.take_pending_conversation(None), Some(("ses_offpage".into(), None)));
+    assert_eq!(
+        rt.state.panel.take_pending_conversation(None),
+        Some(("ses_offpage".into(), None))
+    );
 
     let (mx, my) = rt.find("mission-toolbar-more").unwrap();
     rt.pointer_down(mx, my);
@@ -1122,11 +1280,19 @@ fn search_no_match_tooltips_calendar_retry_and_briefs_locking_work() {
         Some("Alpha Mission With Very Long Title")
     );
 
-    // Calendar read failure surfaces a Retry action button alongside the alert.
-    rt.update(|s, _| s.0.calendars.failed = true);
+    // Concurrent failures share a single retry action.
+    rt.update(|s, _| {
+        s.0.calendars.failed = true;
+        s.0.lanes[Kind::Summaries as usize].failed = true;
+    });
     rt.frame(0.02);
-    assert!(rt.find("mission-calendars-error").is_some());
-    assert!(rt.find("mission-calendars-retry").is_some());
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|e| e.key.as_deref() == Some("mission-inventory-retry"))
+            .count(),
+        1
+    );
 
     // Briefs open locks Create and toolbar controls consistently and participates in Escape.
     rt.update(|s, _| s.0.briefs.mode = Some(BriefMode::Choose(BriefEditor::Create)));

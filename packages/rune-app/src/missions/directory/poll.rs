@@ -26,10 +26,6 @@ impl Panel {
             lane.active = None;
             changed = true;
             let owed = std::mem::take(&mut lane.owed);
-            let keep_failed_more = done.read == Read::Refresh && lane.failed == Some(Read::More);
-            let order = keep_failed_more
-                .then(|| lane.window.as_ref().map(|w| w.order.clone()))
-                .flatten();
             let outcome = done.page.map(|page| {
                 self.accept(
                     done.kind,
@@ -41,26 +37,22 @@ impl Panel {
             });
             match outcome {
                 Ok(true) => {
-                    let lane = &mut self.lanes[done.kind as usize];
-                    lane.failed = order.map(|order| {
-                        if lane
-                            .window
-                            .as_ref()
-                            .is_some_and(|window| window.order == order)
-                        {
-                            Read::More
-                        } else {
-                            Read::Refresh
-                        }
-                    });
-                    if owed {
+                    self.lanes[done.kind as usize].failed = false;
+                    if self.has_more(done.kind) {
+                        self.lanes[done.kind as usize].owed = owed;
+                        self.start(done.kind, Read::More);
+                    } else if owed {
                         self.start(done.kind, Read::Refresh);
                     }
                 }
-                Err(error) if error.is::<DirectoryChanged>() => {
-                    self.lanes[done.kind as usize].failed = Some(Read::Refresh);
+                Err(error) if self.visible && error.is::<DirectoryChanged>() => {
+                    // A concurrent edit invalidated the cursor. Keep the last rows until the next pass.
+                    self.lanes[done.kind as usize].failed = false;
+                    self.refresh_due.get_or_insert(self.now + 1.5);
+                    (self.wake)();
                 }
-                _ => self.lanes[done.kind as usize].failed = Some(done.read),
+                _ if owed => self.start(done.kind, Read::Refresh),
+                _ => self.lanes[done.kind as usize].failed = true,
             }
         }
         if self.reader_suspended && self.reader.is_open() {
@@ -112,11 +104,7 @@ impl Panel {
             if self.one_time.settle_calendar_creation(&calendar_id)
                 && let Some(id) = mission_id
             {
-                let lane = &mut self.lanes[Kind::Summaries as usize];
-                if let Some((_, cancel)) = lane.active.take() {
-                    cancel.cancel();
-                }
-                lane.owed = false;
+                self.cancel_summary_read();
                 if let Some(pid) = parent_id {
                     self.expanded_missions.insert(pid.clone());
                     self.ensure_ancestors_expanded(&pid);
@@ -160,6 +148,7 @@ impl Panel {
         match one_time_effect {
             one_time::PollEffect::None => {}
             one_time::PollEffect::Created { id, parent_id } => {
+                self.cancel_summary_read();
                 if let Some(pid) = parent_id {
                     self.expanded_missions.insert(pid.clone());
                     self.ensure_ancestors_expanded(&pid);
@@ -173,6 +162,7 @@ impl Panel {
                 self.refresh();
             }
             one_time::PollEffect::Deleted(id) => {
+                self.cancel_summary_read();
                 self.summaries.retain(|row| row.id != id);
                 self.expanded_missions.remove(&id);
                 self.row_activities.remove(&id);
@@ -446,7 +436,8 @@ impl Panel {
                 }
             }
         }
-        if started_lookup
+        // A direct reader link takes precedence over filling the rest of the panel.
+        if (started_lookup || self.visible && self.detail.continue_tasks())
             && let Some(snapshot) = &self.detail.snapshot
             && let Some(project) = self
                 .project

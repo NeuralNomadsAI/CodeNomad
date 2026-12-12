@@ -98,7 +98,7 @@ impl Panel {
         }
         owner.retain_checks_for(Some(source));
         let revision = header.root.revision;
-        let ready = self.detail.authoritative();
+        let ready = self.detail.header_authoritative();
         let working = self.observation.working();
         let allowed = |action, graceful| {
             ready
@@ -201,9 +201,10 @@ impl Panel {
         owner: &mut Lifecycle,
         finished: &[(MissionKey, LifecycleTarget, LifecycleOutcome)],
     ) {
-        let Some((source, _)) = self.control_source(occurrence) else {
+        let Some((source, header)) = self.control_source(occurrence) else {
             return;
         };
+        let ready = self.detail.header_authoritative();
         if let Some((_, _, outcome)) = finished.iter().find(|(key, target, _)| {
             *key == source.mission && same_or_materialized_target(target, &source.target)
         }) {
@@ -212,14 +213,9 @@ impl Panel {
             }
             self.refresh();
             (self.wake)();
-        } else if !self.detail.busy()
-            && let Some(request) = owner.readback(
-                &source,
-                self.detail
-                    .authoritative()
-                    .then(|| &self.detail.snapshot.as_ref().unwrap().header),
-                self.detail.map_reads,
-            )
+        } else if (ready || !self.detail.busy())
+            && let Some(request) =
+                owner.readback(&source, ready.then_some(header), self.detail.map_reads)
         {
             owner.start(
                 &source,

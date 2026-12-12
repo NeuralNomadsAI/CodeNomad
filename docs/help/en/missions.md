@@ -115,13 +115,13 @@ A remote branch check reads the repository you entered directly, without a local
 
 ## Follow the tree and read results {#tracking}
 
-The chevron expands or collapses a Mission's tasks. Clicking a row selects the Mission or task; actions for that selection stay in the header. A Mission without tasks has no chevron. **Filter missions** filters the loaded directory. One-time and recurring Missions share one list, latest activity first; a running scheduled run comes first.
+The chevron expands or collapses a Mission's tasks. Clicking a row selects the Mission or task; actions for that selection stay in the header. A Mission without tasks has no chevron. **Filter missions** filters Missions as they load, newest first.
 
 The eye toggles **Summary** in the central reader and follows your selection while pressed. Select the mission and choose **Open conversation** for its coordinator, or select a task and choose **Open the task's conversation** when available. Conversation mode also follows your selection. Each mode turns the other off. Click the active button again to stop following. **More actions** (⋯) contains the applicable interruption, save-configuration and edit commands.
 
 Selection, expanded sections and the reader belong to each project tab and restore with it. Duplicate tabs can read different reports or keep a report in one and the conversation, a file or a web preview in another. Opening or closing a reader changes only that tab; Mission work and completion acknowledgements remain shared within the window.
 
-More directory entries and tasks load as you approach the end. If loading tasks fails, use **Try again** to continue.
+Missions and the selected Mission’s tasks load automatically. If a refresh fails, the last list stays visible. Choose **Retry** to refresh it.
 
 ### Colours and states {#status-colours}
 

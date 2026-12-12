@@ -69,6 +69,63 @@ fn lifecycle_ack(request: &LifecycleRequest) -> Value {
 }
 
 #[test]
+fn acknowledged_pause_settles_even_if_a_later_task_page_failed() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let backend = http.backend.clone();
+        let attest = tokio::spawn(async move { backend.attest_server().await });
+        http.accept()
+            .await
+            .reply(200, json!({"serverId":"server","apiContract":1}))
+            .await;
+        attest.await.unwrap().unwrap();
+        let (wake, done) = witness();
+        let mut panel = Panel::new(
+            http.backend.clone(),
+            Some("project".into()),
+            Default::default(),
+            wake.clone(),
+        );
+        let mut current = header(8, None);
+        current.tasks.page.total = 51;
+        current.tasks.page.order = "a".repeat(43);
+        panel
+            .detail
+            .fixture_snapshot_and_lookup(current, "task".into(), "key".into());
+        panel.detail.cancel_lookup();
+        panel.detail.snapshot.as_mut().unwrap().end = 50;
+        assert!(panel.detail.continue_tasks());
+        panel.detail.poll(
+            &http.backend,
+            "project",
+            "mission",
+            None,
+            &panel.reads,
+            &wake,
+        );
+        http.accept().await.reply(503, json!({})).await;
+        wait(done.recv()).await.unwrap();
+        panel.detail.poll(
+            &http.backend,
+            "project",
+            "mission",
+            None,
+            &panel.reads,
+            &wake,
+        );
+        assert!(panel.detail.failed);
+
+        let (source, _) = panel.control_source("a").unwrap();
+        let mut owner = Lifecycle::default();
+        let mut intent = Intent::new(&source, action(LifecycleAction::Pause, 7), None);
+        intent.acknowledged = Some(8);
+        owner.intents.insert(source.mission.clone(), intent);
+        panel.settle_controls("a", &mut owner, &[]);
+        assert!(owner.idle(&source, &panel.detail.snapshot.as_ref().unwrap().header));
+    });
+}
+
+#[test]
 fn programmed_pause_waits_and_keeps_the_captured_request_if_calendar_reply_is_unknown() {
     crate::platform::block_on(async {
         let http = Http::new().await;

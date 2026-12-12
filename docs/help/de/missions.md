@@ -115,13 +115,13 @@ Die Prüfung eines Remote-Branches liest das eingegebene Repository direkt, ohne
 
 ## Baum und Ergebnisse {#tracking}
 
-Der Pfeil klappt die Aufgaben einer Mission ein oder aus. Ein Klick auf eine Zeile wählt die Mission oder Aufgabe aus; ihre Aktionen bleiben in der Kopfzeile. Eine Mission ohne Aufgaben hat keinen Pfeil. **Missionen filtern** filtert das geladene Verzeichnis. Einmalige und wiederkehrende Missionen teilen eine Liste, neueste Aktivität zuerst; ein laufender geplanter Durchlauf steht ganz oben.
+Der Pfeil klappt die Aufgaben einer Mission ein oder aus. Ein Klick auf eine Zeile wählt die Mission oder Aufgabe aus; ihre Aktionen bleiben in der Kopfzeile. Eine Mission ohne Aufgaben hat keinen Pfeil. **Missionen filtern** filtert die Missionen schon beim Laden, die neuesten zuerst.
 
 Das Auge schaltet **Zusammenfassung** im zentralen Lesebereich um und folgt bei aktivierter Ansicht Ihrer Auswahl. Wählen Sie die Mission und **Unterhaltung öffnen**, um zum Koordinator zu wechseln. Wählen Sie eine Aufgabe und, sofern verfügbar, **Unterhaltung der Aufgabe öffnen**, um zu ihrer Unterhaltung zu wechseln. Auch der Unterhaltungsmodus folgt Ihrer Auswahl. Jeder Modus deaktiviert den anderen. Klicken Sie erneut auf die aktive Schaltfläche, um die automatische Anzeige zu beenden. **Weitere Aktionen** (⋯) enthält die verfügbaren Befehle zum Unterbrechen, Speichern der Konfiguration und Bearbeiten.
 
 Auswahl, aufgeklappte Abschnitte und Leseansicht gehören zu jedem Projekt-Tab und werden mit ihm wiederhergestellt. Mehrere Tabs desselben Projekts können unterschiedliche Berichte lesen oder in einem einen Bericht und im anderen die Unterhaltung, eine Datei oder eine Webvorschau bereithalten. Das Öffnen oder Schließen einer Leseansicht ändert nur diesen Tab; Missionsarbeit und Lesebestätigungen abgeschlossener Ergebnisse bleiben innerhalb des Fensters gemeinsam.
 
-Weitere Einträge und Aufgaben laden am Listenende automatisch. Schlägt das Laden der Aufgaben fehl, wählen Sie **Erneut versuchen**, um fortzufahren.
+Missionen und die Aufgaben der ausgewählten Mission werden automatisch geladen. Schlägt die Aktualisierung fehl, bleibt die letzte Liste sichtbar. Wählen Sie **Erneut versuchen**.
 
 ### Farben und Zustände {#status-colours}
 

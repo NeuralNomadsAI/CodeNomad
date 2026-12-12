@@ -9,13 +9,12 @@ use crate::{
 use codenomad_client::missions::{DirectoryPage, DirectoryRows, Status, Window};
 
 impl Panel {
-    pub(in crate::missions) fn more(&mut self, kind: Kind) {
-        let lane = &self.lanes[kind as usize];
-        if let Some(read) = lane.failed {
-            self.start(kind, read);
-        } else if self.has_more(kind) {
-            self.start(kind, Read::More);
+    pub(super) fn cancel_summary_read(&mut self) {
+        let lane = &mut self.lanes[Kind::Summaries as usize];
+        if let Some((_, cancel)) = lane.active.take() {
+            cancel.cancel();
         }
+        lane.owed = false;
     }
 
     pub(in crate::missions) fn busy(&self, kind: Kind) -> bool {
@@ -23,7 +22,7 @@ impl Panel {
     }
 
     pub(in crate::missions) fn failed(&self, kind: Kind) -> bool {
-        self.lanes[kind as usize].failed.is_some()
+        self.lanes[kind as usize].failed
     }
 
     pub(in crate::missions) fn loaded(&self, kind: Kind) -> bool {
@@ -62,7 +61,7 @@ impl Panel {
             Kind::Cleanups => self.backend.mission_cleanups(project, offset, order),
         };
         let Ok(opened) = opened else {
-            lane.failed = Some(read);
+            lane.failed = true;
             return;
         };
         self.serial = self.serial.wrapping_add(1);
@@ -120,6 +119,18 @@ impl Panel {
         {
             return false;
         }
+        let keep_visible = self
+            .selected
+            .as_ref()
+            .filter(|id| {
+                kind == Kind::Summaries
+                    && self.filter.text.trim().is_empty()
+                    && self
+                        .visible_mission_tree()
+                        .iter()
+                        .any(|row| row.summary.id == **id)
+            })
+            .cloned();
         let lane = &mut self.lanes[kind as usize];
         if read == Read::More
             && lane.window.as_ref().is_none_or(|w| {
@@ -141,20 +152,25 @@ impl Panel {
         }
         match (kind, page.rows) {
             (Kind::Summaries, DirectoryRows::Summaries(rows)) => {
-                if !merge(&mut self.summaries, lane, read, &page.window, rows, |row| {
-                    (row.id.clone(), None)
-                }) {
+                let Some(received) =
+                    merge(&mut self.summaries, lane, read, &page.window, rows, |row| {
+                        (row.id.clone(), None)
+                    })
+                else {
                     return false;
-                }
-                if (!self.seen_initialized && read == Read::Refresh) || read == Read::More {
-                    if read == Read::Refresh {
-                        self.seen_initialized = true;
-                    }
-                    for row in &self.summaries {
-                        if row.status == Status::Completed {
+                };
+                if let Some(initial) = &mut self.initial_rows {
+                    for row in received {
+                        if initial.insert(row.id.clone()) && row.status == Status::Completed {
                             self.seen_completed.insert(row.id.clone());
                         }
                     }
+                    if page.window.end == page.window.total {
+                        self.initial_rows = None;
+                    }
+                }
+                if let Some(id) = keep_visible {
+                    self.ensure_ancestors_expanded(&id);
                 }
                 if self.task_seen.through.is_none() && read == Read::Refresh {
                     let baseline = self
@@ -217,9 +233,11 @@ impl Panel {
                                 || old.expected_revision != row.expected_revision
                                 || old.delete_managed_sessions != row.delete_managed_sessions)
                     })
-                }) || !merge(&mut self.cleanups, lane, read, &page.window, rows, |row| {
+                }) || merge(&mut self.cleanups, lane, read, &page.window, rows, |row| {
                     (row.mission_id.clone(), Some(row.deletion_id.clone()))
-                }) {
+                })
+                .is_none()
+                {
                     return false;
                 }
             }
@@ -245,18 +263,20 @@ impl Panel {
     }
 }
 
-fn merge<T>(
-    display: &mut Vec<T>,
+fn merge<'a, T>(
+    display: &'a mut Vec<T>,
     lane: &mut Lane,
     read: Read,
     window: &Window,
     rows: Vec<T>,
     key: impl Fn(&T) -> (String, Option<String>),
-) -> bool {
+) -> Option<&'a [T]> {
     if read == Read::Refresh {
         lane.seen.clear();
-    } else if rows.iter().any(|row| lane.seen.contains(&key(row))) {
-        return false;
+    } else if display.len() < lane.seen.len()
+        || rows.iter().any(|row| lane.seen.contains(&key(row)))
+    {
+        return None;
     }
     // Current-order rows are a prefix; keep the previous snapshot's unvisited rows after it.
     let previous = std::mem::take(display);
@@ -265,8 +285,9 @@ fn merge<T>(
     let mut previous = previous.into_iter();
     display.extend(previous.by_ref().take(prefix));
     display.extend(rows);
+    let end = display.len();
     if window.end != window.total {
         display.extend(previous.filter(|row| !lane.seen.contains(&key(row))));
     }
-    true
+    display.get(prefix..end)
 }

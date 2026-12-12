@@ -30,7 +30,7 @@ pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: 
         return None;
     };
     let revision = header.root.revision;
-    let ready = panel.detail.authoritative();
+    let ready = panel.detail.header_authoritative();
     let form_open = panel.inline_form_open();
     let pausing = Lifecycle::allow(
         header,
