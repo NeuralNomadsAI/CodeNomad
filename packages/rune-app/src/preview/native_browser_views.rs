@@ -58,6 +58,7 @@ impl ParkedViews {
     }
 
     pub(super) fn insert(&mut self, session: String, host: PlatformHost) {
+        self.returned = None;
         self.remove_from_order(&session);
         // Dropping any replaced PlatformHost runs PlatformHost::drop -> close() once.
         drop(self.hosts.insert(session.clone(), host));
@@ -65,8 +66,10 @@ impl ParkedViews {
     }
 
     pub(super) fn redock(&mut self, session: String, host: PlatformHost) {
-        self.returned = Some(session.clone());
         self.insert(session, host);
+        if self.len() > MAX_PARKED_VIEWS {
+            self.returned = self.order.back().cloned();
+        }
     }
 
     pub(super) fn touch(&mut self, session: &str) {
@@ -77,17 +80,21 @@ impl ParkedViews {
     }
 
     pub(super) fn ensure_slot(&mut self, session: &str) -> &mut PlatformHost {
+        if !self.hosts.contains_key(session) {
+            self.returned = None;
+        }
         self.remove_from_order(session);
         self.order.push_back(session.to_owned());
         self.hosts.entry(session.to_owned()).or_default()
     }
 
     pub(super) fn remove(&mut self, session: &str) -> Option<PlatformHost> {
-        if self.returned.as_deref() == Some(session) {
+        self.remove_from_order(session);
+        let host = self.hosts.remove(session);
+        if self.len() <= MAX_PARKED_VIEWS || self.returned.as_deref() == Some(session) {
             self.returned = None;
         }
-        self.remove_from_order(session);
-        self.hosts.remove(session)
+        host
     }
 
     pub(super) fn close_and_remove(&mut self, session: &str) -> bool {
@@ -124,6 +131,9 @@ impl ParkedViews {
             // Dropping the evicted PlatformHost invokes PlatformHost::drop -> close() once.
             drop(self.hosts.remove(&session));
             evicted.push(session);
+        }
+        if self.len() <= max_len {
+            self.returned = None;
         }
         evicted
     }
@@ -357,6 +367,22 @@ mod tests {
         select(&mut s, ViewKind::WebPreview, "ses_return");
         assert_eq!(s.preview.platform.document().registration, "original");
         assert_eq!(s.preview.parked.len(), MAX_PARKED_VIEWS);
+    }
+
+    #[test]
+    fn a_redocked_guest_returns_to_normal_eviction_when_the_cache_fits() {
+        let mut parked = ParkedViews::default();
+        for id in ["a", "b", "c", "d"] {
+            parked.ensure_slot(id);
+        }
+        parked.redock("returning".into(), PlatformHost::default());
+        assert_eq!(parked.evict_lru(MAX_PARKED_VIEWS, |id| id != "a"), ["a"]);
+        parked.ensure_slot("new");
+        assert_eq!(
+            parked.evict_lru(MAX_PARKED_VIEWS, |id| matches!(id, "b" | "c" | "d")),
+            ["returning"]
+        );
+        assert!(parked.contains_key("new"));
     }
 
     #[test]
