@@ -30,6 +30,7 @@ pub(crate) mod placement;
 mod poll;
 mod projects;
 pub(crate) mod recent;
+mod remote_recents;
 pub(crate) mod remote_sidecars;
 #[cfg(target_arch = "wasm32")]
 mod reopen;
@@ -200,6 +201,7 @@ pub struct Launcher {
     /// Filters the Recent tabs card by name or path.
     pub(crate) recent_query: TextEdit,
     recent_writes: Vec<menus::RecentWrite>,
+    remote_recents: remote_recents::Refresh,
     saved_histories: Vec<saved_server::SavedHistory>,
     sidecar_recent_save_job: Option<(
         String,
@@ -529,6 +531,7 @@ impl Launcher {
             removed_sidecar_recents: HashSet::new(),
             recent_query: TextEdit::new(""),
             recent_writes: Vec::new(),
+            remote_recents: Default::default(),
             saved_histories: Vec::new(),
             sidecar_recent_save_job: None,
             pending_sidecar_recent_patch: serde_json::Map::new(),

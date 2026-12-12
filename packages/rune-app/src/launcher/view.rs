@@ -690,11 +690,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Right card: Recent tabs (or inline connecting/approval/sign-in controls for the selected
     // saved server while the left Sources list remains interactive).
     let remote_inline = remote.filter(|_| remote::needs_inline_panel(l));
-    let retry = (remote_inline.is_none() && l.projects_stale).then(|| {
+    let history_failed = remote.is_some() && l.remote_recents.failed;
+    let retry = (remote_inline.is_none() && (l.projects_stale || history_failed)).then(|| {
         theme::subtle_button(
             "refresh-projects",
             t("sessionList.loadError.retry"),
-            l.pending || l.projects_refresh.is_some() || waiting,
+            l.pending
+                || l.projects_refresh.is_some()
+                || l.remote_recents.flight.is_some()
+                || waiting,
             screen::action_tx(&scope, |s: &mut State, _| {
                 launcher::refresh_projects(s);
             }),
@@ -791,7 +795,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 recent_disabled,
                 screen::action_tx(&scope, launcher::browse),
             );
-            theme::recent_empty_state(t("newInstanceLauncher.empty"), Some(browse_btn))
+            let message = if history_failed {
+                t("integrations.line.failed")
+            } else {
+                t("newInstanceLauncher.empty")
+            };
+            theme::recent_empty_state(message, Some(browse_btn))
         } else if recents.is_empty() {
             rune_theme_codenomad::feedback::EmptyState::row(t("newInstanceLauncher.noMatch"))
                 .pad(Space::Lg)

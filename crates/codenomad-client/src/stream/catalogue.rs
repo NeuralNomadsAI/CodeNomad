@@ -184,6 +184,7 @@ pub(super) struct Signals {
     temporary_folders: Mutex<Option<Vec<String>>>,
     workspace_overflow: std::sync::atomic::AtomicBool,
     session_favorites: std::sync::atomic::AtomicBool,
+    ui_state: std::sync::atomic::AtomicBool,
     disconnect_notice: std::sync::atomic::AtomicBool,
     authentication_required: std::sync::atomic::AtomicBool,
     wake: Wake,
@@ -201,6 +202,7 @@ impl Signals {
     pub(super) fn invalidate_all(&self) {
         let workspace = !self.workspace_overflow.swap(true, SeqCst);
         let favorites = !self.session_favorites.swap(true, SeqCst);
+        let ui_state = !self.ui_state.swap(true, SeqCst);
         if self.mark(&self.pending, None)
             | self.mark(&self.providers, None)
             | self.mark(&self.provider_locations, None)
@@ -209,6 +211,7 @@ impl Signals {
             | mark_session_changes(&mut self.integration_sessions.lock().unwrap(), None)
             | workspace
             | favorites
+            | ui_state
         {
             (self.wake)();
         }
@@ -222,6 +225,7 @@ impl Signals {
         self.mark(&self.integrations, None);
         mark_session_changes(&mut self.integration_sessions.lock().unwrap(), None);
         self.session_favorites.store(true, SeqCst);
+        self.ui_state.store(true, SeqCst);
         self.generation.fetch_add(1, SeqCst);
         let _ = self
             .workspace_generation
@@ -395,6 +399,9 @@ impl Signals {
         let favorites_changed = frame["type"] == "storage.stateChanged"
             && matches!(frame["owner"].as_str(), Some("sessionFavorites" | "*"))
             && !self.session_favorites.swap(true, SeqCst);
+        let ui_changed = frame["type"] == "storage.stateChanged"
+            && matches!(frame["owner"].as_str(), Some("ui" | "*"))
+            && !self.ui_state.swap(true, SeqCst);
         let provider_changed = crate::settings::provider_change(frame).is_some_and(|id| {
             let mut marked = self.mark(&self.providers, Some(id));
             if frame["type"] == "instance.eventStatus"
@@ -434,6 +441,7 @@ impl Signals {
                 || mission_catalog_changed
                 || integration_changed
                 || favorites_changed
+                || ui_changed
             {
                 (self.wake)();
             }
@@ -499,6 +507,7 @@ impl Signals {
             | mission_catalog_changed
             | integration_changed
             | favorites_changed
+            | ui_changed
             | workspace_event
             | stopped
             | attention
@@ -741,6 +750,7 @@ impl CatalogueWatch {
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
             session_favorites: std::sync::atomic::AtomicBool::new(false),
+            ui_state: Default::default(),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: Default::default(),
@@ -819,6 +829,10 @@ impl CatalogueWatch {
 
     pub fn take_session_favorites_changed(&self) -> bool {
         self.signals.session_favorites.swap(false, SeqCst)
+    }
+
+    pub fn take_ui_state_changed(&self) -> bool {
+        self.signals.ui_state.swap(false, SeqCst)
     }
 
     pub fn is_offline(&self) -> bool {
@@ -1143,6 +1157,7 @@ mod tests {
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
             session_favorites: std::sync::atomic::AtomicBool::new(false),
+            ui_state: Default::default(),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: 3.into(),
@@ -1235,6 +1250,7 @@ mod tests {
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
             session_favorites: std::sync::atomic::AtomicBool::new(false),
+            ui_state: Default::default(),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: Default::default(),
@@ -1311,6 +1327,7 @@ mod tests {
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
             session_favorites: std::sync::atomic::AtomicBool::new(false),
+            ui_state: Default::default(),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: Default::default(),
@@ -1358,6 +1375,7 @@ mod tests {
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
             session_favorites: std::sync::atomic::AtomicBool::new(false),
+            ui_state: Default::default(),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: Default::default(),
@@ -1393,6 +1411,7 @@ mod tests {
             temporary_folders: Mutex::default(),
             workspace_overflow: std::sync::atomic::AtomicBool::new(false),
             session_favorites: std::sync::atomic::AtomicBool::new(false),
+            ui_state: Default::default(),
             disconnect_notice: std::sync::atomic::AtomicBool::new(false),
             authentication_required: std::sync::atomic::AtomicBool::new(false),
             generation: Default::default(),
@@ -1704,13 +1723,15 @@ mod tests {
             }),
         );
 
-        // Unrelated storage.stateChanged owner must neither mark favorites nor wake.
+        // Changes to the server's UI state only invalidate that document.
         watch.signals.observe(&json!({
             "type": "storage.stateChanged",
             "owner": "ui"
         }));
         assert!(!watch.take_session_favorites_changed());
-        assert_eq!(count.load(SeqCst), 0);
+        assert!(watch.take_ui_state_changed());
+        assert!(!watch.take_ui_state_changed());
+        assert_eq!(count.swap(0, SeqCst), 1);
 
         // owner: "sessionFavorites" marks and wakes once; duplicate before take does not re-wake.
         watch.signals.observe(&json!({
@@ -1733,6 +1754,7 @@ mod tests {
         assert_eq!(count.load(SeqCst), 2);
         assert!(watch.take_session_favorites_changed());
         assert!(!watch.take_session_favorites_changed());
+        assert!(watch.take_ui_state_changed());
 
         // Offline/online transitions track workspace_generation.
         assert!(!watch.is_offline());
@@ -1741,6 +1763,7 @@ mod tests {
         watch.signals.reconnected();
         assert!(!watch.is_offline());
         assert!(watch.take_session_favorites_changed());
+        assert!(watch.take_ui_state_changed());
     }
 
     fn activity_rows(hints: VecDeque<SessionActivityHint>) -> Vec<(String, SessionActivityKind)> {

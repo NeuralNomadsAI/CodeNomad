@@ -36,13 +36,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     let sidecars_catalog_changed = super::sidecar_catalog::poll(s);
     let wake = s.wake.clone();
-    let sidecars_visible = !menu_unavailable;
+    let home_visible = !menu_unavailable;
     #[cfg(target_arch = "wasm32")]
-    let sidecars_visible = sidecars_visible && !crate::platform::notifications_web::hidden();
+    let home_visible = home_visible && !crate::platform::notifications_web::hidden();
     let remote_sidecars_changed = s
         .screen
         .launcher_mut()
-        .is_some_and(|l| super::remote_sidecars::poll(l, sidecars_visible, &wake, tx));
+        .is_some_and(|l| super::remote_sidecars::poll(l, home_visible, &wake, tx));
     let menu_changed = meta_changed
         | sidecars_catalog_changed
         | remote_sidecars_changed
@@ -50,12 +50,18 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         | clone::poll(s, tx)
         | disconnected::poll(s, tx)
         | sidecars_started;
+    // Drop reads overlapping a write before poll_recent_save retires that write.
+    let history_changed = s
+        .screen
+        .launcher_mut()
+        .is_some_and(|l| super::remote_recents::poll(l, home_visible));
     let save_changed = menus::poll_recent_save(s) | menus::poll_sidecar_recent_save(s);
     let search_changed = search::poll(s);
     if search_changed {
         crate::shell::session_actions::prune_filtered_selection(s);
     }
     let browser_changed = menu_changed
+        | history_changed
         | save_changed
         | search_changed
         | (cfg!(target_arch = "wasm32") && linked::poll(s));
@@ -307,6 +313,7 @@ pub(super) fn apply_connected_with_meta(
     l.managed_renewal_failed_for = None;
     l.managed_renewal_attempts = 0;
     l.projects_refresh = None;
+    l.remote_recents = Default::default();
     let connection_changed = !reauthenticated
         && l.connection
             .as_ref()
@@ -356,7 +363,11 @@ pub(super) fn apply_connected_with_meta(
     l.password = TextEdit::new("");
     saved_server::selected(l, tx);
     let selected_profile = l.saved_server.is_some();
-    if reauthenticated {
+    l.remote_recents.failed = l
+        .saved_server
+        .as_ref()
+        .is_some_and(|server| server.recent_folders.lock().unwrap().is_none());
+    if reauthenticated || selected_profile {
         connection::watch_catalogue(l);
     }
     let has_project = l.project.is_some();

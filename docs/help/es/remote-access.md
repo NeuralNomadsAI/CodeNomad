@@ -122,7 +122,7 @@ El editor del servidor tiene la casilla **Omitir la verificación TLS**. El camp
 
 En una pestaña vacía, **Explorar** mantiene visibles **Este equipo** y tus servidores guardados. Para vincular uno nuevo, pega su enlace en **Dirección o enlace del servidor**. Selecciona un servidor guardado para cambiar **Pestañas recientes** y **SideCars** a ese servidor; si hace falta iniciar sesión o aprobar el dispositivo, los controles aparecen integrados en **Pestañas recientes**. Una vez conectado, vuelve a hacer clic en el servidor activo, elige su botón **Buscar una carpeta** o pulsa `Ctrl+O` para abrir **Ir a una carpeta**, navega y elige **Abrir**.
 
-Los proyectos locales y remotos comparten ventana. **Pestañas recientes** muestra los accesos directos del servidor seleccionado mientras exploras. Los proyectos abiertos aquí conservan el icono y el nombre del servidor en la lista mixta. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
+**Pestañas recientes** muestra el historial de carpetas del servidor seleccionado, incluidas las abiertas desde otros dispositivos. Si quitas una carpeta del historial, desaparece de los recientes en todos los dispositivos conectados al mismo servidor. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 
 En **Configuración → Servidores**, **Abrir** selecciona el servidor en **Explorar** y reutiliza una pestaña vacía si hay alguna abierta.
 

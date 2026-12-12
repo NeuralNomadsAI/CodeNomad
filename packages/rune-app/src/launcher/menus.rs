@@ -302,7 +302,7 @@ impl RecentWrite {
             .cloned()
     }
 
-    fn matches(&self, backend: &Backend) -> bool {
+    pub(super) fn matches(&self, backend: &Backend) -> bool {
         self.backend.client.same_connection(&backend.client)
             || self.backend.client.same_relay_generation(&backend.client)
     }
