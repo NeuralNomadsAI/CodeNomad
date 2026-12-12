@@ -1,7 +1,7 @@
 use super::*;
 use crate::button::{Button, ButtonVariant, confirm_footer};
 use rune::{TextEdit, Tx};
-use rune_kit::code_editor::CodeEditor;
+use rune_kit::TextArea;
 use std::sync::OnceLock;
 
 mod anchor;
@@ -32,7 +32,7 @@ pub fn field(
     label: &str,
     wrap: bool,
     viewport_width: Option<f32>,
-) -> CodeEditor {
+) -> TextArea {
     field_with_highlights(dark, path, edit, label, wrap, viewport_width, None)
 }
 
@@ -44,7 +44,7 @@ pub fn field_with_highlights(
     wrap: bool,
     viewport_width: Option<f32>,
     highlights: Option<SearchHighlights<'_>>,
-) -> CodeEditor {
+) -> TextArea {
     let m = metrics(dark);
     let viewport_width = viewport_width.map(|width| drawing_width(dark, &edit.text, width));
     let available = if wrap {
@@ -57,25 +57,13 @@ pub fn field_with_highlights(
             .fold(0.0, f32::max);
         Some((span.ceil() + 2.0 * m.padding + 1.0).max(viewport_width.unwrap_or_default()))
     };
-    CodeEditor::new(edit)
+    // Keep Kit's TextArea until CodeEditor can delegate plain editing without
+    // hashing the entire file on each key or intercepting repeated Enter.
+    TextArea::new(edit)
         .label(label)
         .width(available)
-        .rows(3)
-        .padding(m.padding, m.padding)
-        .line_numbers(false)
-        .internal_scroll(false)
-        .wrap_anywhere(wrap)
-        .wrap_width(
-            available
-                .filter(|_| wrap)
-                .map(|w| (w - 2.0 * m.padding).max(1.0)),
-        )
-        .highlight_active_line(false)
-        .highlight_matching_brackets(false)
-        .indent_with_tab(false)
-        .auto_indent(false)
-        .line_home_end(false)
         .spellcheck(false)
+        .wrap_anywhere()
         .spans(source_spans(dark, path, &edit.text, highlights))
 }
 

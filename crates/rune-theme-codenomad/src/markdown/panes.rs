@@ -159,6 +159,8 @@ pub(crate) fn code_block(
             .line_numbers(false)
             .internal_scroll(false)
             .selectable(true)
+            // Match Rune's default selectable text, including unwrapped lines.
+            .selection_color(rune::Color::WHITE.alpha(0.2))
             .wrap_anywhere(true)
             .by_line(true)
             .spans(spans);
