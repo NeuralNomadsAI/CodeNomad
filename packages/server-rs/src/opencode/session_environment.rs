@@ -15,9 +15,16 @@ use std::{
 const MAX_CONFIG_ENTRIES: usize = 32;
 
 #[derive(Clone)]
-struct CachedConfig {
+struct ParsedConfig {
     configured: Vec<(String, String)>,
     secure: BTreeSet<String>,
+    memory_enabled: bool,
+    provider_auto_select: bool,
+}
+
+#[derive(Clone)]
+struct CachedConfig {
+    parsed: ParsedConfig,
     last_used: u64,
 }
 
@@ -33,20 +40,14 @@ impl ConfigCache {
         self.clock
     }
 
-    fn get(&mut self, content_hash: [u8; 32], fixture: bool) -> Option<(Vec<(String, String)>, BTreeSet<String>)> {
+    fn get(&mut self, content_hash: [u8; 32], fixture: bool) -> Option<ParsedConfig> {
         let tick = self.next_tick();
         let entry = self.entries.get_mut(&(content_hash, fixture))?;
         entry.last_used = tick;
-        Some((entry.configured.clone(), entry.secure.clone()))
+        Some(entry.parsed.clone())
     }
 
-    fn insert(
-        &mut self,
-        content_hash: [u8; 32],
-        fixture: bool,
-        configured: Vec<(String, String)>,
-        secure: BTreeSet<String>,
-    ) {
+    fn insert(&mut self, content_hash: [u8; 32], fixture: bool, parsed: ParsedConfig) {
         let tick = self.next_tick();
         let key = (content_hash, fixture);
         if !self.entries.contains_key(&key)
@@ -55,7 +56,7 @@ impl ConfigCache {
         {
             self.entries.remove(&oldest);
         }
-        self.entries.insert(key, CachedConfig { configured, secure, last_used: tick });
+        self.entries.insert(key, CachedConfig { parsed, last_used: tick });
     }
 }
 
@@ -81,20 +82,50 @@ pub(super) fn unavailable() -> Error {
     error(Status::BAD_GATEWAY, "session_environment_failed")
 }
 
-pub(super) async fn snapshot(file: PathBuf) -> Result<BTreeMap<String, String>, Error> {
-    tokio::time::timeout(Duration::from_secs(2), tokio::task::spawn_blocking(move || read(&file)))
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten()
-        .ok_or_else(|| unavailable())
+pub(super) struct Snapshot {
+    pub(super) variables: BTreeMap<String, String>,
+    pub(super) memory_enabled: bool,
+    pub(super) provider_auto_select: bool,
+}
+
+pub(super) struct PendingSnapshot {
+    started: tokio::time::Instant,
+    handle: Option<tokio::task::JoinHandle<Option<Snapshot>>>,
+}
+
+pub(super) fn start_snapshot(file: PathBuf) -> PendingSnapshot {
+    PendingSnapshot {
+        started: tokio::time::Instant::now(),
+        handle: Some(tokio::task::spawn_blocking(move || read_snapshot(&file))),
+    }
+}
+
+impl PendingSnapshot {
+    pub(super) async fn finish(mut self) -> Result<Snapshot, Error> {
+        let handle = self.handle.take().ok_or_else(unavailable)?;
+        let deadline = self.started + Duration::from_secs(2);
+        tokio::time::timeout_at(deadline, handle).await.ok().and_then(Result::ok).flatten().ok_or_else(unavailable)
+    }
+}
+
+impl Drop for PendingSnapshot {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            handle.abort();
+        }
+    }
 }
 
 fn valid_env_entry(key: &str, value: &str) -> bool {
     !key.is_empty() && !key.contains(['=', '\0']) && !value.contains('\0')
 }
 
+#[cfg(test)]
 fn read(file: &Path) -> Option<BTreeMap<String, String>> {
+    read_snapshot(file).map(|snapshot| snapshot.variables)
+}
+
+fn read_snapshot(file: &Path) -> Option<Snapshot> {
     const LIMIT: u64 = 1024 * 1024;
     let fixture = crate::bench::fixture_root();
     let fixture_active = fixture.is_some();
@@ -105,7 +136,7 @@ fn read(file: &Path) -> Option<BTreeMap<String, String>> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let (configured, secure) = match options.open(file) {
+    let parsed = match options.open(file) {
         Ok(handle) => {
             let stat = handle.metadata().ok()?;
             if !stat.is_file() || stat.len() > LIMIT {
@@ -122,27 +153,36 @@ fn read(file: &Path) -> Option<BTreeMap<String, String>> {
             {
                 hit
             } else {
-                let (configured, secure) = parse_config(&input, content_hash, fixture_active)?;
+                let parsed = parse_config(&input, content_hash, fixture_active)?;
                 config_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(
                     content_hash,
                     fixture_active,
-                    configured.clone(),
-                    secure.clone(),
+                    parsed.clone(),
                 );
-                (configured, secure)
+                parsed
             }
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound && absent(file) => (Vec::new(), BTreeSet::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && absent(file) => ParsedConfig {
+            configured: Vec::new(),
+            secure: BTreeSet::new(),
+            memory_enabled: false,
+            provider_auto_select: false,
+        },
         Err(_) => return None,
     };
-    variables(configured, fixture, &secure)
+    let variables = variables(parsed.configured, fixture, &parsed.secure)?;
+    Some(Snapshot {
+        variables,
+        memory_enabled: parsed.memory_enabled,
+        provider_auto_select: parsed.provider_auto_select,
+    })
 }
 
 fn parse_config(
     input: &[u8],
     #[cfg_attr(not(test), allow(unused_variables))] content_hash: [u8; 32],
     fixture_active: bool,
-) -> Option<(Vec<(String, String)>, BTreeSet<String>)> {
+) -> Option<ParsedConfig> {
     const LIMIT: u64 = 1024 * 1024;
     #[cfg(test)]
     {
@@ -159,10 +199,14 @@ fn parse_config(
     if document.contains_key("preferences") {
         return None;
     }
+    let provider_auto_select =
+        crate::provider_usage::selection::any_adapter_enabled_in_owner(document.remove("providerAccounts").as_ref());
     let mut secure = BTreeSet::new();
+    let mut memory_enabled = false;
     let current = match document.remove("server") {
         None => None,
         Some(Value::Object(mut owner)) => {
+            memory_enabled = matches!(owner.remove("memoryEnabled"), Some(Value::Bool(true)));
             if fixture_active && let Some(Value::Array(keys)) = owner.remove("secureEnvVars") {
                 secure.extend(keys.iter().filter_map(Value::as_str).map(str::to_uppercase));
             }
@@ -183,7 +227,7 @@ fn parse_config(
         }
         configured.push((key, value));
     }
-    Some((configured, secure))
+    Some(ParsedConfig { configured, secure, memory_enabled, provider_auto_select })
 }
 
 fn variables(
@@ -371,6 +415,61 @@ mod tests {
         fs::remove_file(&config).unwrap();
         let inherited = read(&config).unwrap();
         assert!(!inherited.contains_key("CNOMAD_CACHE_K"));
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn snapshot_extracts_memory_and_provider_auto_select_flags_via_cache() {
+        let dir = crate::shared::test_dir("env-flags-cache");
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.yaml");
+        let run_id = uuid::Uuid::new_v4();
+
+        // Absent config defaults both flags to false.
+        let absent_snap = read_snapshot(&config).unwrap();
+        assert!(!absent_snap.memory_enabled);
+        assert!(!absent_snap.provider_auto_select);
+
+        // Disabled memory + unknown provider adapter -> both false; second read hits SHA-256 cache.
+        let yaml_off = format!(
+            "server: {{memoryEnabled: false, environmentVariables: {{CNOMAD_FLAG_ID: '0_{run_id}'}}}}\nproviderAccounts: {{autoSelect: {{unknown: true}}}}\n"
+        );
+        fs::write(&config, &yaml_off).unwrap();
+        let snap1 = read_snapshot(&config).unwrap();
+        assert!(!snap1.memory_enabled);
+        assert!(!snap1.provider_auto_select);
+        assert_eq!(test_parse_count_for(yaml_off.as_bytes()), 1);
+
+        let snap2 = read_snapshot(&config).unwrap();
+        assert!(!snap2.memory_enabled);
+        assert!(!snap2.provider_auto_select);
+        assert_eq!(test_parse_count_for(yaml_off.as_bytes()), 1, "unchanged bytes must hit parse cache");
+
+        // Enabling memoryEnabled and a known autoSelect adapter updates both flags immediately.
+        let yaml_on = format!(
+            "server: {{memoryEnabled: true, environmentVariables: {{CNOMAD_FLAG_ID: '1_{run_id}'}}}}\nproviderAccounts: {{autoSelect: {{openai: true}}}}\n"
+        );
+        fs::write(&config, &yaml_on).unwrap();
+        let snap3 = read_snapshot(&config).unwrap();
+        assert!(snap3.memory_enabled);
+        assert!(snap3.provider_auto_select);
+        assert_eq!(test_parse_count_for(yaml_on.as_bytes()), 1);
+
+        let snap4 = read_snapshot(&config).unwrap();
+        assert!(snap4.memory_enabled);
+        assert!(snap4.provider_auto_select);
+        assert_eq!(test_parse_count_for(yaml_on.as_bytes()), 1);
+
+        // Non-boolean memoryEnabled stays false (consistent with memory::routes::prepare fallback).
+        let yaml_non_bool = format!(
+            "server: {{memoryEnabled: 'yes', environmentVariables: {{CNOMAD_FLAG_ID: '2_{run_id}'}}}}\nproviderAccounts: {{autoSelect: {{openai: false}}}}\n"
+        );
+        fs::write(&config, &yaml_non_bool).unwrap();
+        let snap5 = read_snapshot(&config).unwrap();
+        assert!(!snap5.memory_enabled);
+        assert!(!snap5.provider_auto_select);
+
+        fs::remove_file(&config).unwrap();
         fs::remove_dir(&dir).unwrap();
     }
 }

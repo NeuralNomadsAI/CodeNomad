@@ -60,6 +60,20 @@ pub(super) fn supports(integration_id: &str) -> bool {
     adapter(integration_id).is_some()
 }
 
+pub(crate) fn any_adapter_enabled_in_owner(owner: Option<&Value>) -> bool {
+    let Some(owner) = owner.and_then(Value::as_object) else {
+        return false;
+    };
+    any_adapter_enabled_in_owner_map(owner)
+}
+
+fn any_adapter_enabled_in_owner_map(owner: &serde_json::Map<String, Value>) -> bool {
+    let Some(policy) = owner.get("autoSelect").and_then(Value::as_object) else {
+        return false;
+    };
+    ADAPTERS.iter().any(|spec| policy.get(spec.integration_id).and_then(Value::as_bool) == Some(true))
+}
+
 pub(super) fn adapter_for_provider(provider: &Value) -> Option<&'static AdapterSpec> {
     let key = provider["integrationID"].as_str().or_else(|| provider["id"].as_str())?;
     let spec = adapter(key)?;
@@ -604,10 +618,7 @@ impl AccountService {
 
     fn any_enabled(&self, app: &App) -> bool {
         let owner = app.settings.owner(crate::settings::Kind::Config, "providerAccounts");
-        let Some(policy) = owner.get("autoSelect").and_then(Value::as_object) else {
-            return false;
-        };
-        ADAPTERS.iter().any(|spec| policy.get(spec.integration_id).and_then(Value::as_bool) == Some(true))
+        any_adapter_enabled_in_owner_map(&owner)
     }
 
     /// Synchronous, bounded native event hook called when an `instance.event` is routed to an

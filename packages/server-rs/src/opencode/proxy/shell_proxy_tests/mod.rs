@@ -48,6 +48,8 @@ struct FakeNative {
     worktree_refreshes: std::sync::atomic::AtomicUsize,
     session_reads: std::sync::atomic::AtomicUsize,
     location_reads: std::sync::atomic::AtomicUsize,
+    memory_deletes: std::sync::atomic::AtomicUsize,
+    fail_memory_delete: std::sync::atomic::AtomicBool,
     linked_registered: std::sync::atomic::AtomicBool,
     upstream_error: Mutex<Option<(Status, Value)>>,
     fail_next_session_read: std::sync::atomic::AtomicBool,
@@ -160,6 +162,15 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             });
             Status::NO_CONTENT.into_response()
         }
+        (Method::DELETE, p) if p.ends_with("/instructions/entries/codenomad.memory") => {
+            f.memory_deletes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if f.fail_memory_delete.load(std::sync::atomic::Ordering::Relaxed) {
+                Status::INTERNAL_SERVER_ERROR.into_response()
+            } else {
+                Status::NO_CONTENT.into_response()
+            }
+        }
+        (Method::PUT, p) if p.ends_with("/instructions/entries/codenomad.memory") => Status::NO_CONTENT.into_response(),
         (Method::POST, p)
             if (p.starts_with("/api/session/") && (p.ends_with("/shell") || p.ends_with("/prompt")))
                 || (p.starts_with("/api/experimental/mcp/")
@@ -286,6 +297,8 @@ impl Harness {
             worktree_refreshes: std::sync::atomic::AtomicUsize::new(0),
             session_reads: std::sync::atomic::AtomicUsize::new(0),
             location_reads: std::sync::atomic::AtomicUsize::new(0),
+            memory_deletes: std::sync::atomic::AtomicUsize::new(0),
+            fail_memory_delete: std::sync::atomic::AtomicBool::new(false),
             linked_registered: std::sync::atomic::AtomicBool::new(true),
             upstream_error: Mutex::new(None),
             fail_next_session_read: std::sync::atomic::AtomicBool::new(false),

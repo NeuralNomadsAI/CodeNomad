@@ -74,6 +74,7 @@ pub struct App {
     pub service_activation: crate::opencode::service_action::Activation,
     pub live_voice: crate::speech::live::LiveVoiceGateway,
     pub panel_plugin_data: crate::extensions::PluginDataStore,
+    pub memory_sync: crate::memory::SyncState,
 }
 
 pub struct ActiveCursor {
@@ -214,6 +215,7 @@ impl App {
             service_activation: Default::default(),
             live_voice: Default::default(),
             panel_plugin_data: Default::default(),
+            memory_sync: Default::default(),
             bridge_token: crate::automation::new_token(),
             automation_pins: Default::default(),
             auth,
