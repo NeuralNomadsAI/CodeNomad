@@ -3,7 +3,7 @@
 //! any conversation; closing the window closes the preview.
 //!
 //! One window serves the whole run (`keep_running`): docking the preview back hides it, so
-//! `on_close` only reports the person closing it.
+//! `on_close` distinguishes a failed first open from the person closing it.
 use super::{
     MAIN_WINDOW_ID, PlatformHost, ViewKind, active_backend, active_session_id, active_tab_key,
     cancel_session_proxy_flight, cleanup_proxy_token, native_browser_hold, needs_backend_proxy,
@@ -18,6 +18,12 @@ const WINDOW_KEY: &str = "session-web-preview";
 const DEFAULT_SIZE: (f32, f32) = (1024.0, 768.0);
 const MIN_SIZE: (f32, f32) = (480.0, 360.0);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transfer {
+    Detach,
+    Redock,
+}
+
 pub(crate) struct Detached {
     pub(super) session_id: String,
     pub(super) tab_key: String,
@@ -26,9 +32,8 @@ pub(crate) struct Detached {
     visible: bool,
     bounds: Option<[f32; 4]>,
     pub(super) platform: PlatformHost,
-    /// The new Rune window is asynchronous. Until it is ready the hidden guest
-    /// still belongs to the main native window.
-    awaiting_parent: bool,
+    /// Until the destination and controller are ready the guest keeps its old parent.
+    pending: Option<Transfer>,
     /// The tab's connection when detaching: navigation and proxying keep using it whatever tab
     /// the main window shows.
     connection: Option<Backend>,
@@ -178,7 +183,7 @@ pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
         window,
         visible: true,
         bounds: None,
-        awaiting_parent: platform.webview().is_some(),
+        pending: platform.webview().is_some().then_some(Transfer::Detach),
         platform,
         connection,
         hold_live: backend.is_some(),
@@ -196,13 +201,24 @@ pub(crate) fn redock(s: &mut State, tx: &mut Tx) {
     let Some(detached) = s.preview.detached.as_mut() else {
         return;
     };
-    if !detached.awaiting_parent
-        && detached
-            .platform
-            .transfer_to(s.preview.window.as_ref())
-            .is_err()
-    {
-        return;
+    if detached.pending != Some(Transfer::Detach) && detached.platform.webview().is_some() {
+        if detached.platform.unavailable_key().is_some() {
+            // Initialization failed: there is no live document to transfer.
+            detached.platform.close();
+        } else if !detached.platform.document().ready {
+            detached.pending = Some(Transfer::Redock);
+            tx.instant();
+            return;
+        } else {
+            detached.pending = None;
+            if detached
+                .platform
+                .transfer_to(s.preview.window.as_ref())
+                .is_err()
+            {
+                return;
+            }
+        }
     }
     return_to_tab(s);
     if let Some(main) = &s.preview.window {
@@ -237,7 +253,14 @@ pub(super) fn take(s: &mut State) -> Option<Detached> {
 
 /// The person closed the window: that closes the preview, like the toolbar's close button.
 pub(super) fn closed(s: &mut State, tx: &mut Tx) {
-    if let Some(detached) = take(s) {
+    if s.preview
+        .detached
+        .as_ref()
+        .is_some_and(|d| d.window.failure().is_some())
+    {
+        // Rune reports an unsuccessful first open through on_close before the next poll.
+        return_to_tab(s);
+    } else if let Some(detached) = take(s) {
         release(s, &detached.session_id, &detached.tab_key);
     }
     super::sync(s);
@@ -298,7 +321,7 @@ pub(super) fn sync(s: &mut State) {
     let Some(detached) = &mut s.preview.detached else {
         return;
     };
-    if detached.awaiting_parent {
+    if detached.pending == Some(Transfer::Detach) {
         return;
     }
     let target = s
@@ -509,7 +532,15 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let session_id = detached.session_id.clone();
     let events = detached.platform.poll_events();
     let mut changed = !events.is_empty();
-    if detached.awaiting_parent {
+    if detached.pending == Some(Transfer::Redock) {
+        if detached.platform.document().ready
+            || detached.platform.unavailable_key().is_some()
+            || detached.platform.webview().is_none()
+        {
+            redock(s, tx);
+            changed = true;
+        }
+    } else if detached.pending == Some(Transfer::Detach) {
         // The controller and the floating window can become ready in either order.
         let failed = detached.window.is_closed()
             || detached.window.failure().is_some()
@@ -523,7 +554,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             {
                 return_to_tab(s);
             } else {
-                detached.awaiting_parent = false;
+                detached.pending = None;
             }
             changed = true;
             tx.instant();
