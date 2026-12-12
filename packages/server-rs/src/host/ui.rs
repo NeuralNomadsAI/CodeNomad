@@ -151,13 +151,14 @@ pub fn rune_asset_path<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
 
 #[cfg(test)]
 #[test]
-fn paired_rune_exposes_only_its_two_favicon_assets() {
-    for path in ["/favicon.png", "/favicon-unread.png"] {
+fn paired_rune_serves_only_known_icons_and_wasm_modules() {
+    for path in ["/favicon.png", "/favicon-unread.png", "/app_bg.wasm", "/highlights.wasm", "/mermaid.wasm"] {
         assert_eq!(rune_asset_path(&Method::GET, path), Some(path));
         assert_eq!(rune_asset_path(&Method::HEAD, path), Some(path));
         assert_eq!(rune_asset_path(&Method::POST, path), None);
     }
     assert_eq!(rune_asset_path(&Method::GET, "/another.png"), None);
+    assert_eq!(rune_asset_path(&Method::GET, "/another.wasm"), None);
 }
 
 pub(crate) async fn rune_pair_page(dir: &PathBuf, method: Method) -> Option<Response> {

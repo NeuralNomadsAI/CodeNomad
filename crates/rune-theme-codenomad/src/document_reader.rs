@@ -442,14 +442,14 @@ pub fn mermaid_frame(dark: bool, content: El) -> El {
         .pad(Space::Md)
         .child(content)
 }
-pub fn mermaid_error(dark: bool, message: &str, source: &str) -> El {
+pub fn mermaid_fallback(dark: bool, message: Option<&str>, source: &str) -> El {
     let t = tokens(dark);
     rune::col()
-        .child(
+        .children(message.map(|message| {
             crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Info, message)
                 .role("alert")
-                .build_for(dark),
-        )
+                .build_for(dark)
+        }))
         .child(
             rune::text(source)
                 .key("file-source-text")
@@ -587,12 +587,17 @@ pub fn code_copy<S: 'static>(
         })
 }
 use crate::workspace_tree::icons as workspace_icons;
-pub fn mermaid(dark: bool, text: &str) -> Option<El> {
+pub enum MermaidFallback {
+    Loading,
+    Failed,
+}
+
+pub fn mermaid(dark: bool, text: &str) -> Result<El, MermaidFallback> {
     if mermaid_limit::over_limit(text) {
-        return None;
+        return Err(MermaidFallback::Failed);
     }
     let t = tokens(dark);
-    rune_kit::mermaid::render(
+    rune_kit::mermaid::try_render(
         text,
         &(*markdown_style(dark)).diagram_surface(
             t.color("surface-inset"),
@@ -600,6 +605,14 @@ pub fn mermaid(dark: bool, text: &str) -> Option<El> {
             t.color("surface-inset"),
         ),
     )
+    .map_err(|error| match error {
+        rune_kit::mermaid::MermaidError::ModuleUnavailable
+            if rune_kit::mermaid::web_ready_generation() == 0 =>
+        {
+            MermaidFallback::Loading
+        }
+        _ => MermaidFallback::Failed,
+    })
 }
 
 #[cfg(test)]
@@ -616,8 +629,11 @@ mod mermaid_tests {
 
     #[test]
     fn mermaid_renders_500_edges_and_keeps_501_as_source() {
-        assert!(mermaid(false, &chain_flowchart(500)).is_some());
-        assert!(mermaid(false, &chain_flowchart(501)).is_none());
+        assert!(mermaid(false, &chain_flowchart(500)).is_ok());
+        assert!(matches!(
+            mermaid(false, &chain_flowchart(501)),
+            Err(MermaidFallback::Failed)
+        ));
 
         for (edges, preview) in [(500, true), (501, false)] {
             let md = format!("```mermaid\n{}```", chain_flowchart(edges));

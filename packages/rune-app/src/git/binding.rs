@@ -420,7 +420,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let changed = owner.poll(now) || preference_changed || closed_picker;
     #[cfg(target_arch = "wasm32")]
     let changed = {
-        let generation = rune_kit::syntax::web_ready_generation();
+        let (generation, _) = rune_theme_codenomad::markdown::web_renderers();
         if s.git.syntax_generation != generation {
             s.git.syntax_generation = generation;
             owner.reader.state.rest();

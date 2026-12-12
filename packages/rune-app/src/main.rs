@@ -248,12 +248,7 @@ fn setup(s: &mut State, wake: rune::Waker) {
     #[cfg(target_arch = "wasm32")]
     let wake = shell::notifications::with_background_wake(s, wake);
     #[cfg(target_arch = "wasm32")]
-    {
-        let syntax = wake.clone();
-        let mermaid = wake.clone();
-        rune_kit::syntax::set_web_waker(move || syntax());
-        rune_kit::mermaid::set_web_waker(move || mermaid());
-    }
+    rune_theme_codenomad::markdown::wake_on_web_renderer_load(wake.clone());
     #[cfg(not(target_arch = "wasm32"))]
     platform::updater::register_main_waker(wake.clone());
     s.wake = wake.clone();

@@ -40,6 +40,13 @@ pub fn hold_frame(key: String, stamp: impl std::hash::Hash, build: impl FnOnce()
 }
 
 #[cfg(target_arch = "wasm32")]
+pub fn wake_on_web_renderer_load(wake: rune::Waker) {
+    let lexer = wake.clone();
+    syntax::set_web_waker(move || lexer());
+    rune_kit::mermaid::set_web_waker(move || wake());
+}
+
+#[cfg(target_arch = "wasm32")]
 pub fn web_renderers() -> (u64, u64) {
     (
         syntax::web_ready_generation(),

@@ -515,12 +515,11 @@ fn reader_content(s: &State) -> El {
                                 dark,
                                 theme::mermaid(dark, text)
                                     .map(|diagram| diagram.label(t("markdown.mermaid.diagram")))
-                                    .unwrap_or_else(|| {
-                                        theme::mermaid_error(
-                                            dark,
-                                            t("markdown.mermaid.failed"),
-                                            text,
-                                        )
+                                    .unwrap_or_else(|reason| {
+                                        let message =
+                                            matches!(reason, theme::MermaidFallback::Failed)
+                                                .then(|| t("markdown.mermaid.failed"));
+                                        theme::mermaid_fallback(dark, message, text)
                                     }),
                             )
                         } else {

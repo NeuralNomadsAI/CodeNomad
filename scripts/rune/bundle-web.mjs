@@ -69,10 +69,11 @@ async function compressBuffer(file, transform) {const chunks = []; await pipelin
 try {
   await run(bindgen, ['--target', 'web', '--out-dir', staging, '--out-name', 'app', '--remove-name-section', values.wasm])
   await copyFile(path.resolve(rune, '../rune-highlights/vendor/highlights.wasm'), path.join(staging, 'highlights.wasm'))
-  const guest = path.resolve(rune, '../../tools/mermaid-wasm')
+  const runeRoot = path.resolve(rune, '../..')
+  const guest = path.join(runeRoot, 'tools/mermaid-wasm')
   const guestTarget = path.join(target, 'mermaid-wasm')
   await run(process.env.CARGO || 'cargo', ['rustc', '--release', '--locked', '--target', 'wasm32-unknown-unknown',
-    '--target-dir', guestTarget, '--', '-C', 'link-arg=--max-memory=67108864'], guest)
+    '--target-dir', guestTarget, '--', `--remap-path-prefix=${runeRoot}=/rune`, '-C', 'link-arg=--max-memory=67108864'], guest)
   await copyFile(path.join(guestTarget, 'wasm32-unknown-unknown/release/mermaid_wasm.wasm'), path.join(staging, 'mermaid.wasm'))
   for (const font of ['Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf']) {
     await copyFile(path.join(rune, 'assets/web', font), path.join(staging, font))
