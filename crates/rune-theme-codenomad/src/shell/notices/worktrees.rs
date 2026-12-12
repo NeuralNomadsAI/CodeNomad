@@ -118,9 +118,9 @@ pub fn create_dialog<S: 'static>(
         .child(body)
         .elevation(WindowElevation::Overlay)
         .build_for(dark)
-        .on_key(on_key)
-        .modal_tx(true, move |s, tx| dismiss_action(s, tx));
-    crate::shell::dialogs::centered_modal_backdrop(CREATE_DIALOG, card)
+        .on_key(on_key);
+    let close = rune::TxHandler::new(move |s: &mut S, tx| dismiss_action(s, tx));
+    crate::window_frame::centered_dialog(CREATE_DIALOG, "dialog", card, Some(close))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -336,7 +336,6 @@ pub fn delete_dialog<S: 'static>(
         .footer(footer)
         .elevation(WindowElevation::Overlay)
         .build_for(dark)
-        .on_key(on_key)
-        .modal_tx(true, |_: &mut S, _: &mut Tx| {});
-    crate::shell::dialogs::centered_modal_backdrop(DELETE_DIALOG, card)
+        .on_key(on_key);
+    crate::window_frame::centered_dialog(DELETE_DIALOG, "alertdialog", card, None)
 }

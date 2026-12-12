@@ -13,7 +13,7 @@ use crate::{
     tokens,
 };
 use rune::{Color, El, Icon, Tx, icon, row};
-use rune_kit::ControlSize;
+use rune_kit::{ControlSize, CopyButton, IconButton as KitIconButton, IconButtonVariant, headless};
 use std::rc::Rc;
 
 /// The role and state of an interactive control.
@@ -521,35 +521,33 @@ impl<S: 'static> IconButton<S> {
 
     /// Builds the button for an explicit dark/light mode.
     pub fn build_for(self, dark: bool) -> El {
+        self.build_inner(dark, false)
+    }
+
+    /// Validate the active message or file at press time, including on the web.
+    pub(crate) fn build_copy(self, dark: bool, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
+        self.on_press_tx(press).build_inner(dark, true)
+    }
+
+    fn build_inner(self, dark: bool, copy: bool) -> El {
         let t = tokens(dark);
         let k = kit(dark);
-        let (profile_w, profile_h, profile_icon, profile_radius) = match self.profile {
-            Some(profile) => profile.metrics(dark),
-            None => {
-                let s = t.length(Length::IconButton).px();
-                (s, s, t.length(Length::Icon).px(), 0.0)
-            }
-        };
+        let metrics = k
+            .metrics
+            .icon_button
+            .expect("theme kit icon_button metrics");
         let (width, height, default_icon, default_radius) = match self.control_size {
             Some(size) => {
-                let metrics = k
-                    .metrics
-                    .icon_button
-                    .as_ref()
-                    .expect("theme kit icon_button metrics");
-                let m = match size {
-                    ControlSize::Mini => metrics.mini,
-                    ControlSize::Small => metrics.small,
-                    ControlSize::Regular => metrics.regular,
-                    ControlSize::Large => metrics.large,
-                    ControlSize::ExtraLarge => metrics.extra_large,
-                    _ => metrics.regular,
-                };
+                let m = metrics.get(size);
                 (m.size, m.size, m.icon, m.radius)
             }
             None => {
-                let (w, h) = self.dimensions.unwrap_or((profile_w, profile_h));
-                (w, h, profile_icon, profile_radius)
+                let (w, h, icon, radius) = self
+                    .profile
+                    .unwrap_or(IconButtonProfile::Toolbar)
+                    .metrics(dark);
+                let (w, h) = self.dimensions.unwrap_or((w, h));
+                (w, h, icon, radius)
             }
         };
         let icon_size = self.icon_size.unwrap_or(default_icon);
@@ -557,94 +555,142 @@ impl<S: 'static> IconButton<S> {
         let active_toggle =
             matches!(self.template, IconButtonTemplate::Accent(true)) && !self.disabled;
 
-        let (rest_fill, hover_fill, press_fill, rest_ink, lit_ink) = if active_toggle {
-            let (active_bg, active_hover) = t.icon_toggle_active_fills();
-            (
-                active_bg,
-                active_hover,
-                active_hover,
-                k.c.icon_base,
-                k.c.icon_base,
-            )
-        } else {
-            let rest_fill = self.surface.idle_fill(&t);
-            match self.template {
-                IconButtonTemplate::Action => (
-                    rest_fill,
-                    k.c.hover,
-                    k.c.pressed,
-                    k.c.icon_muted,
-                    k.c.icon_base,
-                ),
-                IconButtonTemplate::Accent(_) => (
-                    rest_fill,
-                    k.c.hover,
-                    k.c.pressed,
-                    k.c.icon_muted,
-                    k.c.icon_accent,
-                ),
-                IconButtonTemplate::Danger => {
-                    let [hover, press, ink] = crate::tokens::danger_icon_colors();
-                    (rest_fill, hover, press, k.c.icon_muted, ink)
-                }
-            }
+        let size = self.control_size.unwrap_or(ControlSize::Small);
+        let native_glyph = self.custom_glyph.is_none()
+            && self.fixed_ink.is_none()
+            && self.rest_ink.is_none()
+            && self.template == IconButtonTemplate::Action
+            && metrics.get(size).icon == icon_size;
+        let (idle, lit) = match self.template {
+            _ if active_toggle => (k.c.icon_base, k.c.icon_base),
+            IconButtonTemplate::Danger => (k.c.icon_muted, crate::tokens::danger_icon_colors()[2]),
+            IconButtonTemplate::Accent(_) => (k.c.icon_muted, k.c.icon_accent),
+            IconButtonTemplate::Action => (k.c.icon_muted, k.c.icon_base),
         };
-
-        let rest_ink = self
-            .fixed_ink
-            .or(self.rest_ink.filter(|_| {
+        let lit = self.fixed_ink.unwrap_or(lit);
+        let mirror = self.mirror_in_rtl && self.custom_glyph.is_none();
+        let glyph = || {
+            let rest = self.rest_ink.filter(|_| {
                 !active_toggle && !self.disabled && self.template != IconButtonTemplate::Danger
-            }))
-            .unwrap_or(rest_ink);
-        let lit_ink = self.fixed_ink.unwrap_or(lit_ink);
-
-        let mut glyph_el = match self.custom_glyph {
-            Some(custom) => custom.color(rest_ink),
-            None => {
-                let mut el = icon(self.glyph, icon_size)
-                    .key("icon")
-                    .color(rest_ink)
-                    .a11y_hidden();
-                if self.mirror_in_rtl {
-                    el = el.mirror_in_rtl();
-                }
-                el
+            });
+            let glyph = self
+                .custom_glyph
+                .unwrap_or_else(|| icon(self.glyph, icon_size).key("icon"))
+                .color(self.fixed_ink.or(rest).unwrap_or(idle))
+                .a11y_hidden();
+            if self.disabled {
+                glyph
+            } else {
+                glyph.group_color(lit)
             }
         };
-        if !self.disabled {
-            glyph_el = glyph_el.group_color(lit_ink);
-        }
 
-        let mut btn = self
-            .intent
-            .apply(row())
-            .center()
-            .radius(radius)
+        // Disabled profiles use per-element opacity, not Kit's fixed composited layer.
+        // Captioned controls grow with their text instead of imposing a fixed width.
+        let click = self.press.as_ref().map(|action| {
+            let action = action.clone();
+            rune::TxHandler::new(move |s: &mut S, tx| action(s, tx))
+        });
+        let native_toggle = !self.disabled
+            && self.caption.is_none()
+            && self.template == self.intent.template()
+            && matches!(
+                self.intent,
+                ButtonIntent::Toggle(ToggleKind::Value(_) | ToggleKind::Disclosure(_))
+            );
+        let mut btn = if self.disabled || self.caption.is_some() {
+            let mut glyph = glyph();
+            if mirror {
+                glyph = glyph.mirror_in_rtl();
+            }
+            let content = row().center().child(glyph);
+            let content = if let Some(caption) = self.caption {
+                content
+                    .h(height)
+                    .min_w(width)
+                    .px(t.space(Space::Sm).px())
+                    .gap(t.space(Space::Xs).px())
+                    .child(caption)
+            } else {
+                content.size(width, height)
+            };
+            let mut button = headless::Button::new(content)
+                .label(self.label.clone())
+                .disabled(self.disabled && !self.focusable_when_disabled)
+                .aria_disabled(self.disabled && self.focusable_when_disabled)
+                .press_on_return(true);
+            if let Some(click) = click {
+                button = button.on_press(click);
+            }
+            let button = button.build();
+            if self.disabled {
+                button.opacity(self.disabled_opacity)
+            } else {
+                k.interactive_with(button, k.c.hover, k.c.pressed)
+            }
+        } else if copy && native_glyph {
+            CopyButton::deferred()
+                .on_copy_handler(click.expect("build_copy supplies a callback"))
+                .label(&self.label)
+                .icon(self.glyph)
+                .control_size(size)
+                .build(&k)
+                .size(width, height)
+                .press_on_return()
+        } else {
+            let mut button = if native_glyph {
+                KitIconButton::new(self.glyph)
+            } else {
+                KitIconButton::from_el(glyph())
+            }
+            .variant(IconButtonVariant::GhostMuted)
             .label(self.label.clone())
-            .fill(rest_fill);
-        btn = if self.disabled && self.focusable_when_disabled {
-            btn.focusable(true).aria_disabled(true)
-        } else {
-            btn.disabled(self.disabled).focusable(!self.disabled)
+            .control_size(size)
+            .size_px(width, height)
+            .mirror_in_rtl(mirror)
+            .press_on_return(true);
+            // Only the visual toggle follows Kit's active fill. Favorites and
+            // neutral disclosures expose state without tinting their surface.
+            if native_toggle {
+                button = match self.intent {
+                    ButtonIntent::Toggle(ToggleKind::Value(on)) => button.pressed(on),
+                    ButtonIntent::Toggle(ToggleKind::Disclosure(open)) => button.expanded(open),
+                    _ => button,
+                };
+            }
+            if let Some(click) = click {
+                button = button.on_press(click);
+            }
+            button.build(&k)
         };
-        btn = if self.caption.is_some() {
-            btn.h(height)
-                .min_w(width)
-                .px(t.space(Space::Sm).px())
-                .gap(t.space(Space::Xs).px())
+        if !native_toggle {
+            btn = self.intent.apply(btn);
+        }
+        btn = btn.radius(radius);
+        if active_toggle {
+            let (fill, hover) = t.icon_toggle_active_fills();
+            if !native_toggle {
+                btn = btn.fill(fill);
+            }
+            btn = k.interactive_with(btn, hover, hover);
         } else {
-            btn.size(width, height)
-        };
+            btn = btn.fill(self.surface.idle_fill(&t));
+            if !self.disabled && self.template == IconButtonTemplate::Danger {
+                let [hover, press, _] = crate::tokens::danger_icon_colors();
+                btn = k.interactive_with(btn, hover, press);
+            }
+        }
 
         if let Some(key) = self.key {
             btn = btn.key(key);
         }
-        let help = if self.use_label_as_help {
-            Some(self.label)
-        } else {
-            self.help
-        };
-        if let Some(help) = help {
+        if self.use_label_as_help {
+            btn = btn.help(self.label);
+        } else if let Some(help) = self.help {
+            // Kit supplies an empty description which suppresses Rune's help fallback.
+            if self.description.is_none() && !help.trim().starts_with(self.label.trim()) {
+                btn = btn.description(&help);
+            }
             btn = btn.help(help);
         }
         if let Some(desc) = self.description {
@@ -666,26 +712,18 @@ impl<S: 'static> IconButton<S> {
             );
         }
 
-        btn = btn.child(glyph_el).children(self.caption);
-
-        if self.disabled {
-            btn.opacity(self.disabled_opacity)
-        } else {
-            btn = k
-                .interactive_with(btn, hover_fill, press_fill)
-                .hover_group_pointer()
-                .press_color(lit_ink);
+        if !self.disabled {
+            btn = btn.hover_group_pointer().press_color(lit);
+            // Handle activation before ancestor shortcuts and dialog defaults.
             if let Some(action) = self.press {
-                let click = action.clone();
-                btn = btn.on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx));
                 btn = if self.activate_on_space {
                     btn.on_key(enter_or_space_action(action))
                 } else {
                     btn.on_key(enter_action(action))
                 };
             }
-            btn
         }
+        btn
     }
 }
 

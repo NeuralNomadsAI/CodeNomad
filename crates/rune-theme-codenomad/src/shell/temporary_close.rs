@@ -78,7 +78,7 @@ pub fn dialog<S: 'static>(
         .child(body)
         .elevation(WindowElevation::Overlay)
         .build_for(dark)
-        .on_key(on_key)
-        .modal_tx(true, move |s, tx| dismiss_action(s, tx));
-    super::dialogs::centered_modal_backdrop(DIALOG, card)
+        .on_key(on_key);
+    let close = rune::TxHandler::new(move |s: &mut S, tx| dismiss_action(s, tx));
+    crate::window_frame::centered_dialog(DIALOG, "alertdialog", card, Some(close))
 }

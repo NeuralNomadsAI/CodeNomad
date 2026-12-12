@@ -62,13 +62,9 @@ fn centered_modal<S: 'static>(
         .tab_index(-1)
         .on_key(on_key);
     let card = k.elevate(card, &k.elevation.floating);
-    let card = if let Some(dismiss) = on_backdrop {
-        card.modal_tx(true, move |s, tx| dismiss(s, tx))
-    } else {
-        card.modal_tx(true, |_: &mut S, _| {})
-            .modal_click_outside(false)
-    };
-    crate::window_frame::centered_backdrop(format!("{key}-backdrop"), card)
+    let close =
+        on_backdrop.map(|dismiss| rune::TxHandler::new(move |s: &mut S, tx| dismiss(s, tx)));
+    crate::window_frame::centered_dialog(key, role, card, close)
 }
 
 #[allow(clippy::too_many_arguments)]

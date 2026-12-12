@@ -29,7 +29,7 @@ use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
 use rune_kit::{ControlSize, SidebarRow, WindowTitlebar};
 pub use titlebar_menu::{
     TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_compact_button,
-    titlebar_menu_popover,
+    titlebar_menu_popover, titlebar_menubar,
 };
 
 // Shell layout breakpoints; `assets/theme.json` (`layout`) copies the right drawer's for fixtures.

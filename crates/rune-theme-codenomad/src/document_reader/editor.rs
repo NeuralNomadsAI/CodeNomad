@@ -9,7 +9,7 @@ pub use anchor::{LineAnchor, SourceLayout};
 mod folding;
 pub use folding::{FoldGutter, fold_gutter, projected_source};
 
-// Rune's TextArea keeps the multiline editor; a full-width scroll surface determines wrap.
+// The outer reader owns both scroll axes and the projected line-number gutter.
 pub fn metrics(dark: bool) -> rune_kit::TextAreaMetrics {
     code_kit(dark)
         .metrics
@@ -57,6 +57,8 @@ pub fn field_with_highlights(
             .fold(0.0, f32::max);
         Some((span.ceil() + 2.0 * m.padding + 1.0).max(viewport_width.unwrap_or_default()))
     };
+    // Keep Kit's TextArea until CodeEditor can delegate plain editing without
+    // hashing the entire file on each key or intercepting repeated Enter.
     TextArea::new(edit)
         .label(label)
         .width(available)
@@ -73,7 +75,7 @@ pub fn editor_view(
     viewport_width: Option<f32>,
     anchor_watch: El,
 ) -> El {
-    // The gutter's wrap width excludes the TextArea's inner chrome; its logical lines
+    // The gutter's wrap width excludes the editor's inner padding; its logical lines
     // use the same line spacing as the editor.
     let width = if wrap {
         viewport_width.map(|width| source_width(dark, width))

@@ -1,15 +1,16 @@
 //! Shared type-erased pointer and keyboard handlers for [`super::Select`].
 
 use rune::{El, Key, Mods, Tx};
+use rune_kit::headless::{RovingFocus, list_nav::NavStep};
 use std::rc::Rc;
 
 pub(super) type TogglePressFn = Box<dyn Fn(El, bool, Option<String>) -> El>;
 pub(super) type ToggleKeyFn = Box<dyn Fn(El, bool, bool, Option<String>, Option<String>) -> El>;
 pub(super) type CloseModalFn = Box<dyn Fn(El) -> El>;
 pub(super) type CloseNavFn = Box<dyn Fn(El, String, Vec<String>) -> El>;
-pub(super) type ChooseRowFn = Box<dyn Fn(usize, String, String) -> Box<dyn Fn(El) -> El>>;
+pub(super) type ChooseRowFn = Box<dyn Fn(usize, String, String) -> Box<dyn FnOnce(El) -> El>>;
 pub(super) type StepKeyFn =
-    Box<dyn Fn(El, Vec<(String, String, bool)>, Option<usize>, Option<String>, bool) -> El>;
+    Box<dyn Fn(El, Vec<(String, bool)>, Option<usize>, Option<String>) -> El>;
 
 pub(super) fn make_toggle_handlers<S: 'static>(
     f: impl Fn(&mut S, &mut Tx) + 'static,
@@ -122,16 +123,18 @@ pub(super) fn make_close_handlers<S: 'static>(
             let current_idx = tx
                 .focused()
                 .and_then(|focused| keys.iter().position(|k| k == focused));
-            let next = match event.key {
-                Key::Down => Some(current_idx.map_or(0, |i| (i + 1) % keys.len())),
-                Key::Up => {
-                    Some(current_idx.map_or(keys.len() - 1, |i| (i + keys.len() - 1) % keys.len()))
-                }
-                Key::Home => Some(0),
-                Key::End => Some(keys.len() - 1),
-                _ => None,
+            let step = match event.key {
+                Key::Down => NavStep::Down,
+                Key::Up => NavStep::Up,
+                Key::Home => NavStep::Home,
+                Key::End => NavStep::End,
+                _ => return false,
             };
-            if let Some(index) = next {
+            if let Some(index) = RovingFocus::vertical().active(current_idx).wrap(true).step(
+                step,
+                keys.len(),
+                |_| false,
+            ) {
                 tx.focus(keys[index].clone(), true);
                 return true;
             }
@@ -149,85 +152,50 @@ pub(super) fn make_choose_handlers<S: 'static>(
     let choose_row: ChooseRowFn = Box::new(move |index, value, trigger_key| {
         let pick = pick.clone();
         Box::new(move |el| {
-            let click = pick.clone();
-            let key = pick.clone();
-            let click_val = value.clone();
-            let key_val = value.clone();
-            let click_focus = trigger_key.clone();
-            let key_focus = trigger_key.clone();
+            let choose = Rc::new(move |s: &mut S, tx: &mut Tx, ring| {
+                pick(s, index, &value, tx);
+                tx.return_focus(trigger_key.clone(), ring);
+            });
+            let click = choose.clone();
             el.on_press(move |s: &mut S, tx: &mut Tx| {
-                click(s, index, &click_val, tx);
-                tx.return_focus(click_focus.clone(), tx.focus_visible());
+                let visible = tx.focus_visible();
+                click(s, tx, visible)
             })
-            .on_key(move |s: &mut S, event, tx| {
-                if event.mods != Mods::default() {
-                    return false;
-                }
-                match event.key {
-                    Key::Enter => {
-                        if !tx.key_repeat() {
-                            key(s, index, &key_val, tx);
-                            tx.return_focus(key_focus.clone(), true);
-                        }
-                        true
-                    }
-                    Key::Text(ref ch) if ch == " " => {
-                        if !tx.key_repeat() {
-                            key(s, index, &key_val, tx);
-                            tx.return_focus(key_focus.clone(), true);
-                        }
-                        true
-                    }
-                    _ => false,
-                }
-            })
+            .on_key(crate::primitives::enter_or_space_action(Rc::new(
+                move |s: &mut S, tx: &mut Tx| choose(s, tx, true),
+            )))
         })
     });
-    let step_key: StepKeyFn = Box::new(move |el, options, selected_index, current, match_by_id| {
+    let step_key: StepKeyFn = Box::new(move |el, options, selected_index, current| {
         let step = f.clone();
+        let active = selected_index
+            .filter(|&i| options.get(i).is_some_and(|o| !o.1))
+            .or_else(|| {
+                let current = current.as_ref()?;
+                options
+                    .iter()
+                    .position(|(id, disabled)| !disabled && id == current)
+            });
         el.chain_on_key(move |s: &mut S, event, tx| {
             if event.mods != Mods::default() {
                 return false;
             }
-            let delta = match event.key {
-                Key::Down => 1isize,
-                Key::Up => -1isize,
+            let direction = match event.key {
+                Key::Down => NavStep::Down,
+                Key::Up => NavStep::Up,
                 _ => return false,
             };
             if tx.key_repeat() {
                 return true;
             }
-            let enabled: Vec<(usize, &str)> = options
-                .iter()
-                .enumerate()
-                .filter(|(_, (_, _, dis))| !*dis)
-                .map(|(i, (id, label, _))| {
-                    (
-                        i,
-                        if match_by_id {
-                            id.as_str()
-                        } else {
-                            label.as_str()
-                        },
-                    )
-                })
-                .collect();
-            if enabled.is_empty() {
+            let Some(next_index) = RovingFocus::vertical().active(active).wrap(false).step(
+                direction,
+                options.len(),
+                |i| options[i].1,
+            ) else {
                 return true;
-            }
-            let idx = selected_index
-                .and_then(|sel| enabled.iter().position(|(i, _)| *i == sel))
-                .or_else(|| {
-                    current
-                        .as_deref()
-                        .and_then(|c| enabled.iter().position(|(_, val)| *val == c))
-                });
-            let next = match idx {
-                Some(i) => (i as isize + delta).clamp(0, (enabled.len() - 1) as isize) as usize,
-                None if delta > 0 => 0,
-                None => enabled.len() - 1,
             };
-            let (next_index, next_value) = enabled[next];
+            let next_value = options[next_index].0.as_str();
             let unchanged = selected_index.map_or_else(
                 || current.as_deref() == Some(next_value),
                 |sel| sel == next_index,

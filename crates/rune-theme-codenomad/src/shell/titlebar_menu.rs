@@ -10,8 +10,12 @@ use crate::{
     shell::icons,
     tokens,
 };
-use rune::{El, Key, KeyEvent, Mods, Tx, col, el, row, text};
-use rune_kit::{Placement, popover, scrim_tx};
+use rune::{El, Key, KeyEvent, Mods, Tx, el, row, text};
+use rune_kit::{
+    Placement,
+    headless::{Listbox, MenuItem},
+    popover, scrim_tx,
+};
 use std::rc::Rc;
 
 const MENU_MIN_WIDTH: f32 = 220.0;
@@ -71,6 +75,26 @@ pub enum TitlebarMenuEntry<S> {
     Separator,
 }
 
+pub fn titlebar_menubar(label: &str) -> El {
+    // The host chooses each trigger's tab index, including the compact button.
+    Listbox::new("titlebar-menubar")
+        .as_menubar()
+        .focus_group(false)
+        .label(label)
+        .build()
+}
+
+fn menu_trigger(key: &str, label: &str, active: bool, button: El) -> El {
+    let mut item = MenuItem::new(key, label)
+        .has_popup(rune::HasPopup::Menu)
+        .expanded(active)
+        .visual(button.preserve_focus_on_press(true));
+    if active {
+        item = item.controls("titlebar-menu-popover");
+    }
+    item.build_menu_item_unkeyed(false)
+}
+
 /// Top-level titlebar menu trigger button with active state and optional hover-switch.
 pub fn titlebar_menu_button<S: 'static>(
     key: &'static str,
@@ -98,10 +122,8 @@ pub fn titlebar_menu_button<S: 'static>(
             t.metric("windowIconFocus", "outlineOffset").px(),
             t.color("focus-ring-color"),
         )
-        .expanded(active)
-        .has_popup(rune::HasPopup::Menu)
-        .preserve_focus_on_press(true)
         .on_hover_change(on_hover);
+    let btn = menu_trigger(key, label, active, btn);
     if active {
         btn.fill(t.color("menu-item-hover-bg"))
     } else {
@@ -118,15 +140,14 @@ pub fn titlebar_menu_compact_button<S: 'static>(
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let size = tokens(layout::dark()).length(Length::ControlSmall).px();
-    crate::icon_button::IconButton::disclosure(&icons::MORE_HORIZONTAL, label, active)
+    let button = crate::icon_button::IconButton::disclosure(&icons::MORE_HORIZONTAL, label, active)
         .profile(crate::icon_button::IconButtonProfile::Compact)
         .size(size)
         .key(key)
         .no_help()
         .on_press_tx(activate)
-        .build()
-        .has_popup(rune::HasPopup::Menu)
-        .preserve_focus_on_press(true)
+        .build();
+    menu_trigger(key, label, active, button)
 }
 
 /// Anchored in-window titlebar dropdown menu with optional nested submenu support.
@@ -279,11 +300,10 @@ pub fn titlebar_menu_popover<S: 'static>(
         },
     ));
 
-    let surface = col()
-        .key("titlebar-menu-popover")
-        .role("menu")
+    let surface = Listbox::new("titlebar-menu-popover")
+        .as_menu()
         .label(label)
-        .focus_group()
+        .build()
         .focusable(true)
         .tab_index(-1)
         .focus_return(return_focus)
@@ -360,11 +380,10 @@ pub fn titlebar_menu_popover<S: 'static>(
                 );
             }
         }
-        let sub_surface = col()
-            .key(format!("titlebar-submenu-{sub_anchor}"))
-            .role("menu")
+        let sub_surface = Listbox::new(format!("titlebar-submenu-{sub_anchor}"))
+            .as_menu()
             .label(sub_label)
-            .focus_group()
+            .build()
             .min_w(SUBMENU_MIN_WIDTH)
             .py(t.space(Space::Xxs).px())
             .radius(0.0)
@@ -412,11 +431,10 @@ fn build_item_row<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let k = kit(dark);
-    let role = if checked.is_some() {
-        "menuitemcheckbox"
-    } else {
-        "menuitem"
-    };
+    let mut entry = MenuItem::new(id, label).disabled(!enabled);
+    if let Some(checked) = checked {
+        entry = entry.checked(checked);
+    }
     let ink = if enabled {
         t.color("text-primary")
     } else {
@@ -433,18 +451,13 @@ fn build_item_row<S: 'static>(
                 .map(|_| rune::icon(k.glyph.check, 12.0).color(t.color("accent-primary"))),
         );
     let mut item = row()
-        .key(id)
         .w_full()
         .min_h(ITEM_HEIGHT)
         .px(t.space(Space::Sm).px())
         .py(t.space(Space::Xxs).px())
         .items_center()
         .gap(t.space(Space::Xs).px())
-        .role(role)
-        .label(label)
-        .disabled(!enabled)
         .aria_disabled(!enabled)
-        .focusable(enabled)
         .no_focus_ring()
         .child(check_slot)
         .child(
@@ -456,9 +469,6 @@ fn build_item_row<S: 'static>(
                 .truncate()
                 .a11y_hidden(),
         );
-    if let Some(is_checked) = checked {
-        item = item.checked(is_checked);
-    }
     if let Some(hint) = shortcut {
         item = item.child(
             text(hint)
@@ -469,15 +479,13 @@ fn build_item_row<S: 'static>(
         );
     }
     if has_submenu {
-        item = item
-            .expanded(submenu_open)
-            .has_popup(rune::HasPopup::Menu)
-            .child(
-                rune::icon(&icons::FORWARD, 12.0)
-                    .color(t.color("text-muted"))
-                    .mirror_in_rtl()
-                    .a11y_hidden(),
-            );
+        entry = entry.expanded(submenu_open).has_popup(rune::HasPopup::Menu);
+        item = item.child(
+            rune::icon(&icons::FORWARD, 12.0)
+                .color(t.color("text-muted"))
+                .mirror_in_rtl()
+                .a11y_hidden(),
+        );
     }
     if submenu_open {
         item = item.fill(t.color("menu-item-hover-bg"));
@@ -497,13 +505,13 @@ fn build_item_row<S: 'static>(
                 .on_key(crate::primitives::enter_or_space_action(action));
         }
     }
-    item
+    entry.visual(item).build_menu_item(id.to_owned(), false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Direction, Env, Runtime};
+    use rune::{Direction, Env, Runtime, col};
 
     #[derive(Default)]
     struct MenuApp {

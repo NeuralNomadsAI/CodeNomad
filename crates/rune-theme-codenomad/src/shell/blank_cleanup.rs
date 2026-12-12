@@ -68,7 +68,6 @@ pub fn dialog<S: 'static>(
         .child(body)
         .elevation(WindowElevation::Overlay)
         .build_for(dark)
-        .on_key(on_key)
-        .modal_tx(true, |_: &mut S, _: &mut Tx| {});
-    super::dialogs::centered_modal_backdrop(DIALOG, card)
+        .on_key(on_key);
+    crate::window_frame::centered_dialog(DIALOG, "alertdialog", card, None)
 }

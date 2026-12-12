@@ -77,6 +77,13 @@ impl QueuedActionIcon {
         disabled: bool,
         press: impl Fn(&mut S, &mut Tx) + 'static,
     ) -> El {
+        if matches!(self, Self::Copy) {
+            return IconButton::action(self.glyph(), label)
+                .profile(IconButtonProfile::Toolbar)
+                .disabled(disabled)
+                .activate_on_space(false)
+                .build_copy(dark(), press);
+        }
         let template = if matches!(self, Self::Remove) {
             IconButtonTemplate::Danger
         } else {
@@ -92,7 +99,7 @@ impl QueuedActionIcon {
 
 /// Borderless message header copy action matching Solid `.message-action-button`.
 pub fn copy_action<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
-    bare_action(kit(dark()).glyph.copy, label, None, false, press)
+    QueuedActionIcon::Copy.button(label, false, press)
 }
 
 /// Borderless message header fork action matching Solid `.message-action-button`.

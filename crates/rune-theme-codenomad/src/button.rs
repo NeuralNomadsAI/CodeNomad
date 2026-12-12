@@ -574,16 +574,16 @@ impl<S: 'static> Button<S> {
         }
 
         let mut el = if self.disabled {
-            let built = kb.disabled(true).build(k);
-            if self.focusable_when_disabled {
-                let mut focusable = built.disabled(false).focusable(true).aria_disabled(true);
-                if let Some(escape) = self.on_escape {
-                    focusable = focusable.on_key(escape_only_action(escape));
-                }
-                focusable
-            } else {
-                built
+            let mut built = kb
+                .disabled(!self.focusable_when_disabled)
+                .aria_disabled(self.focusable_when_disabled)
+                .build(k);
+            if self.focusable_when_disabled
+                && let Some(escape) = self.on_escape
+            {
+                built = built.on_key(escape_only_action(escape));
             }
+            built
         } else if let Some(action) = self.press {
             let click = action.clone();
             let built = kb

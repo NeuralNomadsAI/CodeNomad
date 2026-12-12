@@ -30,25 +30,7 @@ pub fn disclosure_with_badges<S: 'static>(
     body: El,
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let toggle = std::rc::Rc::new(toggle);
-    let press = toggle.clone();
-    let arrow = crate::disclosure::chevron_rtl(open, 13.0).color(t.color("text-muted"));
-    let label_group = row()
-        .shrink()
-        .min_w(0.0)
-        .center_y()
-        .separate(Space::Xs)
-        .child(el().size(16.0, 16.0).center().child(arrow))
-        .child(
-            text(visible_label)
-                .text_role(TextRole::Label)
-                .color(t.color("text-secondary"))
-                .shrink()
-                .wrap(),
-        );
+    let label_group = summary(visible_label, open);
     let mut trigger_inner = row()
         .shrink()
         .min_w(0.0)
@@ -69,66 +51,14 @@ pub fn disclosure_with_badges<S: 'static>(
         }
         trigger_inner = trigger_inner.child(badge_group);
     }
-    let trigger = row()
-        .key("trigger")
-        .role("button")
-        .label(a11y_label)
-        .expanded(open)
-        .focusable(true)
-        .shrink()
-        .min_w(0.0)
-        .min_h(28.0)
-        .center_y()
-        .hover(t.color("surface-hover-overlay"))
-        .child(trigger_inner)
-        .on_press(move |s: &mut S| press(s))
-        .on_key(move |s, event, tx| {
-            if event.mods != rune::Mods::default() {
-                return false;
-            }
-            match event.key {
-                rune::Key::Enter => {
-                    if !tx.key_repeat() {
-                        toggle(s);
-                    }
-                    true
-                }
-                rune::Key::Text(ref ch) if ch == " " => {
-                    if !tx.key_repeat() {
-                        toggle(s);
-                    }
-                    true
-                }
-                _ => false,
-            }
-        })
-        .focus_ring(2.0, 2.0, kit.c.border_focus);
-    let mut root = col()
-        .role("group")
-        .full_width()
-        .min_w(0.0)
-        .separate(Space::Sm)
-        .motion(rune::Spring::NONE)
-        .child(
-            row()
-                .key("header")
-                .full_width()
-                .min_w(0.0)
-                .center_y()
-                .child(trigger),
-        );
-    if open {
-        root = root.child(
-            col()
-                .key("content")
-                .role("region")
-                .label(a11y_label)
-                .full_width()
-                .min_w(0.0)
-                .child(body),
-        );
-    }
-    root
+    disclosure_group(
+        a11y_label,
+        open,
+        trigger_inner,
+        body,
+        toggle,
+        |header, trigger| header.child(trigger),
+    )
 }
 
 /// Radio entry row for desktop data profile management under Startup State.
@@ -217,18 +147,46 @@ pub fn disclosure_with_meta<S: 'static>(
     body: El,
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let toggle = std::rc::Rc::new(toggle);
-    let press = toggle.clone();
+    let mut trigger_inner = summary(label, open).a11y_hidden();
+    if let Some(count) = count {
+        trigger_inner = trigger_inner.child(
+            text(count)
+                .text_role(TextRole::Small)
+                .color(tokens(layout::dark()).color("text-muted")),
+        );
+    }
+    disclosure_group(
+        label,
+        open,
+        trigger_inner,
+        body,
+        toggle,
+        |header, trigger| {
+            header
+                .justify_between()
+                .separate(Space::Sm)
+                .child(
+                    row()
+                        .center_y()
+                        .shrink()
+                        .min_w(0.0)
+                        .separate(Space::Xs)
+                        .child(trigger)
+                        .children(info),
+                )
+                .children(trailing)
+        },
+    )
+}
+
+fn summary(label: &str, open: bool) -> El {
+    let t = tokens(layout::dark());
     let arrow = crate::disclosure::chevron_rtl(open, 13.0).color(t.color("text-muted"));
-    let mut trigger_inner = row()
+    row()
         .shrink()
         .min_w(0.0)
         .center_y()
         .separate(Space::Xs)
-        .a11y_hidden()
         .child(el().size(16.0, 16.0).center().child(arrow))
         .child(
             text(label)
@@ -236,84 +194,43 @@ pub fn disclosure_with_meta<S: 'static>(
                 .color(t.color("text-secondary"))
                 .shrink()
                 .wrap(),
-        );
-    if let Some(count) = count {
-        trigger_inner = trigger_inner.child(
-            text(count)
-                .text_role(TextRole::Small)
-                .color(t.color("text-muted")),
-        );
-    }
+        )
+}
+
+// Collapsible has a fixed-height header. Keep wrapping summaries and
+// independently focusable actions beside the native disclosure trigger.
+fn disclosure_group<S: 'static>(
+    label: &str,
+    open: bool,
+    inner: El,
+    body: El,
+    toggle: impl Fn(&mut S) + 'static,
+    header: impl FnOnce(El, El) -> El,
+) -> El {
+    let kit = crate::kit(layout::dark());
     let trigger = row()
-        .key("trigger")
-        .role("button")
-        .label(label)
-        .expanded(open)
-        .focusable(true)
         .shrink()
         .min_w(0.0)
         .min_h(28.0)
         .center_y()
-        .hover(t.color("surface-hover-overlay"))
-        .child(trigger_inner)
-        .on_press(move |s: &mut S| press(s))
-        .on_key(move |s, event, tx| {
-            if event.mods != rune::Mods::default() {
-                return false;
-            }
-            match event.key {
-                rune::Key::Enter => {
-                    if !tx.key_repeat() {
-                        toggle(s);
-                    }
-                    true
-                }
-                rune::Key::Text(ref ch) if ch == " " => {
-                    if !tx.key_repeat() {
-                        toggle(s);
-                    }
-                    true
-                }
-                _ => false,
-            }
-        })
+        .hover(kit.c.hover)
+        .child(inner)
         .focus_ring(2.0, 2.0, kit.c.border_focus);
-    let mut header = row()
-        .key("header")
-        .full_width()
-        .min_w(0.0)
-        .center_y()
-        .justify_between()
-        .separate(Space::Sm)
-        .child(
-            row()
-                .center_y()
-                .shrink()
-                .min_w(0.0)
-                .separate(Space::Xs)
-                .child(trigger)
-                .children(info),
-        );
-    if let Some(trailing) = trailing {
-        header = header.child(trailing);
-    }
-    let mut root = col()
+    let (trigger, content) = rune_kit::headless::Disclosure::new("settings", open)
+        .trigger_key("trigger")
+        .content_key("content")
+        .label(label)
+        .trigger(trigger)
+        .content_with(|| col().full_width().min_w(0.0).child(body))
+        .on_toggle(toggle)
+        .build_parts();
+    let bar = row().key("header").full_width().min_w(0.0).center_y();
+    col()
         .role("group")
         .full_width()
         .min_w(0.0)
         .separate(Space::Sm)
         .motion(rune::Spring::NONE)
-        .child(header);
-    if open {
-        root = root.child(
-            col()
-                .key("content")
-                .role("region")
-                .label(label)
-                .full_width()
-                .min_w(0.0)
-                .child(body),
-        );
-    }
-    root
+        .child(header(bar, trigger))
+        .children(content)
 }

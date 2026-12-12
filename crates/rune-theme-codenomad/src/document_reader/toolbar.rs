@@ -20,13 +20,7 @@ const SEARCH: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></g>"#,
 };
 
-fn header_icon_button<S: 'static>(
-    dark: bool,
-    button: IconButton<S>,
-    ink_role: Option<&'static str>,
-    disabled: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
+fn header_icon_button<S: 'static>(dark: bool, button: IconButton<S>) -> IconButton<S> {
     let t = tokens(dark);
     let side = t
         .length(if crate::layout::touch_controls() {
@@ -35,15 +29,7 @@ fn header_icon_button<S: 'static>(
             Length::ControlSmall
         })
         .px();
-    let mut btn = button
-        .profile(IconButtonProfile::CanvasToolbar)
-        .size(side)
-        .disabled(disabled)
-        .on_press_tx(press);
-    if let Some(ink_role) = ink_role {
-        btn = btn.rest_ink(t.color(ink_role));
-    }
-    btn.build_for(dark)
+    button.profile(IconButtonProfile::CanvasToolbar).size(side)
 }
 
 pub fn copy_button<S: 'static>(
@@ -52,13 +38,12 @@ pub fn copy_button<S: 'static>(
     copied: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    header_icon_button(
-        dark,
-        IconButton::action(if copied { &CHECK } else { &COPY }, label),
-        copied.then_some("status-success"),
-        false,
-        press,
-    )
+    let button = if copied {
+        IconButton::action(&CHECK, label).rest_ink(tokens(dark).color("status-success"))
+    } else {
+        IconButton::action(&COPY, label)
+    };
+    header_icon_button(dark, button).build_copy(dark, press)
 }
 
 pub fn search_button<S: 'static>(
@@ -67,13 +52,9 @@ pub fn search_button<S: 'static>(
     active: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    header_icon_button(
-        dark,
-        IconButton::disclosure(&SEARCH, label, active),
-        None,
-        false,
-        press,
-    )
+    header_icon_button(dark, IconButton::disclosure(&SEARCH, label, active))
+        .on_press_tx(press)
+        .build_for(dark)
 }
 
 pub fn attach_button<S: 'static>(
@@ -81,13 +62,9 @@ pub fn attach_button<S: 'static>(
     label: &str,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    header_icon_button(
-        dark,
-        IconButton::action(&PAPERCLIP, label),
-        None,
-        false,
-        press,
-    )
+    header_icon_button(dark, IconButton::action(&PAPERCLIP, label))
+        .on_press_tx(press)
+        .build_for(dark)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -145,22 +122,16 @@ pub fn search_bar<S: 'static>(
             false
         });
 
-    let prev_btn = header_icon_button(
-        dark,
-        IconButton::action(&CHEVRON_UP, prev_label),
-        None,
-        !has_matches,
-        move |s, tx| on_prev(s, tx),
-    )
-    .key("file-search-prev");
-    let next_btn = header_icon_button(
-        dark,
-        IconButton::action(&CHEVRON_DOWN, next_label),
-        None,
-        !has_matches,
-        move |s, tx| on_next(s, tx),
-    )
-    .key("file-search-next");
+    let prev_btn = header_icon_button(dark, IconButton::action(&CHEVRON_UP, prev_label))
+        .disabled(!has_matches)
+        .on_press_tx(move |s, tx| on_prev(s, tx))
+        .build_for(dark)
+        .key("file-search-prev");
+    let next_btn = header_icon_button(dark, IconButton::action(&CHEVRON_DOWN, next_label))
+        .disabled(!has_matches)
+        .on_press_tx(move |s, tx| on_next(s, tx))
+        .build_for(dark)
+        .key("file-search-next");
     let close_btn = crate::window_control::close_button(
         crate::window_control::CloseKind::Toolbar,
         close_label,
@@ -207,11 +178,7 @@ pub fn wrap_button<S: 'static>(
     active: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    header_icon_button(
-        dark,
-        IconButton::toggle(&WRAP, label, active),
-        None,
-        false,
-        press,
-    )
+    header_icon_button(dark, IconButton::toggle(&WRAP, label, active))
+        .on_press_tx(press)
+        .build_for(dark)
 }

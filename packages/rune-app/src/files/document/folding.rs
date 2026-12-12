@@ -1,3 +1,4 @@
+use rune_kit::code_editor::{FoldByteMap, FoldMap, FoldRange};
 use std::rc::Rc;
 
 const MAX_LINES: usize = 50_000;
@@ -17,7 +18,7 @@ pub(crate) struct Projection {
     pub text: String,
     /// Full file line indices, in the order shown in the projection.
     pub lines: Vec<usize>,
-    offsets: Vec<(usize, usize)>,
+    offsets: FoldByteMap,
 }
 
 impl Projection {
@@ -25,9 +26,7 @@ impl Projection {
         if byte > self.text.len() || !self.text.is_char_boundary(byte) {
             return None;
         }
-        let index = self.offsets.partition_point(|&(shown, _)| shown <= byte);
-        let &(shown, source) = self.offsets.get(index.checked_sub(1)?)?;
-        Some(source + byte - shown)
+        Some(self.offsets.display_to_source_byte(byte))
     }
 }
 
@@ -59,7 +58,8 @@ impl Folding {
             + self.projected.as_ref().map_or(0, |p| {
                 p.text.capacity()
                     + p.lines.capacity() * size_of::<usize>()
-                    + p.offsets.capacity() * size_of::<(usize, usize)>()
+                    // Start, end and cumulative hidden bytes per concealed span.
+                    + p.offsets.span_count() * size_of::<[usize; 3]>()
             })
     }
 
@@ -92,28 +92,20 @@ impl Folding {
         self.generation = self.generation.wrapping_add(1);
         self.count = self.ends.iter().filter(|&&end| end != 0).count();
         self.projected = self.closed.contains(&true).then(|| {
-            let mut shown = Projection {
-                text: String::new(),
-                lines: Vec::new(),
-                offsets: Vec::new(),
-            };
-            let mut hide_until = 0;
-            let mut source = 0;
-            for (line, value) in text.split('\n').enumerate() {
-                if line >= hide_until {
-                    if !shown.lines.is_empty() {
-                        shown.text.push('\n');
-                    }
-                    shown.lines.push(line);
-                    shown.offsets.push((shown.text.len(), source));
-                    shown.text.push_str(value);
-                    if self.closed[line] {
-                        hide_until = self.ends[line];
-                    }
-                }
-                source += value.len() + 1;
-            }
-            Rc::new(shown)
+            let ranges: Vec<_> = self
+                .ends
+                .iter()
+                .enumerate()
+                .filter(|&(line, &end)| self.closed[line] && end > line + 1)
+                .map(|(line, &end)| FoldRange::collapsed(line, end - 1))
+                .collect();
+            let map = FoldMap::new(self.ends.len(), &ranges);
+            let offsets = map.byte_map(text, None);
+            Rc::new(Projection {
+                text: offsets.display_text(text).into_owned(),
+                lines: map.visible_source_lines(),
+                offsets,
+            })
         });
     }
 }

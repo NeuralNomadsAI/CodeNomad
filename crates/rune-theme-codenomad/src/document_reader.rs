@@ -569,22 +569,10 @@ pub fn code_copy<S: 'static>(
     label: &str,
     copy: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let copy = std::rc::Rc::new(copy);
-    let enter = copy.clone();
     crate::icon_button::IconButton::action(&workspace_icons::COPY, label)
         .control_size(rune_kit::ControlSize::Regular)
         .activate_on_space(false)
-        .on_press_tx(move |s, tx| copy(s, tx))
-        .build_for(dark)
-        .on_key(move |s: &mut S, key, tx| {
-            if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                enter(s, tx);
-            }
-            true
-        })
+        .build_copy(dark, copy)
 }
 use crate::workspace_tree::icons as workspace_icons;
 pub enum MermaidFallback {

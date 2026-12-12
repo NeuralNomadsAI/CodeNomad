@@ -285,7 +285,6 @@ pub fn prune_confirm_dialog<S: 'static>(
         .child(body)
         .elevation(crate::window_frame::WindowElevation::Overlay)
         .build()
-        .on_key(on_key)
-        .modal_tx(true, |_: &mut S, _: &mut Tx| {});
-    super::dialogs::centered_modal_backdrop(PRUNE_DIALOG, card)
+        .on_key(on_key);
+    crate::window_frame::centered_dialog(PRUNE_DIALOG, "alertdialog", card, None)
 }

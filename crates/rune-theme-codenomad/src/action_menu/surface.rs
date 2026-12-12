@@ -89,8 +89,7 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
     } else {
         label.wrap_anywhere()
     };
-    let mut row = rune::row()
-        .key(key)
+    let visual = rune::row()
         .w_full()
         .min_h(min_h)
         .px(metric("paddingLeft"))
@@ -98,22 +97,23 @@ pub fn item_row_with<S>(key: String, item: &Item<S>, single_line: bool) -> El {
         .gap(metric("columnGap"))
         .items_center()
         .radius(metric("borderRadius"))
-        .role("menuitem")
-        .label(&item.label)
-        .aria_disabled(item.disabled)
-        .focusable(true)
         .no_focus_ring()
         .focus_highlight(t.color("menu-item-hover-bg"))
         .child(slot)
         .child(label);
-    if item.selected {
-        row = row.fill(t.color("menu-item-selected-bg"));
-    }
+    // Explanations must stay reachable by keyboard, even on inert commands.
+    let mut entry = rune_kit::headless::MenuItem::new(&key, &item.label).visual(visual);
     if let Some(checked) = item.checked {
-        row = row.role("menuitemcheckbox").checked(checked);
+        entry = entry.checked(checked);
     }
     if let Some(description) = &item.description {
-        row = row.description(description).help(description);
+        entry = entry.description(description).help(description);
+    }
+    let mut row = entry
+        .build_menu_item(key, false)
+        .aria_disabled(item.disabled);
+    if item.selected {
+        row = row.fill(t.color("menu-item-selected-bg"));
     }
     if item.disabled {
         row = row.opacity(t.metric("actionMenuDisabled", "opacity").px());
@@ -156,10 +156,6 @@ pub fn surface<S: 'static>(
     let pad_x = t.metric("actionMenu", "paddingLeft").px();
     let pad_y = t.metric("actionMenu", "paddingTop").px().max(5.0);
     let content = rune::col()
-        .key(key)
-        .role("menu")
-        .label(label)
-        .focus_group()
         .focusable(true)
         .tab_index(-1)
         .focus_return(trigger_key)
@@ -179,6 +175,11 @@ pub fn surface<S: 'static>(
             .min_h(0.0)
             .child(popover::fit_scroll(rune::col().children(rows))),
     };
+    let content = rune_kit::headless::Listbox::new(key)
+        .as_menu()
+        .label(label)
+        .container(content)
+        .build();
     let content = if options.touch {
         // The list must remain a touch target even before the outside press is dispatched.
         let dismiss = Rc::new(dismiss);
