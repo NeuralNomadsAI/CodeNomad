@@ -8,6 +8,7 @@ import { pruneBatchSlice, pruneTransaction, type PruneBatchCandidate, type Prune
 import { pruneAllRequestSchema, pruneRequestSchema, type PruneResult } from "./contract"
 import { pruningDatabasePath } from "./database-path"
 import { readLocationRef, sameLocation } from "./location"
+import { trimTransaction, type TrimRequest } from "./trim"
 
 type BlockReason = Extract<PruneResult, { status: "blocked" }>["reason"]
 
@@ -28,11 +29,23 @@ export async function pruneBoundMessage(
   ctx: Plugin.Context, input: unknown, signal: AbortSignal, allTechnical = false,
 ): Promise<PruneResult> {
   const request = allTechnical ? pruneAllRequestSchema.parse(input) : pruneRequestSchema.parse(input)
+  return withPruneWrite(ctx, request.sessionID, signal,
+    (db, authorize, prefix) => pruneTransaction(db, request, authorize, prefix, allTechnical))
+}
+
+export function trimBoundHistory(ctx: Plugin.Context, request: TrimRequest, signal: AbortSignal) {
+  return withPruneWrite(ctx, request.sessionID, signal,
+    (db, authorize, prefix) => trimTransaction(db, request, authorize, prefix))
+}
+
+async function withPruneWrite(ctx: Plugin.Context, sessionID: string, signal: AbortSignal,
+  write: (db: import("node:sqlite").DatabaseSync, authorize: () => BlockReason | undefined, prefix: string) => PruneResult,
+): Promise<PruneResult> {
   const configured = pruningDatabasePath(ctx.options.databasePath, ctx.app.channel)
   if (!isLocalAbsoluteDatabasePath(configured)) {
     return { status: "blocked", reason: "unsupported_storage" }
   }
-  const session = await ctx.session.get({ sessionID: request.sessionID })
+  const session = await ctx.session.get({ sessionID })
   const location = readLocationRef(session.location)
   if (!sameLocation(location, readLocationRef(ctx.location)) || session.projectID !== ctx.location.project.id) {
     return { status: "blocked", reason: "not_deletable" }
@@ -51,10 +64,10 @@ export async function pruneBoundMessage(
       // same event loop. Return busy immediately; don't interrupt native work.
       db.exec("PRAGMA busy_timeout=0")
       try {
-        return pruneTransaction(db, request, () => validateClaimFence(db, request.sessionID, {
+        return write(db, () => validateClaimFence(db, sessionID, {
           key: storageKey(key), nonce,
           directory: location.directory, workspaceID: location.workspaceID, projectID: session.projectID,
-        }), storageKey("pruning/receipt/"), allTechnical)
+        }), storageKey("pruning/receipt/"))
       } catch (error) {
         return { status: "blocked", reason: sqliteErrorReason(error) }
       }

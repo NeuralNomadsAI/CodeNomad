@@ -86,6 +86,24 @@ pub(crate) fn emit_from(
     );
 }
 
+// An expired connection can no longer resolve notification preferences.
+pub(crate) fn local_error(s: &mut State, title: &str, body: &str) {
+    publish_with_variant(
+        s,
+        title,
+        body,
+        Variant::Error,
+        None,
+        crate::settings::notification_routing::Route {
+            screen: true,
+            history: true,
+            system: false,
+        },
+        false,
+        BubbleOptions::Default,
+    );
+}
+
 #[cfg(mobile)]
 pub(crate) fn deliver_error_now(
     s: &mut State,

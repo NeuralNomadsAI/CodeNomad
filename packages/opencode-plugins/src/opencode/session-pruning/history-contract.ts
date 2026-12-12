@@ -61,10 +61,16 @@ export type HistoryNativePage = ContractOutput<typeof historyNativePageSchema>
 export const historyNativeResultSchema = contractSchema(Schema.Union([historyNativePageSchema.schema, pruningBlockedSchema.schema]))
 export type HistoryNativeResult = ContractOutput<typeof historyNativeResultSchema>
 export const PRUNE_BATCH_MAX = 512
-export const pruneBatchSchema = contractSchema(Schema.Struct({
+const batchFields = {
   sessionID: id,
   candidates: Schema.Array(historyCandidateSchema.schema).check(Schema.isMinLength(1), Schema.isMaxLength(PRUNE_BATCH_MAX)),
-}).check(Schema.makeFilter(input => new Set(input.candidates.map(item => item.messageID)).size === input.candidates.length)))
+}
+const uniqueMessages = (input: { candidates: readonly HistoryCandidate[] }) =>
+  new Set(input.candidates.map(item => item.messageID)).size === input.candidates.length
+export const pruneBatchSchema = contractSchema(Schema.Struct(batchFields).check(Schema.makeFilter(uniqueMessages)))
+export const pruneKindBatchSchema = contractSchema(Schema.Struct({
+  ...batchFields, only: Schema.Literals(["tool", "reasoning"]),
+}).check(Schema.makeFilter(uniqueMessages)))
 export const pruneBatchResultSchema = contractSchema(Schema.Struct({
   results: Schema.Array(Schema.Struct({ messageID: id, result: pruneResultSchema.schema })).check(Schema.isMaxLength(PRUNE_BATCH_MAX)),
 }))

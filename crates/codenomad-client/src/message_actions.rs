@@ -1,15 +1,18 @@
 use crate::{
     Receiver,
-    backend::{Backend, read_json_limited},
+    backend::{Backend, read_bytes_limited, read_json_limited},
     history::{Result, valid_id},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{collections::HashSet, time::Duration};
+
+mod cleanup;
+pub use cleanup::{CleanupOutcome, CleanupPlan, CleanupSelection};
 
 const DEADLINE: Duration = Duration::from_secs(15);
 const COMPACT_DEADLINE: Duration = Duration::from_secs(60);
 const BATCH_PRUNE_DEADLINE: Duration = Duration::from_secs(30);
-const MAX_PRUNE_PAGES: usize = 512;
 const PRUNE_BATCH_SIZE: usize = 512;
 const LEGACY_PRUNE_BATCH_SIZE: usize = 16;
 const RECORD_LIMIT: usize = 256 * 1024;
@@ -622,7 +625,10 @@ impl Backend {
         let mut skipped = 0usize;
         let mut cursor: Option<String> = None;
         let mut seen_cursors = HashSet::new();
-        for _ in 0..MAX_PRUNE_PAGES {
+        // A page can contain just one expensive row. Charge the retained plan
+        // and cursor fingerprints, not the directory repeated in each token.
+        let mut remaining = LIST_LIMIT;
+        loop {
             let mut body = json!({
                 "sessionID": self.session,
                 "purpose": "prune",
@@ -639,9 +645,14 @@ impl Backend {
                 .json(&body)
                 .send()
                 .await?;
-            let reply = read_json_limited(prune_response(response)?, RECORD_LIMIT).await?;
+            let bytes = read_bytes_limited(prune_response(response)?, RECORD_LIMIT).await?;
+            let reply: Value = serde_json::from_slice(&bytes)?;
             match reply["status"].as_str() {
                 Some("page") => {
+                    let token_len = reply["cursor"].as_str().map_or(0, str::len);
+                    remaining = remaining
+                        .checked_sub(bytes.len() - token_len)
+                        .ok_or("session prune plan too large")?;
                     skipped =
                         skipped.saturating_add(reply["skipped"].as_u64().unwrap_or(0) as usize);
                     if let Some(items) = reply["candidates"].as_array() {
@@ -666,18 +677,18 @@ impl Backend {
                             }
                         }
                     }
-                    let next = reply["cursor"]
-                        .as_str()
-                        .filter(|c| !c.is_empty())
-                        .map(str::to_owned);
-                    match next {
-                        Some(next_cursor) => {
-                            if !seen_cursors.insert(next_cursor.clone()) {
+                    match reply.get("cursor") {
+                        Some(Value::String(next_cursor)) if !next_cursor.is_empty() => {
+                            let fingerprint = Sha256::digest(next_cursor.as_bytes());
+                            remaining = remaining
+                                .checked_sub(fingerprint.len())
+                                .ok_or("session prune plan too large")?;
+                            if !seen_cursors.insert(fingerprint) {
                                 return Err(PruneBlocked("conflict".into()).into());
                             }
-                            cursor = Some(next_cursor);
+                            cursor = Some(next_cursor.clone());
                         }
-                        None => {
+                        Some(Value::Null) => {
                             return Ok(SessionPrunePlan {
                                 candidates,
                                 tool_count,
@@ -685,6 +696,7 @@ impl Backend {
                                 skipped,
                             });
                         }
+                        _ => return Err("invalid session prune cursor".into()),
                     }
                 }
                 Some("blocked") => {
@@ -697,15 +709,15 @@ impl Backend {
                 _ => return Err("unexpected session prune plan response".into()),
             }
         }
-        Err(PruneBlocked("conflict".into()).into())
     }
 
     /// Execute `POST /api/workspaces/:id/session-history/prune` in bounded batches of up to 512
     /// candidates (falling back to 16-candidate chunks if an older server rejects the larger batch),
     /// returning blocked reason codes for any messages that could not be pruned.
-    pub async fn execute_session_prune(
+    async fn execute_session_prune(
         &self,
         candidates: &[SessionPruneCandidate],
+        only: Option<&str>,
     ) -> Result<Vec<String>> {
         self.action_session()?;
         let url = format!(
@@ -729,17 +741,22 @@ impl Backend {
                     })
                 })
                 .collect();
+            let mut body = json!({ "sessionID": self.session, "candidates": payload });
+            if let Some(kind) = only {
+                body["only"] = json!(kind);
+            }
             let response = self
                 .client
                 .post(&url)
                 .timeout(BATCH_PRUNE_DEADLINE)
-                .json(&json!({ "sessionID": self.session, "candidates": payload }))
+                .json(&body)
                 .send()
                 .await?;
             if matches!(
                 response.status(),
                 reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::PAYLOAD_TOO_LARGE
-            ) && chunk.len() > LEGACY_PRUNE_BATCH_SIZE
+            ) && only.is_none()
+                && chunk.len() > LEGACY_PRUNE_BATCH_SIZE
             {
                 batch_size = LEGACY_PRUNE_BATCH_SIZE;
                 continue;
@@ -748,7 +765,13 @@ impl Backend {
             let results = reply["results"]
                 .as_array()
                 .ok_or("invalid batch prune response")?;
-            for entry in results {
+            if results.len() != chunk.len() {
+                return Err("incomplete batch prune response".into());
+            }
+            for (entry, candidate) in results.iter().zip(chunk) {
+                if entry["messageID"] != candidate.message_id {
+                    return Err("unexpected batch prune receipt".into());
+                }
                 let res = &entry["result"];
                 if res["status"].as_str() == Some("blocked") {
                     let reason = res["reason"]
@@ -756,6 +779,8 @@ impl Backend {
                         .filter(|s| !s.is_empty())
                         .unwrap_or("unavailable");
                     blocked_reasons.push(reason.to_owned());
+                } else if res["status"] != "pruned" || res["messageID"] != candidate.message_id {
+                    return Err("unexpected batch prune result".into());
                 }
             }
             offset = end;
@@ -832,6 +857,33 @@ mod tests {
     }
 
     #[test]
+    fn session_prune_includes_candidates_beyond_512_pages() {
+        let route = "POST /api/workspaces/workspace/session-history/query HTTP/1.1";
+        let mut request = json!({
+            "sessionID":"session", "query":"", "includeTechnical":true, "purpose":"prune"
+        });
+        let mut steps = Vec::new();
+        for page in 0..=512 {
+            let next = (page < 512).then(|| format!("cursor-{}", page + 1));
+            let reply = json!({
+                "status":"page", "scanned":32, "skipped":1, "cursor":next,
+                "candidates":[{"messageID":format!("m-{page}"), "revision":"a".repeat(64),
+                    "toolCount":1, "reasoningCount":1}]
+            });
+            steps.push((route, Some(request.clone()), reply, false));
+            request["cursor"] = json!(next);
+        }
+        crate::timeline::tests::http_probe(steps, async |backend, _| {
+            let plan = backend.plan_session_prune().await.unwrap();
+            assert_eq!(plan.candidates, candidates(513));
+            assert_eq!(
+                (plan.tool_count, plan.reasoning_count, plan.skipped),
+                (513, 513, 513)
+            );
+        });
+    }
+
+    #[test]
     fn execute_session_prune_sends_single_batch_and_falls_back_on_legacy_cap() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -862,7 +914,7 @@ mod tests {
             let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
             backend.workspace = "ws_1".into();
             backend.session = "ses_1".into();
-            let blocked = backend.execute_session_prune(&candidates(25)).await.unwrap();
+            let blocked = backend.execute_session_prune(&candidates(25), None).await.unwrap();
             assert_eq!(blocked, vec!["conflict".to_owned()]);
             server.await.unwrap();
 
@@ -893,7 +945,7 @@ mod tests {
             let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
             backend.workspace = "ws_1".into();
             backend.session = "ses_1".into();
-            let blocked = backend.execute_session_prune(&candidates(25)).await.unwrap();
+            let blocked = backend.execute_session_prune(&candidates(25), None).await.unwrap();
             assert!(blocked.is_empty());
             assert_eq!(server.await.unwrap(), vec![25, 16, 9]);
         });

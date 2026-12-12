@@ -38,7 +38,7 @@ Die Suche klappt das gewählte Ergebnis auf. Ist es ausgeblendet, blende seinen 
 | Anzeigefilter | **Nachrichteninhalt** oder **Einstellungen → Chat** | Gemeinsame Anzeigeeinstellungen; Inhalte ausblenden/einklappen, ohne sie zu löschen |
 | Komprimierung | Palette **Sitzung komprimieren** | Native Zusammenfassung/Kontextkomprimierung der ausgewählten Sitzung, keine Löschung technischer Ausgabe |
 | Einzelantwort bereinigen | Nachricht **Weitere Aktionen → Tools und Denkprozesse aus dieser Antwort entfernen** | Entfernt geeignete abgeschlossene technische Teile dauerhaft; behält endgültigen Text |
-| Technische Sitzungsbereinigung | Palette **Sitzungs-Tools und Denkprozesse entfernen** | Plant über den gesamten gespeicherten Sitzungsverlauf einschließlich Nachrichten vor der Komprimierung; behält endgültigen Text und Nachrichten-/Sitzungsmetadaten |
+| Technische Sitzungsbereinigung | Palette **Sitzungs-Tools und Denkprozesse entfernen** | Denkprozesse, Tools oder ältere Nachrichten entfernen |
 | Sitzung löschen | Sitzungszeile **Sitzung löschen** oder Löschung ausgewählter Sitzungen | Löscht die native Unterhaltung und ihre nachgeordneten Untersitzungen/Verläufe nach Bestätigung rekursiv; nicht rückgängig zu machen |
 | Sitzungen bereinigen | Befehlspalette | Weiter gefasste Sitzungslöschung, keine Anzeige- oder Kontextgrößeneinstellung |
 
@@ -56,13 +56,15 @@ Die Komprimierung ändert den Kontext, mit dem OpenCode die Sitzung fortsetzt. F
 
 ## Werkzeuge und Denkprozesse entfernen {#technical-cleanup}
 
+Die Bereinigung behält aktive Anweisungsänderungen und ältere Nachrichten, die OpenCode für den Kontext einer gespeicherten Zusammenfassung benötigt. Der verbleibende Verlauf kann daher 64 MB überschreiten.
+
 1. Wählen Sie die Einzelantwort-Aktion oder führen Sie **Sitzungs-Tools und Denkprozesse entfernen** für die ausgewählte Sitzung aus.
-2. Prüfen Sie die geplanten Werkzeug-/Denkprozesszahlen und Warnungen zu übersprungenen Inhalten.
-3. Bestätigen Sie **Entfernen**. Verfolgen Sie bei ganzen Sitzungen den Fortschritt über dem Verlauf und verwenden Sie bei Bedarf die Abbruchsteuerung.
+2. Bei der Sitzungsbereinigung sind **Denkprozesse** und **Tools** vorausgewählt. Sie können eine oder beide Optionen abwählen.
+3. **Alle Nachrichten vor den neuesten 64 MB** ist standardmäßig aus. Falls aktiviert, werden zuerst ältere Nachrichten einschließlich Fragen und Antworten gelöscht. Die neuesten 64 MB umfassen gespeicherte Nachrichten und deren Teile vor der Bereinigung. Der Austausch an der Grenze bleibt vollständig erhalten. Prüfen Sie die Anzahl und bestätigen Sie mit **Entfernen**.
 
-Nur geeignete abgeschlossene Werkzeuge und Denkprozesse werden entfernt. Aktive/unvollständige Inhalte werden nicht bereinigt, ebenso wenig eine Nachricht, die in der von OpenCode gelesenen Form (einschließlich angehängter Dateien) größer als 16 MB ist und als übersprungener Inhalt zählt; geänderte Inhalte werden abgelehnt, statt den bestätigten Umfang stillschweigend auszuweiten. Endgültiger Text und Nachrichten-/Sitzungsmetadaten bleiben erhalten, entfernte technische Ausgaben lassen sich aber nicht wiederherstellen. Sichern Sie benötigte Inhalte vor der Bestätigung.
+Im übrigen Verlauf, auch vor der Komprimierung, werden nur die ausgewählten abgeschlossenen Teile entfernt. Der finale Text bleibt erhalten. Unvollständige, geänderte oder von OpenCode mit über 16 MB gelesene Nachrichten (einschließlich Anhängen) werden übersprungen oder abgelehnt.
 
-Sitzungsbereinigung ist nicht über die gesamte Sitzung atomar. Frühere erfolgreiche Entfernungen bleiben bestehen, wenn eine spätere Nachricht einen Konflikt oder Fehler verursacht. **Abbrechen stoppt künftige Stapel; ein bereits versandter Stapel wird nicht zurückgerollt** und kann weiterhin festgeschrieben werden.
+Das Löschen ist endgültig. Schlägt ein späterer Stapel fehl, bleiben frühere Löschungen bestehen.
 
 ## Sitzungen löschen und bereinigen {#delete-scrub}
 

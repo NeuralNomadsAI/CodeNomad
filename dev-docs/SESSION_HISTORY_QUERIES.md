@@ -16,7 +16,7 @@ call the bundled `codenomad` plugin:
 
 - `POST /api/workspaces/:id/session-history/query` → `history`
 - `POST /api/workspaces/:id/session-history/ranked` → version-1 `historyRanked`
-- `POST /api/workspaces/:id/session-history/prune` → `pruneBatch`
+- `POST /api/workspaces/:id/session-history/prune` → `pruneBatch` or `pruneKindBatch`
 
 Never expose generic RPC, caller-supplied SQL, a database filename, replacement
 content or a caller-selected directory. The normal daemon and plugin provisioning
@@ -312,11 +312,35 @@ history contract for conversation search; generic RPC proxy access stays closed.
 
 ## Cleanup semantics
 
-Planning reads compact candidates from assistant rows containing message IDs,
+Reasoning and tools default on, and deleting whole older exchanges defaults
+off. `previewTrim` streams messages and split parts one row at a time (512 MiB
+maximum per row). When there is a prefix older than the most recent 64 MiB,
+the dialog opens before technical planning. It displays the number of messages
+to remove when prefix deletion is selected. `trimHistory` commits that selection
+first. Its synchronous verification scan has a 15-second budget. If the broker
+detaches, the client retries the exact confirmed request once to recover the
+transaction receipt. An uncertain result stops further cleanup. If authentication
+expires during a write, an in-app error records the uncertainty before reconnection.
+Technical planning then scans the retained history, checking its digest
+against the receipt, or the full history against the original preview when keeping
+the prefix. A changed snapshot requires a new confirmation. With no removable
+prefix or an older broker rejecting the preview route (400/404), technical
+planning runs before confirmation. If a prefix snapshot times out or cannot
+handle the storage, only independently verified technical candidates can be offered.
+Other blocked previews report the refusal.
+Forks without an idle marker keep their first group of prompts together.
+Idle markers delimit turns and contribute to the digest only. The client tracks
+submitted cleanups across conversation switches until each result arrives.
+
+Technical planning reads compact candidates from assistant rows containing message IDs,
 content hashes and technical-part counts, reusing the verified database binding
-across pages. The confirmation reports eligible tools/reasoning and explicitly
-reports skipped content. Execution sends at most 512 candidates per RPC (falling
-back to 16-candidate chunks against an older broker or plugin instance). Each
+across pages. The client follows unique cursors until an explicit null, with
+256 KiB per response and 24 MiB across all planning responses, counting each
+continuation token by its retained 32-byte SHA-256 digest. A failed or
+incomplete scan discards the plan. Execution sends at most 512 candidates per RPC.
+Selecting just one kind uses `pruneKindBatch` with `only: "tool" | "reasoning"`
+and a kind-specific receipt. Never fall back to `pruneBatch` for a single kind.
+Both kinds together support 16-candidate chunks against an older broker or plugin. Each
 batch opens one database connection with one fresh DB challenge and runs
 bounded synchronous `BEGIN IMMEDIATE` slices (yielding between slices and
 rechecking the durable native claim/ownership fence on each slice), isolating
@@ -325,15 +349,17 @@ and atomic per-message receipt, and emitting at most one `pruned` event after
 commit. Part indexes are computed from the authorized stored content inside that
 transaction.
 
-Text and message/session metadata remain intact. A changed message is refused
+Technical pruning retains text and message/session metadata. A changed message is refused
 rather than silently expanding what the user confirmed. Pre-compaction messages
 are included; active/incomplete content is skipped. Each candidate is isolated
 inside the batch transaction: a conflict rolls back only that message while
 earlier and later valid messages commit.
 Rune confirms the plan before sending it and keeps the confirmation busy
 during submission. Any successful item triggers a history refresh in the
-current view. The result reports the failure count, including skipped
-content, when it is nonzero
+current view. The scan reports skipped messages across both categories once,
+in the confirmation or after deferred planning. The result distinguishes this
+scan coverage from failed writes
+and carries the confirmed prefix deletion count through a later failure
 (`packages/rune-app/src/shell/command_palette/actions.rs`).
 
 A broker timeout after dispatch can return HTTP 200 with every candidate in

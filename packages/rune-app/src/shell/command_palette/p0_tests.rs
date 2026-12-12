@@ -397,6 +397,12 @@ fn execute_session_commands(shortcuts: bool) {
                     "200 OK",
                     serde_json::json!({"data":{"id":"ses-1","revert":boundary}}).to_string(),
                 )
+            } else if line.contains("/session-pruning/preview ") {
+                (
+                    "200 OK",
+                    serde_json::json!({"status":"preview","revision":rev,"count":0,"keepID":null})
+                        .to_string(),
+                )
             } else if line.contains("/session-history/query ") {
                 ("200 OK", query_body.clone())
             } else if line.contains("/session-history/prune ") {
@@ -493,6 +499,19 @@ fn execute_session_commands(shortcuts: bool) {
     }
     settle(&mut rt);
     assert!(rt.find(theme::PRUNE_DIALOG).is_some());
+    click(&mut rt, "prune-reasoning");
+    click(&mut rt, "prune-tools");
+    click(&mut rt, theme::PRUNE_CONFIRM);
+    assert!(prune_confirm_open(&rt.state));
+    assert!(
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.contains("/session-history/prune "))
+    );
+    click(&mut rt, "prune-reasoning");
+    click(&mut rt, "prune-tools");
     click(&mut rt, theme::PRUNE_CONFIRM);
     let deadline = Instant::now() + Duration::from_secs(3);
     while rt.state.command_palette.actions.busy() || prune_confirm_open(&rt.state) {
@@ -516,7 +535,9 @@ fn execute_session_commands(shortcuts: bool) {
 fn prune_scan_error_surfaces_failure_instead_of_empty() {
     let (base, _seen, _handle) = mock_router(
         |line| {
-            if line.contains("/session-history/query ") {
+            if line.contains("/session-pruning/preview ") {
+                ("404 Not Found", r#"{}"#.into())
+            } else if line.contains("/session-history/query ") {
                 ("500 Internal Server Error", r#"{"error":"boom"}"#.into())
             } else {
                 ("200 OK", r#"{}"#.into())

@@ -24,7 +24,7 @@ pub(crate) use in_app::{
 pub(crate) use messages::deliver_error_now;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use messages::{DesktopNotice, desktop_notice};
-pub(crate) use messages::{emit, emit_from, emit_outcome};
+pub(crate) use messages::{emit, emit_from, emit_outcome, local_error};
 pub(crate) fn history_open(s: &State) -> bool {
     s.notifications.in_app.is_open()
 }

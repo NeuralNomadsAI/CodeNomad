@@ -388,6 +388,10 @@ mod tests {
         assert_centered_with_scrim(command_palette::PRUNE_DIALOG, || {
             command_palette::prune_confirm_dialog::<fn() -> El>(
                 "Delete Technical Parts",
+                ["Reasoning", "Tools", "Older messages"].map(|label| {
+                    crate::selection_controls::Checkbox::setting_row(label, false).build()
+                }),
+                true,
                 "Remove 2 tools and 1 reasoning?",
                 "Cancel",
                 "Delete",

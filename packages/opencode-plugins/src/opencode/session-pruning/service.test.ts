@@ -228,6 +228,19 @@ test("pruneBatch executes in one challenge/event, isolates per-message conflicts
     assert.deepEqual(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-abort-1'").get()!.data)).content, [content[2]])
     assert.equal(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-abort-2'").get()!.data)).content.length, 3)
 
+    const selective = { sessionID: "s", only: "tool", candidates: [candidates[17]] }
+    const mismatch = await handlers.pruneKindBatch({ ...selective,
+      candidates: [{ ...candidates[17], toolCount: 2 }] }, call)
+    assert.deepEqual(mismatch.results[0].result, { status: "blocked", reason: "conflict" })
+    assert.deepEqual(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-17'").get()!.data)).content, content)
+    const tools = await handlers.pruneKindBatch(selective, call)
+    assert.equal(tools.results[0].result.removedCount, 1)
+    assert.deepEqual(JSON.parse(String(db.prepare("SELECT data FROM session_message WHERE id='m-17'").get()!.data)).content,
+      [content[0], content[2]])
+    assert.deepEqual(await handlers.pruneKindBatch(selective, call), tools)
+    await assert.rejects(handlers.pruneBatch(selective, call))
+    await assert.rejects(handlers.pruneKindBatch({ sessionID: "s", candidates: [candidates[17]] }, call))
+
     // Database open failure returns blocked cleanly instead of throwing.
     const openErr = await pruneBoundBatchMessages(
       { ...ctx, options: { databasePath: root } },

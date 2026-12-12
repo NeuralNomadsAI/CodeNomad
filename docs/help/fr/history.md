@@ -38,7 +38,7 @@ La recherche déplie le résultat sélectionné. S’il est masqué, affichez so
 | Filtrage d’affichage | **Contenu des messages**, ou **Paramètres → Chat** | Préférences d’affichage de transcription partagées ; masque/replie le contenu sans le supprimer |
 | Compactage | Palette **Compacter la session** | Résumé/compactage natif du contexte de la session sélectionnée, pas une suppression des sorties techniques |
 | Nettoyage d’une réponse | Message **Plus d'actions → Supprimer les outils et raisonnements de cette réponse** | Retire définitivement les parties techniques terminées admissibles ; conserve le texte final |
-| Nettoyage technique de session | Palette **Supprimer les outils et raisonnements de la session** | Planifie sur tout l’historique enregistré, y compris avant compactage ; conserve le texte final et les métadonnées de message/session |
+| Nettoyage technique de session | Palette **Supprimer les outils et raisonnements de la session** | Supprimer les pensées, les outils ou les anciens messages |
 | Supprimer une session | Ligne de session **Supprimer la session**, ou suppression des sessions sélectionnées | Supprime récursivement la conversation native, ses sous-sessions descendantes et leur historique après confirmation ; aucune annulation |
 | Nettoyer les sessions | Palette de commandes | Suppression plus large de sessions, pas un réglage d’affichage ou de taille du contexte |
 
@@ -56,13 +56,15 @@ Le compactage modifie le contexte qu’OpenCode utilise pour poursuivre la sessi
 
 ## Retirer les outils et raisonnements {#technical-cleanup}
 
+Le nettoyage conserve les mises à jour d’instructions actives et les échanges nécessaires à OpenCode pour reconstituer le contexte d’un résumé conservé. L’historique restant peut donc dépasser 64 Mo.
+
 1. Choisissez l’action d’une seule réponse, ou exécutez **Supprimer les outils et raisonnements de la session** pour la session sélectionnée.
-2. Vérifiez les nombres d’outils/raisonnements prévus et les avertissements de contenu ignoré.
-3. Confirmez **Supprimer**. Pour une session entière, suivez la progression au-dessus de la transcription et utilisez sa commande d’annulation au besoin.
+2. Pour une session, **Pensées** et **Outils** sont cochées par défaut. Vous pouvez décocher l’une ou les deux cases.
+3. La case **Tous les messages au-delà des 64 Mo les plus récents** est décochée par défaut. Si vous la cochez, les anciens échanges sont supprimés en premier, questions et réponses comprises. Les 64 Mo sont mesurés sur les messages et leurs contenus enregistrés avant nettoyage. L’échange à cheval sur la limite reste entier. Vérifiez le nombre de messages, puis confirmez avec **Supprimer**.
 
-Seuls les outils et raisonnements terminés admissibles sont retirés. Le contenu actif/incomplet n’est pas élagué, pas plus qu’un message de plus de 16 Mo tel qu’OpenCode le lit (fichiers joints compris), qui compte comme contenu ignoré ; un contenu modifié est refusé plutôt que d’élargir silencieusement votre confirmation. Le texte final et les métadonnées de message/session restent, mais les sorties techniques supprimées ne sont pas récupérables. Préservez ce dont vous avez besoin avant de confirmer.
+Dans l’historique restant, même avant compactage, seuls les éléments terminés sélectionnés sont supprimés. Le texte final reste intact. Les messages incomplets, modifiés ou de plus de 16 Mo à la lecture par OpenCode (pièces jointes comprises) sont ignorés ou refusés.
 
-Le nettoyage n’est pas atomique sur toute la session. Les suppressions antérieures réussies restent si un message ultérieur entre en conflit ou échoue. **L’annulation arrête les lots futurs ; elle n’annule pas un lot déjà envoyé**, qui peut encore être appliqué.
+La suppression est irréversible. Si un lot échoue, les suppressions précédentes restent effectives.
 
 ## Supprimer et nettoyer les sessions {#delete-scrub}
 

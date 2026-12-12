@@ -1,5 +1,5 @@
 import type { Plugin } from "@opencode/plugin"
-import { historyQuerySchema, pruneBatchSchema, type HistoryNativeResult } from "./history-contract"
+import { historyQuerySchema, pruneBatchSchema, pruneKindBatchSchema, type HistoryNativeResult } from "./history-contract"
 import { queryHistoryPage } from "./history-store"
 import { withHistoryDatabase } from "./history-database"
 import { pruneBoundBatchMessages } from "./service"
@@ -12,12 +12,15 @@ export async function queryBoundHistory(ctx: Plugin.Context, value: unknown, sig
 
 export async function pruneBoundBatch(ctx: Plugin.Context, value: unknown, signal: AbortSignal,
   notify: (sessionID: string, result: Extract<PruneResult, { status: "pruned" }>) => Promise<void>,
-  budget?: { maxBytes?: number; maxMs?: number }) {
-  const input = pruneBatchSchema.parse(value)
+  budget?: { maxBytes?: number; maxMs?: number }, selective = false) {
+  const input = selective ? pruneKindBatchSchema.parse(value) : pruneBatchSchema.parse(value)
+  const candidates = "only" in input
+    ? input.candidates.map(candidate => ({ ...candidate, only: input.only }))
+    : input.candidates
   signal.throwIfAborted()
   let lastPruned: Extract<PruneResult, { status: "pruned" }> | undefined
   try {
-    const results = await pruneBoundBatchMessages(ctx, input.sessionID, input.candidates, signal, budget, (entry) => {
+    const results = await pruneBoundBatchMessages(ctx, input.sessionID, candidates, signal, budget, (entry) => {
       if (entry.result.status === "pruned") lastPruned = entry.result
     })
     return { results }
