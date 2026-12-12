@@ -150,10 +150,13 @@ impl PlatformHost {
         let Some(view) = self.view.as_mut() else {
             return Ok(());
         };
-        let parent = parent_window(window.ok_or(WebViewError::InvalidWindowHandle)?)?;
+        let window = window.ok_or(WebViewError::InvalidWindowHandle)?;
         let visible = self.document.visible;
         view.set_visible(false);
-        if let Err(error) = view.reparent(parent) {
+        if let Err(error) = window
+            .with_raw_handle(|parent| view.reparent(parent))
+            .unwrap_or(Err(WebViewError::InvalidWindowHandle))
+        {
             view.set_visible(visible);
             return Err(error);
         }

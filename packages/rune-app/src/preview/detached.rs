@@ -224,7 +224,7 @@ fn return_to_tab(s: &mut State) {
         .insert((detached.tab_key, detached.session_id.clone()));
     s.preview
         .parked
-        .insert(detached.session_id, detached.platform);
+        .redock(detached.session_id, detached.platform);
 }
 
 /// Removes the floating preview without touching ownership, and hides its window.
@@ -299,20 +299,7 @@ pub(super) fn sync(s: &mut State) {
         return;
     };
     if detached.awaiting_parent {
-        if detached.window.is_closed() || detached.window.failure().is_some() {
-            return return_to_tab(s);
-        }
-        if !detached.window.is_ready() {
-            return;
-        }
-        if detached
-            .platform
-            .transfer_to(Some(&detached.window))
-            .is_err()
-        {
-            return return_to_tab(s);
-        }
-        detached.awaiting_parent = false;
+        return;
     }
     let target = s
         .preview
@@ -521,7 +508,29 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     let session_id = detached.session_id.clone();
     let events = detached.platform.poll_events();
-    let changed = !events.is_empty();
+    let mut changed = !events.is_empty();
+    if detached.awaiting_parent {
+        // The controller and the floating window can become ready in either order.
+        let failed = detached.window.is_closed()
+            || detached.window.failure().is_some()
+            || detached.platform.unavailable_key().is_some();
+        if failed || (detached.window.is_ready() && detached.platform.document().ready) {
+            if failed
+                || detached
+                    .platform
+                    .transfer_to(Some(&detached.window))
+                    .is_err()
+            {
+                return_to_tab(s);
+            } else {
+                detached.awaiting_parent = false;
+            }
+            changed = true;
+            tx.instant();
+        } else {
+            tx.wake_after(std::time::Duration::from_millis(50));
+        }
+    }
     super::apply_session_events(s, &session_id, events, tx);
     changed
 }

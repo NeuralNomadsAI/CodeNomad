@@ -132,17 +132,28 @@ fn live_page_survives_round_trip_between_native_parents() {
     })()"#,
     );
     assert!(token.is_string());
+    let controller = guest.inner.borrow().controller.clone().unwrap();
     assert!(guest.reparent(ParentWindow::Win32(0)).is_err());
-    for (parent, scale) in [(&main, 1.0), (&floating, 1.5), (&main, 1.0)] {
+    let mut actual = HWND::default();
+    // SAFETY: the live STA controller writes to a stack-owned HWND.
+    unsafe { controller.ParentWindow(&mut actual).unwrap() };
+    assert_eq!(actual, main.0);
+    for (parent, scale) in [(&floating, 1.5), (&main, 1.0)] {
         guest.set_visible(false);
         guest.reparent(parent.handle()).unwrap();
+        let bounds = Bounds::from_logical([10.0, 20.0, 400.0, 300.0], scale).unwrap();
         guest.set_bounds(bounds, scale).unwrap();
         guest.set_visible(true);
-        let controller = guest.inner.borrow().controller.clone().unwrap();
-        let mut actual = HWND::default();
-        // SAFETY: the live STA controller writes to a stack-owned HWND.
-        unsafe { controller.ParentWindow(&mut actual).unwrap() };
+        let mut rect = RECT::default();
+        // SAFETY: query the same live controller on its creating STA.
+        unsafe {
+            controller.ParentWindow(&mut actual).unwrap();
+            controller.Bounds(&mut rect).unwrap();
+        }
         assert_eq!(actual, parent.0);
+        assert_eq!((rect.left, rect.top), (bounds.x, bounds.y));
+        assert_eq!(rect.right - rect.left, bounds.width as i32);
+        assert_eq!(rect.bottom - rect.top, bounds.height as i32);
         assert_eq!(
             evaluate(
                 &guest,
@@ -158,6 +169,7 @@ fn live_page_survives_round_trip_between_native_parents() {
                 .any(|e| matches!(e, WebViewEvent::NavigationStarting(_)))
         );
     }
+    drop(controller);
     guest.close();
     let _ = fs::remove_dir_all(dir);
 }

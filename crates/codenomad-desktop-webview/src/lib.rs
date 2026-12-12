@@ -411,7 +411,20 @@ impl EmbeddedWebView {
     /// Move the existing child to another live Rune window on the same UI thread.
     /// The caller hides the child during the move and supplies fresh bounds before showing it.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    pub fn reparent(&mut self, parent: ParentWindow) -> Result<(), WebViewError> {
+    pub fn reparent(
+        &mut self,
+        window: raw_window_handle::WindowHandle<'_>,
+    ) -> Result<(), WebViewError> {
+        use raw_window_handle::RawWindowHandle;
+        // Consume the handle during the borrow, in particular the AppKit NSView.
+        let parent = match window.as_raw() {
+            RawWindowHandle::Win32(w) => ParentWindow::Win32(w.hwnd.get()),
+            RawWindowHandle::AppKit(w) => ParentWindow::AppKit(w.ns_view.as_ptr() as usize),
+            RawWindowHandle::Xlib(w) => ParentWindow::X11(w.window as u64),
+            RawWindowHandle::Xcb(w) => ParentWindow::X11(w.window.get().into()),
+            RawWindowHandle::Wayland(_) => ParentWindow::Wayland,
+            _ => return Err(WebViewError::InvalidWindowHandle),
+        };
         self.inner.reparent(parent)
     }
 

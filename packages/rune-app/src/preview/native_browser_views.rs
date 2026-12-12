@@ -14,6 +14,8 @@ pub(super) struct ParkedViews {
     order: VecDeque<String>,
     /// Set while `native_browser_bridge::poll` has temporarily extracted `Bridge` from `State`.
     eviction_suspended: bool,
+    /// One returning guest can wait behind a full set of busy agent views.
+    returned: Option<String>,
 }
 
 impl ParkedViews {
@@ -62,6 +64,11 @@ impl ParkedViews {
         self.order.push_back(session);
     }
 
+    pub(super) fn redock(&mut self, session: String, host: PlatformHost) {
+        self.returned = Some(session.clone());
+        self.insert(session, host);
+    }
+
     pub(super) fn touch(&mut self, session: &str) {
         if self.hosts.contains_key(session) {
             self.remove_from_order(session);
@@ -76,17 +83,20 @@ impl ParkedViews {
     }
 
     pub(super) fn remove(&mut self, session: &str) -> Option<PlatformHost> {
+        if self.returned.as_deref() == Some(session) {
+            self.returned = None;
+        }
         self.remove_from_order(session);
         self.hosts.remove(session)
     }
 
     pub(super) fn close_and_remove(&mut self, session: &str) -> bool {
-        self.remove_from_order(session);
         // Dropping the removed PlatformHost invokes PlatformHost::drop -> close() once.
-        self.hosts.remove(session).is_some()
+        self.remove(session).is_some()
     }
 
     pub(super) fn clear(&mut self) {
+        self.returned = None;
         self.order.clear();
         // Dropping each PlatformHost invokes PlatformHost::drop -> close() once.
         self.hosts.clear();
@@ -101,7 +111,11 @@ impl ParkedViews {
     fn evict_lru(&mut self, max_len: usize, is_protected: impl Fn(&str) -> bool) -> Vec<String> {
         let mut evicted = Vec::new();
         while self.hosts.len() > max_len {
-            let Some(pos) = self.order.iter().position(|id| !is_protected(id)) else {
+            let Some(pos) = self
+                .order
+                .iter()
+                .position(|id| self.returned.as_ref() != Some(id) && !is_protected(id))
+            else {
                 break;
             };
             let Some(session) = self.order.remove(pos) else {
@@ -323,6 +337,25 @@ mod tests {
         let closes = Rc::new(Cell::new(0));
         s.preview.platform.track_close_for_test(Rc::clone(&closes));
         closes
+    }
+
+    #[test]
+    fn redock_preserves_the_returning_page_when_every_other_slot_is_busy() {
+        let mut s = crate::init();
+        for i in 0..MAX_PARKED_VIEWS {
+            let id = format!("ses_busy_{i}");
+            s.preview.parked.ensure_slot(&id);
+            s.preview
+                .native_browser_hold
+                .set_recent_activity_for_test(&id, Some(Instant::now() + Duration::from_secs(60)));
+        }
+        let mut returning = PlatformHost::default();
+        returning.document_mut().registration = "original".into();
+        s.preview.parked.redock("ses_return".into(), returning);
+        reap(&mut s);
+        select(&mut s, ViewKind::WebPreview, "ses_return");
+        assert_eq!(s.preview.platform.document().registration, "original");
+        assert_eq!(s.preview.parked.len(), MAX_PARKED_VIEWS);
     }
 
     #[test]
