@@ -54,6 +54,9 @@ fn forbidden(name: &str) -> bool {
             "text_path",
             "set_text_path",
             "visible_rows_inset",
+            "line_widget_auto",
+            "line_widget_with_height",
+            "virtual_rows_key_with",
             "virtual_grid_full_rows",
             "virtual_grid_sections",
             "virtual_grid_sections_erased",
@@ -115,7 +118,15 @@ impl Policy {
     }
     fn check_external_path(&mut self, names: &[String], span: Span) {
         if names.first().is_some_and(|n| n == "rune_kit") {
-            self.reject(span, "rune-kit is adapted inside the shared theme crate");
+            // The app owns fold and zoom state. The theme builds the corresponding widgets.
+            let state_or_key = matches!(names, [_, module, item] if matches!(
+                (module.as_str(), item.as_str()),
+                ("code_editor", "FoldMap" | "FoldByteMap" | "FoldRange")
+                    | ("image_zoom", "ImageZoom" | "StageZoom" | "CLOSE_KEY")
+            ));
+            if !state_or_key {
+                self.reject(span, "rune-kit is adapted inside the shared theme crate");
+            }
         }
         if names.first().is_some_and(|n| n == "rune") {
             let allowed = [
@@ -138,6 +149,7 @@ impl Policy {
                 "taskbar",
                 "open_window",
                 "Env",
+                "ElementInfo",
                 "Runtime",
                 "Image",
                 "ImageCache",
@@ -158,6 +170,9 @@ impl Policy {
                 "InputMode",
                 "Autofill",
                 "PhysicalInput",
+                "WindowEvent",
+                "LogicalKey",
+                "PhysicalKey",
                 "PhysicalKeyCode",
                 "Mods",
                 "TouchPhase",
@@ -510,6 +525,9 @@ mod tests {
             "use rune as r; fn v(){ r::color::hex(\"ffffff\"); }",
             "use rune::tok as x;",
             "use rune_kit::Button as B;",
+            "use rune_kit::code_editor::CodeView;",
+            "use rune_kit::image_zoom::{ImageZoom, Stage};",
+            "use rune_kit::image_zoom as zoom_controls;",
             "use rune::AppSpec as Window;",
             "type Window<S> = rune::AppSpec<S>;",
             "fn v(){ let x = rune::AppSpec::new(title, dims, init, view); }",
@@ -552,6 +570,9 @@ mod tests {
             "fn v(rt: &mut rune::Runtime<()>) { rt.set_unoccluded_viewport_size(Some((320., 480.))); }",
             "fn v(rt: &mut rune::Runtime<()>) { rt.set_keyboard_resizes_viewport(true); }",
             "fn v(){ el.on_edge_drag(edge, 24., handler); }",
+            "fn v(){ el.line_widget_auto(0, child); }",
+            "fn v(){ el.line_widget_with_height(0, height, child); }",
+            "fn v(){ el.virtual_rows_key_with(count, height, key, build); }",
         ] {
             assert!(!check(source).unwrap().is_empty(), "accepted {source}");
         }
@@ -573,6 +594,7 @@ mod tests {
     }
     #[test]
     fn allows_composition_and_nonvisual_numbers() {
+        assert!(check("use rune_kit::code_editor::{FoldMap, FoldByteMap, FoldRange}; use rune_kit::image_zoom::{ImageZoom, StageZoom, CLOSE_KEY};").unwrap().is_empty());
         assert!(check("use rune_theme_codenomad::{Space, Layout}; fn v(){ let n = 600; column().pad(Space::Md).child(button(\"send\", false)); assert_eq!(n, 600); }").unwrap().is_empty());
         assert!(
             check("use rune::Live; fn v() { let viewport = Live::new([0.; 4]); viewport.get(); }")
@@ -940,6 +962,7 @@ mod tests {
             "wheel_scrolls",
             "set_wheel_scrolls",
             "virtual_rows_version",
+            "virtual_rows_prefix_version",
             "virtual_rows_append_only",
             "virtual_row_heights_version",
             "virtual_selected_row",

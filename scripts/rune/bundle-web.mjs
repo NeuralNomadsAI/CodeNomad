@@ -71,7 +71,9 @@ try {
   await copyFile(path.resolve(rune, '../rune-highlights/vendor/highlights.wasm'), path.join(staging, 'highlights.wasm'))
   const runeRoot = path.resolve(rune, '../..')
   const guest = path.join(runeRoot, 'tools/mermaid-wasm')
-  const guestTarget = path.join(target, 'mermaid-wasm')
+  // The guest uses path dependencies. Sharing their artifacts across Rune checkouts
+  // can link a previous revision's text measurement shim into the new worker.
+  const guestTarget = path.join(target, 'mermaid-wasm', path.basename(runeRoot))
   await run(process.env.CARGO || 'cargo', ['rustc', '--release', '--locked', '--target', 'wasm32-unknown-unknown',
     '--target-dir', guestTarget, '--', `--remap-path-prefix=${runeRoot}=/rune`, '-C', 'link-arg=--max-memory=67108864'], guest)
   await copyFile(path.join(guestTarget, 'wasm32-unknown-unknown/release/mermaid_wasm.wasm'), path.join(staging, 'mermaid.wasm'))

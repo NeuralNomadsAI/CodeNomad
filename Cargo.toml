@@ -8,19 +8,19 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "44ca45e882efaaf1c73add90af9e0ef26294b344", default-features = false, features = ["embedded-fonts", "accessibility", "wayland-csd-frame", "x11", "tooling", "segmenter-dictionaries", "svg", "avif"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "44ca45e882efaaf1c73add90af9e0ef26294b344", default-features = false, features = ["syntax", "markdown", "mermaid"] }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "44ca45e882efaaf1c73add90af9e0ef26294b344" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc", default-features = false, features = ["embedded-fonts", "accessibility", "wayland-csd-frame", "x11", "tooling", "segmenter-dictionaries", "svg", "avif"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc", default-features = false, features = ["syntax", "markdown", "mermaid"] }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
 serde_json = "1"
 codenomad-client = { path = "crates/codenomad-client" }
 rune-theme-codenomad = { path = "crates/rune-theme-codenomad" }
 
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "44ca45e882efaaf1c73add90af9e0ef26294b344" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "44ca45e882efaaf1c73add90af9e0ef26294b344" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "44ca45e882efaaf1c73add90af9e0ef26294b344" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "44ca45e882efaaf1c73add90af9e0ef26294b344" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "44ca45e882efaaf1c73add90af9e0ef26294b344" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
 # GLib: mutable variant out-pointer correction for the GTK binding family (vendor/README.md).
 glib = { path = "vendor/glib-0.18.5" }
 
