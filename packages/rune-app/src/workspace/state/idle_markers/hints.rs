@@ -522,6 +522,7 @@ pub(super) fn apply_hints(
                     }
                 }
                 SessionActivityKind::Reconnect | SessionActivityKind::ActivityOverflow => {
+                    entry.owned_directories = None;
                     entry.idle_markers.schedule_reconnect_hydration();
                 }
                 SessionActivityKind::ResetWorkspace => {
@@ -537,7 +538,7 @@ pub(super) fn apply_hints(
                         .and_then(|conn| conn.client.session_directory(&ws_id, &hint.session))
                 });
                 if let Some(dir) = dir {
-                    entry.idle_markers.set_directory(&hint.session, dir);
+                    activity_changed |= entry.idle_markers.set_directory(&hint.session, dir);
                 }
             }
         }

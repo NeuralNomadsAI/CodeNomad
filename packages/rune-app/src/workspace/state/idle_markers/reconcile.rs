@@ -30,7 +30,8 @@ impl Tracker {
         if new_agent || permissions_changed || forms_changed || external_changed {
             for p in &agent.permissions {
                 let sid = p.target_session(own_session);
-                if let Some(dir) = agent.external_request_dirs.get(&p.id) {
+                let dir = agent.external_request_dirs.get(&p.id);
+                if let Some(dir) = dir {
                     self.record_request_dir(false, &p.id, dir);
                 }
                 if !sid.is_empty()
@@ -43,13 +44,19 @@ impl Tracker {
                     self.observe_permission_asked(sid, p.id.clone(), None, now, keep_unseen);
                     changed = true;
                 }
+                if !sid.is_empty()
+                    && let Some(dir) = dir
+                {
+                    changed |= self.set_directory(sid, dir.clone());
+                }
             }
             for (sid, ids) in &agent.external_permission_ids {
                 if sid.is_empty() || sid == own_session {
                     continue;
                 }
                 for pid in ids {
-                    if let Some(dir) = agent.external_request_dirs.get(pid) {
+                    let dir = agent.external_request_dirs.get(pid);
+                    if let Some(dir) = dir {
                         self.record_request_dir(false, pid, dir);
                     }
                     if !self.settled_requests.contains(false, pid)
@@ -61,6 +68,9 @@ impl Tracker {
                         self.observe_permission_asked(sid, pid.clone(), None, now, keep_unseen);
                         changed = true;
                     }
+                    if let Some(dir) = dir {
+                        changed |= self.set_directory(sid, dir.clone());
+                    }
                 }
             }
         }
@@ -70,7 +80,8 @@ impl Tracker {
                     continue;
                 }
                 let sid = f.owner.session_id(own_session);
-                if let Some(dir) = agent.external_request_dirs.get(&f.id) {
+                let dir = agent.external_request_dirs.get(&f.id);
+                if let Some(dir) = dir {
                     self.record_request_dir(true, &f.id, dir);
                 }
                 if !sid.is_empty()
@@ -83,13 +94,19 @@ impl Tracker {
                     self.observe_form_created(sid, f.id.clone(), None, now, keep_unseen);
                     changed = true;
                 }
+                if !sid.is_empty()
+                    && let Some(dir) = dir
+                {
+                    changed |= self.set_directory(sid, dir.clone());
+                }
             }
             for (sid, ids) in &agent.external_form_ids {
                 if sid.is_empty() || sid == own_session {
                     continue;
                 }
                 for fid in ids {
-                    if let Some(dir) = agent.external_request_dirs.get(fid) {
+                    let dir = agent.external_request_dirs.get(fid);
+                    if let Some(dir) = dir {
                         self.record_request_dir(true, fid, dir);
                     }
                     if !self.settled_requests.contains(true, fid)
@@ -100,6 +117,9 @@ impl Tracker {
                     {
                         self.observe_form_created(sid, fid.clone(), None, now, keep_unseen);
                         changed = true;
+                    }
+                    if let Some(dir) = dir {
+                        changed |= self.set_directory(sid, dir.clone());
                     }
                 }
             }
@@ -358,7 +378,8 @@ impl Tracker {
             if sid.is_empty() {
                 continue;
             }
-            if let Some(dir) = item_dirs.get(p.id.as_str()) {
+            let dir = item_dirs.get(p.id.as_str()).copied();
+            if let Some(dir) = dir {
                 self.record_request_dir(false, &p.id, dir);
             }
             expected_perms.entry(sid).or_default().insert(p.id.as_str());
@@ -371,6 +392,9 @@ impl Tracker {
                 self.observe_permission_asked(sid, p.id.clone(), None, now, keep_unseen);
                 changed = true;
             }
+            if let Some(dir) = dir {
+                changed |= self.set_directory(sid, dir.to_owned());
+            }
         }
         let mut expected_forms: HashMap<&str, HashSet<&str>> = HashMap::new();
         for f in &snapshot.forms {
@@ -380,7 +404,8 @@ impl Tracker {
             if sid.is_empty() {
                 continue;
             }
-            if let Some(dir) = item_dirs.get(f.id.as_str()) {
+            let dir = item_dirs.get(f.id.as_str()).copied();
+            if let Some(dir) = dir {
                 self.record_request_dir(true, &f.id, dir);
             }
             expected_forms
@@ -395,6 +420,9 @@ impl Tracker {
             {
                 self.observe_form_created(sid, f.id.clone(), None, now, keep_unseen);
                 changed = true;
+            }
+            if let Some(dir) = dir {
+                changed |= self.set_directory(sid, dir.to_owned());
             }
         }
         if snapshot.external_permissions_complete {

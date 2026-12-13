@@ -10,8 +10,14 @@ fn same_tab_host(left: &super::Entry, right: &super::Entry) -> bool {
     let (Tab::Workspace(a), Tab::Workspace(b)) = (&left.saved, &right.saved) else {
         return false;
     };
-    if a.backend_id != b.backend_id || a.server_id != b.server_id {
+    if !super::same_backend(a, b) {
         return false;
+    }
+    if a.backend_id.is_some() && a.server_id.is_none() {
+        return match (&left.binding, &right.binding) {
+            (Some(ba), Some(bb)) => ba.base == bb.base,
+            _ => false,
+        };
     }
     match (&left.binding, &right.binding) {
         (Some(ba), Some(bb)) => ba.base == bb.base,
@@ -19,7 +25,7 @@ fn same_tab_host(left: &super::Entry, right: &super::Entry) -> bool {
     }
 }
 
-fn build_tab_scope<'a>(
+pub(super) fn build_tab_scope<'a>(
     entries: &'a [super::Entry],
     index: usize,
     active_index: usize,
@@ -35,17 +41,69 @@ fn build_tab_scope<'a>(
             .filter(|(id, _)| id == &project.id)
             .map(|(_, dirs)| dirs)
     });
-    let nested_open_tabs = match &project_root {
-        Some(root) => entries
-            .iter()
-            .enumerate()
-            .filter(|&(j, other)| j != index && same_tab_host(entry, other))
-            .filter_map(|(_, other)| other.project_root().and_then(exact_key))
-            .filter(|other_root| path_strictly_within(other_root, root))
-            .collect(),
-        None => Vec::new(),
-    };
-    let (listed_sessions, linked_rows, active_session) = if index == active_index {
+    let auth_required = s
+        .screen
+        .launcher()
+        .is_some_and(|l| l.authentication_required);
+    let mut self_roots: Vec<&(bool, String)> = Vec::new();
+    if let Some(root) = &project_root {
+        self_roots.push(root);
+    }
+    if let Some(owned) = owned_directories {
+        for dir in owned {
+            if project_root.as_ref() != Some(dir) {
+                self_roots.push(dir);
+            }
+        }
+    }
+    let mut nested_open_tabs: Vec<((bool, String), bool)> = Vec::new();
+    if !self_roots.is_empty() {
+        for (j, other) in entries.iter().enumerate() {
+            if j == index || !same_tab_host(entry, other) {
+                continue;
+            }
+            let other_root = other.project_root().and_then(exact_key);
+            let other_owned = other.project.as_ref().and_then(|project| {
+                other
+                    .owned_directories
+                    .as_ref()
+                    .filter(|(id, _)| id == &project.id)
+                    .map(|(_, dirs)| dirs)
+            });
+            let is_nested = other_root
+                .as_ref()
+                .is_some_and(|or| self_roots.iter().any(|sr| path_strictly_within(or, sr)))
+                || other_owned.is_some_and(|dirs| {
+                    dirs.iter()
+                        .any(|od| self_roots.iter().any(|sr| path_strictly_within(od, sr)))
+                });
+            if !is_nested {
+                continue;
+            }
+            let other_live = other.project.is_some()
+                && (other.binding.is_some()
+                    || (j == active_index
+                        && s.screen
+                            .launcher()
+                            .is_some_and(|l| l.connection.is_some())
+                        && !auth_required));
+            if let Some(or) = other_root
+                && !self_roots.iter().any(|sr| **sr == or)
+            {
+                nested_open_tabs.push((or, other_live));
+            }
+            if let Some(dirs) = other_owned {
+                for od in dirs {
+                    if !self_roots.iter().any(|sr| *sr == od)
+                        && !nested_open_tabs.iter().any(|(existing, _)| existing == od)
+                    {
+                        nested_open_tabs.push((od.clone(), other_live));
+                    }
+                }
+            }
+        }
+    }
+    let (listed_sessions, linked_rows, active_session, backend) = if index == active_index {
         let launcher = s.screen.launcher();
         (
             launcher.map_or(empty_listed, |l| &l.listed_sessions),
@@ -53,6 +111,10 @@ fn build_tab_scope<'a>(
             (!s.screen.is_launcher())
                 .then(|| crate::workspace::active_session(s))
                 .flatten(),
+            entry
+                .binding
+                .as_ref()
+                .or_else(|| launcher.and_then(|l| l.connection.as_ref())),
         )
     } else {
         (
@@ -62,6 +124,10 @@ fn build_tab_scope<'a>(
                 Tab::Workspace(w) => w.active_session_id.as_deref(),
                 _ => None,
             },
+            entry
+                .binding
+                .as_ref()
+                .or_else(|| s.screen.launcher().and_then(|l| l.connection.as_ref())),
         )
     };
     TabScope {
@@ -71,6 +137,8 @@ fn build_tab_scope<'a>(
         listed_sessions,
         linked_rows,
         active_session,
+        backend,
+        project_id: entry.project.as_ref().map(|p| p.id.as_str()),
     }
 }
 

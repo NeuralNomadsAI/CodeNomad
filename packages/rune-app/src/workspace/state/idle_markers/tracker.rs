@@ -29,16 +29,22 @@ impl Tracker {
         })
     }
 
-    pub(in crate::workspace::state) fn set_directory(&mut self, session_id: &str, directory: String) {
+    pub(in crate::workspace::state) fn set_directory(
+        &mut self,
+        session_id: &str,
+        directory: String,
+    ) -> bool {
         if directory.is_empty() {
-            return;
+            return false;
         }
         if let Some(marker) = self.sessions.get_mut(session_id)
             && marker.directory.as_deref() != Some(directory.as_str())
         {
             marker.directory = Some(directory);
             self.bump_status_version();
+            return true;
         }
+        false
     }
 
     pub(super) fn session_in_tab_scope(
@@ -48,19 +54,28 @@ impl Tracker {
         for_needs_input: bool,
     ) -> bool {
         let mut chain_dirs: Vec<(bool, String)> = Vec::new();
-        let mut visited = HashSet::new();
-        let mut cur = session_id;
-        while visited.insert(cur) {
-            if scope.active_session == Some(cur)
-                || scope.listed_sessions.contains(cur)
+        let mut visited: HashSet<String> = HashSet::new();
+        let mut cur = session_id.to_owned();
+        while visited.insert(cur.clone()) {
+            if scope.active_session == Some(cur.as_str())
+                || scope.listed_sessions.contains(cur.as_str())
                 || scope.linked_rows.iter().any(|row| row.id == cur)
             {
                 return true;
             }
-            let Some(marker) = self.sessions.get(cur) else {
-                break;
-            };
-            if let Some(dir) = marker.directory.as_deref().and_then(exact_key) {
+            let marker = self.sessions.get(cur.as_str());
+            let dir_key = marker
+                .and_then(|m| m.directory.as_deref())
+                .and_then(exact_key)
+                .or_else(|| {
+                    scope
+                        .backend
+                        .zip(scope.project_id)
+                        .and_then(|(b, pid)| b.client.session_directory(pid, &cur))
+                        .as_deref()
+                        .and_then(exact_key)
+                });
+            if let Some(dir) = dir_key {
                 if scope
                     .owned_directories
                     .is_some_and(|owned| owned.contains(&dir))
@@ -70,7 +85,15 @@ impl Tracker {
                 }
                 chain_dirs.push(dir);
             }
-            let Some(parent_id) = marker.parent_id.as_deref() else {
+            let next_parent = marker
+                .and_then(|m| m.parent_id.clone())
+                .or_else(|| {
+                    scope
+                        .backend
+                        .zip(scope.project_id)
+                        .and_then(|(b, pid)| b.client.session_parent_id(pid, &cur))
+                });
+            let Some(parent_id) = next_parent else {
                 break;
             };
             cur = parent_id;
@@ -78,11 +101,9 @@ impl Tracker {
         let Some(target_dir) = chain_dirs.last() else {
             return true;
         };
-        if scope
-            .nested_open_tabs
-            .iter()
-            .any(|nested| path_within_or_equal(target_dir, nested))
-        {
+        if scope.nested_open_tabs.iter().any(|(nested, live)| {
+            (!for_needs_input || *live) && path_within_or_equal(target_dir, nested)
+        }) {
             return false;
         }
         if for_needs_input {
@@ -975,13 +996,29 @@ mod parent_index_tests {
         let nested_open = TabScope {
             project_root: exact_key("/parent"),
             owned_directories: None,
-            nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
+            nested_open_tabs: vec![(exact_key("/parent/sub-repo").unwrap(), true)],
             listed_sessions: &listed,
             linked_rows: &[],
             active_session: None,
+            backend: None,
+            project_id: None,
         };
         assert!(!tracker.any_working_in_scope(&nested_open));
         assert!(!tracker.any_needs_input_in_scope(&nested_open));
+
+        // An unopened/stopped nested tab must not suppress permissions on the parent tab.
+        let nested_unopened = TabScope {
+            project_root: exact_key("/parent"),
+            owned_directories: None,
+            nested_open_tabs: vec![(exact_key("/parent/sub-repo").unwrap(), false)],
+            listed_sessions: &listed,
+            linked_rows: &[],
+            active_session: None,
+            backend: None,
+            project_id: None,
+        };
+        assert!(!tracker.any_working_in_scope(&nested_unopened));
+        assert!(tracker.any_needs_input_in_scope(&nested_unopened));
 
         // When no nested tab is open and exact owned directories are loaded, working/idle stay
         // suppressed on the parent tab while pending permissions remain visible so nothing is lost.
@@ -998,6 +1035,8 @@ mod parent_index_tests {
             listed_sessions: &listed,
             linked_rows: &[],
             active_session: None,
+            backend: None,
+            project_id: None,
         };
         assert!(!tracker.any_working_in_scope(&no_nested_tab));
         assert!(tracker.any_needs_input_in_scope(&no_nested_tab));
@@ -1015,10 +1054,12 @@ mod parent_index_tests {
         let with_root = TabScope {
             project_root: exact_key("/parent"),
             owned_directories: Some(&owned),
-            nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
+            nested_open_tabs: vec![(exact_key("/parent/sub-repo").unwrap(), true)],
             listed_sessions: &listed_root,
             linked_rows: &[],
             active_session: None,
+            backend: None,
+            project_id: None,
         };
         assert!(child_tracker.any_working_in_scope(&with_root));
     }

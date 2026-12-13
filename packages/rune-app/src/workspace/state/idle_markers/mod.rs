@@ -110,10 +110,12 @@ struct ParentLookupReply {
 pub(in crate::workspace::state) struct TabScope<'a> {
     pub(in crate::workspace::state) project_root: Option<(bool, String)>,
     pub(in crate::workspace::state) owned_directories: Option<&'a HashSet<(bool, String)>>,
-    pub(in crate::workspace::state) nested_open_tabs: Vec<(bool, String)>,
+    pub(in crate::workspace::state) nested_open_tabs: Vec<((bool, String), bool)>,
     pub(in crate::workspace::state) listed_sessions: &'a HashSet<String>,
     pub(in crate::workspace::state) linked_rows: &'a [crate::catalog::Session],
     pub(in crate::workspace::state) active_session: Option<&'a str>,
+    pub(in crate::workspace::state) backend: Option<&'a crate::backend::Backend>,
+    pub(in crate::workspace::state) project_id: Option<&'a str>,
 }
 
 struct ParentLookup {

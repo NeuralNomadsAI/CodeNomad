@@ -789,6 +789,20 @@ pub(crate) fn suspend_missions(s: &mut State) {
     }
 }
 
+fn invalidate_owned_directories(s: &mut State, workspace_id: &str) {
+    if let Some(ui) = s.workspace.as_mut() {
+        for entry in &mut ui.entries {
+            if entry
+                .owned_directories
+                .as_ref()
+                .is_some_and(|(id, _)| id == workspace_id)
+            {
+                entry.owned_directories = None;
+            }
+        }
+    }
+}
+
 pub(crate) fn mission_event(s: &mut State, event: Option<&WorkspaceEvent>) {
     // Open-conversation WorkspaceEvents flow through here (from `chat/events.rs`) before any
     // Missions visibility early return; keep worktree dialogs synchronized in conversation view too.
@@ -800,6 +814,7 @@ pub(crate) fn mission_event(s: &mut State, event: Option<&WorkspaceEvent>) {
                 connected: true,
             },
         ) => {
+            invalidate_owned_directories(s, workspace_id);
             crate::shell::worktree_dialogs::on_worktrees_changed(s, workspace_id);
         }
         None => {
@@ -809,6 +824,7 @@ pub(crate) fn mission_event(s: &mut State, event: Option<&WorkspaceEvent>) {
                 .and_then(|ui| ui.entries[ui.active].project.as_ref())
                 .map(|project| project.id.clone())
             {
+                invalidate_owned_directories(s, &workspace_id);
                 crate::shell::worktree_dialogs::on_worktrees_changed(s, &workspace_id);
             }
         }
@@ -922,6 +938,16 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
         let Some(target) = event_workspace_id(event) else {
             continue;
         };
+        if matches!(
+            event,
+            WorkspaceEvent::WorktreesChanged { .. }
+                | WorkspaceEvent::NativeStreamStatus {
+                    connected: true,
+                    ..
+                }
+        ) {
+            invalidate_owned_directories(s, target);
+        }
         if active_detached || matches!(event, WorkspaceEvent::Stopped { .. }) {
             if s.git
                 .owner

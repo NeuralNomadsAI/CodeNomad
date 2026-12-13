@@ -157,7 +157,9 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                             |sid| {
                                 if roots.contains(sid) {
                                     Some(None)
-                                } else if let (Some(conn), Some(proj)) = (conn_ref, proj_ref) {
+                                } else if let (Some(conn), Some(proj)) = (conn_ref, proj_ref)
+                                    && conn.client.session_directory(&proj.id, sid).is_some()
+                                {
                                     conn.session_parent_id(proj, sid).map(Some)
                                 } else {
                                     None
@@ -167,7 +169,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                         if let (Some(conn), Some(proj)) = (conn_ref, proj_ref) {
                             for sid in &applied_snapshot.ids {
                                 if let Some(dir) = conn.client.session_directory(&proj.id, sid) {
-                                    entry.idle_markers.set_directory(sid, dir);
+                                    changed |= entry.idle_markers.set_directory(sid, dir);
                                 }
                             }
                         }
@@ -439,10 +441,10 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                                 [(child_id, directory, updated)],
                             );
                         }
-                        let keep_changed =
+                        let mut keep_changed =
                             !matches!(reply.outcome, ParentLookupOutcome::TransientFailure);
                         if let Some(dir) = reply.directory {
-                            ui.entries[index]
+                            keep_changed |= ui.entries[index]
                                 .idle_markers
                                 .set_directory(&lookup.session_id, dir);
                         }
@@ -526,9 +528,19 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             }
         }
 
-        let (visible, wake_deadline) = ui.entries[index]
-            .idle_markers
-            .idle_presentation(now, keep_unseen);
+        let empty_listed = HashSet::new();
+        let (visible, wake_deadline) = {
+            let scope = super::super::strip::build_tab_scope(
+                &ui.entries,
+                index,
+                active_index,
+                s,
+                &empty_listed,
+            );
+            ui.entries[index]
+                .idle_markers
+                .idle_presentation_in_scope(now, keep_unseen, &scope)
+        };
         if let Some(deadline) = wake_deadline {
             tx.wake_at(deadline);
         }
