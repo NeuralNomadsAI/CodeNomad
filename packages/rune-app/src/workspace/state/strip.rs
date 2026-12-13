@@ -1,12 +1,12 @@
 use super::catalogue::families::{exact_key, path_strictly_within};
-use super::idle_markers::TabScope;
+use super::idle_markers::{NestedLiveTab, TabScope};
 use super::{State, Tab, busy, close, close_blocked, new_tab, select};
 use crate::strings;
 use rune::El;
 use rune_theme_codenomad::tabs::TabKind;
 use std::collections::HashSet;
 
-fn same_tab_host(left: &super::Entry, right: &super::Entry) -> bool {
+pub(super) fn same_tab_host(left: &super::Entry, right: &super::Entry) -> bool {
     let (Tab::Workspace(a), Tab::Workspace(b)) = (&left.saved, &right.saved) else {
         return false;
     };
@@ -25,6 +25,48 @@ fn same_tab_host(left: &super::Entry, right: &super::Entry) -> bool {
     }
 }
 
+pub(super) fn matches_launcher_host(target: &super::Entry, s: &State) -> bool {
+    let Tab::Workspace(w) = &target.saved else {
+        return false;
+    };
+    s.screen.launcher().is_some_and(|l| {
+        if crate::launcher::matches_saved_backend(l, w) {
+            target
+                .binding
+                .as_ref()
+                .zip(l.connection.as_ref())
+                .is_none_or(|(b, c)| b.base == c.base)
+        } else {
+            w.backend_id.is_some()
+                && w.server_id.is_none()
+                && target
+                    .binding
+                    .as_ref()
+                    .zip(l.connection.as_ref())
+                    .is_some_and(|(b, c)| b.base == c.base)
+        }
+    })
+}
+
+pub(super) fn entry_stopped(entry: &super::Entry, is_active: bool, s: &State) -> bool {
+    entry.project.as_ref().is_some_and(|project| {
+        if is_active {
+            s.files
+                .as_ref()
+                .is_some_and(|files| files.stopped && files.workspace_id() == project.id)
+                || s.agent
+                    .as_ref()
+                    .is_some_and(crate::agent::Ui::is_scope_missing)
+                || (!s.screen.is_launcher() && s.phase.unavailable_or_stopped())
+        } else {
+            entry
+                .cache
+                .as_ref()
+                .is_some_and(|cache| cache.is_unavailable_or_stopped(&project.id))
+        }
+    })
+}
+
 pub(super) fn build_tab_scope<'a>(
     entries: &'a [super::Entry],
     index: usize,
@@ -33,7 +75,6 @@ pub(super) fn build_tab_scope<'a>(
     empty_listed: &'a HashSet<String>,
 ) -> TabScope<'a> {
     let entry = &entries[index];
-    let active_entry = entries.get(active_index);
     let project_root = entry.project_root().and_then(exact_key);
     let owned_directories = entry.project.as_ref().and_then(|project| {
         entry
@@ -46,6 +87,10 @@ pub(super) fn build_tab_scope<'a>(
         .screen
         .launcher()
         .is_some_and(|l| l.authentication_required);
+    #[cfg(target_arch = "wasm32")]
+    let pairing_blocked = crate::platform::pairing::required(s);
+    #[cfg(not(target_arch = "wasm32"))]
+    let pairing_blocked = false;
     let mut self_roots: Vec<&(bool, String)> = Vec::new();
     if let Some(root) = &project_root {
         self_roots.push(root);
@@ -57,15 +102,26 @@ pub(super) fn build_tab_scope<'a>(
             }
         }
     }
-    let mut nested_open_tabs: Vec<((bool, String), bool)> = Vec::new();
-    let mut nested_live_trackers: Vec<(&'a super::idle_markers::Tracker, Option<&'a str>)> =
-        Vec::new();
+    let mut nested_open_tabs: Vec<(bool, String)> = Vec::new();
+    let mut nested_live_tabs: Vec<NestedLiveTab<'a>> = Vec::new();
     if !self_roots.is_empty() {
+        let dir_strictly_nested = |dir: &(bool, String)| {
+            self_roots.iter().any(|sr| path_strictly_within(dir, sr))
+                && !self_roots.iter().any(|sr| **sr == *dir)
+        };
         for (j, other) in entries.iter().enumerate() {
             if j == index || !same_tab_host(entry, other) {
                 continue;
             }
             let other_root = other.project_root().and_then(exact_key);
+            let same_project_id = entry
+                .project
+                .as_ref()
+                .zip(other.project.as_ref())
+                .is_some_and(|(a, b)| a.id == b.id);
+            if same_project_id || (other_root.is_some() && other_root == project_root) {
+                continue;
+            }
             let other_owned = other.project.as_ref().and_then(|project| {
                 other
                     .owned_directories
@@ -73,62 +129,19 @@ pub(super) fn build_tab_scope<'a>(
                     .filter(|(id, _)| id == &project.id)
                     .map(|(_, dirs)| dirs)
             });
-            let is_nested = other_root
-                .as_ref()
-                .is_some_and(|or| self_roots.iter().any(|sr| path_strictly_within(or, sr)))
-                || other_owned.is_some_and(|dirs| {
-                    dirs.iter()
-                        .any(|od| self_roots.iter().any(|sr| path_strictly_within(od, sr)))
-                });
-            if !is_nested {
+            let other_root_nested = other_root.as_ref().is_some_and(&dir_strictly_nested);
+            let has_nested_owned = other_owned
+                .is_some_and(|dirs| dirs.iter().any(&dir_strictly_nested));
+            if !other_root_nested && !has_nested_owned {
                 continue;
             }
-            let other_active_host =
-                j == active_index || active_entry.is_some_and(|active| same_tab_host(other, active));
-            let other_stopped = other.project.as_ref().is_some_and(|project| {
-                if j == active_index {
-                    s.files
-                        .as_ref()
-                        .is_some_and(|files| files.stopped && files.workspace_id() == project.id)
-                        || s.agent
-                            .as_ref()
-                            .is_some_and(crate::agent::Ui::is_scope_missing)
-                        || (!s.screen.is_launcher()
-                            && (s.phase == crate::Phase::Failed || s.phase.reconnecting()))
-                } else {
-                    other.cache.as_ref().is_some_and(|cache| {
-                        cache.workspace_stopped(&project.id)
-                            || cache.status()
-                                == Some(rune_theme_codenomad::tabs::Status::Unavailable)
-                            || cache
-                                .agent()
-                                .is_some_and(crate::agent::Ui::is_scope_missing)
-                    })
-                }
-            });
-            let other_connected = if j == active_index {
-                s.screen
-                    .launcher()
-                    .is_some_and(|l| l.connection.is_some())
-            } else {
-                other.binding.is_some()
-            };
-            let other_live = other.project.is_some()
-                && other_connected
-                && !(other_active_host && auth_required)
-                && !other_stopped;
             let mut push_nested = |dir: (bool, String)| {
-                if self_roots.iter().any(|sr| **sr == dir) {
+                if !dir_strictly_nested(&dir)
+                    || nested_open_tabs.iter().any(|existing| *existing == dir)
+                {
                     return;
                 }
-                if let Some(existing) = nested_open_tabs
-                    .iter_mut()
-                    .find(|(existing, _)| *existing == dir)
-                {
-                    existing.1 |= other_live;
-                } else {
-                    nested_open_tabs.push((dir, other_live));
-                }
+                nested_open_tabs.push(dir);
             };
             if let Some(or) = other_root {
                 push_nested(or);
@@ -138,17 +151,53 @@ pub(super) fn build_tab_scope<'a>(
                     push_nested(od.clone());
                 }
             }
+            if !other_root_nested {
+                continue;
+            }
+            let other_launcher_host = matches_launcher_host(other, s);
+            let other_stopped = entry_stopped(other, j == active_index, s);
+            let other_connected = if j == active_index {
+                s.screen
+                    .launcher()
+                    .is_some_and(|l| l.connection.is_some())
+            } else {
+                other.binding.is_some()
+            };
+            let other_live = other.project.is_some()
+                && other_connected
+                && !(other_launcher_host && (auth_required || pairing_blocked))
+                && !other_stopped;
             if other_live {
-                let other_active = match &other.saved {
+                let (other_active, active_has_own_input) = match &other.saved {
+                    Tab::Workspace(w) if j == active_index && !s.screen.is_launcher() => (
+                        w.active_session_id.as_deref(),
+                        s.agent
+                            .as_ref()
+                            .is_some_and(|a| a.has_own_permissions() || a.has_own_forms()),
+                    ),
                     Tab::Workspace(w)
-                        if (j == active_index && !s.screen.is_launcher())
-                            || (j != active_index && other.cache.is_some()) =>
+                        if j != active_index
+                            && other
+                                .cache
+                                .as_ref()
+                                .is_some_and(|cache| !cache.is_launcher_visible()) =>
                     {
-                        w.active_session_id.as_deref()
+                        (
+                            w.active_session_id.as_deref(),
+                            other
+                                .cache
+                                .as_ref()
+                                .and_then(crate::workspace::cache::Cache::agent)
+                                .is_some_and(|a| a.has_own_permissions() || a.has_own_forms()),
+                        )
                     }
-                    _ => None,
+                    _ => (None, false),
                 };
-                nested_live_trackers.push((&other.idle_markers, other_active));
+                nested_live_tabs.push(NestedLiveTab {
+                    tracker: &other.idle_markers,
+                    active_session: other_active,
+                    active_has_own_input,
+                });
             }
         }
     }
@@ -169,12 +218,12 @@ pub(super) fn build_tab_scope<'a>(
                 .or_else(|| launcher.and_then(|l| l.connection.as_ref())),
         )
     } else {
-        let same_host_as_active = active_entry.is_some_and(|active| same_tab_host(entry, active));
+        let on_launcher_host = matches_launcher_host(entry, s);
         (
             &entry.listed_sessions,
             entry.linked.rows.as_slice(),
             entry.binding.as_ref().or_else(|| {
-                same_host_as_active
+                on_launcher_host
                     .then(|| s.screen.launcher().and_then(|l| l.connection.as_ref()))
                     .flatten()
             }),
@@ -184,7 +233,7 @@ pub(super) fn build_tab_scope<'a>(
         project_root,
         owned_directories,
         nested_open_tabs,
-        nested_live_trackers,
+        nested_live_tabs,
         listed_sessions,
         linked_rows,
         active_session,

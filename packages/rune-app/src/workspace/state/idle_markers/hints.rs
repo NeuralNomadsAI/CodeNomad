@@ -1,7 +1,7 @@
 use super::super::{Entry, State, Tab, Ui};
 use super::{
-    ActiveHydration, ActiveHydrationReply, MAX_RETRY_REMAINING_SECS, ParentLookup,
-    ParentLookupOutcome, ParentLookupReply, PendingHydration,
+    ActiveHydration, ActiveHydrationReply, MAX_RETRY_REMAINING_SECS, OwnedDirectoriesFetch,
+    ParentLookup, ParentLookupOutcome, ParentLookupReply, PendingHydration,
 };
 use crate::{Phase, backend::Backend, catalog::Project};
 use codenomad_client::{
@@ -175,19 +175,64 @@ pub(super) fn spawn_parent_lookup(
     }
 }
 
+pub(super) fn spawn_owned_dirs_fetch(
+    s: &State,
+    backend: Backend,
+    project: Project,
+    generation: u64,
+) -> OwnedDirectoriesFetch {
+    let (out, reply) = bounded(1);
+    let (cancel, cancelled) = bounded(1);
+    let reads = s.reads.clone();
+    let wake = s.wake.clone();
+    let workspace_id = project.id.clone();
+    let project_path = project.path.clone();
+    crate::platform::spawn(async move {
+        let work = async {
+            let _permit = reads.background(&cancelled).await?;
+            let mut workspace = backend.clone();
+            workspace.workspace.clone_from(&project.id);
+            match workspace.git_worktrees(false).await {
+                Ok(trees) if trees.repository != codenomad_client::git::Repository::Unknown => {
+                    Some(Some(
+                        super::super::catalogue::families::owned_directory_keys(
+                            &project_path,
+                            &trees.trees,
+                        ),
+                    ))
+                }
+                _ => Some(None),
+            }
+        };
+        let result = codenomad_client::runtime::until_closed(&out, work)
+            .await
+            .flatten();
+        if let Some(reply) = result {
+            let _ = out.try_send(reply);
+            wake();
+        }
+    });
+    OwnedDirectoriesFetch {
+        workspace_id,
+        generation,
+        reply,
+        _cancel: cancel,
+    }
+}
+
 pub(super) fn observe_bound_tab(
     entry: &mut Entry,
     active: bool,
     s: &State,
     now: f64,
     keep_unseen: bool,
-) {
+) -> bool {
     let Tab::Workspace(saved) = &entry.saved else {
-        return;
+        return false;
     };
     let Some(session_id) = saved.active_session_id.as_deref() else {
         entry.idle_markers.bound_working = None;
-        return;
+        return false;
     };
     let working = if active {
         !s.screen.is_launcher()
@@ -206,6 +251,7 @@ pub(super) fn observe_bound_tab(
         .filter(|(id, _)| id == session_id)
         .map(|(_, prev)| *prev);
     entry.idle_markers.bound_working = Some((session_id.to_owned(), working));
+    let before = entry.idle_markers.status_version();
     let known_parent = entry_knows_root(entry, active, s, session_id).then_some(None);
     if working && previous != Some(true) {
         entry.idle_markers.observe_bound_working(
@@ -220,6 +266,7 @@ pub(super) fn observe_bound_tab(
             .idle_markers
             .observe_idle(session_id, known_parent, now);
     }
+    entry.idle_markers.status_version() != before
 }
 
 pub(super) fn apply_hints(
@@ -240,7 +287,7 @@ pub(super) fn apply_hints(
     for (index, entry) in ui.entries.iter_mut().enumerate() {
         if entry.idle_markers.watch_generation != generation || activity_overflowed {
             entry.idle_markers.watch_generation = generation;
-            entry.owned_directories = None;
+            entry.invalidate_owned_directories();
             entry.idle_markers.schedule_reconnect_hydration();
             activity_changed = true;
         }
@@ -523,11 +570,11 @@ pub(super) fn apply_hints(
                     }
                 }
                 SessionActivityKind::Reconnect | SessionActivityKind::ActivityOverflow => {
-                    entry.owned_directories = None;
+                    entry.invalidate_owned_directories();
                     entry.idle_markers.schedule_reconnect_hydration();
                 }
                 SessionActivityKind::ResetWorkspace => {
-                    entry.owned_directories = None;
+                    entry.invalidate_owned_directories();
                     entry.idle_markers.reset_working_on_reconnect();
                 }
             }

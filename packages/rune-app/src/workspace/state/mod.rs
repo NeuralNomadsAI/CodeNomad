@@ -197,6 +197,10 @@ impl Entry {
     pub(in crate::workspace) fn binding_ref(&self) -> Option<&Backend> {
         self.binding.as_ref()
     }
+    pub(super) fn invalidate_owned_directories(&mut self) -> bool {
+        self.idle_markers.invalidate_owned_dirs();
+        self.owned_directories.take().is_some()
+    }
     pub(in crate::workspace) fn missions_ref(&self) -> Option<&crate::missions::Panel> {
         self.missions.as_ref()
     }

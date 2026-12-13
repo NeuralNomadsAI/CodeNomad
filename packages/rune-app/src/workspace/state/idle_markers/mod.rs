@@ -18,7 +18,7 @@ pub(crate) use api::{
 };
 #[cfg(test)]
 pub(crate) use api::{fixture_confirm_session_absent, fixture_session_marker};
-pub(super) use poll::poll;
+pub(super) use poll::{poll, refresh_idle_presentation};
 
 use codenomad_client::{Receiver, Sender};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -107,16 +107,29 @@ struct ParentLookupReply {
     directory: Option<String>,
 }
 
+pub(in crate::workspace::state) struct NestedLiveTab<'a> {
+    pub(in crate::workspace::state) tracker: &'a Tracker,
+    pub(in crate::workspace::state) active_session: Option<&'a str>,
+    pub(in crate::workspace::state) active_has_own_input: bool,
+}
+
 pub(in crate::workspace::state) struct TabScope<'a> {
     pub(in crate::workspace::state) project_root: Option<(bool, String)>,
     pub(in crate::workspace::state) owned_directories: Option<&'a HashSet<(bool, String)>>,
-    pub(in crate::workspace::state) nested_open_tabs: Vec<((bool, String), bool)>,
-    pub(in crate::workspace::state) nested_live_trackers: Vec<(&'a Tracker, Option<&'a str>)>,
+    pub(in crate::workspace::state) nested_open_tabs: Vec<(bool, String)>,
+    pub(in crate::workspace::state) nested_live_tabs: Vec<NestedLiveTab<'a>>,
     pub(in crate::workspace::state) listed_sessions: &'a HashSet<String>,
     pub(in crate::workspace::state) linked_rows: &'a [crate::catalog::Session],
     pub(in crate::workspace::state) active_session: Option<&'a str>,
     pub(in crate::workspace::state) backend: Option<&'a crate::backend::Backend>,
     pub(in crate::workspace::state) project_id: Option<&'a str>,
+}
+
+struct OwnedDirectoriesFetch {
+    workspace_id: String,
+    generation: u64,
+    reply: Receiver<Option<HashSet<(bool, String)>>>,
+    _cancel: Sender<()>,
 }
 
 struct ParentLookup {
@@ -187,6 +200,10 @@ pub(crate) struct Tracker {
     pending_hydration_needed: bool,
     pending_retry_after: Option<f64>,
     pending_retry_backoff: f64,
+    owned_dirs_fetch: Option<OwnedDirectoriesFetch>,
+    owned_dirs_generation: u64,
+    owned_dirs_retry_after: Option<f64>,
+    owned_dirs_retry_backoff: f64,
     bound_working: Option<(String, bool)>,
     last_visible: bool,
     watch_generation: u64,

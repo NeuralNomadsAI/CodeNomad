@@ -124,6 +124,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
     }
     changed |= catalogue::poll(s, now, tx);
+    changed |= idle_markers::refresh_idle_presentation(s, now, tx);
     for (index, id) in deleted_by_tab {
         changed |= super::drafts::recover_missing_session_draft_in(s, Some(index), &id);
     }

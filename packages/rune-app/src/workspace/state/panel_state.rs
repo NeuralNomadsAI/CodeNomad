@@ -795,13 +795,16 @@ fn invalidate_owned_directories(s: &mut State, workspace_id: &str) -> bool {
     if let Some(ui) = s.workspace.as_mut() {
         for entry in &mut ui.entries {
             if same_catalogue(entry, &scope)
-                && entry
+                && (entry
                     .owned_directories
                     .as_ref()
                     .is_some_and(|(id, _)| id == workspace_id)
+                    || entry
+                        .project
+                        .as_ref()
+                        .is_some_and(|project| project.id == workspace_id))
             {
-                entry.owned_directories = None;
-                cleared = true;
+                cleared |= entry.invalidate_owned_directories();
             }
         }
     }

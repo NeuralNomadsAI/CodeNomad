@@ -47,6 +47,41 @@ impl Tracker {
         false
     }
 
+    pub(in crate::workspace::state) fn invalidate_owned_dirs(&mut self) {
+        self.owned_dirs_generation = self.owned_dirs_generation.wrapping_add(1);
+        self.owned_dirs_fetch = None;
+        self.owned_dirs_retry_after = None;
+        self.owned_dirs_retry_backoff = 0.0;
+    }
+
+    pub(in crate::workspace::state) fn has_pending_input_for(&self, session_id: &str) -> bool {
+        self.sessions.get(session_id).is_some_and(|marker| {
+            !marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty()
+        })
+    }
+
+    pub(in crate::workspace::state) fn has_foreign_directory_marker(
+        &self,
+        project_root: Option<&(bool, String)>,
+        backend: Option<&crate::backend::Backend>,
+        project_id: Option<&str>,
+    ) -> bool {
+        self.sessions.iter().any(|(id, marker)| {
+            let dir = marker
+                .directory
+                .as_deref()
+                .and_then(exact_key)
+                .or_else(|| {
+                    backend
+                        .zip(project_id)
+                        .and_then(|(b, pid)| b.client.session_directory(pid, id))
+                        .as_deref()
+                        .and_then(exact_key)
+                });
+            dir.as_ref().is_some_and(|key| project_root != Some(key))
+        })
+    }
+
     pub(super) fn session_in_tab_scope(
         &self,
         session_id: &str,
@@ -99,24 +134,36 @@ impl Tracker {
             cur = parent_id;
         }
         // If a live strictly-nested tab on the same host is already tracking this session (or
-        // viewing it), defer to that tab even before worktree/service_directory metadata loads.
-        if scope.nested_live_trackers.iter().any(|(tracker, active)| {
-            chain_ids
-                .iter()
-                .any(|id| *active == Some(id.as_str()) || tracker.tracks(id))
-        }) {
-            return false;
-        }
-        let Some(target_dir) = chain_dirs.last() else {
-            return true;
-        };
-        if scope.nested_open_tabs.iter().any(|(nested, live)| {
-            (!for_needs_input || *live) && path_within_or_equal(target_dir, nested)
+        // displaying it), defer to that tab even before worktree/service_directory metadata loads.
+        // For pending input, defer only when that nested tab is actually surfacing pending input
+        // for the session so pending permissions/questions are never silently lost across tabs.
+        if scope.nested_live_tabs.iter().any(|nested| {
+            if for_needs_input {
+                chain_ids.iter().any(|id| {
+                    nested.tracker.has_pending_input_for(id)
+                        || (nested.active_has_own_input
+                            && nested.active_session == Some(id.as_str()))
+                })
+            } else {
+                chain_ids.iter().any(|id| {
+                    nested.active_session == Some(id.as_str()) || nested.tracker.tracks(id)
+                })
+            }
         }) {
             return false;
         }
         if for_needs_input {
             return true;
+        }
+        let Some(target_dir) = chain_dirs.last() else {
+            return true;
+        };
+        if scope
+            .nested_open_tabs
+            .iter()
+            .any(|nested| path_within_or_equal(target_dir, nested))
+        {
+            return false;
         }
         scope.owned_directories.is_none()
     }
@@ -306,6 +353,7 @@ impl Tracker {
         self.pending_hydration_needed = false;
         self.pending_retry_after = None;
         self.pending_retry_backoff = 0.0;
+        self.invalidate_owned_dirs();
         self.bound_working = None;
         self.last_visible = false;
         self.reconciled_agent_instance = 0;
@@ -1002,11 +1050,38 @@ mod parent_index_tests {
         tracker.observe_permission_asked("ses_sub", "perm-sub".into(), Some(None), 1.5, true);
 
         let listed = HashSet::new();
+        let mut live_nested = Tracker::default();
+        live_nested.observe_working("ses_sub", Some(None), 1.0, true);
+        let nested_open_without_perm = TabScope {
+            project_root: exact_key("/parent"),
+            owned_directories: None,
+            nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
+            nested_live_tabs: vec![super::NestedLiveTab {
+                tracker: &live_nested,
+                active_session: None,
+                active_has_own_input: false,
+            }],
+            listed_sessions: &listed,
+            linked_rows: &[],
+            active_session: None,
+            backend: None,
+            project_id: None,
+        };
+        // Working is suppressed on the parent, but pending input stays visible until the live
+        // nested tab itself surfaces it so permissions are never lost across the tab strip.
+        assert!(!tracker.any_working_in_scope(&nested_open_without_perm));
+        assert!(tracker.any_needs_input_in_scope(&nested_open_without_perm));
+
+        live_nested.observe_permission_asked("ses_sub", "perm-sub".into(), Some(None), 1.5, true);
         let nested_open = TabScope {
             project_root: exact_key("/parent"),
             owned_directories: None,
-            nested_open_tabs: vec![(exact_key("/parent/sub-repo").unwrap(), true)],
-            nested_live_trackers: Vec::new(),
+            nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
+            nested_live_tabs: vec![super::NestedLiveTab {
+                tracker: &live_nested,
+                active_session: None,
+                active_has_own_input: false,
+            }],
             listed_sessions: &listed,
             linked_rows: &[],
             active_session: None,
@@ -1016,33 +1091,57 @@ mod parent_index_tests {
         assert!(!tracker.any_working_in_scope(&nested_open));
         assert!(!tracker.any_needs_input_in_scope(&nested_open));
 
-        // A live nested tracker suppresses WSL/service-directory sessions even before owned_directories loads.
+        // A live nested tab suppresses WSL/service-directory sessions even before owned_directories loads,
+        // and suppresses permissions only once the nested tab itself holds pending input.
         let mut wsl_parent = Tracker::default();
         wsl_parent.observe_working("ses_wsl", Some(None), 1.0, true);
         wsl_parent.set_directory("ses_wsl", "/mnt/d/parent/sub-repo".into());
         wsl_parent.observe_permission_asked("ses_wsl", "perm-wsl".into(), Some(None), 1.5, true);
         let mut wsl_nested = Tracker::default();
         wsl_nested.observe_working("ses_wsl", Some(None), 1.0, true);
-        let wsl_scope = TabScope {
+        let wsl_scope_no_perm = TabScope {
             project_root: exact_key(r"D:\parent"),
             owned_directories: None,
-            nested_open_tabs: vec![(exact_key(r"D:\parent\sub-repo").unwrap(), true)],
-            nested_live_trackers: vec![(&wsl_nested, None)],
+            nested_open_tabs: vec![exact_key(r"D:\parent\sub-repo").unwrap()],
+            nested_live_tabs: vec![super::NestedLiveTab {
+                tracker: &wsl_nested,
+                active_session: None,
+                active_has_own_input: false,
+            }],
             listed_sessions: &listed,
             linked_rows: &[],
             active_session: None,
             backend: None,
             project_id: None,
         };
-        assert!(!wsl_parent.any_working_in_scope(&wsl_scope));
-        assert!(!wsl_parent.any_needs_input_in_scope(&wsl_scope));
+        assert!(!wsl_parent.any_working_in_scope(&wsl_scope_no_perm));
+        assert!(wsl_parent.any_needs_input_in_scope(&wsl_scope_no_perm));
+
+        wsl_nested.observe_permission_asked("ses_wsl", "perm-wsl".into(), Some(None), 1.5, true);
+        let wsl_scope_with_perm = TabScope {
+            project_root: exact_key(r"D:\parent"),
+            owned_directories: None,
+            nested_open_tabs: vec![exact_key(r"D:\parent\sub-repo").unwrap()],
+            nested_live_tabs: vec![super::NestedLiveTab {
+                tracker: &wsl_nested,
+                active_session: None,
+                active_has_own_input: false,
+            }],
+            listed_sessions: &listed,
+            linked_rows: &[],
+            active_session: None,
+            backend: None,
+            project_id: None,
+        };
+        assert!(!wsl_parent.any_working_in_scope(&wsl_scope_with_perm));
+        assert!(!wsl_parent.any_needs_input_in_scope(&wsl_scope_with_perm));
 
         // An unopened/stopped nested tab must not suppress permissions on the parent tab.
         let nested_unopened = TabScope {
             project_root: exact_key("/parent"),
             owned_directories: None,
-            nested_open_tabs: vec![(exact_key("/parent/sub-repo").unwrap(), false)],
-            nested_live_trackers: Vec::new(),
+            nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
+            nested_live_tabs: Vec::new(),
             listed_sessions: &listed,
             linked_rows: &[],
             active_session: None,
@@ -1064,7 +1163,7 @@ mod parent_index_tests {
             project_root: exact_key("/parent"),
             owned_directories: Some(&owned),
             nested_open_tabs: Vec::new(),
-            nested_live_trackers: Vec::new(),
+            nested_live_tabs: Vec::new(),
             listed_sessions: &listed,
             linked_rows: &[],
             active_session: None,
@@ -1089,8 +1188,12 @@ mod parent_index_tests {
         let with_root = TabScope {
             project_root: exact_key("/parent"),
             owned_directories: Some(&owned),
-            nested_open_tabs: vec![(exact_key("/parent/sub-repo").unwrap(), true)],
-            nested_live_trackers: vec![(&child_nested, None)],
+            nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
+            nested_live_tabs: vec![super::NestedLiveTab {
+                tracker: &child_nested,
+                active_session: None,
+                active_has_own_input: false,
+            }],
             listed_sessions: &listed_root,
             linked_rows: &[],
             active_session: None,

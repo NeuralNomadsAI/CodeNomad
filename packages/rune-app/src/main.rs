@@ -144,6 +144,14 @@ impl Phase {
         matches!(self, Self::Reconnecting | Self::StreamDisconnected { .. })
     }
 
+    fn unavailable_or_stopped(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if matches!(self, Self::WorkspaceMissing | Self::RestoreFailed) {
+            return true;
+        }
+        *self == Self::Failed || self.reconnecting()
+    }
+
     fn running(&self) -> bool {
         matches!(
             self,

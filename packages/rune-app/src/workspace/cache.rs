@@ -181,6 +181,15 @@ impl Cache {
             .is_some_and(|files| files.stopped && files.workspace_id() == workspace_id)
     }
 
+    pub(super) fn is_unavailable_or_stopped(&self, workspace_id: &str) -> bool {
+        self.workspace_stopped(workspace_id)
+            || self.phase.unavailable_or_stopped()
+            || self
+                .agent
+                .as_ref()
+                .is_some_and(crate::agent::Ui::is_scope_missing)
+    }
+
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(super) fn is_hold_suspended(&self) -> bool {
         self.stream_offline

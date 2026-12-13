@@ -276,9 +276,6 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             if let Some((page, authoritative, includes_linked, proofs, children, owned_dirs)) =
                 result
             {
-                if let (Some(owned_dirs), Some(project)) = (owned_dirs, l.project.as_ref()) {
-                    entry.owned_directories = Some((project.id.clone(), owned_dirs));
-                }
                 let (selected, scope) = match &entry.saved {
                     super::Tab::Workspace(w) => (
                         w.active_session_id.as_deref(),
@@ -294,6 +291,10 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                     s.chat_title.clone_from(&row.title);
                 }
                 if !l.authentication_required && req_conn_gen == l.connection_generation {
+                    if let (Some(owned_dirs), Some(project)) = (owned_dirs, l.project.as_ref()) {
+                        entry.owned_directories = Some((project.id.clone(), owned_dirs));
+                        entry.idle_markers.invalidate_owned_dirs();
+                    }
                     if let (Some(children), Some(backend), Some(project)) =
                         (children, l.connection.as_ref(), l.project.as_ref())
                     {
