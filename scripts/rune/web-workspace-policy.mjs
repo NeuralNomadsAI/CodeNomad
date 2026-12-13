@@ -170,12 +170,20 @@ function hidesFixtureThinking(body){
 
 function mobileTabs(body,project){
   const snapshot=body?.deviceTabs?.mobile
-  if(!project||snapshot?.os!=='android'||Object.keys(body).length!==1||Object.keys(body.deviceTabs).length!==1||
-    !Object.keys(snapshot).every(k=>['os','open','rows'].includes(k)))return false
+  if(!project||!snapshot||Object.keys(body).length!==1||Object.keys(body.deviceTabs).length!==1||
+    !Object.keys(snapshot).every(k=>['os','windows','rows'].includes(k)))return false
   const folder=row=>typeof row?.path==='string'&&path.normalize(row.path)===path.normalize(project)&&
     row.profile===''&&row.sidecar===false&&typeof row.server==='string'&&/^[a-f0-9]{64}$/.test(row.key)&&
     Object.keys(row).every(k=>['key','path','profile','server','sidecar','time','name'].includes(k))
-  return (!('open' in snapshot)||Array.isArray(snapshot.open)&&snapshot.open.every(folder))&&
+  if('windows' in snapshot){
+    const windows=Object.entries(snapshot.windows??{})
+    if(windows.length!==1||!/^rune-[a-f0-9]{32}$/.test(windows[0][0]))return false
+    const page=windows[0][1]
+    if(!Array.isArray(page?.open)||!page.open.every(folder))return false
+    if(page.closed===true)return !page.open.length&&Object.keys(page).length===2&&Object.keys(snapshot).length===1
+    if(Object.keys(page).length!==1)return false
+  }
+  return snapshot.os==='android'&&
     (!('rows' in snapshot)||snapshot.rows&&typeof snapshot.rows==='object'&&!Array.isArray(snapshot.rows)&&
       Object.entries(snapshot.rows).every(([key,row])=>folder(row)&&key===row.key))
 }

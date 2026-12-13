@@ -2,6 +2,7 @@
 //! owners and `state.yaml`'s `ui`, shared with the TypeScript server, and the OpenCode config files.
 mod conditional;
 pub mod config_files;
+mod device_tabs;
 pub mod document;
 mod migrate;
 mod normalize;
@@ -341,6 +342,7 @@ impl Settings {
             && let Some(tabs) = merged.get_mut("deviceTabs").and_then(Value::as_object_mut)
         {
             for snapshot in tabs.values_mut() {
+                device_tabs::compact_windows(snapshot);
                 let Some(rows) = snapshot.get_mut("rows").and_then(Value::as_object_mut) else { continue };
                 if rows.len() > 200 {
                     let mut times: Vec<_> =
@@ -636,6 +638,7 @@ fn visible_tabs(app: &App, doc: &mut Doc, caller: Option<Uuid>) {
         }
         let Some(name) = key.parse().ok().and_then(|id| registry.as_ref()?.paired_name(id)) else { return false };
         let Some(snapshot) = snapshot.as_object_mut() else { return false };
+        device_tabs::combine_windows(snapshot);
         snapshot.insert("deviceName".into(), json!(name));
         true
     });
@@ -688,7 +691,10 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
             return Ok(unavailable());
         }
         if let Some(id) = caller {
-            let Some(snapshot) = tabs.remove("mobile").filter(Value::is_object) else { return Ok(unavailable()) };
+            let Some(mut snapshot) = tabs.remove("mobile").filter(Value::is_object) else { return Ok(unavailable()) };
+            if !device_tabs::admit_window(&mut snapshot) {
+                return Ok(unavailable());
+            }
             tabs.insert(id.to_string(), snapshot);
         } else if !local || !tabs.contains_key("computer") {
             return Ok(unavailable());

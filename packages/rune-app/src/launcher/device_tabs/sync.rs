@@ -65,7 +65,9 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         return false;
     };
     let os = client_os();
-    let publish_open = matches!(os, "android" | "ios") && super::paired(l);
+    let publish_open = matches!(os, "android" | "ios")
+        && super::paired(l)
+        && (!cfg!(target_arch = "wasm32") || host.client.supports("device-tab-windows"));
     if !publish_open
         && l.device_tabs.pending.is_empty()
         && l.device_tabs.flight.is_none()
@@ -118,11 +120,19 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     {
         h.revision = Some(revision);
         if h.open.as_ref() != Some(&open) {
-            patch["open"] = open.clone();
+            #[cfg(target_arch = "wasm32")]
+            {
+                let page = crate::platform::storage::tab_publisher(&host.client_id);
+                patch["windows"][page] = json!({"open":open});
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                patch["open"] = open.clone();
+            }
             h.open = Some(open);
         }
     }
-    if h.pending.is_empty() && patch.get("open").is_none() {
+    if h.pending.is_empty() && patch.as_object().is_some_and(|p| p.is_empty()) {
         if changed {
             settings::invalidate_state_snapshot(s);
         }

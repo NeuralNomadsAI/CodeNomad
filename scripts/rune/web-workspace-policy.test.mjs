@@ -7,12 +7,14 @@ const creation=requestId=>({path:project,requestId})
 const response=(id,requestId)=>({id,requestId,location:{directory:project}})
 test('paired phone can sync only its own synthetic folder',()=>{
   const key='a'.repeat(64),folder={key,path:project,profile:'',server:'fixture',sidecar:false}
-  const snapshot={os:'android',open:[folder],rows:{[key]:folder}}
+  const page='rune-'+'b'.repeat(32)
+  const snapshot={os:'android',windows:{[page]:{open:[folder]}},rows:{[key]:folder}}
   const p=workspacePolicy({origin,project,mobilePreferences:true})
   const allows=deviceTabs=>p.allows('PATCH','/api/storage/state/ui',{deviceTabs})
   assert(allows({mobile:snapshot}))
   assert(!allows({mobile:snapshot,computer:snapshot}))
-  assert(!allows({mobile:{...snapshot,open:[{...folder,path:'/other'}]}}))
+  assert(allows({mobile:{windows:{[page]:{closed:true,open:[]}}}}))
+  assert(!allows({mobile:{...snapshot,windows:{[page]:{open:[{...folder,path:'/other'}]}}}}))
   assert(!allows({mobile:{...snapshot,rows:{[key]:{...folder,profile:'other'}}}}))
 })
 test('origin and cookie refusals never register a creation claim',async()=>{
