@@ -330,6 +330,24 @@ export class MissionStoreV3 {
       })
       const writes: MissionDocV3[] = [next]
       const changedDocs: MissionDocV3[] = []
+      if (!parentChanged && buildParentNode && next.parentID &&
+          (next.title !== current.title || next.objective !== current.objective || next.status !== current.status)) {
+        const parent = await this.getUnlocked(next.parentID)
+        const existing = parent?.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
+        if (parent && existing) {
+          const node = buildParentNode(next, existing, parent, updatedAt)
+          // A recurring child's node can hold its last outcome while the child itself is idle.
+          const updated = this.normalizeAndValidate({
+            ...parent, revision: parent.revision + 1, updatedAt: Math.max(updatedAt, parent.updatedAt),
+            nodes: recomputeNodeReadiness(parent.nodes.map(n => n !== existing ? n : {
+              ...n, title: node.title, brief: node.brief, updatedAt,
+              status: next.status === current.status ? n.status : node.status,
+            })),
+          })
+          writes.push(updated)
+          changedDocs.push(updated)
+        }
+      }
       if (parentChanged && buildParentNode) {
         if (oldParent && oldParent.nodes.some(n => n.kind === "mission" && n.childMissionID === next.id)) {
           const nextOldParent = this.normalizeAndValidate({

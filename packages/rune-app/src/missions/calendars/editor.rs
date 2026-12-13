@@ -561,6 +561,23 @@ pub(in crate::missions) struct NewCalendar {
 }
 
 impl NewCalendar {
+    pub fn existing(id: &str, launch: &CalendarLaunch) -> Self {
+        let when = match launch {
+            CalendarLaunch::Criteria(policy) => Some(policy.when.as_slice()),
+            CalendarLaunch::Opaque(_) => None,
+        };
+        let zone = when.and_then(|rows| rows.iter().find_map(|row| match row {
+            LaunchCriterion::Cron { zone, .. } | LaunchCriterion::At { zone, .. } => Some(zone.clone()),
+            _ => None,
+        })).unwrap_or_else(local_timezone);
+        Self {
+            calendar_id: id.to_owned(),
+            schedule: ScheduleDraft::from_criteria(when, zone),
+            coordinator: Default::default(),
+            last_request: None,
+        }
+    }
+
     pub fn new() -> Option<Self> {
         let calendar_id = format!("cal_{}", request_id().ok()?.replace('-', ""));
         if !calendar_id_valid(&calendar_id) {
@@ -707,17 +724,7 @@ impl CalendarEditor {
         let title_trimmed = self.title.text.trim();
         let objective_trimmed = self.objective.text.trim();
         let notes_trimmed = self.notes.text.trim();
-        let launch = if self.schedule.retained_opaque {
-            None
-        } else {
-            let policy = self.schedule.build_policy()?;
-            let normalized = normalize_criteria(&policy.when);
-            if self.schedule.initial_criteria.as_deref() == Some(normalized.as_slice()) {
-                None
-            } else {
-                Some(policy)
-            }
-        };
+        let launch = self.schedule.changed_policy()?;
         let template = (self.template != self.initial_template).then_some(self.template);
         let profiles = if self.profiles != self.initial_profiles {
             let Some(profiles) = self.profiles.as_ref() else {
@@ -764,6 +771,10 @@ impl ScheduleDraft {
             Some(CalendarLaunch::Opaque(_)) => None,
             None => view.mission.when.as_deref(),
         };
+        Self::from_criteria(raw_when, default_zone)
+    }
+
+    fn from_criteria(raw_when: Option<&[LaunchCriterion]>, default_zone: String) -> Self {
         let loaded = raw_when.and_then(|when| {
             let mut rows = Vec::with_capacity(when.len());
             for item in when {
@@ -825,6 +836,14 @@ impl ScheduleDraft {
             self.criteria.swap(index, target);
             self.open_picker = None;
         }
+    }
+
+    pub(in crate::missions) fn changed_policy(&self) -> Result<Option<LaunchPolicy>, &'static str> {
+        if self.retained_opaque {
+            return Ok(None);
+        }
+        let policy = self.build_policy()?;
+        Ok((self.initial_criteria.as_ref() != Some(&normalize_criteria(&policy.when))).then_some(policy))
     }
 
     fn build_policy(&self) -> Result<LaunchPolicy, &'static str> {

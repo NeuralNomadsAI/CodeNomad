@@ -1,5 +1,5 @@
 //! One-time Mission HTTP contracts: create, creation receipt reconciliation,
-//! configure (objective/notes), delete (with `deleteManagedSessions`), and
+//! configure, delete (with `deleteManagedSessions`), and
 //! user preferences snapshot (`missionDeleteSessions`, `missionProfileDefaults`).
 use super::{
     Profiles, TaskMode, Template,
@@ -128,6 +128,19 @@ pub enum CreationReceipt {
 pub struct UpdateMissionRequest {
     pub request_id: String,
     pub expected_revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<Template>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<Profiles>,
+    // Omit unchanged links and criteria; explicit null detaches or unschedules.
+    #[serde(rename = "parentID", skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch: Option<Option<super::LaunchPolicy>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule_enabled: Option<bool>,
     pub objective: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
@@ -138,6 +151,12 @@ impl UpdateMissionRequest {
         let req = Self {
             request_id: request_id()?,
             expected_revision,
+            title: None,
+            template: None,
+            profiles: None,
+            parent_id: None,
+            launch: None,
+            schedule_enabled: None,
             objective,
             notes,
         };
@@ -150,6 +169,22 @@ impl UpdateMissionRequest {
             || !(1..=MAX_REVISION).contains(&self.expected_revision)
         {
             return Err("invalid Mission update identity".into());
+        }
+        if self.title.as_deref().is_some_and(|s| {
+            s.trim().is_empty() || s.chars().count() > 160 || s.contains(['\r', '\n'])
+        }) || self
+            .parent_id
+            .as_ref()
+            .and_then(Option::as_deref)
+            .is_some_and(|id| !panel_id(id))
+        {
+            return Err("invalid Mission title or parent".into());
+        }
+        if let Some(Some(launch)) = &self.launch {
+            launch.validate()?;
+        }
+        if let (Some(profiles), Some(template)) = (&self.profiles, self.template) {
+            profiles.validate_for_template(template)?;
         }
         let objective = self.objective.trim();
         let len = objective.chars().count();

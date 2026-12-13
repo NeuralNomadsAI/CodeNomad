@@ -178,7 +178,7 @@ Una misión puntual interrumpida o fallida puede ofrecer **Recuperar la misión 
 
 La limpieza de conversaciones de tareas es una opción de Misiones puntuales. Eliminar programaciones nativas conserva sus conversaciones.
 
-Elige **Editar la misión seleccionada** en **Más acciones**. Para una misión programada, el editor del panel permite cambiar **Título**, **Objetivo**, **Notas** y los criterios de programación. Para una misión única, el formulario compartido permite editar los campos de preparación desbloqueados antes del primer lanzamiento y, cuando se permita, el objetivo y las notas después. Las explicaciones junto a los campos bloqueados indican la restricción.
+Elige **Más acciones → Editar la misión seleccionada**. El formulario de creación muestra el título, objetivo, notas, misión superior, playbook, agentes, modelos y niveles de razonamiento. Puedes añadir, cambiar o quitar la programación y ajustar el inicio automático entre ejecuciones. Al guardar se actualiza la misma misión y se conserva la conversación del coordinador.
 
 Detén el trabajo antes de eliminarlo. La Misión puntual se elimina tras una confirmación; **No volver a preguntar** la omite hasta que reactives **Confirmar antes de eliminar una misión** en **Configuración → General**. Eliminar programación cierra primero futuros inicios.
 

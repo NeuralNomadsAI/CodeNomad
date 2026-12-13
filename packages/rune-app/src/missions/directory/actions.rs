@@ -70,7 +70,7 @@ impl Panel {
         if self.one_time.busy || self.calendars.unavailable {
             return;
         }
-        let Some(draft) = self.one_time.create_draft_mut() else {
+        let Some(draft) = self.one_time.form_mut() else {
             return;
         };
         if draft.calendar.is_some() || draft.uncertain_request.is_some() {
@@ -89,7 +89,7 @@ impl Panel {
         if self.one_time.busy || self.calendars.busy_mutation() {
             return;
         }
-        let Some(draft) = self.one_time.create_draft_mut() else {
+        let Some(draft) = self.one_time.form_mut() else {
             return;
         };
         let Some(calendar) = draft.calendar.as_mut() else {
@@ -110,7 +110,7 @@ impl Panel {
         if self.calendars.busy_mutation() {
             return None;
         }
-        if let Some(draft) = self.one_time.create_draft_mut()
+        if let Some(draft) = self.one_time.form_mut()
             && let Some(calendar) = draft.calendar.as_mut()
         {
             if calendar.last_request.is_some() {
@@ -131,7 +131,7 @@ impl Panel {
         if self.calendars.busy_mutation() {
             return;
         }
-        if let Some(draft) = self.one_time.create_draft_mut()
+        if let Some(draft) = self.one_time.form_mut()
             && let Some(calendar) = draft.calendar.as_mut()
         {
             if calendar.last_request.is_some() {
@@ -202,7 +202,6 @@ impl Panel {
             .to_owned();
         let revision = snap_root.revision.max(1);
         let template = snap_root.template();
-        let profiles = snap_root.profiles();
         let fetch_obj = snap_root.body("objective").is_none_or(|b| b.characters > 0);
         let notes_known_empty = snap_root.body("notes").is_none_or(|b| b.characters == 0);
         let fetch_notes = !notes_known_empty;
@@ -231,7 +230,8 @@ impl Panel {
         if let Some(one_time::Mode::Edit(draft)) = &mut self.one_time.mode
             && draft.mission_id == id
         {
-            draft.profiles = profiles;
+            draft.populate(snap_root);
+            self.calendars.feedback = None;
         }
         (self.wake)();
     }
@@ -246,13 +246,13 @@ impl Panel {
             .snapshot
             .as_ref()
             .filter(|s| s.header.root.id == mission_id)
-            .map(|s| s.header.root.revision)
-            .or_else(|| {
-                self.summaries
-                    .iter()
-                    .find(|row| row.id == mission_id)
-                    .map(|row| row.revision)
-            });
+            .map(|s| s.header.root.revision);
+        if let Some(one_time::Mode::Edit(draft)) = &mut self.one_time.mode
+            && let Some(snap) = self.detail.snapshot.as_ref()
+            && revision.is_some_and(|rev| rev > draft.expected_revision)
+        {
+            draft.populate(&snap.header.root);
+        }
         let project = self.project.as_deref().or_else(|| {
             self.detail
                 .snapshot

@@ -1,0 +1,35 @@
+import assert from "node:assert/strict"
+import { it } from "node:test"
+import { createMockPluginHarness } from "./test-harness"
+
+it("edits the existing coordinator and schedule together without restarting or replacing the Mission", async () => {
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true })
+  try {
+    const root = await h.callRpc("create", { title: "Root", objective: "Check", start: false })
+    const m = await h.callRpc("create", { parentID: root.id, title: "Draft", objective: "Check", start: false })
+    const update = (patch: object) => h.callRpc("update", { missionID: m.id, ...patch })
+    const profiles = { coordinator: { agent: "build", model: { providerID: "demo", id: "m", variant: "high" } } }
+    const saved = await update({
+      expectedRevision: m.revision, title: "Daily", template: "debug", profiles, scheduleEnabled: true,
+      schedules: [{ id: "s", name: "Daily", kind: "mission", enabled: true, trigger: { type: "cron", cron: "0 9 * * *", tz: "UTC" } }],
+    })
+    assert.equal(saved.sessionID, m.sessionID)
+    assert.equal(saved.status, "idle")
+    assert.equal(h.automations.size, 1)
+    assert.equal((await h.callRpc("document", { missionID: root.id })).mission.nodes[0].title, "Daily")
+    await assert.rejects(update({ expectedRevision: m.revision, schedules: [] }))
+    const paused = await update({ scheduleEnabled: false })
+    assert.equal(paused.status, "paused")
+    assert.equal(h.automations.size, 0)
+    await update({ scheduleEnabled: true })
+    const manual = await update({ schedules: [], parentID: null })
+    assert.equal(manual.status, "draft")
+    assert.equal(manual.parentID, null)
+    assert.deepEqual(manual.profiles, profiles)
+    assert.equal(h.prompts.length, 0)
+    assert.equal(h.automations.size, 0)
+    await h.callRpc("control", { missionID: m.id, action: "start" })
+    await assert.rejects(update({ scheduleEnabled: false, schedules: saved.schedules }))
+    assert.equal((await update({ notes: "In progress" })).status, "running")
+  } finally { await h.dispose() }
+})

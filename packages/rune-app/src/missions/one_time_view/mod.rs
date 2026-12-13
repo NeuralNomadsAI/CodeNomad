@@ -1,17 +1,14 @@
 //! Inline UI views for one-time Mission creation and editing (`mission.configure`).
 //! Deletion confirms in a floating dialog (`delete_confirmation`).
 mod create_parts;
-mod edit_delete;
-use self::{
-    create_parts::{coordinator_picker, profiles_section},
-    edit_delete::edit_view,
-};
+mod parent;
+use self::create_parts::{coordinator_picker, profiles_section};
 use super::{
     briefs::Editor as BriefEditor,
     briefs_view,
     directory::Panel,
     one_time::{CreateDraft, CreatePicker, Mode},
-    view::{Scoped, display_row_title, template_label},
+    view::{Scoped, template_label},
 };
 use crate::strings::{locale, t};
 use codenomad_client::missions::Template;
@@ -42,19 +39,19 @@ pub(super) fn view<S: 'static>(
     model_prefs: (Option<&serde_json::Value>, Option<&serde_json::Value>),
     layers: &mut Vec<El>,
 ) -> Option<El> {
-    let ctrl = &ui.one_time;
-    match ctrl.mode.as_ref()? {
-        Mode::Create(draft) => Some(create_view(
-            ui,
-            draft,
-            owner,
-            on_reader_open,
-            model_prefs,
-            layers,
-        )),
-        Mode::Edit(draft) => Some(edit_view(ui, draft, owner, on_reader_open)),
-        Mode::Delete(_) => None,
-    }
+    let draft = match ui.one_time.mode.as_ref()? {
+        Mode::Create(draft) => draft.as_ref(),
+        Mode::Edit(edit) => &edit.form,
+        Mode::Delete(_) => return None,
+    };
+    Some(form_view(
+        ui,
+        draft,
+        owner,
+        on_reader_open,
+        model_prefs,
+        layers,
+    ))
 }
 
 /// Floating confirmation for deleting a one-time Mission, reopened with the reason when the
@@ -98,7 +95,7 @@ pub(crate) fn delete_confirmation<S: 'static>(
     )
 }
 
-fn create_view<S: 'static>(
+fn form_view<S: 'static>(
     ui: &Panel,
     draft: &CreateDraft,
     owner: Scoped<S>,
@@ -107,12 +104,24 @@ fn create_view<S: 'static>(
     layers: &mut Vec<El>,
 ) -> El {
     let ctrl = &ui.one_time;
+    let edit = match &ctrl.mode {
+        Some(Mode::Edit(edit)) => Some(edit.as_ref()),
+        _ => None,
+    };
+    let label = t(if edit.is_some() {
+        "missions.control.edit"
+    } else {
+        "missions.control.create"
+    });
+    let brief = edit.map_or(BriefEditor::Create, |edit| {
+        BriefEditor::Edit(edit.mission_id.clone())
+    });
     let programmed = draft.calendar.as_deref();
     let busy = ctrl.busy || programmed.is_some() && ui.calendars.busy_mutation();
     let calendar_held = programmed.is_some_and(|calendar| calendar.last_request.is_some());
     let editable =
         !busy && !calendar_held && draft.uncertain_request.is_none() && ui.briefs.mode.is_none();
-    let locked = !editable;
+    let locked = !editable || edit.is_some_and(|e| e.locked());
     let dark = layout::dark();
 
     let close_owner = owner.clone();
@@ -140,15 +149,12 @@ fn create_view<S: 'static>(
             .on_edit(move |state: &mut S| {
                 let (panel, fallback) = obj_owner.get(state);
                 panel
-                    .and_then(|p| match &mut p.one_time.mode {
-                        Some(Mode::Create(d)) => Some(&mut d.objective),
-                        _ => None,
-                    })
+                    .and_then(|p| p.one_time.form_mut().map(|d| &mut d.objective))
                     .unwrap_or(fallback)
             })
             .on_submit(move |state: &mut S, _| {
                 if let Some(panel) = obj_submit.get(state).0
-                    && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                    && let Some(d) = panel.one_time.form_mut()
                 {
                     d.objective.insert("\n");
                 }
@@ -163,10 +169,7 @@ fn create_view<S: 'static>(
         .on_edit(move |state: &mut S| {
             let (panel, fallback) = title_owner.get(state);
             panel
-                .and_then(|p| match &mut p.one_time.mode {
-                    Some(Mode::Create(d)) => Some(&mut d.title),
-                    _ => None,
-                })
+                .and_then(|p| p.one_time.form_mut().map(|d| &mut d.title))
                 .unwrap_or(fallback)
         })
         .build(&field_kit(dark))
@@ -180,15 +183,12 @@ fn create_view<S: 'static>(
         .on_edit(move |state: &mut S| {
             let (panel, fallback) = notes_owner.get(state);
             panel
-                .and_then(|p| match &mut p.one_time.mode {
-                    Some(Mode::Create(d)) => Some(&mut d.notes),
-                    _ => None,
-                })
+                .and_then(|p| p.one_time.form_mut().map(|d| &mut d.notes))
                 .unwrap_or(fallback)
         })
         .on_submit(move |state: &mut S, _| {
             if let Some(panel) = notes_submit.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.notes.insert("\n");
             }
@@ -213,14 +213,14 @@ fn create_view<S: 'static>(
         .open(tpl_open)
         .on_toggle(move |state: &mut S| {
             if let Some(panel) = tpl_toggle_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.set_open_picker((!tpl_open).then_some(CreatePicker::Template));
             }
         })
         .on_close(move |state: &mut S| {
             if let Some(panel) = tpl_close_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.set_open_picker(None);
             }
@@ -231,7 +231,7 @@ fn create_view<S: 'static>(
                 let chosen = ALL_TEMPLATES
                     .into_iter()
                     .find(|&tpl| template_label(tpl) == value);
-                if let Some(Mode::Create(d)) = &mut panel.one_time.mode {
+                if let Some(d) = panel.one_time.form_mut() {
                     d.open_picker = None;
                     if let Some(tpl) = chosen {
                         d.set_template(tpl, &prefs);
@@ -270,8 +270,8 @@ fn create_view<S: 'static>(
         draft.profiles_open,
         move |state: &mut S, tx| {
             if let Some(panel) = profiles_toggle_owner.get(state).0 {
-                let opening = match &mut panel.one_time.mode {
-                    Some(Mode::Create(d)) => {
+                let opening = match panel.one_time.form_mut() {
+                    Some(d) => {
                         d.profiles_open = !d.profiles_open;
                         if !d.profiles_open {
                             d.open_picker = None;
@@ -295,10 +295,10 @@ fn create_view<S: 'static>(
         start_label,
         draft.start_on_creation,
     )
-    .disabled(locked)
+    .disabled(locked || edit.is_some_and(|e| !e.can_enable()))
     .on_toggle(move |state: &mut S| {
         if let Some(panel) = start_owner.get(state).0
-            && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+            && let Some(d) = panel.one_time.form_mut()
         {
             d.start_on_creation = !d.start_on_creation;
         }
@@ -307,41 +307,33 @@ fn create_view<S: 'static>(
     .key("mission-one-time-start");
 
     let mut body = mtheme::editor_body().child(briefs_view::choose_button(
-        BriefEditor::Create,
+        brief.clone(),
         locked,
         owner.clone(),
     ));
-    if let Some(parent_id) = draft.parent_id.as_deref() {
-        let parent_title = ui
-            .summaries
-            .iter()
-            .find(|row| row.id == parent_id)
-            .map(|row| display_row_title(row).into_owned())
-            .unwrap_or_else(|| parent_id.to_owned());
-        let clear_owner = owner.clone();
-        let clear_btn = theme::button(
-            t("missions.create.parentNone"),
-            Neutral,
-            locked,
-            move |state: &mut S, tx| {
-                if let Some(panel) = clear_owner.get(state).0
-                    && let Some(Mode::Create(d)) = &mut panel.one_time.mode
-                {
-                    d.parent_id = None;
-                    d.validation_error = None;
-                    tx.instant();
-                }
-            },
-        )
-        .key("mission-one-time-parent-clear");
+    if let Some(edit) = edit {
+        if edit.loading_bodies {
+            body = body.child(theme::note(t("missions.control.reader.loading"), "status"));
+        } else if edit.load_failed {
+            let key = if edit.load_changed {
+                "missions.control.reader.changed"
+            } else {
+                "missions.control.reader.unavailable"
+            };
+            body = body.child(mtheme::callout(t(key), CalloutTone::Warning, "alert"));
+        }
+    }
+    if !ui.summaries.is_empty() || draft.parent_id.is_some() {
         body = body
             .child(mtheme::editor_field_label(t("missions.create.parent")))
-            .child(
-                mtheme::action_bar()
-                    .key("mission-one-time-parent")
-                    .child(mtheme::truncated_small(&parent_title))
-                    .child(clear_btn),
-            );
+            .child(parent::picker(
+                ui,
+                draft,
+                edit,
+                locked,
+                owner.clone(),
+                layers,
+            ));
     }
     body = body
         .child(mtheme::editor_field_label(t("missions.create.objective")))
@@ -398,11 +390,12 @@ fn create_view<S: 'static>(
             ))
             .child(coordinator_picker(
                 &calendar.coordinator,
+                edit,
                 locked,
                 owner.clone(),
                 layers,
             ));
-    } else if !ui.calendars.unavailable {
+    } else if !ui.calendars.unavailable || edit.is_some() {
         let schedule_owner = owner.clone();
         body = body
             .child(mtheme::editor_field_label(t("missions.scheduling.when")))
@@ -411,7 +404,10 @@ fn create_view<S: 'static>(
                     theme::button(
                         t("missions.scheduling.group.schedule"),
                         Neutral,
-                        locked || ui.calendars.busy_mutation(),
+                        locked
+                            || ui.calendars.busy_mutation()
+                            || ui.calendars.unavailable
+                            || edit.is_some_and(|e| e.initial.is_none()),
                         move |state, tx| {
                             if let Some(panel) = schedule_owner.get(state).0 {
                                 panel.schedule_new_mission();
@@ -476,11 +472,29 @@ fn create_view<S: 'static>(
         );
     } else {
         footer_actions.push(briefs_view::save_button(
-            BriefEditor::Create,
+            brief,
             locked || draft.objective.text.trim().is_empty(),
             owner.clone(),
         ));
+        if edit.is_some_and(|e| (e.load_failed || e.conflict) && !e.loading_bodies) {
+            let retry = owner.clone();
+            footer_actions.push(
+                theme::button(
+                    t("missionsPanel.reader.retry"),
+                    Neutral,
+                    busy,
+                    move |state: &mut S, tx| {
+                        if let Some(panel) = retry.get(state).0 {
+                            panel.reload_edit_mission();
+                            tx.instant();
+                        }
+                    },
+                )
+                .key("mission-one-time-edit-retry"),
+            );
+        }
         let submit_disabled = busy
+            || edit.is_some_and(|e| e.locked() || draft.title.text.trim().is_empty())
             || ui.briefs.mode.is_some()
             || !calendar_held
                 && (draft.objective.text.trim().is_empty() || draft.compare_error().is_some());
@@ -489,6 +503,8 @@ fn create_view<S: 'static>(
             theme::button(
                 t(if calendar_held {
                     "missionsPanel.reader.retry"
+                } else if edit.is_some() {
+                    "missions.control.save"
                 } else {
                     "missions.create.submit"
                 }),
@@ -507,10 +523,10 @@ fn create_view<S: 'static>(
     let footer = button::modal_footer(footer_actions);
     let escape_owner = owner;
 
-    mtheme::editor_card(t("missions.control.create"), close_btn)
+    mtheme::editor_card(label, close_btn)
         .key("mission-one-time-editor")
         .role("region")
-        .label(t("missions.control.create"))
+        .label(label)
         .on_key_preview(move |state: &mut S, key, tx| {
             if key.key != rune::Key::Escape || key.mods != rune::Mods::default() {
                 return false;
@@ -526,13 +542,13 @@ fn create_view<S: 'static>(
             }
             let programmed_busy = panel
                 .one_time
-                .create_draft_mut()
+                .form_mut()
                 .is_some_and(|draft| draft.calendar.is_some())
                 && panel.calendars.busy_mutation();
             if panel.one_time.busy || programmed_busy {
                 return false;
             }
-            if let Some(draft) = panel.one_time.create_draft_mut() {
+            if let Some(draft) = panel.one_time.form_mut() {
                 if draft.open_picker.take().is_some() {
                     tx.instant();
                     return true;

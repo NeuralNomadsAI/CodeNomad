@@ -1,7 +1,7 @@
 use crate::{
     missions::{
         directory::Panel,
-        one_time::{CreateDraft, CreatePicker, Mode},
+        one_time::{CreateDraft, CreatePicker, EditDraft},
         task_rows::role_label,
         view::Scoped,
     },
@@ -22,11 +22,13 @@ use std::collections::BTreeMap;
 
 pub(super) fn coordinator_picker<S: 'static>(
     choice: &crate::missions::calendars::CoordinatorChoice,
+    edit: Option<&EditDraft>,
     locked: bool,
     owner: Scoped<S>,
     layers: &mut Vec<El>,
 ) -> El {
     let label = t("missions.scheduling.coordinatorMode");
+    let locked = locked || edit.is_some();
     let mut group = mtheme::column().child(mtheme::editor_field_label(label));
     let choices = [
         (false, "missions.scheduling.coordinatorNew"),
@@ -43,7 +45,7 @@ pub(super) fn coordinator_picker<S: 'static>(
         rune_theme_codenomad::selection_controls::Radio::new(
             key,
             t(key),
-            existing == choice.existing,
+            existing == (choice.existing || edit.is_some()),
         )
         .key(key)
     }))
@@ -64,6 +66,18 @@ pub(super) fn coordinator_picker<S: 'static>(
     })
     .build();
     group = group.child(actions);
+    if let Some(edit) = edit {
+        return group.child(chrome::build_stacked_picker(
+            chrome::full_picker(
+                "mission-calendar-coordinator",
+                t("missions.scheduling.coordinatorSelect"),
+                &[],
+            )
+            .current(Some(&edit.coordinator))
+            .disabled(true),
+            layers,
+        ));
+    }
     if !choice.existing {
         return group;
     }
@@ -86,7 +100,7 @@ pub(super) fn coordinator_picker<S: 'static>(
     .disabled(locked || choice.rows.is_empty())
     .on_toggle(move |state: &mut S| {
         if let Some(panel) = toggle_owner.get(state).0 {
-            if !is_open && let Some(Mode::Create(d)) = &mut panel.one_time.mode {
+            if !is_open && let Some(d) = panel.one_time.form_mut() {
                 d.open_picker = None;
                 if let Some(calendar) = d.calendar.as_deref_mut() {
                     calendar.schedule.open_picker = None;
@@ -326,21 +340,21 @@ fn role_agent_picker<S: 'static>(
         .open(is_open)
         .on_toggle(move |state: &mut S| {
             if let Some(panel) = toggle_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.set_open_picker((!is_open).then(|| picker_id.clone()));
             }
         })
         .on_close(move |state: &mut S| {
             if let Some(panel) = close_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.set_open_picker(None);
             }
         })
         .on_choose(move |state: &mut S, value, _| {
             if let Some(panel) = choose_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.set_open_picker(None);
                 if let Some(pos) = labels_for_choose.iter().position(|label| label == value) {
@@ -451,21 +465,21 @@ fn role_model_picker<S: 'static>(
         .open(is_open)
         .on_toggle(move |state: &mut S| {
             if let Some(panel) = toggle_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.set_open_picker((!is_open).then(|| picker_id.clone()));
             }
         })
         .on_close(move |state: &mut S| {
             if let Some(panel) = close_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.set_open_picker(None);
             }
         })
         .on_choose(move |state: &mut S, value, _| {
             if let Some(panel) = choose_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.set_open_picker(None);
                 if let Some(pos) = labels_for_choose.iter().position(|label| label == value) {
@@ -535,21 +549,21 @@ fn role_variant_picker<S: 'static>(
         .open(is_open)
         .on_toggle(move |state: &mut S| {
             if let Some(panel) = toggle_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.set_open_picker((!is_open).then(|| picker_id.clone()));
             }
         })
         .on_close(move |state: &mut S| {
             if let Some(panel) = close_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.set_open_picker(None);
             }
         })
         .on_choose(move |state: &mut S, value, _| {
             if let Some(panel) = choose_owner.get(state).0
-                && let Some(Mode::Create(d)) = &mut panel.one_time.mode
+                && let Some(d) = panel.one_time.form_mut()
             {
                 d.set_open_picker(None);
                 if let Some(pos) = labels_for_choose.iter().position(|label| label == value) {

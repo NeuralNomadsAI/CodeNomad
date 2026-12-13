@@ -65,14 +65,14 @@ impl OneTimeController {
                 });
             }
             Some(Mode::Edit(draft)) => {
-                if !draft.bodies_ready || draft.loading_bodies || draft.load_failed {
+                if draft.locked() {
                     return;
                 }
-                draft.validation_error = None;
+                draft.form.validation_error = None;
                 let request = match draft.build_request() {
                     Ok(req) => req,
                     Err(err_key) => {
-                        draft.validation_error = Some(err_key);
+                        draft.form.validation_error = Some(err_key);
                         return;
                     }
                 };
@@ -349,10 +349,10 @@ impl OneTimeController {
                         match result {
                             Ok((objective, notes)) => {
                                 if let Some(obj) = objective {
-                                    draft.objective = TextEdit::new(&obj);
+                                    draft.form.objective = TextEdit::new(&obj);
                                 }
                                 if let Some(n) = notes {
-                                    draft.notes = TextEdit::new(&n);
+                                    draft.form.notes = TextEdit::new(&n);
                                 }
                                 draft.bodies_ready = true;
                                 draft.load_failed = false;

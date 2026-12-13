@@ -54,6 +54,7 @@ export interface CreateMissionInput {
 }
 
 export interface UpdateMissionInput {
+  readonly scheduleEnabled?: boolean
   readonly missionID: string
   readonly expectedRevision?: number
   readonly parentID?: string | null
@@ -374,6 +375,15 @@ export class MissionRuntimeV3 {
             })
           }
           const parentChanged = input.parentID !== undefined && input.parentID !== cur.parentID
+          let status = cur.status
+          if (input.scheduleEnabled !== undefined) {
+            if (!nextSchedules.some(s => s.enabled) || cur.status === "running" || cur.runs.some(r => r.status === "running")) {
+              throw new MissionStoreError("invalid", "Use Mission controls during an active pass")
+            }
+            status = input.scheduleEnabled ? "idle" : "paused"
+          } else if (input.schedules && !nextSchedules.length && cur.status === "idle") {
+            status = "draft"
+          }
           const autoReportPatch = !parentChanged
             ? {}
             : cur.parentID === null && input.parentID !== null
@@ -383,6 +393,7 @@ export class MissionRuntimeV3 {
                 : {}
           return {
             ...cur,
+            status,
             ...(parentChanged ? { parentID: input.parentID } : {}),
             ...autoReportPatch,
             ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
@@ -414,7 +425,9 @@ export class MissionRuntimeV3 {
       }
       const doc = await this.native.syncAutomations(updated, previousSchedules)
       this.emit(doc)
-      if (doc.parentID && input.schedules !== undefined) await this.autonomy.childChanged(doc.parentID)
+      if (doc.parentID && (input.schedules !== undefined || input.scheduleEnabled !== undefined)) {
+        await this.autonomy.childChanged(doc.parentID)
+      }
       return doc
     })
   }

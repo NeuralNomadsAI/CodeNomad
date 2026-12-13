@@ -17,7 +17,7 @@ impl Panel {
                     && draft.mission_id == *id
                     && draft.bodies_ready
                     && !draft.conflict
-                    && !draft.is_composing()
+                    && !draft.form.is_composing()
             }
             (Editor::Calendar(id), None) => self.calendars.editor.as_ref().is_some_and(|draft| {
                 draft.calendar_id == *id && !draft.is_composing() && !self.calendars.busy_mutation()
@@ -54,11 +54,11 @@ impl Panel {
         match (&mut self.one_time.mode, &mut self.calendars.editor) {
             (Some(Mode::Create(draft)), _) => draft.apply_brief(model, &prefs),
             (Some(Mode::Edit(draft)), _) => {
-                // This editor changes recorded text; the Mission's playbook and selectors stay pinned.
-                draft.objective = TextEdit::new(&model.brief.objective);
-                draft.notes = TextEdit::new(&model.brief.notes);
-                draft.validation_error = None;
-                draft.brief_library.use_model(model);
+                let start = draft.form.start_on_creation;
+                draft.form.apply_brief(model, &prefs);
+                if !draft.can_enable() {
+                    draft.form.start_on_creation = start;
+                }
             }
             (None, Some(draft)) => {
                 draft.title = TextEdit::new(&model.configuration_title());
@@ -80,7 +80,11 @@ impl Panel {
             _ => return,
         }
         self.briefs.close();
-        if matches!(&self.one_time.mode, Some(Mode::Create(draft)) if draft.profiles_open) {
+        if self
+            .one_time
+            .form_mut()
+            .is_some_and(|draft| draft.profiles_open)
+        {
             self.ensure_one_time_catalog();
         }
     }
@@ -96,9 +100,9 @@ impl Panel {
                 draft.brief_library.clone(),
             ),
             (Some(Mode::Edit(draft)), _) => (
-                draft.title.as_str(),
-                draft.brief(),
-                draft.brief_library.clone(),
+                draft.form.title.text.as_str(),
+                draft.form.brief(),
+                draft.form.brief_library.clone(),
             ),
             (None, Some(draft)) => (
                 draft.title.text.as_str(),

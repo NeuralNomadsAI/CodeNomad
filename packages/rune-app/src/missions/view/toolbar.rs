@@ -459,10 +459,12 @@ pub(super) fn build_selection_toolbar<S: 'static>(
                 },
             ));
         }
-        // Menu item 3: Edit selected mission (calendar editor for programmed, one-time editor for active)
-        let selected_active = latest_state.is_some_and(|(status, _, _)| status == Status::Active);
+        // Older servers only expose launch criteria in the calendar view.
         let edit_owner = scoped.clone();
-        if let Some(cal) = selected_cal {
+        if let Some(cal) = selected_cal
+            && ui.detail.snapshot.as_ref().is_some_and(|snap| snap.header.root.id == selected_id
+                && snap.header.root.edit_configuration().is_none())
+        {
             let cal_id = cal.id.clone();
             items.push(mission_menu_item(
                 "mission-menu-edit",
@@ -484,7 +486,7 @@ pub(super) fn build_selection_toolbar<S: 'static>(
                 &mtheme::PENCIL,
                 t("missionsPanel.picker.edit"),
                 None,
-                ui.one_time.busy || form_open || !selected_active || !detail_current,
+                ui.one_time.busy || form_open || cal_busy || checking || !detail_current,
                 move |state, tx| {
                     if let Some(panel) = edit_owner.get(state).0 {
                         panel.open_edit_mission(&edit_id);

@@ -120,10 +120,18 @@ impl OneTimeController {
         }
     }
 
+    pub(super) fn form_mut(&mut self) -> Option<&mut CreateDraft> {
+        match self.mode.as_mut()? {
+            Mode::Create(draft) => Some(draft),
+            Mode::Edit(draft) if !draft.locked() => Some(&mut draft.form),
+            _ => None,
+        }
+    }
+
     pub(super) fn is_composing(&self) -> bool {
         match &self.mode {
             Some(Mode::Create(d)) => d.is_composing(),
-            Some(Mode::Edit(d)) => d.is_composing(),
+            Some(Mode::Edit(d)) => d.form.is_composing(),
             Some(Mode::Delete(_)) | None => false,
         }
     }
@@ -343,14 +351,17 @@ impl OneTimeController {
         let missing_project = needs_fetch && project_id.is_empty();
         let loading_bodies = needs_fetch && !missing_project;
         let bodies_ready = !needs_fetch;
+        let mut form = CreateDraft::new(&self.prefs);
+        form.title = TextEdit::new(title);
+        form.template = template;
+        form.profiles = None;
         let draft = EditDraft {
+            form,
+            initial: None,
+            coordinator: String::new(),
             project_id: project_id.to_owned(),
             mission_id: mission_id.to_owned(),
-            title: title.to_owned(),
             expected_revision: revision,
-            template,
-            objective: TextEdit::new(""),
-            notes: TextEdit::new(""),
             fetch_objective,
             fetch_notes,
             notes_allow_not_found,
@@ -360,11 +371,6 @@ impl OneTimeController {
             load_changed: false,
             needs_reload: false,
             conflict: false,
-            request_id: request_id().unwrap_or_else(|_| "req-edit".into()),
-            last_payload: None,
-            validation_error: None,
-            profiles: None,
-            brief_library: Default::default(),
         };
         self.mode = Some(Mode::Edit(Box::new(draft)));
         if loading_bodies {
@@ -407,9 +413,9 @@ impl OneTimeController {
             && rev > draft.expected_revision
         {
             draft.expected_revision = rev;
-            draft.last_payload = None;
+            draft.form.last_payload = None;
             if let Ok(fresh) = request_id() {
-                draft.request_id = fresh;
+                draft.form.request_id = fresh;
             }
         }
         if draft.project_id.is_empty() {

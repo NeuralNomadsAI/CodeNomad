@@ -202,7 +202,22 @@ pub struct Header {
     extra: HashMap<String, Value>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditConfiguration {
+    pub title: Option<String>,
+    #[serde(rename = "parentID")]
+    pub parent_id: Option<String>,
+    pub status: String,
+    pub in_progress: bool,
+    pub launch: Option<super::CalendarLaunch>,
+}
+
 impl Header {
+    pub fn edit_configuration(&self) -> Option<EditConfiguration> {
+        serde_json::from_value(self.extra.get("edit")?.clone()).ok()
+    }
+
     pub fn autonomy(&self) -> Option<(&str, u64, u64)> {
         let state = self.extra.get("autonomy")?;
         Some((state["phase"].as_str()?, state["turns"].as_u64()?, state["tokens"].as_u64()?))

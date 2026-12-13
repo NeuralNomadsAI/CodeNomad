@@ -178,7 +178,7 @@ An interrupted or failed one-time Mission can offer **Recover interrupted missio
 
 Task-conversation cleanup is a one-time Mission option. Native schedule deletion retains conversations.
 
-Choose **Edit selected mission** under **More actions**. For a programmed Mission, the inline editor lets you change **Title**, **Objective**, **Notes**, and scheduling criteria. For a one-time Mission, the shared form lets you change unlocked preparation fields before first launch and the objective and notes where allowed after launch. Explanations beside locked fields name the restriction.
+Choose **More actions → Edit selected mission**. The creation form opens with the saved title, objective, notes, parent, playbook, agents, models and thinking levels. You can add, change or remove scheduling. **Start automatically** controls future launches between runs. The coordinator keeps its conversation. Choose **Save** to update the same Mission.
 
 Stop work before deleting it. **Delete selected mission…** asks for confirmation, then removes a one-time Mission; **Don't ask again** skips the question until you turn **Confirm before deleting a mission** back on in **Settings → General**. Schedule deletion closes future launches first.
 
