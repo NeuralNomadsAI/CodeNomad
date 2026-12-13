@@ -564,7 +564,6 @@ impl Ui {
     pub(crate) fn blocks_prompt(&self, stream_disconnected: bool) -> bool {
         self.scope_missing
             || self.busy
-            || (self.is_child && (self.reading || self.catalog_reading) && !stream_disconnected)
             || self.model_pick_pending()
             || self.departed_model_pick
             || self.permissions_lane.mutation_pending()
@@ -573,6 +572,10 @@ impl Ui {
             || (!self.online && !stream_disconnected)
             || self.stopping
     }
+    pub(crate) fn thinking_read_pending(&self) -> bool {
+        self.reading || self.catalog_reading
+    }
+
     pub fn model_locked(&self) -> bool {
         self.scope_missing
             || self.busy

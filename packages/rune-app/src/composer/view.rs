@@ -139,6 +139,28 @@ fn effective_thinking_variant(agent: &crate::agent::Ui) -> Option<String> {
         .map(str::to_owned)
 }
 
+pub(crate) fn awaiting_inherited_thinking(s: &State) -> bool {
+    let Some(agent) = s.agent.as_ref().filter(|a| a.is_child) else {
+        return false;
+    };
+    if crate::settings::loading_initial_state(s) {
+        return true;
+    }
+    let Some(reference) = agent.current.as_ref() else {
+        return false;
+    };
+    let Some((provider, model)) = base_model_key(reference) else {
+        return false;
+    };
+    let Some(saved) = crate::settings::model_thinking_selection(s, provider, model) else {
+        return false;
+    };
+    if model_variant(reference).unwrap_or_default() == saved {
+        return false;
+    }
+    agent.thinking_read_pending()
+}
+
 pub(crate) fn sync_remembered_thinking(s: &mut State) -> bool {
     if !crate::settings::state_loaded(s) || !matches!(s.phase, Phase::Ready | Phase::Streaming) {
         return false;

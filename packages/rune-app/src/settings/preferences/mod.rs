@@ -467,6 +467,10 @@ impl Preferences {
         self.saved(Owner::State).is_some()
     }
 
+    pub(super) fn loading_initial_state(&self) -> bool {
+        !self.state_loaded() && self.state.read_refreshing() && !self.state.read_failed()
+    }
+
     pub(super) fn binding_epoch(&self) -> u64 {
         self.binding_epoch
     }

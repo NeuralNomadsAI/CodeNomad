@@ -109,6 +109,16 @@ impl Document {
                     && snapshot
                         .as_ref()
                         .is_some_and(|data| choice.confirmed(value, data));
+                if current
+                    && !confirmed
+                    && let ChoiceValue::ThinkingSelections(sent) = value
+                    && let Some(ChoiceValue::ThinkingSelections(next)) =
+                        self.write.requested.get(&choice)
+                    && sent.keys().any(|key| !next.contains_key(key))
+                {
+                    // A later edit to another session does not supersede this failure.
+                    self.notification_failure = true;
+                }
                 if is_transcript(choice) {
                     if confirmed {
                         if self.write.requested.get(&choice) == Some(value) {

@@ -35,6 +35,10 @@ pub(crate) fn state_loaded(s: &crate::State) -> bool {
     s.settings.shared.borrow().state_loaded()
 }
 
+pub(crate) fn loading_initial_state(s: &crate::State) -> bool {
+    s.settings.shared.borrow().loading_initial_state()
+}
+
 fn thinking_scope(s: &crate::State) -> Option<(&str, &str)> {
     let agent = s.agent.as_ref()?;
     let session = agent.session_id();
