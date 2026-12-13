@@ -112,8 +112,8 @@ pub(crate) use panel_state::{
     has_unopened_detached_panels, mission_confirmation, mission_delete_open, mission_event,
     mission_has_reader, mission_navigation_still_valid, mission_observation_project, mission_panel,
     mission_reader, mission_supported, missions_composing, reconcile_detached_online,
-    restore_mission_reader_focus, right_panel_tab, set_detached_online, set_right_panel_tab,
-    stop_unlisted_detached, suspend_missions,
+    restore_mission_reader_focus, retry_stale_mission_follow, right_panel_tab, set_detached_online,
+    set_right_panel_tab, stop_unlisted_detached, suspend_missions,
 };
 pub use polling::{file_draft_status, poll, poll_file_drafts, status};
 pub use strip::strip;

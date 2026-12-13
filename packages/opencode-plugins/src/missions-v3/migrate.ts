@@ -308,6 +308,7 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
     } else if (type === "task.reported" && isObj(evt.report)) {
       const r = evt.report, taskKey = str(r.taskKey)
       const outcome = r.outcome === "completed" || r.outcome === "failed" || r.outcome === "blocked" ? r.outcome : "progress"
+      const late = r.late === true || (taskKey ? retired.has(taskKey) : false)
       st.reports.push({
         id: str(r.id) ?? `rpt_${stableToken(`${missionID}\0${ts}\0${st.reports.length}`, 16)}`,
         ...(taskKey ? { nodeKey: taskKey } : {}), sessionID: str(r.sessionId) ?? st.sessionID ?? "unknown",
@@ -316,6 +317,7 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
         ...(r.artifact != null ? { artifact: r.artifact } : {}),
         next: Array.isArray(r.next) ? r.next.filter((x): x is string => typeof x === "string") : [],
         createdAt: num(r.createdAt) ?? ts,
+        ...(late ? { late: true } : {}),
       })
       // A report arriving after its task's retirement stays in history; the task stays withdrawn.
       const node = taskKey && !retired.has(taskKey) ? st.nodes.get(taskKey) : undefined

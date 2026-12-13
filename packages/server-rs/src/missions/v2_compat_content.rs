@@ -45,6 +45,15 @@ fn node_report_id(node: &Value, index: usize) -> String {
     truncate_utf16(&format!("rep-{id}"), 240)
 }
 
+pub(super) fn report_is_late(rep: &Value, node: Option<&Value>) -> bool {
+    if let Some(late) = rep["late"].as_bool() {
+        return late;
+    }
+    let Some(node) = node else { return false };
+    node["status"].as_str() == Some("cancelled")
+        && rep["createdAt"].as_u64().unwrap_or(0) > node["updatedAt"].as_u64().unwrap_or(0)
+}
+
 /// A task update can write a new result directly, without appending a report.
 pub(super) fn node_result<'a>(node: &'a Value, latest: Option<&Value>) -> Option<(&'a str, &'static str)> {
     let summary = node["summary"].as_str().filter(|s| !s.is_empty())?;
@@ -68,6 +77,9 @@ pub(super) fn node_result<'a>(node: &'a Value, latest: Option<&Value>) -> Option
 }
 
 pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<String> {
+    let node = doc["nodes"]
+        .as_array()
+        .and_then(|nodes| nodes.iter().find(|n| n["key"].as_str() == Some(task_key)));
     let mut items: Vec<Value> = Vec::new();
     if let Some(reports) = doc["reports"].as_array() {
         for rep in reports {
@@ -83,11 +95,12 @@ pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<S
                 _ => "completed",
             };
             let created_at = rep["createdAt"].as_u64().unwrap_or(0).min(JS_MAX);
+            let late = report_is_late(rep, node);
             items.push(json!({
                 "id": truncate_utf16(id, 240),
                 "taskKey": task_key,
                 "outcome": outcome,
-                "late": false,
+                "late": late,
                 "createdAt": created_at,
                 "summary": rep["summary"].as_str().unwrap_or_default(),
                 "evidence": rep["evidence"].as_array().cloned().unwrap_or_default(),
@@ -101,7 +114,8 @@ pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<S
             if node["key"].as_str() != Some(task_key) {
                 continue;
             }
-            if let Some((summary, outcome)) = node_result(node, items.last()) {
+            let latest_non_late = items.iter().rev().find(|rep| rep["late"] != true);
+            if let Some((summary, outcome)) = node_result(node, latest_non_late) {
                 let updated_at =
                     node["updatedAt"].as_u64().or_else(|| node["createdAt"].as_u64()).unwrap_or(0).min(JS_MAX);
                 items.push(json!({

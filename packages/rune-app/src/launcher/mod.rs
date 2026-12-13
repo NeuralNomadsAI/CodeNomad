@@ -384,6 +384,8 @@ pub(crate) fn cancel_pending_restore(s: &mut State) -> bool {
     l.pending_restore_intent = None;
     l.selection_ticket = None;
     l.cold_selection = None;
+    l.mission_navigation = None;
+    l.close_mission_reader_on_bind = false;
     l.resume_after_job = false;
     l.stopped_during_pending.clear();
     l.stopped_during_pending_overflow = false;
