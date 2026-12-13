@@ -70,6 +70,8 @@ In einem normalen Browser-Tab bleiben vom Browser reservierte Kürzel (`Mod+N`, 
 
 ## Tastaturlayouts und Texteingabe {#layouts-ime}
 
+Unter Windows zeigt die Übersicht das aktive Tastaturlayout. Bei Ziffern und eckigen Klammern erscheint die zu drückende Taste, etwa `Ctrl+&` für den ersten Projekt-Tab auf einer französischen AZERTY-Tastatur.
+
 Klicken Sie auf einen anderen Projekt-Tab mit offener Unterhaltung. Die Pfeiltasten scrollen durch die Unterhaltung, Tippen bearbeitet den Entwurf. In der Sitzungsliste springt ein Buchstabe zu einer Sitzung mit diesem Anfangsbuchstaben. Mit `Mod+P` kehren Sie zur Eingabe zurück.
 
 Kürzel der Ziffernreihe und eckigen Klammern verwenden physische Tastenpositionen für Aufzeichnen, Ausführen und Konfliktprüfung, auch bei AZERTY/QWERTZ. Andere Tasten verwenden logische Werte. Zeichnen Sie auf der vorgesehenen Tastatur auf und prüfen Sie das angezeigte Ergebnis.

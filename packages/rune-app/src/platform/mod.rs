@@ -13,6 +13,7 @@ pub(crate) mod data_profiles;
 mod device_file;
 pub(crate) mod device_picker;
 pub(crate) mod diagnostics;
+pub(crate) mod keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod launch;
 pub(crate) mod notification_badge;

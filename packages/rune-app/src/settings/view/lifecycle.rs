@@ -255,6 +255,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         s.providers.cancel_on_hide()
                     };
                 gallery_connected
+                    | (s.section == Section::Shortcuts && crate::platform::keyboard::poll(true, tx))
                     | jump
                     | updated
                     | zoom_changed

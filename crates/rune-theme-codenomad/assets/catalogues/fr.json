@@ -499,6 +499,7 @@
   "hotkeys.edit": "Modifier",
   "hotkeys.empty": "Aucun raccourci",
   "hotkeys.filter": "Filtrer les raccourcis",
+  "hotkeys.layout": "Disposition du clavier",
   "hotkeys.noResults": "Aucun raccourci trouvé.",
   "hotkeys.reserved": "Ce raccourci est réservé par l’éditeur. Choisissez une autre combinaison.",
   "hotkeys.reset": "Réinitialiser",

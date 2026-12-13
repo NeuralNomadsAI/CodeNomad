@@ -499,6 +499,7 @@
   "hotkeys.edit": "Bearbeiten",
   "hotkeys.empty": "Kein Tastenkürzel",
   "hotkeys.filter": "Tastenkürzel filtern",
+  "hotkeys.layout": "Tastaturlayout",
   "hotkeys.noResults": "Keine Tastenkürzel gefunden.",
   "hotkeys.reserved": "Dieses Tastenkürzel ist für den Editor reserviert. Wählen Sie eine andere Kombination.",
   "hotkeys.reset": "Zurücksetzen",

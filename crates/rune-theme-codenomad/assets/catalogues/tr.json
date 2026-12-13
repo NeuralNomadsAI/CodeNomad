@@ -499,6 +499,7 @@
   "hotkeys.edit": "Düzenle",
   "hotkeys.empty": "Kısayol yok",
   "hotkeys.filter": "Kısayolları filtrele",
+  "hotkeys.layout": "Klavye düzeni",
   "hotkeys.noResults": "Kısayol bulunamadı.",
   "hotkeys.reserved": "Bu kısayol düzenleyiciye ayrılmıştır. Başka bir birleşim seçin.",
   "hotkeys.reset": "Sıfırla",

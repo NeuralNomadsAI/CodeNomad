@@ -2,7 +2,6 @@ use rune::edit::{Mark, MarkRange, TextEdit};
 use std::ops::Range;
 
 pub(crate) fn insert_block(s: &mut crate::State, mut block: String, tx: &mut rune::Tx) {
-    super::recall::clear_recalled(s);
     let (start, end) = s.draft.range();
     if start > 0 && !s.draft.text[..start].ends_with('\n') {
         block.insert(0, '\n');

@@ -499,6 +499,7 @@
   "hotkeys.edit": "编辑",
   "hotkeys.empty": "未设置快捷键",
   "hotkeys.filter": "筛选快捷键",
+  "hotkeys.layout": "键盘布局",
   "hotkeys.noResults": "未找到快捷键。",
   "hotkeys.reserved": "此快捷键为编辑器保留。请选择其他组合。",
   "hotkeys.reset": "重置",

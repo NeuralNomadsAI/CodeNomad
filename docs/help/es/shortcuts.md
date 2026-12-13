@@ -70,6 +70,8 @@ En una pestaña normal del navegador web, los atajos reservados del navegador (`
 
 ## Distribuciones de teclado y entrada de texto {#layouts-ime}
 
+En Windows, el gestor muestra la distribución activa. Los atajos con dígitos o corchetes indican la tecla que debes pulsar, como `Ctrl+&` para la primera pestaña de proyecto en un teclado AZERTY francés.
+
 Al hacer clic en otra pestaña de proyecto con una conversación abierta, usa las flechas para desplazarte o empieza a escribir en el borrador. En la lista de sesiones, una letra lleva a una sesión por su inicial. Usa `Mod+P` para volver a la entrada.
 
 Los atajos de la fila de dígitos y los corchetes usan las posiciones físicas de las teclas para grabar, ejecutar y comprobar conflictos, incluidas las distribuciones AZERTY/QWERTZ. Las demás teclas usan sus valores lógicos. Graba con el teclado que quieras usar y comprueba después el resultado mostrado.

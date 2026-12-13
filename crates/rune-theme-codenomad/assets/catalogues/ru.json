@@ -499,6 +499,7 @@
   "hotkeys.edit": "Изменить",
   "hotkeys.empty": "Нет сочетания",
   "hotkeys.filter": "Фильтр сочетаний",
+  "hotkeys.layout": "Раскладка клавиатуры",
   "hotkeys.noResults": "Сочетания не найдены.",
   "hotkeys.reserved": "Это сочетание зарезервировано редактором. Выберите другое.",
   "hotkeys.reset": "Сбросить",

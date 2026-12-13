@@ -316,7 +316,7 @@ pub(crate) fn global_blocked(s: &State, event: &KeyEvent, tx: &Tx) -> bool {
     accelerators_blocked(s) || reserved_shell_key(event) || field_key_blocked(s, event, tx)
 }
 
-pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+pub(crate) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx, repeat: bool) -> bool {
     if global_blocked(s, event, tx) {
         return false;
     }
@@ -488,7 +488,7 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }) else {
         return false;
     };
-    if tx.key_repeat()
+    if repeat
         && !matches!(
             action,
             Action::InstancePrev | Action::InstanceNext | Action::SessionPrev | Action::SessionNext

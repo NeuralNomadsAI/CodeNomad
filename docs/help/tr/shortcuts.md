@@ -70,6 +70,8 @@ Normal bir web tarayıcısı sekmesinde, tarayıcının ayırdığı varsayılan
 
 ## Klavye düzenleri ve metin girişi {#layouts-ime}
 
+Windows’ta kısayol yöneticisi etkin klavye düzenini gösterir. Rakam ve köşeli ayraç kısayollarında basılacak tuş görünür. Örneğin Fransızca AZERTY klavyede ilk proje sekmesi için `Ctrl+&` kullanılır.
+
 Açık bir konuşması olan başka bir proje sekmesine tıklayın. Ok tuşlarıyla konuşmayı kaydırabilir veya taslağa yazmaya başlayabilirsiniz. Odak oturum listesindeyken bir harf, adı o harfle başlayan oturuma götürür. Giriş alanına dönmek için `Mod+P` tuşlarına basın.
 
 Rakam sırası ve köşeli parantez kısayolları AZERTY/QWERTZ dahil kayıt, yürütme ve çakışma kontrolünde fiziksel tuş konumlarını kullanır. Diğer tuşlar mantıksal değerlerini kullanır. Kullanacağınız klavyeyle kaydedip gösterilen sonucu kontrol edin.

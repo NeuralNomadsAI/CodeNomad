@@ -76,6 +76,11 @@ pub(in crate::settings) fn view<S: 'static>(
     let mut view = col()
         .full_width()
         .separate(Space::Sm)
+        .children(crate::platform::keyboard::name().map(|name| {
+            text(format!("{}: {name}", t("hotkeys.layout")))
+                .text_role(TextRole::Small)
+                .wrap()
+        }))
         .child(chrome::input_action_row(
             SearchField::boxed(
                 layout::hinted_field(filter, t("hotkeys.filter"))

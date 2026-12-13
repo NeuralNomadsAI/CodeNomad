@@ -70,6 +70,8 @@ In an ordinary web browser tab, browser-reserved defaults (`Mod+N`, `Mod+W`, `Mo
 
 ## Keyboard layouts and text entry {#layouts-ime}
 
+On Windows, the shortcut manager shows the active keyboard layout. Digit and bracket shortcuts show the key you press on that layout, such as `Ctrl+&` for the first project tab on French AZERTY.
+
 Click another project tab with an open conversation and use the arrow keys to scroll, or start typing to edit the draft. With the session list focused, a letter jumps to a session by name. Use `Mod+P` to return to the prompt.
 
 Digit-row and square-bracket shortcuts use physical key positions for recording, execution and conflict checks, including AZERTY/QWERTZ layouts. Other keys use their logical values. Record on the keyboard you intend to use, then check the displayed result.

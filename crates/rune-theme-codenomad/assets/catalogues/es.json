@@ -499,6 +499,7 @@
   "hotkeys.edit": "Editar",
   "hotkeys.empty": "Sin atajo",
   "hotkeys.filter": "Filtrar atajos",
+  "hotkeys.layout": "Distribución del teclado",
   "hotkeys.noResults": "No se encontraron atajos.",
   "hotkeys.reserved": "El editor reserva este atajo. Elige otra combinación.",
   "hotkeys.reset": "Restablecer",

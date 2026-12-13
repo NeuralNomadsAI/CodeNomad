@@ -499,6 +499,7 @@
   "hotkeys.edit": "सम्पादन",
   "hotkeys.empty": "कुनै सर्टकट छैन",
   "hotkeys.filter": "सर्टकटहरू छान्नुहोस्",
+  "hotkeys.layout": "किबोर्ड लेआउट",
   "hotkeys.noResults": "कुनै सर्टकट भेटिएन।",
   "hotkeys.reserved": "यो सर्टकट सम्पादकका लागि आरक्षित छ। अर्को संयोजन छान्नुहोस्।",
   "hotkeys.reset": "रिसेट",

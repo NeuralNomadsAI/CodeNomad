@@ -70,6 +70,8 @@ Dans un onglet ordinaire de navigateur web, les raccourcis réservés par le nav
 
 ## Dispositions clavier et saisie de texte {#layouts-ime}
 
+Sous Windows, le gestionnaire affiche la disposition active du clavier. Pour les chiffres et les crochets, les raccourcis indiquent la touche à presser, par exemple `Ctrl+&` pour le premier onglet de projet sur un clavier AZERTY français.
+
 Quand vous cliquez sur un autre onglet de projet avec une conversation ouverte, les flèches font défiler la conversation et vous pouvez écrire directement dans le brouillon. Dans la liste des sessions, une lettre mène à une session par son initiale. Utilisez `Mod+P` pour revenir à la saisie.
 
 Les raccourcis de la rangée de chiffres et des crochets utilisent les positions physiques des touches pour la capture, l’exécution et les conflits, y compris sur AZERTY/QWERTZ. Les autres touches utilisent leurs valeurs logiques. Capturez sur le clavier prévu, puis vérifiez le résultat affiché.

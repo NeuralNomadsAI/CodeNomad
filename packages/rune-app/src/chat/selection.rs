@@ -125,12 +125,13 @@ pub(super) fn open_menu(
         .transcript_display
         .selection_scope
         .ptr_eq(&Rc::downgrade(&s.input_scope))
-        || !s
-            .transcript_display
-            .selection_boxes
-            .borrow()
-            .iter()
-            .any(|r| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3])
+        || (!tx.by_keys()
+            && !s
+                .transcript_display
+                .selection_boxes
+                .borrow()
+                .iter()
+                .any(|r| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]))
     {
         return false;
     }

@@ -417,6 +417,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             || history_width > 0.0)
         && chat::reader::renderer_ready(s, tx);
     let mut changed = gesture
+        | platform::keyboard::poll(false, tx)
         | chat
         | input_changed
         | queue_changed
