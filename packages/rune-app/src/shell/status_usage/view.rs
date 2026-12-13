@@ -255,7 +255,7 @@ fn ratio(used: String, limit: Option<String>) -> String {
 
 fn value(usage: &Usage, key: &str, window: &Window) -> String {
     let decimal = |amount| numbers::decimal(locale(), amount);
-    let credits = base_window_key(key) == "credits_balance";
+    let credits = matches!(base_window_key(key), "credits_balance" | "credits");
     match &window.consumption {
         Some(Consumption::Count { used, limit }) => {
             return t("providerUsage.usedCountOnly")
@@ -276,7 +276,8 @@ fn value(usage: &Usage, key: &str, window: &Window) -> String {
         // Credit balances read as credits, not money: no currency sign.
         let amount = |n: f64| {
             if credits {
-                decimal((n * 100.0).round() / 100.0)
+                // `+ 0.0` turns a negative zero into 0 so it never shows as "-0".
+                decimal((n * 100.0).round() / 100.0 + 0.0)
             } else {
                 money(n)
             }

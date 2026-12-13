@@ -160,7 +160,6 @@ pub async fn read(p: &Provider, context: &Context, auth: &Value, http: &Http) ->
             let credit = match p.id {
                 "deepinfra" => -num(&data["checklist"]["stripe_balance"]).ok_or(INVALID)?,
                 "zenmux" => num(&data["data"]["total_credits"]).ok_or(INVALID)?,
-                "kilo" => num(&data["balance"]).ok_or(INVALID)?,
                 // Hyper reports a credit count: show it as is, never its dollar equivalent.
                 _ => num(&data["balance"]).ok_or(INVALID)?,
             };
