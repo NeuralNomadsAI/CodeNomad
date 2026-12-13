@@ -140,7 +140,7 @@ fn effective_thinking_variant(agent: &crate::agent::Ui) -> Option<String> {
 }
 
 pub(crate) fn awaiting_inherited_thinking(s: &State) -> bool {
-    let Some(agent) = s.agent.as_ref().filter(|a| a.is_child) else {
+    let Some(agent) = s.agent.as_ref().filter(|a| !a.session_id().is_empty()) else {
         return false;
     };
     if crate::settings::loading_initial_state(s) {
@@ -180,14 +180,19 @@ pub(crate) fn sync_remembered_thinking(s: &mut State) -> bool {
         if session_variant == desired_variant.as_deref() {
             None
         } else {
+            let retry = agent
+                .synced_thinking
+                .as_ref()
+                .filter(|(p, m, v, _)| p == provider_id && m == model_id && *v == desired_variant);
+            if retry.is_some_and(|(_, _, _, retried)| *retried) {
+                return false;
+            }
             let sync_key = (
                 provider_id.to_owned(),
                 model_id.to_owned(),
                 desired_variant.clone(),
+                retry.is_some(),
             );
-            if agent.synced_thinking.as_ref() == Some(&sync_key) {
-                return false;
-            }
             let target = agent
                 .models
                 .iter()

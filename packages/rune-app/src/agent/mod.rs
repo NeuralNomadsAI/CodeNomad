@@ -199,7 +199,7 @@ pub struct Ui {
     departed_model_pick: bool,
     pub current_agent: Option<String>,
     pub is_child: bool,
-    pub(crate) synced_thinking: Option<(String, String, Option<String>)>,
+    pub(crate) synced_thinking: Option<(String, String, Option<String>, bool)>,
     pub recent_models: Vec<serde_json::Value>,
     pub usage: Option<crate::content::Usage>,
     pub directory: Option<String>,
