@@ -112,92 +112,14 @@ pub(super) fn thinking_variants(
     out
 }
 
-pub(super) fn effective_thinking_variant(s: &State, agent: &crate::agent::Ui) -> Option<String> {
-    let (provider_id, model_id) = agent.current.as_ref().and_then(base_model_key)?;
-    if crate::settings::state_loaded(s)
-        && let Some(saved) = crate::settings::model_thinking_selection(s, provider_id, model_id)
-    {
-        let valid = agent.models.iter().any(|model| {
-            base_model_key(&model.reference) == Some((provider_id, model_id))
-                && model_variant(&model.reference) == Some(saved.as_str())
-        });
-        if valid {
-            return Some(saved);
-        }
-    }
-    agent
-        .current
-        .as_ref()
-        .and_then(model_variant)
-        .map(str::to_owned)
-}
-
-pub(crate) fn sync_remembered_thinking(s: &mut State) -> bool {
-    if !crate::settings::state_loaded(s)
-        || crate::settings::thinking_selection_pending(s)
-        || s.phase != Phase::Ready
-    {
-        return false;
-    }
-    let desired = {
-        let Some(agent) = s.agent.as_ref() else {
-            return false;
-        };
-        if !agent.known || !agent.online || agent.busy || agent.model_locked() {
-            return false;
-        }
-        let Some((provider_id, model_id)) = agent.current.as_ref().and_then(base_model_key) else {
-            return false;
-        };
-        let session_variant = agent.current.as_ref().and_then(model_variant);
-        let desired_variant = effective_thinking_variant(s, agent);
-        if session_variant == desired_variant.as_deref() {
-            None
-        } else {
-            let sync_key = (
-                provider_id.to_owned(),
-                model_id.to_owned(),
-                desired_variant.clone(),
-            );
-            if agent.synced_thinking.as_ref() == Some(&sync_key) {
-                return false;
-            }
-            let target = agent
-                .models
-                .iter()
-                .find(|model| {
-                    base_model_key(&model.reference) == Some((provider_id, model_id))
-                        && model_variant(&model.reference) == desired_variant.as_deref()
-                })
-                .map(|model| model.reference.clone());
-            target.map(|reference| (sync_key, reference))
-        }
-    };
-    let Some(agent) = s.agent.as_mut() else {
-        return false;
-    };
-    match desired {
-        Some((sync_key, reference)) => {
-            agent.choose_model(reference);
-            agent.synced_thinking = Some(sync_key);
-            true
-        }
-        None => {
-            agent.synced_thinking = None;
-            false
-        }
-    }
-}
-
 pub(super) fn active_variant_index(
-    s: &State,
     agent: &crate::agent::Ui,
     variants: &[(Option<String>, String, Option<serde_json::Value>)],
 ) -> usize {
-    let current = effective_thinking_variant(s, agent);
+    let current = agent.current.as_ref().and_then(model_variant);
     variants
         .iter()
-        .position(|(variant, _, _)| variant.as_deref() == current.as_deref())
+        .position(|(variant, _, _)| variant.as_deref() == current)
         .unwrap_or(0)
 }
 
@@ -240,7 +162,7 @@ fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         None => {
             if matches!(event.key, Key::Enter | Key::Down | Key::Up) || is_space {
                 if !tx.key_repeat() {
-                    let initial = active_variant_index(s, agent, &variants);
+                    let initial = active_variant_index(agent, &variants);
                     s.composer.agent_picker = None;
                     s.composer.thinking_picker = Some(initial);
                     if let Some(agent) = s.agent.as_mut() {
@@ -284,43 +206,15 @@ fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                     }
                     true
                 }
-                Key::Enter => commit_thinking_variant(
-                    s,
-                    variants[current].0.clone(),
-                    variants[current].2.clone(),
-                    tx,
-                ),
-                _ if is_space => commit_thinking_variant(
-                    s,
-                    variants[current].0.clone(),
-                    variants[current].2.clone(),
-                    tx,
-                ),
+                Key::Enter => commit_thinking_variant(s, variants[current].2.clone(), tx),
+                _ if is_space => commit_thinking_variant(s, variants[current].2.clone(), tx),
                 _ => false,
             }
         }
     }
 }
 
-fn persist_and_apply_thinking(
-    s: &mut State,
-    chosen_variant: Option<String>,
-    chosen_ref: Option<serde_json::Value>,
-) {
-    let base = s
-        .agent
-        .as_ref()
-        .and_then(|agent| agent.current.as_ref())
-        .and_then(base_model_key)
-        .map(|(p, id)| (p.to_owned(), id.to_owned()));
-    if let Some((provider_id, model_id)) = base {
-        crate::settings::set_model_thinking_selection(
-            s,
-            &provider_id,
-            &model_id,
-            chosen_variant.as_deref(),
-        );
-    }
+fn apply_thinking(s: &mut State, chosen_ref: Option<serde_json::Value>) {
     if let Some(reference) = chosen_ref
         && let Some(agent) = s.agent.as_mut()
     {
@@ -328,15 +222,10 @@ fn persist_and_apply_thinking(
     }
 }
 
-fn commit_thinking_variant(
-    s: &mut State,
-    chosen_variant: Option<String>,
-    chosen: Option<serde_json::Value>,
-    tx: &mut Tx,
-) -> bool {
+fn commit_thinking_variant(s: &mut State, chosen: Option<serde_json::Value>, tx: &mut Tx) -> bool {
     if !tx.key_repeat() {
         s.composer.thinking_picker = None;
-        persist_and_apply_thinking(s, chosen_variant, chosen);
+        apply_thinking(s, chosen);
         tx.focus("composer-thinking-selector", true);
     }
     true
@@ -492,9 +381,10 @@ pub fn view(
             ),
         );
 
-        let active_variant_owned = effective_thinking_variant(s, agent);
-        let active_variant = active_variant_owned
-            .as_deref()
+        let active_variant = agent
+            .current
+            .as_ref()
+            .and_then(model_variant)
             .unwrap_or(t("thinkingSelector.variant.default"));
         let thinking_full = catalogue::format(
             locale,
@@ -533,7 +423,7 @@ pub fn view(
                         s.composer.thinking_picker = None;
                     } else if let Some(agent) = s.agent.as_ref() {
                         let variants = thinking_variants(agent);
-                        let initial = active_variant_index(s, agent, &variants);
+                        let initial = active_variant_index(agent, &variants);
                         if let Some(agent) = s.agent.as_mut() {
                             agent.close_picker();
                         }
@@ -1031,16 +921,14 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
     {
         let variants = thinking_variants(agent);
         let locale = crate::strings::locale();
-        let current_variant = effective_thinking_variant(s, agent);
+        let current_variant = agent.current.as_ref().and_then(model_variant);
         let active = (!variants.is_empty()).then(|| highlighted.min(variants.len() - 1));
         let label = catalogue::format(
             locale,
             "thinkingSelector.label",
             &[(
                 "variant",
-                current_variant
-                    .as_deref()
-                    .unwrap_or(t("thinkingSelector.variant.default")),
+                current_variant.unwrap_or(t("thinkingSelector.variant.default")),
             )],
         );
         let mut list = col()
@@ -1048,9 +936,8 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
             .full_width()
             .separate(Space::Xxs);
         for (index, (variant, name, reference)) in variants.iter().enumerate() {
-            let selected = variant.as_deref() == current_variant.as_deref();
+            let selected = variant.as_deref() == current_variant;
             let is_highlighted = active == Some(index);
-            let chosen_variant = variant.clone();
             let chosen_ref = reference.clone();
             let press_scope = scope.clone();
             let hover_scope = scope.clone();
@@ -1067,7 +954,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                     }
                     s.composer.thinking_picker = None;
                     if thinking_can_open(s) {
-                        persist_and_apply_thinking(s, chosen_variant.clone(), chosen_ref.clone());
+                        apply_thinking(s, chosen_ref.clone());
                     }
                     tx.focus("composer-thinking-selector", false);
                 },

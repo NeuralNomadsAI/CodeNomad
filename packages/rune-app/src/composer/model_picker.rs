@@ -285,33 +285,19 @@ fn matches_query(model: &BaseModel, query: &str) -> bool {
     query.is_empty() || model.search_haystack.contains(query)
 }
 
-/// Resolves the concrete catalog reference when picking a base model, applying the remembered
-/// per-model thinking selection from `Owner::State` (or falling back to the current variant
-/// when state preferences are unavailable).
+/// Preserve the session variant only when reselecting its current model.
 pub(super) fn resolve_model_choice(
-    s: &State,
     agent: &crate::agent::Ui,
     provider_id: &str,
     model_id: &str,
     fallback: &serde_json::Value,
 ) -> serde_json::Value {
     if !provider_id.is_empty() && !model_id.is_empty() {
-        let desired = if crate::settings::state_loaded(s) {
-            crate::settings::model_thinking_selection(s, provider_id, model_id)
-        } else {
-            agent
-                .current
-                .as_ref()
-                .and_then(ref_variant)
-                .map(str::to_owned)
-        };
-        if let Some(variant) = desired
-            && let Some(matched) = agent.models.iter().find(|m| {
-                ref_pair(&m.reference) == Some((provider_id, model_id))
-                    && ref_variant(&m.reference) == Some(variant.as_str())
-            })
+        if let Some(current) = &agent.current
+            && ref_pair(current) == Some((provider_id, model_id))
+            && agent.models.iter().any(|m| m.reference == *current)
         {
-            return matched.reference.clone();
+            return current.clone();
         }
         if let Some(base) = agent.models.iter().find(|m| {
             ref_pair(&m.reference) == Some((provider_id, model_id))
@@ -401,7 +387,6 @@ fn choose_base(s: &mut State, choice: &BaseModel, focus_visible: bool, tx: &mut 
         return;
     };
     let reference = resolve_model_choice(
-        s,
         agent,
         &choice.provider_id,
         &choice.model_id,

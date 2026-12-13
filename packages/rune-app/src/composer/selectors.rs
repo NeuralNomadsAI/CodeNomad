@@ -224,7 +224,7 @@ fn default_model_for_agent(
                 .find(|(p, m)| is_catalog_model_available(agent, p, m))
         })?;
     let fallback = serde_json::json!({ "providerID": pair.0, "id": pair.1 });
-    let resolved = super::model_picker::resolve_model_choice(s, agent, &pair.0, &pair.1, &fallback);
+    let resolved = super::model_picker::resolve_model_choice(agent, &pair.0, &pair.1, &fallback);
     (agent.current.as_ref() != Some(&resolved)).then_some(resolved)
 }
 
@@ -613,7 +613,7 @@ pub(crate) fn open_thinking_selector(s: &mut State, tx: &mut Tx) {
     }
     if let Some(agent) = s.agent.as_ref() {
         let variants = super::view::thinking_variants(agent);
-        let initial = super::view::active_variant_index(s, agent, &variants);
+        let initial = super::view::active_variant_index(agent, &variants);
         if let Some(agent) = s.agent.as_mut() {
             agent.close_picker();
         }

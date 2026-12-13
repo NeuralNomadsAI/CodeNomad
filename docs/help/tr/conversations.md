@@ -40,7 +40,7 @@ Oturum aramasını açıp **Arşivlenmiş oturumlar** veya **Tüm oturumlar** se
 ## Ajan, Model ve Düşünme seçimi {#agent-model-thinking}
 
 1. Göndermeden önce ileti düzenleyicisinin altındaki ajan ve model seçicilerini kullanın.
-2. Model varyant sunuyorsa **Düşünme** düzeyini seçin; **Varsayılan** OpenCode varsayılanını kullanır.
+2. Model varyant sunuyorsa **Düşünme** düzeyini seçin; **Varsayılan** OpenCode varsayılanını kullanır. Düzey tüm sekmelerde aynı konuşma için geçerlidir. Ayrı bir model atanmamışsa yeni alt ajanlar bu düzeyi devralır.
 3. Bir sonucu teşhis ederken sonraki istemi gönderin ve yanıtın aracı/model meta verilerini kontrol edin.
 
 Yeni bir konuşma, siz başka birini seçmedikçe OpenCode'un varsayılan olarak çözümlediği ajanla başlar; bu varsayılanı bir eklenti belirleyebilir. Alt ajan profilleri ajan seçicisinde ve `@` seçicisinde **alt ajan** rozetiyle işaretlenir. Seçicilerin araç ipuçları kısayollarını gösterir.

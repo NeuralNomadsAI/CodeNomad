@@ -40,7 +40,7 @@ Wählen Sie **Sitzung archivieren** in den Zeilenaktionen, um den Verlauf zu beh
 ## Agent, Modell und Denkaufwand wählen {#agent-model-thinking}
 
 1. Verwenden Sie vor dem Senden die Agenten- und Modellauswahl in der Fußzeile des Eingabefelds.
-2. Falls das Modell Varianten anbietet, wählen Sie den Aufwand unter **Denken**; **Standard** verwendet weiterhin den nativen Standard.
+2. Falls das Modell Varianten anbietet, wählen Sie den Aufwand unter **Denken**; **Standard** verwendet weiterhin den nativen Standard. Die Stufe gilt für dieses Gespräch in allen Tabs. Neue Unteragenten übernehmen sie, sofern ihnen kein eigenes Modell zugewiesen ist.
 3. Senden Sie den nächsten Prompt und prüfen Sie zur Diagnose eines Ergebnisses die Agenten-/Modellmetadaten der Antwort.
 
 Eine neue Unterhaltung beginnt mit dem Agenten, den OpenCode als Standard auflöst und den ein Plugin festlegen kann, sofern Sie keinen anderen wählen. Unteragenten-Profile tragen in der Agentenauswahl und im `@`-Auswahlmenü das Abzeichen **Unteragent**. Die Tooltips der Auswahlfelder zeigen ihre Tastenkürzel.

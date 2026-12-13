@@ -437,7 +437,6 @@ impl Ui {
         if !self.can_choose_model(&reference) {
             return;
         }
-        self.synced_thinking = None;
         self.act(Action::Model(reference));
         self.close_picker();
     }
@@ -451,7 +450,6 @@ impl Ui {
             return None;
         }
         self.model_pick = true;
-        self.synced_thinking = None;
         Some(result)
     }
 
@@ -504,7 +502,6 @@ impl Ui {
             model.filter(|reference| self.models.iter().any(|m| &m.reference == reference));
         match valid_model {
             Some(reference) => {
-                self.synced_thinking = None;
                 self.act(Action::AgentModel(id, reference));
             }
             None => self.act(Action::Agent(id)),

@@ -1164,7 +1164,7 @@ fn co8_co9_four_selectors_uniform_active_style_and_no_up_arrow_in_footer() {
 }
 
 #[test]
-fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() {
+fn model_picker_keeps_the_native_session_level_despite_a_global_preference() {
     use crate::agent_api::Model;
     use codenomad_client::prompt_catalogue::Named;
     use serde_json::json;
@@ -1260,30 +1260,18 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
         "BA24 fresh session must display default primary agent Build: {agent_trigger}"
     );
 
-    // BA29: thinking trigger displays the remembered per-model level ("high"), not session's "low".
-    let thinking_trigger = node(&tree, "composer-thinking-selector").expect("thinking trigger");
+    let trigger = node(&tree, "composer-thinking-selector").unwrap();
     assert!(
-        thinking_trigger["name"]
+        trigger["name"]
             .as_str()
-            .is_some_and(|name| name.contains("high")),
-        "BA29 thinking selector must display remembered per-model level 'high': {thinking_trigger}"
+            .is_some_and(|name| name.contains("low"))
     );
-    // BA29: crate::poll automatically synced OpenCode session model to the remembered "high" variant.
-    let mut synced_ref = None;
     while let Ok(job) = jobs_rx.try_recv() {
-        if let crate::agent::Job::Act(crate::agent_api::Action::Model(reference), _) = job {
-            synced_ref = Some(reference);
-        }
+        assert!(!matches!(
+            job,
+            crate::agent::Job::Act(crate::agent_api::Action::Model(_), _)
+        ));
     }
-    assert_eq!(
-        synced_ref,
-        Some(json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"})),
-        "BA29 must dispatch Action::Model for remembered thinking sync"
-    );
-    assert!(
-        !super::view::sync_remembered_thinking(&mut rt.state),
-        "BA29 must not re-dispatch duplicate Action::Model while already synced"
-    );
     rt.update(|s, _| {
         if let Some(agent) = s.agent.as_mut() {
             agent.busy = false;
@@ -1395,7 +1383,7 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
         "choosing GPT-5 must dispatch Action::Model"
     );
 
-    // BA29: Choosing a thinking variant updates persisted Owner::State thinkingSelections.
+    // The explicit choice goes only to the session worker.
     rt.update(|s, _| {
         if let Some(agent) = s.agent.as_mut() {
             agent.busy = false;
@@ -1409,11 +1397,9 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
     // Variants order: 0 = Default, 1 = low, 2 = high (active). Move Up to "low" and commit.
     press_key(&mut rt, Key::Up);
     press_key(&mut rt, Key::Enter);
-    assert_eq!(
-        crate::settings::model_thinking_selection(&rt.state, "anthropic", "claude-opus").as_deref(),
-        Some("low"),
-        "BA29 selecting a thinking variant must update per-model thinkingSelections"
-    );
+    assert!(std::iter::from_fn(|| jobs_rx.try_recv().ok()).any(|job|
+        matches!(job, crate::agent::Job::Act(crate::agent_api::Action::Model(reference), _) if reference["variant"] == "low")
+    ));
 }
 
 #[test]
@@ -1877,7 +1863,7 @@ fn model_picker_catalog_cache_and_large_pasted_shell_can_send() {
 }
 
 #[test]
-fn sync_remembered_thinking_preserves_session_variant_without_valid_saved_override() {
+fn native_thinking_survives_preferences_refresh() {
     use crate::agent_api::Model;
 
     let (handle, jobs_rx, _results_tx) = crate::agent::Handle::test_with_jobs();
@@ -1913,7 +1899,6 @@ fn sync_remembered_thinking_preserves_session_variant_without_valid_saved_overri
     rt.frame(0.0);
 
     // Without a saved per-model override, the trigger shows the session's active variant
-    // and sync_remembered_thinking does not reset the session to the default variant.
     let tree = rt.accessibility_json();
     let trigger = node(&tree, "composer-thinking-selector").expect("thinking trigger");
     assert!(
@@ -1921,10 +1906,6 @@ fn sync_remembered_thinking_preserves_session_variant_without_valid_saved_overri
             .as_str()
             .is_some_and(|name| name.contains("high")),
         "thinking trigger must keep session variant 'high' when no preference is saved: {trigger}"
-    );
-    assert!(
-        !super::view::sync_remembered_thinking(&mut rt.state),
-        "sync_remembered_thinking must not reset session variant when no preference is saved"
     );
     while let Ok(job) = jobs_rx.try_recv() {
         assert!(
@@ -1958,10 +1939,6 @@ fn sync_remembered_thinking_preserves_session_variant_without_valid_saved_overri
             .as_str()
             .is_some_and(|name| name.contains("high")),
         "thinking trigger must fall back to session variant 'high' for stale saved variant: {trigger}"
-    );
-    assert!(
-        !super::view::sync_remembered_thinking(&mut rt.state),
-        "sync_remembered_thinking must not reset session variant for stale saved variant"
     );
     while let Ok(job) = jobs_rx.try_recv() {
         assert!(
