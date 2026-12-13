@@ -95,9 +95,7 @@ pub fn can_send(s: &State) -> bool {
         && !command_held_inner(s, false)
         && !workspace::prompt_receipts_full(s)
         && payload_ready
-        && (stream_disconnected
-            || s.composer.shell_mode
-            || !crate::composer::view::awaiting_inherited_thinking(s))
+        && (s.composer.shell_mode || !crate::composer::view::awaiting_inherited_thinking(s))
         && s.commands.as_ref().is_some_and(|tx| !tx.is_closed())
         && s.agent
             .as_ref()

@@ -159,6 +159,8 @@ pub(crate) fn awaiting_inherited_thinking(s: &State) -> bool {
         return false;
     }
     agent.thinking_read_pending()
+        || (s.stream_offline
+            && desired_thinking_variant(s, agent).as_deref() != model_variant(reference))
 }
 
 pub(crate) fn sync_remembered_thinking(s: &mut State) -> bool {

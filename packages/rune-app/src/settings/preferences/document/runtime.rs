@@ -98,6 +98,8 @@ impl Document {
                             self.write.requested.insert(choice, value.clone());
                             self.write.uncertain.insert(choice, value.clone());
                         }
+                    } else if choice == Choice::ThinkingSelections {
+                        self.write.uncertain.insert(choice, value.clone());
                     } else if self.write.requested.get(&choice) == Some(value)
                         && !self.write.pending.contains(&choice)
                     {
@@ -181,6 +183,23 @@ impl Document {
                         self.write.requested.insert(choice, value);
                         self.write.failed.insert(choice);
                         self.notification_failure |= !choice.has_dedicated_error();
+                    }
+                } else if choice == Choice::ThinkingSelections
+                    && self.write.pending.contains(&choice)
+                {
+                    if let (
+                        ChoiceValue::ThinkingSelections(sent),
+                        Some(ChoiceValue::ThinkingSelections(next)),
+                    ) = (value, self.write.requested.get(&choice))
+                    {
+                        let remaining = ChoiceValue::ThinkingSelections(
+                            sent.into_iter()
+                                .filter(|(k, _)| !next.contains_key(k))
+                                .collect(),
+                        );
+                        self.notification_failure |= !snapshot
+                            .as_ref()
+                            .is_some_and(|data| choice.confirmed(&remaining, data));
                     }
                 } else if self.write.requested.get(&choice) == Some(&value)
                     && !self.write.pending.contains(&choice)

@@ -197,7 +197,9 @@ fn settle_ready(s: &mut State, tx: &mut Tx) -> bool {
         || s.agent
             .as_ref()
             .is_some_and(|a| a.blocks_prompt(stream_disconnected));
-    if waiting_on_transient {
+    if waiting_on_transient
+        || (!s.composer.shell_mode && super::view::awaiting_inherited_thinking(s))
+    {
         return false;
     }
     if !s.composer.shell_mode
