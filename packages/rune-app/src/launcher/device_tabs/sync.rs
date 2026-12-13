@@ -100,6 +100,8 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
     }
     let mut patch = json!({});
+    #[cfg(target_arch = "wasm32")]
+    let first_snapshot = h.open.is_none();
     if publish_open
         && let Some(ui) = &s.workspace
         && let Some(server) = host.client.server_identity()
@@ -145,6 +147,14 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let (out, rx) = bounded(1);
     h.flight = Some(rx);
     let wake = l.wake.clone();
+    #[cfg(target_arch = "wasm32")]
+    let known = s
+        .settings
+        .shared
+        .borrow()
+        .saved(Owner::State)
+        .and_then(|state| state["deviceTabs"]["mobile"]["trackedPages"].as_object())
+        .cloned();
     crate::platform::spawn(async move {
         #[cfg(target_arch = "wasm32")]
         if patch.get("windows").is_some() {
@@ -152,14 +162,29 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             if let Ok(value) = crate::platform::storage::register_page(page).await
                 && let Some(partition) = value.as_string()
             {
-                patch["windows"][page]["partition"] = partition.into();
+                // Retire missing pages in the same merge that adds the new one.
+                // At capacity even a single intervening write can evict a live sibling.
+                let peers = if first_snapshot {
+                    let Ok(state) = Owner::State.read(&host).await else {
+                        let _ = out.send(PatchOutcome::Uncertain).await;
+                        wake();
+                        return;
+                    };
+                    state["deviceTabs"]["mobile"]["trackedPages"]
+                        .as_object()
+                        .cloned()
+                } else {
+                    known
+                };
+                patch["windows"][page]["partition"] = json!(partition);
+                if let Some(peers) = peers {
+                    retire_pages(&mut patch["windows"], page, &partition, peers).await;
+                }
             }
         }
         let result = Owner::State
             .patch(&host, &json!({"deviceTabs":{(id):patch}}), false)
             .await;
-        #[cfg(target_arch = "wasm32")]
-        let result = reconcile_pages(&host, result).await;
         let _ = out.send(result).await;
         wake();
     });
@@ -167,41 +192,28 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn reconcile_pages(host: &crate::backend::Backend, result: PatchOutcome) -> PatchOutcome {
-    let PatchOutcome::Applied(state) = &result else {
-        return result;
-    };
-    let Some(peers) = state["deviceTabs"]["mobile"]["trackedPages"].as_object() else {
-        return result;
-    };
-    let page = crate::platform::storage::tab_publisher(&host.client_id);
-    let Some(partition) = peers.get(page).filter(|v| v.is_string()) else {
-        return result;
-    };
-    if peers.len() < 2 {
-        return result;
+async fn retire_pages(
+    windows: &mut Value,
+    page: &str,
+    partition: &str,
+    peers: serde_json::Map<String, Value>,
+) {
+    if !peers
+        .iter()
+        .any(|(id, owner)| id != page && owner == partition)
+    {
+        return;
     }
     let Ok(live) = crate::platform::storage::live_pages().await else {
-        return result;
+        return;
     };
     let live = js_sys::Array::from(&live);
     if !live.includes(&page.into(), 0) {
-        return result;
+        return;
     }
-    let mut windows = serde_json::Map::new();
     for (id, owner) in peers {
         if owner == partition && !live.includes(&id.as_str().into(), 0) {
-            windows.insert(id.clone(), json!({"closed":true,"open":[]}));
+            windows[id] = json!({"closed":true,"open":[]});
         }
     }
-    if windows.is_empty() {
-        return result;
-    }
-    Owner::State
-        .patch(
-            host,
-            &json!({"deviceTabs":{"mobile":{"windows":windows}}}),
-            false,
-        )
-        .await
 }

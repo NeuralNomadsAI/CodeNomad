@@ -7,23 +7,44 @@ fn page_id(id: &str) -> bool {
 
 pub(super) fn admit_window(snapshot: &mut Value) -> bool {
     let Some(windows) = snapshot.get_mut("windows") else { return true };
-    let Some(windows) = windows.as_object_mut().filter(|w| (1..=crate::events::DEVICE_STREAMS).contains(&w.len()))
+    let Some(windows) = windows.as_object_mut().filter(|w| (1..=crate::events::DEVICE_STREAMS + 1).contains(&w.len()))
     else {
         return false;
     };
-    let batch = windows.len() > 1;
+    if windows.values().filter(|w| w["closed"] != true).count() > 1 {
+        return false;
+    }
     for (id, window) in windows {
         if !page_id(id)
             || window.get("partition").is_some_and(|v| !v.as_str().is_some_and(page_id))
             || !window["open"].is_array()
             || window.get("closed").is_some_and(|v| v != true)
-            || (batch && window["closed"] != true)
         {
             return false;
         }
         window["time"] = json!(chrono::Utc::now().timestamp_millis());
     }
     true
+}
+
+#[test]
+fn replacement_retires_stale_page_before_evicting_any_live_page() {
+    let key = |n: usize| format!("rune-{n:032x}");
+    let count = crate::events::DEVICE_STREAMS;
+    let mut state = json!({});
+    for i in 0..count {
+        state["windows"][key(i)] = json!({"time":i,"open":[{"key":i.to_string()}]});
+    }
+    let mut patch = json!({"windows":{
+        (key(count-1)):{"closed":true,"open":[]},
+        (key(count)):{"open":[{"key":"new"}]}
+    }});
+    assert!(admit_window(&mut patch));
+    let mut next = super::document::merge(&state, &patch);
+    compact_windows(&mut next);
+    let live = &next["windows"];
+    assert_eq!(live[key(0)]["open"][0]["key"], "0");
+    assert_eq!(live[key(count)]["open"][0]["key"], "new");
 }
 
 pub(super) fn compact_windows(snapshot: &mut Value) {

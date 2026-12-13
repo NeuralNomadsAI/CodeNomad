@@ -12,6 +12,7 @@ test('paired phone can sync only its own synthetic folder',()=>{
   const p=workspacePolicy({origin,project,mobilePreferences:true})
   const allows=deviceTabs=>p.allows('PATCH','/api/storage/state/ui',{deviceTabs})
   assert(allows({mobile:snapshot}))
+  assert(allows({mobile:{...snapshot,windows:{...snapshot.windows,['rune-'+'c'.repeat(32)]:{closed:true,open:[]}}}}))
   assert(!allows({mobile:snapshot,computer:snapshot}))
   assert(allows({mobile:{windows:{[page]:{closed:true,open:[]}}}}))
   assert(!allows({mobile:{...snapshot,windows:{[page]:{open:[{...folder,path:'/other'}]}}}}))

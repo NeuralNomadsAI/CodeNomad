@@ -177,11 +177,11 @@ function mobileTabs(body,project){
     Object.keys(row).every(k=>['key','path','profile','server','sidecar','time','name'].includes(k))
   if('windows' in snapshot){
     const windows=Object.entries(snapshot.windows??{})
-    if(!windows.length||windows.length>8||!windows.every(([id])=>/^rune-[a-f0-9]{32}$/.test(id)))return false
-    if(windows.every(([,page])=>page?.closed===true&&Array.isArray(page.open)&&!page.open.length&&Object.keys(page).length===2))
-      return Object.keys(snapshot).length===1
-    if(windows.length!==1)return false
-    const page=windows[0][1]
+    if(!windows.length||windows.length>9||!windows.every(([id])=>/^rune-[a-f0-9]{32}$/.test(id)))return false
+    const active=windows.filter(([,page])=>!(page?.closed===true&&Array.isArray(page.open)&&!page.open.length&&Object.keys(page).length===2))
+    if(!active.length)return Object.keys(snapshot).length===1
+    if(active.length!==1)return false
+    const page=active[0][1]
     if(!Array.isArray(page?.open)||!page.open.every(folder))return false
     if(!Object.keys(page).every(k=>k==='open'||(k==='partition'&&/^rune-[a-f0-9]{32}$/.test(page.partition))))return false
   }
