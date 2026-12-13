@@ -357,6 +357,7 @@ impl OneTimeController {
         form.profiles = None;
         let draft = EditDraft {
             form,
+            initial_title: title.to_owned(),
             initial: None,
             coordinator: String::new(),
             project_id: project_id.to_owned(),

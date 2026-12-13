@@ -523,7 +523,9 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         .await;
 
         let Some(Mode::Edit(edit)) = &mut panel.one_time.mode else { panic!() };
-        assert!(edit.build_request().unwrap().launch.is_none());
+        let unchanged = edit.build_request().unwrap();
+        assert!(unchanged.launch.is_none());
+        assert!(unchanged.title.is_none());
         assert!(!edit.can_enable());
         edit.form.title = TextEdit::new("Updated title");
         edit.form.template = Template::Debug;

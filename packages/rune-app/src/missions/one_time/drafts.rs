@@ -285,6 +285,7 @@ impl CreateDraft {
 
 pub(in crate::missions) struct EditDraft {
     pub(in crate::missions) form: CreateDraft,
+    pub(super) initial_title: String,
     pub(in crate::missions) initial: Option<codenomad_client::missions::EditConfiguration>,
     pub(in crate::missions) coordinator: String,
     pub(in crate::missions) project_id: String,
@@ -308,10 +309,14 @@ impl EditDraft {
         self.form.template = header.template();
         self.form.profiles = header.profiles().as_ref().map(from_wire_profiles);
         self.form.profiles_custom = self.form.profiles.is_some();
+        self.initial_title = self
+            .initial
+            .as_ref()
+            .and_then(|cfg| cfg.title.clone())
+            .or_else(|| header.title.clone().filter(|title| !title.is_empty()))
+            .unwrap_or_else(|| header.excerpt.clone());
+        self.form.title = TextEdit::new(&self.initial_title);
         if let Some(cfg) = &self.initial {
-            if let Some(title) = &cfg.title {
-                self.form.title = TextEdit::new(title);
-            }
             self.form.parent_id = cfg.parent_id.clone();
             self.form.start_on_creation = matches!(cfg.status.as_str(), "idle" | "running");
             self.form.calendar = cfg.launch.as_ref().map(|launch| {
@@ -342,7 +347,8 @@ impl EditDraft {
         let mut req = UpdateMissionRequest {
             request_id: form.request_id.clone(),
             expected_revision: self.expected_revision,
-            title: Some(form.title.text.trim().to_owned()),
+            title: (form.title.text != self.initial_title)
+                .then(|| form.title.text.trim().to_owned()),
             template: Some(form.template),
             profiles: Some(form.wire_profiles().unwrap_or_default()),
             objective: form.objective.text.trim().to_owned(),

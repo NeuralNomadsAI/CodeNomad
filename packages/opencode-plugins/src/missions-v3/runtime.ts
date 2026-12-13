@@ -421,9 +421,13 @@ export class MissionRuntimeV3 {
       )
       for (const changed of changedDocs) {
         this.emit(changed)
-        if (changed.autonomy?.waiting?.includes(updated.id)) await this.autonomy.childChanged(changed.id)
+        if (changed.id !== updated.parentID && changed.autonomy?.waiting?.includes(updated.id)) {
+          await this.autonomy.childChanged(changed.id)
+        }
       }
-      const doc = await this.native.syncAutomations(updated, previousSchedules)
+      const ready = input.scheduleEnabled ? await this.ensureCalendarCoordinator(updated) : updated
+      const doc = await this.native.syncAutomations(ready, previousSchedules)
+      if (doc.sessionID !== updated.sessionID) await this.syncParentNode(doc, this.now())
       this.emit(doc)
       if (doc.parentID && (input.schedules !== undefined || input.scheduleEnabled !== undefined)) {
         await this.autonomy.childChanged(doc.parentID)

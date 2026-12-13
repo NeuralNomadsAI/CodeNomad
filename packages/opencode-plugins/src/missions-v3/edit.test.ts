@@ -2,6 +2,22 @@ import assert from "node:assert/strict"
 import { it } from "node:test"
 import { createMockPluginHarness } from "./test-harness"
 
+it("enabling a migrated calendar restores its missing conversation before registering the schedule", async () => {
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true })
+  try {
+    const m = await h.callRpc("create", { title: "Check", objective: "Verify", schedules: [
+      { id: "s", name: "Daily", kind: "mission", enabled: true, trigger: { type: "every", every: "1 day" } },
+    ] })
+    await h.callRpc("control", { missionID: m.id, action: "pause" })
+    const key = [...h.storageData.keys()].find(k => k.endsWith(`/${m.id}`))!
+    const { sessionID, ...paused } = h.storageData.get(key) as Record<string, string>
+    h.storageData.set(key, { ...paused, migrationCalendarDirectory: "/repo/demo" })
+    const saved = await h.callRpc("update", { missionID: m.id, scheduleEnabled: true })
+    assert.ok(saved.sessionID && saved.sessionID !== sessionID)
+    assert.equal(h.automations.get(saved.schedules[0].automationID)?.sessionID, saved.sessionID)
+  } finally { await h.dispose() }
+})
+
 it("edits the existing coordinator and schedule together without restarting or replacing the Mission", async () => {
   const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true })
   try {
