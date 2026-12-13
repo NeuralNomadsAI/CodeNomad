@@ -323,12 +323,14 @@ pub fn link_button<S: 'static>(
 
 pub fn columns(stacked: bool, stacked_metrics: StackedMetrics, left: El, right: El) -> El {
     if stacked {
-        let browse = left.h(stacked_metrics.browse_height.unwrap_or(PANEL_MIN_HEIGHT));
+        let browse = left.h(stacked_metrics
+            .browse_height
+            .unwrap_or(PANEL_MIN_HEIGHT.max(stacked_metrics.browse_min)));
         let recent = right.h(stacked_metrics.recent_height.unwrap_or(PANEL_MIN_HEIGHT));
         col()
             .key(stacked::STACKED_COLUMNS_KEY)
             .full_width()
-            .min_h(stacked::stacked_main_min_height())
+            .min_h(stacked_metrics.stacked_min())
             .separate(Space::Md)
             .instant_changes()
             .child(browse)
@@ -337,7 +339,7 @@ pub fn columns(stacked: bool, stacked_metrics: StackedMetrics, left: El, right: 
         row()
             .key("launcher-home-columns-desktop")
             .full_width()
-            .min_h(PANEL_MIN_HEIGHT)
+            .min_h(PANEL_MIN_HEIGHT.max(stacked_metrics.browse_min))
             .separate(Space::Md)
             .instant_changes()
             .child(col().grow(1.0).shrink().min_w(0.0).child(left.remaining()))

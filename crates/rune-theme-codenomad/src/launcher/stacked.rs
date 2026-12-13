@@ -14,15 +14,19 @@ pub(crate) const STATUS_KEY: &str = "launcher-home-status";
 pub(crate) const FOOTER_KEY: &str = "launcher-home-footer";
 pub(crate) const STACKED_COLUMNS_KEY: &str = "launcher-home-columns-stacked";
 
-/// Mirrors `min-height: 33rem` (two `16rem` panels plus the `Space::Md` gap) in `folder-home.css`.
-pub(crate) fn stacked_main_min_height() -> f32 {
-    PANEL_MIN_HEIGHT * 2.0 + tokens(dark()).space(Space::Md).px()
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StackedMetrics {
     pub browse_height: Option<f32>,
     pub recent_height: Option<f32>,
+    pub(super) browse_min: f32,
+}
+
+impl StackedMetrics {
+    pub(super) fn stacked_min(&self) -> f32 {
+        self.browse_min.max(PANEL_MIN_HEIGHT)
+            + PANEL_MIN_HEIGHT
+            + tokens(dark()).space(Space::Md).px()
+    }
 }
 
 fn finite_non_negative(value: f32) -> Option<f32> {
@@ -38,7 +42,7 @@ fn measured_height<S>(cx: &Cx<S>, key: &str) -> Option<f32> {
         .and_then(|size| finite_non_negative(size[1]))
 }
 
-fn measured_card_natural<S>(cx: &Cx<S>, card_key: &str, has_footer: bool) -> Option<f32> {
+fn measured_card<S>(cx: &Cx<S>, card_key: &str, has_footer: bool) -> Option<(f32, f32)> {
     // Read every key unconditionally so Rune registers all watches on the first pass.
     let header = measured_height(cx, &format!("{card_key}-header"));
     let toolbar = measured_height(cx, &format!("{card_key}-toolbar")).unwrap_or(0.0);
@@ -49,7 +53,8 @@ fn measured_card_natural<S>(cx: &Cx<S>, card_key: &str, has_footer: bool) -> Opt
         Some(0.0)
     };
     // Card::canvas() adds a 1px top and 1px bottom border via border_layout().
-    Some((header? + toolbar + content? + footer? + 2.0).ceil())
+    let fixed = header? + toolbar + footer? + 2.0;
+    Some((fixed, (fixed + content?).ceil()))
 }
 
 /// Allocates stacked Browse and Recent panel heights like CSS Grid
@@ -88,12 +93,21 @@ pub fn measure_stacked<S>(
     browse_has_footer: bool,
     pressed_browse_height: Option<f32>,
 ) -> StackedMetrics {
+    // Approval, TLS and validation controls can expand the toolbar. Keep at least one
+    // machine reachable and let the outer Home viewport handle very short windows.
+    let browse = measured_card(cx, BROWSE_CARD_KEY, browse_has_footer);
+    let first_row = measured_height(cx, "browse-row").or(measured_height(cx, "browse"));
+    let mut metrics = StackedMetrics {
+        browse_min: browse.map_or(0.0, |(fixed, _)| {
+            (fixed + first_row.unwrap_or_default()).ceil()
+        }),
+        ..Default::default()
+    };
     if !stacked {
-        return StackedMetrics::default();
+        return metrics;
     }
     let gap = tokens(dark()).space(Space::Md).px();
     let pad_y = gap;
-    let min_main_h = PANEL_MIN_HEIGHT * 2.0 + gap;
     // Measure the outer viewport and non-main shell chrome unconditionally so the stacked
     // budget never depends on the previous frame's fixed panel heights (no shrink ratchet).
     let viewport_h = measured_height(cx, VIEWPORT_KEY);
@@ -101,18 +115,17 @@ pub fn measure_stacked<S>(
     let hero_h = measured_height(cx, HERO_KEY);
     let status_h = measured_height(cx, STATUS_KEY);
     let footer_h = measured_height(cx, FOOTER_KEY);
-    let browse_nat = measured_card_natural(cx, BROWSE_CARD_KEY, browse_has_footer);
-    let recent_nat = measured_card_natural(cx, RECENT_CARD_KEY, false);
-    let (Some(viewport_h), Some(hero_h), Some(browse_nat), Some(recent_nat)) =
-        (viewport_h, hero_h, browse_nat, recent_nat)
+    let recent = measured_card(cx, RECENT_CARD_KEY, false);
+    let (Some(viewport_h), Some(hero_h), Some((_, browse_nat)), Some((_, recent_nat))) =
+        (viewport_h, hero_h, browse, recent)
     else {
-        return StackedMetrics::default();
+        return metrics;
     };
     let mut chrome_h = pad_y * 2.0 + hero_h + gap;
     for optional_h in [actions_h, status_h, footer_h].into_iter().flatten() {
         chrome_h += optional_h + gap;
     }
-    let main_budget = (viewport_h - chrome_h).max(0.0).max(min_main_h);
+    let main_budget = (viewport_h - chrome_h).max(metrics.stacked_min());
     let (browse_h, recent_h) = solve_stacked_heights(
         main_budget,
         gap,
@@ -120,10 +133,10 @@ pub fn measure_stacked<S>(
         recent_nat,
         pressed_browse_height,
     );
-    StackedMetrics {
-        browse_height: Some(browse_h),
-        recent_height: Some(recent_h),
-    }
+    let browse_h = browse_h.max(metrics.browse_min);
+    metrics.browse_height = Some(browse_h);
+    metrics.recent_height = Some(recent_h.min((main_budget - gap - browse_h).max(0.0)));
+    metrics
 }
 
 #[cfg(test)]
@@ -168,6 +181,7 @@ mod tests {
 
     struct LayoutFixture {
         browse_rows: usize,
+        toolbar_height: Option<f32>,
         recent_rows: usize,
         pressed_browse: Option<f32>,
         status_height: Option<f32>,
@@ -176,7 +190,12 @@ mod tests {
     fn rows_body(prefix: &str, count: usize, row_h: f32) -> rune::El {
         let mut list = col().w_full();
         for i in 0..count {
-            list = list.child(el().key(format!("{prefix}-{i}")).w_full().h(row_h));
+            let key = if i == 0 {
+                prefix.to_owned()
+            } else {
+                format!("{prefix}-{i}")
+            };
+            list = list.child(el().key(key).w_full().h(row_h));
         }
         list
     }
@@ -185,13 +204,14 @@ mod tests {
         let width = launcher::viewport_width(cx, 0.0);
         let stacked = launcher::is_stacked(width);
         let metrics = measure_stacked(cx, stacked, true, state.pressed_browse);
-        let browse = launcher::card(
+        let browse = launcher::card_with_toolbar(
             BROWSE_CARD_KEY,
             "Browse",
             "Browse",
             None,
             None,
-            rows_body("browse-item", state.browse_rows, 36.0),
+            state.toolbar_height.map(|h| el().w_full().h(h)),
+            rows_body("browse", state.browse_rows, 36.0),
             Some(el().w_full().h(36.0)),
             true,
         );
@@ -230,6 +250,7 @@ mod tests {
         let mut rt = Runtime::new(
             LayoutFixture {
                 browse_rows: 1,
+                toolbar_height: None,
                 recent_rows: 20,
                 pressed_browse: None,
                 status_height: None,
@@ -263,21 +284,32 @@ mod tests {
             browse_tall[3] < 450.0,
             "tall Browse must stay viewport-bounded instead of expanding unboundedly: {browse_tall:?}"
         );
-        let first_before = rect_of(&rt, "browse-item-0")[1];
+        let first_before = rect_of(&rt, "browse")[1];
         rt.wheel(
             browse_tall[0] + browse_tall[2] * 0.5,
             browse_tall[1] + browse_tall[3] * 0.5,
             -200.0,
         );
         rt.frame(0.02);
-        let first_after = rect_of(&rt, "browse-item-0")[1];
+        let first_after = rect_of(&rt, "browse")[1];
         assert!(
             first_after < first_before - 10.0,
             "tall stacked Browse must scroll internally: {first_before} -> {first_after}"
         );
 
+        // A multi-line device approval prompt still leaves one full machine row.
+        rt.update(|s, _| s.toolbar_height = Some(210.0));
+        rt.frame(0.02);
+        rt.frame(0.02);
+        assert!(rect_of(&rt, "launcher-browse-card-scroll")[3] >= 36.0);
+        let footer = rect_of(&rt, "launcher-browse-card-footer");
+        assert!(footer[1] + footer[3] <= rect_of(&rt, RECENT_CARD_KEY)[1]);
+
         // Wide viewport keeps equal-height side-by-side panels.
-        rt.update(|s, _| s.browse_rows = 1);
+        rt.update(|s, _| {
+            s.browse_rows = 1;
+            s.toolbar_height = None;
+        });
         rt.set_viewport((1280.0, 850.0), 1.0);
         rt.frame(0.02);
         let wide_browse = rect_of(&rt, BROWSE_CARD_KEY);
@@ -298,6 +330,7 @@ mod tests {
         let mut rt = Runtime::new(
             LayoutFixture {
                 browse_rows: 1,
+                toolbar_height: None,
                 recent_rows: 20,
                 pressed_browse: None,
                 status_height: None,
