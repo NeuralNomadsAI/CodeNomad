@@ -290,7 +290,7 @@ export class MissionAutonomy {
     await withMissionLifecycleLock(this.store.projectToken, id, async () => {
       const doc = await this.store.get(id)
       const state = doc?.autonomy
-      if (!doc || !state || state.phase === "budget" || doc.status !== "running" || doc.sessionID !== sid || created < state.since || this.signal?.aborted) return
+      if (!doc || !state || state.phase === "budget" || doc.status !== "running" || doc.sessionID !== sid || created < Math.max(state.since, doc.runs.at(-1)?.startedAt ?? 0) || this.signal?.aborted) return
       if (event === "quota" && state.attempts < 3) {
         const retryAt = this.now() + 60_000 * 4 ** state.attempts
         this.schedule(await this.save(doc, { ...state, phase: "quota", attempts: state.attempts + 1, retryAt }))

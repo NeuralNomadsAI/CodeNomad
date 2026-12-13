@@ -104,6 +104,32 @@ export async function settleIdlePassLocked(
 }
 
 /**
+ * Clears `autonomy.since` when a launch's opening prompt was interrupted by plugin disposal, so an in-process
+ * replacement plugin reconciles and wakes the pass instead of assuming the disposed instance still owns it.
+ */
+export function markLaunchPending(
+  ctx: Pick<ScheduleTickContext, "store">, missionID: string, runID: string | undefined,
+): Promise<void> {
+  return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
+    const current = await ctx.store.get(missionID)
+    const run = current?.runs.at(-1)
+    if (
+      current?.status !== "running"
+      || !current.autonomy
+      || current.autonomy.phase !== "working"
+      || current.autonomy.turns !== 0
+      || run?.status !== "running"
+      || (runID !== undefined && run.id !== runID)
+    ) return
+    await ctx.store.update(missionID, undefined, cur =>
+      cur.status === "running" && cur.autonomy?.phase === "working" && cur.autonomy.turns === 0 && cur.runs.at(-1)?.id === run.id
+        ? { ...cur, autonomy: { ...cur.autonomy, since: 0 } }
+        : cur,
+    )
+  })
+}
+
+/**
  * A launch for which OpenCode refused both the goal command and the opening prompt runs nothing: it fails at once,
  * and a programmed Mission waits for its next launch. Only that launch's run is closed, and its schedule records it.
  */
@@ -298,7 +324,10 @@ async function runScheduleTickLocked(
     // A queued goal runs the pass even without its brief, and the pass then settles at idle: only a launch with
     // nothing delivered fails at once.
     if (!(await ctx.native.promptSession(mission.sessionID, text)) && !transition.armed) {
-      if (ctx.native.isAborted()) return { outcome: "fired", runID }
+      if (ctx.native.isAborted()) {
+        await markLaunchPending(ctx, mission.id, runID)
+        return { outcome: "fired", runID }
+      }
       await failUndeliveredLaunch(ctx, mission.id, runID, ctx.now(), scheduleID)
       return { outcome: "failed", reason: "not-delivered", runID }
     }

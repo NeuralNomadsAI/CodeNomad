@@ -442,24 +442,25 @@ it("disposing the plugin mid-wake or mid-launch leaves a running scheduled pass 
         const stored = [...h.storageData.values()].find(d => (d as any)?.id === m.id) as any
         assert.equal(stored.status, "running")
         assert.equal(stored.autonomy.phase, "working")
+        assert.equal(stored.autonomy.since, 0)
         assert.equal(stored.runs.at(-1).status, "running")
         assert.equal(stored.schedules[0].lastOutcome, "fired")
-        continue
+      } else {
+        assert.equal((await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)).outcome, "fired")
+        now += 10
+        h.sessions.get(m.sessionID)!.time = { idle: DateTime.makeUnsafe(now) }
+        now += 10
+        const waking = Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID, background: [] }))
+        await waitUntil(() => entered)
+        await h.dispose()
+        await waking
+        const stored = [...h.storageData.values()].find(d => (d as any)?.id === m.id) as any
+        assert.equal(stored.status, "running", `stage=${stage}`)
+        assert.equal(stored.autonomy.phase, "working", `stage=${stage}`)
+        assert.equal(stored.autonomy.turns, 0, `stage=${stage}`)
+        assert.equal(stored.runs.at(-1).status, "running", `stage=${stage}`)
       }
-      assert.equal((await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)).outcome, "fired")
-      now += 10
-      h.sessions.get(m.sessionID)!.time = { idle: DateTime.makeUnsafe(now) }
-      now += 10
-      const waking = Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID, background: [] }))
-      await waitUntil(() => entered)
-      await h.dispose()
-      await waking
-      const stored = [...h.storageData.values()].find(d => (d as any)?.id === m.id) as any
-      assert.equal(stored.status, "running", `stage=${stage}`)
-      assert.equal(stored.autonomy.phase, "working", `stage=${stage}`)
-      assert.equal(stored.autonomy.turns, 0, `stage=${stage}`)
-      assert.equal(stored.runs.at(-1).status, "running", `stage=${stage}`)
-      // An in-process Location reload must still see idleAt > since and wake the pass once.
+      // An in-process Location reload must recover the interrupted launch/wake once without stranding.
       const replacement = await createMockPluginHarness({
         autonomous: true, storageData: h.storageData, sessions: h.sessions, now: () => now,
       })
@@ -471,4 +472,34 @@ it("disposing the plugin mid-wake or mid-launch leaves a running scheduled pass 
       } finally { await replacement.dispose() }
     } finally { await h.dispose() }
   }
+})
+
+it("disposing the plugin mid-resume restores the paused parent without mutating descendants", async () => {
+  let hangResume = false
+  let entered = false
+  const h = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    failPrompt: () => {
+      if (!hangResume) return false
+      entered = true
+      return "hang"
+    },
+  })
+  try {
+    const root = await h.callRpc("create", { title: "Root", objective: "Check" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "Child", objective: "Check" })
+    await h.callRpc("control", { missionID: root.id, action: "pause" })
+    hangResume = true
+    const resuming = h.callRpc("control", { missionID: root.id, action: "resume" })
+    await waitUntil(() => entered)
+    await h.dispose()
+    await resuming
+    const storedRoot = [...h.storageData.values()].find(d => (d as any)?.id === root.id) as any
+    const storedChild = [...h.storageData.values()].find(d => (d as any)?.id === child.id) as any
+    assert.equal(storedRoot.status, "paused")
+    assert.equal(storedRoot.autonomy.phase, "interrupted")
+    assert.equal(storedChild.status, "paused")
+    assert.equal(storedChild.autonomy.phase, "interrupted")
+  } finally { await h.dispose() }
 })

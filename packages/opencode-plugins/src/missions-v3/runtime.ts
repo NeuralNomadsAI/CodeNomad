@@ -15,7 +15,7 @@ import { withMissionLifecycleLock } from "./runtime-locks"
 import { MissionAutonomy, newPass } from "./autonomy"
 import { getPlaybook } from "./playbooks"
 import {
-  closeIdlePass, failUndeliveredLaunch, idlePassEnd, isScheduledPass, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult,
+  closeIdlePass, failUndeliveredLaunch, idlePassEnd, isScheduledPass, markLaunchPending, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult,
 } from "./runtime-schedule"
 import {
   MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
@@ -339,7 +339,10 @@ export class MissionRuntimeV3 {
       await this.native.applyExecution(created.sessionID, created.profiles?.coordinator)
       // A queued goal runs the Mission even without its brief: only a start with nothing delivered fails.
       if (!(await this.native.promptSession(created.sessionID, buildOpeningPrompt(created))) && !goalQueued) {
-        if (this.isAborted()) return created
+        if (this.isAborted()) {
+          await markLaunchPending(this.passContext, created.id, created.runs.at(-1)?.id)
+          return (await this.store.get(created.id)) ?? created
+        }
         await failUndeliveredLaunch(this.passContext, created.id, created.runs.at(-1)?.id, this.now())
         return (await this.store.get(created.id)) ?? created
       }
@@ -708,7 +711,9 @@ export class MissionRuntimeV3 {
 
     if (action === "resume") {
       for (const node of treeTopDown) {
+        if (this.isAborted()) break
         await withMissionLifecycleLock(this.store.projectToken, node.id, async () => {
+          if (this.isAborted()) return
           const latest = await this.store.get(node.id)
           if (!latest || latest.status !== "paused") return
           if (node.id !== missionID && latest.parentID && (await this.store.get(latest.parentID))?.status === "paused") return
@@ -728,7 +733,13 @@ export class MissionRuntimeV3 {
               this.autonomy.track(updated)
               await this.native.applyExecution(updated.sessionID!, updated.profiles?.coordinator)
               if (!await this.native.promptSession(updated.sessionID!, buildOpeningPrompt(updated, "Resume"))) {
-                if (this.isAborted()) return
+                if (this.isAborted()) {
+                  updated = await this.store.update(updated.id, undefined, cur => ({
+                    ...cur, status: "paused", ...(latest.autonomy ? { autonomy: latest.autonomy } : {}),
+                  }))
+                  await this.syncParentNode(updated, ts)
+                  return
+                }
                 updated = await this.store.update(updated.id, undefined, cur => ({
                   ...cur, status: "paused", autonomy: { ...cur.autonomy!, phase: "error" },
                 }))
@@ -780,7 +791,10 @@ export class MissionRuntimeV3 {
     if (startResult.mission.sessionID) {
       await this.native.applyExecution(startResult.mission.sessionID, startResult.mission.profiles?.coordinator)
       if (!(await this.native.promptSession(startResult.mission.sessionID, buildOpeningPrompt(startResult.mission))) && !startGoalQueued) {
-        if (this.isAborted()) return { affectedIDs: [startResult.mission.id], mission: startResult.mission }
+        if (this.isAborted()) {
+          await markLaunchPending(this.passContext, startResult.mission.id, startResult.mission.runs.at(-1)?.id)
+          return { affectedIDs: [startResult.mission.id], mission: (await this.store.get(startResult.mission.id)) ?? startResult.mission }
+        }
         await failUndeliveredLaunch(this.passContext, startResult.mission.id, startResult.mission.runs.at(-1)?.id, this.now())
         return { affectedIDs: [startResult.mission.id], mission: (await this.store.get(startResult.mission.id)) ?? startResult.mission }
       }
