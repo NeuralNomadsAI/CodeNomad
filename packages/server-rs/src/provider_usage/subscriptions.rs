@@ -102,7 +102,7 @@ fn credit_amount(n: f64) -> String {
     } else {
         formatted.as_str()
     };
-    if trimmed.is_empty() || trimmed == "-" { "0".into() } else { trimmed.into() }
+    if matches!(trimmed, "" | "-" | "-0") { "0".into() } else { trimmed.into() }
 }
 
 pub async fn codex(http: &Http, token: &str, account: &str) -> Quota {
