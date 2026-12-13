@@ -13,7 +13,10 @@ pub(crate) fn open_recent_sidecar(s: &mut crate::State, sidecar: SideCar, tx: &m
     if !sidecar.status.is_running() {
         return;
     }
-    let Some(l) = s.screen.launcher() else { return };
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    l.device_tabs.cancel_open();
     if l.saved_server.is_some() {
         if let Some(backend) = browsed_server(l).cloned() {
             open_remote_sidecar(s, sidecar, backend, tx);
@@ -41,10 +44,8 @@ pub(crate) fn open_remote_sidecar(
 }
 
 pub(crate) fn remember(s: &mut crate::State, backend: Backend, id: &str) {
-    if backend.client.relayed()
-        && let Some(l) = s.screen.launcher_mut()
-    {
-        super::remote_recents::record(l, backend, id, Some(super::recent::now_epoch_ms()));
+    if backend.client.relayed() {
+        super::device_tabs::remember_sidecar(s, Some(&backend), id, super::recent::now_epoch_ms());
     }
 }
 
@@ -129,6 +130,11 @@ pub(crate) fn items(l: &Launcher) -> &[SideCar] {
     } else {
         &[]
     }
+}
+
+pub(super) fn loaded(l: &Launcher) -> bool {
+    l.remote_sidecars.generation == Some(l.connection_generation)
+        && l.remote_sidecars.refresh.next_read.is_some()
 }
 
 pub(super) fn poll(

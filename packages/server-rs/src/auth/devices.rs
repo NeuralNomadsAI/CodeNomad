@@ -249,6 +249,13 @@ pub async fn sweep(app: Shared, stop: CancellationToken) {
     }
 }
 impl Devices {
+    pub(crate) fn paired_name(&self, id: Uuid) -> Option<&str> {
+        if self.disabled_by_admin || self.revocation_locked {
+            return None;
+        }
+        self.doc.devices.iter().find(|d| d.id == id && !d.server && d.live()).map(|d| d.name.as_str())
+    }
+
     pub fn is_paired(&self, id: Uuid, origin: Option<&str>) -> bool {
         !self.disabled_by_admin
             && !self.revocation_locked
@@ -1070,6 +1077,7 @@ pub async fn revoke(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
     if !persisted {
         return reply(Status::SERVICE_UNAVAILABLE, "Revocation persistence unavailable");
     }
+    crate::settings::forget_device_tabs(&app, id);
     Status::NO_CONTENT.into_response()
 }
 pub async fn exchange(State(app): State<Shared>, Extension(channel): Extension<Channel>, req: Request) -> Response {
@@ -1427,8 +1435,26 @@ mod tests {
             Uuid::parse_str(pub_doc["id"].as_str().unwrap()).unwrap()
         };
         assert_eq!(app.previews.logout_epoch(revoked_id), 0);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/api/storage/state/ui", listener.local_addr().unwrap());
+        let routes = crate::settings::routes()
+            .layer(axum::Extension(crate::auth::remote::BrowserDevice(revoked_id)))
+            .with_state(app.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        let client = reqwest::Client::new();
+        let tabs = json!({"os":"android","open":[{"path":"/project"}]});
+        let response = client.patch(&url).json(&json!({"deviceTabs":{"mobile":tabs}})).send().await.unwrap();
+        assert_eq!(response.status(), Status::OK);
+        let own: Value = client.get(&url).send().await.unwrap().json().await.unwrap();
+        assert_eq!(own["deviceTabs"]["mobile"]["deviceName"], "Phone");
+        let state = || app.settings.owner(crate::settings::Kind::State, "ui");
+        assert_eq!(state()["deviceTabs"][revoked_id.to_string()], tabs);
+        let other = client.patch(&url).json(&json!({"deviceTabs":{"computer":tabs}})).send().await.unwrap();
+        assert!(!other.status().is_success());
+        server.abort();
         let resp = revoke(State(app.clone()), RoutePath(revoked_id.to_string())).await;
         assert_eq!(resp.status(), Status::NO_CONTENT);
+        assert_eq!(state()["deviceTabs"], json!({}));
         assert_eq!(app.previews.logout_epoch(revoked_id), 1);
 
         // 2. At the 32-device cap, an in-memory touch keeps the oldest on disk paired.

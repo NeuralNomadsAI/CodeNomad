@@ -9,6 +9,7 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RecentKind {
+    Device(super::device_tabs::Target),
     Folder,
     SideCar(codenomad_client::sidecars::SideCar),
 }
@@ -26,8 +27,9 @@ pub(crate) struct RecentEntry {
 }
 
 impl RecentEntry {
-    pub(crate) fn is_folder(&self) -> bool {
-        matches!(self.kind, RecentKind::Folder)
+    pub(crate) fn can_seed_clone(&self) -> bool {
+        matches!(&self.kind, RecentKind::Folder)
+            || matches!(&self.kind, RecentKind::Device(t) if !t.sidecar && t.profile.is_empty())
     }
 
     pub(crate) fn row_key(&self) -> String {
@@ -37,6 +39,7 @@ impl RecentEntry {
                 None => recent_row_key(&self.path),
             },
             RecentKind::SideCar(sidecar) => sidecar_row_key(&sidecar.id),
+            RecentKind::Device(t) => format!("device-recent-{}", t.key),
         }
     }
 
@@ -44,6 +47,7 @@ impl RecentEntry {
         match &self.kind {
             RecentKind::Folder => open_badge_key(&self.path),
             RecentKind::SideCar(sidecar) => sidecar_open_badge_key(&sidecar.id),
+            RecentKind::Device(t) => format!("device-open-{}", t.key),
         }
     }
 
@@ -51,6 +55,7 @@ impl RecentEntry {
         match &self.kind {
             RecentKind::Folder => path_menu_key(&self.path),
             RecentKind::SideCar(sidecar) => sidecar_menu_key(&sidecar.id),
+            RecentKind::Device(t) => format!("device-actions-{}", t.key),
         }
     }
 }
@@ -416,6 +421,12 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
         }
     }
 
+    if l.saved_server.is_none() || l.device_tabs.selected.is_some() {
+        if super::device_tabs::paired(l) || l.device_tabs.selected.is_some() {
+            entries.clear();
+        }
+        super::device_tabs::append(s, l, &mut entries, l.device_tabs.selected.as_deref());
+    }
     // Sort newest-accessed entries first; entries without a timestamp preserve insertion order.
     entries.sort_by(|a, b| match (a.last_accessed, b.last_accessed) {
         (Some(ta), Some(tb)) => tb.cmp(&ta),

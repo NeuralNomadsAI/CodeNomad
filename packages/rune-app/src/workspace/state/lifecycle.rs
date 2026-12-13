@@ -464,6 +464,9 @@ pub(in crate::workspace) fn backend_scope(
 }
 
 pub fn opened(s: &mut State, project: &Project) {
+    let recent_name = (!project.temporary)
+        .then(|| crate::launcher::device_tabs::folder_name(s, &project.path))
+        .flatten();
     let (Some(ui), Some(l)) = (&mut s.workspace, s.screen.launcher()) else {
         return;
     };
@@ -493,14 +496,18 @@ pub fn opened(s: &mut State, project: &Project) {
                     .flatten()
             })
         });
-    let initial_name = inherited_name.or_else(|| {
-        if project.temporary {
-            let base = crate::shell::temporary::base_name();
-            Some(temporary::next_temporary_name(ui, &base))
-        } else {
-            None
-        }
-    });
+    let initial_name = recent_name
+        .map_or(inherited_name, |name| {
+            super::tabs::sanitize_project_name(&name)
+        })
+        .or_else(|| {
+            if project.temporary {
+                let base = crate::shell::temporary::base_name();
+                Some(temporary::next_temporary_name(ui, &base))
+            } else {
+                None
+            }
+        });
     let item = &mut ui.entries[ui.active];
     if matches!(&item.saved, Tab::Workspace(w) if same_folder(&w.folder, &project.path) && w.backend_id == backend_id && (backend_id.is_none() || w.server_id == l.server_id))
     {

@@ -81,7 +81,7 @@ Unter Windows setzen Mobilvorgaben in der Vorschau Android-/Chromium-Identität,
 3. Setzen Sie **Protokoll** passend zum Upstream-Dienst und wählen Sie **Präfix-Modus**.
 4. Wählen Sie **SideCar hinzufügen** und dann beim laufenden Dienst **Vorschau öffnen**. [Projekt-Tabs](projects.md#open-project).
 
-Geöffnete SideCars erscheinen unter **Zuletzt verwendete Tabs** des jeweiligen Servers.
+SideCars erscheinen unter **Zuletzt verwendete Tabs** auf dem Gerät, auf dem sie geöffnet wurden, auch wenn sie auf einem gespeicherten Server laufen.
 
 | Auswahl | Exakte Wirkung |
 | --- | --- |

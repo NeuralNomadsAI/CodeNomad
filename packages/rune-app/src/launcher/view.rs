@@ -59,6 +59,46 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
     let trigger_key = format!("{key}:trigger");
 
     let items = match &entry.kind {
+        recent::RecentKind::Device(target) => {
+            if l.device_tabs.selected.is_some() {
+                return (rune::el(), None);
+            }
+            let id = target.key.clone();
+            let mut item = action_menu::Item::new(
+                "remove",
+                t("folderSelection.recent.remove"),
+                screen::action_tx(&scope, move |s: &mut State, tx| {
+                    super::device_tabs::remove(s, &id, tx)
+                }),
+            );
+            item.icon = Some(Rc::new(|| action_menu::item_icon(&theme::TRASH)));
+            item.disabled = disabled;
+            let mut items = Vec::new();
+            if !target.sidecar {
+                let id = target.key.clone();
+                let tab = entry.open_tab_key.clone();
+                let seed = entry.display_name.clone();
+                let mut rename = action_menu::Item::new(
+                    "rename",
+                    t("folderSelection.recent.rename"),
+                    screen::action_tx(&scope, move |s: &mut State, tx| {
+                        tab_rename::open_for_device(
+                            s,
+                            &id,
+                            tab.clone(),
+                            &seed,
+                            trigger_key.clone(),
+                            tx,
+                        );
+                    }),
+                );
+                rename.icon = Some(Rc::new(|| action_menu::item_icon(&icons::PENCIL)));
+                rename.disabled = disabled;
+                items.push(Rc::new(rename));
+            }
+            items.push(Rc::new(item));
+            items
+        }
         recent::RecentKind::Folder => {
             let rename_path = entry.path.clone();
             let rename_seed = entry.display_name.clone();
@@ -313,7 +353,7 @@ fn source_display(s: &State, l: &launcher::Launcher) -> (&'static theme::SourceI
     }
 }
 
-fn saved_servers_supported(s: &State, l: &launcher::Launcher) -> bool {
+pub(super) fn saved_servers_supported(s: &State, l: &launcher::Launcher) -> bool {
     (l.saved_server.is_some() || !l.authentication_required)
         && settings::multi_backend(s)
         && launcher::saved_server::has_restorable_home(l)
@@ -485,14 +525,24 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         launcher::sidecars_supported(l)
     };
     let (local_icon, local_label) = local_source_display(l);
-    let (source_icon, source_label) = source_display(s, l);
+    let devices = super::device_tabs::devices(s, l);
+    let selected_device = devices
+        .iter()
+        .find(|(id, _)| l.device_tabs.selected.as_ref() == Some(id));
+    let (source_icon, source_label) = if let Some((_, label)) = selected_device {
+        (&theme::MONITOR_SMARTPHONE, label.clone())
+    } else {
+        source_display(s, l)
+    };
     let browse_folder_label = t("hotkeys.action.browse-folder");
     let browse_folder_help = settings::with_shortcut_label(s, browse_folder_label, "browse-folder");
     let switch_blocked =
         waiting || remote::approval_blocks_switch(l) || (busy && !l.saved_server_connecting);
     let (browse_count, browse_body) = {
-        let count = Some(recent::format_item_count(1 + saved_servers.len()));
-        let local_selected = remote.is_none();
+        let count = Some(recent::format_item_count(
+            1 + saved_servers.len() + devices.len(),
+        ));
+        let local_selected = remote.is_none() && selected_device.is_none();
         let local_ready =
             local_selected && l.connection.is_some() && !l.authentication_required && !l.pending;
         let local_trailing = local_ready
@@ -537,6 +587,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .is_some_and(|l| l.saved_server.is_some())
                 {
                     launcher::saved_server::back(s, tx);
+                } else if let Some(l) = s.screen.launcher_mut()
+                    && l.device_tabs.selected.take().is_some()
+                {
+                    tx.instant();
                 } else {
                     launcher::browse(s, tx);
                 }
@@ -553,6 +607,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     || l.authentication_required
                     || remote::approval_active(l));
             let is_connected = is_selected
+                && selected_device.is_none()
                 && l.connection.is_some()
                 && !l.authentication_required
                 && !remote::approval_active(l)
@@ -588,7 +643,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 &name,
                 Some(&a11y_label),
                 Some(tooltip),
-                is_selected,
+                is_selected && selected_device.is_none(),
                 is_connecting.then(|| t("authRecovery.pending")),
                 trailing,
                 row_disabled,
@@ -616,9 +671,39 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         return;
                     };
                     if already_connected {
-                        launcher::browse(s, tx);
+                        if let Some(l) = s.screen.launcher_mut()
+                            && l.device_tabs.selected.take().is_some()
+                        {
+                            l.recent_query = Default::default();
+                            tx.instant();
+                        } else {
+                            launcher::browse(s, tx);
+                        }
                     } else if allowed {
                         launcher::saved_server::select(s, target.clone(), allow_secrets, tx);
+                    }
+                }),
+            ));
+        }
+        for (id, label) in &devices {
+            let key = format!("launcher-device-{id}");
+            let id = id.clone();
+            body = body.child(theme::source_row(
+                &key,
+                &theme::MONITOR_SMARTPHONE,
+                label,
+                None,
+                None,
+                l.device_tabs.selected.as_ref() == Some(&id),
+                None,
+                Vec::new(),
+                switch_blocked,
+                screen::action_tx(&scope, move |s: &mut State, tx| {
+                    if let Some(l) = s.screen.launcher_mut() {
+                        l.device_tabs.cancel_open();
+                        l.device_tabs.selected = Some(id.clone());
+                        l.recent_query = Default::default();
+                        tx.instant();
                     }
                 }),
             ));
@@ -687,7 +772,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         retry,
         source_icon,
         &source_label,
-        remote.is_some(),
+        remote.is_some() || selected_device.is_some(),
         info_btn,
     ));
 
@@ -699,9 +784,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let recents: Vec<_> = all_recents
             .into_iter()
             .filter(|entry| {
+                let host = match &entry.kind {
+                    recent::RecentKind::Device(target) => target.source.as_str(),
+                    _ => "",
+                };
                 recent::matches_query(
                     &l.recent_query.text,
-                    &[&entry.display_name, &entry.path, &entry.display_path],
+                    &[&entry.display_name, &entry.path, &entry.display_path, host],
                 )
             })
             .collect();
@@ -814,12 +903,48 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .then(|| t("folderSelection.recent.openElsewhere"));
                 let (trigger, _popover) = build_recent_menu(s, entry, recent_disabled);
                 let row = match &entry.kind {
+                    recent::RecentKind::Device(target) => {
+                        let label = format!(
+                            "{} · {} · {}",
+                            entry.display_name, target.source, entry.display_path
+                        );
+                        let prefix = format!("{} ·", target.source);
+                        let glyph = if target.sidecar {
+                            &theme::GLOBE
+                        } else if target.profile.is_empty() {
+                            &theme::FOLDER
+                        } else {
+                            &theme::SERVER
+                        };
+                        let target = target.clone();
+                        theme::recent_row(
+                            &primary_key,
+                            glyph,
+                            &entry.display_name,
+                            Some(&prefix),
+                            &entry.display_path,
+                            !target.sidecar,
+                            rel.as_deref(),
+                            open_badge,
+                            open_elsewhere,
+                            trigger,
+                            &label,
+                            recent_disabled,
+                            screen::action_tx(&scope, move |s: &mut State, tx| {
+                                super::device_tabs::open(s, target.clone(), tx);
+                            }),
+                        )
+                    }
                     recent::RecentKind::Folder => {
                         let a11y_label = format!("{} · {}", entry.display_name, entry.display_path);
                         let open_path = entry.path.clone();
                         theme::recent_row(
                             &primary_key,
-                            &theme::FOLDER,
+                            if remote.is_some() {
+                                &theme::SERVER
+                            } else {
+                                &theme::FOLDER
+                            },
                             &entry.display_name,
                             Some(&source_prefix),
                             &entry.display_path,

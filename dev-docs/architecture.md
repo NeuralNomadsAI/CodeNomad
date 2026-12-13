@@ -72,6 +72,7 @@ Bump `apiContract` when an existing client-consumed wire contract breaks. Additi
 | `plugin-controls`, `integrations`, `websearch-settings`, `image-settings`, `service-usage` | Plugin management, integrations, Providers and Stats |
 | `history-search`, `history-prefetch` | History search and parallel cold-session prefetch |
 | `saved-profile-open`, `settings-atomic-patches` | Saved server handoff and atomic settings updates |
+| `device-tabs` | The UI state API maps `deviceTabs.mobile` to the authenticated pairing. Paired clients keep pending history in memory until the host advertises this capability. |
 | `speech`, `previews`, `sidecars`, `remote-control`, `opencode-admin`, `config-files` | Voice, previews, SideCars, Remote Access, OpenCode and Config Files |
 
 ## Feature Ownership

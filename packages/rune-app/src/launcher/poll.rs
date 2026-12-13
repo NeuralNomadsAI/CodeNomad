@@ -35,10 +35,11 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let home_visible = !menu_unavailable;
     #[cfg(target_arch = "wasm32")]
     let home_visible = home_visible && !crate::platform::notifications_web::hidden();
+    let catalogue_visible = home_visible || crate::shell::new_instance_launcher::is_open(s);
     let remote_sidecars_changed = s
         .screen
         .launcher_mut()
-        .is_some_and(|l| super::remote_sidecars::poll(l, home_visible, &wake, tx));
+        .is_some_and(|l| super::remote_sidecars::poll(l, catalogue_visible, &wake, tx));
     let menu_changed = meta_changed
         | remote_sidecars_changed
         | rune_theme_codenomad::action_menu::poll(s, menus::recent_menu_state, tx)
@@ -68,7 +69,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if search_changed {
         crate::shell::session_actions::prune_filtered_selection(s);
     }
-    let browser_changed = menu_changed
+    let browser_changed = super::device_tabs::poll(s, tx)
+        | menu_changed
         | dismiss_menu
         | history_changed
         | save_changed

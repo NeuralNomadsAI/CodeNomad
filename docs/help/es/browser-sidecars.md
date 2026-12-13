@@ -81,7 +81,7 @@ En Windows, los ajustes móviles aplican a la vista previa identidad Android/Chr
 3. Establece **Protocolo** para que coincida con el servicio de destino y elige **Modo de prefijo**.
 4. Elige **Añadir SideCar** y luego **Abrir vista previa** junto al servicio en ejecución. [pestañas de proyecto](projects.md#open-project).
 
-Los SideCars abiertos aparecen en **Pestañas recientes** de su servidor.
+Los SideCars aparecen en **Pestañas recientes** del dispositivo que los abrió, incluso si se alojan en un servidor guardado.
 
 | Opción | Efecto exacto |
 | --- | --- |

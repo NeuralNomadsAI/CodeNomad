@@ -233,7 +233,7 @@ fn blocked_by_higher_modal(s: &State) -> bool {
 fn default_recent_path(s: &State) -> Option<String> {
     launcher::recent::collect_recent_entries(s)
         .into_iter()
-        .find(|entry| entry.is_folder())
+        .find(|entry| entry.can_seed_clone())
         .map(|entry| entry.path)
 }
 

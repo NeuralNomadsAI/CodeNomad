@@ -13,6 +13,7 @@ use std::collections::HashMap;
 pub(super) struct Snapshot {
     pub(super) folders: Vec<Value>,
     pub(super) sidecars: HashMap<String, u64>,
+    pub(super) devices: Value,
 }
 
 pub(super) fn snapshot(mut state: Value) -> Option<Snapshot> {
@@ -27,7 +28,15 @@ pub(super) fn snapshot(mut state: Value) -> Option<Snapshot> {
         .flatten()
         .filter_map(|(id, time)| Some((id.clone(), time.as_u64()?)))
         .collect();
-    Some(Snapshot { folders, sidecars })
+    let devices = state
+        .get_mut("deviceTabs")
+        .map(Value::take)
+        .unwrap_or_default();
+    Some(Snapshot {
+        folders,
+        sidecars,
+        devices,
+    })
 }
 
 pub(super) struct SidecarWrite {

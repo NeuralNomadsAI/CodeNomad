@@ -200,6 +200,7 @@ pub(crate) fn capture(l: &Launcher) -> Option<Selection> {
 }
 
 pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
+    l.device_tabs.clear_selection();
     if l.saved_server.is_none() && selected.is_none() {
         return false;
     }

@@ -335,6 +335,23 @@ impl Settings {
             reject_incomplete_new_presets(before.get(name), &merged)?;
         }
         let mut doc = before.clone();
+        let mut merged = merged;
+        if kind == Kind::State
+            && name == "ui"
+            && let Some(tabs) = merged.get_mut("deviceTabs").and_then(Value::as_object_mut)
+        {
+            for snapshot in tabs.values_mut() {
+                let Some(rows) = snapshot.get_mut("rows").and_then(Value::as_object_mut) else { continue };
+                if rows.len() > 200 {
+                    let mut times: Vec<_> =
+                        rows.iter().map(|(key, row)| (row["time"].as_u64().unwrap_or_default(), key.clone())).collect();
+                    times.sort_unstable();
+                    for (_, key) in times.into_iter().take(rows.len() - 200) {
+                        rows.remove(&key);
+                    }
+                }
+            }
+        }
         doc.insert(name.into(), Value::Object(merged));
         let history_order = if kind == Kind::State {
             let mut seen: std::collections::HashSet<String> = combined_order.iter().cloned().collect();
@@ -603,14 +620,45 @@ fn server_profiles_revision(profiles: Option<&Value>) -> String {
     format!("{:x}", Sha256::digest(profiles.map(Value::to_string).unwrap_or_default()))
 }
 
-async fn read_state(State(app): State<Shared>, Query(query): Query<Vec<(String, String)>>) -> Result<Response, Error> {
+pub(crate) fn forget_device_tabs(app: &App, id: Uuid) {
+    let id = id.to_string();
+    if app.settings.owner(Kind::State, "ui").get("deviceTabs").and_then(|tabs| tabs.get(&id)).is_some() {
+        let _ = patch_owner(app, Kind::State, "ui", json!({"deviceTabs":{(id):null}}));
+    }
+}
+
+fn visible_tabs(app: &App, doc: &mut Doc, caller: Option<Uuid>) {
+    let Some(tabs) = doc.get_mut("deviceTabs").and_then(Value::as_object_mut) else { return };
+    let registry = app.devices.as_ref().map(|d| d.lock().unwrap());
+    tabs.retain(|key, snapshot| {
+        if key == "computer" {
+            return true;
+        }
+        let Some(name) = key.parse().ok().and_then(|id| registry.as_ref()?.paired_name(id)) else { return false };
+        let Some(snapshot) = snapshot.as_object_mut() else { return false };
+        snapshot.insert("deviceName".into(), json!(name));
+        true
+    });
+    if let Some(id) = caller
+        && let Some(own) = tabs.remove(&id.to_string())
+    {
+        tabs.insert("mobile".into(), own);
+    }
+}
+
+async fn read_state(
+    State(app): State<Shared>,
+    Query(query): Query<Vec<(String, String)>>,
+    request: axum::extract::Request,
+) -> Result<Response, Error> {
     let authoritative = query.iter().any(|(key, value)| key == "authoritative" && value == "1");
-    let (doc, order) = if authoritative {
+    let (mut doc, order) = if authoritative {
         let _write = app.settings.write.lock().unwrap();
         app.settings.private_state_owner_with_order("ui").map_err(|e| Failure::from(e).response())?
     } else {
         app.settings.state_owner_with_order("ui")
     };
+    visible_tabs(&app, &mut doc, request.extensions().get::<crate::auth::remote::BrowserDevice>().map(|d| d.0));
     let revision = authoritative.then(|| server_profiles_revision(doc.get("remoteServers")));
     let json = Json(remote_project_history::OrderedStateOwner(&doc, &order));
     Ok(match revision {
@@ -632,6 +680,20 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
         Some(fastify::Body::Json(value)) => value,
         Some(fastify::Body::Text(text)) => Value::String(text),
     };
+    let caller = head.extensions.get::<crate::auth::remote::BrowserDevice>().map(|d| d.0);
+    let mut patch = patch;
+    if let Some(tabs) = patch.get_mut("deviceTabs") {
+        let Some(tabs) = tabs.as_object_mut() else { return Ok(unavailable()) };
+        if tabs.len() != 1 {
+            return Ok(unavailable());
+        }
+        if let Some(id) = caller {
+            let Some(snapshot) = tabs.remove("mobile").filter(Value::is_object) else { return Ok(unavailable()) };
+            tabs.insert(id.to_string(), snapshot);
+        } else if !local || !tabs.contains_key("computer") {
+            return Ok(unavailable());
+        }
+    }
     let profiles = patch.get("remoteServers").is_some();
     let allow_profiles = || {
         principal.as_ref().is_some_and(|p| !p.is_cancelled())
@@ -679,6 +741,10 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
         .map_err(Failure::response)?;
     if profiles || !patch.is_object() {
         app.previews.owners.reconcile(&app);
+    }
+    let mut saved = saved;
+    if let Some(doc) = saved.as_object_mut() {
+        visible_tabs(&app, doc, caller);
     }
     Ok(match saved.as_object() {
         Some(map) => Json(remote_project_history::OrderedStateOwner(map, &final_order)).into_response(),

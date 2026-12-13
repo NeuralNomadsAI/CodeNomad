@@ -128,7 +128,7 @@ Wählen Sie in einem leeren Tab eine Quelle unter **Durchsuchen**, wo **Dieser C
 
 Die Ordnerauswahl öffnet sich an der Serverzeile. Ein Klick außerhalb oder `Esc` schließt sie. Für lokale Ordner verwendet die Desktop-App unter Windows, macOS und Linux die Ordnerauswahl des Betriebssystems.
 
-**Zuletzt verwendete Tabs** zeigt den Ordnerverlauf des ausgewählten Servers, einschließlich der auf anderen Geräten geöffneten Ordner. Entfernen Sie einen Ordner aus dem Verlauf, gilt das für alle Geräte, die mit diesem Server verbunden sind. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
+**Zuletzt verwendete Tabs** gruppiert Ordner und SideCars nach dem Gerät, auf dem sie geöffnet wurden. Remote-Ordner bleiben im Verlauf dieses Computers, wenn Sie sie hier öffnen. Wählen Sie ein gekoppeltes Telefon, um seine letzten und bei der letzten Synchronisierung offenen Tabs zu sehen. Sie bleiben beim Öffnen hier auf dem Telefon geöffnet. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
 
 Unter **Einstellungen → Server** wählt **Öffnen** den Server in **Durchsuchen** und verwendet einen bereits geöffneten leeren Tab, falls vorhanden.
 

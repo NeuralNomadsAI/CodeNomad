@@ -37,9 +37,8 @@ saved servers and remote/web hosts. The popup follows the source row, dismisses
 on outside press or Escape and fits the available viewport. When a selected saved server is connecting,
 awaiting device approval or requires sign-in, those controls render inline in
 the right panel while the left Sources list remains interactive. Entering
-`SideCars` opens Settings with the source preselected. Recent entries (folders
-and SideCars recorded in the source's `ui.sidecarRecents`) can be
-filtered by name and path. A row opens a new occurrence (or focuses an open
+`SideCars` opens Settings with the source preselected. Recent folders and
+SideCars can be filtered by name, host and path. A row opens a new occurrence (or focuses an open
 SideCar tab); the Open badge selects the matching tab in this window. A matching
 live backend record outside the window yields the Open elsewhere indicator.
 
@@ -50,11 +49,14 @@ Instance launcher exclude registered temporary folders
 (`packages/rune-app/src/workspace/state/strip.rs`,
 `packages/rune-app/src/shell/new_instance_launcher/`).
 
-Explicit non-temporary opens update the selected server's `ui.recentFolders` with timestamps.
-Each connection serializes writes across tab switches without blocking input;
-the oldest access times are evicted above 200 entries. Restoring a saved tab
-preserves recency order. The selected server's history supplies folder rows,
-names and timestamps across devices. Window tabs supply Open badges and
+The opening device owns recent entries. Desktop local opens use `ui.recentFolders`
+and `ui.sidecarRecents`. Saved-server opens go to `ui.deviceTabs.computer` on the
+primary host. The server maps the `mobile` key to the caller's pairing ID.
+Native phones publish open folder and SideCar references there. Selecting a
+saved server lists its paired phones and limits reopening to that server.
+A reference records the
+saved profile and server identity for reopening. Restoring a tab preserves
+recency order. Window tabs supply Open badges and
 temporary-folder exclusions. The saved server's catalogue stream invalidates
 its history on UI state changes and reconnects. Refresh reads run while
 Browse is visible and yield to pending writes on that connection

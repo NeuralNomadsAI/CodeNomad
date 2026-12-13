@@ -82,6 +82,19 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
     } else {
         for (index, entry) in entries.iter().enumerate() {
             let (glyph, prefix, subtitle, literal_subtitle, a11y_label) = match entry.kind {
+                RecentKind::Device(ref target) => (
+                    if target.sidecar {
+                        &popover_theme::SIDECAR
+                    } else if target.profile.is_empty() {
+                        &popover_theme::FOLDER
+                    } else {
+                        &launcher_theme::SERVER
+                    },
+                    None,
+                    entry.display_path.as_str(),
+                    !target.sidecar,
+                    format!("{} · {}", entry.label, entry.display_path),
+                ),
                 RecentKind::Local => (
                     &popover_theme::FOLDER,
                     Some(source_prefix.as_str()),

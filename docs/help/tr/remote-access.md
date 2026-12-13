@@ -128,7 +128,7 @@ Boş bir sekmede **Gözat**, **Bu bilgisayar** öğesini ve kayıtlı sunucular�
 
 Uzak klasör seçici, sunucu satırının yanında açılır. Kapatmak için dışarı tıklayın veya `Esc` tuşuna basın. Windows, macOS ve Linux’ta masaüstü uygulaması yerel klasörler için sistemin klasör seçicisini kullanır.
 
-**Son sekmeler**, diğer cihazlardan açılan klasörler de dahil olmak üzere seçili sunucunun klasör geçmişini gösterir. Geçmişten kaldırdığınız klasör, aynı sunucuya bağlı tüm cihazların geçmişinden kaldırılır. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
+**Son sekmeler**, klasörleri ve SideCar’ları açıldıkları cihaza göre gruplar. Bu bilgisayardan açılan uzak klasör bu bilgisayarın geçmişinde kalır. Eşleştirilmiş telefonu seçerek son sekmelerini ve son eşitlemede açık olan sekmelerini görün. Burada açılan sekmeler telefonda da açık kalır. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
 
 **Ayarlar → Sunucular** bölümünde **Aç**, sunucuyu **Gözat** içinde seçer ve varsa açık bir boş sekmeyi kullanır.
 

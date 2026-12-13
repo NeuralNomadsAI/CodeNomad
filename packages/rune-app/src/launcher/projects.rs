@@ -48,6 +48,7 @@ fn open_path(s: &mut State, folder: String, tx: &mut Tx) {
     if l.pending {
         return;
     }
+    l.device_tabs.cancel_open();
     l.folder = TextEdit::new(&folder);
     let pending = match l.openings.begin(b.clone(), &intent) {
         Ok(pending) => pending,
@@ -99,6 +100,7 @@ pub fn open_temporary_folder(
             return false;
         }
     };
+    l.device_tabs.cancel_open();
     let request_id = pending.request_id().to_owned();
     let cleanup_req = created
         .supports_cancel_and_abandon
