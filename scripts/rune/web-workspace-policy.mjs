@@ -185,7 +185,7 @@ function mobileTabs(body,project){
     if(!Array.isArray(page?.open)||!page.open.every(folder))return false
     if(!Object.keys(page).every(k=>k==='open'||(k==='partition'&&/^rune-[a-f0-9]{32}$/.test(page.partition))))return false
   }
-  return snapshot.os==='android'&&
+  return snapshot.os==='web'&&
     (!('rows' in snapshot)||snapshot.rows&&typeof snapshot.rows==='object'&&!Array.isArray(snapshot.rows)&&
       Object.entries(snapshot.rows).every(([key,row])=>folder(row)&&key===row.key))
 }

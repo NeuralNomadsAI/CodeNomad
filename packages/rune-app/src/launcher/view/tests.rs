@@ -3922,7 +3922,7 @@ fn recent_tabs_separate_opening_device_and_destination() {
             "remoteServers": [{"id":"studio", "name":"Studio", "baseUrl":"https://studio.example:9898", "skipTlsVerify":false}],
             "deviceTabs": {
                 "computer":{"rows":{(remote.clone()):{"key":remote,"profile":"studio","server":"other","path":folder,"time":2,"sidecar":false}}},
-                (phone):{"os":"android","open":[{"key":local,"server":"srv-1","profile":"","path":folder,"sidecar":false,"name":"Mobile"}]}
+                (phone):{"os":"web","deviceName":"Linux · Chrome","open":[{"key":local,"server":"srv-1","profile":"","path":folder,"sidecar":false,"name":"Mobile"}]}
             }
         }),
     );

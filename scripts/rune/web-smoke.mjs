@@ -495,7 +495,7 @@ try {
             const state = await attestedGet('/api/storage/state/ui', context)
             assert(state.ok, 'Read paired phone history')
             const phone = (await state.json()).deviceTabs?.mobile
-            assert.equal(phone?.os, 'android')
+            assert.equal(phone?.os, 'web')
             assert(phone.open.some(tab => phone.rows?.[tab.key]?.path === tab.path),
               'An open browser project must also appear in phone recents')
           } else {

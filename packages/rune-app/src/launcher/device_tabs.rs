@@ -276,12 +276,12 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<(String, String)> {
         .flatten()
         .filter(|(id, _)| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .filter_map(|(id, v)| {
-            let os = match v["os"].as_str()? {
-                "android" => "Android",
-                "ios" => "iOS",
+            let name = match v["os"].as_str()? {
+                "android" => v["deviceName"].as_str().unwrap_or("Android"),
+                "ios" => v["deviceName"].as_str().unwrap_or("iOS"),
+                "web" => v["deviceName"].as_str()?,
                 _ => return None,
             };
-            let name = v["deviceName"].as_str().unwrap_or(os);
             Some((id.clone(), format!("{name} · {}", &id[..6])))
         })
         .collect()

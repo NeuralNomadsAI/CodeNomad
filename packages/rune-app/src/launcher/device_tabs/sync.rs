@@ -8,20 +8,6 @@ use codenomad_client::{
 use serde_json::{Value, json};
 use std::time::Duration;
 
-fn client_os() -> &'static str {
-    #[cfg(target_arch = "wasm32")]
-    {
-        static OS: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
-        OS.get_or_init(|| match crate::platform::diagnostics::os() {
-            "Android" => "android",
-            "iOS" | "iPadOS" => "ios",
-            _ => "web",
-        })
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    std::env::consts::OS
-}
-
 impl History {
     fn retry_later(&mut self) {
         self.open = None;
@@ -64,26 +50,11 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let Some(host) = saved_server::host(l) else {
         return false;
     };
-    let os = client_os();
-    // Desktop mode can mask the phone OS. Keep the platform that this
-    // pairing already reported, including after a browser reload.
-    #[cfg(target_arch = "wasm32")]
-    let os = if os == "web" && super::paired(l) {
-        let prefs = s.settings.shared.borrow();
-        match prefs
-            .saved(Owner::State)
-            .and_then(|state| state["deviceTabs"]["mobile"]["os"].as_str())
-        {
-            Some("android") => "android",
-            Some("ios") => "ios",
-            _ => os,
-        }
-    } else {
-        os
-    };
-    let publish_open = matches!(os, "android" | "ios")
-        && super::paired(l)
-        && (!cfg!(target_arch = "wasm32") || host.client.supports("device-tab-windows"));
+    // Mobile browsers in desktop mode may report a desktop OS from first use.
+    let publish_open = cfg!(mobile)
+        || (cfg!(target_arch = "wasm32")
+            && super::paired(l)
+            && host.client.supports("device-tab-windows"));
     if !publish_open
         && l.device_tabs.pending.is_empty()
         && l.device_tabs.flight.is_none()
@@ -154,9 +125,12 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
         return changed;
     }
-    if os != "web" {
-        patch["os"] = os.into();
+    patch["os"] = if cfg!(target_arch = "wasm32") {
+        "web"
+    } else {
+        std::env::consts::OS
     }
+    .into();
     h.sent = std::mem::take(&mut h.pending);
     for item in &h.sent {
         let Some(key) = item["key"].as_str() else {
