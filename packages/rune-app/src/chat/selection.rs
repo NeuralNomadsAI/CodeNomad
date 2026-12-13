@@ -41,7 +41,7 @@ fn apply(s: &mut State, action: Action, text: &str, tx: &mut Tx) {
             s.transcript_display.children.cancel_copy();
             tx.copy(text);
         }
-        _ if can_insert(s) => composer::literal::insert_block(s, block(text, action), tx),
+        _ if can_insert(s) && composer::literal::insert_block(s, block(text, action), tx) => {}
         _ => return,
     }
     tx.clear_text_selection();

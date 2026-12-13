@@ -1,21 +1,22 @@
 use rune::edit::{Mark, MarkRange, TextEdit};
 use std::ops::Range;
 
-pub(crate) fn insert_block(s: &mut crate::State, mut block: String, tx: &mut rune::Tx) {
+pub(crate) fn insert_block(s: &mut crate::State, mut block: String, tx: &mut rune::Tx) -> bool {
     let (start, end) = s.draft.range();
     if start > 0 && !s.draft.text[..start].ends_with('\n') {
         block.insert(0, '\n');
     }
     // A quoted [Pasted #n] must never expand an attachment from this draft.
     let size = s.draft.text.len() - (end - start) + block.len();
-    if size <= super::long_paste::MAX_INLINE_FALLBACK_BYTES
-        || !super::long_paste::paste(s, &block, tx)
-    {
+    if size <= super::long_paste::MAX_INLINE_FALLBACK_BYTES {
         paste(&mut s.draft, &block);
         super::view::changed(s, tx);
+    } else if !super::long_paste::insert(s, &block, tx) {
+        return false;
     }
     tx.focus("composer", false);
     tx.scroll_into_view("composer");
+    true
 }
 
 pub(super) fn paste(edit: &mut TextEdit, text: &str) {

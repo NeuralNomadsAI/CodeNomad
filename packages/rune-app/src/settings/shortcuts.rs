@@ -347,7 +347,11 @@ fn matches(
 // A dead key can reach the Windows host without producing a logical KeyEvent.
 // Route modified physical slots through normal focus, overlay and binding handling.
 #[cfg(windows)]
-pub(crate) fn dead_key_shortcut(s: &mut State, event: &rune::WindowEvent, tx: &mut Tx) -> bool {
+pub(crate) fn dead_key_shortcut(
+    s: Option<&mut State>,
+    event: &rune::WindowEvent,
+    tx: &mut Tx,
+) -> bool {
     let rune::WindowEvent::Key(raw) = event else {
         return false;
     };
@@ -373,7 +377,9 @@ pub(crate) fn dead_key_shortcut(s: &mut State, event: &rune::WindowEvent, tx: &m
         mods: raw.mods,
     };
     if raw.repeat {
-        if !crate::shell::shortcuts::modal_open(s) {
+        if let Some(s) = s
+            && !crate::shell::shortcuts::modal_open(s)
+        {
             crate::shell::shortcuts::dispatch(s, &key, tx, true);
         }
     } else {

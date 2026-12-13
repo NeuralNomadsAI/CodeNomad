@@ -872,7 +872,7 @@ try {
     const save = page.getByRole('group',{name:'Save file',exact:true})
     const edit = save.getByRole('button',{name:'Edit',exact:true})
     await edit.waitFor({state:'attached'})
-    assert.match(await save.getAttribute('aria-description'),/is also assigned to: New instance/)
+    assert.match(await save.getAttribute('aria-description'),/is also assigned to: New tab/)
     const inactive = page.getByRole('group',{name:'Open command palette',exact:true})
     assert.equal(await inactive.getAttribute('aria-description'),'This action has no configurable shortcut in Rune yet.')
     assert.equal(await inactive.getByRole('button',{name:'Edit',exact:true}).count(),0)
@@ -936,14 +936,14 @@ try {
       confirm(overrides=>overrides?.['file-save']?.[0]?.key==='n'),
       page.keyboard.press('Control+n'),
     ])
-    await page.locator('[aria-live="polite"]').filter({hasText:'Ctrl+N is also assigned to: New instance'}).waitFor({state:'attached'})
+    await page.locator('[aria-live="polite"]').filter({hasText:'Ctrl+N is also assigned to: New tab'}).waitFor({state:'attached'})
     assert.equal(await failed.count(),1)
     const reset = confirm(overrides=>overrides===null)
     await page.getByRole('button',{name:'Reset all',exact:true}).press('Enter')
     await reset
     assert.deepEqual(hotkeyOverrides,{})
     await failed.waitFor({state:'detached'})
-    assert.deepEqual(await page.evaluate(()=>window.shortcutAnnouncements),['Ctrl+N is also assigned to: New instance'])
+    assert.deepEqual(await page.evaluate(()=>window.shortcutAnnouncements),['Ctrl+N is also assigned to: New tab'])
     console.log(JSON.stringify({fixture:'shortcuts-preferences',catalogue:true,conflict:true,recorded:true,reset:true}))
   }
 

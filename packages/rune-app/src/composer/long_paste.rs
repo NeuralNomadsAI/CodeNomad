@@ -45,6 +45,11 @@ pub(super) fn paste(s: &mut State, text: &str, tx: &mut Tx) -> bool {
     if text.encode_utf16().nth(150).is_none() && text.split('\n').nth(3).is_none() {
         return false;
     }
+    insert(s, text, tx);
+    true
+}
+
+pub(super) fn insert(s: &mut State, text: &str, tx: &mut Tx) -> bool {
     let accepted = match compact(s, text) {
         Compact::Attached => true,
         Compact::Full if text.len() <= MAX_INLINE_FALLBACK_BYTES => {
@@ -63,7 +68,7 @@ pub(super) fn paste(s: &mut State, text: &str, tx: &mut Tx) -> bool {
     } else {
         crate::layout::announce_polite(tx, crate::strings::t("promptInput.attachFiles.errorTitle"));
     }
-    true
+    accepted
 }
 
 fn compact(s: &mut State, text: &str) -> Compact {
