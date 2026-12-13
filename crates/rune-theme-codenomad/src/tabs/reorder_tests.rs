@@ -51,10 +51,9 @@ fn view(s: &StripApp, cx: &mut Cx<StripApp>) -> El {
                 id: id.as_str(),
                 title: title.as_str(),
                 help: None,
-                blank: false,
+                kind: super::TabKind::Folder,
                 status: Some(Status::Idle),
                 closable: true,
-                temporary: false,
             })
             .collect();
         let word = |key| catalogue::message(s.locale, key).expect("generated tab catalogue key");

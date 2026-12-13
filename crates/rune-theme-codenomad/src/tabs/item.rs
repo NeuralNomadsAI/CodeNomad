@@ -37,15 +37,23 @@ impl Status {
         }
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TabKind {
+    Blank,
+    Folder,
+    Server,
+    SideCar,
+    Temporary,
+}
+
 pub struct ProjectTab<'a> {
     /// Occurrence identity, independently of the folder or displayed title.
     pub id: &'a str,
     pub title: &'a str,
     pub help: Option<&'a str>,
-    pub blank: bool,
+    pub kind: TabKind,
     pub status: Option<Status>,
     pub closable: bool,
-    pub temporary: bool,
 }
 fn focus_layers(element: El, key: &str, metric: &str) -> El {
     let t = tokens(layout::dark());
@@ -145,8 +153,13 @@ pub(super) fn tab_with_interaction<S: 'static>(
     let action = select.clone();
     let title = tab.title.to_owned();
     let rtl = catalogue::direction(locale) == "rtl";
-    let temporary = tab.temporary;
-    let blank = tab.blank;
+    let glyph = match tab.kind {
+        TabKind::Blank => None,
+        TabKind::Folder => Some(&FOLDER),
+        TabKind::Server => Some(&crate::launcher::SERVER),
+        TabKind::SideCar => Some(&crate::launcher::GLOBE),
+        TabKind::Temporary => Some(&crate::shell::icons::HOURGLASS),
+    };
     let mut select_button = Button::new(tab.title)
         .variant(ButtonVariant::Ghost)
         .label_with(move |_, _| {
@@ -166,12 +179,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
                 .min_w(0.0)
                 .items_center()
                 .gap(metric("columnGap"));
-            if !blank {
-                let glyph = if temporary {
-                    &crate::shell::icons::HOURGLASS
-                } else {
-                    &FOLDER
-                };
+            if let Some(glyph) = glyph {
                 content = content.child(
                     rune::icon(glyph, t.metric("tabGlyph", "width").px())
                         .color(ink)
@@ -199,7 +207,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
         select_button =
             select_button.on_middle_press(move |s: &mut S, tx: &mut rune::Tx| action(s, &id, tx));
     }
-    if tab.temporary {
+    if tab.kind == TabKind::Temporary {
         select_button =
             select_button.help(catalogue::message(locale, "instanceTab.temporary.title").unwrap());
     } else if let Some(help) = tab.help {
@@ -208,8 +216,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
     if on_context.is_some() {
         select_button = select_button.has_popup(rune::HasPopup::Menu);
     }
-    let temporary_aria = tab
-        .temporary
+    let temporary_aria = (tab.kind == TabKind::Temporary)
         .then(|| catalogue::message(locale, "instanceTab.temporary.ariaLabel").unwrap());
     let status_aria = tab.status.map(|status| {
         catalogue::format(

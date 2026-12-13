@@ -1,6 +1,7 @@
 use super::{State, Tab, busy, close, close_blocked, new_tab, select};
 use crate::strings;
 use rune::El;
+use rune_theme_codenomad::tabs::TabKind;
 
 fn fallback_status(
     entry: &super::Entry,
@@ -41,11 +42,29 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         .iter()
         .any(|e| matches!(e.saved, Tab::SideCar(_)))
         .then(|| crate::settings::sidecars_snapshot(s));
-    let titles: Vec<(String, Option<&str>, bool, bool)> = ui
+    let titles: Vec<_> = ui
         .entries
         .iter()
-        .map(|e| match &e.saved {
-            Tab::Blank => (strings::t("newTab.title").to_owned(), None, true, false),
+        .enumerate()
+        .map(|(index, e)| match &e.saved {
+            Tab::Blank => {
+                let remote = if index == ui.active {
+                    s.screen
+                        .launcher()
+                        .is_some_and(|l| l.saved_server.is_some())
+                } else {
+                    e.selected_server.is_some()
+                };
+                (
+                    strings::t("newTab.title").to_owned(),
+                    None,
+                    if remote {
+                        TabKind::Server
+                    } else {
+                        TabKind::Blank
+                    },
+                )
+            }
             Tab::SideCar(id) => {
                 let name = e
                     .remote_sidecar
@@ -56,12 +75,17 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
                         || strings::t("settings.nav.sidecars").to_owned(),
                         |sidecar| sidecar.name.clone(),
                     );
-                (name, Some(id.as_str()), false, false)
+                (name, Some(id.as_str()), TabKind::SideCar)
             }
             Tab::Workspace(w) => {
-                let is_temp = w.temporary || e.project.as_ref().is_some_and(|p| p.temporary);
-                let label = project_title(e, w);
-                (label, Some(w.folder.as_str()), false, is_temp)
+                let kind = if w.temporary || e.project.as_ref().is_some_and(|p| p.temporary) {
+                    TabKind::Temporary
+                } else if w.backend_id.is_some() {
+                    TabKind::Server
+                } else {
+                    TabKind::Folder
+                };
+                (project_title(e, w), Some(w.folder.as_str()), kind)
             }
         })
         .collect();
@@ -71,12 +95,12 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         .iter()
         .zip(&titles)
         .enumerate()
-        .map(|(index, (entry, (title, help, blank, temporary)))| {
+        .map(|(index, (entry, (title, help, kind)))| {
             rune_theme_codenomad::tabs::ProjectTab {
                 id: &entry.key,
                 title: title.as_str(),
                 help: *help,
-                blank: *blank,
+                kind: *kind,
                 status: if index == ui.active && !s.screen.is_launcher() {
                     if entry.idle_markers.any_needs_input() {
                         Some(rune_theme_codenomad::tabs::Status::Permission)
@@ -98,7 +122,6 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
                 // `close` ignores presses while busy; hiding the button for that instant
                 // would flicker the whole strip on every session switch.
                 closable: !close_blocked(s, index),
-                temporary: *temporary,
             }
         })
         .collect();

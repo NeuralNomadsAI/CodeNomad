@@ -59,10 +59,13 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
                 id,
                 title,
                 help: None,
-                blank: id.starts_with("blank-"),
+                kind: if id.starts_with("blank-") {
+                    tabs::TabKind::Blank
+                } else {
+                    tabs::TabKind::Folder
+                },
                 status: None,
                 closable: true,
-                temporary: false,
             })
             .collect();
         let select = |s: &mut Gallery, id: &str, _: &mut rune::Tx| {
