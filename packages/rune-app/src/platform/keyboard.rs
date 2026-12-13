@@ -10,7 +10,7 @@ struct Layout {
     keys: [Option<char>; 12],
 }
 
-thread_local! {
+std::thread_local! {
     static CURRENT: RefCell<Layout> = RefCell::new(native::read());
     static SEEN: [Cell<usize>; 2] = [Cell::new(0), Cell::new(0)];
 }
