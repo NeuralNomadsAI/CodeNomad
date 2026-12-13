@@ -251,8 +251,8 @@ fn emit_temporary_error(s: &mut State, title_key: &'static str, err: &TemporaryE
 pub(crate) fn host_supports_temporary(s: &State) -> bool {
     s.screen
         .launcher()
-        .filter(|l| l.saved_server.is_none())
-        .and_then(|l| l.connection.as_ref())
+        .filter(|l| l.saved_server.is_none() || l.project.is_none())
+        .and_then(launcher::saved_server::host)
         .is_some_and(|backend| backend.client.supports("temporary-workspaces"))
 }
 
@@ -273,7 +273,7 @@ pub(crate) fn trigger_reconnect_reconcile(s: &mut State) {
         return;
     }
     let Some((backend, connection_generation)) = s.screen.launcher().and_then(|l| {
-        (!l.authentication_required)
+        (l.saved_server.is_none() && !l.authentication_required)
             .then(|| Some((l.connection.clone()?, l.connection_generation())))
             .flatten()
     }) else {
@@ -304,7 +304,9 @@ pub(crate) fn can_create(s: &State) -> bool {
     let Some(l) = s.screen.launcher() else {
         return false;
     };
-    if l.connection.is_none() || l.authentication_required || l.pending {
+    if l.saved_server.is_none()
+        && (l.connection.is_none() || l.authentication_required || l.pending)
+    {
         return false;
     }
     match &s.workspace {
@@ -315,8 +317,8 @@ pub(crate) fn can_create(s: &State) -> bool {
     }
 }
 
-pub(crate) fn create(s: &mut State, _tx: &mut Tx) -> bool {
-    if !can_create(s) {
+pub(crate) fn create(s: &mut State, tx: &mut Tx) -> bool {
+    if !can_create(s) || !launcher::saved_server::use_home(s, tx) {
         return false;
     }
     let Some((backend, connection_generation)) = s

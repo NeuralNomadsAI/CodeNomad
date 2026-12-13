@@ -1930,8 +1930,8 @@ fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off
         assert_eq!(
             saved_els
                 .iter()
-                .find(|el| el.key.as_deref() == Some("recent-source-name"))
-                .and_then(|el| el.text.as_deref()),
+                .find(|el| el.key.as_deref() == Some("saved-server-info"))
+                .and_then(|el| el.label.as_deref()),
             Some("Saved B")
         );
 
@@ -3229,12 +3229,10 @@ fn saved_server_browse_stays_on_home_while_connecting_then_renders_inline_browse
         assert!(
             rt.find("browse").is_some()
                 && rt.find("launcher-saved-server-srv-studio").is_some()
-                && rt
-                    .find("launcher-saved-server-srv-studio-spinner")
-                    .is_some()
+                && rt.find("browse-folders").is_some()
                 && rt.find("saved-server-info").is_some()
                 && rt.find("remote-server-loading").is_some(),
-            "Sources list must stay visible with a discreet spinner on the server row and inline loading in Recent tabs"
+            "Sources and local browsing stay available while Recent tabs loads"
         );
         assert!(
             rt.find("saved-server-back").is_none()
@@ -3703,7 +3701,7 @@ fn saved_server_ctrl_o_and_windows_drives_work_in_directory_browser_and_tab_swit
 }
 
 #[test]
-fn recent_tabs_header_shows_server_name_for_remote_and_icon_only_for_local() {
+fn recent_tabs_header_exposes_the_server_name_on_its_icon() {
     crate::strings::with_locale("en", || {
         let mut s = connected_home_state();
         settings::fixture_state(
@@ -3733,7 +3731,7 @@ fn recent_tabs_header_shows_server_name_for_remote_and_icon_only_for_local() {
             "local Home must keep icon-only Recent tabs source indicator"
         );
 
-        // Switching to a saved server shows the server display name in the Recent tabs header.
+        // Switching to a saved server changes the recent list and the accessible icon.
         assert!(rt.find(&recent::recent_row_key("/only-on-host")).is_some());
         let profile = settings::remote_servers_snapshot(&rt.state).remove(0);
         rt.update(|s, _| {
@@ -3758,12 +3756,18 @@ fn recent_tabs_header_shows_server_name_for_remote_and_icon_only_for_local() {
         assert_eq!(entries[0].path, "/opened-on-phone");
         assert_eq!(entries[0].display_name, "Studio project");
         assert!(entries[0].open_tab_key.is_none());
-        let recent_name = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("recent-source-name"))
-            .expect("saved server Recent tabs header must show server display name");
-        assert_eq!(recent_name.text.as_deref(), Some("Studio"));
+        let elements = rt.elements();
+        assert!(
+            elements
+                .iter()
+                .all(|el| el.key.as_deref() != Some("recent-source-name"))
+        );
+        assert!(
+            elements
+                .iter()
+                .any(|el| el.key.as_deref() == Some("saved-server-info")
+                    && el.label.as_deref() == Some("Studio"))
+        );
     });
 }
 
@@ -3937,11 +3941,24 @@ fn recent_tabs_separate_opening_device_and_destination() {
     assert!(matches!(&pc[0].kind, recent::RecentKind::Device(target) if target.profile=="studio"));
     let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
     rt.frame(0.0);
+    // A home phone stays reachable when browsing another server. Its paths must
+    // still resolve against the primary host, even if the other server has no phones.
+    let profile = settings::remote_servers_snapshot(&rt.state).remove(0);
+    rt.update(|s, _| {
+        let server = launcher::saved_server::Selection::fixture_connected(
+            profile,
+            holding_backend(),
+            "other".into(),
+        );
+        launcher::saved_server::activate(s.screen.launcher_mut().unwrap(), Some(server));
+    });
+    rt.frame(0.02);
     let (x, y) = rt.find(&format!("launcher-device-{phone}")).unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
     let rows = recent::collect_recent_entries(&rt.state);
+    assert!(rt.state.screen.launcher().unwrap().saved_server.is_none());
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].display_name, "Mobile");
     assert!(rows[0].open_elsewhere);

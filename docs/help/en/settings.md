@@ -4,7 +4,7 @@ The desktop **Settings** window uses the selected project's server for project s
 
 ## Open settings and identify the scope {#open-settings}
 
-1. Use the **Open settings** gear in the tab bar. The desktop app opens a native window, including from saved remote projects. Browser and mobile apps show settings inside the main view.
+1. Use the **Open settings** gear in the tab bar. Click the gear again to close the window. The desktop app opens a native window, including from saved remote projects. Browser and mobile apps show settings inside the main view.
 2. Select a section. **Manage Providers** in the model selector and the gear in notification history open their sections directly. The gear in the Missions panel opens **Settings**; select **Missions** there.
 3. Check the setting's scope and any **Save** action before leaving.
 

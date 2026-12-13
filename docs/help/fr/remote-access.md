@@ -124,7 +124,9 @@ Dans la barre d’onglets, une icône de serveur indique un projet distant et un
 
 Les champs d’adresse du serveur et de recherche restent au-dessus de leurs listes pendant le défilement. **SideCars** reste en bas de **Parcourir**, sous le séparateur.
 
-Dans un onglet vide, **Parcourir** garde **Cet ordinateur** et vos serveurs enregistrés visibles. Pour appairer un nouveau serveur distant, collez son lien dans **Adresse ou lien du serveur**. Sélectionnez un serveur enregistré pour basculer **Onglets récents** et **SideCars** vers ce serveur ; si une connexion ou une approbation d’appareil est nécessaire, ces contrôles s’affichent directement dans **Onglets récents**. Une fois connecté, cliquez de nouveau sur le serveur actif, choisissez son bouton **Parcourir les dossiers** ou appuyez sur `Ctrl+O` pour ouvrir **Aller à un dossier**, naviguez puis choisissez **Ouvrir**.
+Dans un onglet vide, **Parcourir** garde **Cet ordinateur** et vos serveurs enregistrés visibles. Pour appairer un nouveau serveur distant, collez son lien dans **Adresse ou lien du serveur**. Sélectionnez un serveur enregistré pour basculer **Onglets récents** vers ce serveur ; si une connexion ou une approbation d’appareil est nécessaire, ces contrôles s’affichent directement dans **Onglets récents**. Une fois connecté, cliquez de nouveau sur le serveur actif, choisissez son bouton **Parcourir les dossiers** ou appuyez sur `Ctrl+O` pour ouvrir **Aller à un dossier**, naviguez puis choisissez **Ouvrir**.
+
+Les téléphones jumelés restent visibles quand vous parcourez un serveur. Cliquez sur l’icône du serveur dans l’en-tête **Onglets récents** pour voir son nom et son adresse. Les téléphones jumelés uniquement au serveur apparaissent dans ses **Onglets récents**.
 
 Le sélecteur de dossiers distants s’ouvre près de la ligne du serveur. Cliquez en dehors ou appuyez sur `Échap` pour le fermer. Sous Windows, macOS et Linux, l’application de bureau utilise le sélecteur du système pour les dossiers locaux.
 

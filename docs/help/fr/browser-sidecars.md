@@ -98,7 +98,7 @@ Un SideCar est une extension de confiance de CodeNomad, pas un aperçu en bac à
 
 Par défaut, les pages SideCar (`/sidecars/`) et leurs WebSockets passent par le bouclage de l’hôte. Pour les ouvrir depuis un autre appareil, activez **Ouvrir les SideCars en HTTPS** dans **Paramètres → SideCars** sur l’hôte et utilisez un [navigateur appairé en HTTPS direct](remote-control.md#direct-https). Le [tunnel de contrôle à distance](remote-control.md#remote-surface) bloque ces pages et WebSockets. Les appareils appairés gardent accès à l’API d’enregistrement (`/api/sidecars`). Les aperçus web (`/previews/`) utilisent leurs propres jetons d’accès et restent disponibles tant qu’ils sont activés.
 
-Dans un onglet vide, **Parcourir → SideCars** ouvre les paramètres sur la machine sélectionnée. Utilisez **Serveur** pour changer de machine et y ajouter, modifier ou supprimer des SideCars. Les SideCars distants s’ouvrent dans des onglets d’aperçu isolés, sans accès à CodeNomad ni à ses cookies.
+Dans un onglet vide, **Parcourir → SideCars** ouvre les paramètres sur la machine principale. Utilisez **Serveur** pour changer de machine et y ajouter, modifier ou supprimer des SideCars. Les SideCars distants s’ouvrent dans des onglets d’aperçu isolés, sans accès à CodeNomad ni à ses cookies.
 
 ## Recette OpenVSCode Server {#openvscode}
 

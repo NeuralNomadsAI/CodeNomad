@@ -124,7 +124,9 @@ Sekme çubuğunda sunucu simgesi uzak projeyi, dünya simgesi ise SideCar’ı g
 
 Listeleri kaydırırken sunucu adresi ve arama alanları ilgili listenin üstünde sabit kalır. **SideCars**, **Gözat** bölümünün altında, ayırıcı çizginin altında kalır.
 
-Boş bir sekmede **Gözat**, **Bu bilgisayar** öğesini ve kayıtlı sunucularınızı sürekli görünür tutar. Yeni bir uzak sunucuyu eşleştirmek için bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın. Bir kayıtlı sunucuyu seçtiğinizde **Son sekmeler** ve **SideCars** o sunucuya geçer; oturum açma veya cihaz onayı gerekiyorsa bu denetimler doğrudan **Son sekmeler** içinde görünür. Bağlandıktan sonra etkin sunucuya yeniden tıklayın, **Klasör seç** düğmesini kullanın veya `Ctrl+O` tuşuna basarak **Klasöre git** penceresini açın, klasöre gidin ve **Aç** düğmesini seçin.
+Boş bir sekmede **Gözat**, **Bu bilgisayar** öğesini ve kayıtlı sunucularınızı sürekli görünür tutar. Yeni bir uzak sunucuyu eşleştirmek için bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın. Bir kayıtlı sunucuyu seçtiğinizde **Son sekmeler** o sunucuya geçer; oturum açma veya cihaz onayı gerekiyorsa bu denetimler doğrudan **Son sekmeler** içinde görünür. Bağlandıktan sonra etkin sunucuya yeniden tıklayın, **Klasör seç** düğmesini kullanın veya `Ctrl+O` tuşuna basarak **Klasöre git** penceresini açın, klasöre gidin ve **Aç** düğmesini seçin.
+
+Sunucuya göz atarken eşleştirilmiş telefonlar görünür kalır. Sunucunun adını ve adresini görmek için **Son sekmeler** başlığındaki sunucu simgesini seçin. Yalnızca sunucuyla eşleştirilen telefonlar sunucunun **Son sekmeler** bölümünde görünür.
 
 Uzak klasör seçici, sunucu satırının yanında açılır. Kapatmak için dışarı tıklayın veya `Esc` tuşuna basın. Windows, macOS ve Linux’ta masaüstü uygulaması yerel klasörler için sistemin klasör seçicisini kullanır.
 

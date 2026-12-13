@@ -76,7 +76,14 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 );
             }
         }
-        Ok(Reply::SavedServerConnected(backend, projects, server_id, version_meta, recents)) => {
+        Ok(Reply::SavedServerConnected(
+            backend,
+            projects,
+            server_id,
+            version_meta,
+            recents,
+            browse,
+        )) => {
             if !stale_connection && let Some(server) = &mut l.saved_server {
                 server.recent_folders = saved_server::SavedHistory::connected(
                     &mut l.saved_histories,
@@ -93,6 +100,14 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     selected,
                     tx,
                 );
+                if browse
+                    && s.screen.is_launcher()
+                    && s.screen
+                        .launcher()
+                        .is_some_and(|l| l.saved_server.is_some() && l.project.is_none())
+                {
+                    super::browse(s, tx);
+                }
             }
         }
         Ok(Reply::SavedServerForgotten) => {

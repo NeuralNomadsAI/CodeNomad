@@ -26,18 +26,19 @@ Uncertain creation is reconciled through its original request.
 ### Browse and recent tabs
 
 An empty tab presents Browse and Recent tabs. The server address and recent
-search fields sit above their independently scrolling lists. Browse counts
-`This computer` and saved servers. A divider separates the fixed `SideCars`
-settings shortcut at the bottom. Selecting a source switches `Recent tabs`
-and `SideCars` to that source; the active connected source exposes a trailing
-folder action (and `Ctrl+O` / re-clicking the active source / the empty-state
-browse button) that opens the native folder picker on desktop local hosts or
+search fields sit above their independently scrolling lists. Browse retains
+the primary host's computers and paired devices while a server connects. The
+primary host owns the address field, Clone, Temporary tab, the version footer
+and the fixed `SideCars` shortcut. A source click changes `Recent tabs`;
+the server icon in its header reveals the name and address on demand.
+Each computer and server has a folder action. That action, `Ctrl+O`,
+re-clicking the active source or the empty-state browse button opens the native folder picker on desktop local hosts or
 an anchored folder popup (`packages/rune-app/src/shell/directory_browser/`) on
 saved servers and remote/web hosts. The popup follows the source row, dismisses
 on outside press or Escape and fits the available viewport. When a selected saved server is connecting,
 awaiting device approval or requires sign-in, those controls render inline in
 the right panel while the left Sources list remains interactive. Entering
-`SideCars` opens Settings with the source preselected. Recent folders and
+`SideCars` opens Settings on the primary host, with its own server selector. Recent folders and
 SideCars can be filtered by name, host and path. A row opens a new occurrence (or focuses an open
 SideCar tab); the Open badge selects the matching tab in this window. A matching
 live backend record outside the window yields the Open elsewhere indicator.
@@ -57,7 +58,7 @@ and SideCar references there. Each pairing keeps up to 32 nonempty browser
 pages. A displaced page republishes when capacity returns. Browser cleanup
 uses Web Locks scoped to a storage partition. Selecting a phone cancels a pending folder
 open while retaining the connection to the phone's host. Selecting a
-saved server lists its paired phones and limits reopening to that server.
+saved server lists its own paired phones in Recent tabs and limits reopening to that server.
 A reference records the
 saved profile and server identity for reopening. Restoring a tab preserves
 recency order. Window tabs supply Open badges and

@@ -374,6 +374,33 @@ fn server_add_supported(s: &State, l: &launcher::Launcher) -> bool {
             .is_some_and(launcher::VersionMeta::allows_server_add)
 }
 
+fn select_server(
+    s: &mut State,
+    profile: &codenomad_client::settings::servers::RemoteServerProfile,
+    browse: bool,
+    tx: &mut Tx,
+) {
+    let Some(l) = s.screen.launcher() else { return };
+    if l.saved_server
+        .as_ref()
+        .is_some_and(|p| codenomad_client::settings::servers::same_destination(&p.profile, profile))
+        && !remote::needs_inline_panel(l)
+    {
+        if !browse
+            && let Some(l) = s.screen.launcher_mut()
+            && l.device_tabs.selected.take().is_some()
+        {
+            l.recent_query = Default::default();
+            tx.instant();
+        } else {
+            launcher::browse(s, tx);
+        }
+    } else if saved_servers_supported(s, l) {
+        let allow = launcher::server_add::secret_entry_allowed(l);
+        launcher::saved_server::select_for(s, profile.clone(), allow, browse, tx);
+    }
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let Some(l) = s.screen.launcher() else {
         return rune::el();
@@ -403,10 +430,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
 
     let version_footer = (|| {
-        let label = l
-            .version_meta
-            .as_ref()
-            .and_then(recent::format_version_pill);
+        let label =
+            launcher::saved_server::host_version_meta(l).and_then(recent::format_version_pill);
         let release = crate::launcher::update_offer(s).map(|offer| {
             let url = offer.url.clone();
             let tooltip = rune_theme_codenomad::catalogue::format(
@@ -482,6 +507,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_key(launcher::saved_server::escape);
     }
 
+    let remote = l.saved_server.as_ref();
+    let switch_blocked =
+        waiting || remote::approval_blocks_switch(l) || (busy && !l.saved_server_connecting);
     let temp_action = temporary::host_supports_temporary(s).then(|| {
         theme::top_action_button(
             "new-temporary-tab",
@@ -492,7 +520,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 t("folderSelection.temporary.description"),
                 "new-temporary-instance",
             ),
-            !temporary::can_create(s),
+            switch_blocked || !temporary::can_create(s),
             screen::action_tx(&scope, |s, tx| {
                 temporary::create(s, tx);
             }),
@@ -504,7 +532,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             &theme::GIT_BRANCH,
             t("folderSelection.clone.button"),
             t("folderSelection.clone.button").to_owned(),
-            l.pending || waiting,
+            switch_blocked,
             screen::action_tx(&scope, |s, tx| {
                 let _ = launcher::clone::open(s, tx);
             }),
@@ -518,45 +546,60 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         Vec::new()
     };
-    let remote = l.saved_server.as_ref();
-    let active_sidecars_supported = if remote.is_some() {
-        launcher::remote_sidecars::browsed_server(l).is_some()
-    } else {
-        launcher::sidecars_supported(l)
-    };
+    let sidecars_supported =
+        launcher::saved_server::host(l).is_some_and(|host| host.client.supports("sidecars"));
     let (local_icon, local_label) = local_source_display(l);
     let devices = super::device_tabs::devices(s, l);
-    let selected_device = devices
-        .iter()
-        .find(|(id, _)| l.device_tabs.selected.as_ref() == Some(id));
-    let (source_icon, source_label) = if let Some((_, label)) = selected_device {
-        (&theme::MONITOR_SMARTPHONE, label.clone())
+    let (phones, server_phones) = devices.split_at(devices.partition_point(|device| device.home));
+    let selected_device = devices.iter().find(|device| {
+        l.device_tabs.selected.as_ref() == Some(&device.id) && device.home == remote.is_none()
+    });
+    let (source_icon, source_label) = if let Some(device) = selected_device {
+        (&theme::MONITOR_SMARTPHONE, device.label.clone())
     } else {
         source_display(s, l)
     };
     let browse_folder_label = t("hotkeys.action.browse-folder");
     let browse_folder_help = settings::with_shortcut_label(s, browse_folder_label, "browse-folder");
-    let switch_blocked =
-        waiting || remote::approval_blocks_switch(l) || (busy && !l.saved_server_connecting);
+    let device_row = |device: &super::device_tabs::Device| {
+        let id = device.id.clone();
+        let home = device.home;
+        theme::source_row(
+            &format!("launcher-device-{id}"),
+            &theme::MONITOR_SMARTPHONE,
+            &device.label,
+            None,
+            None,
+            l.device_tabs.selected.as_ref() == Some(&id),
+            None,
+            switch_blocked || l.project.is_some(),
+            screen::action_tx(&scope, move |s: &mut State, tx| {
+                if !home || launcher::saved_server::use_home(s, tx) {
+                    launcher::saved_server::select_device(s, &id, tx);
+                }
+            }),
+        )
+    };
     let (browse_count, browse_body) = {
         let count = Some(recent::format_item_count(
-            1 + saved_servers.len() + devices.len(),
+            1 + saved_servers.len() + phones.len(),
         ));
         let local_selected = remote.is_none() && selected_device.is_none();
-        let local_ready =
-            local_selected && l.connection.is_some() && !l.authentication_required && !l.pending;
-        let local_trailing = local_ready
-            .then(|| {
-                theme::source_folder_action(
-                    "browse-folders",
-                    browse_folder_label,
-                    browse_folder_help.clone(),
-                    waiting,
-                    screen::action_tx(&scope, launcher::browse),
-                )
-            })
-            .into_iter()
-            .collect();
+        let local_trailing = theme::source_folder_action(
+            "browse-folders",
+            browse_folder_label,
+            if remote.is_none() {
+                browse_folder_help.clone()
+            } else {
+                browse_folder_label.to_owned()
+            },
+            switch_blocked,
+            screen::action_tx(&scope, |s, tx| {
+                if launcher::saved_server::use_home(s, tx) {
+                    launcher::browse(s, tx);
+                }
+            }),
+        );
         let local_help = if local_selected {
             Some(settings::with_shortcut_label(
                 s,
@@ -578,8 +621,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             None,
             local_help,
             local_selected,
-            None,
-            local_trailing,
+            Some(local_trailing),
             local_disabled,
             screen::action_tx(&scope, move |s, tx| {
                 if s.screen
@@ -590,6 +632,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 } else if let Some(l) = s.screen.launcher_mut()
                     && l.device_tabs.selected.take().is_some()
                 {
+                    l.recent_query = Default::default();
                     tx.instant();
                 } else {
                     launcher::browse(s, tx);
@@ -606,12 +649,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 && (l.connection.is_none()
                     || l.authentication_required
                     || remote::approval_active(l));
-            let is_connected = is_selected
-                && selected_device.is_none()
-                && l.connection.is_some()
-                && !l.authentication_required
-                && !remote::approval_active(l)
-                && !launcher::saved_server::can_forget(l);
             let a11y_label = rune_theme_codenomad::catalogue::format(
                 locale(),
                 "folderSelection.remoteProject.openProject",
@@ -619,23 +656,25 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             );
             let row_key = format!("launcher-saved-server-{}", profile.id);
             let tooltip = format!("{name} — {}", profile.base_url);
-            let trailing = is_connected
-                .then(|| {
-                    theme::source_folder_action(
-                        &format!("{row_key}-browse"),
-                        browse_folder_label,
-                        browse_folder_help.clone(),
-                        l.pending || waiting,
-                        screen::action_tx(&scope, launcher::browse),
-                    )
-                })
-                .into_iter()
-                .collect();
             let row_disabled = if is_selected {
-                waiting || is_connecting || (is_connected && l.pending)
+                waiting || is_connecting || (selected_device.is_none() && l.pending)
             } else {
                 switch_blocked || l.project.is_some()
             };
+            let folder_target = profile.clone();
+            let trailing = theme::source_folder_action(
+                &format!("{row_key}-browse"),
+                browse_folder_label,
+                if is_selected {
+                    browse_folder_help.clone()
+                } else {
+                    browse_folder_label.to_owned()
+                },
+                row_disabled || (is_selected && remote::needs_inline_panel(l)),
+                screen::action_tx(&scope, move |s, tx| {
+                    select_server(s, &folder_target, true, tx);
+                }),
+            );
             let target = profile.clone();
             body = body.child(theme::source_row(
                 &row_key,
@@ -644,81 +683,29 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 Some(&a11y_label),
                 Some(tooltip),
                 is_selected && selected_device.is_none(),
-                is_connecting.then(|| t("authRecovery.pending")),
-                trailing,
+                Some(trailing),
                 row_disabled,
                 screen::action_tx(&scope, move |s, tx| {
-                    let Some((already_connected, allow_secrets, allowed)) =
-                        s.screen.launcher().map(|l| {
-                            let same = l.saved_server.as_ref().is_some_and(|sel| {
-                                codenomad_client::settings::servers::same_destination(
-                                    &sel.profile,
-                                    &target,
-                                )
-                            });
-                            let connected = same
-                                && l.connection.is_some()
-                                && !l.authentication_required
-                                && !remote::approval_active(l)
-                                && !launcher::saved_server::can_forget(l);
-                            (
-                                connected,
-                                launcher::server_add::secret_entry_allowed(l),
-                                saved_servers_supported(s, l),
-                            )
-                        })
-                    else {
-                        return;
-                    };
-                    if already_connected {
-                        if let Some(l) = s.screen.launcher_mut()
-                            && l.device_tabs.selected.take().is_some()
-                        {
-                            l.recent_query = Default::default();
-                            tx.instant();
-                        } else {
-                            launcher::browse(s, tx);
-                        }
-                    } else if allowed {
-                        launcher::saved_server::select(s, target.clone(), allow_secrets, tx);
-                    }
+                    select_server(s, &target, false, tx);
                 }),
             ));
         }
-        for (id, label) in &devices {
-            let key = format!("launcher-device-{id}");
-            let id = id.clone();
-            body = body.child(theme::source_row(
-                &key,
-                &theme::MONITOR_SMARTPHONE,
-                label,
-                None,
-                None,
-                l.device_tabs.selected.as_ref() == Some(&id),
-                None,
-                Vec::new(),
-                switch_blocked || l.project.is_some(),
-                screen::action_tx(&scope, move |s: &mut State, tx| {
-                    launcher::saved_server::select_device(s, &id, tx);
-                }),
-            ));
-        }
-        (count, body)
+        (count, body.children(phones.iter().map(device_row)))
     };
     let stacked_metrics = theme::measure_stacked(
         cx,
         stacked,
-        active_sidecars_supported,
+        sidecars_supported,
         l.server_add.browse_height_hold(),
     );
     let browse_toolbar = server_add_supported(s, l).then(|| {
         theme::section_padding(launcher::server_add::view(
             s,
-            l.pending || waiting,
+            switch_blocked,
             stacked_metrics.browse_height,
         ))
     });
-    let browse_footer = active_sidecars_supported.then(|| {
+    let browse_footer = sidecars_supported.then(|| {
         col()
             .full_width()
             .child(theme::source_separator())
@@ -728,7 +715,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 t("settings.nav.sidecars"),
                 None,
                 None,
-                busy || waiting,
+                switch_blocked,
                 screen::action_tx(&scope, |s, _| settings::open_sidecars(s)),
             ))
     });
@@ -762,14 +749,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }),
         )
     });
-    let info_btn = remote.map(|selected| remote::info_button(s, selected, &source_label));
-    let recent_header_right = Some(theme::recent_header_right(
-        retry,
-        source_icon,
-        &source_label,
-        remote.is_some() || selected_device.is_some(),
-        info_btn,
-    ));
+    let indicator = match (remote, selected_device) {
+        (Some(server), None) => remote::info_button(s, server, &source_label),
+        _ => theme::source_indicator(source_icon, &source_label),
+    };
+    let recent_header_right = Some(theme::recent_header_right(retry, indicator));
 
     let (recent_count, recent_toolbar, recent_body) = if let Some(selected) = remote_inline {
         (None, None, remote::panel(s, l, selected, busy))
@@ -992,7 +976,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
             list
         };
-        let body = if let Some(err) = remote_err {
+        let body = if !server_phones.is_empty()
+            && selected_device.is_none()
+            && l.recent_query.text.trim().is_empty()
+        {
+            col()
+                .full_width()
+                .children(remote_err)
+                .children(server_phones.iter().map(device_row))
+                .child(content)
+        } else if let Some(err) = remote_err {
             col().full_width().child(err).child(content)
         } else {
             content

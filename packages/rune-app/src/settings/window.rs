@@ -23,12 +23,7 @@ pub(crate) fn is_open(s: &State) -> bool {
 pub(crate) fn entries(s: &State, touch: bool, skip_tab: bool) -> impl IntoIterator<Item = El> {
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     return [rune_theme_codenomad::tabs::BarAction::Settings
-        .window_action(
-            touch,
-            strings::t("settings.title"),
-            is_open(s),
-            open_from_bar,
-        )
+        .disclosure(touch, strings::t("settings.title"), is_open(s), open)
         .tab_index(if skip_tab { -1 } else { 0 })
         .key("open-preferences")];
     #[cfg(any(target_arch = "wasm32", mobile))]
@@ -47,17 +42,6 @@ pub(crate) fn direct_entry(s: &State, touch: bool, skip_tab: bool) -> El {
 fn open(s: &mut State) {
     s.shell.leave_project();
     open_window(s, None);
-}
-
-#[cfg(not(any(target_arch = "wasm32", mobile)))]
-fn open_from_bar(s: &mut State) {
-    if let Some((window, token, _)) = &s.settings.window
-        && Rc::strong_count(token) > 1
-    {
-        window.focus();
-    } else {
-        open(s);
-    }
 }
 
 pub(crate) fn open_preferences(s: &mut State) {
@@ -86,6 +70,7 @@ pub(crate) fn open_sidecars(s: &mut State) {
     let target = s
         .screen
         .launcher()
+        .filter(|l| l.project.is_some())
         .and_then(|l| l.saved_server.as_ref())
         .map_or(Target::Local, |server| {
             Target::Remote(server.profile.id.clone())

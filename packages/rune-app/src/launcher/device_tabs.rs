@@ -261,19 +261,33 @@ pub(super) fn remember_sidecar(s: &mut State, backend: Option<&Backend>, id: &st
     );
 }
 
-pub(super) fn devices(s: &State, l: &Launcher) -> Vec<(String, String)> {
+pub(super) struct Device {
+    pub id: String,
+    pub label: String,
+    pub home: bool,
+}
+
+pub(super) fn devices(s: &State, l: &Launcher) -> Vec<Device> {
     let prefs = s.settings.shared.borrow();
+    let home = prefs
+        .saved(Owner::State)
+        .and_then(|v| v["deviceTabs"].as_object());
     let remote = l
         .saved_server
         .as_ref()
         .map(|p| p.recent_folders.lock().unwrap());
-    let data = match remote.as_deref() {
-        Some(snapshot) => snapshot.as_ref().map(|v| &v.devices),
-        None => prefs.saved(Owner::State).map(|v| &v["deviceTabs"]),
-    };
-    data.and_then(Value::as_object)
-        .into_iter()
+    let extra = remote
+        .as_deref()
+        .and_then(Option::as_ref)
+        .and_then(|v| v.devices.as_object());
+    home.into_iter()
         .flatten()
+        .chain(
+            extra
+                .into_iter()
+                .flatten()
+                .filter(|(id, _)| !home.is_some_and(|rows| rows.contains_key(*id))),
+        )
         .filter(|(id, _)| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .filter_map(|(id, v)| {
             let name = match v["os"].as_str()? {
@@ -282,7 +296,11 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<(String, String)> {
                 "web" => v["deviceName"].as_str()?,
                 _ => return None,
             };
-            Some((id.clone(), format!("{name} · {}", &id[..6])))
+            Some(Device {
+                id: id.clone(),
+                label: format!("{name} · {}", &id[..6]),
+                home: home.is_some_and(|rows| rows.contains_key(id)),
+            })
         })
         .collect()
 }
@@ -501,7 +519,9 @@ fn open_sidecar(s: &mut State, item: codenomad_client::sidecars::SideCar, tx: &m
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(l) = s.screen.launcher()
         && let Some(id) = &l.device_tabs.selected
-        && !devices(s, l).iter().any(|(key, _)| key == id)
+        && !devices(s, l)
+            .iter()
+            .any(|device| &device.id == id && device.home == l.saved_server.is_none())
     {
         s.screen
             .launcher_mut()

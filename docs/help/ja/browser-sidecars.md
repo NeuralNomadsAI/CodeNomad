@@ -98,7 +98,7 @@ SideCar はサンドボックス化されたプレビューではなく、CodeNo
 
 SideCar ページ（`/sidecars/`）と WebSocket は既定でホストのループバックを使います。別のデバイスから開くには、ホストの **設定 → SideCar** で **HTTPS で SideCar を開く** をオンにし、[直接 HTTPS でペアリングしたブラウザー](remote-control.md#direct-https)を使ってください。[リモートコントロールのトンネル](remote-control.md#remote-surface)はこれらのページと WebSocket をブロックします。ペアリング済みデバイスは登録 API（`/api/sidecars`）を引き続き利用できます。Web プレビュー（`/previews/`）は専用のアクセストークンを使い、有効な間は利用できます。
 
-空のタブで **参照 → SideCar** を選ぶと、選択中のマシンの設定が開きます。**サーバー** でマシンを切り替え、SideCar を追加、編集、削除できます。リモートの SideCar は、CodeNomad やその Cookie にアクセスできない独立したプレビュータブで開きます。
+空のタブで **参照 → SideCar** を選ぶと、メインのマシンの設定が開きます。**サーバー** でマシンを切り替え、SideCar を追加、編集、削除できます。リモートの SideCar は、CodeNomad やその Cookie にアクセスできない独立したプレビュータブで開きます。
 
 ## OpenVSCode Server の例 {#openvscode}
 

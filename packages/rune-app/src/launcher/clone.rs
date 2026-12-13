@@ -194,8 +194,7 @@ pub(crate) fn suggest_clone_destination(parent: Option<&str>, repository_url: &s
 pub(crate) fn host_supports_clone(s: &State) -> bool {
     s.screen
         .launcher()
-        .filter(|l| l.saved_server.is_none())
-        .and_then(|l| l.connection.as_ref())
+        .and_then(launcher::saved_server::host)
         .is_some_and(|backend| backend.client.supports("workspace-clone"))
 }
 
@@ -276,17 +275,11 @@ fn clone_destination_browse_path(s: &State) -> Option<String> {
 
 pub(crate) fn open(s: &mut State, tx: &mut Tx) -> bool {
     if is_open(s)
-        || blocked_by_higher_modal(s)
         || !host_supports_clone(s)
         || !workspace::input_ready(s)
+        || !launcher::saved_server::use_home(s, tx)
+        || blocked_by_higher_modal(s)
     {
-        return false;
-    }
-    let busy = s
-        .screen
-        .launcher()
-        .is_none_or(|l| l.connection.is_none() || l.authentication_required || l.pending);
-    if busy {
         return false;
     }
     launcher::dismiss_recent_menu(s, tx);

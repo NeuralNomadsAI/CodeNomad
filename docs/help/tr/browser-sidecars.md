@@ -98,7 +98,7 @@ SideCar, korumalı alana alınmış bir önizleme değil, CodeNomad'ın güvenil
 
 SideCar sayfaları (`/sidecars/`) ve WebSocket bağlantıları varsayılan olarak ana makinenin geri döngü adresini kullanır. Bunları başka bir cihazdan açmak için ana makinede **Ayarlar → SideCars** bölümünde **SideCars'ı HTTPS üzerinden aç** seçeneğini açın ve [doğrudan HTTPS ile eşleştirilmiş bir tarayıcı](remote-control.md#direct-https) kullanın. [Uzaktan Kontrol tüneli](remote-control.md#remote-surface) bu sayfaları ve WebSocket bağlantılarını engeller. Eşleştirilmiş cihazlar kayıt API’sini (`/api/sidecars`) kullanmaya devam edebilir. Web önizlemeleri (`/previews/`) kendi erişim belirteçlerini kullanır ve etkin oldukları sürece erişilebilir.
 
-Boş bir sekmede **Gözat → SideCars**, seçili bilgisayarın ayarlarını açar. **Sunucu** ile bilgisayarı değiştirip o bilgisayarda SideCar ekleyebilir, düzenleyebilir veya silebilirsiniz. Uzak SideCar’lar CodeNomad’a veya çerezlerine erişimi olmayan yalıtılmış önizleme sekmelerinde açılır.
+Boş bir sekmede **Gözat → SideCars**, ana bilgisayarın ayarlarını açar. **Sunucu** ile bilgisayarı değiştirip o bilgisayarda SideCar ekleyebilir, düzenleyebilir veya silebilirsiniz. Uzak SideCar’lar CodeNomad’a veya çerezlerine erişimi olmayan yalıtılmış önizleme sekmelerinde açılır.
 
 ## OpenVSCode Sunucu tarifi {#openvscode}
 

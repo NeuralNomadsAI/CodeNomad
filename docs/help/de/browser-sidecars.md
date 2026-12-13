@@ -98,7 +98,7 @@ Ein SideCar ist eine vertrauenswürdige Erweiterung von CodeNomad, keine Vorscha
 
 SideCar-Seiten (`/sidecars/`) und WebSockets verwenden standardmäßig Host-Loopback. Aktivieren Sie für den Zugriff von anderen Geräten auf dem Host **SideCars über HTTPS öffnen** unter **Einstellungen → SideCars** und verwenden Sie einen [über direktes HTTPS gekoppelten Browser](remote-control.md#direct-https). Der [Fernsteuerungstunnel](remote-control.md#remote-surface) blockiert die Seiten und WebSockets. Gekoppelte Geräte können weiterhin die Registrierungs-API (`/api/sidecars`) nutzen. Webvorschauen (`/previews/`) verwenden eigene Zugriffstoken und bleiben verfügbar, solange sie aktiviert sind.
 
-In einem leeren Tab öffnet **Durchsuchen → SideCars** die Einstellungen für den ausgewählten Rechner. Unter **Server** können Sie den Rechner wechseln und dort SideCars hinzufügen, bearbeiten oder entfernen. Entfernte SideCars öffnen sich in isolierten Vorschau-Tabs ohne Zugriff auf CodeNomad oder dessen Cookies.
+In einem leeren Tab öffnet **Durchsuchen → SideCars** die Einstellungen für den Hauptrechner. Unter **Server** können Sie den Rechner wechseln und dort SideCars hinzufügen, bearbeiten oder entfernen. Entfernte SideCars öffnen sich in isolierten Vorschau-Tabs ohne Zugriff auf CodeNomad oder dessen Cookies.
 
 ## OpenVSCode-Server-Rezept {#openvscode}
 

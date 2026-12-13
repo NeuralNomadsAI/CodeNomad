@@ -9,9 +9,9 @@ use crate::{
     loading::{LoaderSize, LoadingIndicator},
     tokens,
 };
-use rune::{El, Icon, TextStyle, Tx, col, icon, row};
+use rune::{El, Icon, Tx, col, icon, row};
 
-/// Compact square folder icon button placed on the trailing edge of the active connected source row.
+/// Compact square folder action on a computer or server row.
 pub fn source_folder_action<S: 'static>(
     key: &str,
     label: &str,
@@ -29,11 +29,8 @@ pub fn source_folder_action<S: 'static>(
         .build()
 }
 
-/// Source row in the permanent Home Browse Sources list (`This computer` and saved servers).
-///
-/// Uses `selectable_row_shell` with `RowSelection::Menu` so the active source highlight spans
-/// edge-to-edge behind both the primary button and any trailing sibling icon buttons without
-/// nesting interactive elements.
+/// A device is an action, not a latched selection. Release clears the press fill
+/// even if the pointer stays over the current source.
 #[allow(clippy::too_many_arguments)]
 pub fn source_row<S: 'static>(
     key: &str,
@@ -41,9 +38,8 @@ pub fn source_row<S: 'static>(
     label: &str,
     a11y_label: Option<&str>,
     help: Option<String>,
-    selected: bool,
-    loading_label: Option<&str>,
-    trailing: Vec<El>,
+    current: bool,
+    trailing: Option<El>,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
@@ -53,66 +49,47 @@ pub fn source_row<S: 'static>(
     let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
     let gap = t.space(Space::Sm).px();
-    let title_style = if selected {
-        TextStyle {
-            weight: t.number("font-weight-medium").px(),
-            ..t.text(TextRole::Body)
-        }
-    } else {
-        t.text(TextRole::Body)
-    };
-    let icon_color = if disabled {
-        t.color("text-muted")
-    } else if selected {
-        t.color("text-primary")
-    } else {
-        t.color("text-muted")
-    };
     let title_color = if disabled {
         t.color("text-muted")
     } else {
         t.color("text-primary")
     };
-    let has_trailing = !trailing.is_empty();
+    let has_trailing = trailing.is_some();
     let mut primary = ListRow::button(a11y_label.unwrap_or(label))
         .key(key)
-        .selection(if has_trailing {
+        .selection(if has_trailing || current {
             RowSelection::Transparent
         } else {
             RowSelection::Menu
         })
-        .selected(selected)
         .gap(gap)
         .disabled(disabled)
-        .child(icon(glyph, icon_size).color(icon_color).a11y_hidden())
-        .child(row_title(label, title_style, title_color))
+        .child(
+            icon(glyph, icon_size)
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+        )
+        .child(row_title(label, t.text(TextRole::Body), title_color))
         .on_press_tx(press);
     if has_trailing {
         primary = primary.remaining().padding_insets(pad_x, pad_y, gap, pad_y);
     } else {
         primary = primary.padding(pad_x, pad_y);
     }
-    if let Some(spin_label) = loading_label {
-        primary = primary.child(
-            LoadingIndicator::spinner()
-                .size(LoaderSize::Icon)
-                .color(t.color("text-muted"))
-                .key(format!("{key}-spinner"))
-                .label(spin_label)
-                .build(),
-        );
-    }
     if let Some(tip) = help {
         primary = primary.help(tip);
     }
-    let primary_el = primary.build_for(dark_mode);
-    if !has_trailing {
+    let primary_el = primary
+        .build_for(dark_mode)
+        .press_fill(t.color("menu-item-selected-bg"))
+        .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
+    let Some(control) = trailing else {
         return primary_el;
-    }
-    let mut line = selectable_row_shell(
+    };
+    selectable_row_shell(
         dark_mode,
-        selected,
-        if disabled {
+        false,
+        if disabled || current {
             RowSelection::Transparent
         } else {
             RowSelection::Menu
@@ -123,11 +100,8 @@ pub fn source_row<S: 'static>(
     .key(format!("{key}-row"))
     .pr(t.space(Space::Sm).px())
     .gap(t.space(Space::Xs).px())
-    .child(primary_el);
-    for control in trailing {
-        line = line.child(control);
-    }
-    line
+    .child(primary_el)
+    .child(control)
 }
 
 /// Compact spinner row inside the right panel while a selected saved server connects.
@@ -203,11 +177,11 @@ pub fn browse_folders_button<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launcher::{LAPTOP, SERVER};
+    use crate::launcher::SERVER;
     use rune::{Env, Runtime};
 
     #[test]
-    fn source_row_places_primary_spinner_and_folder_action_on_one_line() {
+    fn source_row_places_primary_and_folder_action_on_one_line() {
         let mut rt = Runtime::new(
             (),
             |_, _| {
@@ -216,16 +190,15 @@ mod tests {
                     &SERVER,
                     "Studio",
                     None,
-                    Some("Studio — https://studio.local:9899".into()),
-                    true,
-                    Some("Connecting"),
-                    vec![source_folder_action(
+                    Some("Studio - https://studio.local:9899".into()),
+                    false,
+                    Some(source_folder_action(
                         "launcher-saved-server-studio-browse",
                         "Browse for a folder",
                         "Browse for a folder".into(),
                         false,
                         |_: &mut (), _| {},
-                    )],
+                    )),
                     false,
                     |_: &mut (), _| {},
                 )
@@ -242,97 +215,16 @@ mod tests {
                 .rect
         };
         let primary = rect("launcher-saved-server-studio");
-        let spinner = rect("launcher-saved-server-studio-spinner");
         let folder = rect("launcher-saved-server-studio-browse");
         assert!(
             primary[0] + primary[2] <= folder[0] + 1.0,
             "trailing folder action must sit to the right of the primary button: primary={primary:?} folder={folder:?}"
-        );
-        assert!(
-            spinner[0] >= primary[0] && spinner[0] + spinner[2] <= primary[0] + primary[2] + 1.0,
-            "spinner must stay inside the primary button: primary={primary:?} spinner={spinner:?}"
         );
         let primary_mid = primary[1] + primary[3] * 0.5;
         let folder_mid = folder[1] + folder[3] * 0.5;
         assert!(
             (primary_mid - folder_mid).abs() <= 4.0,
             "primary row and folder button must stay vertically centered: primary={primary:?} folder={folder:?}"
-        );
-    }
-
-    #[test]
-    fn recent_header_right_shows_truncated_name_for_remote_and_icon_only_for_local() {
-        let mut remote_rt = Runtime::new(
-            (),
-            |_, _| {
-                super::super::card(
-                    "recent",
-                    "Recent tabs",
-                    "Recent tabs",
-                    Some("0 items".into()),
-                    Some(super::super::recent_header_right(
-                        None,
-                        &SERVER,
-                        "Very Long Remote Studio Workstation Name",
-                        true,
-                        None,
-                    )),
-                    rune::el(),
-                    None,
-                    false,
-                )
-            },
-            (320.0, 200.0),
-            Env::new(false, 1.0),
-        );
-        remote_rt.frame(0.0);
-        let name = remote_rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("recent-source-name"))
-            .expect("remote header must show server name");
-        let header = remote_rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("recent-header"))
-            .expect("recent header");
-        assert!(
-            name.rect[0] + name.rect[2] <= header.rect[0] + header.rect[2] + 1.0,
-            "truncated server name must stay inside the Recent tabs header: name={:?} header={:?}",
-            name.rect,
-            header.rect
-        );
-
-        let mut local_rt = Runtime::new(
-            (),
-            |_, _| {
-                super::super::card(
-                    "recent",
-                    "Recent tabs",
-                    "Recent tabs",
-                    Some("0 items".into()),
-                    Some(super::super::recent_header_right(
-                        None,
-                        &LAPTOP,
-                        "This computer",
-                        false,
-                        None,
-                    )),
-                    rune::el(),
-                    None,
-                    false,
-                )
-            },
-            (320.0, 200.0),
-            Env::new(false, 1.0),
-        );
-        local_rt.frame(0.0);
-        assert!(
-            local_rt
-                .elements()
-                .iter()
-                .all(|el| el.key.as_deref() != Some("recent-source-name")),
-            "local header must keep icon-only indicator"
         );
     }
 }
