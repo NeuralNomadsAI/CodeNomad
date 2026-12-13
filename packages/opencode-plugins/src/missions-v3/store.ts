@@ -350,10 +350,19 @@ export class MissionStoreV3 {
         }
       }
       if (parentChanged && buildParentNode) {
-        if (oldParent && oldParent.nodes.some(n => n.kind === "mission" && n.childMissionID === next.id)) {
+        const previous = oldParent?.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
+        if (oldParent && previous) {
+          const remaining = oldParent.nodes.filter(n => n !== previous).map(n => {
+            if (!n.blockedBy.includes(previous.key)) return n
+            // Removing a satisfied edge is safe. Never silently release unfinished work.
+            if (previous.status !== "completed" && !["completed", "failed", "cancelled"].includes(n.status)) {
+              throw new MissionStoreError("invalid", `Resolve ${n.key}'s dependency on ${previous.key} before moving this Mission`)
+            }
+            return { ...n, blockedBy: n.blockedBy.filter(key => key !== previous.key), updatedAt }
+          })
           const nextOldParent = this.normalizeAndValidate({
             ...oldParent,
-            nodes: recomputeNodeReadiness(oldParent.nodes.filter(n => !(n.kind === "mission" && n.childMissionID === next.id))),
+            nodes: recomputeNodeReadiness(remaining),
             revision: oldParent.revision + 1,
             updatedAt: Math.max(updatedAt, oldParent.updatedAt),
           })

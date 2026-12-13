@@ -526,6 +526,8 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         let unchanged = edit.build_request().unwrap();
         assert!(unchanged.launch.is_none());
         assert!(unchanged.title.is_none());
+        assert!(unchanged.notes.is_none());
+        edit.form.notes = TextEdit::new("");
         assert!(!edit.can_enable());
         edit.form.title = TextEdit::new("Updated title");
         edit.form.template = Template::Debug;
@@ -550,7 +552,7 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         assert_eq!(patch_req.body.get("launch"), Some(&serde_json::Value::Null));
         assert!(patch_req.body.get("scheduleEnabled").is_none());
         assert_eq!(patch_req.body["objective"], obj_text);
-        assert_eq!(patch_req.body["notes"], notes_text);
+        assert_eq!(patch_req.body["notes"], "");
         patch_req
             .reply(409, json!({ "code": "revision-conflict" }))
             .await;

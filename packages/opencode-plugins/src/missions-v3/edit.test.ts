@@ -2,6 +2,26 @@ import assert from "node:assert/strict"
 import { it } from "node:test"
 import { createMockPluginHarness } from "./test-harness"
 
+it("detaching a prerequisite neither releases work early nor strands it after completion", async () => {
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true })
+  try {
+    const root = await h.callRpc("create", { title: "Root", objective: "Check" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "Prerequisite", objective: "Check" })
+    const plan = async () => (await h.callRpc("document", { missionID: root.id })).mission.nodes
+    const key = (await plan())[0].key
+    await h.callTool("mission_task", { action: "create", key: "after", blockedBy: [key] }, root.sessionID)
+    const detach = () => h.callRpc("update", { missionID: child.id, parentID: null })
+    await assert.rejects(detach())
+    assert.equal((await plan())[1].status, "pending")
+    await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, child.sessionID)
+    await detach()
+    const remaining = await plan()
+    assert.equal(remaining.length, 1)
+    assert.equal(remaining[0].status, "ready")
+    assert.deepEqual(remaining[0].blockedBy, [])
+  } finally { await h.dispose() }
+})
+
 it("removing a schedule keeps a completed child resolved in the parent plan", async () => {
   const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true })
   try {

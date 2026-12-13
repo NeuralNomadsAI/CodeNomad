@@ -286,6 +286,7 @@ impl CreateDraft {
 pub(in crate::missions) struct EditDraft {
     pub(in crate::missions) form: CreateDraft,
     pub(super) initial_title: String,
+    pub(super) initial_notes: String,
     pub(super) initial_template: Template,
     pub(super) initial_profiles: Option<Profiles>,
     pub(in crate::missions) initial: Option<codenomad_client::missions::EditConfiguration>,
@@ -363,7 +364,7 @@ impl EditDraft {
             template: profiles_changed.then_some(form.template),
             profiles: profiles_changed.then(|| profiles.clone().unwrap_or_default()),
             objective: form.objective.text.trim().to_owned(),
-            notes: Some(form.notes.text.clone()),
+            notes: (form.notes.text != self.initial_notes).then(|| form.notes.text.clone()),
             parent_id: None,
             launch: None,
             schedule_enabled: None,

@@ -353,6 +353,7 @@ impl OneTimeController {
         let draft = EditDraft {
             form,
             initial_title: title.to_owned(),
+            initial_notes: String::new(),
             initial_template: template,
             initial_profiles: None,
             initial: None,

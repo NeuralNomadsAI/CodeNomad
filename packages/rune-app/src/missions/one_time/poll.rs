@@ -357,6 +357,7 @@ impl OneTimeController {
                                 }
                                 if let Some(n) = notes {
                                     draft.form.notes = TextEdit::new(&n);
+                                    draft.initial_notes = n;
                                 }
                                 draft.bodies_ready = true;
                                 draft.load_failed = false;
