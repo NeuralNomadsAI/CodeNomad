@@ -3,8 +3,9 @@ import { blocking } from "../../../ui/src/lib/model-sync/availability"
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs"
 import { join } from "node:path"
 import { findOpencodeJson } from "./opencode-config"
+import { removeModelsFromAllConfigs } from "./model-removal"
 import { resolveProviderApiKey } from "./provider-configs"
-import { configHome, getCachedSyncResults } from "./sync-store"
+import { configHome, getCachedSyncResults, removedModels } from "./sync-store"
 
 // D-6: when OpenCode's config parser rejects the additive `availability`
 // field, the marker lives in this sidecar file instead. Both locations are
@@ -94,13 +95,17 @@ function writeModelAvailabilityFallback(map: Record<string, ModelAvailability>):
  * For each provider in the sync cache:
  *  - New models are added
  *  - Existing models get updated limits and capability flags
- *  - Models that were removed from the provider are left untouched (safe merge)
+ *  - Models recorded in the removed list (provider-side or user removal) are
+ *    deleted from the config, and swept from every other opencode.json
+ *    instance on the host — a removed model must never survive as a ghost
+ *    entry the OpenCode engines still offer.
  */
 export function persistSyncedModelsToConfig(
   options: { parserGate?: OpenCodeConfigParserGate } = {},
 ): {
   updated: number
   added: number
+  configRemoved: number
   path: string
   availabilityLocation: "opencode.json" | "model-availability.json"
   parserAccepted: boolean
@@ -134,7 +139,26 @@ export function persistSyncedModelsToConfig(
 
   let added = 0
   let updated = 0
+  let configRemoved = 0
   const availabilityMap: Record<string, ModelAvailability> = {}
+
+  // Purge removed-list models from this config before merging cached models,
+  // so a later Sync → Persist can never resurrect (or leave behind) a model
+  // the provider removed or the user deleted. Keys are `provider/modelId`
+  // where modelId itself may contain slashes — split on the first slash.
+  const removedTargets: Array<{ providerId: string; modelId: string }> = []
+  for (const key of removedModels.keys()) {
+    const sep = key.indexOf("/")
+    if (sep <= 0) continue
+    const providerId = key.slice(0, sep)
+    const modelId = key.slice(sep + 1)
+    removedTargets.push({ providerId, modelId })
+    const models = config.provider[providerId]?.models
+    if (models && Object.prototype.hasOwnProperty.call(models, modelId)) {
+      delete models[modelId]
+      configRemoved++
+    }
+  }
 
   for (const result of getCachedSyncResults()) {
     const providerId = result.providerId
@@ -211,9 +235,16 @@ export function persistSyncedModelsToConfig(
   writeFileSync(configPath, serialized, "utf-8")
   writeModelAvailabilityFallback(availabilityMap)
 
+  // The primary config is already purged above; sweep the remaining
+  // instances (shared/per-user configs) so no ghost entries survive there.
+  if (removedTargets.length > 0) {
+    configRemoved += removeModelsFromAllConfigs(removedTargets)
+  }
+
   return {
     updated,
     added,
+    configRemoved,
     path: configPath,
     availabilityLocation: parserAccepted ? "opencode.json" : "model-availability.json",
     parserAccepted,

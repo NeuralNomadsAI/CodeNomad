@@ -2,6 +2,7 @@ import type { ModelAvailability, ModelStatus } from "../../../ui/src/types/sessi
 import { availabilityFromLegacy } from "../../../ui/src/lib/model-sync/availability"
 import { isInconclusiveProbeFailure } from "../../../ui/src/lib/model-sync/inconclusive-probe"
 import { normalizeAvailability, type AvailabilityHeaders } from "./availability"
+import { removeModelsFromAllConfigs } from "./model-removal"
 import { persistRemovedModels, persistSyncCache, removedModels, syncCache } from "./sync-store"
 
 /** Input shape shared by the model-test results and the configured-model merge. */
@@ -68,7 +69,7 @@ export function applyModelTestResults(
     statusCode?: number
     headers?: AvailabilityHeaders
   }>
-): { applied: number; removed: number } {
+): { applied: number; removed: number; configRemoved: number } {
   const testedPerProvider = new Map<string, number>()
   const gonePerProvider = new Map<string, number>()
   for (const r of results) {
@@ -81,6 +82,7 @@ export function applyModelTestResults(
 
   let applied = 0
   let removed = 0
+  const removedTargets: Array<{ providerId: string; modelId: string }> = []
   const touched = new Set<string>()
   for (const result of results) {
     if (result.status === "testing") continue
@@ -101,6 +103,7 @@ export function applyModelTestResults(
       }
       result.removed = true
       removed++
+      removedTargets.push({ providerId: result.providerId, modelId: result.modelId })
       touched.add(result.providerId)
       continue
     }
@@ -116,6 +119,7 @@ export function applyModelTestResults(
       })
       result.removed = true
       removed++
+      removedTargets.push({ providerId: result.providerId, modelId: result.modelId })
       continue
     }
 
@@ -157,5 +161,9 @@ export function applyModelTestResults(
   }
   if (touched.size > 0) persistSyncCache()
   if (removed > 0) persistRemovedModels()
-  return { applied, removed }
+  // Provider-side removal must also purge the model from every opencode.json
+  // instance on the host, not just the sync cache + removed list — otherwise
+  // OpenCode engines keep offering a model the provider no longer serves.
+  const configRemoved = removedTargets.length > 0 ? removeModelsFromAllConfigs(removedTargets) : 0
+  return { applied, removed, configRemoved }
 }

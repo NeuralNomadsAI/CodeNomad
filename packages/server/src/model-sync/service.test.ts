@@ -547,3 +547,95 @@ describe('user removal — removeSyncedModels / POST /api/model-sync/remove', ()
     assert.equal(cached.modelMap[`${PROVIDER}/${MODEL}`], undefined)
   })
 })
+
+// Provider-side removal (test batch) and user removal must purge the model
+// from EVERY opencode.json instance (workspace SSOT + per-user/shared
+// configs), not just the first-match file — engines load the shared configs.
+describe('provider removal purges every opencode.json instance', () => {
+  const SECOND_CONFIG = join(home, '.config', 'opencode', 'opencode.json')
+
+  function writeSecondFixture(): void {
+    mkdirSync(join(home, '.config', 'opencode'), { recursive: true })
+    writeFileSync(SECOND_CONFIG, JSON.stringify({
+      $schema: 'https://opencode.ai/config.json',
+      provider: {
+        anthropic: {
+          npm: '@ai-sdk/anthropic',
+          models: { [MODEL]: { name: 'Pinned Sonnet' } },
+        },
+      },
+    }, null, 2))
+  }
+
+  function readSecondConfig(): any {
+    return JSON.parse(readFileSync(SECOND_CONFIG, 'utf-8'))
+  }
+
+  it('findAllOpencodeJsonPaths finds primary + per-user instances, deduped', () => {
+    writeOpencodeFixture()
+    writeSecondFixture()
+    const paths = service.findAllOpencodeJsonPaths()
+    assert.ok(paths.includes(realpathSync(CONFIG_FILE)), 'primary workspace config must be listed')
+    assert.ok(paths.includes(realpathSync(SECOND_CONFIG)), 'per-user config instance must be listed')
+    assert.equal(new Set(paths).size, paths.length, 'paths must be deduped by realpath')
+  })
+
+  it('user removal deletes the model from secondary instances too', async () => {
+    writeOpencodeFixture()
+    writeSecondFixture()
+    await seedCache()
+
+    const result = service.removeSyncedModels([{ providerId: PROVIDER, modelId: MODEL }])
+    assert.equal(result.removed, 1)
+    assert.equal(result.configRemoved, 2)
+    assert.equal(readConfig().provider.anthropic.models[MODEL], undefined, 'primary instance must be purged')
+    assert.equal(readSecondConfig().provider.anthropic.models[MODEL], undefined, 'secondary instance must be purged')
+  })
+
+  it('test-driven unsupported removal purges config instances', async () => {
+    writeOpencodeFixture()
+    writeSecondFixture()
+    await seedCache()
+
+    const applied = service.applyModelTestResults([{
+      providerId: PROVIDER,
+      modelId: MODEL,
+      status: 'error',
+      errorDetails: 'Batch-only model, not usable for chat',
+      testedAt: NOW,
+      unsupported: true,
+    }])
+    assert.equal(applied.removed, 1)
+    assert.equal(applied.configRemoved, 2)
+    assert.equal(readConfig().provider.anthropic.models[MODEL], undefined, 'primary instance must be purged')
+    assert.equal(readSecondConfig().provider.anthropic.models[MODEL], undefined, 'secondary instance must be purged')
+    assert.ok(service.getRemovedModelKeys().includes(`${PROVIDER}/${MODEL}`))
+  })
+
+  it('re-removing an already-removed model self-heals a stale config entry', async () => {
+    writeOpencodeFixture()
+    await seedCache()
+    service.removeSyncedModels([{ providerId: PROVIDER, modelId: MODEL }])
+
+    writeOpencodeFixture() // stale entry resurrected in the file only
+    const again = service.removeSyncedModels([{ providerId: PROVIDER, modelId: MODEL }])
+    assert.equal(again.alreadyRemoved, 1)
+    assert.equal(again.configRemoved, 1)
+    assert.equal(readConfig().provider.anthropic.models[MODEL], undefined, 'stale entry must be swept')
+  })
+
+  it('persist deletes removed-list models from the config and sweeps other instances', async () => {
+    writeOpencodeFixture()
+    writeSecondFixture()
+    await seedCache()
+    service.removeSyncedModels([{ providerId: PROVIDER, modelId: MODEL }])
+
+    // Resurrect the stale entries in both files only (legacy drift).
+    writeOpencodeFixture()
+    writeSecondFixture()
+    const result = service.persistSyncedModelsToConfig()
+    assert.equal(result.configRemoved, 2)
+    assert.equal(readConfig().provider.anthropic.models[MODEL], undefined, 'primary instance must be purged by persist')
+    assert.equal(readSecondConfig().provider.anthropic.models[MODEL], undefined, 'secondary instance must be swept by persist')
+  })
+})

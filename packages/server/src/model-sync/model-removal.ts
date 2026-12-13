@@ -1,41 +1,54 @@
 import { readFileSync, writeFileSync } from "node:fs"
-import { findOpencodeJson } from "./opencode-config"
+import { findAllOpencodeJsonPaths } from "./opencode-config"
 import { log, persistRemovedModels, persistSyncCache, removedModels, syncCache } from "./sync-store"
 
 /**
- * Delete model entries from opencode.json (`provider.<id>.models.<modelId>`).
- * Best-effort: a missing/unreadable config is not an error for removal, since
+ * Delete model entries from EVERY opencode.json instance on this host
+ * (`provider.<id>.models.<modelId>` in each file findAllOpencodeJsonPaths
+ * returns: workspace/repo SSOT, shared user configs, per-user configs).
+ * Best-effort per file: an unreadable/unwritable instance (e.g. another
+ * user's root-owned config) logs a warning and never blocks removal, since
  * the removed-list file already keeps the models out of every synced list.
- * Returns how many entries were deleted.
+ * Files are only rewritten when a target was actually present.
+ * Returns the total number of entries deleted across all files.
  */
-function removeModelsFromConfig(targets: ReadonlyArray<{ providerId: string; modelId: string }>): number {
-  try {
-    const configPath = findOpencodeJson()
-    if (!configPath) return 0
-    const config = JSON.parse(readFileSync(configPath, "utf-8")) as {
-      provider?: Record<string, { models?: Record<string, unknown> }>
-    }
-    let deleted = 0
-    for (const { providerId, modelId } of targets) {
-      const models = config.provider?.[providerId]?.models
-      if (models && Object.prototype.hasOwnProperty.call(models, modelId)) {
-        delete models[modelId]
-        deleted++
+export function removeModelsFromAllConfigs(
+  targets: ReadonlyArray<{ providerId: string; modelId: string }>,
+): number {
+  if (targets.length === 0) return 0
+  let total = 0
+  for (const configPath of findAllOpencodeJsonPaths()) {
+    try {
+      const config = JSON.parse(readFileSync(configPath, "utf-8")) as {
+        provider?: Record<string, { models?: Record<string, unknown> }>
       }
+      let deleted = 0
+      for (const { providerId, modelId } of targets) {
+        const models = config.provider?.[providerId]?.models
+        if (models && Object.prototype.hasOwnProperty.call(models, modelId)) {
+          delete models[modelId]
+          deleted++
+        }
+      }
+      if (deleted > 0) {
+        writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n", "utf-8")
+        total += deleted
+      }
+    } catch (error) {
+      log.warn(
+        `Could not remove models from ${configPath}: ${error instanceof Error ? error.message : String(error)}`,
+      )
     }
-    if (deleted > 0) writeFileSync(configPath, JSON.stringify(config, null, 2), "utf-8")
-    return deleted
-  } catch (error) {
-    log.warn(`Could not remove models from opencode.json: ${error instanceof Error ? error.message : String(error)}`)
-    return 0
   }
+  return total
 }
 
 /**
  * Remove models from the model list for good (user action in the Model Sync
  * dialog). Each model is dropped from the sync cache, recorded in the persisted
  * removed list (so re-syncs and test runs never bring it back) and deleted from
- * opencode.json. Clearing the sync cache is the way to restore them.
+ * every opencode.json instance on the host. Clearing the sync cache is
+ * the way to restore them.
  */
 export function removeSyncedModels(
   targets: ReadonlyArray<{ providerId: string; modelId: string }>,
@@ -72,6 +85,10 @@ export function removeSyncedModels(
 
   if (touchedProviders.size > 0) persistSyncCache()
   if (removed > 0) persistRemovedModels()
-  const configRemoved = removed > 0 ? removeModelsFromConfig(valid) : 0
+  // Always sweep every config instance, even for already-removed models:
+  // entries recorded in the removed list by older builds (or by test-driven
+  // removal) can still be sitting in opencode.json files, and re-removing
+  // them here is what heals those ghosts.
+  const configRemoved = removeModelsFromAllConfigs(valid)
   return { removed, alreadyRemoved, configRemoved }
 }

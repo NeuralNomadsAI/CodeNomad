@@ -131,12 +131,12 @@ export async function handleTestModelsBatch(request: Request): Promise<Response>
       timeoutMs: t.timeoutMs,
     }))
     const results = await testModelsBatch(options, body.concurrency)
-    const { applied, removed } = applyModelTestResults(results)
+    const { applied, removed, configRemoved } = applyModelTestResults(results)
     const unsupported = results.filter((r) => r.unsupported).length
     const skipped = results.filter((r) => r.skipped).length
     log.info(
       `Batch test: ${results.length} results, ${applied} written to sync cache, ` +
-        `${removed} removed (404/410/unsupported: ${unsupported}), ${skipped} skipped (API key rejected)`,
+        `${removed} removed (404/410/unsupported: ${unsupported}), ${configRemoved} config entries purged, ${skipped} skipped (API key rejected)`,
     )
     return Response.json({ results, available: currentAvailableModels({ write: true }) })
   } catch (error) {

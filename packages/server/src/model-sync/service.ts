@@ -26,8 +26,8 @@ export {
   getRemovedModelKeys,
   getRemovedModels,
 } from "./sync-store"
-export { removeSyncedModels } from "./model-removal"
-export { findOpencodeJson } from "./opencode-config"
+export { removeModelsFromAllConfigs, removeSyncedModels } from "./model-removal"
+export { findAllOpencodeJsonPaths, findOpencodeJson } from "./opencode-config"
 export {
   MODEL_AVAILABILITY_FILE,
   openCodeConfigParserGate,
