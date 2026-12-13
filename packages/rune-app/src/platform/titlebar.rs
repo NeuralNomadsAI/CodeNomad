@@ -407,24 +407,20 @@ fn menus(s: &State, compact: bool, skip_tab: bool) -> El {
     let region = row().role("navigation").label(label);
     let bar = shell::titlebar_menubar(label);
     if compact {
-        return region.child(
-            bar.child(
-                shell::titlebar_menu_compact_button(
-                    COMPACT_MENU_KEY,
-                    t("window.menu.ariaLabel"),
-                    active.is_some(),
-                    move |s: &mut State, tx| {
-                        if s.titlebar_menu.open.is_some() {
-                            s.titlebar_menu.dismiss();
-                            tx.instant();
-                        } else {
-                            open_menu(s, OpenMenu::Compact, tx);
-                        }
-                    },
-                )
-                .tab_index(if skip_tab { -1 } else { 0 }),
-            ),
-        );
+        return region.child(bar.child(shell::titlebar_menu_compact_button(
+            COMPACT_MENU_KEY,
+            t("window.menu.ariaLabel"),
+            active.is_some(),
+            skip_tab,
+            move |s: &mut State, tx| {
+                if s.titlebar_menu.open.is_some() {
+                    s.titlebar_menu.dismiss();
+                    tx.instant();
+                } else {
+                    open_menu(s, OpenMenu::Compact, tx);
+                }
+            },
+        )));
     }
     region.child(bar.children(Menu::ALL.map(|menu| {
         let key = menu.key();
@@ -432,6 +428,7 @@ fn menus(s: &State, compact: bool, skip_tab: bool) -> El {
             key,
             t(key),
             active == Some(OpenMenu::Menu(menu)),
+            skip_tab,
             move |s: &mut State, tx| {
                 if s.titlebar_menu.open == Some(OpenMenu::Menu(menu)) {
                     s.titlebar_menu.dismiss();
@@ -451,7 +448,6 @@ fn menus(s: &State, compact: bool, skip_tab: bool) -> El {
                 }
             },
         )
-        .tab_index(if skip_tab { -1 } else { 0 })
     })))
 }
 

@@ -1,8 +1,6 @@
 //! In-window dropdown menus for the Windows desktop titlebar.
 //!
-//! Rendered inside the Rune overlay layer (`surface-overlay`, square corners, keyboard navigation,
-//! Escape and outside-click dismissal via `scrim_tx`) instead of Win32 `TrackPopupMenuEx`, avoiding
-//! native modal loop lockups that leave pointer presses cancelled.
+//! Rune Kit's non-modal menu keeps adjacent triggers hoverable and consumes outside presses.
 use crate::{
     Length, Space, TextRole,
     button::{Button, ControlSize},
@@ -13,8 +11,8 @@ use crate::{
 use rune::{El, Key, KeyEvent, Mods, Tx, el, row, text};
 use rune_kit::{
     Placement,
-    headless::{Listbox, MenuItem},
-    popover, scrim_tx,
+    headless::{Listbox, MenuItem, anchor_trigger, trigger_key},
+    popover,
 };
 use std::rc::Rc;
 
@@ -84,7 +82,7 @@ pub fn titlebar_menubar(label: &str) -> El {
         .build()
 }
 
-fn menu_trigger(key: &str, label: &str, active: bool, button: El) -> El {
+fn menu_trigger(key: &str, label: &str, active: bool, skip_tab: bool, button: El) -> El {
     let mut item = MenuItem::new(key, label)
         .has_popup(rune::HasPopup::Menu)
         .expanded(active)
@@ -92,7 +90,10 @@ fn menu_trigger(key: &str, label: &str, active: bool, button: El) -> El {
     if active {
         item = item.controls("titlebar-menu-popover");
     }
-    item.build_menu_item_unkeyed(false)
+    let button = item
+        .build_menu_item_unkeyed(false)
+        .tab_index(if skip_tab { -1 } else { 0 });
+    anchor_trigger(trigger_key(key), Some(button))
 }
 
 /// Top-level titlebar menu trigger button with active state and optional hover-switch.
@@ -100,20 +101,25 @@ pub fn titlebar_menu_button<S: 'static>(
     key: &'static str,
     label: &str,
     active: bool,
+    skip_tab: bool,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
     on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let mut k = kit(dark).clone();
-    if active {
-        k.c.text_muted = t.color("text-primary");
-        k.c.hover = t.color("menu-item-hover-bg");
-    }
-    let btn = Button::ghost(label)
+    let mut btn = Button::ghost(label)
         .muted(true)
-        .control_size(ControlSize::Small)
-        .kit_override(k)
+        .control_size(ControlSize::Small);
+    if active {
+        let fill = t.color("menu-item-hover-bg");
+        btn = btn.skin(
+            rune_kit::ButtonSkin::for_variant(&kit(dark), rune_kit::ButtonVariant::GhostMuted)
+                .ink(t.color("text-primary"))
+                .fill(fill)
+                .hover(rune::Color::TRANSPARENT),
+        );
+    }
+    let btn = btn
         .key(key)
         .on_press_tx(activate)
         .build()
@@ -123,12 +129,7 @@ pub fn titlebar_menu_button<S: 'static>(
             t.color("focus-ring-color"),
         )
         .on_hover_change(on_hover);
-    let btn = menu_trigger(key, label, active, btn);
-    if active {
-        btn.fill(t.color("menu-item-hover-bg"))
-    } else {
-        btn
-    }
+    menu_trigger(key, label, active, skip_tab, btn)
 }
 
 /// Compact titlebar menu trigger shown at narrow widths so top-level menus never collide with
@@ -137,6 +138,7 @@ pub fn titlebar_menu_compact_button<S: 'static>(
     key: &'static str,
     label: &str,
     active: bool,
+    skip_tab: bool,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let size = tokens(layout::dark()).length(Length::ControlSmall).px();
@@ -147,7 +149,7 @@ pub fn titlebar_menu_compact_button<S: 'static>(
         .no_help()
         .on_press_tx(activate)
         .build();
-    menu_trigger(key, label, active, button)
+    menu_trigger(key, label, active, skip_tab, button)
 }
 
 /// Anchored in-window titlebar dropdown menu with optional nested submenu support.
@@ -291,37 +293,34 @@ pub fn titlebar_menu_popover<S: 'static>(
         }
     }
 
-    let dismiss_key = Rc::new(dismiss);
-    let dismiss_scrim = Rc::clone(&dismiss_key);
-    layer.push(scrim_tx(
-        "titlebar-menu-scrim",
-        move |s: &mut S, tx: &mut Tx| {
-            dismiss_scrim(s, tx);
-        },
-    ));
-
-    let surface = Listbox::new("titlebar-menu-popover")
-        .as_menu()
+    rune_kit::Menu::new(anchor)
+        .open(true)
+        .modal(false)
+        .standard()
         .label(label)
-        .build()
+        .focus_return(return_focus)
+        .gutter(crate::tokens::POPOVER_ATTACHED_GAP)
+        .min_width(MENU_MIN_WIDTH)
+        .surface_fill(t.color("surface-overlay"))
+        .inner_border(1.0)
+        .border_color(t.color("border-base"))
+        .padding(0.0)
+        .custom(rune::col().py(t.space(Space::Xxs).px()).children(rows))
+        .on_close_tx(dismiss)
+        .build_overlay(&k, layer);
+
+    // The top-level menu has only custom rows. Its sibling submenus mount below.
+    let surface = layer
+        .pop()
+        .expect("open menu surface")
+        .key("titlebar-menu-popover")
         .focusable(true)
         .tab_index(-1)
-        .focus_return(return_focus)
-        .min_w(MENU_MIN_WIDTH)
-        .py(t.space(Space::Xxs).px())
-        .radius(0.0)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .on_press(|_: &mut S| {})
-        .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+        .chain_on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
             if ev.mods != Mods::default() {
                 return false;
             }
             match ev.key {
-                Key::Escape => {
-                    dismiss_key(s, tx);
-                    true
-                }
                 Key::Left => {
                     let rtl = tx.key_direction() == rune::Direction::Rtl;
                     on_nav(s, rtl, tx);
@@ -334,17 +333,8 @@ pub fn titlebar_menu_popover<S: 'static>(
                 }
                 _ => false,
             }
-        })
-        .children(rows);
-
-    let elevated = k.elevate(surface, &k.elevation.md);
-    layer.push(popover::anchored(
-        &k,
-        elevated,
-        anchor,
-        Placement::BottomStart,
-        crate::tokens::POPOVER_ATTACHED_GAP,
-    ));
+        });
+    layer.push(surface);
 
     for (sub_anchor, sub_label, sub_toggle, sub_items) in submenus {
         let mut sub_rows = Vec::with_capacity(sub_items.len());
@@ -561,11 +551,15 @@ mod tests {
                         |s: &mut MenuApp, forward, _| s.nav_dirs.push(forward),
                         &mut layers,
                     );
-                    let mut root = col()
-                        .w(400.0)
-                        .h(300.0)
-                        .dir(Direction::Rtl)
-                        .child(el().key("menu-anchor").size(40.0, 24.0).focusable(true));
+                    let mut root =
+                        col()
+                            .w(400.0)
+                            .h(300.0)
+                            .dir(Direction::Rtl)
+                            .child(anchor_trigger(
+                                trigger_key("menu-anchor"),
+                                Some(el().key("menu-anchor").size(40.0, 24.0).focusable(true)),
+                            ));
                     for layer in layers {
                         root = root.child(layer);
                     }
@@ -652,10 +646,10 @@ mod tests {
                         |s: &mut MenuApp, forward, _| s.nav_dirs.push(forward),
                         &mut layers,
                     );
-                    let mut root = col()
-                        .w(400.0)
-                        .h(300.0)
-                        .child(el().key("menu-anchor").size(40.0, 24.0).focusable(true));
+                    let mut root = col().w(400.0).h(300.0).child(anchor_trigger(
+                        trigger_key("menu-anchor"),
+                        Some(el().key("menu-anchor").size(40.0, 24.0).focusable(true)),
+                    ));
                     for layer in layers {
                         root = root.child(layer);
                     }

@@ -606,20 +606,57 @@ pub enum MermaidFallback {
     Failed,
 }
 
+fn mermaid_style(dark: bool) -> MarkdownStyle {
+    let t = tokens(dark);
+    (*markdown_style(dark)).diagram_surface(
+        t.color("surface-inset"),
+        rune::Color::TRANSPARENT,
+        t.color("surface-inset"),
+    )
+}
+
+/// Keep the outer code frame's source, copy action and search highlights. Kit
+/// owns the live drawing and retains the last valid frame for this fence only.
+#[inline(never)]
+pub fn streaming_mermaid(
+    dark: bool,
+    text: &str,
+    key: &str,
+    line_ended: bool,
+) -> Result<El, MermaidFallback> {
+    if mermaid_limit::over_limit(text) || !rune_kit::mermaid::may_draw(text) {
+        return Err(MermaidFallback::Loading);
+    }
+    // Keep the entire source inside one open fence, including embedded backticks.
+    let longest = text
+        .lines()
+        .map(|line| line.trim_start().bytes().take_while(|&b| b == b'`').count())
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat(3.max(longest + 1));
+    let drawn = std::rc::Rc::new(std::cell::Cell::new(false));
+    let painted = drawn.clone();
+    let eol = if line_ended { "\n" } else { "" };
+    let preview = rune_kit::Markdown::new(format!("{fence}mermaid\n{text}{eol}"))
+        .key(key)
+        .streaming(true)
+        .streaming_motion(false)
+        .diagram_frame(move |card, _| {
+            painted.set(true);
+            card
+        })
+        .render(&mermaid_style(dark));
+    drawn
+        .get()
+        .then_some(preview)
+        .ok_or(MermaidFallback::Loading)
+}
+
 pub fn mermaid(dark: bool, text: &str) -> Result<El, MermaidFallback> {
     if mermaid_limit::over_limit(text) {
         return Err(MermaidFallback::Failed);
     }
-    let t = tokens(dark);
-    rune_kit::mermaid::try_render(
-        text,
-        &(*markdown_style(dark)).diagram_surface(
-            t.color("surface-inset"),
-            rune::Color::TRANSPARENT,
-            t.color("surface-inset"),
-        ),
-    )
-    .map_err(|error| match error {
+    rune_kit::mermaid::try_render(text, &mermaid_style(dark)).map_err(|error| match error {
         rune_kit::mermaid::MermaidError::ModuleUnavailable
             if rune_kit::mermaid::web_ready_generation() == 0 =>
         {

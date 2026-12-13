@@ -2,6 +2,8 @@
 
 ## Ventanas, pestañas y servicio compartido {#windows-tabs}
 
+En Windows y Linux, abre un menú y pasa el puntero sobre el título de otro para cambiar de menú.
+
 1. Usa **Nueva pestaña** para abrir una pestaña vacía en la ventana actual y elige un proyecto.
 2. Usa **Ventana → Nueva ventana** para abrir una ventana independiente: `Ctrl+Shift+N` en Windows, `Ctrl+Alt+N` en Linux o `Cmd+Option+N` en macOS.
 3. En **Configuración → Avanzado**, activa **Enfocar la ventana existente en el segundo inicio** para volver a una ventana abierta en lugar de abrir una nueva.

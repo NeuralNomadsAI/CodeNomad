@@ -73,11 +73,9 @@ pub(super) fn session_list_items(
     let row_data = rows;
     layout::session_rows(
         count,
-        move |_s: &State, i| {
-            for_key.get(i).map_or_else(
-                || std::borrow::Cow::Owned(format!("row-{i}")),
-                |row| std::borrow::Cow::Owned(format!("session-row-{}", row.id)),
-            )
+        move |_s: &State, i, key| {
+            key.push_str("session-row-");
+            key.push_str(&for_key[i].id);
         },
         move |s: &State, i| {
             let Some(l) = s.screen.launcher() else {

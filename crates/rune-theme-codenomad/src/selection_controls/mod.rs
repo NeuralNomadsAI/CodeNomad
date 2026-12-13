@@ -49,12 +49,11 @@ pub(crate) fn selection_mark_on(fill: Color) -> Color {
 }
 
 /// High-visibility contour for unchecked checkboxes and radios across dark and light palettes.
-pub(crate) fn unchecked_border(dark: bool) -> Color {
-    let t = tokens(dark);
+pub(crate) fn unchecked_border(dark: bool, color: &dyn Fn(&str) -> Color) -> Color {
     crate::palettes::mix_oklab_color(
-        t.color("text-secondary"),
+        color("text-secondary"),
         if dark { 0.62 } else { 0.50 },
-        t.color("border-strong"),
+        color("border-strong"),
     )
 }
 
@@ -76,8 +75,12 @@ pub fn checkbox_indicator(checked: bool, indeterminate: bool, disabled: bool) ->
         }
     } else {
         IndicatorColors {
-            fill: t.color("surface-field"),
-            border: unchecked_border(dark),
+            fill: checked_colors
+                .unchecked_fill
+                .unwrap_or_else(|| t.color("surface-field")),
+            border: checked_colors
+                .unchecked_border
+                .unwrap_or_else(|| unchecked_border(dark, &|key| t.color(key))),
             mark: checked_colors.mark,
         }
     };
@@ -132,7 +135,7 @@ pub fn radio_indicator(selected: bool, disabled: bool) -> El {
     } else {
         IndicatorColors {
             fill: t.color("surface-field"),
-            border: unchecked_border(dark),
+            border: unchecked_border(dark, &|key| t.color(key)),
             mark: k.c.knob_on,
         }
     };

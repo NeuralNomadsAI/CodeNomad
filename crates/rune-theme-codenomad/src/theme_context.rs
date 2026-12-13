@@ -305,7 +305,7 @@ mod tests {
                         .child(
                             crate::layout::session_rows(
                                 1,
-                                |_: &App, i| Cow::Owned(format!("row-{i}")),
+                                |_: &App, _, key| key.push_str("row-0"),
                                 |s: &App, _| {
                                     let dark = crate::layout::dark();
                                     let touch = crate::layout::touch_controls();

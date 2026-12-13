@@ -2,6 +2,8 @@
 
 ## Pencereler, sekmeler ve paylaşılan hizmet {#windows-tabs}
 
+Windows ve Linux’ta bir menüyü açıp işaretçiyi başka bir menünün başlığına götürerek o menüye geçebilirsiniz.
+
 1. Geçerli pencerede boş bir sekme açmak için **Yeni sekme** öğesini kullanıp proje seçin.
 2. Ayrı bir uygulama penceresi için **Pencere → Yeni pencere** öğesini kullanın: Windows'ta `Ctrl+Shift+N`, Linux'ta `Ctrl+Alt+N` veya macOS'ta `Cmd+Option+N`.
 3. Yeni bir pencere açmak yerine açık bir pencereye dönmek için **Ayarlar → Gelişmiş** bölümünde **İkinci başlatmada mevcut pencereye odaklan** öğesini etkinleştirin.

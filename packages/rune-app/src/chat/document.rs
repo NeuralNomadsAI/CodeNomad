@@ -426,6 +426,9 @@ fn prose_for(
                 });
                 let bare = links::bare_paths::prepare(s, &group, shown, streaming);
                 let diagram_sources = diagram_sources.clone();
+                // CodeFrame strips trailing line breaks. Live diagrams need to
+                // know whether the final source line is complete.
+                let line_ended = shown.ends_with(['\n', '\r']);
                 let search_overrides = search_overrides.clone();
                 let search_terms = query
                     .filter(|q| q.active)
@@ -504,8 +507,15 @@ fn prose_for(
                             } else {
                                 diagram_sources.contains(&index)
                             };
+                            let state = if !frame.open && !diagram_open {
+                                mermaid::Fence::Closed
+                            } else if streaming && !truncated {
+                                mermaid::Fence::Streaming { line_ended }
+                            } else {
+                                mermaid::Fence::Incomplete
+                            };
                             return mermaid::frame(
-                                frame.open || diagram_open || streaming,
+                                state,
                                 source_only,
                                 frame.source,
                                 format!("{group}-code-{index}"),

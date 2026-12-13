@@ -71,7 +71,7 @@ pub struct Button<S: 'static> {
     autofocus: bool,
     press: Option<TxAction<S>>,
     on_escape: Option<TxAction<S>>,
-    kit_override: Option<Kit>,
+    skin: Option<ButtonSkin>,
 }
 
 impl<S: 'static> Button<S> {
@@ -100,7 +100,7 @@ impl<S: 'static> Button<S> {
             autofocus: false,
             press: None,
             on_escape: None,
-            kit_override: None,
+            skin: None,
         }
     }
 
@@ -250,9 +250,21 @@ impl<S: 'static> Button<S> {
         self
     }
 
-    pub(crate) fn kit_override(mut self, kit: Kit) -> Self {
-        self.kit_override = Some(kit);
+    pub(crate) fn skin(mut self, skin: ButtonSkin) -> Self {
+        self.skin = Some(skin);
         self
+    }
+
+    pub(crate) fn primary_colors(self, fill: Color, hover: Color, ink: Color) -> Self {
+        self.skin(
+            ButtonSkin::for_variant(&kit(layout::dark()), KitVariant::Submit)
+                .fill(fill)
+                .sheen(None)
+                .hover(hover)
+                .pressed(hover)
+                .ink(ink)
+                .icon(ink),
+        )
     }
 
     /// Builds the button using the active dark/light mode from [`layout::dark`].
@@ -273,11 +285,7 @@ impl<S: 'static> Button<S> {
             return self.build_link_multiline(dark);
         }
         let t = tokens(dark);
-        let base_kit = kit(dark);
-        let k: &Kit = match &self.kit_override {
-            Some(custom) => custom,
-            None => &base_kit,
-        };
+        let k = &*kit(dark);
         let ink = t.color("accent-primary");
         let (style, py, default_icon_side) = match self.control_size {
             ControlSize::Small => (t.text(TextRole::Small), 0.0, 12.0),
@@ -375,11 +383,7 @@ impl<S: 'static> Button<S> {
     /// (`rune_kit::Link` currently supports single-line truncation only).
     fn build_link_multiline(self, dark: bool) -> El {
         let t = tokens(dark);
-        let base_kit = kit(dark);
-        let k: &Kit = match &self.kit_override {
-            Some(custom) => custom,
-            None => &base_kit,
-        };
+        let k = &*kit(dark);
         let ink = t.color(if self.disabled {
             "text-muted"
         } else {
@@ -492,34 +496,26 @@ impl<S: 'static> Button<S> {
             ButtonVariant::Danger => KitVariant::Danger,
             ButtonVariant::Link => unreachable!(),
         };
-        let needs_custom_kit = self.kit_override.is_some()
-            || self.surface != ButtonSurface::Default
-            || (self.variant == ButtonVariant::Secondary && self.muted);
-        let base_kit = kit(dark);
-        let owned_kit = needs_custom_kit.then(|| {
-            let mut k = self.kit_override.unwrap_or_else(|| base_kit.clone());
-            if self.variant == ButtonVariant::Secondary && self.muted {
-                k.c.text_base = t.color("text-secondary");
+        let k = &*kit(dark);
+        let mut skin = self.skin;
+        if self.variant == ButtonVariant::Secondary
+            && (self.muted || self.surface != ButtonSurface::Default)
+        {
+            let style = skin.get_or_insert_with(|| ButtonSkin::for_variant(k, kit_variant));
+            if self.muted {
+                style.ink = t.color("text-secondary");
+                style.icon = style.ink;
             }
-            match self.surface {
-                ButtonSurface::Default => {}
-                ButtonSurface::Canvas => {
-                    k.c.bg_button_neutral = t.color("surface-canvas");
-                    k.c.hover = t.color("surface-hover");
-                    k.c.pressed = t.color("surface-hover");
-                }
-                ButtonSurface::Outline => {
-                    k.c.bg_button_neutral = Color::TRANSPARENT;
-                    k.c.hover = t.color("surface-hover");
-                    k.c.pressed = t.color("surface-hover");
-                }
+            if self.surface != ButtonSurface::Default {
+                style.fill = if self.surface == ButtonSurface::Canvas {
+                    t.color("surface-canvas")
+                } else {
+                    Color::TRANSPARENT
+                };
+                style.hover = t.color("surface-hover");
+                style.pressed = style.hover;
             }
-            k
-        });
-        let k: &Kit = match &owned_kit {
-            Some(k) => k,
-            None => &base_kit,
-        };
+        }
 
         let mut kb = KitButton::new(self.label.as_str())
             .variant(kit_variant)
@@ -538,7 +534,8 @@ impl<S: 'static> Button<S> {
                 {
                     k.c.icon_base
                 } else {
-                    ButtonSkin::for_variant(k, kit_variant).icon
+                    skin.as_ref()
+                        .map_or_else(|| ButtonSkin::for_variant(k, kit_variant).icon, |s| s.icon)
                 };
                 let mut ic = icon(glyph, side).key("icon").color(ink).a11y_hidden();
                 if self.mirror_icon_in_rtl {
@@ -553,6 +550,9 @@ impl<S: 'static> Button<S> {
                     None => ic,
                 });
             }
+        }
+        if let Some(skin) = skin {
+            kb = kb.skin(skin);
         }
         if let Some(leading) = leading {
             kb = kb.leading(leading);

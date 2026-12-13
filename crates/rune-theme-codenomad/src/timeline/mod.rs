@@ -452,18 +452,18 @@ pub fn view<S: 'static>(
         .key("timeline-bands")
         .w_full()
         .growth(GrowthSpec::default())
-        .virtual_rows(
+        .virtual_rows_key_with(
             band_count,
             estimate,
-            move |_: &S, i| {
+            crate::layout::formatted_row_key(move |_: &S, i, key| {
+                use std::fmt::Write;
                 let first = i * BAND;
                 let len = (count - first).min(BAND);
-                if len == BAND && first + len < count {
-                    Cow::Owned(i.to_string())
-                } else {
-                    Cow::Owned(format!("{i}:{len}:last"))
+                let _ = write!(key, "{i}");
+                if first + len == count {
+                    let _ = write!(key, ":{len}:last");
                 }
-            },
+            }),
             move |s, i| {
                 let first = i * BAND;
                 build(s, first, (count - first).min(BAND))

@@ -6,8 +6,14 @@ use rune_theme_codenomad::{
     transcript,
 };
 
+pub(super) enum Fence {
+    Closed,
+    Streaming { line_ended: bool },
+    Incomplete,
+}
+
 pub(super) fn frame(
-    unfinished: bool,
+    state: Fence,
     source_only: bool,
     source: &str,
     key: String,
@@ -17,16 +23,20 @@ pub(super) fn frame(
     copy: El,
 ) -> El {
     let dark = layout::dark();
-    let diagram = if unfinished || source_only {
+    let diagram = if matches!(state, Fence::Incomplete) || source_only {
         None
     } else if source.encode_utf16().take(50_001).count() > 50_000 {
         Some(Err(document_reader::MermaidFallback::Failed))
+    } else if let Fence::Streaming { line_ended } = state {
+        Some(document_reader::streaming_mermaid(
+            dark, source, &key, line_ended,
+        ))
     } else {
         Some(document_reader::mermaid(dark, source))
     };
     let preview = matches!(diagram, Some(Ok(_)));
     let mut actions = Vec::new();
-    if !unfinished && (preview || source_only) {
+    if !matches!(state, Fence::Incomplete) && (preview || source_only) {
         let label = t(if preview {
             "markdown.mermaid.source"
         } else {
@@ -229,7 +239,21 @@ mod tests {
     }
 
     #[test]
-    fn unfinished_streaming_and_unsupported_fences_keep_their_source() {
+    fn streaming_mermaid_keeps_copy_and_source_controls() {
+        for source in [
+            "```mermaid\nflowchart LR\n  A --> B\n",
+            "```mmd\nflowchart LR\n  A --> B\n```",
+        ] {
+            let mut rt = render(source, true);
+            assert!(rt.find("example-code-0-diagram").is_some());
+            click(&mut rt, "example-code-0-diagram-toggle");
+            assert!(rt.find("example-code-0-copy").is_some());
+            assert!(rt.accessibility_json().to_string().contains("A --> B"));
+        }
+    }
+
+    #[test]
+    fn unfinished_and_unsupported_fences_keep_their_source() {
         for (source, streaming, raw) in [
             ("```mermaid\nflowchart LR\n  A --> B", false, "A --> B"),
             (
@@ -247,7 +271,7 @@ mod tests {
                 false,
                 "A --> B",
             ),
-            ("```mermaid\nflowchart LR\n  A --> B\n```", true, "A --> B"),
+            ("```mermaid\nunknownDiagram\n", true, "unknownDiagram"),
             ("```mermaid\nunknownDiagram\n```", false, "unknownDiagram"),
         ] {
             let rt = render(source, streaming);
