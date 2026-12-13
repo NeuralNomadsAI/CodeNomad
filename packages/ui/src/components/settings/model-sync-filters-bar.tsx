@@ -7,7 +7,16 @@ import { CAPABILITY_META } from "./model-sync-capabilities"
 import { ModelSyncFacetFilters } from "./model-sync-facet-filters"
 
 // Display-status vocabulary for the "status" filter suggestions, in table order.
-const STATUS_ORDER = ["available", "key", "insufficient_funds", "error", "timeout", "other", "unknown"]
+const STATUS_ORDER = [
+  "available",
+  "free_tier",
+  "key",
+  "insufficient_funds",
+  "error",
+  "timeout",
+  "other",
+  "unknown",
+]
 
 // i18n keys for the filter selector labels (values live in all 10 locale files).
 const FILTER_LABEL_KEYS: Record<ModelSyncFilter, string> = {

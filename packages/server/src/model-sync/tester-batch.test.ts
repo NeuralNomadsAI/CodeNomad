@@ -94,7 +94,9 @@ describe("classifyError: model unavailable and key variants", () => {
   it("recognises a rejected key and an exhausted free allowance", () => {
     assert.equal(classify("Invalid credential").status, "unknown")
     assert.match(classify("Invalid credential").details, /^Authentication error/)
-    assert.equal(classify("Free usage limit reached. Free models work in OpenCode").status, "insufficient_funds")
+    const free = classify("Free usage limit reached. Free models work in OpenCode")
+    assert.equal(free.status, "insufficient_funds")
+    assert.match(free.details, /^Usage limit reached \(OpenCode free tier\): /)
   })
 
   it("isKeyRejection separates a wrong key from a missing key or a model-level 403", () => {

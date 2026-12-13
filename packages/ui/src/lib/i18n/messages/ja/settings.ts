@@ -533,6 +533,7 @@ export const settingsMessages = {
   "settings.section.modelSync.insufficientFunds": "クレジット不足",
   "settings.section.modelSync.error": "エラー",
   "settings.section.modelSync.status.available": "利用可能",
+  "settings.section.modelSync.status.freeTier": "無料枠",
   "settings.section.modelSync.status.error": "エラー",
   "settings.section.modelSync.status.insufficientFunds": "クレジット不足",
   "settings.section.modelSync.status.needsKey": "APIキーが必要",

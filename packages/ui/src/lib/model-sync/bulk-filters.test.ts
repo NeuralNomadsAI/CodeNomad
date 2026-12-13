@@ -5,13 +5,19 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import { ERROR_TYPES, errorTypeCounts, errorTypeOf, statusCounts } from "./error-type"
+import { ERROR_TYPES, errorTypeCounts, errorTypeOf, statusCounts, statusFacetOf } from "./error-type"
 import { providerGroups, rowKey, type SyncedModelRow } from "./filter-models"
 import { EMPTY_SELECTION, pruneSelection, selectedRows, selectionState, toggleKey, toggleRows } from "./selection"
 
 const CAPS = { tools: false, image: false, video: false, reasoning: false, audio: false, cloud: false }
 
-function row(modelId: string, status: string, errorDetails?: string, providerId = "p1"): SyncedModelRow {
+function row(
+  modelId: string,
+  status: string,
+  errorDetails?: string,
+  providerId = "p1",
+  freeTier?: boolean,
+): SyncedModelRow {
   return {
     providerId,
     providerName: providerId.toUpperCase(),
@@ -23,6 +29,7 @@ function row(modelId: string, status: string, errorDetails?: string, providerId 
     type: "config",
     lastTested: status === "unknown" && !errorDetails ? null : 1,
     errorDetails,
+    freeTier,
   }
 }
 
@@ -47,6 +54,8 @@ const ROWS: SyncedModelRow[] = [
   row("desk", "error", "Desktop app only: only authorized for use with Claude Code"),
   row("fresh", "unknown"),
   row("busy", "testing"),
+  row("free-hit", "insufficient_funds", "Usage limit reached (OpenCode free tier): Free usage limit", "opencode", true),
+  row("free-idle", "unknown", undefined, "opencode", true),
 ]
 
 const ids = (groups: ReturnType<typeof providerGroups>) => groups.flatMap((g) => g.models.map((m) => m.modelId))
@@ -78,8 +87,22 @@ describe("errorTypeOf", () => {
     assert.equal(byId.get("billing"), "billing", "plain insufficient_funds stays billing")
   })
 
-  it("the error-type facet isolates limit-reached and desktop-only rows", () => {
+  it("maps OpenCode free-tier limit and untested freeTier catalog rows to free_tier", () => {
+    const byId = new Map(ROWS.map((r) => [r.modelId, errorTypeOf(r)]))
+    assert.equal(byId.get("free-hit"), "free_tier")
+    assert.equal(byId.get("free-idle"), "free_tier")
+    assert.equal(statusFacetOf(ROWS.find((r) => r.modelId === "free-hit")!), "free_tier")
+    assert.equal(statusFacetOf(ROWS.find((r) => r.modelId === "free-idle")!), "free_tier")
+    assert.equal(
+      errorTypeOf(row("paid-limit", "insufficient_funds", "Usage limit reached (daily): x")),
+      "usage_limit",
+      "generic Usage limit reached stays usage_limit",
+    )
+  })
+
+  it("the error-type facet isolates limit-reached, free-tier, and desktop-only rows", () => {
     assert.deepEqual(ids(providerGroups(ROWS, { errorTypes: ["usage_limit"] })).sort(), ["daily", "monthly"])
+    assert.deepEqual(ids(providerGroups(ROWS, { errorTypes: ["free_tier"] })).sort(), ["free-hit", "free-idle"])
     assert.deepEqual(ids(providerGroups(ROWS, { errorTypes: ["desktop_only"] })), ["desk"])
     assert.deepEqual(ids(providerGroups(ROWS, { errorTypes: ["usage_limit", "desktop_only"] })).sort(), ["daily", "desk", "monthly"])
   })
@@ -107,10 +130,31 @@ describe("facet counts", () => {
     ])
   })
 
+  it("counts free_tier status facet ahead of insufficient_funds", () => {
+    const counts = statusCounts([
+      row("paid", "insufficient_funds", "Payment required"),
+      row("idle", "unknown", undefined, "opencode", true),
+      row("hit", "insufficient_funds", "Usage limit reached (OpenCode free tier): x", "opencode", true),
+      row("ok", "available"),
+    ])
+    assert.deepEqual(counts, [
+      { value: "available", count: 1 },
+      { value: "free_tier", count: 2 },
+      { value: "insufficient_funds", count: 1 },
+    ])
+  })
+
   it("counts error types in canonical order and skips rows without one", () => {
-    const counts = errorTypeCounts([row("a", "available"), row("b", "unknown", "Timeout: x"), row("c", "unknown", "No API key")])
+    const counts = errorTypeCounts([
+      row("a", "available"),
+      row("b", "unknown", "Timeout: x"),
+      row("c", "unknown", "No API key"),
+      row("d", "unknown", undefined, "opencode", true),
+      row("e", "insufficient_funds", "Usage limit reached (OpenCode free tier): x"),
+    ])
     assert.deepEqual(counts, [
       { value: "no_key", count: 1 },
+      { value: "free_tier", count: 2 },
       { value: "timeout", count: 1 },
     ])
   })
@@ -124,6 +168,10 @@ describe("providerGroups status + error-type facets", () => {
   it("status facet is OR within the facet", () => {
     const result = ids(providerGroups(ROWS, { statuses: ["available", "testing"] }))
     assert.deepEqual(result.sort(), ["busy", "ok"])
+  })
+
+  it("status facet free_tier matches exhausted and untested free-tier rows", () => {
+    assert.deepEqual(ids(providerGroups(ROWS, { statuses: ["free_tier"] })).sort(), ["free-hit", "free-idle"])
   })
 
   it("error-type facet is OR within the facet and excludes rows without an error", () => {

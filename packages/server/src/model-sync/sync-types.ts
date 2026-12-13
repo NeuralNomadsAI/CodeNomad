@@ -23,6 +23,12 @@ export interface SyncedModel {
    * picker offers a model only while this is set.
    */
   verifiedAt?: number
+  /**
+   * Cloud zero-price / free-allowance model (OpenCode *-free, big-pickle, cost
+   * 0/0). Not set for local no-bill providers that always report 0/0. Bulk
+   * "Test Models" skips these by default; single/selected Test Model still runs.
+   */
+  freeTier?: boolean
   /** Canonical gating record. Legacy `status` is mirrored, not re-interpreted. */
   availability?: ModelAvailability
 }

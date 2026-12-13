@@ -141,10 +141,12 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
     return `${t("settings.section.modelSync.summary.tested", { count: tested })} · ${parts.join(" · ")}`
   }
 
-  // Test every row, or only `targets` (the selected rows).
+  // Test every row, or only `targets` (the selected rows). Bulk "Test all"
+  // skips free-tier catalog models (separate free allowance ≠ paid credits);
+  // an explicit selection (including free-tier) still runs.
   const testModels = async (targets?: SyncedModelRow[]) => {
     const snapshot = models()
-    const toTest = targets ?? snapshot
+    const toTest = targets ?? snapshot.filter((m) => !m.freeTier)
     if (toTest.length === 0) return
     setStatus("testing")
     setError(null)

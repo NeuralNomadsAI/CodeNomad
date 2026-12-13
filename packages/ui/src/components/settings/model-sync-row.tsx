@@ -64,7 +64,11 @@ export const ModelSyncRow: Component<ModelSyncRowProps> = (props) => {
           aria-label={t("settings.section.modelSync.details.tooltip")}
           onClick={props.onOpenDetails}
         >
-          <ModelStatusBadge status={props.model.status} errorDetails={props.model.errorDetails} />
+          <ModelStatusBadge
+            status={props.model.status}
+            errorDetails={props.model.errorDetails}
+            freeTier={props.model.freeTier}
+          />
         </button>
       </td>
       <td>

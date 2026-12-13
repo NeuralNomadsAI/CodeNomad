@@ -11,6 +11,7 @@
  */
 import type { ModelAvailability, ModelCapabilities, ModelStatus } from "../../../ui/src/types/session"
 import { availabilityFromLegacy, emptyAvailability, resolveAvailability } from "../../../ui/src/lib/model-sync/availability"
+import { annotateFreeTier } from "./free-tier"
 import { PROVIDER_CONFIGS } from "./provider-configs"
 import { fetchProviderModels } from "./provider-fetch"
 import { getCachedSync, removedModels, setCachedSync, syncCache } from "./sync-store"
@@ -187,7 +188,7 @@ export async function syncProviderModels(
     const result: ModelSyncResult = {
       providerId,
       providerName: config.name,
-      models: mergedModels,
+      models: annotateFreeTier(mergedModels),
       added,
       removed,
       updated,
@@ -201,14 +202,20 @@ export async function syncProviderModels(
     return {
       providerId,
       providerName: config.name,
-      models: configuredModels.map((m) => ({  ...m,
-        providerId,
-        status: "error" as ModelStatus,
-        errorDetails: error instanceof Error ? error.message : String(error),
-        availability: availabilityFromLegacy({ status: "error" }, Date.now()),
-        lastTested: Date.now(),
-        source: "config",
-      }) as SyncedModel),
+      models: annotateFreeTier(
+        configuredModels.map(
+          (m) =>
+            ({
+              ...m,
+              providerId,
+              status: "error" as ModelStatus,
+              errorDetails: error instanceof Error ? error.message : String(error),
+              availability: availabilityFromLegacy({ status: "error" }, Date.now()),
+              lastTested: Date.now(),
+              source: "config",
+            }) as SyncedModel,
+        ),
+      ),
       added: 0,
       removed: 0,
       updated: 0,

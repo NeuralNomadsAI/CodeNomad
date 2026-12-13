@@ -533,6 +533,7 @@ export const settingsMessages = {
   "settings.section.modelSync.insufficientFunds": "אשראי לא מספיק",
   "settings.section.modelSync.error": "שגיאה",
   "settings.section.modelSync.status.available": "זמין",
+  "settings.section.modelSync.status.freeTier": "שכבה חינמית",
   "settings.section.modelSync.status.error": "שגיאה",
   "settings.section.modelSync.status.insufficientFunds": "אשראי לא מספיק",
   "settings.section.modelSync.status.needsKey": "נדרש מפתח API",

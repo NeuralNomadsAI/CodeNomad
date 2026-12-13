@@ -493,6 +493,7 @@ export const settingsMessages = {
   "settings.section.modelSync.insufficientFunds": "Dana Tidak Cukup",
   "settings.section.modelSync.error": "Error",
   "settings.section.modelSync.status.available": "Tersedia",
+  "settings.section.modelSync.status.freeTier": "Tingkat gratis",
   "settings.section.modelSync.status.error": "Error",
   "settings.section.modelSync.status.insufficientFunds": "Dana tidak cukup",
   "settings.section.modelSync.status.needsKey": "Perlu kunci API",

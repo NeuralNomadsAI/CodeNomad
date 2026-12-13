@@ -80,6 +80,16 @@ export function classifyError(error: unknown): { status: ModelStatus; details: s
     return { status: "insufficient_funds", details: `Usage limit reached (${limitPeriod(message)}): ${message}` }
   }
 
+  // OpenCode free-tier models (price $0 on /models) share a separate allowance from
+  // Console paid inference. Hitting it returns 429 FreeUsageLimitError even when
+  // paid balance has credits — prefix so UI maps to usage_limit, not billing.
+  if (lower.includes("free usage limit") || lower.includes("freeusagelimiterror")) {
+    return {
+      status: "insufficient_funds",
+      details: `Usage limit reached (OpenCode free tier): ${message}`,
+    }
+  }
+
   // Insufficient funds / billing errors
   if (
     lower.includes("insufficient") ||
@@ -90,8 +100,7 @@ export function classifyError(error: unknown): { status: ModelStatus; details: s
     lower.includes("payment") ||
     lower.includes("402") ||
     lower.includes("insufficient_funds") ||
-    // OpenCode: a free model whose daily allowance is used up (429 FreeUsageLimitError)
-    lower.includes("free usage limit")
+    lower.includes("your balance is empty")
   ) {
     return { status: "insufficient_funds", details: message }
   }

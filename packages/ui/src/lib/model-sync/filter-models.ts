@@ -6,7 +6,8 @@
  * and types only, so they can be unit-tested with `node:test`.
  */
 
-import { errorTypeOf, type ErrorType } from "./error-type"
+import { errorTypeOf, statusFacetOf, type ErrorType } from "./error-type"
+import { isFreeTierModel } from "./free-tier"
 
 export type ModelSyncFilter ="all" | "capabilities" | "provider" | "model" | "id" | "category" | "status"
 
@@ -30,6 +31,10 @@ export interface SyncedModelRow {
   type: string
   lastTested: number | null
   errorDetails?: string
+  /** Cloud zero-price / free-allowance model (not local 0/0). */
+  freeTier?: boolean
+  /** Catalog cost when present (used to recover freeTier if sync omitted the flag). */
+  cost?: { input?: number; output?: number } | null
   /** API the provider serves this model on (OpenCode: chat-completions | messages | responses | ...). */
   apiFormat?: string
 }
@@ -111,6 +116,15 @@ export function rowsFromSyncResults(results: readonly unknown[] | null | undefin
         type: String(model.source ?? "unknown"),
         lastTested: model.lastTested === null || model.lastTested === undefined ? null : Number(model.lastTested),
         errorDetails: (model.errorDetails as string | undefined) ?? undefined,
+        cost: (model.cost as SyncedModelRow["cost"]) ?? undefined,
+        freeTier:
+          typeof model.freeTier === "boolean"
+            ? model.freeTier
+            : isFreeTierModel({
+                providerId,
+                id: String(model.id ?? ""),
+                cost: model.cost as SyncedModelRow["cost"],
+              }),
         apiFormat: typeof model.apiFormat === "string" && model.apiFormat ? model.apiFormat : undefined,
       })
     }
@@ -201,11 +215,14 @@ export function matchesFilter(
 
 /**
  * Display-status vocabulary shared by the table, the filter bar, and the
- * test-details dialog. `available | insufficient_funds | error | testing`
- * pass through; "unknown" splits into the three inconclusive kinds plus
- * "unknown" itself, and anything else falls back to its raw status string.
+ * test-details dialog. Free-tier catalog / free-tier limit hits use
+ * `free_tier`; "unknown" otherwise splits into inconclusive kinds.
  */
-export function statusKind(model: Pick<SyncedModelRow, "status" | "errorDetails">): string {
+export function statusKind(
+  model: Pick<SyncedModelRow, "status" | "errorDetails" | "freeTier">,
+): string {
+  const facet = statusFacetOf(model)
+  if (facet === "free_tier") return "free_tier"
   if (model.status === "unknown") return inconclusiveKind(model.errorDetails) ?? "unknown"
   return model.status
 }
@@ -225,7 +242,7 @@ export function providerGroups(models: readonly SyncedModelRow[], opts?: ModelFi
     if (providerId && model.providerId !== providerId) continue
     if (!matchesFilter(model, filter, search, providerId, statusQuery)) continue
     if (requiredCaps.length > 0 && !requiredCaps.every((cap) => model.capabilities?.[cap])) continue
-    if (statuses.length > 0 && !statuses.includes(model.status)) continue
+    if (statuses.length > 0 && !statuses.includes(statusFacetOf(model))) continue
     if (errorTypes.length > 0) {
       const type = errorTypeOf(model)
       if (!type || !errorTypes.includes(type)) continue

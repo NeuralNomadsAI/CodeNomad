@@ -52,8 +52,25 @@ export function buildRecommendations(
   } else if (status === "unknown" && lower.includes("embedding model")) {
     out.push("This is an embedding model: it cannot answer chat prompts, so the model picker does not offer it for chat. Remove it from the model list if you do not use it for embeddings.")
   } else if (status === "insufficient_funds" && lower.startsWith("usage limit reached")) {
-    out.push("The daily/weekly/monthly allowance for this key or plan is used up. Wait for the limit to reset, upgrade the plan, or switch to another key or provider.")
+    if (lower.includes("opencode free tier")) {
+      out.push(
+        "OpenCode free-tier models (zero price on the inference API — names ending in \"-free\", big-pickle, etc.) use a separate allowance from Console paid inference. Your paid balance can be fine while every free-tier model fails with this message.",
+      )
+      out.push(
+        "Wait for the free allowance to reset, pick a paid model on the same OpenCode provider, or use OpenCode Go only if you want that subscription tier — it does not spend Console credits on these free ids.",
+      )
+    } else {
+      out.push("The daily/weekly/monthly allowance for this key or plan is used up. Wait for the limit to reset, upgrade the plan, or switch to another key or provider.")
+    }
     if (keyDocs) out.push(`Check usage and limits at ${keyDocs.label}: ${keyDocs.url}`)
+  } else if (
+    status === "insufficient_funds" &&
+    (lower.includes("free usage limit") || lower.includes("freeusagelimit"))
+  ) {
+    out.push(
+      "OpenCode free-tier limit (separate from Console credits). Paid models on the same provider can still test as Available.",
+    )
+    if (keyDocs) out.push(`See ${keyDocs.label}: ${keyDocs.url}`)
   } else if (status === "error" && lower.startsWith("desktop app only")) {
     out.push("The provider only serves this model through its own desktop app / first-party client, so it cannot be called from here. Use it in that app, or remove it from the model list.")
   } else if (status === "insufficient_funds") {

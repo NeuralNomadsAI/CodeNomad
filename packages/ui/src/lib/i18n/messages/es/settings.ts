@@ -533,6 +533,7 @@ export const settingsMessages = {
   "settings.section.modelSync.insufficientFunds": "Fondos insuficientes",
   "settings.section.modelSync.error": "Error",
   "settings.section.modelSync.status.available": "Disponible",
+  "settings.section.modelSync.status.freeTier": "Nivel gratuito",
   "settings.section.modelSync.status.error": "Error",
   "settings.section.modelSync.status.insufficientFunds": "Fondos insuficientes",
   "settings.section.modelSync.status.needsKey": "Necesita clave API",

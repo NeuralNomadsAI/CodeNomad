@@ -113,6 +113,14 @@ describe("buildRecommendations", () => {
     assert.ok(recs.some((r) => r.includes("https://console.anthropic.com/settings/keys")))
   })
 
+  it("explains OpenCode free-tier limit separately from Console credits", () => {
+    const msg =
+      "Usage limit reached (OpenCode free tier): Free usage limit reached. subscribe to OpenCode Go"
+    const recs = tester.buildRecommendations("opencode", "insufficient_funds", msg)
+    assert.ok(recs.some((r) => r.includes("separate allowance")))
+    assert.ok(!recs.some((r) => r === "The provider account has no usable credits or quota. Top up or switch to a key with access to this model."))
+  })
+
   it("gives batch-only/BYOK/privacy/not-found results a removal explanation", () => {
     assert.ok(
       tester.buildRecommendations("openrouter", "error", "Batch-only model, not usable for chat: x").some((r) => r.toLowerCase().includes("batch")),

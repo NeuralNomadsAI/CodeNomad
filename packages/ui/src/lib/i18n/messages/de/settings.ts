@@ -533,6 +533,7 @@ export const settingsMessages = {
   "settings.section.modelSync.insufficientFunds": "Unzureichendes Guthaben",
   "settings.section.modelSync.error": "Fehler",
   "settings.section.modelSync.status.available": "Verfügbar",
+  "settings.section.modelSync.status.freeTier": "Kostenloses Kontingent",
   "settings.section.modelSync.status.error": "Fehler",
   "settings.section.modelSync.status.insufficientFunds": "Unzureichendes Guthaben",
   "settings.section.modelSync.status.needsKey": "API-Schlüssel erforderlich",

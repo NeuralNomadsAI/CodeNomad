@@ -12,6 +12,10 @@ const USAGE_LIMIT = [
   "The daily/weekly/monthly allowance for this key or plan is used up. Wait for the limit to reset, upgrade the plan, or switch to another key or provider.",
 ]
 
+const FREE_TIER = [
+  "This is a free-tier / zero-price model. Free allowance is separate from paid Console credits — exhausting *-free models does not mean your paid balance is empty. Wait for the free allowance to reset, use a paid model id, or optionally subscribe to OpenCode Go. Bulk “Test all” skips free-tier rows; use Test Model on a single row if you need to probe one.",
+]
+
 const DESKTOP_ONLY = [
   "The provider only serves this model through its own desktop app, so it cannot be called from here. Use it in that app, or remove it from the model list.",
 ]
@@ -38,8 +42,11 @@ const BY_STATUS_KIND: Record<string, string[]> = {
   ],
 }
 
-export function localRecommendations(model: Pick<SyncedModelRow, "status" | "errorDetails">): string[] {
+export function localRecommendations(
+  model: Pick<SyncedModelRow, "status" | "errorDetails" | "freeTier">,
+): string[] {
   const special = errorTypeOf(model)
+  if (special === "free_tier") return FREE_TIER
   if (special === "usage_limit") return USAGE_LIMIT
   if (special === "desktop_only") return DESKTOP_ONLY
   if (/embedding model/i.test(model.errorDetails ?? "")) return EMBEDDING

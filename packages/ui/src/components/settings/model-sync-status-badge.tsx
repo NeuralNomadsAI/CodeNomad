@@ -1,5 +1,5 @@
 import type { JSX } from "solid-js"
-import { AlertCircle, AlertTriangle, CheckCircle, Clock, Cpu, Info, KeyRound, Monitor } from "lucide-solid"
+import { AlertCircle, AlertTriangle, CheckCircle, Clock, Cpu, Gift, Info, KeyRound, Monitor } from "lucide-solid"
 
 import { useI18n } from "../../lib/i18n"
 import { errorTypeOf } from "../../lib/model-sync/error-type"
@@ -9,13 +9,19 @@ const BADGE = "flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium"
 
 /**
  * Status badge for a row: an icon and label per status, with the error details
- * as the tooltip. Inconclusive results (no key, timeout) and the two definite
- * "actionable" failures (period limit reached, desktop-app-only) get their own
- * badges instead of the generic "Unknown" / "Insufficient funds" / "Error".
+ * as the tooltip. Inconclusive results (no key, timeout), free-tier catalog /
+ * free-allowance hits, and definite actionable failures (period limit,
+ * desktop-app-only) get their own badges instead of mixing with Unknown /
+ * Insufficient funds / Error.
  */
-export function ModelStatusBadge(props: { status?: string; errorDetails?: string }): JSX.Element {
+export function ModelStatusBadge(props: {
+  status?: string
+  errorDetails?: string
+  /** Zero-price cloud / free-allowance model from sync. */
+  freeTier?: boolean
+}): JSX.Element {
   const { t } = useI18n()
-  const { status, errorDetails } = props
+  const { status, errorDetails, freeTier } = props
   if (!status) return null
 
   // Tested, but the result says nothing about the model (no key, timeout,
@@ -31,9 +37,23 @@ export function ModelStatusBadge(props: { status?: string; errorDetails?: string
     )
   }
 
+  // Free-tier catalog (untested) or OpenCode free-allowance exhaustion —
+  // not billing / not plain Unknown.
+  const special = errorTypeOf({ status, errorDetails, freeTier })
+  if (special === "free_tier") {
+    return (
+      <span
+        class={`${BADGE} text-cyan-400 bg-cyan-400/10`}
+        title={errorDetails || t("settings.section.modelSync.status.freeTier")}
+      >
+        <Gift class="w-3 h-3" />
+        {t("settings.section.modelSync.status.freeTier")}
+      </span>
+    )
+  }
+
   // Definite, actionable failures that deserve their own badge: period
   // allowance used up, or a model the provider only serves via its desktop app.
-  const special = errorTypeOf({ status, errorDetails })
   if (special === "usage_limit" || special === "desktop_only") {
     const Icon = special === "usage_limit" ? Clock : Monitor
     const label =

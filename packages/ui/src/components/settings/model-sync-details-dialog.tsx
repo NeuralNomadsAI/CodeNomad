@@ -9,6 +9,7 @@ import { ModelStatusBadge } from "./model-sync-status-badge"
 // Display-status vocabulary (statusKind) -> label key.
 const STATUS_LABEL_KEYS: Record<string, string> = {
   available: "settings.section.modelSync.status.available",
+  free_tier: "settings.section.modelSync.status.freeTier",
   insufficient_funds: "settings.section.modelSync.status.insufficientFunds",
   error: "settings.section.modelSync.status.error",
   testing: "settings.section.modelSync.status.testing",
@@ -75,7 +76,14 @@ export const ModelSyncDetailsDialog: Component<ModelSyncDetailsDialogProps> = (p
             <dt>{t("settings.section.modelSync.modelId")}</dt>
             <dd><code>{details.modelId}</code></dd>
             <dt>{t("settings.section.modelSync.status")}</dt>
-            <dd><ModelStatusBadge status={details.status} errorDetails={details.errorDetails} /> <span class="text-muted-foreground">({statusLabel})</span></dd>
+            <dd>
+              <ModelStatusBadge
+                status={details.status}
+                errorDetails={details.errorDetails}
+                freeTier={details.freeTier}
+              />{" "}
+              <span class="text-muted-foreground">({statusLabel})</span>
+            </dd>
             <dt>{t("settings.section.modelSync.lastTested")}</dt>
             <dd>
               {details.lastTested !== null && details.lastTested > 0
