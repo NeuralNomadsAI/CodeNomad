@@ -638,7 +638,7 @@ fn visible_tabs(app: &App, doc: &mut Doc, caller: Option<Uuid>) {
         }
         let Some(name) = key.parse().ok().and_then(|id| registry.as_ref()?.paired_name(id)) else { return false };
         let Some(snapshot) = snapshot.as_object_mut() else { return false };
-        device_tabs::combine_windows(snapshot);
+        device_tabs::combine_windows(snapshot, caller.is_some_and(|id| id.to_string() == *key));
         snapshot.insert("deviceName".into(), json!(name));
         true
     });

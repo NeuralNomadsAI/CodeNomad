@@ -1,4 +1,5 @@
 use super::{ClearOutcome, FILE_DRAFT_BYTES, MAX_BYTES, OUTLINE_BYTES, RestoreMode, Result};
+use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
 
 // A document keeps its publisher through reconnects. A duplicated tab gets a new
 // one even when the browser copies sessionStorage from the opener.
@@ -6,6 +7,33 @@ static PUBLISHER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 pub(crate) fn tab_publisher(client_id: &str) -> &'static str {
     PUBLISHER.get_or_init(|| client_id.to_owned())
+}
+
+// The browser releases a document's lock even when the OS kills the page
+// without pagehide. Only reconcile peers which published after taking a lock.
+#[wasm_bindgen(inline_js = r#"
+let ready
+export async function registerPage(id) {
+    if (!navigator.locks) return false
+    ready ??= new Promise((resolve, reject) => {
+        navigator.locks.request('codenomad.tabs.' + id, () => {
+            resolve(true)
+            return new Promise(() => {})
+        }).catch(reject)
+    })
+    return ready
+}
+export async function livePages() {
+    const prefix = 'codenomad.tabs.'
+    const {held} = await navigator.locks.query()
+    return held.filter(lock => lock.name.startsWith(prefix)).map(lock => lock.name.slice(prefix.length))
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(catch, js_name = registerPage)]
+    pub(crate) async fn register_page(id: &str) -> std::result::Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch, js_name = livePages)]
+    pub(crate) async fn live_pages() -> std::result::Result<JsValue, JsValue>;
 }
 
 #[derive(Clone)]

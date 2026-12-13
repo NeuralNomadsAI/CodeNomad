@@ -8,7 +8,7 @@ const response=(id,requestId)=>({id,requestId,location:{directory:project}})
 test('paired phone can sync only its own synthetic folder',()=>{
   const key='a'.repeat(64),folder={key,path:project,profile:'',server:'fixture',sidecar:false}
   const page='rune-'+'b'.repeat(32)
-  const snapshot={os:'android',windows:{[page]:{open:[folder]}},rows:{[key]:folder}}
+  const snapshot={os:'android',windows:{[page]:{open:[folder],tracked:true}},rows:{[key]:folder}}
   const p=workspacePolicy({origin,project,mobilePreferences:true})
   const allows=deviceTabs=>p.allows('PATCH','/api/storage/state/ui',{deviceTabs})
   assert(allows({mobile:snapshot}))

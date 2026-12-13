@@ -3,15 +3,21 @@ use super::{Doc, Value, json};
 
 pub(super) fn admit_window(snapshot: &mut Value) -> bool {
     let Some(windows) = snapshot.get_mut("windows") else { return true };
-    let Some(windows) = windows.as_object_mut().filter(|w| w.len() == 1) else { return false };
-    let Some((id, window)) = windows.iter_mut().next() else { return false };
-    if !id.strip_prefix("rune-").is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        || !window["open"].is_array()
-        || window.get("closed").is_some_and(|v| v != true)
-    {
+    let Some(windows) = windows.as_object_mut().filter(|w| (1..=crate::events::DEVICE_STREAMS).contains(&w.len()))
+    else {
         return false;
+    };
+    let batch = windows.len() > 1;
+    for (id, window) in windows {
+        if !id.strip_prefix("rune-").is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            || !window["open"].is_array()
+            || window.get("closed").is_some_and(|v| v != true)
+            || (batch && window["closed"] != true)
+        {
+            return false;
+        }
+        window["time"] = json!(chrono::Utc::now().timestamp_millis());
     }
-    window["time"] = json!(chrono::Utc::now().timestamp_millis());
     true
 }
 
@@ -32,15 +38,23 @@ pub(super) fn compact_windows(snapshot: &mut Value) {
     }
 }
 
-pub(super) fn combine_windows(snapshot: &mut Doc) {
+pub(super) fn combine_windows(snapshot: &mut Doc, own: bool) {
+    snapshot.remove("trackedPages");
     let Some(Value::Object(windows)) = snapshot.remove("windows") else { return };
     let mut entries = Doc::new();
-    for window in windows.values().filter(|w| w["closed"] != true) {
+    let mut tracked = Vec::new();
+    for (id, window) in windows.iter().filter(|(_, w)| w["closed"] != true) {
+        if own && window["tracked"] == true {
+            tracked.push(id);
+        }
         for row in window["open"].as_array().into_iter().flatten() {
             if let Some(key) = row["key"].as_str() {
                 entries.insert(key.to_owned(), row.clone());
             }
         }
+    }
+    if own {
+        snapshot.insert("trackedPages".into(), json!(tracked));
     }
     snapshot.insert("open".into(), Value::Array(entries.into_values().collect()));
 }
@@ -56,7 +70,7 @@ fn blank_sibling_and_late_departure_do_not_clear_another_page() {
         snapshot = super::document::merge(&snapshot, &patch);
         compact_windows(&mut snapshot);
         let mut view = snapshot.as_object().unwrap().clone();
-        combine_windows(&mut view);
+        combine_windows(&mut view, true);
         view.remove("open").unwrap()
     };
     let one = json!({"key":"1"});

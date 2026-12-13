@@ -154,11 +154,60 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     h.flight = Some(rx);
     let wake = l.wake.clone();
     crate::platform::spawn(async move {
+        #[cfg(target_arch = "wasm32")]
+        if patch.get("windows").is_some() {
+            let page = crate::platform::storage::tab_publisher(&host.client_id);
+            if crate::platform::storage::register_page(page)
+                .await
+                .is_ok_and(|v| v.is_truthy())
+            {
+                patch["windows"][page]["tracked"] = true.into();
+            }
+        }
         let result = Owner::State
             .patch(&host, &json!({"deviceTabs":{(id):patch}}), false)
             .await;
+        #[cfg(target_arch = "wasm32")]
+        let result = reconcile_pages(&host, result).await;
         let _ = out.send(result).await;
         wake();
     });
     true
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn reconcile_pages(host: &crate::backend::Backend, result: PatchOutcome) -> PatchOutcome {
+    let PatchOutcome::Applied(state) = &result else {
+        return result;
+    };
+    let Some(peers) = state["deviceTabs"]["mobile"]["trackedPages"].as_array() else {
+        return result;
+    };
+    let page = crate::platform::storage::tab_publisher(&host.client_id);
+    if !peers.iter().any(|id| id == page) || peers.len() < 2 {
+        return result;
+    }
+    let Ok(live) = crate::platform::storage::live_pages().await else {
+        return result;
+    };
+    let live = js_sys::Array::from(&live);
+    if !live.includes(&page.into(), 0) {
+        return result;
+    }
+    let mut windows = serde_json::Map::new();
+    for id in peers.iter().filter_map(Value::as_str) {
+        if !live.includes(&id.into(), 0) {
+            windows.insert(id.into(), json!({"closed":true,"open":[]}));
+        }
+    }
+    if windows.is_empty() {
+        return result;
+    }
+    Owner::State
+        .patch(
+            host,
+            &json!({"deviceTabs":{"mobile":{"windows":windows}}}),
+            false,
+        )
+        .await
 }

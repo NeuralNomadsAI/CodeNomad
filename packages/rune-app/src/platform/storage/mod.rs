@@ -192,9 +192,9 @@ pub(crate) use native::{
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use web::tab_publisher;
-#[cfg(target_arch = "wasm32")]
 pub use web::{Store, cancel_openings};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::{live_pages, register_page, tab_publisher};
 
 pub fn unix_millis() -> u64 {
     #[cfg(not(target_arch = "wasm32"))]
