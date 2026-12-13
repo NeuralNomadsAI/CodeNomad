@@ -1194,6 +1194,17 @@ fn thinking_inherits_only_down_the_current_session_branch() {
     crate::settings::set_model_thinking_selection(&mut s, "provider", "model", None);
     assert_eq!(select(&mut s, "sibling").as_deref(), Some(""));
     assert_eq!(select(&mut s, "root").as_deref(), Some("high"));
+    s.workspace = None;
+    backend.client.record_session_children(
+        "project-a",
+        [codenomad_client::http::ChildSession {
+            id: "direct-child".into(),
+            parent_id: "root".into(),
+            title: "Child".into(),
+            updated: 1,
+        }],
+    );
+    assert_eq!(select(&mut s, "direct-child").as_deref(), Some("high"));
     backend.workspace = "project-b".into();
     s.composer.picker.bind(backend);
     assert_eq!(select(&mut s, "child"), None);

@@ -104,6 +104,42 @@ pub(super) fn handle_connected(s: &mut State, backend: Backend, affects_preferen
     s.transcript_display.queue.bind(backend.clone());
     s.attachments.bind(backend.clone());
     s.composer.picker.bind(backend.clone());
+    if s.screen.launcher().is_none() && !backend.fresh_mode {
+        let direct = backend.clone();
+        let wake = s.wake.clone();
+        crate::platform::spawn(async move {
+            codenomad_client::runtime::timeout(std::time::Duration::from_secs(10), async {
+                let Ok(projects) = direct.projects().await else {
+                    return;
+                };
+                let Some(project) = projects.iter().find(|p| p.id == direct.workspace) else {
+                    return;
+                };
+                let mut id = direct.session.clone();
+                let mut seen = std::collections::HashSet::new();
+                while seen.len() < 32 && seen.insert(id.clone()) {
+                    let Ok(Some(info)) = direct.session_parent_info(project, &id).await else {
+                        break;
+                    };
+                    let Some(parent_id) = info.parent_id else {
+                        break;
+                    };
+                    direct.client.record_session_children(
+                        &project.id,
+                        [codenomad_client::http::ChildSession {
+                            id,
+                            parent_id: parent_id.clone(),
+                            title: info.title,
+                            updated: info.updated,
+                        }],
+                    );
+                    id = parent_id;
+                }
+            })
+            .await;
+            wake();
+        });
+    }
     git::connected(s, &backend);
     if affects_preferences {
         settings::connected(s, &backend);

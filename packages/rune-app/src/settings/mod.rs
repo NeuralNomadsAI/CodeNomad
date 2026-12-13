@@ -71,7 +71,15 @@ pub(crate) fn model_thinking_selection(
         if let Some(value) = prefs.model_thinking_selection(&key) {
             return Some(value);
         }
-        cursor = crate::agent::view::session_parent_id(s, &cursor)?;
+        cursor = crate::agent::view::session_parent_id(s, &cursor).or_else(|| {
+            let backend = s.composer.picker.backend()?;
+            if s.screen.launcher().is_some() {
+                return None;
+            }
+            backend
+                .client
+                .session_parent_id(&backend.workspace, &cursor)
+        })?;
     }
     None
 }
