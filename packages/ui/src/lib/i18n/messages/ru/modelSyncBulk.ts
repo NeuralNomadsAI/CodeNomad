@@ -18,7 +18,6 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.errorType.byok": "Нужен собственный ключ провайдера",
   "settings.section.modelSync.errorType.other": "Другая ошибка",
   "settings.section.modelSync.status.limitReached": "Лимит достигнут",
-  "settings.section.modelSync.status.freeTier": "Бесплатный тариф",
   "settings.section.modelSync.status.desktopOnly": "Только для ПК",
   "settings.section.modelSync.bulk.region": "Массовые действия для выбранных моделей",
   "settings.section.modelSync.bulk.selected": "Выбрано: {count}",

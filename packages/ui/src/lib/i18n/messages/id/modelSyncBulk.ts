@@ -18,7 +18,6 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.errorType.byok": "Perlu kunci penyedia sendiri",
   "settings.section.modelSync.errorType.other": "Kesalahan lain",
   "settings.section.modelSync.status.limitReached": "Batas tercapai",
-  "settings.section.modelSync.status.freeTier": "Tingkat gratis",
   "settings.section.modelSync.status.desktopOnly": "Hanya desktop",
   "settings.section.modelSync.bulk.region": "Aksi massal untuk model terpilih",
   "settings.section.modelSync.bulk.selected": "{count} dipilih",

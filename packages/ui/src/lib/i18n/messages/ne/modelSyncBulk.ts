@@ -18,7 +18,6 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.errorType.byok": "आफ्नै प्रदायक कुञ्जी चाहिन्छ",
   "settings.section.modelSync.errorType.other": "अन्य त्रुटि",
   "settings.section.modelSync.status.limitReached": "सीमा पुग्यो",
-  "settings.section.modelSync.status.freeTier": "निःशुल्क तह",
   "settings.section.modelSync.status.desktopOnly": "डेस्कटप मात्र",
   "settings.section.modelSync.bulk.region": "चयन गरिएका मोडेलहरूका लागि सामूहिक कार्य",
   "settings.section.modelSync.bulk.selected": "{count} चयन गरियो",

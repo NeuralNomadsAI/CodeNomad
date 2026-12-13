@@ -18,7 +18,6 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.errorType.byok": "Eigener Anbieter-Schlüssel nötig",
   "settings.section.modelSync.errorType.other": "Sonstiger Fehler",
   "settings.section.modelSync.status.limitReached": "Limit erreicht",
-  "settings.section.modelSync.status.freeTier": "Kostenloses Kontingent",
   "settings.section.modelSync.status.desktopOnly": "Nur Desktop",
   "settings.section.modelSync.bulk.region": "Massenaktionen für ausgewählte Modelle",
   "settings.section.modelSync.bulk.selected": "{count} ausgewählt",

@@ -18,7 +18,6 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.errorType.byok": "独自のプロバイダーキーが必要",
   "settings.section.modelSync.errorType.other": "その他のエラー",
   "settings.section.modelSync.status.limitReached": "上限に到達",
-  "settings.section.modelSync.status.freeTier": "無料枠",
   "settings.section.modelSync.status.desktopOnly": "デスクトップ専用",
   "settings.section.modelSync.bulk.region": "選択したモデルの一括操作",
   "settings.section.modelSync.bulk.selected": "{count} 件選択中",

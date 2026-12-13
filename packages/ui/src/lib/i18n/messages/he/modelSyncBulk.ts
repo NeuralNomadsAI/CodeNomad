@@ -18,7 +18,6 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.errorType.byok": "נדרש מפתח ספק אישי",
   "settings.section.modelSync.errorType.other": "שגיאה אחרת",
   "settings.section.modelSync.status.limitReached": "המגבלה הושגה",
-  "settings.section.modelSync.status.freeTier": "שכבה חינמית",
   "settings.section.modelSync.status.desktopOnly": "שולחן עבודה בלבד",
   "settings.section.modelSync.bulk.region": "פעולות קבוצתיות עבור דגמים נבחרים",
   "settings.section.modelSync.bulk.selected": "{count} נבחרו",

@@ -18,7 +18,6 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.errorType.byok": "需要自备提供商密钥",
   "settings.section.modelSync.errorType.other": "其他错误",
   "settings.section.modelSync.status.limitReached": "已达上限",
-  "settings.section.modelSync.status.freeTier": "免费额度",
   "settings.section.modelSync.status.desktopOnly": "仅限桌面",
   "settings.section.modelSync.bulk.region": "所选模型的批量操作",
   "settings.section.modelSync.bulk.selected": "已选择 {count} 个",

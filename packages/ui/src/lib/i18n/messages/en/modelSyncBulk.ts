@@ -18,7 +18,6 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.errorType.byok": "Needs own provider key",
   "settings.section.modelSync.errorType.other": "Other error",
   "settings.section.modelSync.status.limitReached": "Limit reached",
-  "settings.section.modelSync.status.freeTier": "Free tier",
   "settings.section.modelSync.status.desktopOnly": "Desktop only",
   "settings.section.modelSync.bulk.region": "Bulk actions for selected models",
   "settings.section.modelSync.bulk.selected": "{count} selected",
