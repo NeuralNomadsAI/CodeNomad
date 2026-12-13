@@ -120,10 +120,11 @@ impl Backend {
         self.control_post(&format!("{path}/model"), json!({"model":reference}))
             .await?;
         let fresh = self.control_get(&path).await?;
-        if fresh["data"]["model"] != *reference {
+        let confirmed = self.decode_session_snapshot(&Ok(fresh), None, None, None);
+        if confirmed.0.current.as_ref() != Some(reference) {
             return Err("model change is unconfirmed".into());
         }
-        Ok(self.decode_session_snapshot(&Ok(fresh), None, None, None))
+        Ok(confirmed)
     }
     pub async fn apply_model(&self, reference: &Value) -> Result<(Snapshot, Option<String>)> {
         self.action_model_within(reference, CONTROL_READ_BUDGET)

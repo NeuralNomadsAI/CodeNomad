@@ -81,6 +81,9 @@ pub fn models_with_providers(
         if let Some(variants) = row["variants"].as_array().filter(|v| v.len() <= 32) {
             for variant in variants {
                 let v = string(&variant["id"], 256)?;
+                if v == "default" {
+                    continue;
+                }
                 let variant_limit = decode_model_limit(&variant["limit"]).or(limit);
                 out.push(Model {
                     reference: json!({"id":id,"providerID":provider,"variant":v}),
