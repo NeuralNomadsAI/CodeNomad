@@ -305,6 +305,46 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
     if let Some(l) = launcher {
         let mut rows = Vec::new();
         crate::launcher::device_tabs::append(s, l, &mut rows, None);
+        if let (Some(selected), Some(server), Some(backend)) = (
+            &l.saved_server,
+            l.server_id.as_deref(),
+            crate::launcher::remote_sidecars::browsed_server(l),
+        ) {
+            let profile = &selected.profile;
+            let source = codenomad_client::settings::servers::display_name(
+                profile,
+                &settings::remote_servers_snapshot(s),
+            );
+            for item in crate::launcher::remote_sidecars::items(l)
+                .iter()
+                .filter(|item| item.status.is_running())
+            {
+                let key = crate::launcher::device_tabs::key(&profile.id, server, &item.id, true);
+                let open = workspace::open_tab_for_remote_sidecar(s, backend, &item.id);
+                entries.push(RecentEntry {
+                    key: format!("device:{key}"),
+                    kind: RecentKind::Device(crate::launcher::device_tabs::Target {
+                        key,
+                        profile: profile.id.clone(),
+                        server: server.into(),
+                        path: item.id.clone(),
+                        sidecar: true,
+                        source: source.clone(),
+                    }),
+                    label: item.name.clone(),
+                    path: item.id.clone(),
+                    display_path: format!(
+                        "{} · {}",
+                        source,
+                        crate::strings::t("folderSelection.recent.sidecar")
+                    ),
+                    open_tab_index: open
+                        .and_then(|key| s.workspace.as_ref()?.device_tab_index(&key)),
+                    open_elsewhere: false,
+                    last_accessed: None,
+                });
+            }
+        }
         for row in rows {
             let recent::RecentKind::Device(target) = row.kind else {
                 continue;
@@ -312,6 +352,13 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             if target.profile.is_empty()
                 && (target.sidecar
                     || !seen.insert(directory_browser::normalize_folder_key(&row.path)))
+            {
+                continue;
+            }
+            if target.sidecar
+                && l.saved_server
+                    .as_ref()
+                    .is_some_and(|p| p.profile.id == target.profile)
             {
                 continue;
             }

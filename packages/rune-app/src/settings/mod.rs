@@ -1209,15 +1209,30 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let sidecar_demand = shared.sidecars_backend().is_some()
         && (settings_open || browsing || crate::workspace::sidecar_tab_active(s));
     // A service can start or stop without any edit to its registration.
-    if sidecar_demand && (browsing || shared.showing_host_sidecars()) && !shared.transport_lost() {
+    let managed = settings_open && shared.showing_sidecars() && shared.managed_backend().is_some();
+    if (browsing && sidecar_demand || managed) && !shared.transport_lost() {
         let now = codenomad_client::runtime::Instant::now();
         let next = s.settings.sidecar_refresh.get_or_insert(now);
         if now >= *next {
-            if !shared.sidecars.loading() && !shared.sidecars.mutation_blocked() {
+            if browsing
+                && sidecar_demand
+                && !shared.sidecars.loading()
+                && !shared.sidecars.mutation_blocked()
+            {
                 let backend = shared.sidecars_backend().cloned();
                 shared
                     .sidecars
                     .ensure_loaded(backend.as_ref(), Some(&s.wake), true);
+            }
+            if managed
+                && !shared.managed_sidecars().loading()
+                && !shared.managed_sidecars().mutation_blocked()
+            {
+                let backend = shared.managed_backend().cloned();
+                let wake = shared.window_wake.clone().unwrap_or_else(|| s.wake.clone());
+                shared
+                    .managed_sidecars_mut()
+                    .ensure_loaded(backend.as_ref(), Some(&wake), true);
             }
             *next = now + std::time::Duration::from_secs(5);
         }

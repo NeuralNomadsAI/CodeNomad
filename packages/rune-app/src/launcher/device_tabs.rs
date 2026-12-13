@@ -7,11 +7,12 @@ use super::{
 use crate::{State, backend::Backend, settings};
 use codenomad_client::runtime::Instant;
 use codenomad_client::{
-    Receiver, TryRecvError, bounded,
+    Receiver,
     settings::{Owner, PatchOutcome},
 };
 use rune::Tx;
 use serde_json::{Value, json};
+mod sync;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Target {
@@ -31,7 +32,7 @@ pub(super) struct History {
     pending: Vec<Value>,
     flight: Option<Receiver<PatchOutcome>>,
     sent: Vec<Value>,
-    retry: Option<Instant>,
+    retry: Option<(Instant, u64)>,
     #[cfg(mobile)]
     open: Option<Value>,
     #[cfg(mobile)]
@@ -39,6 +40,16 @@ pub(super) struct History {
 }
 
 impl History {
+    fn queue(&mut self, mut row: Value) {
+        if let Some(index) = self.pending.iter().position(|v| v["key"] == row["key"]) {
+            let previous = self.pending.remove(index);
+            if row.get("path").is_some() && row.get("name").is_none() {
+                row["name"] = previous["name"].clone();
+            }
+        }
+        self.pending.push(row);
+    }
+
     pub fn clear_selection(&mut self) {
         self.selected = None;
         self.opening = None;
@@ -108,7 +119,7 @@ fn record(
     if name.is_none() {
         row.as_object_mut().unwrap().remove("name");
     }
-    l.device_tabs.pending.push(row);
+    l.device_tabs.queue(row);
     (l.wake)();
 }
 
@@ -337,7 +348,7 @@ pub(super) fn remove(s: &mut State, id: &str, tx: &mut Tx) {
         && let Some(owner) = saved_server::host(l).map(|b| b.client_id.clone())
     {
         l.device_tabs.bind(&owner);
-        l.device_tabs.pending.push(json!({"key":id}));
+        l.device_tabs.queue(json!({"key":id}));
         tx.instant();
     }
 }
@@ -371,6 +382,19 @@ pub(crate) fn open(s: &mut State, target: Target, tx: &mut Tx) {
     };
     let Some(l) = s.screen.launcher() else { return };
     if !super::view::saved_servers_supported(s, l) {
+        return;
+    }
+    if target.sidecar
+        && l.saved_server.as_ref().is_some_and(|p| {
+            codenomad_client::settings::servers::same_destination(&p.profile, &profile)
+        })
+        && l.server_id.as_ref() == Some(&target.server)
+        && let Some(item) = super::remote_sidecars::items(l)
+            .iter()
+            .find(|item| item.id == target.path)
+            .cloned()
+    {
+        open_sidecar(s, item, tx);
         return;
     }
     let allow = super::server_add::secret_entry_allowed(l);
@@ -407,13 +431,14 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     if !l.pending
         && !l.authentication_required
+        && !l.password_required
+        && l.connection.is_some()
         && let Some(target) = l.device_tabs.opening.take()
     {
         if l.saved_server
             .as_ref()
             .is_some_and(|p| p.profile.id == target.profile)
             && l.server_id.as_ref() == Some(&target.server)
-            && l.connection.is_some()
         {
             if !target.sidecar {
                 super::choose_project(s, &target.path, tx);
@@ -435,103 +460,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 l.error = Some("sidecars.open.notFound");
                 return true;
             }
-        } else if l.connection.is_some() {
+        } else {
             l.error = Some("remoteRestore.refused");
             return true;
         }
     }
-    let Some(host) = saved_server::host(l) else {
-        return false;
-    };
-    if !cfg!(mobile)
-        && l.device_tabs.retry.is_none()
-        && l.device_tabs.pending.is_empty()
-        && l.device_tabs.flight.is_none()
-        && l.device_tabs.owner == host.client_id
-    {
-        return false;
-    }
-    let host = host.clone();
-    l.device_tabs.bind(&host.client_id);
-    let id = device(l);
-    let h = &mut l.device_tabs;
-    let mut changed = false;
-    if let Some(rx) = &h.flight {
-        match rx.try_recv() {
-            Err(TryRecvError::Empty) => return false,
-            Ok(PatchOutcome::Applied(value)) => {
-                h.retry = None;
-                s.settings.shared.borrow_mut().apply_device_tabs(&value);
-            }
-            _ => {
-                if h.retry.is_none() {
-                    #[cfg(mobile)]
-                    {
-                        h.open = None;
-                        h.revision = None;
-                    }
-                    h.sent.append(&mut h.pending);
-                    h.pending = std::mem::take(&mut h.sent);
-                    h.retry = Some(Instant::now() + std::time::Duration::from_secs(3));
-                } else {
-                    h.retry = None;
-                    l.error = Some("settings.preferenceSaveFailed");
-                }
-            }
-        }
-        h.sent.clear();
-        h.flight = None;
-        changed = true;
-    }
-    if let Some(retry) = h.retry
-        && retry > Instant::now()
-    {
-        tx.wake_after(retry.saturating_duration_since(Instant::now()));
-        return changed;
-    }
-    let mut patch = json!({});
-    #[cfg(mobile)]
-    if let Some(ui) = &s.workspace
-        && let Some(server) = host.client.server_identity()
-        && let Some((revision, open)) = ui.mobile_open_tabs(server, h.revision)
-    {
-        h.revision = Some(revision);
-        if h.open.as_ref() != Some(&open) {
-            patch["open"] = open.clone();
-            h.open = Some(open);
-        }
-    }
-    if h.pending.is_empty() && patch.get("open").is_none() {
-        if changed {
-            settings::invalidate_state_snapshot(s);
-        }
-        return changed;
-    }
-    patch["os"] = std::env::consts::OS.into();
-    h.sent = std::mem::take(&mut h.pending);
-    for item in &h.sent {
-        let key = item["key"].as_str().unwrap();
-        patch["rows"][key] = if item.get("path").is_some() {
-            let mut row = item.clone();
-            if row.get("name").is_none()
-                && let Some(name) = patch["rows"][key].get("name")
-            {
-                row["name"] = name.clone();
-            }
-            row
-        } else {
-            Value::Null
-        };
-    }
-    let (out, rx) = bounded(1);
-    h.flight = Some(rx);
-    let wake = l.wake.clone();
-    crate::platform::spawn(async move {
-        let result = Owner::State
-            .patch(&host, &json!({"deviceTabs":{(id):patch}}), false)
-            .await;
-        let _ = out.send(result).await;
-        wake();
-    });
-    true
+    sync::poll(s, tx)
 }

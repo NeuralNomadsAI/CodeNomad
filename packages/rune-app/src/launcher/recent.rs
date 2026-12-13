@@ -27,9 +27,9 @@ pub(crate) struct RecentEntry {
 }
 
 impl RecentEntry {
-    pub(crate) fn is_folder(&self) -> bool {
+    pub(crate) fn can_seed_clone(&self) -> bool {
         matches!(&self.kind, RecentKind::Folder)
-            || matches!(&self.kind, RecentKind::Device(t) if !t.sidecar)
+            || matches!(&self.kind, RecentKind::Device(t) if !t.sidecar && t.profile.is_empty())
     }
 
     pub(crate) fn row_key(&self) -> String {

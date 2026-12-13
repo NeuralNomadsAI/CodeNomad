@@ -3913,6 +3913,11 @@ fn recent_tabs_separate_opening_device_and_destination() {
     let pc = recent::collect_recent_entries(&s);
     assert_eq!(pc.len(), 2);
     assert_ne!(pc[0].row_key(), pc[1].row_key());
+    assert!(
+        !pc[0].can_seed_clone(),
+        "a saved-server path cannot seed a local clone"
+    );
+    assert!(pc[1].can_seed_clone());
     assert!(matches!(&pc[0].kind, recent::RecentKind::Device(target) if target.profile=="studio"));
     let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
     rt.frame(0.0);

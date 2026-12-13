@@ -1,0 +1,137 @@
+use super::{History, device, saved_server};
+use crate::{State, settings};
+use codenomad_client::{
+    TryRecvError, bounded,
+    runtime::Instant,
+    settings::{Owner, PatchOutcome},
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+impl History {
+    fn retry_later(&mut self) {
+        #[cfg(mobile)]
+        {
+            self.open = None;
+            self.revision = None;
+        }
+        let trailing = std::mem::replace(&mut self.pending, std::mem::take(&mut self.sent));
+        for row in trailing {
+            self.queue(row);
+        }
+        let delay = self.retry.map_or(3, |(_, secs)| (secs * 2).min(60));
+        self.retry = Some((Instant::now() + Duration::from_secs(delay), delay));
+    }
+}
+
+#[test]
+fn repeated_disconnects_preserve_newer_removal_and_other_opens() {
+    let mut history = History::default();
+    history.sent = vec![
+        json!({"key":"a","path":"/a"}),
+        json!({"key":"b","path":"/b"}),
+    ];
+    history.queue(json!({"key":"a"}));
+    history.retry_later();
+    history.sent = std::mem::take(&mut history.pending);
+    history.queue(json!({"key":"c","path":"/c"}));
+    history.retry_later();
+    assert_eq!(
+        history.pending,
+        vec![
+            json!({"key":"b","path":"/b"}),
+            json!({"key":"a"}),
+            json!({"key":"c","path":"/c"})
+        ]
+    );
+}
+
+pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
+    let Some(l) = s.screen.launcher_mut() else {
+        return false;
+    };
+    let Some(host) = saved_server::host(l) else {
+        return false;
+    };
+    if !cfg!(mobile)
+        && l.device_tabs.pending.is_empty()
+        && l.device_tabs.flight.is_none()
+        && l.device_tabs.owner == host.client_id
+    {
+        return false;
+    }
+    let host = host.clone();
+    l.device_tabs.bind(&host.client_id);
+    let id = device(l);
+    let h = &mut l.device_tabs;
+    let mut changed = false;
+    if let Some(rx) = &h.flight {
+        match rx.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            Ok(PatchOutcome::Applied(value)) => {
+                h.retry = None;
+                h.sent.clear();
+                s.settings.shared.borrow_mut().apply_device_tabs(&value);
+            }
+            _ => {
+                if h.retry.is_none() {
+                    l.error = Some("settings.preferenceSaveFailed");
+                }
+                h.retry_later();
+            }
+        }
+        h.flight = None;
+        changed = true;
+    }
+    if let Some((retry, _)) = h.retry {
+        let prefs = s.settings.shared.borrow();
+        if prefs.transport_lost() || !prefs.can_retry() {
+            return changed;
+        }
+        if retry > Instant::now() {
+            tx.wake_after(retry.saturating_duration_since(Instant::now()));
+            return changed;
+        }
+    }
+    let mut patch = json!({});
+    #[cfg(mobile)]
+    if let Some(ui) = &s.workspace
+        && let Some(server) = host.client.server_identity()
+        && let Some((revision, open)) = ui.mobile_open_tabs(server, h.revision)
+    {
+        h.revision = Some(revision);
+        if h.open.as_ref() != Some(&open) {
+            patch["open"] = open.clone();
+            h.open = Some(open);
+        }
+    }
+    if h.pending.is_empty() && patch.get("open").is_none() {
+        if changed {
+            settings::invalidate_state_snapshot(s);
+        }
+        return changed;
+    }
+    patch["os"] = std::env::consts::OS.into();
+    h.sent = std::mem::take(&mut h.pending);
+    for item in &h.sent {
+        let Some(key) = item["key"].as_str() else {
+            continue;
+        };
+        patch["rows"][key] = if item.get("path").is_some() {
+            item.clone()
+        } else {
+            Value::Null
+        };
+    }
+    let (out, rx) = bounded(1);
+    h.flight = Some(rx);
+    let wake = l.wake.clone();
+    crate::platform::spawn(async move {
+        let result = Owner::State
+            .patch(&host, &json!({"deviceTabs":{(id):patch}}), false)
+            .await;
+        let _ = out.send(result).await;
+        wake();
+    });
+    true
+}

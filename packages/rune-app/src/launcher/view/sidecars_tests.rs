@@ -443,7 +443,7 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
         assert!(
             recent::collect_recent_entries(&rt.state)
                 .iter()
-                .all(recent::RecentEntry::is_folder)
+                .all(|e| matches!(e.kind, recent::RecentKind::Folder))
         );
         rt.update(|s, _| {
             settings::fixture_state(s, serde_json::json!({"sidecarRecents": {"docs": 3000}}));
@@ -475,7 +475,7 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
         assert!(
             recent::collect_recent_entries(&rt.state)
                 .iter()
-                .all(recent::RecentEntry::is_folder),
+                .all(|e| matches!(e.kind, recent::RecentKind::Folder)),
             "local recent SideCars must not leak when browsing a saved remote server"
         );
     });

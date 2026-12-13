@@ -37,9 +37,8 @@ saved servers and remote/web hosts. The popup follows the source row, dismisses
 on outside press or Escape and fits the available viewport. When a selected saved server is connecting,
 awaiting device approval or requires sign-in, those controls render inline in
 the right panel while the left Sources list remains interactive. Entering
-`SideCars` opens Settings with the source preselected. Recent entries (folders
-and SideCars recorded in the source's `ui.sidecarRecents`) can be
-filtered by name and path. A row opens a new occurrence (or focuses an open
+`SideCars` opens Settings with the source preselected. Recent folders and
+SideCars can be filtered by name, host and path. A row opens a new occurrence (or focuses an open
 SideCar tab); the Open badge selects the matching tab in this window. A matching
 live backend record outside the window yields the Open elsewhere indicator.
 
@@ -52,8 +51,10 @@ Instance launcher exclude registered temporary folders
 
 The opening device owns recent entries. Desktop local opens use `ui.recentFolders`
 and `ui.sidecarRecents`. Saved-server opens go to `ui.deviceTabs.computer` on the
-primary host. Native phones use the `mobile` key mapped to their pairing ID by the host under `ui.deviceTabs`
-and publish open folder and SideCar references there. A reference records the
+primary host. The server maps the `mobile` key to the caller's pairing ID.
+Native phones publish open folder and SideCar references there. Selecting a
+saved server lists its paired phones and limits reopening to that server.
+A reference records the
 saved profile and server identity for reopening. Restoring a tab preserves
 recency order. Window tabs supply Open badges and
 temporary-folder exclusions. The saved server's catalogue stream invalidates
