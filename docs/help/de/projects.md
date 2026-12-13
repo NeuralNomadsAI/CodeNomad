@@ -22,7 +22,7 @@ Die Aktion zum Wechseln wählt auch einen Tab aus, der auf seinen Server wartet,
 
 ## Schnellstarter für neue Tabs verwenden {#new-instance-launcher}
 
-Halten Sie `+` gedrückt oder klicken Sie mit der rechten Maustaste darauf; bei Tastaturfokus dort verwenden Sie **Alt+Down**, **Shift+F10** oder die Menütaste.
+Wählen Sie das kleine Dreieck in der Ecke von `+`, halten Sie `+` gedrückt oder klicken Sie mit der rechten Maustaste darauf. Bei Tastaturfokus auf `+` verwenden Sie **Alt+Down**, **Shift+F10** oder die Menütaste.
 Tab öffnet die Suche, Pfeiltasten und Enter wählen aus, Escape setzt den Fokus zurück auf `+`.
 
 Wählen Sie im Schnellstarter einen laufenden SideCar anhand seines Namens aus, um ihn in einem neuen Tab zu öffnen.

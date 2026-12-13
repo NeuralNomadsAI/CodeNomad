@@ -42,10 +42,10 @@ SideCars can be filtered by name, host and path. A row opens a new occurrence (o
 SideCar tab); the Open badge selects the matching tab in this window. A matching
 live backend record outside the window yields the Open elsewhere indicator.
 
-The tab strip's **+** context action opens the searchable **New Instance**
-launcher; with **+** focused, Down, Alt+Down, Menu and Shift+F10 also open
-it. It offers **Temporary** when available. Both Recent tabs and the New
-Instance launcher exclude registered temporary folders
+The triangle in the lower corner of **+** and the **+** context action
+open the searchable **New tab** launcher. With **+** focused, Down,
+Alt+Down, Menu and Shift+F10 also open it. It offers **Temporary** when
+available. Both Recent tabs and the New tab launcher exclude registered temporary folders
 (`packages/rune-app/src/workspace/state/strip.rs`,
 `packages/rune-app/src/shell/new_instance_launcher/`).
 
