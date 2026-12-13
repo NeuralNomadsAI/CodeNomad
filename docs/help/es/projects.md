@@ -4,7 +4,7 @@ Una pestaña de proyecto conecta CodeNomad a una carpeta del equipo del backend.
 
 ## Abrir un proyecto {#open-project}
 
-Si no se restaura ninguna pestaña o cierras la última, CodeNomad muestra una pestaña vacía. Desde una pestaña de proyecto, pulsa **Nueva instancia** (`+`) o `Ctrl/Cmd+N` para abrir una vacía. En una vacía, conectada y lista, el atajo abre **Buscar una carpeta** si el foco está en el lanzador fuera de un campo de texto. Elige un proyecto en **Explorar** o **Pestañas recientes**. **Pestaña temporal** y **Clonar repo Git** usan el servidor local.
+Si no se restaura ninguna pestaña o cierras la última, CodeNomad muestra una pestaña vacía. Desde una pestaña de proyecto, pulsa **Nueva pestaña** (`+`) o `Ctrl/Cmd+N` para abrir una vacía. En una vacía, conectada y lista, el atajo abre **Buscar una carpeta** si el foco está en el lanzador fuera de un campo de texto. Elige un proyecto en **Explorar** o **Pestañas recientes**. **Pestaña temporal** y **Clonar repo Git** usan el servidor local.
 
 En las pestañas recientes, **Abierta** cambia a una pestaña de esta ventana. El punto verde **Abierto en otra ventana** indica una conexión en el servidor del proyecto fuera de esta ventana. Seleccionar la fila abre una pestaña independiente.
 
@@ -20,7 +20,7 @@ Los recientes son accesos directos. El menú de acciones de la pestaña vacía o
 
 La acción para cambiar de pestaña también selecciona una pestaña que espera a su servidor y cierra la pestaña vacía de origen.
 
-## Usar el lanzador de nuevas instancias {#new-instance-launcher}
+## Usar el menú Nueva pestaña {#new-instance-launcher}
 
 Mantén pulsado `+` o haz clic derecho; con el foco del teclado allí, usa **Alt+Down**, **Shift+F10** o la tecla Menú.
 Tab permite buscar, las flechas y Enter seleccionan y Escape devuelve el foco a `+`.

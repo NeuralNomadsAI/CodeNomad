@@ -49,6 +49,8 @@ Bunlar daha önceki yanıtlara yönelik düzenlemeler değil, sonraki gönderiml
 
 ## Taslaklar ve ekler {#drafts-attachments}
 
+Mesajdaki metni seçip seçime sağ tıklayın. Telefonda seçenekler otomatik olarak görünür. **Alıntı olarak ekle** ve **Kod olarak ekle** metni imlecin bulunduğu yere ekler veya taslakta seçili kısmın yerine koyar. **Kopyala** yalnızca seçili metni panoya aktarır.
+
 Başlangıçta geri yükleme açıksa masaüstü uygulaması, ek sınırları dahilinde kayıtlı taslaklardaki dosyaları ve yapıştırılan görselleri geri yükler.
 
 Ekli bir görseli önizlemek için üzerine gelin veya **Görseli büyüt** seçeneğini kullanın.

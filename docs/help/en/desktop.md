@@ -2,7 +2,7 @@
 
 ## Windows, tabs and the shared service {#windows-tabs}
 
-1. Use **New instance** to open an empty tab in the current window, then choose a project.
+1. Use **New tab** to open an empty tab in the current window, then choose a project.
 2. Use **Window → New Window** for a separate application window: `Ctrl+Shift+N` on Windows, `Ctrl+Alt+N` on Linux, or `Cmd+Option+N` on macOS.
 3. In **Settings → Advanced**, enable **Focus existing window on second launch** to return to an existing window instead of opening a new one.
 

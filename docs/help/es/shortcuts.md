@@ -24,11 +24,11 @@ Las asignaciones se guardan en la configuración de interfaz de CodeNomad y afec
 | Acción | Valor predeterminado |
 | --- | --- |
 | Abrir paleta de comandos | `Mod+Shift+P` |
-| **Nueva instancia** (pestaña de proyecto) / **Buscar una carpeta** (pestaña vacía y lista) | `Mod+N` |
+| **Nueva pestaña** (pestaña de proyecto) / **Buscar una carpeta** (pestaña vacía y lista) | `Mod+N` |
 | Cerrar pestaña de la aplicación | `Mod+W` |
 | Pestaña anterior / siguiente de la aplicación | `Mod+[` / `Mod+]` |
 | Pestaña 1–9 de la aplicación | `Mod+1` a `Mod+9` |
-| Renombrar instancia (contexto de pestaña) | `F2` |
+| Renombrar pestaña (contexto de pestaña) | `F2` |
 | Nueva sesión | `Ctrl+Alt+N` (aplicación de escritorio de Windows); `Mod+Shift+N` (navegador y demás versiones de escritorio) |
 | Cerrar sesión | `Mod+Shift+W` |
 | Sesión anterior / siguiente | `Mod+Shift+[` / `Mod+Shift+]` |
@@ -70,8 +70,12 @@ En una pestaña normal del navegador web, los atajos reservados del navegador (`
 
 ## Distribuciones de teclado y entrada de texto {#layouts-ime}
 
+En Windows, el gestor muestra la distribución activa. Los atajos con dígitos o corchetes indican la tecla que debes pulsar, como `Ctrl+&` para la primera pestaña de proyecto en un teclado AZERTY francés.
+
+Al hacer clic en otra pestaña de proyecto con una conversación abierta, usa las flechas para desplazarte o empieza a escribir en el borrador. En la lista de sesiones, una letra lleva a una sesión por su inicial. Usa `Mod+P` para volver a la entrada.
+
 Los atajos de la fila de dígitos y los corchetes usan las posiciones físicas de las teclas para grabar, ejecutar y comprobar conflictos, incluidas las distribuciones AZERTY/QWERTZ. Las demás teclas usan sus valores lógicos. Graba con el teclado que quieras usar y comprueba después el resultado mostrado.
 
 Durante la composición IME, la entrada de texto tiene prioridad. El historial de entradas y las acciones de Escape también dependen del foco, el estado del selector/shell y la operación actual; no supongas que cada ArrowUp o Escape es una acción global incondicional. En el escritorio, enviar mueve el foco a la conversación para que las flechas, las teclas de página y Espacio la desplacen; escribir un carácter vuelve al editor con ese carácter, y **Enfocar entrada** vuelve a él antes de usar el historial de entradas.
 
-[Nueva instancia](projects.md#new-instance-launcher).
+[Nueva pestaña](projects.md#new-instance-launcher).

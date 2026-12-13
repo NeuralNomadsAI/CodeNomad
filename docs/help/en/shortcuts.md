@@ -24,11 +24,11 @@ Bindings are saved in CodeNomad UI configuration and affect clients sharing that
 | Action | Default |
 | --- | --- |
 | Open command palette | `Mod+Shift+P` |
-| **New instance** (project tab) / **Browse for a folder** (ready empty tab) | `Mod+N` |
+| **New tab** (project tab) / **Browse for a folder** (ready empty tab) | `Mod+N` |
 | Close app tab | `Mod+W` |
 | Previous / next app tab | `Mod+[` / `Mod+]` |
 | App tab 1–9 | `Mod+1` through `Mod+9` |
-| Rename instance (tab context) | `F2` |
+| Rename tab (tab context) | `F2` |
 | New session | `Ctrl+Alt+N` (Windows desktop); `Mod+Shift+N` (browser and other desktop builds) |
 | Close session | `Mod+Shift+W` |
 | Previous / next session | `Mod+Shift+[` / `Mod+Shift+]` |
@@ -70,8 +70,12 @@ In an ordinary web browser tab, browser-reserved defaults (`Mod+N`, `Mod+W`, `Mo
 
 ## Keyboard layouts and text entry {#layouts-ime}
 
+On Windows, the shortcut manager shows the active keyboard layout. Digit and bracket shortcuts show the key you press on that layout, such as `Ctrl+&` for the first project tab on French AZERTY.
+
+Click another project tab with an open conversation and use the arrow keys to scroll, or start typing to edit the draft. With the session list focused, a letter jumps to a session by name. Use `Mod+P` to return to the prompt.
+
 Digit-row and square-bracket shortcuts use physical key positions for recording, execution and conflict checks, including AZERTY/QWERTZ layouts. Other keys use their logical values. Record on the keyboard you intend to use, then check the displayed result.
 
 During IME composition, text entry takes precedence. Prompt history and Escape actions also depend on focus, picker/shell state and the current operation; do not assume every ArrowUp or Escape is an unconditional global action. On desktop, sending moves focus to the conversation so arrows, paging keys and Space scroll it; typing a character returns to the composer with that character, and **Focus prompt** returns there before using prompt history.
 
-[New instance](projects.md#new-instance-launcher).
+[New tab](projects.md#new-instance-launcher).

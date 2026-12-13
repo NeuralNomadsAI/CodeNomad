@@ -104,7 +104,17 @@ fn format_chords(bindings: &[Chord]) -> String {
     let platform = rune::KeyPlatform::current();
     bindings
         .iter()
-        .map(|chord| Keybind::from(*chord).label_on(platform))
+        .map(|chord| {
+            let mut label = Keybind::from(*chord).label_on(platform);
+            if let ChordKey::Char(slot) = chord.key()
+                && let Some(glyph) = crate::platform::keyboard::label(slot)
+                && label.ends_with(slot)
+            {
+                label.pop();
+                label.push(glyph);
+            }
+            label
+        })
         .collect::<Vec<_>>()
         .join(" / ")
 }
@@ -332,6 +342,50 @@ fn matches(
         });
     }
     physical.is_none() && chord.matches(event)
+}
+
+// A dead key can reach the Windows host without producing a logical KeyEvent.
+// Route modified physical slots through normal focus, overlay and binding handling.
+#[cfg(windows)]
+pub(crate) fn dead_key_shortcut(
+    s: Option<&mut State>,
+    event: &rune::WindowEvent,
+    tx: &mut Tx,
+) -> bool {
+    let rune::WindowEvent::Key(raw) = event else {
+        return false;
+    };
+    if !raw.pressed
+        || !raw.mods.ctrl
+        || raw.mods.alt
+        || raw.mods.logo
+        || !matches!(
+            raw.logical_key,
+            rune::LogicalKey::Dead(_) | rune::LogicalKey::Unidentified(_)
+        )
+    {
+        return false;
+    }
+    let rune::PhysicalKey::Code(code) = raw.physical_key else {
+        return false;
+    };
+    let Some(slot) = physical_slot(code) else {
+        return false;
+    };
+    let key = KeyEvent {
+        key: Key::Command(slot),
+        mods: raw.mods,
+    };
+    if raw.repeat {
+        if let Some(s) = s
+            && !crate::shell::shortcuts::modal_open(s)
+        {
+            crate::shell::shortcuts::dispatch(s, &key, tx, true);
+        }
+    } else {
+        tx.send_key(key);
+    }
+    true
 }
 
 fn physical_slot(key: PhysicalKeyCode) -> Option<char> {

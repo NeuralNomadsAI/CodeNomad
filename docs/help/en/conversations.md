@@ -49,6 +49,8 @@ These are execution choices for subsequent sends, not edits to earlier responses
 
 ## Drafts and attachments {#drafts-attachments}
 
+Select message text and right-click the selection. On a phone, the actions appear automatically. **Add as quote** and **Add as code** insert the text at the draft cursor or replace the selected part of the draft. **Copy** puts just the selected text on the clipboard.
+
 With startup restoration enabled, the desktop app restores files and pasted images in saved drafts, within the attachment limits.
 
 Hover over an image attachment to preview it, or use **Enlarge image** to open it at a larger size.

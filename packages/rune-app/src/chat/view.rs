@@ -345,6 +345,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                         .children(empty.then(|| branded_empty_state(s, cx, false, "history")))
                         .child(transcript::rows(s, touch)),
                 );
+                let history = super::selection::attach(s, cx, history, &mut overlays);
                 crate::timeline::transcript_area(
                     s,
                     rune_theme_codenomad::layout::thin_scroll_bar(chat::reading::viewport(

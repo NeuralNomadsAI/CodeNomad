@@ -2,7 +2,7 @@
 
 ## Fenster, Tabs und gemeinsamer Dienst {#windows-tabs}
 
-1. Öffnen Sie mit **Neue Instanz** einen leeren Tab im aktuellen Fenster und wählen Sie ein Projekt.
+1. Öffnen Sie mit **Neuer Tab** einen leeren Tab im aktuellen Fenster und wählen Sie ein Projekt.
 2. Wählen Sie **Fenster → Neues Fenster** für ein separates Anwendungsfenster: `Ctrl+Shift+N` unter Windows, `Ctrl+Alt+N` unter Linux oder `Cmd+Option+N` unter macOS.
 3. Aktivieren Sie unter **Einstellungen → Erweitert** die Option **Vorhandenes Fenster beim zweiten Start fokussieren**, um zu einem offenen Fenster zurückzukehren, statt ein neues zu öffnen.
 

@@ -2,6 +2,52 @@ use super::{english, primary_mods, project_runtime, send_key, settle, workspace_
 use crate::{backend::Backend, shell::shortcuts};
 use rune::{Env, Key, Mods};
 
+#[test]
+fn clicking_a_project_with_a_conversation_routes_the_first_character_to_its_draft() {
+    let mut s = workspace_state(2);
+    let backend = Backend {
+        workspace: "header-windows".into(),
+        session: "session".into(),
+        ..Backend::unauthenticated("http://127.0.0.1:9/").unwrap()
+    };
+    crate::workspace::bound(&mut s, &backend);
+    s.show_chat();
+    let mut rt = project_runtime(s);
+    rt.update(|s, tx| crate::workspace::select(s, "tab-1", tx));
+    settle(&mut rt);
+    let (x, y) = rt.find("t-tab-0").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("history"))
+    );
+    send_key(&mut rt, Key::Text("é".into()), Mods::default());
+    assert_eq!(rt.state.draft.text, "é");
+    assert!(rt.state.draft.focused);
+}
+
+#[test]
+fn focus_prompt_returns_from_either_floating_panel_with_the_draft_intact() {
+    let mut rt = project_runtime(workspace_state(1));
+    rt.set_viewport((390.0, 844.0), 1.0);
+    rt.update(|s, _| s.draft.insert("draft"));
+    settle(&mut rt);
+    for key in ["sessions-panel-toggle", "right-panel-toggle"] {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        assert!(rt.state.shell.has_floating());
+        send_key(&mut rt, Key::Command('p'), primary_mods(false));
+        assert!(!rt.state.shell.has_floating());
+        assert!(rt.state.draft.focused);
+        assert_eq!(rt.state.draft.text, "draft");
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn panel_worktree_confirmation_modal_blocks_shortcuts_occludes_preview_and_dismisses_on_escape() {

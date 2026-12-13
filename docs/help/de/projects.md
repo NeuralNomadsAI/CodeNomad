@@ -4,7 +4,7 @@ Ein Projekt-Tab verbindet CodeNomad mit einem Ordner auf dem Backend-Rechner. Da
 
 ## Projekt öffnen {#open-project}
 
-Wenn kein Tab wiederhergestellt oder der letzte geschlossen wird, zeigt CodeNomad einen leeren Tab. Öffnen Sie in einem Projekt-Tab über **Neue Instanz** (`+`) oder `Ctrl/Cmd+N` einen leeren Tab. Im verbundenen, bereiten leeren Tab startet die Tastenkombination **Ordner auswählen**, wenn der Fokus im Schnellstarter außerhalb eines Textfelds liegt. Wählen Sie ein Projekt unter **Durchsuchen** oder **Zuletzt verwendete Tabs**. **Temporärer Tab** und **Git-Repo klonen** verwenden den lokalen Server.
+Wenn kein Tab wiederhergestellt oder der letzte geschlossen wird, zeigt CodeNomad einen leeren Tab. Öffnen Sie in einem Projekt-Tab über **Neuer Tab** (`+`) oder `Ctrl/Cmd+N` einen leeren Tab. Im verbundenen, bereiten leeren Tab startet die Tastenkombination **Ordner auswählen**, wenn der Fokus im Schnellstarter außerhalb eines Textfelds liegt. Wählen Sie ein Projekt unter **Durchsuchen** oder **Zuletzt verwendete Tabs**. **Temporärer Tab** und **Git-Repo klonen** verwenden den lokalen Server.
 
 Unter den zuletzt verwendeten Tabs wechselt **Offen** zu einem Tab in diesem Fenster. Der grüne Punkt **Anderswo geöffnet** zeigt eine Verbindung auf dem Projektserver außerhalb dieses Fensters an. Ein Klick auf die Zeile öffnet einen eigenen Tab.
 
@@ -20,7 +20,7 @@ Zuletzt verwendete Einträge sind Verknüpfungen. Das Aktionsmenü im leeren Tab
 
 Die Aktion zum Wechseln wählt auch einen Tab aus, der auf seinen Server wartet, und schließt den leeren Ausgangstab.
 
-## Schnellstarter für neue Instanzen verwenden {#new-instance-launcher}
+## Schnellstarter für neue Tabs verwenden {#new-instance-launcher}
 
 Halten Sie `+` gedrückt oder klicken Sie mit der rechten Maustaste darauf; bei Tastaturfokus dort verwenden Sie **Alt+Down**, **Shift+F10** oder die Menütaste.
 Tab öffnet die Suche, Pfeiltasten und Enter wählen aus, Escape setzt den Fokus zurück auf `+`.

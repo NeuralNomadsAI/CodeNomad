@@ -49,6 +49,8 @@ Dies sind Ausführungsentscheidungen für spätere Eingaben, keine Änderungen a
 
 ## Entwürfe und Anhänge {#drafts-attachments}
 
+Markieren Sie Text in einer Nachricht und klicken Sie mit der rechten Maustaste auf die Auswahl. Auf dem Smartphone erscheinen die Aktionen automatisch. **Als Zitat hinzufügen** und **Als Code hinzufügen** fügen den Text an der Cursorposition ein oder ersetzen die Auswahl im Entwurf. **Kopieren** legt nur den markierten Text in die Zwischenablage.
+
 Bei aktivierter Startwiederherstellung stellt die Desktop-App Dateien und eingefügte Bilder in gespeicherten Entwürfen innerhalb der Anhangsgrenzen wieder her.
 
 Das Überfahren eines Bildanhangs zeigt eine Vorschau; mit **Bild vergrößern** öffnen Sie eine größere Ansicht.

@@ -320,13 +320,6 @@ pub(crate) fn unavailable_reason_key(s: &State) -> &'static str {
     unavailable_reason(s).unwrap_or("")
 }
 
-pub(crate) fn can_insert_transcript(s: &State) -> bool {
-    !s.screen.is_launcher()
-        && !s.composer.shell_mode
-        && !s.composer_editing_locked()
-        && !s.draft.is_composing()
-}
-
 pub(crate) fn recovered_transcript(s: &State) -> Option<&str> {
     let current_scope = Rc::downgrade(&s.input_scope);
     s.composer
@@ -342,7 +335,7 @@ fn try_insert_transcript(s: &mut State, text: &str, tx: &mut Tx) -> bool {
     if trimmed.is_empty() {
         return true;
     }
-    if !can_insert_transcript(s) {
+    if !super::can_insert_text(s) {
         return false;
     }
     super::recall::clear_recalled(s);
@@ -375,7 +368,7 @@ fn try_insert_transcript(s: &mut State, text: &str, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn insert_recovered_transcript(s: &mut State, tx: &mut Tx) {
-    if !can_insert_transcript(s) {
+    if !super::can_insert_text(s) {
         return;
     }
     let current_scope = Rc::downgrade(&s.input_scope);
@@ -404,7 +397,7 @@ pub(crate) fn discard_recovered_transcript(s: &mut State, tx: &mut Tx) {
 pub(crate) fn recovery_banner(s: &State) -> Option<El> {
     let text = recovered_transcript(s)?;
     let preview: String = text.chars().take(200).collect();
-    let can_insert = can_insert_transcript(s);
+    let can_insert = super::can_insert_text(s);
     let insert_help = (!can_insert).then(|| t("voice.command.composerUnavailable"));
     Some(theme_composer::dictation_recovery_banner(
         t("promptInput.voiceInput.recovery.saved"),

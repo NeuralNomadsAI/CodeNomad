@@ -484,7 +484,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     {
         return true;
     }
-    if shortcuts::dispatch(s, event, tx) {
+    if shortcuts::dispatch(s, event, tx, tx.key_repeat()) {
         return true;
     }
     if !window_accelerators_blocked && handle_zoom_key(s, event, tx) {

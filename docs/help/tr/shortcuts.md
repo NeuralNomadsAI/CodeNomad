@@ -24,11 +24,11 @@ Atamalar CodeNomad arayüz yapılandırmasına kaydedilir ve bunu paylaşan iste
 | Eylem | Varsayılan |
 | --- | --- |
 | Komut paletini aç | `Mod+Shift+P` |
-| **Yeni örnek** (proje sekmesi) / **Klasör seç** (hazır boş sekme) | `Mod+N` |
+| **Yeni sekme** (proje sekmesi) / **Klasör seç** (hazır boş sekme) | `Mod+N` |
 | Uygulama sekmesini kapat | `Mod+W` |
 | Önceki / sonraki uygulama sekmesi | `Mod+[` / `Mod+]` |
 | Uygulama sekmesi 1-9 | `Mod+1`'den `Mod+9`'ye kadar |
-| Örneği yeniden adlandırın (sekme bağlamı) | `F2` |
+| Sekmeyi yeniden adlandırın (sekme bağlamı) | `F2` |
 | Yeni oturum | `Ctrl+Alt+N` (Windows masaüstü uygulaması); `Mod+Shift+N` (tarayıcı ve diğer masaüstü sürümleri) |
 | Oturumu kapat | `Mod+Shift+W` |
 | Önceki / sonraki oturum | `Mod+Shift+[` / `Mod+Shift+]` |
@@ -70,8 +70,12 @@ Normal bir web tarayıcısı sekmesinde, tarayıcının ayırdığı varsayılan
 
 ## Klavye düzenleri ve metin girişi {#layouts-ime}
 
+Windows’ta kısayol yöneticisi etkin klavye düzenini gösterir. Rakam ve köşeli ayraç kısayollarında basılacak tuş görünür. Örneğin Fransızca AZERTY klavyede ilk proje sekmesi için `Ctrl+&` kullanılır.
+
+Açık bir konuşması olan başka bir proje sekmesine tıklayın. Ok tuşlarıyla konuşmayı kaydırabilir veya taslağa yazmaya başlayabilirsiniz. Odak oturum listesindeyken bir harf, adı o harfle başlayan oturuma götürür. Giriş alanına dönmek için `Mod+P` tuşlarına basın.
+
 Rakam sırası ve köşeli parantez kısayolları AZERTY/QWERTZ dahil kayıt, yürütme ve çakışma kontrolünde fiziksel tuş konumlarını kullanır. Diğer tuşlar mantıksal değerlerini kullanır. Kullanacağınız klavyeyle kaydedip gösterilen sonucu kontrol edin.
 
 IME birleşimi sırasında metin girişi önceliklidir. İstem geçmişi ve Escape eylemleri ayrıca odağa, seçici/Shell durumuna ve devam eden işleme bağlıdır; her ArrowUp veya Escape basışının koşulsuz genel eylem olduğunu varsaymayın. Masaüstünde gönderme odağı konuşmaya taşır; böylece oklar, sayfa tuşları ve Boşluk konuşmayı kaydırır. Bir karakter yazmak o karakterle birlikte ileti düzenleyicisine döner; **Girdiye odaklan** ise istem geçmişini kullanmadan önce odağı oraya döndürür.
 
-[Yeni instance](projects.md#new-instance-launcher).
+[Yeni sekme](projects.md#new-instance-launcher).

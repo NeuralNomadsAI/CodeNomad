@@ -21,6 +21,7 @@ pub(crate) mod reader;
 pub(crate) mod reading;
 mod receipts;
 pub(crate) mod search_hit;
+mod selection;
 pub(crate) use reader::{resume, suspend};
 pub(crate) mod reasoning;
 #[cfg(test)]

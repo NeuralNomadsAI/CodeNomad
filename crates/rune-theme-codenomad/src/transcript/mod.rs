@@ -4,6 +4,7 @@ mod icons;
 mod messages;
 mod rows;
 mod sections;
+pub mod selection;
 #[cfg(test)]
 mod tests;
 mod tool_parts;

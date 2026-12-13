@@ -13,6 +13,7 @@ pub(crate) mod data_profiles;
 mod device_file;
 pub(crate) mod device_picker;
 pub(crate) mod diagnostics;
+pub(crate) mod keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod launch;
 pub(crate) mod notification_badge;
@@ -427,7 +428,11 @@ pub fn preferences_window<S: 'static>(
         .on_close(close)
         .on_focus(focus);
     #[cfg(target_os = "windows")]
-    let spec = spec.titlebar(rune_theme_codenomad::settings::caption::spec());
+    let spec = spec
+        .titlebar(rune_theme_codenomad::settings::caption::spec())
+        .on_window_event(|_, event, tx| {
+            crate::settings::shortcuts::dead_key_shortcut(None, event, tx)
+        });
     preferences_placement::open(spec, owner)
 }
 
