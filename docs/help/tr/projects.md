@@ -7,7 +7,7 @@ Bir proje sekmesi CodeNomad'i arka uç bilgisayarındaki bir klasöre bağlar. S
 Hiç sekme geri yüklenmediğinde veya son sekme kapandığında CodeNomad boş bir sekme gösterir. Proje sekmesinden boş sekme açmak için **Yeni sekme** (`+`) veya `Ctrl/Cmd+N` kullanın. Bağlı ve hazır bir boş sekmede odak başlatıcıda metin alanı dışındaysa aynı kısayol **Klasör seç** işlemini açar. **Gözat** veya **Son sekmeler** bölümünden proje seçin. **Geçici sekme** ve **Git Deposunu Klonla** yerel sunucuyu kullanır.
 
 
-Son sekmelerde **Aç**, bu penceredeki sekmeye geçer. Yeşil **Başka bir pencerede açık** noktası, projenin sunucusunda bu pencerenin dışında bir bağlantı olduğunu gösterir. Satırı seçmek ayrı bir sekme açar.
+Son sekmelerde **Aç** düğmesi temanın vurgu rengindedir. Bu penceredeki mevcut sekmeye geçmek için düğmeye tıklayın. Yeşil **Başka bir pencerede açık** noktası, projenin sunucusunda bu pencerenin dışında bir bağlantı olduğunu gösterir. Satırı seçmek ayrı bir sekme açar.
 
 [Uzak projeyi sekmede açma](remote-access.md#remote-project-tabs) · [SideCars](browser-sidecars.md#register-sidecar)
 

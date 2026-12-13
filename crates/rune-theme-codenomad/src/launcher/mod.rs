@@ -622,15 +622,16 @@ pub fn open_badge_button<S: 'static>(
         tracking: OPEN_BADGE_TRACKING,
         ..TextStyle::new(OPEN_BADGE_FONT_SIZE, t.number("font-weight-medium").px()).lh(12.0)
     };
-    let ink = t.color(if disabled {
-        "text-muted"
+    let badge = crate::chip::Chip::new(badge_text);
+    let badge = if disabled {
+        badge
+            .tone(crate::chip::ChipTone::Control)
+            .ink(t.color("text-muted"))
     } else {
-        "text-secondary"
-    });
-    crate::chip::Chip::new(badge_text)
+        badge.tone(crate::chip::ChipTone::AccentSolid)
+    };
+    badge
         .key(key)
-        .tone(crate::chip::ChipTone::Control)
-        .ink(ink)
         .padding(t.space(Space::Sm).px(), 2.0)
         .square()
         .uppercase()
@@ -639,7 +640,7 @@ pub fn open_badge_button<S: 'static>(
         .build_button(
             a11y_label,
             disabled,
-            Some(t.color("surface-hover")),
+            Some(t.color("accent-hover")),
             false,
             press,
         )

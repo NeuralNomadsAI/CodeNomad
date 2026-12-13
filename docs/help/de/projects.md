@@ -6,7 +6,7 @@ Ein Projekt-Tab verbindet CodeNomad mit einem Ordner auf dem Backend-Rechner. Da
 
 Wenn kein Tab wiederhergestellt oder der letzte geschlossen wird, zeigt CodeNomad einen leeren Tab. Öffnen Sie in einem Projekt-Tab über **Neuer Tab** (`+`) oder `Ctrl/Cmd+N` einen leeren Tab. Im verbundenen, bereiten leeren Tab startet die Tastenkombination **Ordner auswählen**, wenn der Fokus im Schnellstarter außerhalb eines Textfelds liegt. Wählen Sie ein Projekt unter **Durchsuchen** oder **Zuletzt verwendete Tabs**. **Temporärer Tab** und **Git-Repo klonen** verwenden den lokalen Server.
 
-Unter den zuletzt verwendeten Tabs wechselt **Offen** zu einem Tab in diesem Fenster. Der grüne Punkt **Anderswo geöffnet** zeigt eine Verbindung auf dem Projektserver außerhalb dieses Fensters an. Ein Klick auf die Zeile öffnet einen eigenen Tab.
+Unter den zuletzt verwendeten Tabs wechselt die Schaltfläche **Offen** in der Akzentfarbe des Designs zum vorhandenen Tab in diesem Fenster. Der grüne Punkt **Anderswo geöffnet** zeigt eine Verbindung auf dem Projektserver außerhalb dieses Fensters an. Ein Klick auf die Zeile öffnet einen eigenen Tab.
 
 [Ein Remote-Projekt in einem Tab öffnen](remote-access.md#remote-project-tabs) · [SideCars](browser-sidecars.md#register-sidecar)
 
