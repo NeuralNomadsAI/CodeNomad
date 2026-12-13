@@ -459,7 +459,8 @@ impl Document {
     pub(super) fn stage_thinking_selection(&mut self, key: String, value: Option<String>) {
         let mut merged = match self.write.requested.get(&Choice::ThinkingSelections) {
             Some(ChoiceValue::ThinkingSelections(existing))
-                if !self.choice_failed(Choice::ThinkingSelections) =>
+                if self.write.pending.contains(&Choice::ThinkingSelections)
+                    && !self.choice_failed(Choice::ThinkingSelections) =>
             {
                 existing.clone()
             }
