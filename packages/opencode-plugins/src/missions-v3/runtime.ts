@@ -413,6 +413,7 @@ export class MissionRuntimeV3 {
       }
       const doc = await this.native.syncAutomations(updated, previousSchedules)
       this.emit(doc)
+      if (doc.parentID && input.schedules !== undefined) await this.autonomy.childChanged(doc.parentID)
       return doc
     })
   }
@@ -546,7 +547,7 @@ export class MissionRuntimeV3 {
         reports: [...cur.reports, reportEntry],
       }))
       if (input.waitForChildren && next.autonomy) next = await this.autonomy.waitForChildren(next) ?? next
-      if (next.autonomy && next.status === "paused") next = await this.native.syncAutomations(next)
+      if (next.autonomy && next.status === "paused") next = await this.autonomy.pauseWorkers(next)
       if (isFinal) {
         this.armedInThisProcess.delete(next.id)
         await this.native.clearGoal(next)
@@ -896,7 +897,7 @@ export class MissionRuntimeV3 {
     if (current.revision !== doc.revision) this.emit(current)
     if (this.isAborted()) return "noop"
     if (current.autonomy) {
-      await this.autonomy.reconcile(current)
+      if (await this.autonomy.reconcile(current) === "unavailable") return "unavailable"
       return "reconciled"
     }
 

@@ -158,17 +158,33 @@ it("quiet child results update the plan without sending a wake or disclosing the
 it("keeps a scheduled pass open without a Goal until its report and resets the next pass", async () => {
   const { h, read, idle } = await setup()
   try {
-    const m = await h.callRpc("create", { title: "Periodic", objective: "Check", schedules: [
+    const root = await h.callRpc("create", { title: "Parent", objective: "Wait for scheduled result" })
+    const m = await h.callRpc("create", { parentID: root.id, title: "Periodic", objective: "Check", schedules: [
       { id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
     ] })
     const tick = () => h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)
+    for (let i = 0; i < 10; i++) await idle(root.sessionID)
+    assert.equal((await read(root.id)).autonomy.phase, "children")
+    assert.equal(h.automations.size, 1)
     assert.equal((await tick()).outcome, "fired")
     await idle(m.sessionID)
     assert.equal((await tick()).outcome, "skipped")
     await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, m.sessionID)
     assert.equal((await read(m.id)).status, "idle")
+    assert.equal((await read(root.id)).autonomy.turns, 1)
     assert.equal((await tick()).outcome, "fired")
     assert.equal((await read(m.id)).autonomy.turns, 0)
     assert.equal(h.commands.length, 0)
+  } finally { await h.dispose() }
+})
+
+it("a blocked coordinator interrupts its assigned workers", async () => {
+  const { h, create, read } = await setup()
+  try {
+    const m = await create()
+    await h.callTool("mission_task", { action: "create", key: "t", status: "running", sessionID: "ses_worker" }, m.sessionID)
+    await h.callTool("mission_report", { outcome: "blocked", summary: "Need access" }, m.sessionID)
+    assert.equal((await read(m.id)).status, "paused")
+    assert.ok(h.interruptedSessions.includes("ses_worker"))
   } finally { await h.dispose() }
 })

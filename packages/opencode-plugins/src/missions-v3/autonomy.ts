@@ -18,9 +18,10 @@ function progress(doc: MissionDocV3) {
   return { resolved, started }
 }
 
-function reporting(child: MissionDocV3) {
-  return child.autoReport && child.status === "running" &&
-    (child.autonomy !== undefined || child.goal?.status === "active")
+function reporting(child: MissionDocV3, status: string) {
+  if (!child.autoReport || !["pending", "ready", "running"].includes(status)) return false
+  if (child.status === "idle") return child.schedules.some(s => s.enabled && s.kind !== "shell")
+  return child.status === "running" && (child.autonomy !== undefined || child.goal?.status === "active")
 }
 
 export class MissionAutonomy {
@@ -79,12 +80,7 @@ export class MissionAutonomy {
       }
       return { ...cur, status, autonomy }
     })
-    if (status === "paused") {
-      updated = await this.native.syncAutomations(updated)
-      for (const n of updated.nodes) {
-        if (n.kind === "task" && n.status === "running" && n.sessionID) await this.native.interruptSession(n.sessionID)
-      }
-    }
+    if (status === "paused") updated = await this.pauseWorkers(updated)
     this.emit(updated)
     if (status === "paused" && updated.nodes.some(n => n.kind === "mission")) {
       // The caller holds this Mission's lock. Descendant controls may call back into it.
@@ -92,6 +88,14 @@ export class MissionAutonomy {
     }
     if (updated.parentID && updated.autoReport && status === "paused") {
       await this.childChanged(updated.parentID)
+    }
+    return updated
+  }
+
+  async pauseWorkers(doc: MissionDocV3) {
+    const updated = await this.native.syncAutomations(doc)
+    for (const n of updated.nodes) {
+      if (n.kind === "task" && n.status === "running" && n.sessionID) await this.native.interruptSession(n.sessionID)
     }
     return updated
   }
@@ -120,9 +124,9 @@ export class MissionAutonomy {
     const waiting: string[] = []
     if (!doc.nodes.some(n => n.kind === "task" && (n.status === "running" || n.status === "ready"))) {
       for (const n of doc.nodes) {
-        if (n.kind !== "mission" || n.status !== "running") continue
+        if (n.kind !== "mission") continue
         const child = await this.store.get(n.childMissionID)
-        if (child && reporting(child) && child.parentID === doc.id && child.sessionID === n.sessionID) {
+        if (child && reporting(child, n.status) && child.parentID === doc.id && child.sessionID === n.sessionID) {
           waiting.push(child.id)
         }
       }
@@ -167,7 +171,7 @@ export class MissionAutonomy {
     for (const id of doc.autonomy!.waiting ?? []) {
       const child = await this.store.get(id)
       const node = doc.nodes.find(n => n.kind === "mission" && n.childMissionID === id)
-      if (child?.parentID === doc.id && reporting(child) && node?.status === "running") continue
+      if (child?.parentID === doc.id && node && reporting(child, node.status)) continue
       return this.advance(doc, "Sub-Mission state changed. Read the updated plan and results with tools.mission.read before continuing.")
     }
   }
@@ -231,7 +235,7 @@ export class MissionAutonomy {
     if (state.phase === "quota" && state.retryAt) return this.schedule(doc)
     if (state.phase !== "working") return
     const activity = await this.native.sessionActivity(doc.sessionID)
-    if (activity === "unavailable") return
+    if (activity === "unavailable") return "unavailable"
     const boot = this.now() - process.uptime() * 1000
     if (activity.busy ? (activity.busyAt ?? Infinity) >= boot
       : state.since >= boot && (activity.idleAt ?? 0) <= state.since) return
