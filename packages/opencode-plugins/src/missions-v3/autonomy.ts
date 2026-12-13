@@ -218,6 +218,9 @@ export class MissionAutonomy {
       const { backgroundAt, ...rest } = state
       doc = await this.save(doc, rest)
     }
+    if (state.since === 0 && state.pendingPrompt !== undefined) {
+      return this.wake(doc, state.pendingPrompt, { countTurn: false })
+    }
     if (state.phase === "children") return this.checkChildren(doc)
     if (await this.waitForChildren(doc)) return
     return this.advance(doc)
@@ -285,9 +288,10 @@ export class MissionAutonomy {
       await withMissionLifecycleLock(this.store.projectToken, id, async () => {
         const doc = await this.store.get(id)
         const state = doc?.autonomy
-        const run = doc ? (activeRun(doc) ?? doc.runs.at(-1)) : undefined
+        const boundID = accounts?.get(id)
+        const run = doc ? (boundID ? doc.runs.find(r => r.id === boundID) : activeRun(doc) ?? doc.runs.at(-1)) : undefined
         if (!doc || !state || created < (run?.startedAt ?? state.since)) return
-        if (accounts && accounts.get(id) !== run?.id) return
+        if (accounts && boundID !== run?.id) return
         // The reporting tool can finish the pass before its step usage arrives.
         if (doc.status !== "running" && !(accounts && state.phase === "finished" && run?.status !== "stopped")) return
         const total = state.tokens + tokens
@@ -342,10 +346,6 @@ export class MissionAutonomy {
     if (activity === "unavailable") return "unavailable"
     if (activity.busy ? (activity.busyAt ?? Infinity) >= boot
       : state.since >= boot && (activity.idleAt ?? 0) <= state.since) return
-    if (state.since === 0 && state.pendingPrompt !== undefined) {
-      await this.wake(doc, state.pendingPrompt, { countTurn: false })
-      return
-    }
     await this.idle(doc)
   }
 }

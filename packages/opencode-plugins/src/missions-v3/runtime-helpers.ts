@@ -449,8 +449,10 @@ export class MissionNativeBridge {
         }
       } else if (!want && schedule.automationID) {
         await this.deleteAutomation(schedule.automationID)
-        automationUpdates.set(schedule.id, undefined)
-        changed = true
+        if (!this.signal?.aborted) {
+          automationUpdates.set(schedule.id, undefined)
+          changed = true
+        }
       }
     }
 
