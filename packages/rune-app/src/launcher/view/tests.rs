@@ -1800,11 +1800,17 @@ fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off
 {
     crate::strings::with_locale("en", || {
         let render = |mut s: State| {
+            let path = "/Users/alice/work/alpha";
+            let key = launcher::device_tabs::key("", "srv-1", path, false);
             settings::fixture_state(
                 &mut s,
                 serde_json::json!({
                     "locale": "en",
-                    "recentFolders": [{ "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }]
+                    "recentFolders": [{ "path": path, "lastAccessed": 5000 }],
+                    "deviceTabs": {"mobile": {"rows": {(key.clone()): {
+                        "key": key, "profile": "", "server": "srv-1", "path": path,
+                        "sidecar": false, "time": 5000
+                    }}}}
                 }),
             );
             let mut rt = Runtime::new(s, crate::view, (1120.0, 800.0), Env::new(false, 1.0));
