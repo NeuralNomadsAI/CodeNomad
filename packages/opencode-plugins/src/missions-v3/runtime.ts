@@ -416,12 +416,7 @@ export class MissionRuntimeV3 {
           throw new MissionStoreError("conflict", "Mission revision changed")
         }
         const candidate = await this.resolveCalendarCoordinator(edit(current))
-        try {
-          return await this.native.saveScheduleEdit(current, candidate, doc => save(() => doc, current.revision))
-        } catch (error) {
-          if (candidate.sessionID && candidate.sessionID !== current.sessionID) await this.native.removeSession(candidate.sessionID)
-          throw error
-        }
+        return this.native.saveScheduleEdit(current, candidate, doc => save(() => doc, current.revision))
       }
       const { doc, changedDocs } = await persist()
       for (const changed of changedDocs) {

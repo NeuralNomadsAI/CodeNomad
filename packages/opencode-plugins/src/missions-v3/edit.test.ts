@@ -2,6 +2,22 @@ import assert from "node:assert/strict"
 import { it } from "node:test"
 import { createMockPluginHarness } from "./test-harness"
 
+it("keeps the registered schedule referenced by the saved child after a parent write failure", async () => {
+  let failing = ""
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true,
+    failStorageSet: key => !!failing && key.endsWith(`/${failing}`) })
+  try {
+    const root = await h.callRpc("create", { title: "Root", objective: "Check" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "Child", objective: "Check", start: false })
+    failing = root.id
+    await assert.rejects(h.callRpc("update", { missionID: child.id, title: "Daily", scheduleEnabled: true,
+      schedules: [{ id: "s", name: "Daily", kind: "mission", enabled: true, trigger: { type: "every", every: "1 day" } }],
+    }))
+    const stored = (await h.callRpc("document", { missionID: child.id })).mission
+    assert.deepEqual([...h.automations.keys()], stored.schedules.map((s: { automationID: string }) => s.automationID))
+  } finally { await h.dispose() }
+})
+
 it("preserves the working Automation and the whole Mission when OpenCode refuses a replacement", async () => {
   const options = { autonomous: true, skipStartupReconcile: true, failAutomation: false }
   const h = await createMockPluginHarness(options)
@@ -49,7 +65,9 @@ it("removing a schedule keeps a completed child resolved in the parent plan", as
     const other = await h.callRpc("create", { title: "Other", objective: "Check" })
     await h.callRpc("update", { missionID: child.id, parentID: other.id })
     assert.equal((await h.callRpc("document", { missionID: other.id })).mission.nodes[0].status, "completed")
+    await h.callRpc("update", { missionID: child.id, parentID: null })
     await h.callRpc("update", { missionID: child.id, parentID: root.id })
+    assert.equal((await h.callRpc("document", { missionID: root.id })).mission.nodes[0].status, "completed")
     const archived = await h.callRpc("update", { missionID: child.id, schedules: [], title: "Archived" })
     assert.equal(archived.status, "completed")
     const node = (await h.callRpc("document", { missionID: root.id })).mission.nodes[0]

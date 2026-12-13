@@ -52,6 +52,7 @@ export interface MockHarnessOptions {
   readonly sessions?: Map<string, MockSession>
   readonly failGoalRead?: (sessionID: string) => boolean
   readonly failStorageGet?: (key: string) => boolean
+  readonly failStorageSet?: (key: string) => boolean
   readonly failStorageScan?: () => boolean
   readonly failSessionGet?: (sessionID: string) => boolean
   readonly storageData?: Map<string, Schema.Json>
@@ -99,6 +100,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
         ),
       set: (key: string, value: Schema.Json) =>
         Effect.sync(() => {
+          if (options.failStorageSet?.(key)) throw new Error("storage write failed")
           storageData.set(key, JSON.parse(JSON.stringify(value)) as Schema.Json)
         }),
       remove: (key: string) =>

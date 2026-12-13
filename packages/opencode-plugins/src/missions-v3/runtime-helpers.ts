@@ -385,7 +385,7 @@ export class MissionNativeBridge {
   async saveScheduleEdit<T>(previous: MissionDocV3, next: MissionDocV3, save: (doc: MissionDocV3) => Promise<T>): Promise<T> {
     const staged: string[] = []
     const retire = new Set(previous.schedules.flatMap(s => s.automationID ? [s.automationID] : []))
-    let committed = false
+    let persisted: MissionDocV3 | undefined = previous
     try {
       const schedules: MissionScheduleV3[] = []
       for (const { automationID, ...schedule } of next.schedules) {
@@ -405,11 +405,25 @@ export class MissionNativeBridge {
         staged.push(created.id)
         schedules.push({ ...schedule, automationID: created.id })
       }
-      const result = await save({ ...next, schedules })
-      committed = true
-      return result
+      const candidate = { ...next, schedules }
+      try {
+        const result = await save(candidate)
+        persisted = candidate
+        return result
+      } catch (error) {
+        // A related document can fail after this Mission was written. Preserve
+        // the live resources if storage cannot confirm which version won.
+        persisted = await this.store.get(next.id).catch(() => undefined)
+        throw error
+      }
     } finally {
-      for (const id of committed ? retire : staged) await this.deleteAutomation(id)
+      if (persisted) {
+        const live = new Set(persisted.schedules.map(s => s.automationID))
+        for (const id of [...retire, ...staged]) if (!live.has(id)) await this.deleteAutomation(id)
+        if (next.sessionID && next.sessionID !== previous.sessionID && next.sessionID !== persisted.sessionID) {
+          await this.removeSession(next.sessionID)
+        }
+      }
     }
   }
 

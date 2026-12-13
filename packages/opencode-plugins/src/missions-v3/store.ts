@@ -373,9 +373,10 @@ export class MissionStoreV3 {
         if (newParent) {
           const existing = newParent.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
           const node = buildParentNode(next, existing, newParent, updatedAt)
-          const nextNode = previous && (next.status === "idle" || next.status === "paused") &&
-            (previous.status === "completed" || previous.status === "failed")
-            ? { ...node, status: previous.status } : node
+          const outcome = previous?.status ?? [...next.runs].reverse().find(run => run.status !== "skipped")?.status
+          const nextNode: MissionNodeV3 = (next.status === "idle" || next.status === "paused") &&
+            (outcome === "completed" || outcome === "failed")
+            ? { ...node, status: outcome } : node
           const nextNodes = existing
             ? newParent.nodes.map(n => (n.kind === "mission" && n.childMissionID === next.id ? nextNode : n))
             : [...newParent.nodes, nextNode]
