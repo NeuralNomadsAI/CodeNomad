@@ -6,7 +6,7 @@ Reasoning and tool headers show how long each step took, counting live while it 
 
 ## Mermaid diagrams {#mermaid}
 
-Fenced `mermaid` and `mmd` blocks render with Mermaid Tiny as complete lines arrive. If a line cannot be drawn, the last valid diagram can stay visible until the block closes. Use **Show source** / **Show diagram** in the code header; Copy keeps the source text. Tiny excludes mindmaps, architecture diagrams and KaTeX. Rendering is local and network-disabled, with a 50,000-character and 500-edge limit.
+Fenced `mermaid` and `mmd` blocks render as native diagrams as complete lines arrive. If a line cannot be drawn, the last valid diagram can stay visible until the block closes. Use **Show source** / **Show diagram** in the code header; Copy keeps the source text. Architecture, kanban and packet diagrams show their source. Rendering is local and network-disabled, with a 50,000-character and 500-edge limit.
 
 ## Find and navigate conversations {#navigate-conversations}
 

@@ -6,7 +6,7 @@ Les en-têtes de raisonnement et d’outils indiquent la durée de chaque étape
 
 ## Diagrammes Mermaid {#mermaid}
 
-Mermaid Tiny dessine les blocs `mermaid` et `mmd` au fil des lignes reçues. Si une ligne ne peut pas être dessinée, le dernier diagramme valide peut rester visible jusqu’à la fermeture du bloc. Utilisez **Afficher la source** / **Afficher le diagramme** dans l’en-tête du code ; Copier conserve le texte source. Tiny exclut les mindmaps, les diagrammes d’architecture et KaTeX. Le rendu est local, sans réseau, limité à 50 000 caractères et 500 arêtes.
+CodeNomad dessine les blocs `mermaid` et `mmd` au fil des lignes reçues. Si une ligne ne peut pas être dessinée, le dernier diagramme valide peut rester visible jusqu’à la fermeture du bloc. Utilisez **Afficher la source** / **Afficher le diagramme** dans l’en-tête du code ; Copier conserve le texte source. Les diagrammes d’architecture, kanban et de paquets affichent leur source. Le rendu est local, sans réseau, limité à 50 000 caractères et 500 arêtes.
 
 ## Trouver des conversations et naviguer {#navigate-conversations}
 
