@@ -111,7 +111,9 @@ export function failUndeliveredLaunch(
   ctx: Pick<ScheduleTickContext, "store" | "native" | "emit" | "syncParent">, missionID: string, runID: string | undefined, ts: number,
   scheduleID?: string,
 ): Promise<void> {
+  if (ctx.native.isAborted()) return Promise.resolve()
   return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
+    if (ctx.native.isAborted()) return
     const current = await ctx.store.get(missionID)
     const run = current?.runs.at(-1)
     if (current?.status !== "running" || run?.status !== "running" || (runID !== undefined && run.id !== runID)) return
@@ -296,6 +298,7 @@ async function runScheduleTickLocked(
     // A queued goal runs the pass even without its brief, and the pass then settles at idle: only a launch with
     // nothing delivered fails at once.
     if (!(await ctx.native.promptSession(mission.sessionID, text)) && !transition.armed) {
+      if (ctx.native.isAborted()) return { outcome: "fired", runID }
       await failUndeliveredLaunch(ctx, mission.id, runID, ctx.now(), scheduleID)
       return { outcome: "failed", reason: "not-delivered", runID }
     }

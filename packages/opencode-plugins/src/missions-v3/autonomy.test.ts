@@ -322,6 +322,7 @@ it("a stalled scheduled pass fails the run, keeps schedules active, notifies its
     assert.ok(afterStall.runs.at(-1).summary)
     assert.equal(h.automations.size, 1)
     assert.ok(h.interruptedSessions.includes("ses_worker"))
+    assert.equal(afterStall.nodes[0].status, "cancelled")
     const parentAfter = await read(root.id)
     assert.equal(parentAfter.nodes[0].status, "failed")
     assert.equal(parentAfter.autonomy.turns, 1)
@@ -331,6 +332,9 @@ it("a stalled scheduled pass fails the run, keeps schedules active, notifies its
     assert.equal(nextPass.autonomy.stalls, 0)
     assert.equal(nextPass.autonomy.turns, 0)
     assert.equal(nextPass.runs.length, 2)
+    await h.callTool("mission_report", { outcome: "completed", summary: "Pass 2 ok" }, m.sessionID)
+    assert.equal((await read(m.id)).status, "idle")
+    assert.equal((await read(m.id)).runs.at(-1).status, "completed")
   } finally { await h.dispose() }
 })
 
@@ -414,20 +418,38 @@ it("a scheduled pass whose last schedule was disabled mid-run finishes failed ra
   } finally { await h.dispose() }
 })
 
-it("disposing the plugin mid-wake leaves a running scheduled pass intact for restart recovery", async () => {
-  for (const stage of ["goal", "synthetic"] as const) {
+it("disposing the plugin mid-wake or mid-launch leaves a running scheduled pass intact for recovery", async () => {
+  for (const stage of ["goal", "synthetic", "launch"] as const) {
     let entered = false
+    let now = Date.now()
     const h = await createMockPluginHarness({
       autonomous: true,
       skipStartupReconcile: true,
+      now: () => now,
       failGoalRead: stage === "goal" ? () => { entered = true; return "hang" } : undefined,
       failSynthetic: stage === "synthetic" ? () => { entered = true; return "hang" } : undefined,
+      failPrompt: stage === "launch" ? () => { entered = true; return "hang" } : undefined,
     })
     try {
       const m = await h.callRpc("create", { title: `Abort ${stage}`, objective: "Check", schedules: [
         { id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
       ] })
+      if (stage === "launch") {
+        const ticking = h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)
+        await waitUntil(() => entered)
+        await h.dispose()
+        await ticking
+        const stored = [...h.storageData.values()].find(d => (d as any)?.id === m.id) as any
+        assert.equal(stored.status, "running")
+        assert.equal(stored.autonomy.phase, "working")
+        assert.equal(stored.runs.at(-1).status, "running")
+        assert.equal(stored.schedules[0].lastOutcome, "fired")
+        continue
+      }
       assert.equal((await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)).outcome, "fired")
+      now += 10
+      h.sessions.get(m.sessionID)!.time = { idle: DateTime.makeUnsafe(now) }
+      now += 10
       const waking = Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID, background: [] }))
       await waitUntil(() => entered)
       await h.dispose()
@@ -435,7 +457,18 @@ it("disposing the plugin mid-wake leaves a running scheduled pass intact for res
       const stored = [...h.storageData.values()].find(d => (d as any)?.id === m.id) as any
       assert.equal(stored.status, "running", `stage=${stage}`)
       assert.equal(stored.autonomy.phase, "working", `stage=${stage}`)
+      assert.equal(stored.autonomy.turns, 0, `stage=${stage}`)
       assert.equal(stored.runs.at(-1).status, "running", `stage=${stage}`)
+      // An in-process Location reload must still see idleAt > since and wake the pass once.
+      const replacement = await createMockPluginHarness({
+        autonomous: true, storageData: h.storageData, sessions: h.sessions, now: () => now,
+      })
+      try {
+        await waitUntil(() => replacement.prompts.length === 1)
+        const recovered = (await replacement.callRpc("document", { missionID: m.id })).mission
+        assert.equal(recovered.autonomy.turns, 1, `stage=${stage}`)
+        assert.equal(recovered.autonomy.stalls, 0, `stage=${stage}`)
+      } finally { await replacement.dispose() }
     } finally { await h.dispose() }
   }
 })

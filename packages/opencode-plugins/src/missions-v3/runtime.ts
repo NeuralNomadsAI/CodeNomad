@@ -339,6 +339,7 @@ export class MissionRuntimeV3 {
       await this.native.applyExecution(created.sessionID, created.profiles?.coordinator)
       // A queued goal runs the Mission even without its brief: only a start with nothing delivered fails.
       if (!(await this.native.promptSession(created.sessionID, buildOpeningPrompt(created))) && !goalQueued) {
+        if (this.isAborted()) return created
         await failUndeliveredLaunch(this.passContext, created.id, created.runs.at(-1)?.id, this.now())
         return (await this.store.get(created.id)) ?? created
       }
@@ -727,6 +728,7 @@ export class MissionRuntimeV3 {
               this.autonomy.track(updated)
               await this.native.applyExecution(updated.sessionID!, updated.profiles?.coordinator)
               if (!await this.native.promptSession(updated.sessionID!, buildOpeningPrompt(updated, "Resume"))) {
+                if (this.isAborted()) return
                 updated = await this.store.update(updated.id, undefined, cur => ({
                   ...cur, status: "paused", autonomy: { ...cur.autonomy!, phase: "error" },
                 }))
@@ -778,6 +780,7 @@ export class MissionRuntimeV3 {
     if (startResult.mission.sessionID) {
       await this.native.applyExecution(startResult.mission.sessionID, startResult.mission.profiles?.coordinator)
       if (!(await this.native.promptSession(startResult.mission.sessionID, buildOpeningPrompt(startResult.mission))) && !startGoalQueued) {
+        if (this.isAborted()) return { affectedIDs: [startResult.mission.id], mission: startResult.mission }
         await failUndeliveredLaunch(this.passContext, startResult.mission.id, startResult.mission.runs.at(-1)?.id, this.now())
         return { affectedIDs: [startResult.mission.id], mission: (await this.store.get(startResult.mission.id)) ?? startResult.mission }
       }

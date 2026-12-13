@@ -278,6 +278,10 @@ export class MissionNativeBridge {
     this.goalRpc = createGoalRpc(ctx)
   }
 
+  isAborted(): boolean {
+    return this.signal?.aborted === true
+  }
+
   run<A>(effect: Effect.Effect<A, unknown>): Promise<A> {
     return Effect.runPromise(effect, this.signal ? { signal: this.signal } : undefined)
   }

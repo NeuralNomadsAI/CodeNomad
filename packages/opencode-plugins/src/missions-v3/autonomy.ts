@@ -128,14 +128,19 @@ export class MissionAutonomy {
     const ts = this.now()
     const { waiting, retryAt, backgroundAt, ...state } = doc.autonomy!
     const endSummary = trimText(summary, MISSION_SUMMARY_MAX)
+    let runningTaskSessions: string[] = []
     let updated = await this.store.update(doc.id, undefined, cur => {
       if (cur.status !== doc.status || cur.sessionID !== doc.sessionID || cur.runs.at(-1)?.id !== doc.runs.at(-1)?.id) {
         throw new Error("Mission pass changed")
       }
+      runningTaskSessions = cur.nodes
+        .filter(n => n.kind === "task" && n.status === "running" && n.sessionID)
+        .map(n => n.sessionID!)
       return {
         ...cur,
         status: cur.schedules.some(s => s.enabled) ? "idle" as const : "failed" as const,
         autonomy: { ...state, phase, since: ts },
+        nodes: cur.nodes.map(n => (n.kind === "task" && n.status === "running" ? { ...n, status: "cancelled" as const, updatedAt: ts } : n)),
         runs: cur.runs.map((r, idx) =>
           idx === cur.runs.length - 1 && r.status === "running"
             ? { ...r, status: "failed" as const, endedAt: ts, ...(endSummary ? { summary: endSummary } : {}) }
@@ -143,7 +148,8 @@ export class MissionAutonomy {
         ),
       }
     })
-    updated = await this.pauseWorkers(updated)
+    updated = await this.native.syncAutomations(updated)
+    for (const sid of runningTaskSessions) await this.native.interruptSession(sid)
     this.emit(updated)
     if (updated.parentID) await this.syncParent({ ...updated, status: "failed" })
     return updated
@@ -159,16 +165,16 @@ export class MissionAutonomy {
     if (this.signal?.aborted) return
     if (live === "unavailable" || live?.status === "active") return this.suspend(doc, "blocked")
     const { waiting, retryAt, backgroundAt, ...state } = doc.autonomy!
-    const next = await this.save(doc, { ...state, phase: "working", since: this.now(), turns: state.turns + 1 })
-    if (this.signal?.aborted) return next
+    const nextTurn = state.turns + 1
     await this.native.applyExecution(doc.sessionID, doc.profiles?.coordinator)
-    if (this.signal?.aborted) return next
+    if (this.signal?.aborted) return
+    const ts = this.now()
     const sent = await this.native.runSafe(this.ctx.session.synthetic({
       sessionID: Session.ID.make(doc.sessionID), text,
-      metadata: { missionID: doc.id, runID: doc.runs.at(-1)?.id, turn: next.autonomy!.turns },
+      metadata: { missionID: doc.id, runID: doc.runs.at(-1)?.id, turn: nextTurn },
     }).pipe(Effect.as(true)), false)
-    if (this.signal?.aborted) return next
-    return sent ? next : this.failOrSuspend(next, "error", DELIVERY_PASS_SUMMARY)
+    if (!sent) return this.signal?.aborted ? undefined : this.failOrSuspend(doc, "error", DELIVERY_PASS_SUMMARY)
+    return this.save(doc, { ...state, phase: "working", since: ts, turns: nextTurn })
   }
 
   async waitForChildren(doc: MissionDocV3) {
