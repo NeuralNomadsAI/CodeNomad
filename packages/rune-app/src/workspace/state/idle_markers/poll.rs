@@ -164,6 +164,13 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                                 }
                             },
                         );
+                        if let (Some(conn), Some(proj)) = (conn_ref, proj_ref) {
+                            for sid in &applied_snapshot.ids {
+                                if let Some(dir) = conn.client.session_directory(&proj.id, sid) {
+                                    entry.idle_markers.set_directory(sid, dir);
+                                }
+                            }
+                        }
                         entry.idle_markers.active_hydration_workspace =
                             Some(hydration.workspace_id);
                         if applied_snapshot.complete {
@@ -434,6 +441,11 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                         }
                         let keep_changed =
                             !matches!(reply.outcome, ParentLookupOutcome::TransientFailure);
+                        if let Some(dir) = reply.directory {
+                            ui.entries[index]
+                                .idle_markers
+                                .set_directory(&lookup.session_id, dir);
+                        }
                         if let Some(retry_at) = ui.entries[index].idle_markers.apply_parent_outcome(
                             &lookup.session_id,
                             reply.outcome,

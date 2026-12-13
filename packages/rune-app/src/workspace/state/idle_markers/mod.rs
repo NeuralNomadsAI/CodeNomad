@@ -73,6 +73,7 @@ pub(crate) fn retry_seconds_and_wake(next_at: f64, now: f64) -> (u64, Option<f64
 struct SessionMarker {
     parent_id: Option<String>,
     parent_known: bool,
+    directory: Option<String>,
     parent_retry_after: Option<f64>,
     parent_retry_backoff: f64,
     working: bool,
@@ -103,6 +104,16 @@ enum ParentLookupOutcome {
 struct ParentLookupReply {
     outcome: ParentLookupOutcome,
     child: Option<(codenomad_client::http::ChildSession, String)>,
+    directory: Option<String>,
+}
+
+pub(in crate::workspace::state) struct TabScope<'a> {
+    pub(in crate::workspace::state) project_root: Option<(bool, String)>,
+    pub(in crate::workspace::state) owned_directories: Option<&'a HashSet<(bool, String)>>,
+    pub(in crate::workspace::state) nested_open_tabs: Vec<(bool, String)>,
+    pub(in crate::workspace::state) listed_sessions: &'a HashSet<String>,
+    pub(in crate::workspace::state) linked_rows: &'a [crate::catalog::Session],
+    pub(in crate::workspace::state) active_session: Option<&'a str>,
 }
 
 struct ParentLookup {

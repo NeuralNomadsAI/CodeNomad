@@ -127,6 +127,7 @@ pub(super) fn spawn_parent_lookup(
             Some(
                 match req_backend.session_parent_info(&project, &sid).await {
                     Ok(Some(info)) => {
+                        let directory = (!info.directory.is_empty()).then(|| info.directory.clone());
                         let child = info.parent_id.as_ref().map(|parent_id| {
                             (
                                 codenomad_client::http::ChildSession {
@@ -141,15 +142,18 @@ pub(super) fn spawn_parent_lookup(
                         ParentLookupReply {
                             outcome: ParentLookupOutcome::Resolved(info.parent_id),
                             child,
+                            directory,
                         }
                     }
                     Ok(None) => ParentLookupReply {
                         outcome: ParentLookupOutcome::ConfirmedAbsent,
                         child: None,
+                        directory: None,
                     },
                     Err(_) => ParentLookupReply {
                         outcome: ParentLookupOutcome::TransientFailure,
                         child: None,
+                        directory: None,
                     },
                 },
             )
@@ -522,6 +526,18 @@ pub(super) fn apply_hints(
                 }
                 SessionActivityKind::ResetWorkspace => {
                     entry.idle_markers.reset_working_on_reconnect();
+                }
+            }
+            if entry.idle_markers.tracks(&hint.session) {
+                let dir = hint.directory.clone().or_else(|| {
+                    entry
+                        .binding
+                        .as_ref()
+                        .or_else(|| s.screen.launcher().and_then(|l| l.connection.as_ref()))
+                        .and_then(|conn| conn.client.session_directory(&ws_id, &hint.session))
+                });
+                if let Some(dir) = dir {
+                    entry.idle_markers.set_directory(&hint.session, dir);
                 }
             }
         }

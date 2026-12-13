@@ -105,6 +105,7 @@ impl Tracker {
         status
     }
 
+    #[cfg(test)]
     pub(in crate::workspace::state) fn tab_idle_visible(
         &self,
         now: f64,
@@ -112,6 +113,31 @@ impl Tracker {
     ) -> bool {
         self.idle_presentation(now, keep_unseen_subagent_idle_status)
             .0
+    }
+
+    pub(in crate::workspace::state) fn tab_idle_visible_in_scope(
+        &self,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+        scope: &super::TabScope<'_>,
+    ) -> bool {
+        for (id, marker) in &self.sessions {
+            if !marker.parent_known || marker.working {
+                continue;
+            }
+            let Some(idle_since) = marker.idle_since else {
+                continue;
+            };
+            let visible = if marker.parent_id.is_some() && !keep_unseen_subagent_idle_status {
+                idle_since + IDLE_STATUS_VISIBILITY_SECS > now
+            } else {
+                true
+            };
+            if visible && self.session_in_tab_scope(id, scope, false) {
+                return true;
+            }
+        }
+        false
     }
 
     pub(super) fn descendant_ids(&self, root_id: &str) -> Vec<String> {

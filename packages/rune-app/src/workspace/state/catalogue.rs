@@ -1,5 +1,5 @@
 use super::State;
-mod families;
+pub(super) mod families;
 mod inventory;
 
 use crate::catalog::Sessions;
@@ -18,6 +18,7 @@ pub(super) type RefreshResult = (
     bool,
     PresenceProofs,
     Option<Vec<codenomad_client::http::ChildSession>>,
+    Option<HashSet<(bool, String)>>,
 );
 
 enum LinkedCheck {
@@ -272,7 +273,12 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         refresh.request = None;
         if refresh.due.is_none() {
             refresh.urgent = false;
-            if let Some((page, authoritative, includes_linked, proofs, children)) = result {
+            if let Some((page, authoritative, includes_linked, proofs, children, owned_dirs)) =
+                result
+            {
+                if let (Some(owned_dirs), Some(project)) = (owned_dirs, l.project.as_ref()) {
+                    entry.owned_directories = Some((project.id.clone(), owned_dirs));
+                }
                 let (selected, scope) = match &entry.saved {
                     super::Tab::Workspace(w) => (
                         w.active_session_id.as_deref(),
@@ -349,9 +355,16 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                     )
                     .await
                     {
-                        Ok(Some((mut projected, mut proofs, children))) => {
+                        Ok(Some((mut projected, mut proofs, children, owned_dirs))) => {
                             let Some(target_dir) = uncertain_linked.as_deref() else {
-                                return Some((projected, true, true, proofs, Some(children)));
+                                return Some((
+                                    projected,
+                                    true,
+                                    true,
+                                    proofs,
+                                    Some(children),
+                                    Some(owned_dirs),
+                                ));
                             };
                             let verified = match verify_uncertain_linked(
                                 &backend,
@@ -381,7 +394,14 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                                 LinkedCheck::Removed => true,
                                 LinkedCheck::Unverified => false,
                             };
-                            return Some((projected, true, verified, proofs, Some(children)));
+                            return Some((
+                                projected,
+                                true,
+                                verified,
+                                proofs,
+                                Some(children),
+                                Some(owned_dirs),
+                            ));
                         }
                         Ok(None) => true,
                         Err(_) => false,
@@ -400,7 +420,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                         {
                             LinkedCheck::Page(mut target_page, proofs) => {
                                 target_page.next = None;
-                                return Some((target_page, false, true, proofs, None));
+                                return Some((target_page, false, true, proofs, None, None));
                             }
                             LinkedCheck::Removed => target_removed = true,
                             LinkedCheck::Unverified => {}
@@ -451,7 +471,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                         .iter()
                         .map(|row| (row.id.clone(), read_epoch))
                         .collect();
-                    Some((first, can_replace, target_removed, proofs, None))
+                    Some((first, can_replace, target_removed, proofs, None, None))
                 };
                 let result = codenomad_client::runtime::until_closed(&out, read).await;
                 drop(owner);

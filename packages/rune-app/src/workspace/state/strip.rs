@@ -1,21 +1,93 @@
+use super::catalogue::families::{exact_key, path_strictly_within};
+use super::idle_markers::TabScope;
 use super::{State, Tab, busy, close, close_blocked, new_tab, select};
 use crate::strings;
 use rune::El;
 use rune_theme_codenomad::tabs::TabKind;
+use std::collections::HashSet;
+
+fn same_tab_host(left: &super::Entry, right: &super::Entry) -> bool {
+    let (Tab::Workspace(a), Tab::Workspace(b)) = (&left.saved, &right.saved) else {
+        return false;
+    };
+    if a.backend_id != b.backend_id || a.server_id != b.server_id {
+        return false;
+    }
+    match (&left.binding, &right.binding) {
+        (Some(ba), Some(bb)) => ba.base == bb.base,
+        _ => true,
+    }
+}
+
+fn build_tab_scope<'a>(
+    entries: &'a [super::Entry],
+    index: usize,
+    active_index: usize,
+    s: &'a State,
+    empty_listed: &'a HashSet<String>,
+) -> TabScope<'a> {
+    let entry = &entries[index];
+    let project_root = entry.project_root().and_then(exact_key);
+    let owned_directories = entry.project.as_ref().and_then(|project| {
+        entry
+            .owned_directories
+            .as_ref()
+            .filter(|(id, _)| id == &project.id)
+            .map(|(_, dirs)| dirs)
+    });
+    let nested_open_tabs = match &project_root {
+        Some(root) => entries
+            .iter()
+            .enumerate()
+            .filter(|&(j, other)| j != index && same_tab_host(entry, other))
+            .filter_map(|(_, other)| other.project_root().and_then(exact_key))
+            .filter(|other_root| path_strictly_within(other_root, root))
+            .collect(),
+        None => Vec::new(),
+    };
+    let (listed_sessions, linked_rows, active_session) = if index == active_index {
+        let launcher = s.screen.launcher();
+        (
+            launcher.map_or(empty_listed, |l| &l.listed_sessions),
+            launcher.map_or(&[][..], |l| l.linked.rows.as_slice()),
+            (!s.screen.is_launcher())
+                .then(|| crate::workspace::active_session(s))
+                .flatten(),
+        )
+    } else {
+        (
+            &entry.listed_sessions,
+            entry.linked.rows.as_slice(),
+            match &entry.saved {
+                Tab::Workspace(w) => w.active_session_id.as_deref(),
+                _ => None,
+            },
+        )
+    };
+    TabScope {
+        project_root,
+        owned_directories,
+        nested_open_tabs,
+        listed_sessions,
+        linked_rows,
+        active_session,
+    }
+}
 
 fn fallback_status(
     entry: &super::Entry,
     clock: f64,
     keep_unseen: bool,
+    scope: &TabScope<'_>,
 ) -> Option<rune_theme_codenomad::tabs::Status> {
-    if entry.idle_markers.any_needs_input() {
+    if entry.idle_markers.any_needs_input_in_scope(scope) {
         Some(rune_theme_codenomad::tabs::Status::Permission)
-    } else if entry.idle_markers.any_working() {
+    } else if entry.idle_markers.any_working_in_scope(scope) {
         Some(rune_theme_codenomad::tabs::Status::Working)
     } else {
         entry
             .idle_markers
-            .tab_idle_visible(clock, keep_unseen)
+            .tab_idle_visible_in_scope(clock, keep_unseen, scope)
             .then_some(rune_theme_codenomad::tabs::Status::Idle)
     }
 }
@@ -72,34 +144,36 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         })
         .collect();
     let keep_unseen = crate::settings::keep_unseen_subagent_idle_status(s);
+    let empty_listed = HashSet::new();
     let tabs: Vec<_> = ui
         .entries
         .iter()
         .zip(&titles)
         .enumerate()
         .map(|(index, (entry, (title, help, kind)))| {
+            let scope = build_tab_scope(&ui.entries, index, ui.active, s, &empty_listed);
             rune_theme_codenomad::tabs::ProjectTab {
                 id: &entry.key,
                 title: title.as_str(),
                 help: *help,
                 kind: *kind,
                 status: if index == ui.active && !s.screen.is_launcher() {
-                    if entry.idle_markers.any_needs_input() {
+                    if entry.idle_markers.any_needs_input_in_scope(&scope) {
                         Some(rune_theme_codenomad::tabs::Status::Permission)
                     } else {
                         super::super::cache::status(&s.phase, s.agent.as_ref())
-                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen))
+                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen, &scope))
                     }
                 } else if let Some(cache) = &entry.cache {
-                    if entry.idle_markers.any_needs_input() {
+                    if entry.idle_markers.any_needs_input_in_scope(&scope) {
                         Some(rune_theme_codenomad::tabs::Status::Permission)
                     } else {
                         cache
                             .status()
-                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen))
+                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen, &scope))
                     }
                 } else {
-                    fallback_status(entry, ui.clock, keep_unseen)
+                    fallback_status(entry, ui.clock, keep_unseen, &scope)
                 },
                 // `close` ignores presses while busy; hiding the button for that instant
                 // would flicker the whole strip on every session switch.
