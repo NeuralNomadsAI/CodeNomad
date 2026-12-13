@@ -133,7 +133,12 @@ pub fn measure_stacked<S>(
         recent_nat,
         pressed_browse_height,
     );
-    let browse_h = browse_h.max(metrics.browse_min);
+    // The first touch can enlarge controls mid-press. Apply the new minimum on release.
+    let browse_h = if pressed_browse_height.is_some() {
+        browse_h
+    } else {
+        browse_h.max(metrics.browse_min)
+    };
     metrics.browse_height = Some(browse_h);
     metrics.recent_height = Some(recent_h.min((main_budget - gap - browse_h).max(0.0)));
     metrics
