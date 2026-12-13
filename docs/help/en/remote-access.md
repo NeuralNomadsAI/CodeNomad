@@ -126,7 +126,7 @@ The server address and search fields stay above their lists as you scroll. **Sid
 
 In an empty tab, **Browse** keeps **This computer** and your saved servers visible. Paste a pairing link into **Server address or link** to pair with a new remote server. Select a saved server to switch **Recent tabs** to it; if sign-in or device approval is needed, those controls appear inline in **Recent tabs**. Once connected, click the active server again, choose its **Browse for a folder** button, or press `Ctrl+O` to open **Go to a folder**, then navigate and choose **Open**.
 
-Paired phones stay visible while you browse a server. Select the server icon in the Recent tabs header to see its name and address.
+Paired phones stay visible while you browse a server. Select the server icon in the Recent tabs header to see its name and address. Phones paired only with a saved server appear in its **Recent tabs**.
 
 The remote folder picker opens next to the server row. Click outside it or press `Esc` to close it. On Windows, macOS and Linux, the desktop app uses the system folder picker for local folders.
 

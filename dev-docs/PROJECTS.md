@@ -58,7 +58,7 @@ and SideCar references there. Each pairing keeps up to 32 nonempty browser
 pages. A displaced page republishes when capacity returns. Browser cleanup
 uses Web Locks scoped to a storage partition. Selecting a phone cancels a pending folder
 open while retaining the connection to the phone's host. Selecting a
-saved server lists its paired phones and limits reopening to that server.
+saved server lists its own paired phones in Recent tabs and limits reopening to that server.
 A reference records the
 saved profile and server identity for reopening. Restoring a tab preserves
 recency order. Window tabs supply Open badges and

@@ -550,6 +550,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         launcher::saved_server::host(l).is_some_and(|host| host.client.supports("sidecars"));
     let (local_icon, local_label) = local_source_display(l);
     let devices = super::device_tabs::devices(s, l);
+    let (phones, server_phones) = devices.split_at(devices.partition_point(|device| device.home));
     let selected_device = devices.iter().find(|device| {
         l.device_tabs.selected.as_ref() == Some(&device.id) && device.home == remote.is_none()
     });
@@ -560,9 +561,28 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let browse_folder_label = t("hotkeys.action.browse-folder");
     let browse_folder_help = settings::with_shortcut_label(s, browse_folder_label, "browse-folder");
+    let device_row = |device: &super::device_tabs::Device| {
+        let id = device.id.clone();
+        let home = device.home;
+        theme::source_row(
+            &format!("launcher-device-{id}"),
+            &theme::MONITOR_SMARTPHONE,
+            &device.label,
+            None,
+            None,
+            l.device_tabs.selected.as_ref() == Some(&id),
+            None,
+            switch_blocked || l.project.is_some(),
+            screen::action_tx(&scope, move |s: &mut State, tx| {
+                if !home || launcher::saved_server::use_home(s, tx) {
+                    launcher::saved_server::select_device(s, &id, tx);
+                }
+            }),
+        )
+    };
     let (browse_count, browse_body) = {
         let count = Some(recent::format_item_count(
-            1 + saved_servers.len() + devices.len(),
+            1 + saved_servers.len() + phones.len(),
         ));
         let local_selected = remote.is_none() && selected_device.is_none();
         let local_trailing = theme::source_folder_action(
@@ -670,27 +690,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }),
             ));
         }
-        for device in &devices {
-            let id = device.id.clone();
-            let home = device.home;
-            let key = format!("launcher-device-{id}");
-            body = body.child(theme::source_row(
-                &key,
-                &theme::MONITOR_SMARTPHONE,
-                &device.label,
-                None,
-                None,
-                l.device_tabs.selected.as_ref() == Some(&id),
-                None,
-                switch_blocked || l.project.is_some(),
-                screen::action_tx(&scope, move |s: &mut State, tx| {
-                    if !home || launcher::saved_server::use_home(s, tx) {
-                        launcher::saved_server::select_device(s, &id, tx);
-                    }
-                }),
-            ));
-        }
-        (count, body)
+        (count, body.children(phones.iter().map(device_row)))
     };
     let stacked_metrics = theme::measure_stacked(
         cx,
@@ -976,7 +976,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
             list
         };
-        let body = if let Some(err) = remote_err {
+        let body = if !server_phones.is_empty()
+            && selected_device.is_none()
+            && l.recent_query.text.trim().is_empty()
+        {
+            col()
+                .full_width()
+                .children(remote_err)
+                .children(server_phones.iter().map(device_row))
+                .child(content)
+        } else if let Some(err) = remote_err {
             col().full_width().child(err).child(content)
         } else {
             content
