@@ -35,15 +35,42 @@ pub(crate) fn state_loaded(s: &crate::State) -> bool {
     s.settings.shared.borrow().state_loaded()
 }
 
+fn thinking_scope(s: &crate::State) -> Option<(&str, &str)> {
+    let agent = s.agent.as_ref()?;
+    let session = agent.session_id();
+    if session.is_empty() {
+        return None;
+    }
+    let server = match s.screen.launcher() {
+        Some(l) if agent.uses_connection(l.connection.as_ref()?) => l.server_id.as_deref()?,
+        Some(_) => return None,
+        None => s
+            .composer
+            .picker
+            .backend()
+            .and_then(|b| b.client.server_identity())
+            .unwrap_or_default(),
+    };
+    Some((server, session))
+}
+
 pub(crate) fn model_thinking_selection(
     s: &crate::State,
     provider_id: &str,
     model_id: &str,
 ) -> Option<String> {
-    s.settings
-        .shared
-        .borrow()
-        .model_thinking_selection(provider_id, model_id)
+    let (server, session) = thinking_scope(s)?;
+    let mut cursor = session.to_owned();
+    let mut seen = std::collections::HashSet::new();
+    let prefs = s.settings.shared.borrow();
+    while seen.insert(cursor.clone()) {
+        let key = serde_json::to_string(&(server, &cursor, provider_id, model_id)).ok()?;
+        if let Some(value) = prefs.model_thinking_selection(&key) {
+            return Some(value);
+        }
+        cursor = crate::agent::view::session_parent_id(s, &cursor)?;
+    }
+    None
 }
 
 pub(crate) fn thinking_selection_pending(s: &crate::State) -> bool {
@@ -56,10 +83,16 @@ pub(crate) fn set_model_thinking_selection(
     model_id: &str,
     variant: Option<&str>,
 ) {
+    let Some((server, session)) = thinking_scope(s) else {
+        return;
+    };
+    let Ok(key) = serde_json::to_string(&(server, session, provider_id, model_id)) else {
+        return;
+    };
     s.settings
         .shared
         .borrow_mut()
-        .set_model_thinking_selection(provider_id, model_id, variant);
+        .set_model_thinking_selection(key, variant);
 }
 
 pub(crate) fn model_favorites(s: &crate::State) -> Vec<(String, String)> {

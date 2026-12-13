@@ -40,7 +40,7 @@ Ouvrez **Rechercher des sessions…** et choisissez **Sessions archivées** ou *
 ## Choisir Agent, Modèle et Réflexion {#agent-model-thinking}
 
 1. Utilisez les sélecteurs d’agent et de modèle du pied de la zone de saisie avant l’envoi.
-2. Si le modèle expose des variantes, sélectionnez son effort de **Réflexion** ; **Par défaut** laisse la valeur native par défaut.
+2. Si le modèle expose des variantes, sélectionnez son effort de **Réflexion** ; **Par défaut** laisse la valeur native par défaut. Ce choix s’applique à ce modèle dans la conversation actuelle et ses sous-conversations. Une sous-conversation peut choisir un autre niveau pour sa propre branche.
 3. Envoyez le prochain prompt et vérifiez les métadonnées agent/modèle de la réponse pour diagnostiquer un résultat.
 
 Une nouvelle conversation démarre avec l’agent qu’OpenCode résout comme agent par défaut, qu’un plugin peut définir, sauf si vous en choisissez un autre. Les profils de sous-agent portent un badge **sous-agent** dans le sélecteur d’agent et le sélecteur `@`. Les infobulles des sélecteurs indiquent leurs raccourcis.

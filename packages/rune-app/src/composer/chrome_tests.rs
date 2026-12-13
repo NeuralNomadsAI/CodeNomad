@@ -1164,12 +1164,42 @@ fn co8_co9_four_selectors_uniform_active_style_and_no_up_arrow_in_footer() {
 }
 
 #[test]
+fn thinking_inherits_only_down_the_current_session_branch() {
+    let mut s = crate::init();
+    s.workspace = Some(crate::workspace::Ui::new());
+    for (child, parent) in [("child", "root"), ("nested", "child"), ("sibling", "root")] {
+        crate::workspace::fixture_session_marker(
+            &mut s,
+            child,
+            Some(parent),
+            crate::workspace::SessionRowStatus::Working,
+        );
+    }
+    let select = |s: &mut State, id: &str| {
+        s.agent = Some(crate::agent::Ui::new(
+            crate::agent::Handle::test_for_session(id),
+        ));
+        crate::settings::model_thinking_selection(s, "provider", "model")
+    };
+    assert_eq!(select(&mut s, "root"), None);
+    crate::settings::set_model_thinking_selection(&mut s, "provider", "model", Some("high"));
+    assert_eq!(select(&mut s, "other"), None);
+    assert_eq!(select(&mut s, "child").as_deref(), Some("high"));
+    crate::settings::set_model_thinking_selection(&mut s, "provider", "model", Some("low"));
+    assert_eq!(select(&mut s, "nested").as_deref(), Some("low"));
+    assert_eq!(select(&mut s, "sibling").as_deref(), Some("high"));
+    crate::settings::set_model_thinking_selection(&mut s, "provider", "model", None);
+    assert_eq!(select(&mut s, "sibling").as_deref(), Some(""));
+    assert_eq!(select(&mut s, "root").as_deref(), Some("high"));
+}
+
+#[test]
 fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() {
     use crate::agent_api::Model;
     use codenomad_client::prompt_catalogue::Named;
     use serde_json::json;
 
-    let (handle, jobs_rx, _results_tx) = crate::agent::Handle::test_with_jobs();
+    let (handle, jobs_rx, _results_tx) = crate::agent::Handle::test_with_jobs_for("ses_one");
     let mut ui = crate::agent::Ui::new(handle);
     ui.fixture_ready();
     ui.agents = vec![
@@ -1260,15 +1290,14 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
         "BA24 fresh session must display default primary agent Build: {agent_trigger}"
     );
 
-    // BA29: thinking trigger displays the remembered per-model level ("high"), not session's "low".
+    // A global preference must never change this session's native model.
     let thinking_trigger = node(&tree, "composer-thinking-selector").expect("thinking trigger");
     assert!(
         thinking_trigger["name"]
             .as_str()
-            .is_some_and(|name| name.contains("high")),
-        "BA29 thinking selector must display remembered per-model level 'high': {thinking_trigger}"
+            .is_some_and(|name| name.contains("low")),
+        "Expected the session's own level: {thinking_trigger}"
     );
-    // BA29: crate::poll automatically synced OpenCode session model to the remembered "high" variant.
     let mut synced_ref = None;
     while let Ok(job) = jobs_rx.try_recv() {
         if let crate::agent::Job::Act(crate::agent_api::Action::Model(reference), _) = job {
@@ -1276,9 +1305,8 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
         }
     }
     assert_eq!(
-        synced_ref,
-        Some(json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"})),
-        "BA29 must dispatch Action::Model for remembered thinking sync"
+        synced_ref, None,
+        "A model-wide preference must not trigger a session write"
     );
     assert!(
         !super::view::sync_remembered_thinking(&mut rt.state),
@@ -1395,7 +1423,7 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
         "choosing GPT-5 must dispatch Action::Model"
     );
 
-    // BA29: Choosing a thinking variant updates persisted Owner::State thinkingSelections.
+    // Choosing a thinking variant updates the current session.
     rt.update(|s, _| {
         if let Some(agent) = s.agent.as_mut() {
             agent.busy = false;
@@ -1412,7 +1440,7 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
     assert_eq!(
         crate::settings::model_thinking_selection(&rt.state, "anthropic", "claude-opus").as_deref(),
         Some("low"),
-        "BA29 selecting a thinking variant must update per-model thinkingSelections"
+        "Expected the current session's choice"
     );
 }
 

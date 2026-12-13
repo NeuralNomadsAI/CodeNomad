@@ -21,20 +21,23 @@ pub struct Handle {
 #[cfg(test)]
 impl Handle {
     pub(crate) fn test_with_jobs() -> (Self, Receiver<Job>, impl Fn(Snapshot, u64)) {
+        Self::test_with_jobs_for("")
+    }
+    pub(crate) fn test_with_jobs_for(
+        session: &str,
+    ) -> (Self, Receiver<Job>, impl Fn(Snapshot, u64)) {
         let (jobs_tx, jobs_rx) = bounded(8);
         let (stop_tx, _) = bounded(1);
         let (results_tx, results_rx) = bounded(1);
-        (
-            Self::test(jobs_tx, stop_tx, results_rx),
-            jobs_rx,
-            move |snapshot, generation| {
-                assert!(
-                    results_tx
-                        .try_send(Result::Act(true, snapshot, None, generation))
-                        .is_ok()
-                );
-            },
-        )
+        let mut handle = Self::test(jobs_tx, stop_tx, results_rx);
+        handle.session_id = session.to_owned();
+        (handle, jobs_rx, move |snapshot, generation| {
+            assert!(
+                results_tx
+                    .try_send(Result::Act(true, snapshot, None, generation))
+                    .is_ok()
+            );
+        })
     }
     pub(crate) fn test_with_stop() -> (Self, Receiver<()>) {
         let (jobs, _) = bounded(1);

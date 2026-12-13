@@ -197,28 +197,15 @@ impl Preferences {
         self.state.stage_last_clone_parent(trimmed.to_owned());
     }
 
-    pub(in crate::settings) fn model_thinking_selection(
-        &self,
-        provider_id: &str,
-        model_id: &str,
-    ) -> Option<String> {
-        if provider_id.is_empty() || model_id.is_empty() {
-            return None;
-        }
-        let key = format!("{provider_id}/{model_id}");
-        if let Some(pending) = self.state.requested_thinking_selection(&key) {
-            return pending
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned);
+    pub(in crate::settings) fn model_thinking_selection(&self, key: &str) -> Option<String> {
+        if let Some(pending) = self.state.requested_thinking_selection(key) {
+            return pending.map(str::to_owned);
         }
         self.saved(Owner::State)?
             .get("models")?
-            .get("thinkingSelections")?
-            .get(&key)?
+            .get("sessionThinkingSelections")?
+            .get(key)?
             .as_str()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
             .map(str::to_owned)
     }
 
@@ -228,19 +215,15 @@ impl Preferences {
 
     pub(in crate::settings) fn set_model_thinking_selection(
         &mut self,
-        provider_id: &str,
-        model_id: &str,
+        key: String,
         variant: Option<&str>,
     ) {
-        if provider_id.is_empty() || model_id.is_empty() || self.authentication_required {
+        if self.authentication_required {
             return;
         }
-        let key = format!("{provider_id}/{model_id}");
-        let value = variant
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned);
-        self.state.stage_thinking_selection(key, value);
+        // An explicit Default stops inheritance, unlike a missing entry.
+        self.state
+            .stage_thinking_selection(key, Some(variant.unwrap_or_default().to_owned()));
     }
 
     pub(in crate::settings) fn model_favorites(&self) -> Vec<(String, String)> {

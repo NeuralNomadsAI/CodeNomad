@@ -39,7 +39,7 @@ fn session_title(s: &State, session_id: &str) -> String {
     session_id.to_owned()
 }
 
-fn session_parent_id(s: &State, session_id: &str) -> Option<String> {
+pub(crate) fn session_parent_id(s: &State, session_id: &str) -> Option<String> {
     if let Some(l) = s.screen.launcher()
         && let (Some(conn), Some(project)) = (&l.connection, &l.project)
         && let Some(parent) = conn.session_parent_id(project, session_id)

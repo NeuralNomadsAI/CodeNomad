@@ -76,7 +76,7 @@ fn sample_agent_ui() -> (
     codenomad_client::Receiver<crate::agent::Job>,
     impl Fn(Snapshot, u64),
 ) {
-    let (handle, jobs_rx, confirm) = crate::agent::Handle::test_with_jobs();
+    let (handle, jobs_rx, confirm) = crate::agent::Handle::test_with_jobs_for("ses_picker");
     let mut ui = crate::agent::Ui::new(handle);
     ui.fixture_ready();
     ui.current_agent = Some("build".into());

@@ -80,7 +80,7 @@ impl Choice {
         if self == Self::ThinkingSelections {
             if let ChoiceValue::ThinkingSelections(entries) = value {
                 for (key, variant) in entries {
-                    patch["models"]["thinkingSelections"][key] = match variant {
+                    patch["models"]["sessionThinkingSelections"][key] = match variant {
                         Some(v) => Value::String(v.clone()),
                         None => Value::Null,
                     };
@@ -240,11 +240,9 @@ impl Choice {
             return matches!(value, ChoiceValue::ThinkingSelections(entries) if entries.iter().all(|(key, variant)| {
                 let actual = snapshot
                     .get("models")
-                    .and_then(|m| m.get("thinkingSelections"))
+                    .and_then(|m| m.get("sessionThinkingSelections"))
                     .and_then(|s| s.get(key))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty());
+                    .and_then(Value::as_str);
                 actual == variant.as_deref()
             }));
         }
@@ -591,7 +589,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ba29_thinking_selections_patch_matches_solid_state_owner_shape() {
+    fn thinking_selections_patch_uses_session_namespace() {
         let mut entries = BTreeMap::new();
         entries.insert("anthropic/claude-opus".to_owned(), Some("high".to_owned()));
         entries.insert("openai/gpt-5".to_owned(), None);
@@ -606,13 +604,13 @@ mod tests {
             patch,
             json!({
                 "models": {
-                    "thinkingSelections": {
+                    "sessionThinkingSelections": {
                         "anthropic/claude-opus": "high",
                         "openai/gpt-5": null
                     }
                 }
             }),
-            "BA29 Owner::State patch must match Solid's root models.thinkingSelections shape (no nested ui key)"
+            "session choices must stay separate from global model preferences"
         );
     }
 }

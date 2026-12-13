@@ -40,7 +40,7 @@ Abre la búsqueda de sesiones y elige **Sesiones archivadas** o **Todas las sesi
 ## Elegir Agente, Modelo y Razonamiento {#agent-model-thinking}
 
 1. Usa los selectores de agente y modelo del pie del editor de mensajes antes de enviar.
-2. Si el modelo ofrece variantes, selecciona su esfuerzo de **Razonamiento**; **Por defecto** mantiene el valor nativo predeterminado.
+2. Si el modelo ofrece variantes, selecciona su esfuerzo de **Razonamiento**; **Por defecto** mantiene el valor nativo predeterminado. La elección se aplica a este modelo en la conversación actual y sus subconversaciones. Una subconversación puede elegir otro nivel para su propia rama.
 3. Envía el siguiente mensaje y comprueba los metadatos de agente/modelo de la respuesta al diagnosticar un resultado.
 
 Una conversación nueva empieza con el agente que OpenCode resuelve como predeterminado, que un plugin puede establecer, salvo que elijas otro. Los perfiles de subagente se marcan con la insignia **subagente** en el selector de agentes y en el selector `@`. Las informaciones emergentes de los selectores muestran sus atajos.

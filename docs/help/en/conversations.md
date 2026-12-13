@@ -40,7 +40,7 @@ Open **Search sessions…** and choose **Archived sessions** or **All sessions**
 ## Choose Agent, Model and Thinking {#agent-model-thinking}
 
 1. Use the composer footer's agent and model selectors before sending.
-2. If the model exposes variants, select its **Thinking** effort; **Default** leaves the native default in use.
+2. If the model exposes variants, select its **Thinking** effort; **Default** leaves the native default in use. Your choice applies to this conversation and its sub-conversations for this model. A sub-conversation can override it for its own branch.
 3. Send the next prompt and check the response's agent/model metadata when diagnosing a result.
 
 A new conversation starts with the agent OpenCode resolves as its default, which a plugin can set, unless you choose another. Subagent profiles are marked with a **subagent** badge in the agent selector and the `@` picker. The selectors' tooltips show their shortcuts.
