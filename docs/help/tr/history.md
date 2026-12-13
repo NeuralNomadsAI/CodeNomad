@@ -29,6 +29,8 @@ Araç işaretçileri **Mesaj içeriği** ayarlarını izler: orada gizlenen bir 
 
 Konuşma çok dar olduğunda (420 CSS pikselinin altında) zaman çizelgesi gizlenir; orada arama ve konuşma dökümü kontrollerini kullanın. Kaydedilen görünürlük tercihi, bu duyarlı değişiklik nedeniyle silinmez.
 
+Daraltılmış araç grubu zaman çizelgesinde ilk aracın simgesiyle tek bir işaret olarak görünür. Her aracın kendi simgesini görmek için grubu genişletin.
+
 ## Doğru geçmiş işlemini seçin {#operation-reference}
 
 Arama, seçilen daraltılmış sonucu açar. Sonuç gizliyse **Mesaj içeriği** bölümünde türünü veya araç girdilerini gösterip sonucu yeniden seçin. Başka bir oturumdaki gizli sonuç, geçerli konuşmayı açık bırakır.

@@ -133,7 +133,7 @@ fn shell_tools_use_terminal_icon_in_timeline() {
     }
     assert_eq!(
         timeline::tool_icon(Some("read")).name,
-        icons::LAYOUT_GRID.name
+        rune_theme_codenomad::icons::BOOK_OPEN.name
     );
     assert_eq!(timeline::tool_icon(None).name, icons::LAYOUT_GRID.name);
 }

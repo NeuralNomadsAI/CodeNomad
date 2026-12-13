@@ -13,19 +13,14 @@ pub use rune::ScrollPos as ScrollPosition;
 pub use rune::{GesturePhase, ScrollSource, WheelEvent};
 pub use wheel::RailWheelOverride;
 
-/// Select the timeline rail glyph for a tool marker (terminal `>_` for shell tools,
-/// circle `?` for `question`).
+/// Match the tool glyph shown in Message content.
 pub fn tool_icon(tool_name: Option<&str>) -> &'static Icon {
     let normalized = tool_name
         .map(str::trim)
         .unwrap_or_default()
         .to_ascii_lowercase();
     let canonical = normalized.strip_prefix("opencode_").unwrap_or(&normalized);
-    match canonical {
-        "bash" | "shell" | "terminal" | "command" => &icons::TERMINAL,
-        "question" => &icons::HELP_CIRCLE,
-        _ => &icons::LAYOUT_GRID,
-    }
+    crate::settings::icons::content_icon(canonical)
 }
 
 /// Compact left-aligned bordered status box matching Solid `.history-navigation-status`

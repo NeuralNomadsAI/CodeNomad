@@ -136,6 +136,7 @@ pub(crate) struct Timeline {
     width_probe: WidthProbe,
     markers: Vec<Marker>,
     folded: HashMap<String, String>,
+    folded_tools: HashMap<String, String>,
     filters_changed: bool,
     filter_revision: u64,
     has_raw_markers: bool,
@@ -240,6 +241,7 @@ impl Timeline {
         self.outline = None;
         self.markers.clear();
         self.folded.clear();
+        self.folded_tools.clear();
         self.has_raw_markers = false;
         self.resident.clear();
         self.refresh = true;
@@ -316,6 +318,7 @@ fn revoke_outline(t: &mut Timeline) {
     t.outline = None;
     t.markers.clear();
     t.folded.clear();
+    t.folded_tools.clear();
     t.has_raw_markers = false;
     t.version = t.version.wrapping_add(1);
     t.index_changed = true;
@@ -357,6 +360,7 @@ fn drop_uncacheable_outline(t: &mut Timeline) -> bool {
         t.outline = None;
         t.markers = Vec::new();
         t.folded = HashMap::new();
+        t.folded_tools = HashMap::new();
         t.has_raw_markers = false;
         t.resident = Vec::new();
         t.version = t.version.wrapping_add(1);
@@ -650,13 +654,29 @@ pub(crate) fn rail_layout_pending(s: &State, history_w: f32) -> bool {
 
 fn reproject(s: &mut State) -> bool {
     let t = &s.transcript_display.timeline;
+    let groups = crate::chat::Groups::project(s);
+    let tools = groups.collapsed_tools(s);
+    let mut heads = HashMap::<_, String>::new();
+    let mut folded_tools = HashMap::new();
     let blocks: Vec<_> = s
         .messages
         .iter()
         .map(|r| {
             crate::chat::anchors::blocks(r, crate::chat::anchors::steps(s, &r.id), false)
                 .into_iter()
-                .map(|b| b.marker)
+                .filter_map(|b| {
+                    if b.marker.kind == MarkerKind::Tool
+                        && let Some(&group) = tools.get(b.key.as_str())
+                    {
+                        let id = Marker::from(b.marker).id;
+                        if let Some(head) = heads.get(group) {
+                            folded_tools.insert(id, head.clone());
+                            return None;
+                        }
+                        heads.insert(group, id);
+                    }
+                    Some(b.marker)
+                })
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -683,6 +703,7 @@ fn reproject(s: &mut State) -> bool {
     if !t.index_changed
         && !t.filters_changed
         && owned == t.resident
+        && folded_tools == t.folded_tools
         && t.detached == s.history_detached
     {
         return false;
@@ -696,19 +717,16 @@ fn reproject(s: &mut State) -> bool {
     } else {
         WindowPosition::Latest
     };
-    let projected = timeline::project(index, &rows, position).map(|markers| {
+    let filter = |markers: Vec<timeline::Marker<'_>>| {
         let has_raw = !markers.is_empty();
         let (markers, folded) = filters::project(s, markers);
         (has_raw, markers, folded)
-    });
+    };
+    let projected = timeline::project(index, &rows, position).map(filter);
     let fallback = if !index.is_empty()
         && matches!(&projected, Err(e) if !e.is::<timeline::UnplacedWindow>())
     {
-        timeline::project(&[], &rows, position).ok().map(|markers| {
-            let has_raw = !markers.is_empty();
-            let (markers, folded) = filters::project(s, markers);
-            (has_raw, markers, folded)
-        })
+        timeline::project(&[], &rows, position).ok().map(filter)
     } else {
         None
     };
@@ -718,10 +736,16 @@ fn reproject(s: &mut State) -> bool {
     t.filters_changed = false;
     t.detached = detached;
     t.resident = owned;
+    let tools_changed = t.folded_tools != folded_tools;
     match projected {
         Ok((has_raw, markers, folded)) => {
             let mut changed = std::mem::take(&mut t.projection_error);
-            if has_raw != t.has_raw_markers || markers != t.markers || folded != t.folded {
+            if tools_changed
+                || has_raw != t.has_raw_markers
+                || markers != t.markers
+                || folded != t.folded
+            {
+                t.folded_tools = folded_tools;
                 t.has_raw_markers = has_raw;
                 t.markers = markers;
                 t.folded = folded;
@@ -741,8 +765,12 @@ fn reproject(s: &mut State) -> bool {
             let mut changed = !t.projection_error;
             t.projection_error = true;
             if let Some((has_raw, markers, folded)) = fallback
-                && (has_raw != t.has_raw_markers || markers != t.markers || folded != t.folded)
+                && (tools_changed
+                    || has_raw != t.has_raw_markers
+                    || markers != t.markers
+                    || folded != t.folded)
             {
+                t.folded_tools = folded_tools;
                 t.has_raw_markers = has_raw;
                 t.markers = markers;
                 t.folded = folded;

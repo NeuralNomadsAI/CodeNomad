@@ -29,6 +29,8 @@ Los marcadores de herramientas siguen **Contenido de los mensajes**: un tipo de 
 
 La línea de tiempo se oculta cuando la conversación es demasiado estrecha (menos de 420 píxeles CSS); usa allí la búsqueda y los controles de la transcripción. Ese cambio adaptable no borra su preferencia de visibilidad guardada.
 
+Un grupo de herramientas contraído tiene un solo marcador en la línea de tiempo con el icono de la primera herramienta. Expande el grupo para ver el icono de cada herramienta.
+
 ## Elegir la operación de historial adecuada {#operation-reference}
 
 La búsqueda despliega el resultado seleccionado. Si está oculto, muestra su tipo o las entradas de herramientas en **Contenido de los mensajes** y vuelve a seleccionarlo. Un resultado oculto de otra sesión te deja en la conversación actual.
