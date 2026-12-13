@@ -2,6 +2,7 @@ import { Plugin } from "@opencode/plugin/effect"
 import { Goal } from "@opencode/schema/goal"
 import { TokenUsage } from "@opencode/schema/token-usage"
 import { Effect, Stream } from "effect"
+import { MissionBudgetExhausted } from "./autonomy"
 import { migrateLegacyMissionsV2ToV3, recoverGlobalProjectMissions } from "./migrate"
 import { emitMissionChanged, registerMissionsV3Rpc } from "./rpc"
 import { MissionRuntimeV3, type MissionChangedEvent, type MissionRuntimeOptions } from "./runtime"
@@ -84,7 +85,13 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
               hideTools(event.tools, ALL_MISSION_TOOLS)
               return
             }
-            const resolved = await runtime.resolveSessionContext(event.sessionID).catch(() => undefined)
+            const resolved = await runtime.resolveSessionContext(event.sessionID).catch(async error => {
+              // An idle coordinator cannot be interrupted until a background notice wakes it.
+              if (error instanceof MissionBudgetExhausted) {
+                await Effect.runPromise(ctx.session.interrupt({ sessionID: event.sessionID }).pipe(Effect.ignore))
+              }
+              return undefined
+            })
             if (controller.signal.aborted || !resolved) {
               hideTools(event.tools, ALL_MISSION_TOOLS)
               return

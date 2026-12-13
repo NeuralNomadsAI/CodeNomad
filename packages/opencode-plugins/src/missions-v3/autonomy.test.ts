@@ -66,18 +66,38 @@ it("detaching a child releases the wait, and inactivity pauses rather than stran
   } finally { await h.dispose() }
 })
 
-it("restores a quota retry once after restart but never restarts a user-paused Mission", async () => {
-  let now = Date.now()
+it("accounts for the reporting step after the pass closes without reopening it", async () => {
+  const { h, read } = await setup()
+  try {
+    const m = await h.callRpc("create", { title: "Budget", objective: "Check", tokenBudget: 10 })
+    await Effect.runPromise(h.contextHooks[0]!({ sessionID: m.sessionID, system: [] }))
+    await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, m.sessionID)
+    await h.emitSessionEvent("session.step.ended", { sessionID: m.sessionID, cost: 0.1,
+      tokens: { input: 8, output: 2, reasoning: 0, cache: { read: 0, write: 0 } } })
+    await waitUntil(() => [...h.storageData.values()].some(d => (d as any)?.autonomy?.tokens === 10))
+    const done = await read(m.id)
+    assert.equal(done.status, "completed")
+    assert.equal(done.autonomy.phase, "finished")
+    assert.equal(done.autonomy.cost, 0.1)
+  } finally { await h.dispose() }
+})
+
+it("restores a quota retry despite an earlier background wait but never restarts a user-paused Mission", async () => {
+  const now = Date.now()
   const h = await createMockPluginHarness({ autonomous: true, now: () => now, skipStartupReconcile: true })
   const first = await h.callRpc("create", { title: "Quota", objective: "Check" })
   const second = await h.callRpc("create", { title: "Stopped", objective: "Check" })
   try {
+    await Effect.runPromise(h.idleHooks[0]!({ sessionID: first.sessionID, background: [{ sessionID: first.sessionID, kind: "shell" }] }))
     await h.emitSessionEvent("session.execution.failed", { sessionID: first.sessionID, error: { status: 429 } })
     await h.emitSessionEvent("session.execution.interrupted", { sessionID: second.sessionID, reason: "user" })
     await waitUntil(() => h.rpcEvents.filter(e => (e.data as any).missionID === second.id).length > 1)
     assert.equal((await h.callRpc("document", { missionID: first.id })).mission.autonomy.phase, "quota")
   } finally { await h.dispose() }
-  now += 90_000
+  // Expire the deadline without moving this process's boot time past the background notice.
+  for (const doc of h.storageData.values()) {
+    if ((doc as any)?.id === first.id) (doc as any).autonomy.retryAt = now - 1
+  }
   const restored = await createMockPluginHarness({ autonomous: true, storageData: h.storageData, now: () => now })
   try {
     await waitUntil(() => restored.prompts.length > 0)

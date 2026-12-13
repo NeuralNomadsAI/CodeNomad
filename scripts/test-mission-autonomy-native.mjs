@@ -65,6 +65,17 @@ await withProductRuntime(process.argv[2], async ({ configDirectory }) => {
   await until(async () => (await get(parent)).autonomy.turns === 1)
   await rpc("control", { missionID: parent.id, action: "stop" })
   console.log("PASS: independent child waits without model requests and wakes parent once on stop")
+  scenario = "budget"
+  const budget = await rpc("create", { title: "Budget", objective: "Check", tokenBudget: 1 })
+  await until(async () => (await get(budget)).status === "paused")
+  const settle = () => client.session.wait({ sessionID: budget.sessionID }, { signal: AbortSignal.timeout(10_000) })
+  await settle()
+  const before = count
+  await client.session.synthetic({ sessionID: budget.sessionID, text: "Background job finished" })
+  await settle()
+  assert.equal((await get(budget)).autonomy.phase, "budget")
+  assert.equal(count, before)
+  console.log("PASS: a late synthetic wake after budget exhaustion never reaches the provider")
   scenario = "long"
   const long = await rpc("create", { title: "Long audit", objective: "Verify sixty units", start: true })
   await until(async () => (await get(long)).status !== "running")

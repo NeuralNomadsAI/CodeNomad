@@ -29,10 +29,12 @@ function canAdvance(child: MissionDocV3, status: string) {
   return child.status === "running" && (child.autonomy !== undefined || child.goal?.status === "active")
 }
 
+export class MissionBudgetExhausted extends Error {}
+
 export class MissionAutonomy {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly owners = new Map<string, string>()
-  private readonly accounts = new Map<string, readonly string[]>()
+  private readonly accounts = new Map<string, Map<string, string | undefined>>()
 
   constructor(
     private readonly ctx: Plugin.Context,
@@ -54,16 +56,17 @@ export class MissionAutonomy {
 
   // The context hook already resolved native descendants and the Mission tree.
   bindUsage(sid: string, owner: MissionDocV3, docs: readonly MissionDocV3[]) {
-    const accounts = new Set<string>()
+    const accounts = new Map<string, string | undefined>()
     let node: MissionDocV3 | undefined = owner
     const visited = new Set<string>()
     while (node && !visited.has(node.id)) {
       visited.add(node.id)
-      if (node.autonomy && node.status === "running") accounts.add(node.id)
+      if (node.autonomy?.phase === "budget") throw new MissionBudgetExhausted("Mission token budget exhausted")
+      if (node.autonomy && node.status === "running") accounts.set(node.id, node.runs.at(-1)?.id)
       const parent: string | null = node.parentID
       node = parent ? docs.find(d => d.id === parent) : undefined
     }
-    if (accounts.size) this.accounts.set(sid, [...accounts])
+    if (accounts.size) this.accounts.set(sid, accounts)
     else this.accounts.delete(sid)
   }
 
@@ -206,20 +209,25 @@ export class MissionAutonomy {
 
   async charge(sid: string, created: number, tokens: number, cost: number) {
     const owner = this.owners.get(sid)
-    const ids = this.accounts.get(sid) ?? (owner ? [owner] : [])
+    const accounts = this.accounts.get(sid)
+    this.accounts.delete(sid)
+    const ids = accounts?.keys() ?? (owner ? [owner] : [])
     const exhausted: string[] = []
     for (const id of ids) {
       await withMissionLifecycleLock(this.store.projectToken, id, async () => {
         const doc = await this.store.get(id)
         const state = doc?.autonomy
-        if (!doc || !state || doc.status !== "running" || created < (doc.runs.at(-1)?.startedAt ?? state.since)) return
+        const run = doc?.runs.at(-1)
+        if (!doc || !state || created < (run?.startedAt ?? state.since)) return
+        if (accounts && accounts.get(id) !== run?.id) return
+        // The reporting tool can finish the pass before its step usage arrives.
+        if (doc.status !== "running" && !(accounts && state.phase === "finished" && run?.status !== "stopped")) return
         const total = state.tokens + tokens
-        const exceeded = state.tokenBudget !== undefined && total - (state.budgetBase ?? 0) >= state.tokenBudget
+        const exceeded = doc.status === "running" && state.tokenBudget !== undefined && total - (state.budgetBase ?? 0) >= state.tokenBudget
         await this.save(doc, { ...state, tokens: total, cost: state.cost + cost, ...(exceeded ? { phase: "budget" as const } : {}) })
         if (exceeded) exhausted.push(id)
       })
     }
-    if (!this.owners.has(sid)) this.accounts.delete(sid)
     return exhausted
   }
 
@@ -230,7 +238,7 @@ export class MissionAutonomy {
     await withMissionLifecycleLock(this.store.projectToken, id, async () => {
       const doc = await this.store.get(id)
       const state = doc?.autonomy
-      if (!doc || !state || doc.status !== "running" || doc.sessionID !== sid || created < state.since || this.signal?.aborted) return
+      if (!doc || !state || state.phase === "budget" || doc.status !== "running" || doc.sessionID !== sid || created < state.since || this.signal?.aborted) return
       if (event === "quota" && state.attempts < 3) {
         const retryAt = this.now() + 60_000 * 4 ** state.attempts
         this.schedule(await this.save(doc, { ...state, phase: "quota", attempts: state.attempts + 1, retryAt }))
@@ -244,10 +252,10 @@ export class MissionAutonomy {
     this.track(doc)
     if (doc.status !== "running" || !doc.sessionID) return
     const state = doc.autonomy!
+    if (state.phase === "quota" && state.retryAt) return this.schedule(doc)
     const boot = this.now() - process.uptime() * 1000
     if (state.backgroundAt !== undefined && state.backgroundAt >= boot) return
     if (state.phase === "children") return this.idle(doc)
-    if (state.phase === "quota" && state.retryAt) return this.schedule(doc)
     if (state.phase !== "working") return
     const activity = await this.native.sessionActivity(doc.sessionID)
     if (activity === "unavailable") return "unavailable"
