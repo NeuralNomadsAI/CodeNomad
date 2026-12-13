@@ -309,6 +309,18 @@ impl Document {
             self.requeue_transcript_front(sent);
         } else {
             for (choice, value) in sent {
+                // This batch never reached the server. Keep newer choices for
+                // overlapping keys, but restore unsent edits for other sessions.
+                if let ChoiceValue::ThinkingSelections(skipped) = &value
+                    && let Some(ChoiceValue::ThinkingSelections(next)) =
+                        self.write.requested.get_mut(&choice)
+                {
+                    for (key, level) in skipped {
+                        next.entry(key.clone()).or_insert_with(|| level.clone());
+                    }
+                    self.write.pending.insert(choice);
+                    continue;
+                }
                 if self.write.requested.get(&choice) == Some(&value) {
                     self.write.pending.insert(choice);
                 }

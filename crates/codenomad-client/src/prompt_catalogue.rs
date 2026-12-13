@@ -46,7 +46,7 @@ impl Backend {
         let mut id = self.session.clone();
         let mut seen = std::collections::HashSet::new();
         let ancestry = async {
-            while seen.len() < 32 && seen.insert(id.clone()) {
+            while seen.insert(id.clone()) {
                 let Some(parent) = row["parentID"]
                     .as_str()
                     .filter(|p| valid_id(p) && !seen.contains(*p))
