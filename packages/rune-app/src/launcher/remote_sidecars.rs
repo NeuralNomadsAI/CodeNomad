@@ -13,7 +13,10 @@ pub(crate) fn open_recent_sidecar(s: &mut crate::State, sidecar: SideCar, tx: &m
     if !sidecar.status.is_running() {
         return;
     }
-    let Some(l) = s.screen.launcher() else { return };
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    l.device_tabs.cancel_open();
     if l.saved_server.is_some() {
         if let Some(backend) = browsed_server(l).cloned() {
             open_remote_sidecar(s, sidecar, backend, tx);

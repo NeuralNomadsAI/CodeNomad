@@ -63,6 +63,9 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let host = host.clone();
     l.device_tabs
         .bind(settings::ServerOwner::from_backend(&host));
+    if !super::supports_history(l, &host) {
+        return false;
+    }
     let id = device(l);
     let h = &mut l.device_tabs;
     let mut changed = false;

@@ -1801,18 +1801,28 @@ fn home_source_names_this_remote_or_paired_computer_and_keeps_remote_folders_off
     crate::strings::with_locale("en", || {
         let render = |mut s: State| {
             let path = "/Users/alice/work/alpha";
-            let key = launcher::device_tabs::key("", "srv-1", path, false);
+            let stale = "/other-device";
+            let key = launcher::device_tabs::key("", "srv-1", stale, false);
             settings::fixture_state(
                 &mut s,
                 serde_json::json!({
                     "locale": "en",
                     "recentFolders": [{ "path": path, "lastAccessed": 5000 }],
                     "deviceTabs": {"mobile": {"rows": {(key.clone()): {
-                        "key": key, "profile": "", "server": "srv-1", "path": path,
+                        "key": key, "profile": "", "server": "srv-1", "path": stale,
                         "sidecar": false, "time": 5000
                     }}}}
                 }),
             );
+            if s.screen
+                .launcher()
+                .is_some_and(|l| l.saved_server.is_none() && launcher::remote_host(l))
+            {
+                // This fixture has no device-tabs capability. Only this client's opens are visible.
+                assert!(recent::collect_recent_entries(&s).is_empty());
+                launcher::menus::remember_recent(&mut s, path, 5000);
+                assert_eq!(recent::collect_recent_entries(&s).len(), 1);
+            }
             let mut rt = Runtime::new(s, crate::view, (1120.0, 800.0), Env::new(false, 1.0));
             rt.frame(0.0);
             rt.frame(0.02);

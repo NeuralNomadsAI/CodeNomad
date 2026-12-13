@@ -700,6 +700,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 switch_blocked,
                 screen::action_tx(&scope, move |s: &mut State, tx| {
                     if let Some(l) = s.screen.launcher_mut() {
+                        l.device_tabs.cancel_open();
                         l.device_tabs.selected = Some(id.clone());
                         l.recent_query = Default::default();
                         tx.instant();

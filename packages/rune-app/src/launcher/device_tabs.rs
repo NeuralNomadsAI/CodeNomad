@@ -47,11 +47,18 @@ impl History {
                 row["name"] = previous["name"].clone();
             }
         }
+        if self.pending.len() >= 200 {
+            self.pending.remove(0);
+        }
         self.pending.push(row);
     }
 
     pub fn clear_selection(&mut self) {
         self.selected = None;
+        self.opening = None;
+    }
+
+    pub(super) fn cancel_open(&mut self) {
         self.opening = None;
     }
 
@@ -87,12 +94,19 @@ pub(crate) fn paired(l: &Launcher) -> bool {
             host.client.is_paired_device()
                 || saved_server::host_version_meta(l)
                     .and_then(|m| m.local_request)
-                    .is_some_and(|local| !local)
+                    .map_or_else(
+                        || !codenomad_client::http::is_loopback_http_url(&host.base),
+                        |local| !local,
+                    )
         })
 }
 
 fn device(l: &Launcher) -> &'static str {
     if paired(l) { "mobile" } else { "computer" }
+}
+
+fn supports_history(l: &Launcher, host: &Backend) -> bool {
+    !paired(l) || host.client.supports("device-tabs")
 }
 
 pub(crate) fn key(profile: &str, server: &str, path: &str, sidecar: bool) -> String {
@@ -180,7 +194,8 @@ pub(crate) fn folder_name(s: &State, path: &str) -> Option<String> {
         .as_ref()
         .map_or("", |p| p.profile.id.as_str());
     let id = key(profile, l.server_id.as_deref()?, path, false);
-    if l.device_tabs.owns(saved_server::host(l)?) {
+    let host = saved_server::host(l)?;
+    if l.device_tabs.owns(host) {
         for row in l
             .device_tabs
             .pending
@@ -197,6 +212,9 @@ pub(crate) fn folder_name(s: &State, path: &str) -> Option<String> {
                 }
             }
         }
+    }
+    if !supports_history(l, host) {
+        return None;
     }
     s.settings.shared.borrow().saved(Owner::State)?["deviceTabs"][device(l)]["rows"][id]["name"]
         .as_str()
@@ -291,6 +309,7 @@ pub(crate) fn append(
         .map(|p| p.recent_folders.lock().unwrap());
     let data = match remote.as_deref() {
         Some(snapshot) => snapshot.as_ref().and_then(|v| v.devices.get(selected)),
+        None if selected == own && !supports_history(l, host) => None,
         None => prefs
             .saved(Owner::State)
             .and_then(|v| v["deviceTabs"].get(selected)),
@@ -421,6 +440,9 @@ pub(super) fn remove(s: &mut State, id: &str, tx: &mut Tx) {
 }
 
 pub(crate) fn open(s: &mut State, target: Target, tx: &mut Tx) {
+    if let Some(l) = s.screen.launcher_mut() {
+        l.device_tabs.cancel_open();
+    }
     if target.profile.is_empty() {
         if !s.screen.launcher().is_some_and(|l| {
             l.saved_server.is_none() && l.server_id.as_ref() == Some(&target.server)
@@ -496,6 +518,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
+    if l.project.is_some() {
+        l.device_tabs.cancel_open();
+    }
     if !l.pending
         && !l.authentication_required
         && !l.password_required
