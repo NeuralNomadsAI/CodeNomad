@@ -458,7 +458,11 @@ impl Document {
 
     pub(super) fn stage_thinking_selection(&mut self, key: String, value: Option<String>) {
         let mut merged = match self.write.requested.get(&Choice::ThinkingSelections) {
-            Some(ChoiceValue::ThinkingSelections(existing)) => existing.clone(),
+            Some(ChoiceValue::ThinkingSelections(existing))
+                if !self.choice_failed(Choice::ThinkingSelections) =>
+            {
+                existing.clone()
+            }
             _ => std::collections::BTreeMap::new(),
         };
         merged.insert(key, value);
@@ -560,28 +564,6 @@ impl Document {
             }
         }
         None
-    }
-
-    pub(super) fn thinking_selection_pending(&self) -> bool {
-        (self
-            .write
-            .requested
-            .contains_key(&Choice::ThinkingSelections)
-            || self.write.pending.contains(&Choice::ThinkingSelections)
-            || self
-                .write
-                .uncertain
-                .contains_key(&Choice::ThinkingSelections)
-            || [self.flight.as_ref(), self.barrier.as_ref()]
-                .into_iter()
-                .flatten()
-                .any(|flight| {
-                    matches!(
-                        &flight.operation,
-                        Operation::Write(sent) if sent.contains_key(&Choice::ThinkingSelections)
-                    )
-                }))
-            && !self.choice_failed(Choice::ThinkingSelections)
     }
 
     pub(super) fn transport_epoch(&self) -> u64 {

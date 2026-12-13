@@ -373,11 +373,12 @@ pub(super) fn start_with_catalog(
             let result = match job {
                 Job::Read(catalog, generation) => {
                     let (snapshot, catalog_dir) = if initial {
-                        backend.initial_session_snapshot().await
+                        let (snapshot, complete) = backend.initial_session_snapshot().await;
+                        initial = !complete;
+                        snapshot
                     } else {
                         backend.session_snapshot().await
                     };
-                    initial = !snapshot.session_known;
                     Result::Session(snapshot, catalog_dir, catalog, generation)
                 }
                 Job::PickModel(reference, generation, receipt) => {

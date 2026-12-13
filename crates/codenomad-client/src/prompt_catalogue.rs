@@ -38,9 +38,9 @@ impl Backend {
         Ok(directory)
     }
 
-    pub(crate) async fn seed_session_parents(&self, mut row: Value) {
+    pub(crate) async fn seed_session_parents(&self, mut row: Value) -> bool {
         if row["parentID"].is_null() || row["id"] != self.session {
-            return;
+            return row["id"] == self.session;
         }
         let mut children = Vec::new();
         let mut id = self.session.clone();
@@ -82,6 +82,7 @@ impl Backend {
             self.client
                 .record_session_children(&self.workspace, children);
         }
+        row["parentID"].is_null()
     }
 
     async fn prompt_location(&self) -> Result<(String, Value)> {

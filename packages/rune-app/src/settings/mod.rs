@@ -79,10 +79,6 @@ pub(crate) fn model_thinking_selection(
     None
 }
 
-pub(crate) fn thinking_selection_pending(s: &crate::State) -> bool {
-    s.settings.shared.borrow().thinking_selection_pending()
-}
-
 pub(crate) fn set_model_thinking_selection(
     s: &mut crate::State,
     provider_id: &str,

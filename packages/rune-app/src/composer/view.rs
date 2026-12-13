@@ -112,7 +112,7 @@ pub(super) fn thinking_variants(
     out
 }
 
-pub(super) fn effective_thinking_variant(s: &State, agent: &crate::agent::Ui) -> Option<String> {
+fn desired_thinking_variant(s: &State, agent: &crate::agent::Ui) -> Option<String> {
     let (provider_id, model_id) = agent.current.as_ref().and_then(base_model_key)?;
     if crate::settings::state_loaded(s)
         && let Some(saved) = crate::settings::model_thinking_selection(s, provider_id, model_id)
@@ -128,6 +128,10 @@ pub(super) fn effective_thinking_variant(s: &State, agent: &crate::agent::Ui) ->
             return Some(saved);
         }
     }
+    effective_thinking_variant(agent)
+}
+
+fn effective_thinking_variant(agent: &crate::agent::Ui) -> Option<String> {
     agent
         .current
         .as_ref()
@@ -136,10 +140,7 @@ pub(super) fn effective_thinking_variant(s: &State, agent: &crate::agent::Ui) ->
 }
 
 pub(crate) fn sync_remembered_thinking(s: &mut State) -> bool {
-    if !crate::settings::state_loaded(s)
-        || crate::settings::thinking_selection_pending(s)
-        || s.phase != Phase::Ready
-    {
+    if !crate::settings::state_loaded(s) || !matches!(s.phase, Phase::Ready | Phase::Streaming) {
         return false;
     }
     let desired = {
@@ -153,7 +154,7 @@ pub(crate) fn sync_remembered_thinking(s: &mut State) -> bool {
             return false;
         };
         let session_variant = agent.current.as_ref().and_then(model_variant);
-        let desired_variant = effective_thinking_variant(s, agent);
+        let desired_variant = desired_thinking_variant(s, agent);
         if session_variant == desired_variant.as_deref() {
             None
         } else {
@@ -193,11 +194,11 @@ pub(crate) fn sync_remembered_thinking(s: &mut State) -> bool {
 }
 
 pub(super) fn active_variant_index(
-    s: &State,
+    _s: &State,
     agent: &crate::agent::Ui,
     variants: &[(Option<String>, String, Option<serde_json::Value>)],
 ) -> usize {
-    let current = effective_thinking_variant(s, agent);
+    let current = effective_thinking_variant(agent);
     variants
         .iter()
         .position(|(variant, _, _)| variant.as_deref() == current.as_deref())
@@ -495,7 +496,7 @@ pub fn view(
             ),
         );
 
-        let active_variant_owned = effective_thinking_variant(s, agent);
+        let active_variant_owned = effective_thinking_variant(agent);
         let active_variant = active_variant_owned
             .as_deref()
             .unwrap_or(t("thinkingSelector.variant.default"));
@@ -1034,7 +1035,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
     {
         let variants = thinking_variants(agent);
         let locale = crate::strings::locale();
-        let current_variant = effective_thinking_variant(s, agent);
+        let current_variant = effective_thinking_variant(agent);
         let active = (!variants.is_empty()).then(|| highlighted.min(variants.len() - 1));
         let label = catalogue::format(
             locale,

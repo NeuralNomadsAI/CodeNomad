@@ -209,10 +209,6 @@ impl Preferences {
             .map(str::to_owned)
     }
 
-    pub(in crate::settings) fn thinking_selection_pending(&self) -> bool {
-        self.state.thinking_selection_pending()
-    }
-
     pub(in crate::settings) fn set_model_thinking_selection(
         &mut self,
         key: String,
