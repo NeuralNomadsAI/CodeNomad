@@ -65,7 +65,7 @@ Free usage and paid Console counters are display-only; automatic account selecti
 
 OpenAI does not provide usage for one ChatGPT sign-in method: Usage says so instead of showing quota windows. Choose [View ChatGPT usage](https://chatgpt.com/settings/usage) to review app usage and manage access to your plan and credits in ChatGPT.
 
-Claude through `anthropic`/`claude` uses OpenCode's Anthropic OAuth. Quota for **Claude Agent** (`claude-agent`) and `claude-code` is unavailable because Claude Code manages its own login.
+Claude through `anthropic`/`claude` uses OpenCode's Anthropic OAuth. **Claude Agent** (`claude-agent`) and `claude-code` read the Claude Code login on this computer (`CLAUDE_CODE_OAUTH_TOKEN`, otherwise `CLAUDE_CONFIG_DIR` or `~/.claude`), which may differ from the account Claude Agent uses.
 
 OpenRouter **Key Limit** shows the key's remaining USD allowance against its spending limit; a key without a spending limit has no such row. Usage uses the provider's configured `baseURL`, including its path prefix, or `https://openrouter.ai/api/v1` when absent. Use a public HTTPS hostname without credentials, an explicit port, query or fragment; IP addresses and localhost are rejected. An invalid URL or a gateway without `/key` makes usage unavailable; the key stays at the configured destination and redirects are rejected.
 

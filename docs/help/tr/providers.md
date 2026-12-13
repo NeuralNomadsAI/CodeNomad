@@ -65,7 +65,7 @@ Console bağlantı hatasında (401 veya 403) **Ayarlar → Provider'lar** altın
 
 OpenAI, ChatGPT oturum açma yöntemlerinden biri için kullanım verisi sağlamaz: Kullanım, kota pencereleri göstermek yerine bunu belirtir. ChatGPT'de uygulama kullanımını incelemek ve planınıza ve kredilerinize erişimi yönetmek için [ChatGPT kullanımını görüntüle](https://chatgpt.com/settings/usage) seçeneğini kullanın.
 
-Claude, `anthropic`/`claude` üzerinden OpenCode'un Anthropic OAuth oturumunu kullanır. Claude Code kendi oturumunu yönettiği için **Claude Agent** (`claude-agent`) ve `claude-code` kotası gösterilemez.
+Claude, `anthropic`/`claude` üzerinden OpenCode'un Anthropic OAuth oturumunu kullanır. **Claude Agent** (`claude-agent`) ve `claude-code`, bu bilgisayardaki Claude Code oturumunu okur (`CLAUDE_CODE_OAUTH_TOKEN`, yoksa `CLAUDE_CONFIG_DIR` veya `~/.claude`); bu oturum Claude Agent'ın kullandığı hesaptan farklı olabilir.
 
 OpenRouter **Anahtar sınırı**, anahtarın harcama sınırına göre kalan USD tutarını gösterir; sınırı olmayan anahtarda bu satır bulunmaz. Kullanım, yol öneki dahil sağlayıcının yapılandırılmış `baseURL` değerini, yoksa `https://openrouter.ai/api/v1` adresini kullanır. Kimlik bilgisi, açık port, sorgu veya parça içermeyen, herkese açık bir HTTPS ana makine adı kullanın; IP adresleri ve localhost reddedilir. Geçersiz URL veya `/key` içermeyen ağ geçidi kullanımı erişilemez kılar; anahtar yapılandırılmış hedefte kalır ve yönlendirmeler reddedilir.
 
