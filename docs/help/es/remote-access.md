@@ -128,7 +128,7 @@ En una pestaña vacía, **Explorar** mantiene visibles **Este equipo** y tus ser
 
 El selector de carpetas remotas se abre junto a la fila del servidor. Haz clic fuera o pulsa `Esc` para cerrarlo. En Windows, macOS y Linux, la aplicación de escritorio usa el selector del sistema para las carpetas locales.
 
-**Pestañas recientes** muestra el historial de carpetas del servidor seleccionado, incluidas las abiertas desde otros dispositivos. Si quitas una carpeta del historial, desaparece de los recientes en todos los dispositivos conectados al mismo servidor. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
+**Pestañas recientes** agrupa las carpetas y los SideCars por el dispositivo que los abrió. Una carpeta remota abierta aquí queda en el historial de este equipo. Selecciona un teléfono vinculado para ver sus pestañas recientes y las abiertas en la última sincronización. Abrirlas aquí no las cierra en el teléfono. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 
 En **Configuración → Servidores**, **Abrir** selecciona el servidor en **Explorar** y reutiliza una pestaña vacía si hay alguna abierta.
 

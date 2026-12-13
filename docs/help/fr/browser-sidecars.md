@@ -81,7 +81,7 @@ Sous Windows, les préréglages mobiles appliquent à l’aperçu son identité 
 3. Réglez **Protocole** selon le service amont et choisissez **Mode de préfixe**.
 4. Choisissez **Ajouter un SideCar**, puis **Ouvrir l’aperçu** à côté du service en cours d’exécution. [onglets de projet](projects.md#open-project).
 
-Les SideCars ouverts apparaissent dans les **Onglets récents** de leur serveur.
+Les SideCars apparaissent dans les **Onglets récents** de l’appareil qui les a ouverts, même s’ils sont hébergés sur un serveur enregistré.
 
 | Choix | Effet exact |
 | --- | --- |

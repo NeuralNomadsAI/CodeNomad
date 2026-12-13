@@ -16,6 +16,7 @@ pub(crate) use desktop_updates::fixture_check as fixture_desktop_check;
 pub(crate) use desktop_updates::start_install as start_desktop_update_install_for_version;
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 pub(crate) use desktop_updates::trigger_check as trigger_desktop_update_check;
+pub(crate) mod device_tabs;
 pub(crate) mod disconnected;
 pub(crate) mod github_stars;
 pub(crate) mod linked;
@@ -200,6 +201,7 @@ pub struct Launcher {
     pub(crate) removed_sidecar_recents: HashSet<String>,
     /// Filters the Recent tabs card by name or path.
     pub(crate) recent_query: TextEdit,
+    device_tabs: device_tabs::History,
     recent_writes: Vec<menus::RecentWrite>,
     remote_recents: remote_recents::Refresh,
     remote_sidecar_writes: Vec<remote_recents::SidecarWrite>,
@@ -529,6 +531,7 @@ impl Launcher {
             local_sidecar_recents: Vec::new(),
             removed_sidecar_recents: HashSet::new(),
             recent_query: TextEdit::new(""),
+            device_tabs: Default::default(),
             recent_writes: Vec::new(),
             remote_recents: Default::default(),
             remote_sidecar_writes: Vec::new(),

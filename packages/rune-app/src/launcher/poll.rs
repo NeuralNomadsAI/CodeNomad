@@ -68,7 +68,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if search_changed {
         crate::shell::session_actions::prune_filtered_selection(s);
     }
-    let browser_changed = menu_changed
+    let browser_changed = super::device_tabs::poll(s, tx)
+        | menu_changed
         | dismiss_menu
         | history_changed
         | save_changed

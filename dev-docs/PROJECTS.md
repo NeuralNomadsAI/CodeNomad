@@ -50,11 +50,12 @@ Instance launcher exclude registered temporary folders
 (`packages/rune-app/src/workspace/state/strip.rs`,
 `packages/rune-app/src/shell/new_instance_launcher/`).
 
-Explicit non-temporary opens update the selected server's `ui.recentFolders` with timestamps.
-Each connection serializes writes across tab switches without blocking input;
-the oldest access times are evicted above 200 entries. Restoring a saved tab
-preserves recency order. The selected server's history supplies folder rows,
-names and timestamps across devices. Window tabs supply Open badges and
+The opening device owns recent entries. Desktop local opens use `ui.recentFolders`
+and `ui.sidecarRecents`. Saved-server opens go to `ui.deviceTabs.computer` on the
+primary host. Native phones use the `mobile` key mapped to their pairing ID by the host under `ui.deviceTabs`
+and publish open folder and SideCar references there. A reference records the
+saved profile and server identity for reopening. Restoring a tab preserves
+recency order. Window tabs supply Open badges and
 temporary-folder exclusions. The saved server's catalogue stream invalidates
 its history on UI state changes and reconnects. Refresh reads run while
 Browse is visible and yield to pending writes on that connection

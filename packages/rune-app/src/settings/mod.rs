@@ -656,6 +656,7 @@ impl Default for UnconfirmedStartupCheck {
 pub(crate) struct Host {
     pub(crate) shared: Rc<RefCell<Preferences>>,
     sidecar_host_support: host_support::HostSupport,
+    sidecar_refresh: Option<codenomad_client::runtime::Instant>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     window: Option<(rune::WindowHandle, Rc<Cell<bool>>, Rc<view::CloseRequest>)>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -1199,10 +1200,31 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let settings_open = s.settings.window.is_some();
     #[cfg(any(target_arch = "wasm32", mobile))]
     let settings_open = s.settings.web.shown();
+    let browsing = crate::shell::new_instance_launcher::is_open(s)
+        || (crate::shell::launcher_replaces_project(s)
+            && !crate::workspace::sidecar_tab_active(s)
+            && s.screen
+                .launcher()
+                .is_some_and(|l| l.saved_server.is_none()));
     let sidecar_demand = shared.sidecars_backend().is_some()
-        && (settings_open
-            || crate::shell::new_instance_launcher::is_open(s)
-            || crate::workspace::sidecar_tab_active(s));
+        && (settings_open || browsing || crate::workspace::sidecar_tab_active(s));
+    // A service can start or stop without any edit to its registration.
+    if sidecar_demand && (browsing || shared.showing_host_sidecars()) && !shared.transport_lost() {
+        let now = codenomad_client::runtime::Instant::now();
+        let next = s.settings.sidecar_refresh.get_or_insert(now);
+        if now >= *next {
+            if !shared.sidecars.loading() && !shared.sidecars.mutation_blocked() {
+                let backend = shared.sidecars_backend().cloned();
+                shared
+                    .sidecars
+                    .ensure_loaded(backend.as_ref(), Some(&s.wake), true);
+            }
+            *next = now + std::time::Duration::from_secs(5);
+        }
+        tx.wake_after(next.saturating_duration_since(now));
+    } else {
+        s.settings.sidecar_refresh = None;
+    }
     let sidecar_support_changed =
         s.settings
             .sidecar_host_support

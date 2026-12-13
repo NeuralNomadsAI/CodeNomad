@@ -81,7 +81,7 @@ On Windows desktop, mobile presets set Android/Chromium identity, orientation, t
 3. Set **Protocol** to match the upstream service, and choose **Prefix mode**.
 4. Choose **Add SideCar**, then **Open preview** beside the running service. [project tabs](projects.md#open-project).
 
-Opened SideCars appear in **Recent tabs** for their server.
+SideCars appear in **Recent tabs** on the device that opened them, including those hosted on a saved server.
 
 | Choice | Exact effect |
 | --- | --- |

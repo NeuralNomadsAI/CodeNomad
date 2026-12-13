@@ -463,16 +463,17 @@ pub(crate) fn remember_recent_with_name(
         .screen
         .launcher()
         .is_some_and(|l| l.saved_server.is_some());
+    if remote || s.screen.launcher().is_some_and(super::device_tabs::paired) {
+        super::device_tabs::remember_folder(s, folder, now_ms, custom_name);
+        return;
+    }
     let rows = match current_recent_rows(s) {
         Some(rows) => rows,
-        None if remote || !crate::settings::state_loaded(s) => Vec::new(),
+        None if !crate::settings::state_loaded(s) => Vec::new(),
         None => return,
     };
     let mut next = upsert_recent_row(rows, folder, now_ms, custom_name);
-    // On a saved server, evict only after merging so an eviction isn't an explicit removal.
-    if !remote {
-        trim_recents(&mut next);
-    }
+    trim_recents(&mut next);
     queue_recent_folders_patch(s, next);
 }
 
@@ -651,6 +652,10 @@ fn queue_sidecar_recents_patch(
 /// Records an opened host SideCar in `ui.sidecarRecents`, matching CN Tauri's `state.yaml`
 /// schema (`Record<string, number>`) while keeping the list capped at `MAX_RECENT_FOLDERS`.
 pub(crate) fn remember_sidecar_recent(s: &mut State, sidecar_id: &str, now_ms: u64) {
+    if s.screen.launcher().is_some_and(super::device_tabs::paired) {
+        super::device_tabs::remember_sidecar(s, None, sidecar_id, now_ms);
+        return;
+    }
     let id = sidecar_id.trim();
     if id.is_empty() {
         return;

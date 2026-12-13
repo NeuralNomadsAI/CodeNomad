@@ -296,6 +296,15 @@ impl Preferences {
         }
     }
 
+    pub(crate) fn apply_device_tabs(&mut self, value: &Value) {
+        if let Some(tabs) = value.get("deviceTabs")
+            && let Some(state) = self.state.snapshot.as_mut().and_then(Value::as_object_mut)
+        {
+            state.insert("deviceTabs".into(), tabs.clone());
+            self.revision += 1;
+        }
+    }
+
     pub(in crate::settings) fn apply_recent_folders_snapshot(&mut self, value: &Value) {
         self.update_recent_folders_optimistic(value);
         self.invalidate_from_sse(Owner::State);

@@ -30,8 +30,9 @@ pub(super) fn open_badge_key(index: usize) -> String {
     format!("{OPEN_BADGE_PREFIX}{index}")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RecentKind {
+    Device(crate::launcher::device_tabs::Target),
     Local,
     SideCar,
 }
@@ -214,7 +215,15 @@ pub(crate) fn open_from_strip(s: &mut State, tx: &mut Tx) {
 pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
-    let recent_rows = crate::settings::recent_folders(s);
+    let recent_rows = if s
+        .screen
+        .launcher()
+        .is_some_and(crate::launcher::device_tabs::paired)
+    {
+        Vec::new()
+    } else {
+        crate::settings::recent_folders(s)
+    };
     if let Some(ui) = &s.workspace {
         for (index, w) in ui.open_recent_workspaces() {
             if !w.folder.trim().is_empty() {
@@ -293,6 +302,33 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             });
         }
     }
+    if let Some(l) = launcher {
+        let mut rows = Vec::new();
+        crate::launcher::device_tabs::append(s, l, &mut rows, None);
+        for row in rows {
+            let recent::RecentKind::Device(target) = row.kind else {
+                continue;
+            };
+            if target.profile.is_empty()
+                && (target.sidecar
+                    || !seen.insert(directory_browser::normalize_folder_key(&row.path)))
+            {
+                continue;
+            }
+            entries.push(RecentEntry {
+                key: format!("device:{}", target.key),
+                display_path: format!("{} · {}", target.source, row.display_path),
+                kind: RecentKind::Device(target),
+                path: row.path,
+                label: row.display_name,
+                open_tab_index: row
+                    .open_tab_key
+                    .and_then(|key| s.workspace.as_ref()?.device_tab_index(&key)),
+                open_elsewhere: false,
+                last_accessed: row.last_accessed,
+            });
+        }
+    }
     if settings::can_pick_sidecar(s) {
         let open_sidecars: Vec<(usize, &str)> = s
             .workspace
@@ -360,7 +396,10 @@ pub(super) fn select_entry(s: &mut State, entry_key: &str, tx: &mut Tx) {
     let return_focus = s.shell.new_instance_launcher.return_focus.take();
     s.shell.new_instance_launcher.dismiss();
     match entry.kind {
-        RecentKind::Local => {
+        RecentKind::Device(target) if !target.profile.is_empty() => {
+            crate::launcher::device_tabs::open(s, target, tx);
+        }
+        RecentKind::Local | RecentKind::Device(_) => {
             let remote_blank = |s: &State| {
                 s.workspace
                     .as_ref()

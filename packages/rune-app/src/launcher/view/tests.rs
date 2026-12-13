@@ -3892,6 +3892,111 @@ fn switching_from_pin_mismatch_saved_server_clears_error_and_connects_next_serve
 }
 
 #[test]
+fn recent_tabs_separate_opening_device_and_destination() {
+    use launcher::device_tabs::key;
+    let mut s = connected_home_state();
+    let phone = "01234567-1234-4321-8000-0123456789ab";
+    let folder = "/srv/shared";
+    let remote = key("studio", "other", folder, false);
+    let local = key("", "srv-1", folder, false);
+    settings::fixture_state(
+        &mut s,
+        serde_json::json!({
+            "recentFolders": [{"path": folder, "lastAccessed": 1}],
+            "remoteServers": [{"id":"studio", "name":"Studio", "baseUrl":"https://studio.example:9898", "skipTlsVerify":false}],
+            "deviceTabs": {
+                "computer":{"rows":{(remote.clone()):{"key":remote,"profile":"studio","server":"other","path":folder,"time":2,"sidecar":false}}},
+                (phone):{"os":"android","open":[{"key":local,"server":"srv-1","profile":"","path":folder,"sidecar":false,"name":"Mobile"}]}
+            }
+        }),
+    );
+    let pc = recent::collect_recent_entries(&s);
+    assert_eq!(pc.len(), 2);
+    assert_ne!(pc[0].row_key(), pc[1].row_key());
+    assert!(matches!(&pc[0].kind, recent::RecentKind::Device(target) if target.profile=="studio"));
+    let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let (x, y) = rt.find(&format!("launcher-device-{phone}")).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    let rows = recent::collect_recent_entries(&rt.state);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].display_name, "Mobile");
+    assert!(rows[0].open_elsewhere);
+    assert!(rows[0].open_tab_key.is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn remote_open_records_only_on_the_opening_computer() {
+    crate::platform::block_on(async {
+        let host = crate::files::test_http::Http::new().await;
+        let remote = crate::files::test_http::Http::new().await;
+        let mut s = connected_home_state();
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({"remoteServers":[{
+                "id":"studio","name":"Studio","baseUrl":"https://studio.example:9898","skipTlsVerify":false
+            }]}),
+        );
+        let profile = settings::remote_servers_snapshot(&s).remove(0);
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(host.backend.clone());
+        launcher::saved_server::activate(
+            l,
+            Some(launcher::saved_server::Selection::fixture_connected(
+                profile,
+                remote.backend.clone(),
+                "other".into(),
+            )),
+        );
+        launcher::menus::remember_recent(&mut s, "/srv/app", 123);
+        assert!(recent::collect_recent_entries(&s).is_empty());
+        let phone = "01234567-1234-4321-8000-0123456789ab";
+        let folder = "/srv/mobile";
+        let key = launcher::device_tabs::key("", "other", folder, false);
+        let nested = launcher::device_tabs::key("nested", "third", folder, false);
+        let l = s.screen.launcher_mut().unwrap();
+        *l.saved_server
+            .as_ref()
+            .unwrap()
+            .recent_folders
+            .lock()
+            .unwrap() =
+            launcher::remote_recents::snapshot(serde_json::json!({"deviceTabs":{(phone):{
+                "os":"ios", "open":[
+                    {"key":key,"profile":"","server":"other","path":folder,"sidecar":false},
+                    {"key":nested,"profile":"nested","server":"third","path":folder,"sidecar":false}
+                ]
+            }}}));
+        l.device_tabs.selected = Some(phone.to_owned());
+        let mobile = recent::collect_recent_entries(&s);
+        assert_eq!(mobile.len(), 1);
+        assert!(mobile[0].open_elsewhere);
+        assert!(matches!(&mobile[0].kind, recent::RecentKind::Device(target)
+            if target.profile == "studio" && target.server == "other" && target.path == folder));
+        let mut rt = Runtime::new(s, crate::view, (1000.0, 720.0), Env::default());
+        rt.update(|s, tx| {
+            launcher::device_tabs::poll(s, tx);
+        });
+        let request = host.accept().await;
+        assert!(request.header.starts_with("PATCH /api/storage/state/ui "));
+        let rows = request.body["deviceTabs"]["computer"]["rows"]
+            .as_object()
+            .unwrap();
+        let row = rows.values().next().unwrap();
+        assert_eq!(row["profile"], "studio");
+        assert_eq!(row["server"], "other");
+        assert_eq!(row["path"], "/srv/app");
+        assert!(request.body.get("recentFolders").is_none());
+        let result = request.body.clone();
+        request.reply(200, result).await;
+        assert!(rt.state.screen.launcher().unwrap().recent_writes.is_empty());
+    });
+}
+
+#[test]
 fn local_source_row_stays_this_computer_and_opening_remote_folder_keeps_recent_tabs_visible() {
     crate::strings::with_locale("en", || {
         let mut s = connected_home_state();

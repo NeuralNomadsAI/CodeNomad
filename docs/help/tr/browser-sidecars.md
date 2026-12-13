@@ -81,7 +81,7 @@ Windows’ta mobil hazır ayarlar önizlemeye Android/Chromium kimliği, yön, d
 3. **Protokol** öğesini yukarı akış hizmetiyle eşleşecek şekilde ayarlayın ve **Ön ek modu** öğesini seçin.
 4. **SideCar ekle** seçeneğini, ardından çalışan hizmetin yanındaki **Önizlemeyi aç** seçeneğini kullanın. [proje sekmeleri](projects.md#open-project).
 
-Açılan SideCar’lar kendi sunucularının **Son sekmeler** listesinde görünür.
+SideCar’lar, kayıtlı bir sunucuda çalışsalar bile açıldıkları cihazın **Son sekmeler** listesinde görünür.
 
 | Seçim | Kesin etki |
 | --- | --- |

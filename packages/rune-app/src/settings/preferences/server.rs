@@ -13,6 +13,10 @@ pub(in crate::settings) const LEVELS: [(&str, &str); 4] = [
 ];
 
 impl Preferences {
+    pub(in crate::settings) fn showing_host_sidecars(&self) -> bool {
+        self.show_sidecars && self.sidecar_destination.is_none()
+    }
+
     pub(in crate::settings) fn show_opencode(&mut self) -> bool {
         if std::mem::replace(&mut self.show_server, true) {
             return false;

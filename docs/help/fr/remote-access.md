@@ -128,7 +128,7 @@ Dans un onglet vide, **Parcourir** garde **Cet ordinateur** et vos serveurs enre
 
 Le sélecteur de dossiers distants s’ouvre près de la ligne du serveur. Cliquez en dehors ou appuyez sur `Échap` pour le fermer. Sous Windows, macOS et Linux, l’application de bureau utilise le sélecteur du système pour les dossiers locaux.
 
-**Onglets récents** affiche l’historique des dossiers du serveur sélectionné, y compris ceux ouverts depuis d’autres appareils. Retirer un dossier de cet historique le retire des récents sur tous les appareils connectés au même serveur. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
+**Onglets récents** regroupe les dossiers et SideCars par appareil d’ouverture. Un dossier distant ouvert depuis cet ordinateur reste dans son historique. Sélectionnez un téléphone jumelé pour voir ses récents et ses onglets ouverts lors de la dernière synchronisation. Ouvrir un onglet ici le laisse ouvert sur le téléphone. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
 
 Dans **Paramètres → Serveurs**, **Ouvrir** sélectionne le serveur dans **Parcourir** et réutilise un onglet vide s’il y en a un.
 

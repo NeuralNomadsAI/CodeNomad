@@ -23,6 +23,7 @@ pub(crate) struct Rename {
     scope: Option<Rc<()>>,
     tab_key: Option<String>,
     target_folder: Option<String>,
+    device_key: Option<String>,
     input: TextEdit,
     return_focus: Option<String>,
     viewport: (f32, f32),
@@ -34,6 +35,7 @@ impl Rename {
         self.scope = None;
         self.tab_key = None;
         self.target_folder = None;
+        self.device_key = None;
         self.input = TextEdit::new("");
         self.return_focus = None;
     }
@@ -154,6 +156,21 @@ pub(crate) fn open_for_tab_with_return_focus(
     true
 }
 
+pub(crate) fn open_for_device(
+    s: &mut State,
+    key: &str,
+    tab: Option<String>,
+    initial: &str,
+    focus: String,
+    tx: &mut Tx,
+) {
+    if open_for_folder(s, key, initial, Some(focus), tx) {
+        s.tab_rename.tab_key = tab;
+        s.tab_rename.target_folder = None;
+        s.tab_rename.device_key = Some(key.to_owned());
+    }
+}
+
 pub(crate) fn open_for_folder(
     s: &mut State,
     folder: &str,
@@ -208,7 +225,17 @@ pub(crate) fn commit(s: &mut State, tx: &mut Tx) {
         return;
     }
     let raw = s.tab_rename.input.text.clone();
-    if let Some(tab_key) = s.tab_rename.tab_key.clone() {
+    let device_key = s.tab_rename.device_key.clone().or_else(|| {
+        s.workspace
+            .as_ref()?
+            .device_history_key(s.tab_rename.tab_key.as_deref()?)
+    });
+    if let Some(key) = device_key {
+        if let Some(tab) = s.tab_rename.tab_key.clone() {
+            workspace::rename_tab(s, &tab, &raw);
+        }
+        crate::launcher::device_tabs::rename(s, &key, &raw);
+    } else if let Some(tab_key) = s.tab_rename.tab_key.clone() {
         let folder = workspace::tab_folder(s, &tab_key);
         workspace::rename_tab(s, &tab_key, &raw);
         if let Some(folder) = folder {

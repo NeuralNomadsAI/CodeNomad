@@ -136,6 +136,41 @@ fn start_sidecar_mock_server() -> (
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn home_detects_a_service_started_after_the_catalogue_was_loaded() {
+    let (backend, _, stop, addr, server) = start_sidecar_mock_server();
+    let mut s = connected_home_state();
+    let l = s.screen.launcher_mut().unwrap();
+    l.connection = Some(backend.clone());
+    l.server_id = Some("srv-sidecars-test".into());
+    settings::fixture_config(&mut s, &backend.base, serde_json::json!({"locale":"en"}));
+    settings::fixture_backend(&mut s, backend);
+    settings::seed_host_sidecars_for_test(
+        &mut s,
+        vec![fixture_sidecar("docs", "Docs", SideCarStatus::Stopped)],
+    );
+    let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut detected = false;
+    while std::time::Instant::now() < deadline {
+        rt.update(|s, tx| {
+            settings::poll(s, tx);
+        });
+        detected = settings::sidecars_snapshot(&rt.state)
+            .iter()
+            .any(|sc| sc.id == "docs" && sc.status.is_running());
+        if detected {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    stop.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(addr);
+    server.join().unwrap();
+    assert!(detected);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
     let (backend, patches, stop, addr, server) = start_sidecar_mock_server();
     crate::strings::with_locale("en", || {

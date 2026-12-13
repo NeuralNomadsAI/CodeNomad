@@ -936,6 +936,131 @@ fn same_remote_server(a: &crate::backend::Backend, b: &crate::backend::Backend) 
 }
 
 impl Ui {
+    pub(crate) fn device_sidecar_name(
+        &self,
+        backend: Option<&crate::backend::Backend>,
+        id: &str,
+    ) -> Option<String> {
+        let b = backend?;
+        self.entries.iter().find_map(|e| {
+            let (item, owner) = e.remote_sidecar.as_ref()?;
+            (item.id == id && same_remote_server(owner, b)).then(|| item.name.clone())
+        })
+    }
+
+    pub(crate) fn device_history_key(&self, tab: &str) -> Option<String> {
+        let Tab::Workspace(w) = &self.entries.iter().find(|e| e.key == tab)?.saved else {
+            return None;
+        };
+        let profile = w
+            .backend_id
+            .as_deref()
+            .filter(|id| !matches!(*id, "external" | "web"))
+            .unwrap_or("");
+        if profile.is_empty() && !cfg!(mobile) {
+            return None;
+        }
+        Some(crate::launcher::device_tabs::key(
+            profile,
+            w.server_id.as_deref()?,
+            &w.folder,
+            false,
+        ))
+    }
+
+    pub(crate) fn device_tab_index(&self, tab: &str) -> Option<usize> {
+        self.entries.iter().position(|e| e.key == tab)
+    }
+
+    pub(crate) fn device_tab_key(
+        &self,
+        profile: &str,
+        server: &str,
+        path: &str,
+        sidecar: bool,
+    ) -> Option<String> {
+        self.entries.iter().find_map(|e| {
+            let matches = match &e.saved {
+                Tab::Workspace(w) if !sidecar => {
+                    let same = if profile.is_empty() {
+                        e.selected_server.is_none()
+                            && matches!(w.backend_id.as_deref(), None | Some("external" | "web"))
+                    } else {
+                        w.backend_id.as_deref() == Some(profile)
+                            && w.server_id.as_deref() == Some(server)
+                    };
+                    same && super::same_folder(&w.folder, path)
+                }
+                Tab::SideCar(id) if sidecar && id == path => match &e.remote_sidecar {
+                    None => profile.is_empty(),
+                    Some((_, b)) => {
+                        !profile.is_empty()
+                            && b.client.server_identity() == Some(server)
+                            && b.base.ends_with(&format!("/api/backends/{profile}/"))
+                    }
+                },
+                _ => false,
+            };
+            matches.then(|| e.key.clone())
+        })
+    }
+
+    #[cfg(mobile)]
+    pub(crate) fn mobile_open_tabs(
+        &self,
+        host: &str,
+        previous: Option<u64>,
+    ) -> Option<(u64, serde_json::Value)> {
+        if !self.ready || Some(self.revision) == previous {
+            return None;
+        }
+        let rows: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|e| {
+                let (profile, server, path, name, sidecar) = match &e.saved {
+                    Tab::Workspace(w)
+                        if !w.temporary && !e.project.as_ref().is_some_and(|p| p.temporary) =>
+                    {
+                        let profile = w
+                            .backend_id
+                            .as_deref()
+                            .filter(|id| !matches!(*id, "external" | "web"))
+                            .unwrap_or("");
+                        let server = w.server_id.as_deref()?;
+                        if profile.is_empty() && server != host {
+                            return None;
+                        }
+                        (
+                            profile,
+                            server,
+                            w.folder.as_str(),
+                            w.project_name.as_deref().unwrap_or(""),
+                            false,
+                        )
+                    }
+                    Tab::SideCar(id) => match &e.remote_sidecar {
+                        None => ("", host, id.as_str(), id.as_str(), true),
+                        Some((item, b)) => (
+                            b.base.trim_end_matches('/').rsplit('/').next()?,
+                            b.client.server_identity()?,
+                            id.as_str(),
+                            item.name.as_str(),
+                            true,
+                        ),
+                    },
+                    _ => return None,
+                };
+                let key = crate::launcher::device_tabs::key(profile, server, path, sidecar);
+                Some(serde_json::json!({
+                    "key":key, "profile":profile, "server":server,
+                    "path":path, "name":name, "sidecar":sidecar
+                }))
+            })
+            .collect();
+        Some((self.revision, serde_json::Value::Array(rows)))
+    }
+
     pub(crate) fn update_remote_sidecar(
         &mut self,
         backend: &crate::backend::Backend,

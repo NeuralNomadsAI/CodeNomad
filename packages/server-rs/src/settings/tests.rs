@@ -32,7 +32,9 @@ async fn concurrent_server_profile_saves_refuse_the_stale_replacement() {
         None,
         crate::files::watch::Watches::new(tx),
     ));
-    let read = || read_state(State(app.clone()), Query(vec![("authoritative".into(), "1".into())]));
+    let read = || {
+        read_state(State(app.clone()), Query(vec![("authoritative".into(), "1".into())]), Request::new(Body::empty()))
+    };
     let save = |value: Value, revision: Option<&axum::http::HeaderValue>| {
         let mut builder = Request::builder().method(Method::PATCH).header("content-type", "application/json");
         if let Some(revision) = revision {
