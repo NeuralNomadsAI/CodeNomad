@@ -101,6 +101,27 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     }
     let mut patch = json!({});
     #[cfg(target_arch = "wasm32")]
+    if publish_open
+        && h.open
+            .as_ref()
+            .and_then(Value::as_array)
+            .is_some_and(|open| !open.is_empty())
+    {
+        let prefs = s.settings.shared.borrow();
+        if let Some(snapshot) = prefs
+            .saved(Owner::State)
+            .and_then(|state| state["deviceTabs"].get(id))
+            && snapshot["windowCapacityAvailable"] == true
+            && snapshot["trackedPages"]
+                .get(crate::platform::storage::tab_publisher(&host.client_id))
+                .is_none()
+        {
+            // A sibling may have displaced this document while the pairing was full.
+            h.open = None;
+            h.revision = None;
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
     let first_snapshot = h.open.is_none();
     if publish_open
         && let Some(ui) = &s.workspace
