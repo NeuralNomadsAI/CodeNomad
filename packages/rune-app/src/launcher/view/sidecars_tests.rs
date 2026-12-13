@@ -149,6 +149,9 @@ fn home_detects_a_service_started_after_the_catalogue_was_loaded() {
         vec![fixture_sidecar("docs", "Docs", SideCarStatus::Stopped)],
     );
     let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+    rt.update(|s, tx| workspace::open_sidecar_tab(s, "docs", tx));
+    assert!(workspace::sidecar_tab_active(&rt.state));
+    assert!(!crate::preview::is_active_sidecar(&rt.state));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let mut detected = false;
     while std::time::Instant::now() < deadline {

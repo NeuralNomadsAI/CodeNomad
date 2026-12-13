@@ -1202,7 +1202,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let settings_open = s.settings.web.shown();
     let browsing = crate::shell::new_instance_launcher::is_open(s)
         || (crate::shell::launcher_replaces_project(s)
-            && !crate::workspace::sidecar_tab_active(s)
+            && !crate::preview::is_active_sidecar(s)
             && s.screen
                 .launcher()
                 .is_some_and(|l| l.saved_server.is_none()));
