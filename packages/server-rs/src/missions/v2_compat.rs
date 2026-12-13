@@ -504,6 +504,7 @@ fn project_map_header(doc: &Value, project: &str, canonical: &str, dir: &str) ->
     if let Some(schedules) = doc["schedules"].as_array().filter(|s| !s.is_empty()) {
         let when = project_launch_when(schedules, doc["projectCanonical"].as_str());
         edit["launch"] = json!({ "when": when });
+        edit["hasEnabledRule"] = json!(schedules.iter().any(|s| s["enabled"] == true));
     }
     header["root"]["edit"] = edit;
     header

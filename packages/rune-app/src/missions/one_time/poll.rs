@@ -73,6 +73,10 @@ impl OneTimeController {
                     Ok(req) => req,
                     Err(err_key) => {
                         draft.form.validation_error = Some(err_key);
+                        if err_key == "missions.recurrence.profilesRequired" {
+                            draft.form.profiles_open = true;
+                            self.ensure_catalog(backend, wake);
+                        }
                         return;
                     }
                 };

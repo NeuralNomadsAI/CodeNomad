@@ -286,6 +286,8 @@ impl CreateDraft {
 pub(in crate::missions) struct EditDraft {
     pub(in crate::missions) form: CreateDraft,
     pub(super) initial_title: String,
+    pub(super) initial_template: Template,
+    pub(super) initial_profiles: Option<Profiles>,
     pub(in crate::missions) initial: Option<codenomad_client::missions::EditConfiguration>,
     pub(in crate::missions) coordinator: String,
     pub(in crate::missions) project_id: String,
@@ -307,7 +309,9 @@ impl EditDraft {
         self.initial = header.edit_configuration();
         self.coordinator = header.coordinator_session_id().to_owned();
         self.form.template = header.template();
-        self.form.profiles = header.profiles().as_ref().map(from_wire_profiles);
+        self.initial_template = self.form.template;
+        self.initial_profiles = header.profiles();
+        self.form.profiles = self.initial_profiles.as_ref().map(from_wire_profiles);
         self.form.profiles_custom = self.form.profiles.is_some();
         self.initial_title = self
             .initial
@@ -332,11 +336,15 @@ impl EditDraft {
     }
 
     pub(in crate::missions) fn can_enable(&self) -> bool {
-        self.form.calendar.is_some()
-            && self
-                .initial
-                .as_ref()
-                .is_some_and(|cfg| !cfg.in_progress && cfg.status != "running")
+        self.initial.as_ref().is_some_and(|cfg| {
+            !cfg.in_progress
+                && cfg.status != "running"
+                && self.form.calendar.as_ref().is_some_and(|calendar| {
+                    cfg.has_enabled_rule
+                        || cfg.launch.is_none()
+                        || !calendar.schedule.retained_opaque
+                })
+        })
     }
 
     pub(super) fn build_request(&mut self) -> Result<UpdateMissionRequest, &'static str> {
@@ -344,13 +352,16 @@ impl EditDraft {
         if let Some(error) = form.compare_error() {
             return Err(error);
         }
+        let profiles = form.wire_profiles();
+        let profiles_changed =
+            profiles != self.initial_profiles || form.template != self.initial_template;
         let mut req = UpdateMissionRequest {
             request_id: form.request_id.clone(),
             expected_revision: self.expected_revision,
             title: (form.title.text != self.initial_title)
                 .then(|| form.title.text.trim().to_owned()),
-            template: Some(form.template),
-            profiles: Some(form.wire_profiles().unwrap_or_default()),
+            template: profiles_changed.then_some(form.template),
+            profiles: profiles_changed.then(|| profiles.clone().unwrap_or_default()),
             objective: form.objective.text.trim().to_owned(),
             notes: Some(form.notes.text.clone()),
             parent_id: None,
@@ -367,6 +378,13 @@ impl EditDraft {
                     && (cfg.launch.is_none() || form.start_on_creation != (cfg.status == "idle"))
                 {
                     req.schedule_enabled = Some(form.start_on_creation);
+                }
+                if (cfg.launch.is_none() || profiles_changed || req.schedule_enabled == Some(true))
+                    && !profiles
+                        .as_ref()
+                        .is_some_and(|p| p.validate_explicit_for_template(form.template).is_ok())
+                {
+                    return Err("missions.recurrence.profilesRequired");
                 }
             } else if cfg.launch.is_some() {
                 req.launch = Some(None);

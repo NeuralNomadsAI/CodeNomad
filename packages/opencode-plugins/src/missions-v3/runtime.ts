@@ -209,7 +209,8 @@ export class MissionRuntimeV3 {
   }
 
   private async ensureCalendarCoordinator(doc: MissionDocV3): Promise<MissionDocV3> {
-    const directory = doc.migrationCalendarDirectory
+    const directory = doc.migrationCalendarDirectory ??
+      (!doc.sessionID && doc.schedules.some(s => s.enabled) ? this.ctx.location.directory : undefined)
     if (!directory || (doc.status !== "idle" && doc.status !== "running")) return doc
     const existing = doc.sessionID ? await this.native.run(
       this.ctx.session.get({ sessionID: Session.ID.make(doc.sessionID) }).pipe(Effect.catch(error =>
@@ -381,7 +382,8 @@ export class MissionRuntimeV3 {
               throw new MissionStoreError("invalid", "Use Mission controls during an active pass")
             }
             status = input.scheduleEnabled ? "idle" : "paused"
-          } else if (input.schedules && !nextSchedules.length && cur.status === "idle") {
+          } else if (input.schedules && cur.schedules.length && !nextSchedules.length &&
+            (cur.status === "idle" || (cur.status === "paused" && !cur.runs.some(r => r.status === "running")))) {
             status = "draft"
           }
           const autoReportPatch = !parentChanged

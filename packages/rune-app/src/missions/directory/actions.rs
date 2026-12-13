@@ -332,8 +332,7 @@ impl Panel {
     }
 
     pub(in crate::missions) fn ensure_one_time_catalog(&mut self) {
-        self.one_time
-            .ensure_catalog(&self.backend, &self.reads, &self.wake);
+        self.one_time.ensure_catalog(&self.backend, &self.wake);
     }
 
     pub(in crate::missions) fn submit_one_time(&mut self) {

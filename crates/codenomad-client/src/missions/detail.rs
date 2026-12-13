@@ -210,6 +210,8 @@ pub struct EditConfiguration {
     pub parent_id: Option<String>,
     pub status: String,
     pub in_progress: bool,
+    #[serde(default)]
+    pub has_enabled_rule: bool,
     pub launch: Option<super::CalendarLaunch>,
 }
 

@@ -191,16 +191,11 @@ impl OneTimeController {
         if !self.prefs_loaded && !self.prefs_loading {
             self.load_prefs(backend, reads, wake);
         }
+        if !self.catalog_failed && self.form_mut().is_some_and(|draft| draft.profiles_open) {
+            self.ensure_catalog(backend, wake);
+        }
         match &mut self.mode {
-            Some(Mode::Create(draft)) => {
-                if draft.profiles_open
-                    && self.catalog.is_none()
-                    && !self.catalog_loading
-                    && !self.catalog_failed
-                {
-                    self.ensure_catalog(backend, reads, wake);
-                }
-            }
+            Some(Mode::Create(_)) => {}
             Some(Mode::Edit(draft)) => {
                 if !draft.bodies_ready && !draft.loading_bodies && draft.needs_reload {
                     if draft.project_id.is_empty()
@@ -358,6 +353,8 @@ impl OneTimeController {
         let draft = EditDraft {
             form,
             initial_title: title.to_owned(),
+            initial_template: template,
+            initial_profiles: None,
             initial: None,
             coordinator: String::new(),
             project_id: project_id.to_owned(),
@@ -534,7 +531,7 @@ impl OneTimeController {
         false
     }
 
-    pub(super) fn ensure_catalog(&mut self, backend: &Backend, _reads: &Reads, wake: &Wake) {
+    pub(super) fn ensure_catalog(&mut self, backend: &Backend, wake: &Wake) {
         if self.catalog.is_some() || self.catalog_loading {
             return;
         }

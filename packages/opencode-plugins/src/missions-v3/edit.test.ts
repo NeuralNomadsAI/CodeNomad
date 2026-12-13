@@ -15,6 +15,13 @@ it("enabling a migrated calendar restores its missing conversation before regist
     const saved = await h.callRpc("update", { missionID: m.id, scheduleEnabled: true })
     assert.ok(saved.sessionID && saved.sessionID !== sessionID)
     assert.equal(h.automations.get(saved.schedules[0].automationID)?.sessionID, saved.sessionID)
+    const draft = await h.callRpc("create", { title: "Imported", objective: "Check", start: false })
+    const original = [...h.storageData.keys()].find(k => k.endsWith(`/${draft.id}`))!
+    const { sessionID: oldID, ...withoutSession } = h.storageData.get(original) as Record<string, string>
+    h.storageData.set(original, withoutSession)
+    const converted = await h.callRpc("update", { missionID: draft.id, scheduleEnabled: true, schedules: saved.schedules })
+    assert.ok(converted.sessionID && converted.sessionID !== oldID)
+    assert.equal(h.automations.get(converted.schedules[0].automationID)?.sessionID, converted.sessionID)
   } finally { await h.dispose() }
 })
 

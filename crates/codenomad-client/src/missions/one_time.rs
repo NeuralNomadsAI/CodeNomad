@@ -171,7 +171,7 @@ impl UpdateMissionRequest {
             return Err("invalid Mission update identity".into());
         }
         if self.title.as_deref().is_some_and(|s| {
-            s.trim().is_empty() || s.chars().count() > 160 || s.contains(['\r', '\n'])
+            s.trim().is_empty() || s.encode_utf16().count() > 160 || s.contains(['\r', '\n'])
         }) || self
             .parent_id
             .as_ref()
@@ -187,7 +187,7 @@ impl UpdateMissionRequest {
             profiles.validate_for_template(template)?;
         }
         let objective = self.objective.trim();
-        let len = objective.chars().count();
+        let len = objective.encode_utf16().count();
         if len == 0 || len > MISSION_OBJECTIVE_MAX {
             return Err("invalid Mission objective".into());
         }
