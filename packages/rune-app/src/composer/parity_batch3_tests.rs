@@ -628,6 +628,10 @@ fn ba67_more_actions_menu_exposes_checkbox_voice_modes_and_solid_icons() {
 #[test]
 fn ba73_thinking_menu_renders_40px_rows_and_blue_checkmark_on_current_value() {
     let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    rt.state
+        .composer
+        .picker
+        .bind(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
     let (ui, jobs_rx, _confirm) = sample_agent_ui();
     rt.update(|s, _| s.agent = Some(ui));
     rt.frame(0.02);

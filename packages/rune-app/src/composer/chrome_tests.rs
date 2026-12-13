@@ -1166,6 +1166,9 @@ fn co8_co9_four_selectors_uniform_active_style_and_no_up_arrow_in_footer() {
 #[test]
 fn thinking_inherits_only_down_the_current_session_branch() {
     let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "project-a".into();
+    s.composer.picker.bind(backend.clone());
     s.workspace = Some(crate::workspace::Ui::new());
     for (child, parent) in [("child", "root"), ("nested", "child"), ("sibling", "root")] {
         crate::workspace::fixture_session_marker(
@@ -1191,6 +1194,10 @@ fn thinking_inherits_only_down_the_current_session_branch() {
     crate::settings::set_model_thinking_selection(&mut s, "provider", "model", None);
     assert_eq!(select(&mut s, "sibling").as_deref(), Some(""));
     assert_eq!(select(&mut s, "root").as_deref(), Some("high"));
+    backend.workspace = "project-b".into();
+    s.composer.picker.bind(backend);
+    assert_eq!(select(&mut s, "child"), None);
+    assert_eq!(select(&mut s, "root"), None);
 }
 
 #[test]
@@ -1259,10 +1266,14 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
             limit: None,
         },
     ];
-    // BA29: session's last message used "low", while Owner::State remembers "high" for Claude Opus.
+    // The session has low while an obsolete model-wide entry says high.
     ui.current = Some(json!({"id": "claude-opus", "providerID": "anthropic", "variant": "low"}));
 
     let (mut rt, _cmd_rx) = chat_runtime((1280.0, 800.0));
+    rt.state
+        .composer
+        .picker
+        .bind(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
     rt.on_key =
         Some(|s, event, tx| crate::strings::with_locale("en", || crate::shell::keys(s, event, tx)));
     rt.update(|s, _| {

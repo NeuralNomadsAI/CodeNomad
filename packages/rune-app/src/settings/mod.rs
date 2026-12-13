@@ -35,23 +35,26 @@ pub(crate) fn state_loaded(s: &crate::State) -> bool {
     s.settings.shared.borrow().state_loaded()
 }
 
-fn thinking_scope(s: &crate::State) -> Option<(&str, &str)> {
+fn thinking_scope(s: &crate::State) -> Option<(&str, &str, &str)> {
     let agent = s.agent.as_ref()?;
     let session = agent.session_id();
     if session.is_empty() {
         return None;
     }
-    let server = match s.screen.launcher() {
-        Some(l) if agent.uses_connection(l.connection.as_ref()?) => l.server_id.as_deref()?,
+    let (server, project) = match s.screen.launcher() {
+        Some(l) if agent.uses_connection(l.connection.as_ref()?) => {
+            (l.server_id.as_deref()?, l.project.as_ref()?.path.as_str())
+        }
         Some(_) => return None,
-        None => s
-            .composer
-            .picker
-            .backend()
-            .and_then(|b| b.client.server_identity())
-            .unwrap_or_default(),
+        None => match s.composer.picker.backend() {
+            Some(b) if agent.uses_connection(b) => (
+                b.client.server_identity().unwrap_or(&b.base),
+                b.workspace.as_str(),
+            ),
+            _ => return None,
+        },
     };
-    Some((server, session))
+    Some((server, project, session))
 }
 
 pub(crate) fn model_thinking_selection(
@@ -59,12 +62,12 @@ pub(crate) fn model_thinking_selection(
     provider_id: &str,
     model_id: &str,
 ) -> Option<String> {
-    let (server, session) = thinking_scope(s)?;
+    let (server, project, session) = thinking_scope(s)?;
     let mut cursor = session.to_owned();
     let mut seen = std::collections::HashSet::new();
     let prefs = s.settings.shared.borrow();
     while seen.insert(cursor.clone()) {
-        let key = serde_json::to_string(&(server, &cursor, provider_id, model_id)).ok()?;
+        let key = serde_json::to_string(&(server, project, &cursor, provider_id, model_id)).ok()?;
         if let Some(value) = prefs.model_thinking_selection(&key) {
             return Some(value);
         }
@@ -83,10 +86,10 @@ pub(crate) fn set_model_thinking_selection(
     model_id: &str,
     variant: Option<&str>,
 ) {
-    let Some((server, session)) = thinking_scope(s) else {
+    let Some((server, project, session)) = thinking_scope(s) else {
         return;
     };
-    let Ok(key) = serde_json::to_string(&(server, session, provider_id, model_id)) else {
+    let Ok(key) = serde_json::to_string(&(server, project, session, provider_id, model_id)) else {
         return;
     };
     s.settings
