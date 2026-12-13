@@ -331,7 +331,8 @@ export class MissionStoreV3 {
       const writes: MissionDocV3[] = [next]
       const changedDocs: MissionDocV3[] = []
       if (!parentChanged && buildParentNode && next.parentID &&
-          (next.title !== current.title || next.objective !== current.objective || next.status !== current.status)) {
+          (next.title !== current.title || next.objective !== current.objective || next.status !== current.status ||
+            next.sessionID !== current.sessionID)) {
         const parent = await this.getUnlocked(next.parentID)
         const existing = parent?.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
         if (parent && existing) {
@@ -340,7 +341,7 @@ export class MissionStoreV3 {
           const updated = this.normalizeAndValidate({
             ...parent, revision: parent.revision + 1, updatedAt: Math.max(updatedAt, parent.updatedAt),
             nodes: recomputeNodeReadiness(parent.nodes.map(n => n !== existing ? n : {
-              ...n, title: node.title, brief: node.brief, updatedAt,
+              ...n, title: node.title, brief: node.brief, updatedAt, ...(next.sessionID ? { sessionID: next.sessionID } : {}),
               status: next.status === current.status || ["completed", "failed", "cancelled"].includes(n.status)
                 ? n.status : node.status,
             })),
@@ -371,7 +372,10 @@ export class MissionStoreV3 {
         }
         if (newParent) {
           const existing = newParent.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
-          const nextNode = buildParentNode(next, existing, newParent, updatedAt)
+          const node = buildParentNode(next, existing, newParent, updatedAt)
+          const nextNode = previous && (next.status === "idle" || next.status === "paused") &&
+            (previous.status === "completed" || previous.status === "failed")
+            ? { ...node, status: previous.status } : node
           const nextNodes = existing
             ? newParent.nodes.map(n => (n.kind === "mission" && n.childMissionID === next.id ? nextNode : n))
             : [...newParent.nodes, nextNode]
