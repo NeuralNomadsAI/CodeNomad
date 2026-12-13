@@ -439,10 +439,6 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             }
         }
 
-        #[cfg(target_arch = "wasm32")]
-        let pairing_blocked = crate::platform::pairing::required(s);
-        #[cfg(not(target_arch = "wasm32"))]
-        let pairing_blocked = false;
         let auth_blocked = auth_required || pairing_blocked;
 
         // Drain parent lookup completion and launch next queued lookup if needed.
@@ -507,7 +503,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
         }
         if !auth_blocked
             && ui.entries[index].idle_markers.parent_lookup.is_none()
-            && let (Some(backend), Some(project)) = (entry_backend, entry_project)
+            && let (Some(backend), Some(project)) = (entry_backend.as_ref(), entry_project.as_ref())
         {
             for _ in 0..2 {
                 if let Some(wake) = ui.entries[index].idle_markers.refill_pending_parents(now) {
@@ -572,7 +568,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                     ui.entries[index].idle_markers.owned_dirs_retry_backoff = 0.0;
                     changed = true;
                 }
-                Ok(None) | Err(TryRecvError::Disconnected) if still_current => {
+                Ok(None) | Err(TryRecvError::Closed) if still_current => {
                     let backoff = if ui.entries[index].idle_markers.owned_dirs_retry_backoff > 0.0 {
                         (ui.entries[index].idle_markers.owned_dirs_retry_backoff * 2.0)
                             .min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)

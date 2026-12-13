@@ -1056,7 +1056,7 @@ mod parent_index_tests {
             project_root: exact_key("/parent"),
             owned_directories: None,
             nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
-            nested_live_tabs: vec![super::NestedLiveTab {
+            nested_live_tabs: vec![super::super::NestedLiveTab {
                 tracker: &live_nested,
                 active_session: None,
                 active_has_own_input: false,
@@ -1077,7 +1077,7 @@ mod parent_index_tests {
             project_root: exact_key("/parent"),
             owned_directories: None,
             nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
-            nested_live_tabs: vec![super::NestedLiveTab {
+            nested_live_tabs: vec![super::super::NestedLiveTab {
                 tracker: &live_nested,
                 active_session: None,
                 active_has_own_input: false,
@@ -1103,7 +1103,7 @@ mod parent_index_tests {
             project_root: exact_key(r"D:\parent"),
             owned_directories: None,
             nested_open_tabs: vec![exact_key(r"D:\parent\sub-repo").unwrap()],
-            nested_live_tabs: vec![super::NestedLiveTab {
+            nested_live_tabs: vec![super::super::NestedLiveTab {
                 tracker: &wsl_nested,
                 active_session: None,
                 active_has_own_input: false,
@@ -1122,7 +1122,7 @@ mod parent_index_tests {
             project_root: exact_key(r"D:\parent"),
             owned_directories: None,
             nested_open_tabs: vec![exact_key(r"D:\parent\sub-repo").unwrap()],
-            nested_live_tabs: vec![super::NestedLiveTab {
+            nested_live_tabs: vec![super::super::NestedLiveTab {
                 tracker: &wsl_nested,
                 active_session: None,
                 active_has_own_input: false,
@@ -1189,7 +1189,7 @@ mod parent_index_tests {
             project_root: exact_key("/parent"),
             owned_directories: Some(&owned),
             nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
-            nested_live_tabs: vec![super::NestedLiveTab {
+            nested_live_tabs: vec![super::super::NestedLiveTab {
                 tracker: &child_nested,
                 active_session: None,
                 active_has_own_input: false,
