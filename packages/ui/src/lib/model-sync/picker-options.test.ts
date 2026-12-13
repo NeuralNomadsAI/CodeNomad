@@ -9,6 +9,7 @@ import {
   contextLimit,
   disclosureKey,
   formatWait,
+  isDeactivatedForPicker,
   isUnavailableForPicker,
   isVerifiedForPicker,
   remainsHiddenAfterWait,
@@ -345,5 +346,37 @@ describe('isVerifiedForPicker', () => {
     const result = resolveAutoSwitch({ providerId: 'p', modelId: 'cur' }, [current, big, verified], NOW, null, () => '')
     assert.equal(result.kind, 'switch')
     if (result.kind === 'switch') assert.equal(result.to.modelId, 'ok')
+  })
+})
+
+// ── SCR-2026-12-08-002: the deactivated gate (MS-AC-10/11/13) ────────────
+
+describe('isDeactivatedForPicker (SCR-2026-12-08-002 — deactivated gate)', () => {
+  it('flags a model carrying the deactivated flag (MS-AC-10)', () => {
+    assert.equal(isDeactivatedForPicker(model({ id: 'quiet', deactivated: true })), true)
+  })
+
+  it('leaves active and flag-less models selectable (MS-AC-11)', () => {
+    assert.equal(isDeactivatedForPicker(model({ id: 'on', deactivated: false })), false)
+    assert.equal(isDeactivatedForPicker(model({ id: 'unset' })), false)
+  })
+
+  it('composes independently with the availability gate (MS-AC-13)', () => {
+    // Available-but-deactivated: availability passes, deactivation hides it.
+    const quiet = model({ id: 'quiet', status: 'available', availability: availableAvailability(NOW), deactivated: true })
+    assert.equal(isUnavailableForPicker(quiet, NOW), false)
+    assert.equal(isDeactivatedForPicker(quiet), true)
+    // Blocked-but-active: hidden for availability reasons only.
+    const blocked = model({
+      id: 'blocked',
+      availability: unavailableAvailability('rate_limited', 'response_429', NOW),
+      deactivated: false,
+    })
+    assert.equal(isUnavailableForPicker(blocked, NOW), true)
+    assert.equal(isDeactivatedForPicker(blocked), false)
+    // Available and active: neither gate hides it.
+    const visible = model({ id: 'ok', status: 'available', availability: availableAvailability(NOW) })
+    assert.equal(isUnavailableForPicker(visible, NOW), false)
+    assert.equal(isDeactivatedForPicker(visible), false)
   })
 })

@@ -33,4 +33,12 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.bulk.selectRow": "{name} を選択",
   "settings.section.modelSync.bulk.removed": "{count} 件のモデルをリストから削除しました",
   "settings.section.modelSync.bulk.removeFailed": "モデルを削除できませんでした: {message}",
+  "settings.section.modelSync.bulk.deactivate": "選択を無効化",
+  "settings.section.modelSync.bulk.confirmDeactivate": "選択したモデル（{count} 件）を無効化しますか？再有効化するまで、モデルピッカーにも同期対象にも表示されません。",
+  "settings.section.modelSync.bulk.confirmDeactivateTitle": "無効化の確認",
+  "settings.section.modelSync.bulk.confirmDeactivateGo": "無効化",
+  "settings.section.modelSync.bulk.deactivated": "{count} 件のモデルを無効化しました",
+  "settings.section.modelSync.bulk.deactivateFailed": "モデルを無効化できませんでした: {message}",
+  "settings.section.modelSync.bulk.activated": "{count} 件のモデルを再有効化しました",
+  "settings.section.modelSync.bulk.activateFailed": "モデルを再有効化できませんでした: {message}",
 }

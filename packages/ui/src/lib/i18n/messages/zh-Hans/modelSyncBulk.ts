@@ -33,4 +33,12 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.bulk.selectRow": "选择 {name}",
   "settings.section.modelSync.bulk.removed": "已从列表中移除 {count} 个模型",
   "settings.section.modelSync.bulk.removeFailed": "无法移除模型：{message}",
+  "settings.section.modelSync.bulk.deactivate": "停用所选",
+  "settings.section.modelSync.bulk.confirmDeactivate": "停用所选模型（{count} 个）？在重新启用之前，它们将继续在模型选择器和同步中隐藏。",
+  "settings.section.modelSync.bulk.confirmDeactivateTitle": "确认停用",
+  "settings.section.modelSync.bulk.confirmDeactivateGo": "停用",
+  "settings.section.modelSync.bulk.deactivated": "已停用 {count} 个模型",
+  "settings.section.modelSync.bulk.deactivateFailed": "无法停用模型：{message}",
+  "settings.section.modelSync.bulk.activated": "已重新启用 {count} 个模型",
+  "settings.section.modelSync.bulk.activateFailed": "无法重新启用模型：{message}",
 }

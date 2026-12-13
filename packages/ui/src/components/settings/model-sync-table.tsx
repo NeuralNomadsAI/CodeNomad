@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucid
 
 import { useI18n } from "../../lib/i18n"
 import type { ProviderGroup, SyncedModelRow } from "../../lib/model-sync/filter-models"
+import type { ModelSyncRowPendingAction } from "./model-sync-controller"
 import type { GroupCollapse } from "./model-sync-group-collapse"
 import { ModelSyncRow } from "./model-sync-row"
 
@@ -32,6 +33,14 @@ export interface ModelSyncTableProps {
   onToggleAll: () => void
   onOpenDetails: (model: SyncedModelRow) => void
   onTestModel: (model: SyncedModelRow) => void
+  /** Provider scoping (SCR-2026-12-08-002, D-2): header checkbox state/toggle. */
+  isProviderSelected: (providerId: string) => boolean
+  onToggleProvider: (providerId: string) => void
+  /** Soft-disable state/toggle per row (SCR-2026-12-08-002, D-1). */
+  isDeactivated: (model: SyncedModelRow) => boolean
+  onToggleDeactivated: (model: SyncedModelRow) => void
+  /** Which row action (test/toggle) is currently running on a row, if any. */
+  isRowActionPending: (model: SyncedModelRow, action: ModelSyncRowPendingAction) => boolean
 }
 
 /** Model Status table: provider groups (collapsible) of selectable model rows. */
@@ -47,14 +56,13 @@ export const ModelSyncTable: Component<ModelSyncTableProps> = (props) => {
           <button
             type="button"
             class="selector-button selector-button-tertiary text-xs model-sync-groups-toggle-all"
+            title={t(props.collapse.allCollapsed() ? "settings.section.modelSync.group.expandAll" : "settings.section.modelSync.group.collapseAll")}
+            aria-label={t(props.collapse.allCollapsed() ? "settings.section.modelSync.group.expandAll" : "settings.section.modelSync.group.collapseAll")}
             onClick={props.collapse.toggleAll}
           >
-            <Show when={props.collapse.allCollapsed()} fallback={<ChevronsDownUp class="w-3 h-3" />}>
-              <ChevronsUpDown class="w-3 h-3" />
+            <Show when={props.collapse.allCollapsed()} fallback={<ChevronsDownUp class="w-3.5 h-3.5" />}>
+              <ChevronsUpDown class="w-3.5 h-3.5" />
             </Show>
-            {props.collapse.allCollapsed()
-              ? t("settings.section.modelSync.group.expandAll")
-              : t("settings.section.modelSync.group.collapseAll")}
           </button>
         </div>
       </Show>
@@ -91,6 +99,15 @@ export const ModelSyncTable: Component<ModelSyncTableProps> = (props) => {
                 <>
                   <tr class="provider-group">
                     <td colSpan={COLUMN_COUNT} class="provider-header">
+                      <input
+                        type="checkbox"
+                        class="model-sync-checkbox"
+                        aria-label={t("settings.section.modelSync.provider.selectProvider", { provider: group.providerName })}
+                        title={t("settings.section.modelSync.provider.selectProvider", { provider: group.providerName })}
+                        checked={props.isProviderSelected(group.providerId)}
+                        disabled={props.busy}
+                        onChange={() => props.onToggleProvider(group.providerId)}
+                      />
                       <button
                         type="button"
                         class="model-sync-group-toggle"
@@ -118,9 +135,13 @@ export const ModelSyncTable: Component<ModelSyncTableProps> = (props) => {
                           model={model}
                           selected={props.isSelected(model)}
                           busy={props.busy}
+                          deactivated={props.isDeactivated(model)}
+                          testPending={props.isRowActionPending(model, "test")}
+                          togglePending={props.isRowActionPending(model, "toggle")}
                           onToggleSelected={() => props.onToggleRow(model)}
                           onOpenDetails={() => props.onOpenDetails(model)}
                           onTest={() => props.onTestModel(model)}
+                          onToggleDeactivated={() => props.onToggleDeactivated(model)}
                         />
                       )}
                     </For>

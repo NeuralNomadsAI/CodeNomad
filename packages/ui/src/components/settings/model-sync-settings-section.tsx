@@ -1,5 +1,5 @@
 import { Show, createMemo, createSignal, type Component } from "solid-js"
-import { Terminal } from "lucide-solid"
+import { FilterX, Terminal } from "lucide-solid"
 
 import { useI18n } from "../../lib/i18n"
 import { rowKey, type SyncedModelRow } from "../../lib/model-sync/filter-models"
@@ -46,6 +46,7 @@ export const ModelSyncSettingsSection: Component = () => {
     <div class="settings-section-stack">
       <ModelSyncSyncCard
         status={sync.status()}
+        pendingAction={sync.pendingAction()}
         lastSync={sync.lastSync()}
         error={sync.error()}
         testSummary={sync.testSummary()}
@@ -85,13 +86,15 @@ export const ModelSyncSettingsSection: Component = () => {
             onToggleErrorType={filters.toggleErrorType}
           />
 
-          {/* Bulk actions for the selected rows: test, or remove from the list */}
+          {/* Bulk actions for the selected rows: test, deactivate, or remove */}
           <ModelSyncBulkBar
             selectedCount={sync.selection().size}
             hiddenSelectedCount={hiddenSelectedCount()}
             busy={sync.isBusy()}
+            pendingAction={sync.pendingAction()}
             onTestSelected={() => void sync.testSelected()}
             onRemoveSelected={() => void sync.removeSelected()}
+            onDeactivateSelected={() => void sync.deactivateSelection()}
             onClearSelection={sync.clearSelection}
           />
 
@@ -116,6 +119,11 @@ export const ModelSyncSettingsSection: Component = () => {
               onToggleAll={() => sync.toggleRows(filters.visibleModels())}
               onOpenDetails={setDetailsRow}
               onTestModel={(model) => void sync.testSingleModel(model)}
+              isProviderSelected={sync.isProviderSelected}
+              onToggleProvider={sync.toggleProvider}
+              isDeactivated={sync.isDeactivated}
+              onToggleDeactivated={(model) => void sync.toggleModelDeactivated(model)}
+              isRowActionPending={sync.isRowActionPending}
             />
           </Show>
 
@@ -124,8 +132,13 @@ export const ModelSyncSettingsSection: Component = () => {
           <Show when={models().length > 0 && filters.visibleModels().length === 0}>
             <div class="settings-sync-status">
               <span class="text-muted-foreground">{t("settings.section.modelSync.noResults")}</span>
-              <button class="selector-button selector-button-tertiary text-xs" onClick={filters.clearFilters}>
-                {t("settings.section.modelSync.clearAllFilters")}
+              <button
+                class="selector-button selector-button-tertiary text-xs"
+                title={t("settings.section.modelSync.clearAllFilters")}
+                aria-label={t("settings.section.modelSync.clearAllFilters")}
+                onClick={filters.clearFilters}
+              >
+                <FilterX class="w-3.5 h-3.5" />
               </button>
             </div>
           </Show>

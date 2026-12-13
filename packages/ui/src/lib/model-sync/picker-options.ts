@@ -33,6 +33,8 @@ export interface PickerModelLike {
   availability?: ModelAvailability
   verifiedAt?: number
   installedLocally?: boolean
+  /** SCR-2026-12-08-002: the user soft-disabled this model (reversible, persisted server-side). */
+  deactivated?: boolean
   limit?: { context?: number }
   providerName?: string
 }
@@ -58,6 +60,20 @@ export function pickerAvailability(model: PickerModelLike, checkedAt = 0): Model
 /** The single picker gate: true means the model is absent from options. */
 export function isUnavailableForPicker(model: PickerModelLike, checkedAt = 0): boolean {
   return blocking(pickerAvailability(model, checkedAt))
+}
+
+/**
+ * The deactivation gate (SCR-2026-12-08-002, D-3): a model the user quieted
+ * is absent from the picker regardless of its availability — an
+ * available-but-deactivated model stays hidden (MS-AC-13). Independent of
+ * the availability gate above and of the removed-models filter, which the
+ * provider fetch applies upstream (`session-api.ts` / `fetchProviders`);
+ * a model is offered only when NOT removed AND NOT deactivated AND it
+ * passes availability. Setting this flag requires no rebuild of the cache:
+ * the server persists the set and the picker refetches on toggle.
+ */
+export function isDeactivatedForPicker(model: Pick<PickerModelLike, 'deactivated'>): boolean {
+  return model.deactivated === true
 }
 
 /** The server's marker for an embedding model, which cannot answer a chat prompt. */

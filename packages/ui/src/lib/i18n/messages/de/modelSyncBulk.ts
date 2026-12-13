@@ -33,4 +33,12 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.bulk.selectRow": "{name} auswählen",
   "settings.section.modelSync.bulk.removed": "{count} Modell(e) aus der Liste entfernt",
   "settings.section.modelSync.bulk.removeFailed": "Modelle konnten nicht entfernt werden: {message}",
+  "settings.section.modelSync.bulk.deactivate": "Ausgewählte deaktivieren",
+  "settings.section.modelSync.bulk.confirmDeactivate": "{count} ausgewählte(s) Modell(e) deaktivieren? Sie bleiben im Modell-Picker ausgeblendet und außerhalb der Synchronisierung, bis Sie sie wieder aktivieren.",
+  "settings.section.modelSync.bulk.confirmDeactivateTitle": "Deaktivierung bestätigen",
+  "settings.section.modelSync.bulk.confirmDeactivateGo": "Deaktivieren",
+  "settings.section.modelSync.bulk.deactivated": "{count} Modell(e) deaktiviert",
+  "settings.section.modelSync.bulk.deactivateFailed": "Modelle konnten nicht deaktiviert werden: {message}",
+  "settings.section.modelSync.bulk.activated": "{count} Modell(e) reaktiviert",
+  "settings.section.modelSync.bulk.activateFailed": "Modelle konnten nicht reaktiviert werden: {message}",
 }

@@ -98,9 +98,37 @@ export function persistRemovedModels(): void {
   }
 }
 
+// Models the user soft-disabled (SCR-2026-12-08-002). Parallel to the removed
+// list but reversible: entries stay in the cache/config and can be
+// re-activated in place. Persisted in its own file so the two sets can never
+// bleed into each other (MS-AC-12).
+const DEACTIVATED_MODELS_FILE = join(configHome(), ".config", "codenomad", "model-sync-deactivated.json")
+export const deactivatedModels = new Map<string, { reason: string; deactivatedAt: number }>()
+
+function loadDeactivatedModels(): void {
+  try {
+    if (!existsSync(DEACTIVATED_MODELS_FILE)) return
+    const parsed = JSON.parse(readFileSync(DEACTIVATED_MODELS_FILE, "utf-8")) as Record<string, { reason: string; deactivatedAt: number }>
+    for (const [key, value] of Object.entries(parsed)) deactivatedModels.set(key, value)
+  } catch (error) {
+    log.warn(`Could not read ${DEACTIVATED_MODELS_FILE}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+export function persistDeactivatedModels(): void {
+  try {
+    const dir = join(configHome(), ".config", "codenomad")
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+    writeFileSync(DEACTIVATED_MODELS_FILE, JSON.stringify(Object.fromEntries(deactivatedModels), null, 2), "utf-8")
+    log.info(`Saved ${deactivatedModels.size} deactivated model(s) to ${DEACTIVATED_MODELS_FILE}`)
+  } catch (error) {
+    log.warn(`Could not save deactivated models to ${DEACTIVATED_MODELS_FILE}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 /** Where this server process reads and writes model-sync state */
 export function getModelSyncPaths() {
-  return { home: configHome(), cacheFile: SYNC_CACHE_FILE, removedFile: REMOVED_MODELS_FILE, pid: process.pid }
+  return { home: configHome(), cacheFile: SYNC_CACHE_FILE, removedFile: REMOVED_MODELS_FILE, deactivatedFile: DEACTIVATED_MODELS_FILE, pid: process.pid }
 }
 
 export function getRemovedModels(): Array<{ key: string; reason: string; removedAt: number }> {
@@ -110,10 +138,20 @@ export function getRemovedModels(): Array<{ key: string; reason: string; removed
 // Load on module init
 loadSyncCacheFromFile()
 loadRemovedModels()
+loadDeactivatedModels()
 
 /** "providerId/modelId" keys of every model the user or a test removed. */
 export function getRemovedModelKeys(): string[] {
   return Array.from(removedModels.keys())
+}
+
+/** "providerId/modelId" keys of every model the user soft-disabled (SCR-2026-12-08-002). */
+export function getDeactivatedModelKeys(): string[] {
+  return Array.from(deactivatedModels.keys())
+}
+
+export function getDeactivatedModels(): Array<{ key: string; reason: string; deactivatedAt: number }> {
+  return Array.from(deactivatedModels.entries()).map(([key, v]) => ({ key, ...v }))
 }
 
 // Get all cached sync results (for merging into model selector)
@@ -138,4 +176,8 @@ export function clearSyncCache(): void {
   // Clearing the cache also brings back models removed after a 404/410
   removedModels.clear()
   persistRemovedModels()
+  // Mirror of the removed list: clearing the cache re-activates every
+  // soft-disabled model too (SCR-2026-12-08-002, D-1 "mirror" semantics).
+  deactivatedModels.clear()
+  persistDeactivatedModels()
 }

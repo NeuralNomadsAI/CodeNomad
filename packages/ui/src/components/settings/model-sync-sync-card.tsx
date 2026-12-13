@@ -1,12 +1,14 @@
 import { Button } from "@kobalte/core/button"
-import type { Component } from "solid-js"
-import { RefreshCw } from "lucide-solid"
+import { Show, type Component } from "solid-js"
+import { Eraser, FlaskConical, Loader2, RefreshCw } from "lucide-solid"
 
 import { useI18n } from "../../lib/i18n"
-import type { ModelSyncStatus } from "./model-sync-controller"
+import type { ModelSyncPendingAction, ModelSyncStatus } from "./model-sync-controller"
 
 export interface ModelSyncSyncCardProps {
   status: ModelSyncStatus
+  /** The in-flight action, if any — its icon button spins. */
+  pendingAction: ModelSyncPendingAction
   lastSync: number | null
   error: string | null
   testSummary: string | null
@@ -35,18 +37,37 @@ export const ModelSyncSyncCard: Component<ModelSyncSyncCardProps> = (props) => {
           <Button
             class="selector-button selector-button-primary"
             disabled={props.status === "syncing"}
+            title={t("settings.section.modelSync.syncButton")}
+            aria-label={t("settings.section.modelSync.syncButton")}
             onClick={props.onSync}
           >
-            {props.status === "syncing" ? <span class="spinner spinner-small" /> : <RefreshCw class="w-4 h-4 mr-2" />}
-            {t("settings.section.modelSync.syncButton")}
+            <Show when={props.pendingAction === "sync"} fallback={<RefreshCw class="w-4 h-4" />}>
+              <Loader2 class="w-4 h-4 animate-spin" />
+            </Show>
           </Button>
 
-          <Button class="selector-button selector-button-secondary" disabled={props.status !== "idle"} onClick={props.onTestAll}>
-            {t("settings.section.modelSync.testModelsButton")}
+          <Button
+            class="selector-button selector-button-secondary"
+            disabled={props.status !== "idle"}
+            title={t("settings.section.modelSync.testModelsButton")}
+            aria-label={t("settings.section.modelSync.testModelsButton")}
+            onClick={props.onTestAll}
+          >
+            <Show when={props.pendingAction === "testAll"} fallback={<FlaskConical class="w-4 h-4" />}>
+              <Loader2 class="w-4 h-4 animate-spin" />
+            </Show>
           </Button>
 
-          <Button class="selector-button selector-button-secondary" disabled={props.status !== "idle"} onClick={props.onClearCache}>
-            {t("settings.section.modelSync.clearCacheButton")}
+          <Button
+            class="selector-button selector-button-secondary"
+            disabled={props.status !== "idle"}
+            title={t("settings.section.modelSync.clearCacheButton")}
+            aria-label={t("settings.section.modelSync.clearCacheButton")}
+            onClick={props.onClearCache}
+          >
+            <Show when={props.pendingAction === "clear"} fallback={<Eraser class="w-4 h-4" />}>
+              <Loader2 class="w-4 h-4 animate-spin" />
+            </Show>
           </Button>
         </div>
 

@@ -60,10 +60,25 @@ export interface ModelSyncRemoveResult {
   configRemoved: number
 }
 
+/** Soft-disable result (SCR-2026-12-08-002): reversible counterpart of remove. */
+export interface ModelSyncDeactivateResult {
+  deactivated: number
+  alreadyDeactivated: number
+}
+
+export interface ModelSyncActivateResult {
+  activated: number
+  alreadyActive: number
+}
+
 export interface ModelSyncApi {
-  getCachedModels(): Promise<{ results: unknown[]; modelMap?: Record<string, unknown> }>
+  getCachedModels(): Promise<{ results: unknown[]; modelMap?: Record<string, unknown>; deactivatedKeys: string[] }>
   /** Remove models from the list for good (persisted server-side). */
   removeModels(input: { models: Array<{ providerId: string; modelId: string }> }): Promise<ModelSyncRemoveResult>
+  /** Soft-disable models: reversible, hidden from sync/test/picker (SCR-2026-12-08-002). */
+  deactivateModels(input: { models: Array<{ providerId: string; modelId: string }> }): Promise<ModelSyncDeactivateResult>
+  /** Re-enable soft-disabled models. Idempotent, like deactivate. */
+  activateModels(input: { models: Array<{ providerId: string; modelId: string }> }): Promise<ModelSyncActivateResult>
   syncModels(input: { providers: Array<{ id: string; name: string; models: Array<Record<string, unknown>> }> }): Promise<{ results: unknown[]; syncedAt: number }>
   persist(): Promise<{ success: boolean }>
   clearCache(): Promise<{ success: boolean }>
@@ -76,8 +91,8 @@ export function createModelSyncApi(options: ModelSyncApiClientOptions = {}): Mod
 
   return {
     async getCachedModels() {
-      const data = await modelSyncFetch<{ results: unknown[]; modelMap?: Record<string, unknown> }>("/api/model-sync/cached", undefined, base.fetchImpl)
-      return { results: data.results ?? [], modelMap: data.modelMap }
+      const data = await modelSyncFetch<{ results: unknown[]; modelMap?: Record<string, unknown>; deactivatedKeys?: string[] }>("/api/model-sync/cached", undefined, base.fetchImpl)
+      return { results: data.results ?? [], modelMap: data.modelMap, deactivatedKeys: Array.isArray(data.deactivatedKeys) ? data.deactivatedKeys : [] }
     },
 
     async removeModels(input) {
@@ -90,6 +105,30 @@ export function createModelSyncApi(options: ModelSyncApiClientOptions = {}): Mod
         removed: Number(data.removed ?? 0),
         alreadyRemoved: Number(data.alreadyRemoved ?? 0),
         configRemoved: Number(data.configRemoved ?? 0),
+      }
+    },
+
+    async deactivateModels(input) {
+      const data = await modelSyncFetch<Partial<ModelSyncDeactivateResult>>("/api/model-sync/deactivate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ models: input.models }),
+      }, base.fetchImpl)
+      return {
+        deactivated: Number(data.deactivated ?? 0),
+        alreadyDeactivated: Number(data.alreadyDeactivated ?? 0),
+      }
+    },
+
+    async activateModels(input) {
+      const data = await modelSyncFetch<Partial<ModelSyncActivateResult>>("/api/model-sync/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ models: input.models }),
+      }, base.fetchImpl)
+      return {
+        activated: Number(data.activated ?? 0),
+        alreadyActive: Number(data.alreadyActive ?? 0),
       }
     },
 

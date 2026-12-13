@@ -1,6 +1,6 @@
 import type { ModelAvailability } from "../../../ui/src/types/session"
 import { createLogger } from "../logger"
-import { syncAllProviders, syncProviderModels, clearSyncCache, getProviderConfigs, getCachedSyncResults, getCachedModelMap, persistSyncedModelsToConfig, applyModelTestResults, getRemovedModels, getRemovedModelKeys, removeSyncedModels, getModelSyncPaths } from "./service"
+import { syncAllProviders, syncProviderModels, clearSyncCache, getProviderConfigs, getCachedSyncResults, getCachedModelMap, persistSyncedModelsToConfig, applyModelTestResults, getRemovedModels, getRemovedModelKeys, removeSyncedModels, getDeactivatedModelKeys, getDeactivatedModels, deactivateSyncedModels, activateSyncedModels, getModelSyncPaths } from "./service"
 import { testModel, testModelsBatch, type TestModelOptions, type ModelTestResult } from "./tester"
 import type { ModelSyncResult } from "./service"
 import { buildAvailableModelsMapping, writeAvailableModelsFile } from "./available-models"
@@ -59,6 +59,21 @@ export interface RemoveModelsResponse {
   removed: number
   alreadyRemoved: number
   configRemoved: number
+}
+
+/** Soft-disable (SCR-2026-12-08-002): same body shape as remove, reversible. */
+export interface DeactivateModelsRequest {
+  models: Array<{ providerId: string; modelId: string }>
+}
+
+export interface DeactivateModelsResponse {
+  deactivated: number
+  alreadyDeactivated: number
+}
+
+export interface ActivateModelsResponse {
+  activated: number
+  alreadyActive: number
 }
 
 export interface ProviderConfigsResponse {
@@ -171,6 +186,50 @@ export async function handleRemoveModels(request: Request): Promise<Response> {
   }
 }
 
+/** Shared body validation for the activate/deactivate toggles (C-1 idempotent). */
+function parseToggleModels(body: unknown): { providerId: string; modelId: string }[] | null {
+  const models = (body as Partial<DeactivateModelsRequest> | null)?.models
+  if (!Array.isArray(models) || models.length === 0) return null
+  if (models.some((m) => typeof m?.providerId !== "string" || typeof m?.modelId !== "string" || !m.providerId || !m.modelId)) return null
+  return models
+}
+
+// Soft-disable models (persisted; reversible — distinct from `remove`)
+export async function handleDeactivateModels(request: Request): Promise<Response> {
+  try {
+    const body = (await request.json().catch(() => null)) as Partial<DeactivateModelsRequest> | null
+    const models = parseToggleModels(body)
+    if (!models) {
+      return Response.json({ error: "models must be a non-empty array of { providerId, modelId }" }, { status: 400 })
+    }
+    const result: DeactivateModelsResponse = deactivateSyncedModels(models)
+    log.info(`Deactivate models: ${result.deactivated} deactivated, ${result.alreadyDeactivated} already deactivated`)
+    return Response.json(result)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Deactivate failed"
+    log.error("Deactivate models failed: " + message)
+    return Response.json({ error: message }, { status: 500 })
+  }
+}
+
+// Re-enable soft-disabled models (persisted; idempotent)
+export async function handleActivateModels(request: Request): Promise<Response> {
+  try {
+    const body = (await request.json().catch(() => null)) as Partial<DeactivateModelsRequest> | null
+    const models = parseToggleModels(body)
+    if (!models) {
+      return Response.json({ error: "models must be a non-empty array of { providerId, modelId }" }, { status: 400 })
+    }
+    const result: ActivateModelsResponse = activateSyncedModels(models)
+    log.info(`Activate models: ${result.activated} activated, ${result.alreadyActive} already active`)
+    return Response.json(result)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Activate failed"
+    log.error("Activate models failed: " + message)
+    return Response.json({ error: message }, { status: 500 })
+  }
+}
+
 // Get provider configs
 export async function handleGetProviderConfigs(): Promise<Response> {
   const providers = getProviderConfigs()
@@ -208,7 +267,9 @@ export async function handleGetCachedSync(): Promise<Response> {
     }
   }
   // `removed` lets the model picker hide models the engine's own catalog still lists.
-  return Response.json({ results, modelMap: flatMap, removed: getRemovedModelKeys() })
+  // `deactivatedKeys` is its soft counterpart (SCR-2026-12-08-002): the picker hides
+  // these too, until the user re-activates them in place.
+  return Response.json({ results, modelMap: flatMap, removed: getRemovedModelKeys(), deactivatedKeys: getDeactivatedModelKeys() })
 }
 
 // Persist synced models to opencode.json config
@@ -260,6 +321,21 @@ export async function handleModelSyncRoutes(request: Request, path: string): Pro
   // POST /api/model-sync/remove - remove models from the list (persisted)
   if (method === "POST" && path === "/api/model-sync/remove") {
     return handleRemoveModels(request)
+  }
+
+  // POST /api/model-sync/deactivate - soft-disable models (persisted, reversible)
+  if (method === "POST" && path === "/api/model-sync/deactivate") {
+    return handleDeactivateModels(request)
+  }
+
+  // POST /api/model-sync/activate - re-enable soft-disabled models (persisted)
+  if (method === "POST" && path === "/api/model-sync/activate") {
+    return handleActivateModels(request)
+  }
+
+  // GET /api/model-sync/deactivated - soft-disabled models, plus where state is stored
+  if (method === "GET" && path === "/api/model-sync/deactivated") {
+    return Response.json({ ...getModelSyncPaths(), deactivated: getDeactivatedModels() })
   }
 
   // GET /api/model-sync/available - only the models whose latest test succeeded, per provider

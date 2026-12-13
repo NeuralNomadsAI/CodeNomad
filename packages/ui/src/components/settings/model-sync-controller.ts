@@ -15,6 +15,12 @@ import {
 
 export type ModelSyncStatus = "idle" | "syncing" | "testing" | "syncComplete" | "syncError"
 
+/** Which panel-level action is currently running (drives the spinning icon). */
+export type ModelSyncPendingAction = "sync" | "testAll" | "test" | "deactivate" | "remove" | "clear" | null
+
+/** Which per-row action is running on a row (drives that row's spinning icon). */
+export type ModelSyncRowPendingAction = "test" | "toggle"
+
 export interface ModelSyncControllerOptions {
   models: Accessor<SyncedModelRow[]>
   setModels: Setter<SyncedModelRow[]>
@@ -39,11 +45,21 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
   const api: ModelSyncApi = createModelSyncApi({ fetchImpl: (input, init) => fetch(input, init) })
 
   const [status, setStatus] = createSignal<ModelSyncStatus>("idle")
+  // In-flight action tracking for the icon buttons' spinner state. Distinct
+  // from `status` (busy/idle): this names WHICH button is working.
+  const [pendingAction, setPendingAction] = createSignal<ModelSyncPendingAction>(null)
+  const [pendingRowAction, setPendingRowAction] = createSignal<{ key: string; action: ModelSyncRowPendingAction } | null>(null)
   const [lastSync, setLastSync] = createSignal<number | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [testSummary, setTestSummary] = createSignal<string | null>(null)
   // Row selection (keys survive poll refreshes) for bulk test / remove.
   const [selection, setSelection] = createSignal<Selection>(EMPTY_SELECTION)
+  // Provider selection (SCR-2026-12-08-002, D-2): scopes Sync/Test to the
+  // checked provider groups; empty = all providers (MS-AC-3).
+  const [selectedProviderIds, setSelectedProviderIds] = createSignal<ReadonlySet<string>>(new Set())
+  // Soft-disabled models (SCR-2026-12-08-002): server-persisted keys
+  // ("providerId/modelId") mirrored here so rows can badge + toggle.
+  const [deactivatedKeys, setDeactivatedKeys] = createSignal<ReadonlySet<string>>(new Set())
   // Providers whose sync returned no models. They have no rows, so without this
   // they would silently disappear from the table.
   const [emptyProviders, setEmptyProviders] = createSignal<EmptyProviderNote[]>([], {
@@ -57,6 +73,13 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
   createEffect(() => {
     const rows = models()
     setSelection((current) => pruneSelection(current, rows))
+    // Drop provider selections for providers that no longer have rows.
+    setSelectedProviderIds((current) => {
+      if (current.size === 0) return current
+      const live = new Set(rows.map((r) => r.providerId))
+      const next = new Set([...current].filter((id) => live.has(id)))
+      return next.size === current.size ? current : next
+    })
   })
 
   const rowsSignature = (rows: SyncedModelRow[]) =>
@@ -70,6 +93,7 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
   const loadCached = async () => {
     try {
       const data = await api.getCachedModels()
+      setDeactivatedKeys(new Set(Array.isArray(data.deactivatedKeys) ? data.deactivatedKeys : []))
       const cachedRows = rowsFromSyncResults(data.results)
       setEmptyProviders(emptyProviderNotes(data.results))
       if (cachedRows.length > 0) {
@@ -93,11 +117,25 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
   })
 
   const syncModels = async () => {
+    // Resolve the provider scope BEFORE clearing the rows (names come from
+    // the current table). D-2: checked providers sync only themselves; an
+    // empty selection syncs every provider (MS-AC-2/MS-AC-3). A scoped sync
+    // replaces the table with that subset until the idle poll reloads the
+    // full cache (~5s) — the poll is the source of truth.
+    const providerIds = Array.from(selectedProviderIds())
+    const providers = providerIds.length === 0
+      ? []
+      : providerIds.map((id) => ({
+          id,
+          name: models().find((m) => m.providerId === id)?.providerName ?? id,
+          models: [],
+        }))
     setStatus("syncing")
+    setPendingAction("sync")
     setError(null)
     setModels([])
     try {
-      const data = await api.syncModels({ providers: [] })
+      const data = await api.syncModels({ providers })
       const syncedRows = rowsFromSyncResults(data.results)
       setEmptyProviders(emptyProviderNotes(data.results))
       setModels(syncedRows)
@@ -120,15 +158,23 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
       setStatus("syncError")
       setError((e as Error).message || t("settings.section.modelSync.syncError"))
       setTimeout(() => setStatus("idle"), 3000)
+    } finally {
+      setPendingAction(null)
     }
   }
 
   const clearCache = async () => {
+    setPendingAction("clear")
     try {
       await api.clearCache()
       setLastSync(Date.now())
+      // The server clears the deactivated set with the cache (mirrors removed);
+      // refresh the local mirror so row badges follow immediately.
+      void loadCached()
     } catch (e: unknown) {
       setError((e as Error).message || t("settings.section.modelSync.clearCacheFailed"))
+    } finally {
+      setPendingAction(null)
     }
   }
 
@@ -146,9 +192,19 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
   // an explicit selection (including free-tier) still runs.
   const testModels = async (targets?: SyncedModelRow[]) => {
     const snapshot = models()
-    const toTest = targets ?? snapshot.filter((m) => !m.freeTier)
+    // D-2 scoping for the default (no explicit targets) Test: only the
+    // checked providers' models; empty selection tests everything.
+    // Free-tier rows stay skipped by default in both cases.
+    const providerIds = selectedProviderIds()
+    const pool = targets
+      ? snapshot
+      : providerIds.size > 0
+        ? snapshot.filter((m) => providerIds.has(m.providerId))
+        : snapshot
+    const toTest = targets ?? pool.filter((m) => !m.freeTier)
     if (toTest.length === 0) return
     setStatus("testing")
+    setPendingAction(targets ? "test" : "testAll")
     setError(null)
     setTestSummary(null)
     const testKeys = new Set(toTest.map((m) => rowKey(m.providerId, m.modelId)))
@@ -203,6 +259,7 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
       setError(t("settings.section.modelSync.testFailed", { message: failureMessage(e) }))
     } finally {
       setStatus("idle")
+      setPendingAction(null)
     }
   }
 
@@ -214,6 +271,7 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
     const targets = selectedRows(selection(), models())
     if (targets.length === 0) return
     setStatus("testing") // reuse the busy state: disables the other actions
+    setPendingAction("remove")
     setError(null)
     setTestSummary(null)
     try {
@@ -232,13 +290,84 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
       setError(t("settings.section.modelSync.bulk.removeFailed", { message: failureMessage(e) }))
     } finally {
       setStatus("idle")
+      setPendingAction(null)
     }
+  }
+
+  // ---- Soft-disable (SCR-2026-12-08-002) -----------------------------------
+  // The local mirror of the server's deactivated set; rows badge/toggle from
+  // it. Server state is the source of truth — every change goes through the
+  // idempotent routes and is then mirrored here + broadcast to the picker.
+
+  const isDeactivated = (model: SyncedModelRow) => deactivatedKeys().has(rowKey(model.providerId, model.modelId))
+
+  const setModelsDeactivated = async (targets: SyncedModelRow[], deactivated: boolean, pendingRowKey?: string) => {
+    if (targets.length === 0) return
+    setStatus("testing") // reuse the busy state: disables the other actions
+    // Spinner target: the clicked row's toggle, or the bulk-bar Deactivate button.
+    if (pendingRowKey) setPendingRowAction({ key: pendingRowKey, action: "toggle" })
+    else setPendingAction("deactivate")
+    setError(null)
+    setTestSummary(null)
+    try {
+      const modelsArg = targets.map((m) => ({ providerId: m.providerId, modelId: m.modelId }))
+      let summary: string
+      if (deactivated) {
+        const result = await api.deactivateModels({ models: modelsArg })
+        summary = t("settings.section.modelSync.bulk.deactivated", { count: result.deactivated + result.alreadyDeactivated })
+      } else {
+        const result = await api.activateModels({ models: modelsArg })
+        summary = t("settings.section.modelSync.bulk.activated", { count: result.activated + result.alreadyActive })
+      }
+      setDeactivatedKeys((current) => {
+        const next = new Set<string>(current)
+        for (const m of targets) {
+          const key = rowKey(m.providerId, m.modelId)
+          if (deactivated) next.add(key)
+          else next.delete(key)
+        }
+        return next
+      })
+      setTestSummary(summary)
+      // Picker refetches /cached and rebuilds its gate (MS-AC-10/MS-AC-11)
+      notifySyncComplete()
+    } catch (e: unknown) {
+      setError(t(deactivated ? "settings.section.modelSync.bulk.deactivateFailed" : "settings.section.modelSync.bulk.activateFailed", { message: failureMessage(e) }))
+    } finally {
+      setStatus("idle")
+      setPendingAction(null)
+      setPendingRowAction(null)
+    }
+  }
+
+  /** Per-row toggle (MS-AC-4): deactivate when active, re-activate when quieted (C-3). */
+  const toggleModelDeactivated = async (model: SyncedModelRow) => {
+    await setModelsDeactivated([model], !isDeactivated(model), rowKey(model.providerId, model.modelId))
+  }
+
+  /**
+   * Bulk-bar "Deactivate" (MS-AC-6/8): the union of the selected rows and
+   * every model of the provider-checked groups (D-3 group scope).
+   */
+  const deactivateSelection = async () => {
+    const targets = new Map<string, SyncedModelRow>()
+    for (const row of selectedRows(selection(), models())) {
+      targets.set(rowKey(row.providerId, row.modelId), row)
+    }
+    const providerIds = selectedProviderIds()
+    if (providerIds.size > 0) {
+      for (const row of models()) {
+        if (providerIds.has(row.providerId)) targets.set(rowKey(row.providerId, row.modelId), row)
+      }
+    }
+    await setModelsDeactivated([...targets.values()], true)
   }
 
   // Test a single model by provider/model ID. "unknown" rows are testable —
   // that is exactly the state we want to resolve.
   const testSingleModel = async (model: SyncedModelRow) => {
     setStatus("testing")
+    setPendingRowAction({ key: rowKey(model.providerId, model.modelId), action: "test" })
     setError(null)
     try {
       await api.testModel({ providerId: model.providerId, modelId: model.modelId, timeoutMs: TEST_TIMEOUT_MS })
@@ -250,6 +379,7 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
       setError(t("settings.section.modelSync.testFailed", { message: failureMessage(e) }))
     } finally {
       setStatus("idle")
+      setPendingRowAction(null)
     }
   }
 
@@ -260,6 +390,10 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
     testSummary,
     emptyProviders,
     isBusy,
+    // Icon-button spinner state: which action (panel- or row-level) is running.
+    pendingAction,
+    isRowActionPending: (model: SyncedModelRow, action: ModelSyncRowPendingAction) =>
+      pendingRowAction()?.key === rowKey(model.providerId, model.modelId) && pendingRowAction()?.action === action,
     selection,
     syncModels,
     clearCache,
@@ -272,6 +406,22 @@ export function createModelSyncController(options: ModelSyncControllerOptions) {
       setSelection((current) => toggleKey(current, rowKey(model.providerId, model.modelId))),
     toggleRows: (rows: readonly SyncedModelRow[]) => setSelection((current) => toggleRows(current, rows)),
     clearSelection: () => setSelection(EMPTY_SELECTION),
+    // Provider scoping (D-2)
+    selectedProviderIds,
+    isProviderSelected: (providerId: string) => selectedProviderIds().has(providerId),
+    toggleProvider: (providerId: string) =>
+      setSelectedProviderIds((current) => {
+        const next = new Set(current)
+        if (next.has(providerId)) next.delete(providerId)
+        else next.add(providerId)
+        return next
+      }),
+    clearProviderSelection: () => setSelectedProviderIds(new Set<string>()),
+    // Soft-disable (SCR-2026-12-08-002)
+    deactivatedKeys,
+    isDeactivated,
+    toggleModelDeactivated,
+    deactivateSelection,
   }
 }
 

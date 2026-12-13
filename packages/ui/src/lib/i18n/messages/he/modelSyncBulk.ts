@@ -33,4 +33,12 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.bulk.selectRow": "בחר {name}",
   "settings.section.modelSync.bulk.removed": "הוסרו {count} דגמים מהרשימה",
   "settings.section.modelSync.bulk.removeFailed": "לא ניתן היה להסיר דגמים: {message}",
+  "settings.section.modelSync.bulk.deactivate": "השבת את הנבחרים",
+  "settings.section.modelSync.bulk.confirmDeactivate": "להשבית {count} דגמים נבחרים? הם יוסתרו מבורר הדגמים ומהסנכרון עד שתפעיל אותם מחדש.",
+  "settings.section.modelSync.bulk.confirmDeactivateTitle": "אישור השבתה",
+  "settings.section.modelSync.bulk.confirmDeactivateGo": "השבת",
+  "settings.section.modelSync.bulk.deactivated": "הושבתו {count} דגמים",
+  "settings.section.modelSync.bulk.deactivateFailed": "לא ניתן היה להשבית דגמים: {message}",
+  "settings.section.modelSync.bulk.activated": "הופעלו מחדש {count} דגמים",
+  "settings.section.modelSync.bulk.activateFailed": "לא ניתן היה להפעיל מחדש דגמים: {message}",
 }

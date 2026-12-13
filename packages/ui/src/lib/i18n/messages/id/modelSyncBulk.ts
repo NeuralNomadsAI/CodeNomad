@@ -33,4 +33,12 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.bulk.selectRow": "Pilih {name}",
   "settings.section.modelSync.bulk.removed": "{count} model dihapus dari daftar",
   "settings.section.modelSync.bulk.removeFailed": "Tidak dapat menghapus model: {message}",
+  "settings.section.modelSync.bulk.deactivate": "Nonaktifkan yang dipilih",
+  "settings.section.modelSync.bulk.confirmDeactivate": "Nonaktifkan {count} model yang dipilih? Model akan tetap tersembunyi dari pemilih model dan di luar sinkronisasi hingga Anda mengaktifkannya kembali.",
+  "settings.section.modelSync.bulk.confirmDeactivateTitle": "Konfirmasi penonaktifan",
+  "settings.section.modelSync.bulk.confirmDeactivateGo": "Nonaktifkan",
+  "settings.section.modelSync.bulk.deactivated": "Berhasil menonaktifkan {count} model",
+  "settings.section.modelSync.bulk.deactivateFailed": "Tidak dapat menonaktifkan model: {message}",
+  "settings.section.modelSync.bulk.activated": "Berhasil mengaktifkan kembali {count} model",
+  "settings.section.modelSync.bulk.activateFailed": "Tidak dapat mengaktifkan kembali model: {message}",
 }

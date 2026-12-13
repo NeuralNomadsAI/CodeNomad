@@ -33,4 +33,12 @@ export const modelSyncBulkMessages = {
   "settings.section.modelSync.bulk.selectRow": "{name} चयन गर्नुहोस्",
   "settings.section.modelSync.bulk.removed": "{count} मोडेल सूचीबाट हटाइयो",
   "settings.section.modelSync.bulk.removeFailed": "मोडेल हटाउन सकिएन: {message}",
+  "settings.section.modelSync.bulk.deactivate": "चयन गरिएका निष्क्रिय गर्नुहोस्",
+  "settings.section.modelSync.bulk.confirmDeactivate": "चयन गरिएका {count} मोडेलहरू निष्क्रिय गर्ने? तपाईं पुनः सक्रिय नगरेसम्म तिनीहरू मोडेल चयनकर्ता र सिंकबाट लुकेर रहनेछन्।",
+  "settings.section.modelSync.bulk.confirmDeactivateTitle": "निष्क्रियता पुष्टि गर्नुहोस्",
+  "settings.section.modelSync.bulk.confirmDeactivateGo": "निष्क्रिय गर्नुहोस्",
+  "settings.section.modelSync.bulk.deactivated": "{count} मोडेलहरू निष्क्रिय गरियो",
+  "settings.section.modelSync.bulk.deactivateFailed": "मोडेलहरू निष्क्रिय गर्न सकिएन: {message}",
+  "settings.section.modelSync.bulk.activated": "{count} मोडेलहरू पुनः सक्रिय गरियो",
+  "settings.section.modelSync.bulk.activateFailed": "मोडेलहरू पुनः सक्रिय गर्न सकिएन: {message}",
 }

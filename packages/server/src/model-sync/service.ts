@@ -14,7 +14,7 @@ import { availabilityFromLegacy, emptyAvailability, resolveAvailability } from "
 import { annotateFreeTier } from "./free-tier"
 import { PROVIDER_CONFIGS } from "./provider-configs"
 import { fetchProviderModels } from "./provider-fetch"
-import { getCachedSync, removedModels, setCachedSync, syncCache } from "./sync-store"
+import { deactivatedModels, getCachedSync, persistDeactivatedModels, removedModels, setCachedSync, syncCache } from "./sync-store"
 import type { ModelSyncResult, SyncedModel } from "./sync-types"
 
 export type { ModelSyncResult, ProviderConfig, SyncedModel } from "./sync-types"
@@ -22,6 +22,8 @@ export {
   clearSyncCache,
   getCachedModelMap,
   getCachedSyncResults,
+  getDeactivatedModelKeys,
+  getDeactivatedModels,
   getModelSyncPaths,
   getRemovedModelKeys,
   getRemovedModels,
@@ -95,6 +97,17 @@ export async function syncProviderModels(
     for (const liveModel of liveModels) {
       const key = `${providerId}/${liveModel.id}`
       if (removedModels.has(key)) continue
+      // Deactivated models are existing-but-ignored (SCR-2026-12-08-002):
+      // keep exactly what the cache last held — no live merge, no counters —
+      // so a re-sync never silently re-verifies a model the user quieted.
+      // The row stays in the result so the table can badge it and offer
+      // re-activation in place (D-1). The config loop below is untouched:
+      // a deactivated model the provider drops still surfaces as an error.
+      if (deactivatedModels.has(key)) {
+        const previous = previousMap.get(key)
+        if (previous) mergedModels.push(previous)
+        continue
+      }
       const configured = configuredMap.get(key)
       
       if (configured) {
@@ -277,4 +290,58 @@ export async function syncAllProviders(
     )
   )
   return results as ModelSyncResult[]
+}
+
+/**
+ * Soft-disable a set of synced models (SCR-2026-12-08-002, D-1/D-3).
+ *
+ * Metadata-only: the models stay in the sync cache and in opencode.json —
+ * only the persisted deactivated set (sync-store) gains their keys. The
+ * `removed` set is never touched (MS-AC-12). Idempotent (C-1): models
+ * already deactivated are reported, not re-counted or re-stamped.
+ */
+export function deactivateSyncedModels(
+  models: Array<{ providerId: string; modelId: string }>,
+): { deactivated: number; alreadyDeactivated: number } {
+  let deactivated = 0
+  let alreadyDeactivated = 0
+  const seen = new Set<string>()
+  for (const model of models) {
+    const key = `${model.providerId}/${model.modelId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (deactivatedModels.has(key)) {
+      alreadyDeactivated++
+      continue
+    }
+    deactivatedModels.set(key, { reason: "Deactivated by user", deactivatedAt: Date.now() })
+    deactivated++
+  }
+  if (deactivated > 0) persistDeactivatedModels()
+  return { deactivated, alreadyDeactivated }
+}
+
+/**
+ * Re-enable previously soft-disabled models (SCR-2026-12-08-002, D-1).
+ * Mirror of deactivateSyncedModels: metadata-only, idempotent (C-1),
+ * never touches `removedModels` or any opencode.json config.
+ */
+export function activateSyncedModels(
+  models: Array<{ providerId: string; modelId: string }>,
+): { activated: number; alreadyActive: number } {
+  let activated = 0
+  let alreadyActive = 0
+  const seen = new Set<string>()
+  for (const model of models) {
+    const key = `${model.providerId}/${model.modelId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (!deactivatedModels.delete(key)) {
+      alreadyActive++
+      continue
+    }
+    activated++
+  }
+  if (activated > 0) persistDeactivatedModels()
+  return { activated, alreadyActive }
 }
