@@ -24,11 +24,11 @@ binding CodeNomad UI configuration मा बचत हुन्छन् र �
 | कार्य | Default |
 | --- | --- |
 | command palette खोल्ने | `Mod+Shift+P` |
-| **नयाँ इन्स्ट्यान्स** (परियोजना ट्याब) / **फोल्डर खोज्नुहोस्** (तयार खाली ट्याब) | `Mod+N` |
+| **नयाँ ट्याब** (परियोजना ट्याब) / **फोल्डर खोज्नुहोस्** (तयार खाली ट्याब) | `Mod+N` |
 | app ट्याब बन्द | `Mod+W` |
 | अघिल्लो / अर्को app ट्याब | `Mod+[` / `Mod+]` |
 | app ट्याब 1–9 | `Mod+1` देखि `Mod+9` |
-| instance नाम बदल्ने (tab context) | `F2` |
+| ट्याबको नाम बदल्नुहोस् (tab context) | `F2` |
 | नयाँ सत्र | `Ctrl+Alt+N` (Windows डेस्कटप एप); `Mod+Shift+N` (ब्राउजर र अन्य डेस्कटप बिल्ड) |
 | सत्र बन्द | `Mod+Shift+W` |
 | अघिल्लो / अर्को सत्र | `Mod+Shift+[` / `Mod+Shift+]` |
@@ -78,4 +78,4 @@ Windows मा सर्टकट व्यवस्थापकले सक्
 
 IME composition मा पाठ प्रवेश प्राथमिक हुन्छ। prompt history र Escape कार्य पनि focus, picker/shell अवस्था र हालको कार्यमा निर्भर छन्; हरेक ArrowUp वा Escape सर्तरहित global कार्य हो नमान्नुहोस्। डेस्कटपमा पठाउँदा focus कुराकानीमा सर्छ, त्यसैले arrow, paging key र Space ले यसलाई scroll गर्छन्; कुनै अक्षर टाइप गर्दा त्यही अक्षरसहित कम्पोजरमा फर्किन्छ, र **इनपुटमा फोकस गर्नुहोस्** ले prompt history प्रयोग गर्नुअघि त्यहाँ फर्काउँछ।
 
-[नयाँ उदाहरण](projects.md#new-instance-launcher).
+[नयाँ ट्याब](projects.md#new-instance-launcher).

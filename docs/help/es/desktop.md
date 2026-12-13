@@ -2,7 +2,7 @@
 
 ## Ventanas, pestañas y servicio compartido {#windows-tabs}
 
-1. Usa **Nueva instancia** para abrir una pestaña vacía en la ventana actual y elige un proyecto.
+1. Usa **Nueva pestaña** para abrir una pestaña vacía en la ventana actual y elige un proyecto.
 2. Usa **Ventana → Nueva ventana** para abrir una ventana independiente: `Ctrl+Shift+N` en Windows, `Ctrl+Alt+N` en Linux o `Cmd+Option+N` en macOS.
 3. En **Configuración → Avanzado**, activa **Enfocar la ventana existente en el segundo inicio** para volver a una ventana abierta en lugar de abrir una nueva.
 

@@ -24,11 +24,11 @@ Bindings are saved in CodeNomad UI configuration and affect clients sharing that
 | Action | Default |
 | --- | --- |
 | Open command palette | `Mod+Shift+P` |
-| **New instance** (project tab) / **Browse for a folder** (ready empty tab) | `Mod+N` |
+| **New tab** (project tab) / **Browse for a folder** (ready empty tab) | `Mod+N` |
 | Close app tab | `Mod+W` |
 | Previous / next app tab | `Mod+[` / `Mod+]` |
 | App tab 1–9 | `Mod+1` through `Mod+9` |
-| Rename instance (tab context) | `F2` |
+| Rename tab (tab context) | `F2` |
 | New session | `Ctrl+Alt+N` (Windows desktop); `Mod+Shift+N` (browser and other desktop builds) |
 | Close session | `Mod+Shift+W` |
 | Previous / next session | `Mod+Shift+[` / `Mod+Shift+]` |
@@ -78,4 +78,4 @@ Digit-row and square-bracket shortcuts use physical key positions for recording,
 
 During IME composition, text entry takes precedence. Prompt history and Escape actions also depend on focus, picker/shell state and the current operation; do not assume every ArrowUp or Escape is an unconditional global action. On desktop, sending moves focus to the conversation so arrows, paging keys and Space scroll it; typing a character returns to the composer with that character, and **Focus prompt** returns there before using prompt history.
 
-[New instance](projects.md#new-instance-launcher).
+[New tab](projects.md#new-instance-launcher).

@@ -24,11 +24,11 @@ Atamalar CodeNomad arayüz yapılandırmasına kaydedilir ve bunu paylaşan iste
 | Eylem | Varsayılan |
 | --- | --- |
 | Komut paletini aç | `Mod+Shift+P` |
-| **Yeni örnek** (proje sekmesi) / **Klasör seç** (hazır boş sekme) | `Mod+N` |
+| **Yeni sekme** (proje sekmesi) / **Klasör seç** (hazır boş sekme) | `Mod+N` |
 | Uygulama sekmesini kapat | `Mod+W` |
 | Önceki / sonraki uygulama sekmesi | `Mod+[` / `Mod+]` |
 | Uygulama sekmesi 1-9 | `Mod+1`'den `Mod+9`'ye kadar |
-| Örneği yeniden adlandırın (sekme bağlamı) | `F2` |
+| Sekmeyi yeniden adlandırın (sekme bağlamı) | `F2` |
 | Yeni oturum | `Ctrl+Alt+N` (Windows masaüstü uygulaması); `Mod+Shift+N` (tarayıcı ve diğer masaüstü sürümleri) |
 | Oturumu kapat | `Mod+Shift+W` |
 | Önceki / sonraki oturum | `Mod+Shift+[` / `Mod+Shift+]` |
@@ -78,4 +78,4 @@ Rakam sırası ve köşeli parantez kısayolları AZERTY/QWERTZ dahil kayıt, y�
 
 IME birleşimi sırasında metin girişi önceliklidir. İstem geçmişi ve Escape eylemleri ayrıca odağa, seçici/Shell durumuna ve devam eden işleme bağlıdır; her ArrowUp veya Escape basışının koşulsuz genel eylem olduğunu varsaymayın. Masaüstünde gönderme odağı konuşmaya taşır; böylece oklar, sayfa tuşları ve Boşluk konuşmayı kaydırır. Bir karakter yazmak o karakterle birlikte ileti düzenleyicisine döner; **Girdiye odaklan** ise istem geçmişini kullanmadan önce odağı oraya döndürür.
 
-[Yeni instance](projects.md#new-instance-launcher).
+[Yeni sekme](projects.md#new-instance-launcher).

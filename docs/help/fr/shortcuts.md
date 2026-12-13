@@ -24,11 +24,11 @@ Les affectations sont enregistrées dans la configuration d’interface CodeNoma
 | Action | Valeur par défaut |
 | --- | --- |
 | Ouvrir la palette de commandes | `Mod+Shift+P` |
-| **Nouvelle instance** (onglet de projet) / **Parcourir les dossiers** (onglet vide et prêt) | `Mod+N` |
+| **Nouvel onglet** (onglet de projet) / **Parcourir les dossiers** (onglet vide et prêt) | `Mod+N` |
 | Fermer l’onglet de l’application | `Mod+W` |
 | Onglet d’application précédent / suivant | `Mod+[` / `Mod+]` |
 | Onglet d’application 1–9 | `Mod+1` à `Mod+9` |
-| Renommer l’instance (contexte d’onglet) | `F2` |
+| Renommer l’onglet (contexte d’onglet) | `F2` |
 | Nouvelle session | `Ctrl+Alt+N` (application de bureau Windows) ; `Mod+Shift+N` (navigateur et autres applications de bureau) |
 | Fermer la session | `Mod+Shift+W` |
 | Session précédente / suivante | `Mod+Shift+[` / `Mod+Shift+]` |
@@ -78,4 +78,4 @@ Les raccourcis de la rangée de chiffres et des crochets utilisent les positions
 
 Pendant la composition IME, la saisie de texte prime. L’historique des prompts et les actions Échap dépendent aussi du focus, de l’état du sélecteur/shell et de l’opération actuelle ; ne supposez pas qu’ArrowUp ou Échap soit toujours une action globale inconditionnelle. Sur ordinateur, l’envoi place le focus sur la conversation pour que les flèches, les touches de défilement par page et Espace la fassent défiler ; taper un caractère revient à la zone de saisie avec ce caractère, et **Activer la saisie** y revient avant d’utiliser l’historique des prompts.
 
-[Nouvelle instance](projects.md#new-instance-launcher).
+[Nouvel onglet](projects.md#new-instance-launcher).

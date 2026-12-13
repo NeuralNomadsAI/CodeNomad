@@ -4,7 +4,7 @@ Bir proje sekmesi CodeNomad'i arka uç bilgisayarındaki bir klasöre bağlar. S
 
 ## Bir proje açın {#open-project}
 
-Hiç sekme geri yüklenmediğinde veya son sekme kapandığında CodeNomad boş bir sekme gösterir. Proje sekmesinden boş sekme açmak için **Yeni instance** (`+`) veya `Ctrl/Cmd+N` kullanın. Bağlı ve hazır bir boş sekmede odak başlatıcıda metin alanı dışındaysa aynı kısayol **Klasör seç** işlemini açar. **Gözat** veya **Son sekmeler** bölümünden proje seçin. **Geçici sekme** ve **Git Deposunu Klonla** yerel sunucuyu kullanır.
+Hiç sekme geri yüklenmediğinde veya son sekme kapandığında CodeNomad boş bir sekme gösterir. Proje sekmesinden boş sekme açmak için **Yeni sekme** (`+`) veya `Ctrl/Cmd+N` kullanın. Bağlı ve hazır bir boş sekmede odak başlatıcıda metin alanı dışındaysa aynı kısayol **Klasör seç** işlemini açar. **Gözat** veya **Son sekmeler** bölümünden proje seçin. **Geçici sekme** ve **Git Deposunu Klonla** yerel sunucuyu kullanır.
 
 
 Son sekmelerde **Aç**, bu penceredeki sekmeye geçer. Yeşil **Başka bir pencerede açık** noktası, projenin sunucusunda bu pencerenin dışında bir bağlantı olduğunu gösterir. Satırı seçmek ayrı bir sekme açar.
@@ -21,7 +21,7 @@ Son kullanılanlar kısayoldur. Boş sekmenin eylem menüsü uygun olduğunda **
 
 Açık sekmeye geçme eylemi sunucusunu bekleyen sekmeyi de seçer ve başlangıçtaki boş sekmeyi kapatır.
 
-## Yeni örnek başlatıcıyı kullanın {#new-instance-launcher}
+## Yeni sekme menüsünü kullanın {#new-instance-launcher}
 
 `+`'ye uzun basın veya sağ tıklayın; Klavye odağı oradayken **Alt+Down**, **Shift+F10** veya Menü tuşunu kullanın.
 Tab aramayı açar, oklar ve Enter seçim yapar, Escape odağı `+` düğmesine döndürür.

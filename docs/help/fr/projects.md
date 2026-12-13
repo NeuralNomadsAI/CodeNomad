@@ -4,7 +4,7 @@ Un onglet de projet relie CodeNomad à un dossier sur l’ordinateur du backend.
 
 ## Ouvrir un projet {#open-project}
 
-Si aucun onglet n’est restauré ou si le dernier ferme, CodeNomad affiche un onglet vide. Depuis un projet, choisissez **Nouvelle instance** (`+`) ou `Ctrl/Cmd+N` pour en ouvrir un. Dans un onglet vide connecté et prêt, ce raccourci lance **Parcourir les dossiers** si le focus est dans le lanceur hors d’un champ de texte. Choisissez un projet dans **Parcourir** ou **Onglets récents**. **Onglet temporaire** et **Cloner un dépôt** utilisent le serveur local.
+Si aucun onglet n’est restauré ou si le dernier ferme, CodeNomad affiche un onglet vide. Depuis un projet, choisissez **Nouvel onglet** (`+`) ou `Ctrl/Cmd+N` pour en ouvrir un. Dans un onglet vide connecté et prêt, ce raccourci lance **Parcourir les dossiers** si le focus est dans le lanceur hors d’un champ de texte. Choisissez un projet dans **Parcourir** ou **Onglets récents**. **Onglet temporaire** et **Cloner un dépôt** utilisent le serveur local.
 
 Dans les onglets récents, **Ouvert** affiche l’onglet de cette fenêtre. Le point vert **Ouvert ailleurs** signale une connexion sur le serveur du projet en dehors de cette fenêtre. Cliquer sur la ligne ouvre un onglet distinct.
 
@@ -20,7 +20,7 @@ Les récents sont des raccourcis. Le menu d’actions de l’onglet vide propose
 
 L’action **Ouvert** sélectionne aussi un onglet qui attend son serveur et ferme l’onglet vide de départ.
 
-## Utiliser le lanceur de nouvelle instance {#new-instance-launcher}
+## Utiliser le menu Nouvel onglet {#new-instance-launcher}
 
 Appuyez longuement ou faites un clic droit sur `+` ; lorsque ce bouton a le focus clavier, utilisez **Alt+Down**, **Shift+F10** ou la touche Menu.
 Tab ouvre la recherche, les flèches et Entrée sélectionnent, et Échap rend le focus à `+`.

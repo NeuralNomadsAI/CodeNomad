@@ -4,7 +4,7 @@ A project tab connects CodeNomad to a folder on the backend computer. Opening a 
 
 ## Open a project {#open-project}
 
-When no tabs are restored or the last tab closes, CodeNomad shows an empty tab. From a project tab, click **New instance** (`+`) or press `Ctrl/Cmd+N` to open an empty tab. On a connected, ready empty tab, the same shortcut opens **Browse for a folder** when focus is on the launcher outside a text field. Pick a project from **Browse** or **Recent tabs**. **Temporary tab** and **Clone repository** use the local backend.
+When no tabs are restored or the last tab closes, CodeNomad shows an empty tab. From a project tab, click **New tab** (`+`) or press `Ctrl/Cmd+N` to open an empty tab. On a connected, ready empty tab, the same shortcut opens **Browse for a folder** when focus is on the launcher outside a text field. Pick a project from **Browse** or **Recent tabs**. **Temporary tab** and **Clone repository** use the local backend.
 
 In Recents, **Open** switches to a tab in this window. The green **Open elsewhere** dot marks a connection on the project’s server outside this window. Selecting the row opens a separate tab.
 
@@ -20,7 +20,7 @@ Recent entries are shortcuts. The empty tab’s project-actions menu offers **Re
 
 The **Open** action also selects a tab waiting for its server and closes the originating empty tab.
 
-## Use the new-instance launcher {#new-instance-launcher}
+## Use the new tab launcher {#new-instance-launcher}
 
 Long-press or right-click `+`; with keyboard focus there, use **Alt+Down**, **Shift+F10** or the Menu key.
 Tab searches, arrows and Enter select, and Escape returns focus to `+`.
