@@ -175,7 +175,6 @@ impl Cache {
         self.launcher_visible
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(super) fn workspace_stopped(&self, workspace_id: &str) -> bool {
         self.files
             .as_ref()
@@ -716,7 +715,7 @@ pub(super) fn status(
     agent: Option<&agent::Ui>,
 ) -> Option<rune_theme_codenomad::tabs::Status> {
     use rune_theme_codenomad::tabs::Status;
-    if agent.is_some_and(|a| !a.ids().is_empty()) {
+    if agent.is_some_and(agent::Ui::has_own_or_global_input) {
         Some(Status::Permission)
     } else if *phase == Phase::Streaming || agent.is_some_and(|a| a.online && a.running) {
         Some(Status::Working)

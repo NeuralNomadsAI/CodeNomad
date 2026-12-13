@@ -53,6 +53,7 @@ impl Tracker {
         scope: &TabScope<'_>,
         for_needs_input: bool,
     ) -> bool {
+        let mut chain_ids: Vec<String> = Vec::new();
         let mut chain_dirs: Vec<(bool, String)> = Vec::new();
         let mut visited: HashSet<String> = HashSet::new();
         let mut cur = session_id.to_owned();
@@ -63,6 +64,7 @@ impl Tracker {
             {
                 return true;
             }
+            chain_ids.push(cur.clone());
             let marker = self.sessions.get(cur.as_str());
             let dir_key = marker
                 .and_then(|m| m.directory.as_deref())
@@ -85,18 +87,25 @@ impl Tracker {
                 }
                 chain_dirs.push(dir);
             }
-            let next_parent = marker
-                .and_then(|m| m.parent_id.clone())
-                .or_else(|| {
-                    scope
-                        .backend
-                        .zip(scope.project_id)
-                        .and_then(|(b, pid)| b.client.session_parent_id(pid, &cur))
-                });
+            let next_parent = marker.and_then(|m| m.parent_id.clone()).or_else(|| {
+                scope
+                    .backend
+                    .zip(scope.project_id)
+                    .and_then(|(b, pid)| b.client.session_parent_id(pid, &cur))
+            });
             let Some(parent_id) = next_parent else {
                 break;
             };
             cur = parent_id;
+        }
+        // If a live strictly-nested tab on the same host is already tracking this session (or
+        // viewing it), defer to that tab even before worktree/service_directory metadata loads.
+        if scope.nested_live_trackers.iter().any(|(tracker, active)| {
+            chain_ids
+                .iter()
+                .any(|id| *active == Some(id.as_str()) || tracker.tracks(id))
+        }) {
+            return false;
         }
         let Some(target_dir) = chain_dirs.last() else {
             return true;
@@ -997,6 +1006,7 @@ mod parent_index_tests {
             project_root: exact_key("/parent"),
             owned_directories: None,
             nested_open_tabs: vec![(exact_key("/parent/sub-repo").unwrap(), true)],
+            nested_live_trackers: Vec::new(),
             listed_sessions: &listed,
             linked_rows: &[],
             active_session: None,
@@ -1006,11 +1016,33 @@ mod parent_index_tests {
         assert!(!tracker.any_working_in_scope(&nested_open));
         assert!(!tracker.any_needs_input_in_scope(&nested_open));
 
+        // A live nested tracker suppresses WSL/service-directory sessions even before owned_directories loads.
+        let mut wsl_parent = Tracker::default();
+        wsl_parent.observe_working("ses_wsl", Some(None), 1.0, true);
+        wsl_parent.set_directory("ses_wsl", "/mnt/d/parent/sub-repo".into());
+        wsl_parent.observe_permission_asked("ses_wsl", "perm-wsl".into(), Some(None), 1.5, true);
+        let mut wsl_nested = Tracker::default();
+        wsl_nested.observe_working("ses_wsl", Some(None), 1.0, true);
+        let wsl_scope = TabScope {
+            project_root: exact_key(r"D:\parent"),
+            owned_directories: None,
+            nested_open_tabs: vec![(exact_key(r"D:\parent\sub-repo").unwrap(), true)],
+            nested_live_trackers: vec![(&wsl_nested, None)],
+            listed_sessions: &listed,
+            linked_rows: &[],
+            active_session: None,
+            backend: None,
+            project_id: None,
+        };
+        assert!(!wsl_parent.any_working_in_scope(&wsl_scope));
+        assert!(!wsl_parent.any_needs_input_in_scope(&wsl_scope));
+
         // An unopened/stopped nested tab must not suppress permissions on the parent tab.
         let nested_unopened = TabScope {
             project_root: exact_key("/parent"),
             owned_directories: None,
             nested_open_tabs: vec![(exact_key("/parent/sub-repo").unwrap(), false)],
+            nested_live_trackers: Vec::new(),
             listed_sessions: &listed,
             linked_rows: &[],
             active_session: None,
@@ -1032,6 +1064,7 @@ mod parent_index_tests {
             project_root: exact_key("/parent"),
             owned_directories: Some(&owned),
             nested_open_tabs: Vec::new(),
+            nested_live_trackers: Vec::new(),
             listed_sessions: &listed,
             linked_rows: &[],
             active_session: None,
@@ -1050,11 +1083,14 @@ mod parent_index_tests {
         let mut child_tracker = Tracker::default();
         child_tracker.observe_working("ses_child", Some(Some("ses_root")), 3.0, true);
         child_tracker.set_directory("ses_child", "/parent/sub-repo".into());
+        let mut child_nested = Tracker::default();
+        child_nested.observe_working("ses_child", Some(Some("ses_root")), 3.0, true);
         let listed_root: HashSet<String> = ["ses_root".into()].into_iter().collect();
         let with_root = TabScope {
             project_root: exact_key("/parent"),
             owned_directories: Some(&owned),
             nested_open_tabs: vec![(exact_key("/parent/sub-repo").unwrap(), true)],
+            nested_live_trackers: vec![(&child_nested, None)],
             listed_sessions: &listed_root,
             linked_rows: &[],
             active_session: None,

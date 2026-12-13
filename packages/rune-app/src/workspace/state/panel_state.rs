@@ -789,18 +789,23 @@ pub(crate) fn suspend_missions(s: &mut State) {
     }
 }
 
-fn invalidate_owned_directories(s: &mut State, workspace_id: &str) {
+fn invalidate_owned_directories(s: &mut State, workspace_id: &str) -> bool {
+    let scope = catalogue_scope(s);
+    let mut cleared = false;
     if let Some(ui) = s.workspace.as_mut() {
         for entry in &mut ui.entries {
-            if entry
-                .owned_directories
-                .as_ref()
-                .is_some_and(|(id, _)| id == workspace_id)
+            if same_catalogue(entry, &scope)
+                && entry
+                    .owned_directories
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == workspace_id)
             {
                 entry.owned_directories = None;
+                cleared = true;
             }
         }
     }
+    cleared
 }
 
 pub(crate) fn mission_event(s: &mut State, event: Option<&WorkspaceEvent>) {
@@ -946,7 +951,7 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
                     ..
                 }
         ) {
-            invalidate_owned_directories(s, target);
+            delivered |= invalidate_owned_directories(s, target);
         }
         if active_detached || matches!(event, WorkspaceEvent::Stopped { .. }) {
             if s.git

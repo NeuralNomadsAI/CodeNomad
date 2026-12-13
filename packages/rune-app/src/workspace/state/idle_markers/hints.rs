@@ -240,6 +240,7 @@ pub(super) fn apply_hints(
     for (index, entry) in ui.entries.iter_mut().enumerate() {
         if entry.idle_markers.watch_generation != generation || activity_overflowed {
             entry.idle_markers.watch_generation = generation;
+            entry.owned_directories = None;
             entry.idle_markers.schedule_reconnect_hydration();
             activity_changed = true;
         }
@@ -526,6 +527,7 @@ pub(super) fn apply_hints(
                     entry.idle_markers.schedule_reconnect_hydration();
                 }
                 SessionActivityKind::ResetWorkspace => {
+                    entry.owned_directories = None;
                     entry.idle_markers.reset_working_on_reconnect();
                 }
             }
@@ -534,7 +536,11 @@ pub(super) fn apply_hints(
                     entry
                         .binding
                         .as_ref()
-                        .or_else(|| s.screen.launcher().and_then(|l| l.connection.as_ref()))
+                        .or_else(|| {
+                            (index == active)
+                                .then(|| s.screen.launcher().and_then(|l| l.connection.as_ref()))
+                                .flatten()
+                        })
                         .and_then(|conn| conn.client.session_directory(&ws_id, &hint.session))
                 });
                 if let Some(dir) = dir {
