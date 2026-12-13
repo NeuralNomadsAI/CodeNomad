@@ -85,12 +85,53 @@ await withProductRuntime(process.argv[2], async ({ configDirectory }) => {
   assert.equal(done.autonomy.turns, 60)
   assert.equal(reviews, 0)
   console.log("PASS: 60 productive continuations, 60 recorded tasks, final report, zero judge requests")
+  const schedule = [{ id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 day" } }]
+  const fire = async m => client.experimental.automation.run({ automationID: (await get(m)).schedules[0].automationID })
+  const hasAutomation = async m => (await client.experimental.automation.list({ directory: root })).some(a => a.id === m.schedules[0].automationID)
+  scenario = "sched_stall"
+  const stalledSched = await rpc("create", { title: "Scheduled stall", objective: "Check", schedules: schedule })
+  await fire(stalledSched)
+  await until(async () => (await get(stalledSched)).runs.length === 1 && (await get(stalledSched)).status !== "running")
+  const afterStall = await get(stalledSched)
+  assert.equal(afterStall.status, "idle")
+  assert.equal(afterStall.autonomy.phase, "stalled")
+  assert.equal(afterStall.autonomy.turns, 5)
+  assert.equal(afterStall.runs.at(-1).status, "failed")
+  assert.ok(afterStall.runs.at(-1).summary)
+  assert.equal(await hasAutomation(stalledSched), true)
+  scenario = "finish"
+  await fire(stalledSched)
+  await until(async () => (await get(stalledSched)).runs.length === 2 && (await get(stalledSched)).status === "idle")
+  assert.equal((await get(stalledSched)).runs.at(-1).status, "completed")
+  console.log("PASS: stalled scheduled pass fails its run, keeps Automation active and runs the next launch")
+  scenario = "sched_error"
+  const erroredSched = await rpc("create", { title: "Scheduled error", objective: "Check", schedules: schedule })
+  await fire(erroredSched)
+  await until(async () => (await get(erroredSched)).runs.length === 1 && (await get(erroredSched)).status !== "running")
+  const afterError = await get(erroredSched)
+  assert.equal(afterError.status, "idle")
+  assert.equal(afterError.autonomy.phase, "error")
+  assert.equal(afterError.runs.at(-1).status, "failed")
+  assert.ok(afterError.runs.at(-1).summary)
+  assert.equal(await hasAutomation(erroredSched), true)
+  scenario = "finish"
+  await fire(erroredSched)
+  await until(async () => (await get(erroredSched)).runs.length === 2 && (await get(erroredSched)).status === "idle")
+  assert.equal((await get(erroredSched)).runs.at(-1).status, "completed")
+  assert.equal(reviews, 0)
+  console.log("PASS: provider rejection on scheduled pass fails its run, keeps Automation active and runs the next launch")
 }, {
   service: true, git: false,
   respond: async (request, _, res) => {
     if (JSON.stringify(request.messages.at(-1)).includes("Stop acting as the assistant")) reviews++
     if (!request.tools?.length) return { role: "assistant", content: "Title" }
     count++
+    if (scenario === "sched_error") {
+      res.writeHead(400, { "Content-Type": "application/json" }).end(JSON.stringify({ error: { message: "fixture failure", type: "invalid_request_error" } }))
+      if (!res.writableFinished) await new Promise(resolve => res.once("finish", resolve))
+      return { role: "assistant", content: "ignored" }
+    }
+    if (scenario === "sched_stall") return { role: "assistant", content: "No progress" }
     if (scenario === "long") {
       if (request.messages.at(-1)?.role === "tool") return { role: "assistant", content: "Unit checked" }
       const code = useful < 60
@@ -101,7 +142,7 @@ await withProductRuntime(process.argv[2], async ({ configDirectory }) => {
       return { role: "assistant", tool_calls: [{ index: 0, id: `call_${useful}`, type: "function", function: { name: "execute", arguments: JSON.stringify({ code }) } }] }
     }
     if (scenario === "parent") await delay(800)
-    if (scenario === "interrupt" || scenario === "child" || count > 16) await new Promise(resolve => res.once("close", resolve))
+    if (scenario === "interrupt" || scenario === "child" || (scenario !== "finish" && scenario !== "final" && count > 16)) await new Promise(resolve => res.once("close", resolve))
     if (scenario === "finish") {
       scenario = "final"
       const code = `return tools.mission.report({outcome:"completed",summary:"Verified",evidence:["fixture"]})`

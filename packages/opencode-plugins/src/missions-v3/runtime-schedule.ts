@@ -1,5 +1,6 @@
 import type { Goal } from "@opencode/schema/goal"
-import { hasFutureLaunch, newPass } from "./autonomy"
+import { hasFutureLaunch, isScheduledPass, newPass } from "./autonomy"
+export { isScheduledPass }
 import { evaluateConditions, type EventEvaluatorDeps } from "./events"
 import { MISSION_GOAL_RESTART_REASON, buildOpeningPrompt, isRestartResumable, type MissionNativeBridge } from "./runtime-helpers"
 import { withMissionLifecycleLock, withScheduleTickLock } from "./runtime-locks"
@@ -58,12 +59,6 @@ export function idlePassEnd(mission: MissionDocV3, goal: Goal.State | null): Idl
   return undefined
 }
 
-/** A running scheduled pass, by its record, even when its last schedule was disabled meanwhile. */
-export function isScheduledPass(mission: MissionDocV3): boolean {
-  const run = mission.runs.at(-1)
-  return mission.schedules.some(s => s.enabled) || (run?.status === "running" && run.trigger === "schedule")
-}
-
 /**
  * Ends the scheduled Mission's running pass; the caller holds its lifecycle lock. The Mission returns to idle,
  * or takes the pass outcome once no schedule remains enabled.
@@ -73,6 +68,10 @@ export async function closeIdlePass(
 ): Promise<MissionDocV3> {
   const closed = await ctx.store.update(mission.id, undefined, cur => ({
     ...cur, status: cur.schedules.some(s => s.enabled) ? "idle" : end.status,
+    ...(cur.autonomy ? (() => {
+      const { waiting: _w, retryAt: _r, backgroundAt: _b, ...state } = cur.autonomy
+      return { autonomy: { ...state, phase: end.status === "failed" ? "error" as const : "finished" as const, since: ts } }
+    })() : {}),
     runs: cur.runs.map((r, idx) => (idx === cur.runs.length - 1 && r.status === "running" ? { ...r, ...end, endedAt: ts } : r)),
   }))
   await ctx.native.clearGoal(closed)

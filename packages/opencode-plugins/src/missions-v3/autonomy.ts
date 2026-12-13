@@ -3,12 +3,24 @@ import { Effect } from "effect"
 import type { Plugin } from "@opencode/plugin/effect"
 import type { MissionNativeBridge } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
-import { type Autonomy, type MissionDocV3 } from "./schema"
+import { MISSION_SUMMARY_MAX, trimText, type Autonomy, type MissionDocV3 } from "./schema"
 import type { MissionStoreV3 } from "./store"
+
+const STALLED_PASS_SUMMARY = "Stopped after five turns without task progress"
+const ERROR_PASS_SUMMARY = "Coordinator execution failed"
+const DELIVERY_PASS_SUMMARY = "The continuation could not be delivered to the coordinator conversation"
+const QUOTA_PASS_SUMMARY = "Provider quota retries exhausted"
+const INACTIVITY_PASS_SUMMARY = "Coordinator execution timed out for inactivity"
 
 export function newPass(now: number, tokenBudget?: number): Autonomy {
   return { phase: "working", turns: 0, stalls: 0, attempts: 0, tokens: 0, cost: 0, since: now,
     ...(tokenBudget === undefined ? {} : { tokenBudget }) }
+}
+
+/** A running scheduled pass, by its record, even when its last schedule was disabled meanwhile. */
+export function isScheduledPass(mission: MissionDocV3): boolean {
+  const run = mission.runs.at(-1)
+  return mission.schedules.some(s => s.enabled) || (run?.status === "running" && run.trigger === "schedule")
 }
 
 // Neither a new timestamp nor a differently worded progress message proves progress.
@@ -108,7 +120,37 @@ export class MissionAutonomy {
   }
 
   private async suspend(doc: MissionDocV3, phase: Autonomy["phase"]) {
-    return this.save(doc, { ...doc.autonomy!, phase, since: this.now() }, "paused")
+    const { waiting, retryAt, backgroundAt, ...state } = doc.autonomy!
+    return this.save(doc, { ...state, phase, since: this.now() }, "paused")
+  }
+
+  private async closeFailedPass(doc: MissionDocV3, phase: Autonomy["phase"], summary: string) {
+    const ts = this.now()
+    const { waiting, retryAt, backgroundAt, ...state } = doc.autonomy!
+    const endSummary = trimText(summary, MISSION_SUMMARY_MAX)
+    let updated = await this.store.update(doc.id, undefined, cur => {
+      if (cur.status !== doc.status || cur.sessionID !== doc.sessionID || cur.runs.at(-1)?.id !== doc.runs.at(-1)?.id) {
+        throw new Error("Mission pass changed")
+      }
+      return {
+        ...cur,
+        status: cur.schedules.some(s => s.enabled) ? "idle" as const : "failed" as const,
+        autonomy: { ...state, phase, since: ts },
+        runs: cur.runs.map((r, idx) =>
+          idx === cur.runs.length - 1 && r.status === "running"
+            ? { ...r, status: "failed" as const, endedAt: ts, ...(endSummary ? { summary: endSummary } : {}) }
+            : r,
+        ),
+      }
+    })
+    updated = await this.pauseWorkers(updated)
+    this.emit(updated)
+    if (updated.parentID) await this.syncParent({ ...updated, status: "failed" })
+    return updated
+  }
+
+  private failOrSuspend(doc: MissionDocV3, phase: Autonomy["phase"], summary: string) {
+    return isScheduledPass(doc) ? this.closeFailedPass(doc, phase, summary) : this.suspend(doc, phase)
   }
 
   private async wake(doc: MissionDocV3, text: string) {
@@ -122,7 +164,7 @@ export class MissionAutonomy {
       sessionID: Session.ID.make(doc.sessionID), text,
       metadata: { missionID: doc.id, runID: doc.runs.at(-1)?.id, turn: next.autonomy!.turns },
     }).pipe(Effect.as(true)), false)
-    return sent ? next : this.suspend(next, "error")
+    return sent ? next : this.failOrSuspend(next, "error", DELIVERY_PASS_SUMMARY)
   }
 
   async waitForChildren(doc: MissionDocV3) {
@@ -168,7 +210,7 @@ export class MissionAutonomy {
       resolved: Math.max(state.progress?.resolved ?? 0, resolved),
       started: Math.max(state.progress?.started ?? 0, started),
     } } }
-    if (stalls >= 5) return this.suspend(current, "stalled")
+    if (stalls >= 5) return this.failOrSuspend(current, "stalled", STALLED_PASS_SUMMARY)
     return this.wake(current, notice ?? (stalls >= 2
       ? "No task advanced. Change strategy, record concrete results, or report the blocker with tools.mission.report."
       : "Continue the Mission from its current plan. Record task outcomes and finish with tools.mission.report."))
@@ -231,7 +273,7 @@ export class MissionAutonomy {
     return exhausted
   }
 
-  async event(sid: string, created: number, event: "interrupt" | "quota" | "error") {
+  async event(sid: string, created: number, event: "interrupt" | "inactivity" | "quota" | "error", message?: string) {
     // A different Location can start a draft before this Location sees its first context hook.
     const id = this.owners.get(sid) ?? (await this.store.findOwnerBySessionID(sid))?.mission.id
     if (!id) return
@@ -242,8 +284,13 @@ export class MissionAutonomy {
       if (event === "quota" && state.attempts < 3) {
         const retryAt = this.now() + 60_000 * 4 ** state.attempts
         this.schedule(await this.save(doc, { ...state, phase: "quota", attempts: state.attempts + 1, retryAt }))
+      } else if (event === "interrupt") {
+        await this.suspend(doc, "interrupted")
+      } else if (event === "inactivity") {
+        await this.failOrSuspend(doc, "interrupted", INACTIVITY_PASS_SUMMARY)
       } else {
-        await this.suspend(doc, event === "interrupt" ? "interrupted" : "error")
+        const summary = message?.trim() || (event === "quota" ? QUOTA_PASS_SUMMARY : ERROR_PASS_SUMMARY)
+        await this.failOrSuspend(doc, "error", summary)
       }
     })
   }

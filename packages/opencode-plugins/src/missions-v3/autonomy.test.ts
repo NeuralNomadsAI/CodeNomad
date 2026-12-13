@@ -300,3 +300,116 @@ it("failed one-shot delivery wakes the parent and a rejected resume keeps its su
     assert.equal((await h.callRpc("document", { missionID: other.id })).mission.status, "paused")
   } finally { await h.dispose() }
 })
+
+it("a stalled scheduled pass fails the run, keeps schedules active, notifies its parent and runs the next tick", async () => {
+  const { h, read, idle } = await setup()
+  try {
+    const root = await h.callRpc("create", { title: "Parent", objective: "Watch scheduled child" })
+    const m = await h.callRpc("create", { parentID: root.id, title: "Periodic", objective: "Check", schedules: [
+      { id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
+    ] })
+    const tick = () => h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)
+    await idle(root.sessionID)
+    assert.equal((await read(root.id)).autonomy.phase, "children")
+    assert.equal((await tick()).outcome, "fired")
+    await h.callTool("mission_task", { action: "create", key: "w", status: "running", sessionID: "ses_worker" }, m.sessionID)
+    for (let i = 0; i < 6; i++) await idle(m.sessionID)
+    const afterStall = await read(m.id)
+    assert.equal(afterStall.status, "idle")
+    assert.equal(afterStall.autonomy.phase, "stalled")
+    assert.equal(afterStall.runs.at(-1).status, "failed")
+    assert.ok(afterStall.runs.at(-1).endedAt)
+    assert.ok(afterStall.runs.at(-1).summary)
+    assert.equal(h.automations.size, 1)
+    assert.ok(h.interruptedSessions.includes("ses_worker"))
+    const parentAfter = await read(root.id)
+    assert.equal(parentAfter.nodes[0].status, "failed")
+    assert.equal(parentAfter.autonomy.turns, 1)
+    assert.equal((await tick()).outcome, "fired")
+    const nextPass = await read(m.id)
+    assert.equal(nextPass.status, "running")
+    assert.equal(nextPass.autonomy.stalls, 0)
+    assert.equal(nextPass.autonomy.turns, 0)
+    assert.equal(nextPass.runs.length, 2)
+  } finally { await h.dispose() }
+})
+
+it("provider errors, exhausted quota retries, inactivity and undelivered continuations fail scheduled passes without pausing future launches", async () => {
+  let refuseSynthetic = false
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, failSynthetic: () => refuseSynthetic })
+  const read = async (id: string) => (await h.callRpc("document", { missionID: id })).mission
+  const idle = (sessionID: string) => Effect.runPromise(h.idleHooks[0]!({ sessionID, background: [] }))
+  try {
+    const m = await h.callRpc("create", { title: "Periodic", objective: "Check", schedules: [
+      { id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
+    ] })
+    const tick = () => h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)
+    const stored = () => [...h.storageData.values()].find(d => (d as any)?.id === m.id) as any
+    // 1. Provider rejection (non-429)
+    assert.equal((await tick()).outcome, "fired")
+    await h.emitSessionEvent("session.execution.failed", { sessionID: m.sessionID, error: { status: 400, type: "invalid_request_error", message: "Bad prompt" } })
+    await waitUntil(() => stored()?.status === "idle")
+    let doc = await read(m.id)
+    assert.equal(doc.autonomy.phase, "error")
+    assert.equal(doc.runs.at(-1).status, "failed")
+    assert.equal(doc.runs.at(-1).summary, "Bad prompt")
+    assert.equal(h.automations.size, 1)
+    // 2. Exhausted quota retries (attempts === 3)
+    assert.equal((await tick()).outcome, "fired")
+    stored().autonomy.attempts = 3
+    await h.emitSessionEvent("session.execution.failed", { sessionID: m.sessionID, error: { status: 429, type: "provider.quota", message: "Quota full" } })
+    await waitUntil(() => stored()?.status === "idle")
+    doc = await read(m.id)
+    assert.equal(doc.runs.length, 2)
+    assert.equal(doc.runs.at(-1).status, "failed")
+    assert.equal(doc.runs.at(-1).summary, "Quota full")
+    assert.equal(h.automations.size, 1)
+    // 3. Inactivity timeout
+    assert.equal((await tick()).outcome, "fired")
+    await h.emitSessionEvent("session.execution.interrupted", { sessionID: m.sessionID, reason: "inactivity" })
+    await waitUntil(() => stored()?.status === "idle")
+    doc = await read(m.id)
+    assert.equal(doc.runs.length, 3)
+    assert.equal(doc.runs.at(-1).status, "failed")
+    assert.equal(h.automations.size, 1)
+    // 4. Synthetic continuation delivery failure
+    assert.equal((await tick()).outcome, "fired")
+    refuseSynthetic = true
+    await idle(m.sessionID)
+    refuseSynthetic = false
+    doc = await read(m.id)
+    assert.equal(doc.status, "idle")
+    assert.equal(doc.autonomy.phase, "error")
+    assert.equal(doc.runs.length, 4)
+    assert.equal(doc.runs.at(-1).status, "failed")
+    assert.equal(h.automations.size, 1)
+    // 5. Explicit user interruption still pauses the scheduled Mission and removes its Automation
+    assert.equal((await tick()).outcome, "fired")
+    await h.emitSessionEvent("session.execution.interrupted", { sessionID: m.sessionID, reason: "user" })
+    await waitUntil(() => stored()?.status === "paused")
+    doc = await read(m.id)
+    assert.equal(doc.autonomy.phase, "interrupted")
+    assert.equal(doc.runs.at(-1).status, "running")
+    assert.equal(h.automations.size, 0)
+  } finally { await h.dispose() }
+})
+
+it("a scheduled pass whose last schedule was disabled mid-run finishes failed rather than paused", async () => {
+  const { h, read, idle } = await setup()
+  try {
+    const m = await h.callRpc("create", { title: "Disabled mid-run", objective: "Check", schedules: [
+      { id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
+    ] })
+    const tick = () => h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)
+    assert.equal((await tick()).outcome, "fired")
+    await h.callRpc("update", { missionID: m.id, schedules: [
+      { id: "check", enabled: false, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
+    ] })
+    for (let i = 0; i < 6; i++) await idle(m.sessionID)
+    const after = await read(m.id)
+    assert.equal(after.status, "failed")
+    assert.equal(after.autonomy.phase, "stalled")
+    assert.equal(after.runs.at(-1).status, "failed")
+    assert.equal(h.automations.size, 0)
+  } finally { await h.dispose() }
+})

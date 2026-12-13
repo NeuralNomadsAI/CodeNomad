@@ -48,6 +48,7 @@ export interface MockHarnessOptions {
   readonly deferGoalCommand?: boolean
   readonly failGoalCommand?: () => boolean
   readonly failPrompt?: () => boolean
+  readonly failSynthetic?: () => boolean
   readonly failAutomation?: boolean
   readonly sessions?: Map<string, MockSession>
   readonly failGoalRead?: (sessionID: string) => boolean
@@ -123,7 +124,8 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
         }),
     },
     session: {
-      synthetic: (input: {sessionID: string; text: string}) => Effect.sync(() => { prompts.push(input) }),
+      synthetic: (input: {sessionID: string; text: string}) =>
+        options.failSynthetic?.() ? Effect.fail(new Error("synthetic refused")) : Effect.sync(() => { prompts.push(input) }),
       create: (input?: { title?: string; parentID?: string; agent?: string; model?: MockSession["model"] }) =>
         Effect.sync(() => {
           const id = `ses_mock_${++seq}`
