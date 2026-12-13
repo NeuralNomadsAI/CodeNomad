@@ -160,13 +160,8 @@ pub async fn read(p: &Provider, context: &Context, auth: &Value, http: &Http) ->
             let credit = match p.id {
                 "deepinfra" => -num(&data["checklist"]["stripe_balance"]).ok_or(INVALID)?,
                 "zenmux" => num(&data["data"]["total_credits"]).ok_or(INVALID)?,
-                "kilo" => num(&data["balance"]).ok_or(INVALID)?,
-                _ => {
-                    let count = num(&data["balance"]).ok_or(INVALID)?;
-                    let label = if count.fract() == 0.0 { count.to_string() } else { fixed(count, 2) };
-                    windows.insert("credits".into(), window(None, None, None, Some(label)));
-                    count * 0.05
-                }
+                // Hyper reports a credit count: show it as is, never its dollar equivalent.
+                _ => num(&data["balance"]).ok_or(INVALID)?,
             };
             windows.insert("credits_balance".into(), balance(credit));
         }
@@ -244,11 +239,7 @@ pub async fn read(p: &Provider, context: &Context, auth: &Value, http: &Http) ->
             let select = |currency| arr(&data["balance_infos"]).iter().find(|v| v["currency"] == currency);
             let row = select("USD").or_else(|| select("CNY")).ok_or(INVALID)?;
             let amount = num(&row["total_balance"]).ok_or(INVALID)?;
-            let currency = if row["currency"] == "CNY" { "¥" } else { "$" };
-            windows.insert(
-                "credits_balance".into(),
-                window(None, None, None, Some(format!("{currency}{}", fixed(amount, 2)))),
-            );
+            windows.insert("credits_balance".into(), balance(amount));
         }
         "neuralwatt" => {
             let data = http
@@ -290,7 +281,7 @@ pub async fn read(p: &Provider, context: &Context, auth: &Value, http: &Http) ->
                 };
                 windows.insert(label.into(), window(percent, seconds, timestamp(&a["reset_at"]), None));
             } else if let Some(n) = remaining {
-                windows.insert("credits_balance".into(), window(None, None, None, Some(format!("${}", fixed(n, 2)))));
+                windows.insert("credits_balance".into(), balance(n));
             }
             if windows.is_empty() {
                 return Err(INVALID);

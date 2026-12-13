@@ -127,8 +127,14 @@ pub fn fixed(value: f64, digits: u32) -> String {
         format!("{sign}{}.{:0width$}", rounded / scale, rounded % scale, width = digits as usize)
     }
 }
+/// Credit balances are shown as plain numbers: users read them as credits, not as money.
 pub fn balance(n: f64) -> Value {
-    window(None, None, None, Some(format!("{}${}", if n < 0.0 { "-" } else { "" }, fixed(n.abs(), 2))))
+    let formatted = fixed(n, 2);
+    // `fixed` falls back to exponent-free integers at 1e21, which carry no fraction to trim.
+    let trimmed =
+        if formatted.contains('.') { formatted.trim_end_matches('0').trim_end_matches('.') } else { &formatted };
+    let label = if matches!(trimmed, "" | "-" | "-0") { "0" } else { trimmed };
+    window(None, None, None, Some(label.into()))
 }
 pub fn label(seconds: Option<f64>) -> String {
     match seconds {

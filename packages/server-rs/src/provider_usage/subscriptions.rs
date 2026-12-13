@@ -114,13 +114,12 @@ pub async fn codex(http: &Http, token: &str, account: &str) -> Quota {
     }
     let credits = &payload["credits"];
     let balance = num(&credits["balance"]);
-    if credits["unlimited"] == true || balance.is_some() {
-        let value = if truthy(&credits["unlimited"]) {
-            Some("Unlimited".into())
-        } else {
-            balance.map(|n| format!("${}", fixed(n, 2)))
-        };
-        windows.insert("credits_balance".into(), window(None, None, None, value));
+    if credits["unlimited"] == true {
+        let mut w = window(None, None, None, None);
+        w["consumption"] = json!({"unlimited": true});
+        windows.insert("credits_balance".into(), w);
+    } else if let Some(n) = balance {
+        windows.insert("credits_balance".into(), super::shared::balance(n));
     }
     let s = &payload["spend_control"]["individual_limit"];
     let used = num(&s["used_percent"]);
@@ -389,5 +388,49 @@ mod tests {
         assert_eq!(usage.windows["premium"]["resetAt"].as_f64(), Some(1_800_000_000_000.0));
         assert_eq!(usage.windows["chat"]["resetAt"].as_f64(), Some(account_reset));
         assert_eq!(usage.windows["completions"]["resetAt"].as_f64(), Some(account_reset));
+    }
+
+    #[tokio::test]
+    async fn codex_credits_balance_omits_currency_symbol_and_marks_unlimited() {
+        let payload = Arc::new(Mutex::new(json!({})));
+        let state = Arc::clone(&payload);
+        let app = Router::new()
+            .route(
+                "/chatgpt.com/backend-api/wham/usage",
+                get(
+                    |AxumState(state): AxumState<Arc<Mutex<Value>>>| async move { Json(state.lock().unwrap().clone()) },
+                ),
+            )
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let fixture = reqwest::Url::parse(&format!("http://{addr}/")).unwrap();
+        let http = Http::with_fixture(fixture).unwrap();
+
+        for (raw, expected) in [
+            (json!("55771.79"), "55771.79"),
+            (json!(100.0), "100"),
+            (json!(12.5), "12.5"),
+            (json!(-0.001), "0"),
+            (json!(-12.5), "-12.5"),
+        ] {
+            *payload.lock().unwrap() = json!({
+                "credits": { "unlimited": false, "balance": raw }
+            });
+            let usage = codex(&http, "tok", "acct").await.unwrap();
+            assert_eq!(usage.windows["credits_balance"]["valueLabel"].as_str(), Some(expected));
+        }
+
+        *payload.lock().unwrap() = json!({
+            "credits": { "unlimited": true, "balance": "0" }
+        });
+        let usage = codex(&http, "tok", "acct").await.unwrap();
+        server.abort();
+        assert_eq!(usage.windows["credits_balance"]["consumption"], json!({"unlimited": true}));
+        assert!(usage.windows["credits_balance"].get("valueLabel").is_none());
     }
 }
