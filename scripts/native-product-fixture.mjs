@@ -247,7 +247,7 @@ async function runProductRuntime(root, cli, run, { service = false, respond, quo
       const kind = req.headers["x-codenomad-fixture-kind"]
       if (kind) kinds.set(request, kind)
       const scripted = await respond?.(request, kind, res) ?? { role: "assistant", content: "FIXTURE_ANSWER" }
-      if (res.destroyed) return
+      if (res.destroyed || res.writableEnded) return
       if (!request.stream) {
         res.setHeader("Content-Type", "application/json")
         res.end(JSON.stringify({ id: "fixture", object: "chat.completion", model: "fixture",

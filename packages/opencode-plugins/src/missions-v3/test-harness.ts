@@ -47,10 +47,11 @@ export interface MockHarnessOptions {
   readonly now?: () => number
   readonly deferGoalCommand?: boolean
   readonly failGoalCommand?: () => boolean
-  readonly failPrompt?: () => boolean
+  readonly failPrompt?: () => boolean | "hang"
+  readonly failSynthetic?: () => boolean | "hang"
   readonly failAutomation?: boolean
   readonly sessions?: Map<string, MockSession>
-  readonly failGoalRead?: (sessionID: string) => boolean
+  readonly failGoalRead?: (sessionID: string) => boolean | "hang"
   readonly failStorageGet?: (key: string) => boolean
   readonly failStorageSet?: (key: string) => boolean
   readonly failStorageScan?: () => boolean
@@ -123,7 +124,12 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
         }),
     },
     session: {
-      synthetic: (input: {sessionID: string; text: string}) => Effect.sync(() => { prompts.push(input) }),
+      synthetic: (input: {sessionID: string; text: string}) =>
+        Effect.suspend(() => {
+          const mode = options.failSynthetic?.()
+          if (mode === "hang") return Effect.never
+          return mode ? Effect.fail(new Error("synthetic refused")) : Effect.sync(() => { prompts.push(input) })
+        }),
       create: (input?: { title?: string; parentID?: string; agent?: string; model?: MockSession["model"] }) =>
         Effect.sync(() => {
           const id = `ses_mock_${++seq}`
@@ -152,9 +158,13 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
               }))
         }),
       prompt: (input: { sessionID: string; text: string; delivery?: string }) =>
-        options.failPrompt?.() ? Effect.fail(new Error("prompt refused")) : Effect.sync(() => {
-          prompts.push({ sessionID: input.sessionID, text: input.text, delivery: input.delivery })
-          return { id: `msg_${++seq}` }
+        Effect.suspend(() => {
+          const mode = options.failPrompt?.()
+          if (mode === "hang") return Effect.never
+          return mode ? Effect.fail(new Error("prompt refused")) : Effect.sync(() => {
+            prompts.push({ sessionID: input.sessionID, text: input.text, delivery: input.delivery })
+            return { id: `msg_${++seq}` }
+          })
         }),
       command: (input: { sessionID: string; name: string; text: string; delivery?: string }) =>
         Effect.suspend(() =>
@@ -244,11 +254,11 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
         if (definition.id === "opencode.goal") {
           return {
             get: ({ sessionID }: { sessionID: string }) =>
-              Effect.suspend(() =>
-                options.failGoalRead?.(sessionID)
-                  ? Effect.fail(new Error("rpc.unavailable"))
-                  : Effect.sync(() => goals.get(sessionID) ?? null),
-              ),
+              Effect.suspend(() => {
+                const mode = options.failGoalRead?.(sessionID)
+                if (mode === "hang") return Effect.never
+                return mode ? Effect.fail(new Error("rpc.unavailable")) : Effect.sync(() => goals.get(sessionID) ?? null)
+              }),
             events: {
               subscribe: () => Stream.fromQueue(goalEventQueue),
             },

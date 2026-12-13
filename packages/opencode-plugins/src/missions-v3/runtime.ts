@@ -12,10 +12,10 @@ import {
   renderMissionContext, stripScheduleServerFields, type MissionScheduleInput,
 } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
-import { MissionAutonomy, newPass } from "./autonomy"
+import { MissionAutonomy, activeRun, newPass } from "./autonomy"
 import { getPlaybook } from "./playbooks"
 import {
-  closeIdlePass, failUndeliveredLaunch, idlePassEnd, isScheduledPass, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult,
+  closeIdlePass, failUndeliveredLaunch, idlePassEnd, isScheduledPass, markLaunchPending, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult,
 } from "./runtime-schedule"
 import {
   MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
@@ -338,7 +338,12 @@ export class MissionRuntimeV3 {
       // A given conversation with an already active goal was not switched by armGoal.
       await this.native.applyExecution(created.sessionID, created.profiles?.coordinator)
       // A queued goal runs the Mission even without its brief: only a start with nothing delivered fails.
-      if (!(await this.native.promptSession(created.sessionID, buildOpeningPrompt(created))) && !goalQueued) {
+      const opening = buildOpeningPrompt(created)
+      if (!(await this.native.promptSession(created.sessionID, opening)) && !goalQueued) {
+        if (this.isAborted()) {
+          await markLaunchPending(this.passContext, created.id, created.runs.at(-1)?.id, opening)
+          return (await this.store.get(created.id)) ?? created
+        }
         await failUndeliveredLaunch(this.passContext, created.id, created.runs.at(-1)?.id, this.now())
         return (await this.store.get(created.id)) ?? created
       }
@@ -555,17 +560,20 @@ export class MissionRuntimeV3 {
       // A programmed Mission's launch, completed or failed, returns it to idle for the next launch.
       const nextStatus: MissionStatus = !isFinal ? fresh.status : hasSchedules ? "idle" : input.outcome
 
-      let next = await this.store.update(fresh.id, fresh.revision, cur => ({
-        ...cur, status: nextStatus, summary: reportEntry.summary,
-        ...(cur.autonomy && isFinal ? { autonomy: { ...cur.autonomy, phase: "finished" as const } } : {}),
-        ...(cur.autonomy && input.outcome === "blocked" ? { status: "paused" as const, autonomy: { ...cur.autonomy, phase: "blocked" as const } } : {}),
-        runs: isFinal ? cur.runs.map((run, idx) =>
-          idx === cur.runs.length - 1 && run.status === "running"
-            ? { ...run, status: input.outcome === "completed" ? "completed" : "failed", endedAt: ts, summary: reportEntry.summary }
-            : run,
-        ) : cur.runs,
-        reports: [...cur.reports, reportEntry],
-      }))
+      let next = await this.store.update(fresh.id, fresh.revision, cur => {
+        const runID = activeRun(cur)?.id
+        return {
+          ...cur, status: nextStatus, summary: reportEntry.summary,
+          ...(cur.autonomy && isFinal ? { autonomy: { ...cur.autonomy, phase: "finished" as const } } : {}),
+          ...(cur.autonomy && input.outcome === "blocked" ? { status: "paused" as const, autonomy: { ...cur.autonomy, phase: "blocked" as const } } : {}),
+          runs: isFinal ? cur.runs.map(run =>
+            run.status === "running" && (runID === undefined || run.id === runID)
+              ? { ...run, status: input.outcome === "completed" ? "completed" : "failed", endedAt: ts, summary: reportEntry.summary }
+              : run,
+          ) : cur.runs,
+          reports: [...cur.reports, reportEntry],
+        }
+      })
       if (input.waitForChildren && next.autonomy) next = await this.autonomy.waitForChildren(next) ?? next
       if (next.autonomy && next.status === "paused") next = await this.autonomy.pauseWorkers(next)
       if (isFinal) {
@@ -712,10 +720,13 @@ export class MissionRuntimeV3 {
 
     if (action === "resume") {
       for (const node of treeTopDown) {
+        if (this.isAborted()) break
         await withMissionLifecycleLock(this.store.projectToken, node.id, async () => {
+          if (this.isAborted()) return
           const latest = await this.store.get(node.id)
           if (!latest || latest.status !== "paused") return
           if (node.id !== missionID && latest.parentID && (await this.store.get(latest.parentID))?.status === "paused") return
+          if (this.isAborted()) return
           const nextStatus: MissionStatus = !latest.runs.some(r => r.status === "running") && latest.schedules.some(s => s.enabled) ? "idle" : "running"
           let updated = await this.store.update(latest.id, undefined, cur => ({ ...cur, status: nextStatus,
             ...(cur.autonomy ? { autonomy: { ...newPass(ts, cur.autonomy.tokenBudget), turns: cur.autonomy.turns,
@@ -723,7 +734,6 @@ export class MissionRuntimeV3 {
               budgetBase: cur.autonomy.phase === "budget" ? cur.autonomy.tokens : cur.autonomy.budgetBase ?? 0 } } : {}),
           }))
           updated = await this.ensureCalendarCoordinator(updated)
-          updated = await this.native.syncAutomations(updated)
           if (nextStatus === "running") {
             const armed = await this.native.armGoal(updated)
             updated = armed.mission
@@ -732,13 +742,20 @@ export class MissionRuntimeV3 {
               this.autonomy.track(updated)
               await this.native.applyExecution(updated.sessionID!, updated.profiles?.coordinator)
               if (!await this.native.promptSession(updated.sessionID!, buildOpeningPrompt(updated, "Resume"))) {
+                if (this.isAborted()) {
+                  updated = await this.store.update(updated.id, undefined, cur => ({
+                    ...cur, status: "paused", ...(latest.autonomy ? { autonomy: latest.autonomy } : {}),
+                  }))
+                  await this.syncParentNode(updated, ts)
+                  return
+                }
                 updated = await this.store.update(updated.id, undefined, cur => ({
                   ...cur, status: "paused", autonomy: { ...cur.autonomy!, phase: "error" },
                 }))
-                updated = await this.native.syncAutomations(updated)
               }
             }
           }
+          updated = await this.native.syncAutomations(updated)
           await this.syncParentNode(updated, ts)
           this.emit(updated)
           if (updated.status === "paused") throw new MissionStoreError("invalid", "Coordinator resume was not delivered")
@@ -782,7 +799,12 @@ export class MissionRuntimeV3 {
     }
     if (startResult.mission.sessionID) {
       await this.native.applyExecution(startResult.mission.sessionID, startResult.mission.profiles?.coordinator)
-      if (!(await this.native.promptSession(startResult.mission.sessionID, buildOpeningPrompt(startResult.mission))) && !startGoalQueued) {
+      const opening = buildOpeningPrompt(startResult.mission)
+      if (!(await this.native.promptSession(startResult.mission.sessionID, opening)) && !startGoalQueued) {
+        if (this.isAborted()) {
+          await markLaunchPending(this.passContext, startResult.mission.id, startResult.mission.runs.at(-1)?.id, opening)
+          return { affectedIDs: [startResult.mission.id], mission: (await this.store.get(startResult.mission.id)) ?? startResult.mission }
+        }
         await failUndeliveredLaunch(this.passContext, startResult.mission.id, startResult.mission.runs.at(-1)?.id, this.now())
         return { affectedIDs: [startResult.mission.id], mission: (await this.store.get(startResult.mission.id)) ?? startResult.mission }
       }

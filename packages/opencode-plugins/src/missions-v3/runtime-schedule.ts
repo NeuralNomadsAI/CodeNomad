@@ -1,5 +1,6 @@
 import type { Goal } from "@opencode/schema/goal"
-import { hasFutureLaunch, newPass } from "./autonomy"
+import { activeRun, hasFutureLaunch, isScheduledPass, newPass } from "./autonomy"
+export { isScheduledPass }
 import { evaluateConditions, type EventEvaluatorDeps } from "./events"
 import { MISSION_GOAL_RESTART_REASON, buildOpeningPrompt, isRestartResumable, type MissionNativeBridge } from "./runtime-helpers"
 import { withMissionLifecycleLock, withScheduleTickLock } from "./runtime-locks"
@@ -58,12 +59,6 @@ export function idlePassEnd(mission: MissionDocV3, goal: Goal.State | null): Idl
   return undefined
 }
 
-/** A running scheduled pass, by its record, even when its last schedule was disabled meanwhile. */
-export function isScheduledPass(mission: MissionDocV3): boolean {
-  const run = mission.runs.at(-1)
-  return mission.schedules.some(s => s.enabled) || (run?.status === "running" && run.trigger === "schedule")
-}
-
 /**
  * Ends the scheduled Mission's running pass; the caller holds its lifecycle lock. The Mission returns to idle,
  * or takes the pass outcome once no schedule remains enabled.
@@ -71,10 +66,17 @@ export function isScheduledPass(mission: MissionDocV3): boolean {
 export async function closeIdlePass(
   ctx: Pick<ScheduleTickContext, "store" | "native" | "emit" | "syncParent">, mission: MissionDocV3, end: IdlePassEnd, ts: number,
 ): Promise<MissionDocV3> {
-  const closed = await ctx.store.update(mission.id, undefined, cur => ({
-    ...cur, status: cur.schedules.some(s => s.enabled) ? "idle" : end.status,
-    runs: cur.runs.map((r, idx) => (idx === cur.runs.length - 1 && r.status === "running" ? { ...r, ...end, endedAt: ts } : r)),
-  }))
+  const closed = await ctx.store.update(mission.id, undefined, cur => {
+    const targetRunID = activeRun(cur)?.id
+    return {
+      ...cur, status: cur.schedules.some(s => s.enabled) ? "idle" : end.status,
+      ...(cur.autonomy ? (() => {
+        const { waiting: _w, retryAt: _r, backgroundAt: _b, pendingPrompt: _p, ...state } = cur.autonomy
+        return { autonomy: { ...state, phase: end.status === "failed" ? "error" as const : "finished" as const, since: ts } }
+      })() : {}),
+      runs: cur.runs.map(r => (r.status === "running" && (targetRunID === undefined || r.id === targetRunID) ? { ...r, ...end, endedAt: ts } : r)),
+    }
+  })
   await ctx.native.clearGoal(closed)
   ctx.emit(closed)
   if (closed.parentID) await ctx.syncParent?.({ ...closed, status: end.status })
@@ -105,6 +107,32 @@ export async function settleIdlePassLocked(
 }
 
 /**
+ * Clears `autonomy.since` and stores the undelivered opening prompt when plugin disposal interrupts a launch, so an
+ * in-process replacement plugin reconciles and delivers the original prompt instead of stranding or losing it.
+ */
+export function markLaunchPending(
+  ctx: Pick<ScheduleTickContext, "store">, missionID: string, runID: string | undefined, promptText: string,
+): Promise<void> {
+  return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
+    const current = await ctx.store.get(missionID)
+    const run = current ? activeRun(current) : undefined
+    if (
+      current?.status !== "running"
+      || !current.autonomy
+      || current.autonomy.phase !== "working"
+      || current.autonomy.turns !== 0
+      || !run
+      || (runID !== undefined && run.id !== runID)
+    ) return
+    await ctx.store.update(missionID, undefined, cur =>
+      cur.status === "running" && cur.autonomy?.phase === "working" && cur.autonomy.turns === 0 && activeRun(cur)?.id === run.id
+        ? { ...cur, autonomy: { ...cur.autonomy, since: 0, pendingPrompt: promptText } }
+        : cur,
+    )
+  })
+}
+
+/**
  * A launch for which OpenCode refused both the goal command and the opening prompt runs nothing: it fails at once,
  * and a programmed Mission waits for its next launch. Only that launch's run is closed, and its schedule records it.
  */
@@ -114,8 +142,8 @@ export function failUndeliveredLaunch(
 ): Promise<void> {
   return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
     const current = await ctx.store.get(missionID)
-    const run = current?.runs.at(-1)
-    if (current?.status !== "running" || run?.status !== "running" || (runID !== undefined && run.id !== runID)) return
+    const run = current ? activeRun(current) : undefined
+    if (current?.status !== "running" || !run || (runID !== undefined && run.id !== runID)) return
     const marked = scheduleID === undefined ? current : await ctx.store.update(missionID, undefined, cur => ({
       ...cur, schedules: cur.schedules.map(s => (s.id === scheduleID ? { ...s, lastOutcome: "failed" as const } : s)),
     }))
@@ -181,6 +209,7 @@ async function runScheduleTickLocked(
   let eventSummary: string | undefined
   if (schedule.conditions && schedule.conditions.length > 0) {
     const evalResult = await evaluateConditions(schedule.conditions, ctx.directory, schedule.checkpoints ?? [], ctx.eventDeps)
+    if (ctx.native.isAborted()) return { outcome: "skipped", reason: "aborted" }
     let skippedRunning = false
     try {
       mission = await ctx.store.update(missionID, undefined, cur => {
@@ -246,6 +275,7 @@ async function runScheduleTickLocked(
 
   const runRecord: MissionRunV3 = { id: runID, trigger: "schedule", scheduleID, status: "running", startedAt: ts }
   const transition = await withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
+    if (ctx.native.isAborted()) return { kind: "skipped" as const, reason: "aborted" }
     let skippedRunning = false
     let transitioned: MissionDocV3
     try {
@@ -297,6 +327,10 @@ async function runScheduleTickLocked(
     // A queued goal runs the pass even without its brief, and the pass then settles at idle: only a launch with
     // nothing delivered fails at once.
     if (!(await ctx.native.promptSession(mission.sessionID, text)) && !transition.armed) {
+      if (ctx.native.isAborted()) {
+        await markLaunchPending(ctx, mission.id, runID, text)
+        return { outcome: "fired", runID }
+      }
       await failUndeliveredLaunch(ctx, mission.id, runID, ctx.now(), scheduleID)
       return { outcome: "failed", reason: "not-delivered", runID }
     }

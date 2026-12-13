@@ -278,6 +278,10 @@ export class MissionNativeBridge {
     this.goalRpc = createGoalRpc(ctx)
   }
 
+  isAborted(): boolean {
+    return this.signal?.aborted === true
+  }
+
   run<A>(effect: Effect.Effect<A, unknown>): Promise<A> {
     return Effect.runPromise(effect, this.signal ? { signal: this.signal } : undefined)
   }
@@ -435,7 +439,7 @@ export class MissionNativeBridge {
     const automationUpdates = new Map<string, string | undefined>()
 
     for (const schedule of mission.schedules) {
-      if (this.signal?.aborted) return mission
+      if (this.signal?.aborted) break
       const want = allowActive && schedule.enabled && Boolean(mission.sessionID)
       if (want && !schedule.automationID && mission.sessionID) {
         const created = await this.createAutomation(mission.id, mission.sessionID, schedule)
@@ -445,12 +449,14 @@ export class MissionNativeBridge {
         }
       } else if (!want && schedule.automationID) {
         await this.deleteAutomation(schedule.automationID)
-        automationUpdates.set(schedule.id, undefined)
-        changed = true
+        if (!this.signal?.aborted) {
+          automationUpdates.set(schedule.id, undefined)
+          changed = true
+        }
       }
     }
 
-    if (!changed || this.signal?.aborted) return mission
+    if (!changed) return mission
     return this.store.update(mission.id, undefined, cur => ({
       ...cur,
       schedules: cur.schedules.map(s => {

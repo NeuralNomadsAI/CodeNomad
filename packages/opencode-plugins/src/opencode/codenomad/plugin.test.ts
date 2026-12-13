@@ -417,6 +417,9 @@ function createFakeMissionsContext(
         }),
       },
     ),
+    event: {
+      subscribe: () => Stream.never,
+    },
   }
 
   return { ctx, rpcs, tools, hooks }

@@ -126,11 +126,11 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
               if (event.location && event.location.directory !== ctx.location.directory) return
               if (event.type === "session.execution.interrupted") {
                 if (event.data.reason === "user" || event.data.reason === "inactivity") {
-                  await runtime.autonomy.event(sid, event.created, "interrupt")
+                  await runtime.autonomy.event(sid, event.created, event.data.reason === "user" ? "interrupt" : "inactivity")
                 }
               } else if (event.type === "session.execution.failed") {
-                const { status, type } = event.data.error
-                await runtime.autonomy.event(sid, event.created, status === 429 || type === "provider.quota" ? "quota" : "error")
+                const { status, type, message } = event.data.error
+                await runtime.autonomy.event(sid, event.created, status === 429 || type === "provider.quota" ? "quota" : "error", message)
               } else {
                 const { tokens, cost } = event.data
                 const exhausted = await runtime.autonomy.charge(sid, event.created, TokenUsage.total(tokens), cost)
