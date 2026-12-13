@@ -13,6 +13,8 @@ For a local project, the **File** menu and the Command Palette can open the acti
 Project tabs, selected conversations and layout belong to a window. OpenCode sessions/messages belong to the shared native OpenCode service: another window can see the same conversation. Closing a project tab closes that project in CodeNomad, not its OpenCode sessions; reopen it to find them again. Another window displaying the same project connection also closes its tab and shows a notification; separately opened tabs of the same folder are unaffected. When you close or reload a window or quit the app, CodeNomad releases its backend project connections once the window state is saved. Startup restore reconnects the saved tabs; see [Projects](projects.md). OpenCode work and scheduled Missions can continue after the window closes.
 
 Desktop automation stays on the window the agent inspected, even when you switch windows. The agent can list eligible local windows with `codenomad.inspect({targets:true})` and inspect another by its returned identifier.
+
+An agent can open **Settings** from the main window, select the `settings` window, change preferences and close it. Unsaved changes use the same confirmations as manual input.
 Native pointer and keyboard input in the app window requires its main page. Use the separate browser-preview tools for a conversation's web preview.
 
 Application menus use CodeNomad's interface language once a window has loaded. **Help → About CodeNomad** opens **Settings → Info** with the version, updates and diagnostics. **Help → Support CodeNomad** opens the [Support CodeNomad](sponsor.md) page in your browser.

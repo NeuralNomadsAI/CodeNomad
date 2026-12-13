@@ -933,9 +933,9 @@ fn offpage_selected_mission_enables_open_conversation_and_edit_from_loaded_detai
             &rt.state.panel.one_time.mode,
             Some(Mode::Edit(draft))
                 if draft.mission_id == "m-offpage"
-                    && draft.title == "Off-page Debug"
+                    && draft.form.title.text == "Off-page Debug"
                     && draft.expected_revision == 9
-                    && draft.template == Template::Debug
+                    && draft.form.template == Template::Debug
         ),
         "clicking Edit on an off-page selected Mission must open EditDraft from loaded detail"
     );

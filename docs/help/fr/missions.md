@@ -178,7 +178,7 @@ Une Mission ponctuelle interrompue ou échouée peut proposer **Reprendre la mis
 
 Le nettoyage des conversations de tâches est une option des Missions ponctuelles. Supprimer un programme natif conserve ses conversations.
 
-Choisissez **Modifier la mission sélectionnée** dans **Plus d'actions**. Pour une mission programmée, l’éditeur intégré au panneau permet de modifier **Titre**, **Objectif**, **Notes** et les critères de programmation. Pour une mission ponctuelle, le formulaire partagé permet de modifier les champs de préparation déverrouillés avant le premier lancement, puis l’objectif et les notes lorsque c’est autorisé. Les explications près des champs verrouillés indiquent la restriction.
+Choisissez **Plus d'actions → Modifier la mission sélectionnée**. Le formulaire de création reprend le titre, l’objectif, les notes, la mission parente, le playbook, les agents, les modèles et les niveaux de réflexion. Vous pouvez ajouter, modifier ou retirer la programmation. Entre deux passages, **Démarrer automatiquement** active les prochains lancements. Le coordinateur conserve sa conversation. Cliquez sur **Enregistrer** pour mettre à jour la même mission.
 
 Arrêtez le travail avant de le supprimer. **Supprimer la mission sélectionnée…** demande confirmation, puis retire une Mission ponctuelle ; **Ne plus demander** saute la question jusqu’à ce que vous réactiviez **Confirmer avant de supprimer une mission** dans **Paramètres → Général**. Supprimer un programme ferme d’abord ses futurs lancements.
 

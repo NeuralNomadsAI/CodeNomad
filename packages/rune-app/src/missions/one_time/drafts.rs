@@ -14,6 +14,7 @@ use rune::edit::TextEdit;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::missions) enum CreatePicker {
+    Parent,
     Template,
     RoleAgent(String),
     RoleModel(String),
@@ -283,13 +284,16 @@ impl CreateDraft {
 }
 
 pub(in crate::missions) struct EditDraft {
+    pub(in crate::missions) form: CreateDraft,
+    pub(super) initial_title: String,
+    pub(super) initial_notes: String,
+    pub(super) initial_template: Template,
+    pub(super) initial_profiles: Option<Profiles>,
+    pub(in crate::missions) initial: Option<codenomad_client::missions::EditConfiguration>,
+    pub(in crate::missions) coordinator: String,
     pub(in crate::missions) project_id: String,
     pub(in crate::missions) mission_id: String,
-    pub(in crate::missions) title: String,
     pub(in crate::missions) expected_revision: u64,
-    pub(in crate::missions) template: Template,
-    pub(in crate::missions) objective: TextEdit,
-    pub(in crate::missions) notes: TextEdit,
     pub(in crate::missions) fetch_objective: bool,
     pub(in crate::missions) fetch_notes: bool,
     pub(in crate::missions) notes_allow_not_found: bool,
@@ -299,62 +303,113 @@ pub(in crate::missions) struct EditDraft {
     pub(in crate::missions) load_changed: bool,
     pub(in crate::missions) needs_reload: bool,
     pub(in crate::missions) conflict: bool,
-    pub(in crate::missions) request_id: String,
-    pub(in crate::missions) last_payload: Option<String>,
-    pub(in crate::missions) validation_error: Option<&'static str>,
-    pub(in crate::missions) profiles: Option<Profiles>,
-    pub(in crate::missions) brief_library: DraftLibrary,
 }
 
 impl EditDraft {
-    pub(in crate::missions) fn brief(&self) -> MissionBrief {
-        MissionBrief {
-            objective: self.objective.text.clone(),
-            notes: self.notes.text.clone(),
-            template: self.template,
-            profiles: self.profiles.clone(),
-            task_mode: None,
-            start_on_creation: None,
+    pub(in crate::missions) fn populate(&mut self, header: &codenomad_client::missions::Header) {
+        self.initial = header.edit_configuration();
+        self.coordinator = header.coordinator_session_id().to_owned();
+        self.form.template = header.template();
+        self.initial_template = self.form.template;
+        self.initial_profiles = header.profiles();
+        self.form.profiles = self.initial_profiles.as_ref().map(from_wire_profiles);
+        self.form.profiles_custom = self.form.profiles.is_some();
+        self.initial_title = self
+            .initial
+            .as_ref()
+            .and_then(|cfg| cfg.title.clone())
+            .or_else(|| header.title.clone().filter(|title| !title.is_empty()))
+            .unwrap_or_else(|| header.excerpt.clone());
+        self.form.title = TextEdit::new(&self.initial_title);
+        if let Some(cfg) = &self.initial {
+            self.form.parent_id = cfg.parent_id.clone();
+            self.form.start_on_creation = matches!(cfg.status.as_str(), "idle" | "running");
+            self.form.calendar = cfg.launch.as_ref().map(|launch| {
+                Box::new(crate::missions::calendars::NewCalendar::existing(
+                    &header.id, launch,
+                ))
+            });
         }
     }
 
-    pub(in crate::missions) fn is_composing(&self) -> bool {
-        self.objective.is_composing() || self.notes.is_composing()
+    pub(in crate::missions) fn locked(&self) -> bool {
+        !self.bodies_ready || self.loading_bodies || self.load_failed || self.conflict
+    }
+
+    pub(in crate::missions) fn can_enable(&self) -> bool {
+        self.initial.as_ref().is_some_and(|cfg| {
+            !cfg.in_progress
+                && cfg.status != "running"
+                && self.form.calendar.as_ref().is_some_and(|calendar| {
+                    cfg.has_enabled_rule
+                        || cfg.launch.is_none()
+                        || !calendar.schedule.retained_opaque
+                })
+        })
     }
 
     pub(super) fn build_request(&mut self) -> Result<UpdateMissionRequest, &'static str> {
-        let objective = self.objective.text.trim().to_owned();
-        let len = objective.chars().count();
-        if len == 0 || len > MISSION_OBJECTIVE_MAX {
-            return Err("missions.create.objectivePlaceholder");
+        let form = &self.form;
+        if let Some(error) = form.compare_error() {
+            return Err(error);
         }
-        let notes = if self.notes.text.chars().count() > MISSION_NOTES_MAX {
-            return Err("missions.control.mutation.error");
-        } else {
-            Some(self.notes.text.clone())
-        };
-        let payload_key = serde_json::json!({
-            "revision": self.expected_revision,
-            "objective": &objective,
-            "notes": &notes,
-        })
-        .to_string();
-        if self.last_payload.as_deref() != Some(payload_key.as_str()) {
-            if self.last_payload.is_some()
-                && let Ok(fresh) = request_id()
-            {
-                self.request_id = fresh;
-            }
-            self.last_payload = Some(payload_key);
-        }
-        let req = UpdateMissionRequest {
-            request_id: self.request_id.clone(),
+        let profiles = form.wire_profiles();
+        let profiles_changed =
+            profiles != self.initial_profiles || form.template != self.initial_template;
+        let mut req = UpdateMissionRequest {
+            request_id: form.request_id.clone(),
             expected_revision: self.expected_revision,
-            objective,
-            notes,
+            title: (form.title.text != self.initial_title)
+                .then(|| form.title.text.trim().to_owned()),
+            template: profiles_changed.then_some(form.template),
+            profiles: profiles_changed.then(|| profiles.clone().unwrap_or_default()),
+            objective: form.objective.text.trim().to_owned(),
+            notes: (form.notes.text != self.initial_notes).then(|| form.notes.text.clone()),
+            parent_id: None,
+            launch: None,
+            schedule_enabled: None,
         };
+        if let Some(cfg) = &self.initial {
+            if cfg.parent_id != form.parent_id {
+                req.parent_id = Some(form.parent_id.clone());
+            }
+            if let Some(calendar) = &form.calendar {
+                req.launch = calendar.schedule.changed_policy()?.map(Some);
+                if self.can_enable()
+                    && (cfg.launch.is_none() || form.start_on_creation != (cfg.status == "idle"))
+                {
+                    req.schedule_enabled = Some(form.start_on_creation);
+                }
+                // Preserve inherited choices on schedules created with partial profiles.
+                let explicit = cfg.launch.is_none()
+                    || self.initial_profiles.as_ref().is_some_and(|p| {
+                        p.validate_explicit_for_template(self.initial_template)
+                            .is_ok()
+                    });
+                if explicit
+                    && !profiles
+                        .as_ref()
+                        .is_some_and(|p| p.validate_explicit_for_template(form.template).is_ok())
+                {
+                    return Err("missions.recurrence.profilesRequired");
+                }
+            } else if cfg.launch.is_some() {
+                req.launch = Some(None);
+            }
+        }
         req.validate()
             .map_err(|_| "missions.control.mutation.error")?;
+        let key = serde_json::to_string(&req).map_err(|_| "missions.control.mutation.error")?;
+        if self
+            .form
+            .last_payload
+            .as_ref()
+            .is_some_and(|old| old != &key)
+        {
+            req.request_id = request_id().map_err(|_| "missions.control.mutation.error")?;
+            self.form.request_id = req.request_id.clone();
+        }
+        self.form.last_payload = serde_json::to_string(&req).ok();
         Ok(req)
     }
 }

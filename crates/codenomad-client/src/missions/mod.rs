@@ -41,7 +41,8 @@ pub use content::{
 };
 pub use control_fields::{ControlPage, ControlPart, ControlRow, ReceiptContent};
 pub use detail::{
-    DetailRead, Header, MapHeader, Report, ReportOutcome, Task, TaskPage, TaskStatus, TaskWindow,
+    DetailRead, EditConfiguration, Header, MapHeader, Report, ReportOutcome, Task, TaskPage,
+    TaskStatus, TaskWindow,
 };
 pub use directory::{DirectoryChanged, DirectoryRead, is_auth_expired, never_sent};
 pub use launch::{

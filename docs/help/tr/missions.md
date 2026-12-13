@@ -178,7 +178,7 @@ Kesintiye uğramış veya başarısız tek seferlik bir görevde **Kesintiye uğ
 
 İş konuşması temizliği tek seferlik Görevlerin seçeneğidir. Yerel programları silmek konuşmalarını korur.
 
-**Diğer eylemler** altında **Seçili görevi düzenle** seçeneğini kullanın. Zamanlanmış görevlerde panel içi düzenleyiciyle **Başlık**, **Hedef**, **Notlar** ve zamanlama ölçütlerini değiştirebilirsiniz. Tek seferlik görevlerde ortak form, ilk başlatmadan önce kilitli olmayan hazırlık alanlarını, başlatmadan sonra da izin verildiği yerde hedefi ve notları düzenlemenizi sağlar. Kilitli alanların yanındaki açıklamalar kısıtlamayı belirtir.
+**Diğer eylemler → Seçili görevi düzenle** seçeneğini kullanın. Oluşturma formunda başlık, hedef, notlar, üst görev, çalışma planı, ajanlar, modeller ve düşünme düzeyleri görünür. Zamanlama ekleyebilir, değiştirebilir veya kaldırabilir, çalıştırmalar arasında otomatik başlatmayı ayarlayabilirsiniz. Kaydettiğinizde aynı görev güncellenir ve koordinatörün konuşması korunur.
 
 Silmeden önce işi durdurun. Tek seferlik Görev onaydan sonra kaldırılır; **Bir daha sorma** soruyu, **Ayarlar → Genel** bölümünde **Bir görevi silmeden önce onay iste** seçeneğini yeniden açana kadar atlar. Programı silmek önce gelecek başlatmaları kapatır.
 

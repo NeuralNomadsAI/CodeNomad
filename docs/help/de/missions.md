@@ -178,7 +178,7 @@ Nach Unterbrechung oder Fehler kann eine einmalige Mission **Unterbrochene Missi
 
 Die Aufgabenunterhaltungs-Bereinigung ist eine Option einmaliger Missionen. Das Löschen nativer Zeitpläne erhält ihre Unterhaltungen.
 
-Wählen Sie unter **Weitere Aktionen** den Eintrag **Ausgewählte Mission bearbeiten**. Für eine geplante Mission können Sie direkt im Panel **Titel**, **Ziel**, **Notizen** und die Zeitkriterien ändern. Bei einmaligen Missionen können Sie im gemeinsamen Formular vor dem ersten Start die freigegebenen Vorbereitungsfelder und danach, soweit zulässig, Ziel und Notizen ändern. Hinweise neben gesperrten Feldern erklären die Einschränkung.
+Wählen Sie **Weitere Aktionen → Ausgewählte Mission bearbeiten**. Das Erstellungsformular zeigt Titel, Ziel, Notizen, übergeordnete Mission, Playbook, Agenten, Modelle und Denkstufen. Sie können Zeitpläne hinzufügen, ändern oder entfernen und zwischen Durchläufen den automatischen Start steuern. Die Unterhaltung des Koordinators bleibt erhalten. Speichern aktualisiert dieselbe Mission.
 
 Arbeit vor dem Löschen stoppen. Eine einmalige Mission wird nach einer Rückfrage entfernt; **Nicht mehr fragen** überspringt sie, bis Sie **Vor dem Löschen einer Mission nachfragen** unter **Einstellungen → Allgemein** wieder aktivieren. Zeitplan-Löschen schließt zuerst zukünftige Starts.
 

@@ -1198,21 +1198,20 @@ fn open_create_sub_mission_prefills_parent_clears_and_omits_task_mode_selector()
         _ => panic!("expected create draft"),
     }
 
-    assert!(rt.find("mission-one-time-parent").is_some());
-    assert!(rt.find("mission-one-time-parent-clear").is_some());
+    assert!(rt.find("mission-one-time-parent-trigger").is_some());
     assert!(
         rt.find("mission-one-time-task-mode-Native").is_none()
             && rt.find("mission-one-time-task-mode-Independent").is_none(),
         "retired TaskMode radio group must not render"
     );
 
-    let (cx, cy) = rt.find("mission-one-time-parent-clear").unwrap();
-    rt.pointer_down(cx, cy);
-    rt.pointer_up(cx, cy);
+    rt.click("mission-one-time-parent-trigger");
+    rt.frame(0.02);
+    rt.click("option0");
     rt.frame(0.02);
     assert!(matches!(
         &rt.state.0.one_time.mode,
         Some(Mode::Create(draft)) if draft.parent_id.is_none()
     ));
-    assert!(rt.find("mission-one-time-parent").is_none());
+    assert!(rt.find("mission-one-time-parent-content").is_none());
 }

@@ -3,7 +3,7 @@
 use super::inventory;
 use super::v2_compat_calendars::{
     CAL_ID_PREFIX, calendar_view_id, canonical_schedule_content_key, fetch_live_automations, project_calendar_view,
-    schedules_equal,
+    project_launch_when, schedules_equal,
 };
 use super::v2_compat_content::build_content_response;
 use super::v3_rpc::{OpenedWorkspace, call_rpc, open_workspace, valid_id};
@@ -496,6 +496,17 @@ fn project_map_header(doc: &Value, project: &str, canonical: &str, dir: &str) ->
     if let Some(profiles) = profiles {
         header["root"]["profiles"] = profiles;
     }
+    // Keep the full editable title and schedule at the same revision as the body descriptors.
+    let mut edit = json!({
+        "title": doc["title"], "parentID": doc["parentID"], "status": doc["status"],
+        "inProgress": doc["runs"].as_array().is_some_and(|runs| runs.iter().any(|r| r["status"] == "running")),
+    });
+    if let Some(schedules) = doc["schedules"].as_array().filter(|s| !s.is_empty()) {
+        let when = project_launch_when(schedules, doc["projectCanonical"].as_str());
+        edit["launch"] = json!({ "when": when });
+        edit["hasEnabledRule"] = json!(schedules.iter().any(|s| s["enabled"] == true));
+    }
+    header["root"]["edit"] = edit;
     header
 }
 
@@ -696,9 +707,25 @@ async fn update(
     };
     let mut input = serde_json::Map::new();
     input.insert("missionID".into(), json!(mission_id));
-    for key in ["expectedRevision", "title", "objective", "notes", "template", "schedules", "profiles"] {
+    for key in ["expectedRevision", "parentID", "title", "objective", "notes", "template", "schedules", "profiles", "scheduleEnabled"] {
         if let Some(v) = obj.get(key) {
             input.insert(key.into(), v.clone());
+        }
+    }
+    if let Some(launch) = obj.get("launch") {
+        if launch.is_null() {
+            input.insert("schedules".into(), json!([]));
+        } else {
+            let (opened, result) = call_rpc(&app, &wid, "document", json!({ "missionID": mission_id }), false).await?;
+            let doc = &result["mission"];
+            ensure_owned(&opened, doc)?;
+            match extract_calendar_schedules(&raw, &raw, calendar_view_id(doc), Some(doc))? {
+                CalendarSchedulesUpdate::Replace(schedules) => {
+                    input.insert("schedules".into(), schedules);
+                }
+                CalendarSchedulesUpdate::Unchanged => {}
+                CalendarSchedulesUpdate::None => return Err(calendar_invalid_input("Invalid launch criteria")),
+            }
         }
     }
     if input.len() <= 1 {

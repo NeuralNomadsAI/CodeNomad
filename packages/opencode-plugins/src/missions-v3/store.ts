@@ -330,11 +330,40 @@ export class MissionStoreV3 {
       })
       const writes: MissionDocV3[] = [next]
       const changedDocs: MissionDocV3[] = []
+      if (!parentChanged && buildParentNode && next.parentID &&
+          (next.title !== current.title || next.objective !== current.objective || next.status !== current.status ||
+            next.sessionID !== current.sessionID)) {
+        const parent = await this.getUnlocked(next.parentID)
+        const existing = parent?.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
+        if (parent && existing) {
+          const node = buildParentNode(next, existing, parent, updatedAt)
+          // A recurring child's node can hold its last outcome while the child itself is idle.
+          const updated = this.normalizeAndValidate({
+            ...parent, revision: parent.revision + 1, updatedAt: Math.max(updatedAt, parent.updatedAt),
+            nodes: recomputeNodeReadiness(parent.nodes.map(n => n !== existing ? n : {
+              ...n, title: node.title, brief: node.brief, updatedAt, ...(next.sessionID ? { sessionID: next.sessionID } : {}),
+              status: next.status === current.status || ["completed", "failed", "cancelled"].includes(n.status)
+                ? n.status : node.status,
+            })),
+          })
+          writes.push(updated)
+          changedDocs.push(updated)
+        }
+      }
       if (parentChanged && buildParentNode) {
-        if (oldParent && oldParent.nodes.some(n => n.kind === "mission" && n.childMissionID === next.id)) {
+        const previous = oldParent?.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
+        if (oldParent && previous) {
+          const remaining = oldParent.nodes.filter(n => n !== previous).map(n => {
+            if (!n.blockedBy.includes(previous.key)) return n
+            // Removing a satisfied edge is safe. Never silently release unfinished work.
+            if (previous.status !== "completed" && !["completed", "failed", "cancelled"].includes(n.status)) {
+              throw new MissionStoreError("invalid", `Resolve ${n.key}'s dependency on ${previous.key} before moving this Mission`)
+            }
+            return { ...n, blockedBy: n.blockedBy.filter(key => key !== previous.key), updatedAt }
+          })
           const nextOldParent = this.normalizeAndValidate({
             ...oldParent,
-            nodes: recomputeNodeReadiness(oldParent.nodes.filter(n => !(n.kind === "mission" && n.childMissionID === next.id))),
+            nodes: recomputeNodeReadiness(remaining),
             revision: oldParent.revision + 1,
             updatedAt: Math.max(updatedAt, oldParent.updatedAt),
           })
@@ -343,7 +372,11 @@ export class MissionStoreV3 {
         }
         if (newParent) {
           const existing = newParent.nodes.find(n => n.kind === "mission" && n.childMissionID === next.id)
-          const nextNode = buildParentNode(next, existing, newParent, updatedAt)
+          const node = buildParentNode(next, existing, newParent, updatedAt)
+          const outcome = previous?.status ?? [...next.runs].reverse().find(run => run.status !== "skipped")?.status
+          const nextNode: MissionNodeV3 = (next.status === "idle" || next.status === "paused") &&
+            (outcome === "completed" || outcome === "failed")
+            ? { ...node, status: outcome } : node
           const nextNodes = existing
             ? newParent.nodes.map(n => (n.kind === "mission" && n.childMissionID === next.id ? nextNode : n))
             : [...newParent.nodes, nextNode]

@@ -54,6 +54,7 @@ export interface CreateMissionInput {
 }
 
 export interface UpdateMissionInput {
+  readonly scheduleEnabled?: boolean
   readonly missionID: string
   readonly expectedRevision?: number
   readonly parentID?: string | null
@@ -207,8 +208,9 @@ export class MissionRuntimeV3 {
     return updated
   }
 
-  private async ensureCalendarCoordinator(doc: MissionDocV3): Promise<MissionDocV3> {
-    const directory = doc.migrationCalendarDirectory
+  private async resolveCalendarCoordinator(doc: MissionDocV3): Promise<MissionDocV3> {
+    const directory = doc.migrationCalendarDirectory ??
+      (!doc.sessionID && doc.schedules.some(s => s.enabled) ? this.ctx.location.directory : undefined)
     if (!directory || (doc.status !== "idle" && doc.status !== "running")) return doc
     const existing = doc.sessionID ? await this.native.run(
       this.ctx.session.get({ sessionID: Session.ID.make(doc.sessionID) }).pipe(Effect.catch(error =>
@@ -222,9 +224,13 @@ export class MissionRuntimeV3 {
     }
     const sessionID = existing?.id
       ?? await this.createMissionSession(doc.id, doc.rootID, doc.parentID, doc.title, directory, doc.profiles?.coordinator)
-    return this.store.update(doc.id, doc.revision, ({ migrationCalendarDirectory: _, ...current }) => ({
-      ...current, sessionID,
-    }))
+    const { migrationCalendarDirectory: _, ...current } = doc
+    return { ...current, sessionID }
+  }
+
+  private async ensureCalendarCoordinator(doc: MissionDocV3): Promise<MissionDocV3> {
+    const resolved = await this.resolveCalendarCoordinator(doc)
+    return resolved === doc ? doc : this.store.update(doc.id, doc.revision, () => resolved)
   }
 
   private async syncParentNode(child: MissionDocV3, ts: number): Promise<void> {
@@ -342,57 +348,51 @@ export class MissionRuntimeV3 {
 
   async updateMission(input: UpdateMissionInput): Promise<MissionDocV3> {
     return withMissionLifecycleLock(this.store.projectToken, input.missionID, async () => {
-      let previousSchedules: readonly MissionScheduleV3[] = []
-      const { doc: updated, changedDocs } = await this.store.updateWithReparent(
-        input.missionID,
-        input.expectedRevision,
-        cur => {
-          if (input.profiles !== undefined || input.template !== undefined) {
-            assertProfilesFit(input.profiles ?? cur.profiles, input.template ?? cur.template)
-          }
-          assertSchedulesFit(input.schedules)
-          previousSchedules = cur.schedules
-          let nextSchedules = cur.schedules
-          if (input.schedules !== undefined) {
-            const prevById = new Map(cur.schedules.map(s => [s.id, s]))
-            nextSchedules = input.schedules.map(raw => {
-              const clean = stripScheduleServerFields(raw)
-              const id = clean.id || makeId("sch")
-              const prev = prevById.get(id)
-              if (!prev) return { ...clean, id }
-              const conditionsChanged = JSON.stringify(prev.conditions ?? []) !== JSON.stringify(clean.conditions ?? [])
-              return {
-                ...clean,
-                id,
-                ...(prev.automationID ? { automationID: prev.automationID } : {}),
-                ...(!conditionsChanged && prev.checkpoints ? { checkpoints: prev.checkpoints } : {}),
-                ...(prev.lastTickAt !== undefined && JSON.stringify(prev.trigger) === JSON.stringify(clean.trigger)
-                  ? { lastTickAt: prev.lastTickAt } : {}),
-                ...(prev.lastRunID !== undefined ? { lastRunID: prev.lastRunID } : {}),
-                ...(prev.lastOutcome !== undefined ? { lastOutcome: prev.lastOutcome } : {}),
-              }
-            })
-          }
-          const parentChanged = input.parentID !== undefined && input.parentID !== cur.parentID
-          const autoReportPatch = !parentChanged
-            ? {}
-            : cur.parentID === null && input.parentID !== null
-              ? { autoReport: true }
-              : cur.parentID !== null && input.parentID === null
-                ? { autoReport: false }
-                : {}
+      const edit = (cur: MissionDocV3): MissionDocV3 => {
+        if (input.profiles !== undefined || input.template !== undefined) {
+          assertProfilesFit(input.profiles ?? cur.profiles, input.template ?? cur.template)
+        }
+        assertSchedulesFit(input.schedules)
+        const schedules = input.schedules?.map(raw => {
+          const clean = stripScheduleServerFields(raw)
+          const id = clean.id || makeId("sch")
+          const prev = cur.schedules.find(s => s.id === id)
+          if (!prev) return { ...clean, id }
+          const conditionsChanged = JSON.stringify(prev.conditions ?? []) !== JSON.stringify(clean.conditions ?? [])
           return {
-            ...cur,
-            ...(parentChanged ? { parentID: input.parentID } : {}),
-            ...autoReportPatch,
-            ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
-            ...(input.objective !== undefined ? { objective: trimText(input.objective, MISSION_OBJECTIVE_MAX) } : {}),
-            ...(input.notes !== undefined ? { notes: input.notes } : {}),
-            ...(input.template !== undefined ? { template: input.template } : {}),
-            ...(input.schedules !== undefined ? { schedules: nextSchedules } : {}),
-            ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
+            ...clean, id,
+            ...(prev.automationID ? { automationID: prev.automationID } : {}),
+            ...(!conditionsChanged && prev.checkpoints ? { checkpoints: prev.checkpoints } : {}),
+            ...(prev.lastTickAt !== undefined && JSON.stringify(prev.trigger) === JSON.stringify(clean.trigger)
+              ? { lastTickAt: prev.lastTickAt } : {}),
+            ...(prev.lastRunID !== undefined ? { lastRunID: prev.lastRunID } : {}),
+            ...(prev.lastOutcome !== undefined ? { lastOutcome: prev.lastOutcome } : {}),
           }
-        },
+        }) ?? cur.schedules
+        let status = cur.status
+        const inProgress = status === "running" || cur.runs.some(r => r.status === "running")
+        if (input.scheduleEnabled !== undefined) {
+          if (!schedules.some(s => s.enabled) || inProgress) {
+            throw new MissionStoreError("invalid", "Use Mission controls during an active pass")
+          }
+          status = input.scheduleEnabled ? "idle" : "paused"
+        } else if (cur.schedules.length && !schedules.length && !inProgress && (status === "idle" || status === "paused")) {
+          const last = [...cur.runs].reverse().find(run => run.status !== "skipped")?.status
+          status = last === "completed" || last === "failed" || last === "stopped" ? last : "draft"
+        }
+        const parentID = input.parentID === undefined ? cur.parentID : input.parentID
+        const autoReport = parentID === cur.parentID ? cur.autoReport : parentID !== null && (cur.parentID === null || cur.autoReport)
+        return {
+          ...cur, status, schedules, parentID, autoReport,
+          ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
+          ...(input.objective !== undefined ? { objective: trimText(input.objective, MISSION_OBJECTIVE_MAX) } : {}),
+          ...(input.notes !== undefined ? { notes: input.notes } : {}),
+          ...(input.template !== undefined ? { template: input.template } : {}),
+          ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
+        }
+      }
+      const save = (mutate: (cur: MissionDocV3) => MissionDocV3, revision?: number) => this.store.updateWithReparent(
+        input.missionID, revision, mutate,
         (child, existing, parent, ts) => ({
           id: existing?.id ?? makeId("nod"),
           key: existing?.key ?? uniqueSubMissionNodeKey(parent.nodes, child.id),
@@ -408,13 +408,27 @@ export class MissionRuntimeV3 {
           updatedAt: ts,
         }),
       )
+      const persist = async () => {
+        if (input.schedules === undefined && input.scheduleEnabled === undefined) return save(edit, input.expectedRevision)
+        const current = await this.store.get(input.missionID)
+        if (!current) throw new MissionStoreError("not-found", "Mission not found")
+        if (input.expectedRevision !== undefined && current.revision !== input.expectedRevision) {
+          throw new MissionStoreError("conflict", "Mission revision changed")
+        }
+        const candidate = await this.resolveCalendarCoordinator(edit(current))
+        return this.native.saveScheduleEdit(current, candidate, doc => save(() => doc, current.revision))
+      }
+      const { doc, changedDocs } = await persist()
       for (const changed of changedDocs) {
         this.emit(changed)
-        if (changed.autonomy?.waiting?.includes(updated.id)) await this.autonomy.childChanged(changed.id)
+        if (changed.id !== doc.parentID && changed.autonomy?.waiting?.includes(doc.id)) {
+          await this.autonomy.childChanged(changed.id)
+        }
       }
-      const doc = await this.native.syncAutomations(updated, previousSchedules)
       this.emit(doc)
-      if (doc.parentID && input.schedules !== undefined) await this.autonomy.childChanged(doc.parentID)
+      if (doc.parentID && (input.schedules !== undefined || input.scheduleEnabled !== undefined)) {
+        await this.autonomy.childChanged(doc.parentID)
+      }
       return doc
     })
   }

@@ -49,6 +49,7 @@ const ManageScheduleInputSchema = Schema.Struct({
 })
 
 const ManageInputSchema = Schema.Struct({
+  scheduleEnabled: Schema.optionalKey(Schema.Boolean),
   tokenBudget: Schema.optionalKey(Schema.Number),
   action: Schema.Literals(["create", "update", "control"]),
   missionID: Schema.optionalKey(Schema.String),
@@ -158,6 +159,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
           if (input.action === "update") {
             return runtime.updateMission({
               missionID: targetID,
+              ...(input.scheduleEnabled !== undefined ? { scheduleEnabled: input.scheduleEnabled } : {}),
               ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
               ...(input.parentID !== undefined ? { parentID: input.parentID } : {}),
               ...(input.title !== undefined ? { title: input.title } : {}),

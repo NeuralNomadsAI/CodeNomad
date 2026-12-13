@@ -312,10 +312,22 @@ try {
   const updRes = await daemon.rpc("update", {
     missionID: childMission.id,
     expectedRevision: childMission.revision,
+    title: "Weekly scan",
+    template: "delivery",
+    profiles: { coordinator: { agent: "build" } },
+    schedules: [{ id: "weekly", kind: "mission", name: "Weekly", enabled: true, trigger: { type: "every", every: "7 days" } }],
+    scheduleEnabled: true,
     notes: "Updated focus",
   })
   assert.equal(updRes.status, 200, JSON.stringify(updRes.body))
   assert.equal(updRes.body.output.notes, "Updated focus")
+  assert.equal(updRes.body.output.sessionID, childMission.sessionID)
+  assert.equal(updRes.body.output.status, "idle")
+  assert.ok(updRes.body.output.schedules[0].automationID)
+  assert.equal(updRes.body.output.profiles.coordinator.agent, "build")
+  const updatedRoot = await daemon.rpc("document", { missionID: rootMission.id })
+  assert.equal(updatedRoot.body.output.mission.nodes[0].title, "Weekly scan")
+  console.log("PASS: edited schedule, coordinator profile and parent plan on the original Mission")
   const staleRes = await daemon.rpc("update", {
     missionID: childMission.id,
     expectedRevision: childMission.revision,

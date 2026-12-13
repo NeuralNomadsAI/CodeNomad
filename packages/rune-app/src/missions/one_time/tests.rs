@@ -69,6 +69,8 @@ fn detail_snapshot(
             "template": "custom",
             "status": "active",
             "runState": "running",
+            "edit": {"title":title,"parentID":"msn_parent","status":"running","inProgress":true,
+                "launch":{"when":[{"kind":"cron","expression":"0 9 * * *","zone":"UTC"}]}},
             "coordinatorSessionId": "ses_coord",
             "revision": revision,
             "createdAt": 1,
@@ -515,11 +517,24 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         poll_until(&mut panel, |p| {
             matches!(
                 &p.one_time.mode,
-                Some(Mode::Edit(d)) if !d.loading_bodies && d.objective.text == obj_text
+                Some(Mode::Edit(d)) if !d.loading_bodies && d.form.objective.text == obj_text
             )
         })
         .await;
 
+        let Some(Mode::Edit(edit)) = &mut panel.one_time.mode else { panic!() };
+        let unchanged = edit.build_request().unwrap();
+        assert!(unchanged.launch.is_none());
+        assert!(unchanged.title.is_none());
+        assert!(unchanged.notes.is_none());
+        edit.form.notes = TextEdit::new("");
+        assert!(!edit.can_enable());
+        edit.form.title = TextEdit::new("Updated title");
+        edit.form.template = Template::Debug;
+        edit.form.set_role_agent("coordinator", Some("build".into()));
+        edit.form.parent_id = None;
+        assert!(edit.build_request().is_ok(), "an existing partial profile can keep inherited models");
+        panel.unschedule_new_mission();
         panel.submit_one_time();
         let patch_req = http.accept().await;
         assert!(
@@ -530,8 +545,14 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
             patch_req.header
         );
         assert_eq!(patch_req.body["expectedRevision"], 4);
+        assert_eq!(patch_req.body["title"], "Updated title");
+        assert_eq!(patch_req.body["template"], "debug");
+        assert_eq!(patch_req.body["profiles"]["coordinator"]["agent"], "build");
+        assert_eq!(patch_req.body.get("parentID"), Some(&serde_json::Value::Null));
+        assert_eq!(patch_req.body.get("launch"), Some(&serde_json::Value::Null));
+        assert!(patch_req.body.get("scheduleEnabled").is_none());
         assert_eq!(patch_req.body["objective"], obj_text);
-        assert_eq!(patch_req.body["notes"], notes_text);
+        assert_eq!(patch_req.body["notes"], "");
         patch_req
             .reply(409, json!({ "code": "revision-conflict" }))
             .await;
@@ -968,7 +989,7 @@ fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hid
         no_proj_panel.open_edit_mission("msn_safe");
         assert!(matches!(
             &no_proj_panel.one_time.mode,
-            Some(Mode::Edit(d)) if !d.bodies_ready && d.load_failed && d.objective.text.is_empty()
+            Some(Mode::Edit(d)) if !d.bodies_ready && d.load_failed && d.form.objective.text.is_empty()
         ));
         no_proj_panel.submit_one_time();
         assert!(!no_proj_panel.one_time.busy);
@@ -1039,7 +1060,7 @@ fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hid
         poll_until(&mut panel, |p| {
             matches!(
                 &p.one_time.mode,
-                Some(Mode::Edit(d)) if d.bodies_ready && !d.load_failed && d.objective.text == full_obj && d.notes.text.is_empty()
+                Some(Mode::Edit(d)) if d.bodies_ready && !d.load_failed && d.form.objective.text == full_obj && d.form.notes.text.is_empty()
             )
         })
         .await;

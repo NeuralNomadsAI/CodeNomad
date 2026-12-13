@@ -8,6 +8,7 @@ Mission schedules live directly inside `MissionDocV3.schedules[]` (`packages/ope
 - `shell`: executes a bounded command (`windowsHide: true`, 60 s timeout) in the project directory and records a `MissionRunV3` entry without invoking the LLM.
 
 ## Triggers and conditions
+- The shared Mission form reads the full title, parent and editable launch policy from the detail revision. A single conditional update saves the playbook, profiles, text, parent and scheduling. An omitted launch keeps all schedule identities and checkpoints; explicit `null` removes scheduling. Between passes `scheduleEnabled` selects `idle` or `paused`. The coordinator session stays attached.
 - Native triggers: `cron` (`cron`, `tz`), `every` (`every`, optional `tz`), and `at` (`at`, optional `tz`).
 - Each enabled schedule on a `running` or `idle` Mission registers an OpenCode Automation that calls `tools.codenomad.mission_tick(args)` in the Mission's session and returns the result in native Automation state (`runtime-helpers.ts`, `runtime-schedule.ts`). Pausing, stopping, or deleting the Mission removes its registered Automations cleanly.
 - Optional `conditions[]` (`events.ts`) evaluate deterministic checkpoints before firing:

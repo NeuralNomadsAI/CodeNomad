@@ -381,16 +381,53 @@ export class MissionNativeBridge {
     )
   }
 
-  async syncAutomations(mission: MissionDocV3, previousSchedules?: readonly MissionScheduleV3[]): Promise<MissionDocV3> {
-    const currentIDs = new Set(mission.schedules.map(s => s.id))
-    const prevById = new Map((previousSchedules ?? []).map(s => [s.id, s]))
-
-    for (const prev of previousSchedules ?? []) {
-      if (prev.automationID && !currentIDs.has(prev.id)) {
-        await this.deleteAutomation(prev.automationID)
+  // Keep the old rules live until OpenCode accepts every replacement and the revision check succeeds.
+  async saveScheduleEdit<T>(previous: MissionDocV3, next: MissionDocV3, save: (doc: MissionDocV3) => Promise<T>): Promise<T> {
+    const staged: string[] = []
+    const retire = new Set(previous.schedules.flatMap(s => s.automationID ? [s.automationID] : []))
+    let persisted: MissionDocV3 | undefined = previous
+    try {
+      const schedules: MissionScheduleV3[] = []
+      for (const { automationID, ...schedule } of next.schedules) {
+        if (!schedule.enabled || (next.status !== "running" && next.status !== "idle")) {
+          schedules.push(schedule)
+          continue
+        }
+        const old = previous.schedules.find(s => s.id === schedule.id)
+        if (automationID && old?.name === schedule.name && previous.sessionID === next.sessionID &&
+            JSON.stringify(old.trigger) === JSON.stringify(schedule.trigger)) {
+          retire.delete(automationID)
+          schedules.push({ ...schedule, automationID })
+          continue
+        }
+        const created = next.sessionID && await this.createAutomation(next.id, next.sessionID, schedule)
+        if (!created) throw new MissionStoreError("invalid", "OpenCode refused the Mission schedule")
+        staged.push(created.id)
+        schedules.push({ ...schedule, automationID: created.id })
+      }
+      const candidate = { ...next, schedules }
+      try {
+        const result = await save(candidate)
+        persisted = candidate
+        return result
+      } catch (error) {
+        // A related document can fail after this Mission was written. Preserve
+        // the live resources if storage cannot confirm which version won.
+        persisted = await this.store.get(next.id).catch(() => undefined)
+        throw error
+      }
+    } finally {
+      if (persisted) {
+        const live = new Set(persisted.schedules.map(s => s.automationID))
+        for (const id of [...retire, ...staged]) if (!live.has(id)) await this.deleteAutomation(id)
+        if (next.sessionID && next.sessionID !== previous.sessionID && next.sessionID !== persisted.sessionID) {
+          await this.removeSession(next.sessionID)
+        }
       }
     }
+  }
 
+  async syncAutomations(mission: MissionDocV3): Promise<MissionDocV3> {
     if (mission.schedules.length === 0) return mission
 
     const allowActive = mission.status === "running" || mission.status === "idle"
@@ -400,16 +437,7 @@ export class MissionNativeBridge {
     for (const schedule of mission.schedules) {
       if (this.signal?.aborted) return mission
       const want = allowActive && schedule.enabled && Boolean(mission.sessionID)
-      const prev = prevById.get(schedule.id)
-      const specChanged = Boolean(
-        prev && (prev.name !== schedule.name || JSON.stringify(prev.trigger) !== JSON.stringify(schedule.trigger)),
-      )
-      if (want && schedule.automationID && specChanged && mission.sessionID) {
-        await this.deleteAutomation(schedule.automationID)
-        const created = await this.createAutomation(mission.id, mission.sessionID, schedule)
-        automationUpdates.set(schedule.id, created?.id)
-        changed = true
-      } else if (want && !schedule.automationID && mission.sessionID) {
+      if (want && !schedule.automationID && mission.sessionID) {
         const created = await this.createAutomation(mission.id, mission.sessionID, schedule)
         if (created) {
           automationUpdates.set(schedule.id, created.id)
