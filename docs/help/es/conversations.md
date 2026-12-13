@@ -6,7 +6,7 @@ Los encabezados de razonamiento y de herramientas muestran cuánto duró cada pa
 
 ## Diagramas Mermaid {#mermaid}
 
-Los bloques `mermaid` y `mmd` se representan con Mermaid Tiny al terminar la transmisión. Usa **Mostrar código fuente** / **Mostrar diagrama** en la cabecera del código; Copiar conserva el texto fuente. Tiny excluye mapas mentales, diagramas de arquitectura y KaTeX. El renderizado es local, sin red, con un límite de 50.000 caracteres y 500 aristas.
+Mermaid Tiny dibuja los bloques `mermaid` y `mmd` a medida que llegan líneas completas. Si una línea no se puede dibujar, el último diagrama válido puede seguir visible hasta que se cierre el bloque. Usa **Mostrar código fuente** / **Mostrar diagrama** en la cabecera del código; Copiar conserva el texto fuente. Tiny excluye mapas mentales, diagramas de arquitectura y KaTeX. El renderizado es local, sin red, con un límite de 50.000 caracteres y 500 aristas.
 
 ## Buscar y recorrer conversaciones {#navigate-conversations}
 

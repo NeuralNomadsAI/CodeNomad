@@ -598,6 +598,18 @@ impl<S: 'static> IconButton<S> {
                 self.intent,
                 ButtonIntent::Toggle(ToggleKind::Value(_) | ToggleKind::Disclosure(_))
             );
+        let (fill, hover, pressed) = if active_toggle {
+            let (fill, hover) = t.icon_toggle_active_fills();
+            (fill, hover, hover)
+        } else {
+            let fill = self.surface.idle_fill(&t);
+            if self.template == IconButtonTemplate::Danger {
+                let [hover, press, _] = crate::tokens::danger_icon_colors();
+                (fill, hover, press)
+            } else {
+                (fill, k.c.hover, k.c.pressed)
+            }
+        };
         let mut btn = if self.disabled || self.caption.is_some() {
             let mut glyph = glyph();
             if mirror {
@@ -622,11 +634,11 @@ impl<S: 'static> IconButton<S> {
             if let Some(click) = click {
                 button = button.on_press(click);
             }
-            let button = button.build();
+            let button = button.build().fill(fill);
             if self.disabled {
                 button.opacity(self.disabled_opacity)
             } else {
-                k.interactive_with(button, k.c.hover, k.c.pressed)
+                k.interactive_with(button, hover, pressed)
             }
         } else if copy && native_glyph {
             CopyButton::deferred()
@@ -635,6 +647,7 @@ impl<S: 'static> IconButton<S> {
                 .icon(self.glyph)
                 .control_size(size)
                 .build(&k)
+                .fill(fill)
                 .size(width, height)
                 .press_on_return()
         } else {
@@ -649,6 +662,13 @@ impl<S: 'static> IconButton<S> {
             .size_px(width, height)
             .mirror_in_rtl(mirror)
             .press_on_return(true);
+            if active_toggle
+                || self.template == IconButtonTemplate::Danger
+                || self.surface != IconButtonSurface::Ghost
+            {
+                button =
+                    button.skin_with(move |skin| skin.fill(fill).hover(hover).pressed(pressed));
+            }
             // Only the visual toggle follows Kit's active fill. Favorites and
             // neutral disclosures expose state without tinting their surface.
             if native_toggle {
@@ -667,19 +687,6 @@ impl<S: 'static> IconButton<S> {
             btn = self.intent.apply(btn);
         }
         btn = btn.radius(radius);
-        if active_toggle {
-            let (fill, hover) = t.icon_toggle_active_fills();
-            if !native_toggle {
-                btn = btn.fill(fill);
-            }
-            btn = k.interactive_with(btn, hover, hover);
-        } else {
-            btn = btn.fill(self.surface.idle_fill(&t));
-            if !self.disabled && self.template == IconButtonTemplate::Danger {
-                let [hover, press, _] = crate::tokens::danger_icon_colors();
-                btn = k.interactive_with(btn, hover, press);
-            }
-        }
 
         if let Some(key) = self.key {
             btn = btn.key(key);

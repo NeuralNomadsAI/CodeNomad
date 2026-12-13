@@ -4,7 +4,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{Cursor, El, Spring, TextStyle, Tx, el, row, text};
+use rune::{Cursor, El, Spring, TextStyle, Tx, row, text};
 use rune_kit::{Acts, headless};
 
 #[derive(Clone, Copy)]
@@ -160,6 +160,42 @@ impl Checkbox {
         let k = kit(dark);
         let touch = layout::touch_controls();
         let touch_side = t.length(Length::TouchTarget).px();
+        let interactive = !self.disabled && !self.locked;
+        if matches!(self.layout, CheckboxLayout::Cell | CheckboxLayout::RowCell) {
+            let side = if touch {
+                touch_side
+            } else if self.row_hover {
+                ROW_CHECKBOX_SIZE
+            } else {
+                CHECKBOX_CELL_SIZE
+            };
+            let mut cell = rune_kit::Checkbox::new(self.checked)
+                .indeterminate(self.indeterminate)
+                .label(self.label)
+                .hide_label()
+                .build(&k)
+                .size(side, side)
+                .center()
+                .motion(Spring::NONE);
+            if let Some(desc) = self.description {
+                cell = cell.description(desc);
+            }
+            if self.inset_ring {
+                cell = k.focus_ring(cell, 1.0, -1.0);
+            }
+            if self.row_hover && interactive {
+                cell = cell.hover(t.color("surface-hover-overlay"));
+            }
+            if self.disabled {
+                return k.disabled_dim(cell.disabled(true).focusable(false), true);
+            }
+            if self.locked {
+                return cell.aria_disabled(true).cursor(Cursor::Default);
+            }
+            return self
+                .acts
+                .apply(cell.press_on_return().cursor(Cursor::Pointer), true);
+        }
         let indicator = checkbox_indicator(self.checked, self.indeterminate, self.disabled);
         let indicator = if !self.inset_ring {
             k.focus_ring(indicator, 2.0, 2.0)
@@ -173,22 +209,7 @@ impl Checkbox {
         };
 
         let mut visual = match self.layout {
-            CheckboxLayout::Cell => {
-                let side = if touch {
-                    touch_side.max(CHECKBOX_CELL_SIZE)
-                } else {
-                    CHECKBOX_CELL_SIZE
-                };
-                el().size(side, side).center().child(indicator)
-            }
-            CheckboxLayout::RowCell => {
-                let side = if touch {
-                    touch_side.max(ROW_CHECKBOX_SIZE)
-                } else {
-                    ROW_CHECKBOX_SIZE
-                };
-                row().size(side, side).center().child(indicator)
-            }
+            CheckboxLayout::Cell | CheckboxLayout::RowCell => unreachable!(),
             CheckboxLayout::SettingRow => {
                 let text_el = text(self.label.as_str())
                     .font(crate::settings::setting_label_style())
@@ -326,7 +347,6 @@ impl Checkbox {
             }
         };
 
-        let interactive = !self.disabled && !self.locked;
         if self.inset_ring {
             visual = k.focus_ring(visual, 1.0, -1.0);
         }

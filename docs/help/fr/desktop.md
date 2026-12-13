@@ -2,6 +2,8 @@
 
 ## Fenêtres, onglets et service partagé {#windows-tabs}
 
+Sous Windows et Linux, ouvrez un menu puis survolez le titre d’un autre menu pour passer de l’un à l’autre.
+
 1. Utilisez **Nouvel onglet** pour ouvrir un onglet vide dans la fenêtre actuelle, puis choisissez un projet.
 2. Utilisez **Fenêtre → Nouvelle fenêtre** pour ouvrir une fenêtre séparée : `Ctrl+Shift+N` sous Windows, `Ctrl+Alt+N` sous Linux ou `Cmd+Option+N` sur macOS.
 3. Dans **Paramètres → Avancé**, activez **Focaliser la fenêtre existante au second lancement** pour revenir à une fenêtre ouverte au lieu d’en ouvrir une nouvelle.

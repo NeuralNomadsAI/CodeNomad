@@ -1,6 +1,10 @@
 use super::SectionDrag;
 use crate::layout::Layout;
 use rune::{DragAutoScroll, El, ElementInfo, ScrollSpec, col};
+use rune_kit::sortable::{
+    SortableGroupLayout, SortableHitPolicy, SortableItemLayout, SortableLayout,
+    resolve_pointer_target_with_policy,
+};
 
 pub const STATUS_SECTIONS_SCROLL_KEY: &str = "status-sections-scroll";
 
@@ -196,44 +200,55 @@ pub(super) fn locate(elements: &[ElementInfo], source: &str, [x, y]: [f32; 2]) -
                 .rsplit_once('/')
                 .is_some_and(|(parent, _)| parent == container)
     });
-    // Tolerate slight horizontal drift past the trailing drag grip while still cancelling once
-    // the pointer clearly leaves the panel horizontally.
+    // Keep offscreen slots in the index space while auto-scrolling. Only the
+    // viewport accepts a drop, including empty space below the last section.
+    let items = members
+        .map(|section| SortableItemLayout {
+            id: section.key.clone().unwrap_or_default(),
+            label: String::new(),
+            rect: section.rect,
+        })
+        .collect();
+    let layout = SortableLayout {
+        viewport_rect: Some(viewport.rect),
+        groups: vec![SortableGroupLayout {
+            id: None,
+            label: String::new(),
+            header_rect: None,
+            body_rect: None,
+            collapsed: false,
+            items,
+        }],
+        ..Default::default()
+    };
+    let (_, from) = layout.find_item(&source_key)?;
     const HORIZONTAL_TOLERANCE: f32 = 12.0;
-    let mut from = None;
-    let mut target = None;
-    let mut last_visible = None;
-    for (position, section) in members.enumerate() {
-        if section.path == source.path {
-            from = Some(position);
-        }
-        let [left, top, width, height] = section.visible;
-        if width > 0.0 && height > 0.0 {
-            last_visible = Some((position, section.visible));
-            if x >= left - HORIZONTAL_TOLERANCE
-                && x < left + width + HORIZONTAL_TOLERANCE
+    let [_, top, _, height] = viewport.rect;
+    let target = layout
+        .horizontal_bounds()
+        .filter(|[left, right]| {
+            x >= left - HORIZONTAL_TOLERANCE
+                && x < right + HORIZONTAL_TOLERANCE
                 && y >= top
-                && y < top + height
-            {
-                target = Some(position);
-            }
-        }
-    }
-    if target.is_none()
-        && let Some((last_pos, [left, top, width, height])) = last_visible
-        && x >= left - HORIZONTAL_TOLERANCE
-        && x < left + width + HORIZONTAL_TOLERANCE
-        && y >= top + height
-        && y <= viewport.rect[1] + viewport.rect[3]
-    {
-        target = Some(last_pos);
-    }
+                && y <= top + height
+        })
+        .and_then(|_| {
+            resolve_pointer_target_with_policy(
+                &layout,
+                None,
+                from,
+                y,
+                SortableHitPolicy::EdgeBand(0.0),
+            )
+        })
+        .map(|target| target.index);
     // Keep the header under the pointer even when the body extends below the viewport.
     let visible_height = elements
         .iter()
         .find(|e| e.key.as_deref() == Some(&header_key) && !e.exiting)
         .map_or(0.0, |e| e.rect[3]);
     Some(Located {
-        from: from?,
+        from,
         target,
         rect: source.rect,
         viewport: viewport.rect,

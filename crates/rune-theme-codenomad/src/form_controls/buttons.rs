@@ -209,20 +209,16 @@ pub fn primary_button_tx<S: 'static>(
         &[base, fill_bgs[0], fill_bgs[1]],
         3.0,
     );
-    let mut k = crate::kit(dark).clone();
-    k.c.bg_icon_button_contrast = fill;
-    k.c.bg_contrast = fill;
-    k.c.submit_highlight = Color::TRANSPARENT;
-    k.c.submit_hover = hover_fill;
-    k.c.contrast_hover = hover_fill;
-    k.c.contrast_pressed = hover_fill;
-    k.c.submit_fg = ink;
-    k.c.submit_icon = ink;
-    k.c.border_focus = focus_color;
+    let k = crate::kit(dark);
+    let ring = k
+        .metrics
+        .focus_ring
+        .unwrap_or_else(|| rune_kit::FocusRingMetrics::kit(&k));
     crate::button::Button::primary(label)
-        .kit_override(k)
+        .primary_colors(fill, hover_fill, ink)
         .disabled(disabled)
         .key(key)
         .on_press_tx(on_press)
         .build()
+        .focus_ring(ring.width, ring.offset, focus_color)
 }

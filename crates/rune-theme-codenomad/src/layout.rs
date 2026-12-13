@@ -366,22 +366,10 @@ pub fn shell_send_button_tx<S: 'static>(
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
-    let mut theme = kit(dark()).clone();
     let (fill, ink) = shell_send_colors(t);
-    theme.c.bg_icon_button_contrast = fill;
-    theme.c.bg_contrast = fill;
-    theme.c.contrast_hover = fill;
-    theme.c.contrast_pressed = fill;
-    theme.c.bg_accent = fill;
-    theme.c.submit_highlight = rune::Color::TRANSPARENT;
-    theme.c.submit_hover = fill;
-    theme.c.submit_fg = ink;
-    theme.c.submit_icon = ink;
-    theme.c.text_contrast = ink;
-    theme.c.icon_contrast = ink;
     crate::button::Button::primary(label)
         .icon(&SHELL_PROMPT)
-        .kit_override(theme)
+        .primary_colors(fill, fill, ink)
         .disabled(disabled)
         .accessible_label(aria_label)
         .on_press_tx(press)
@@ -594,12 +582,26 @@ pub fn headless_popup_runtime<S: 'static>(
         .in_window_popup_menus(true)
         .headless_runtime(size, env)
 }
+/// Rune copies each emitted key before the next row. Reuse the formatting
+/// buffer for a whole list rather than allocating a String for every row.
+pub(crate) fn formatted_row_key<S>(
+    format: impl Fn(&S, usize, &mut String),
+) -> impl Fn(&S, usize, &mut dyn FnMut(&str)) {
+    let buffer = std::cell::RefCell::new(String::new());
+    move |state, index, emit| {
+        let mut key = buffer.borrow_mut();
+        key.clear();
+        format(state, index, &mut key);
+        emit(&key);
+    }
+}
+
 /// Virtualized session sidebar rows with scroll anchoring disabled (`no_scroll_anchor`),
 /// so promoting a favorite or updating a badge above the active row never scrolls
 /// `session-list` down to hide the top row.
 pub fn session_rows<S: 'static>(
     count: usize,
-    key: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,
+    key: impl Fn(&S, usize, &mut String) + 'static,
     build: impl Fn(&S, usize) -> El + 'static,
 ) -> El {
     let overrides = crate::theme_context::capture_overrides();
@@ -608,10 +610,10 @@ pub fn session_rows<S: 'static>(
         .growth(GrowthSpec::default())
         .no_scroll_anchor()
         .instant_changes()
-        .virtual_rows(
+        .virtual_rows_key_with(
             count,
             crate::shell::notices::sidebar::DESKTOP_ROW_MIN_HEIGHT,
-            key,
+            formatted_row_key(key),
             move |state, index| {
                 crate::theme_context::with_captured_overrides(overrides.as_ref(), || {
                     build(state, index)
