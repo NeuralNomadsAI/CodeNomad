@@ -6,7 +6,7 @@ Kopfzeilen von Denkprozessen und Werkzeugen zeigen, wie lange jeder Schritt geda
 
 ## Mermaid-Diagramme {#mermaid}
 
-Mermaid Tiny zeichnet `mermaid`- und `mmd`-Blöcke, sobald vollständige Zeilen eintreffen. Lässt sich eine Zeile nicht zeichnen, kann bis zum Ende des Blocks das letzte gültige Diagramm sichtbar bleiben. **Quelltext anzeigen** / **Diagramm anzeigen** im Codekopf wechselt die Ansicht; Kopieren übernimmt den Quelltext. Tiny enthält keine Mindmaps, Architekturdiagramme oder KaTeX. Die lokale Darstellung ohne Netzwerk ist auf 50.000 Zeichen und 500 Kanten begrenzt.
+CodeNomad zeichnet `mermaid`- und `mmd`-Blöcke, sobald vollständige Zeilen eintreffen. Lässt sich eine Zeile nicht zeichnen, kann bis zum Ende des Blocks das letzte gültige Diagramm sichtbar bleiben. **Quelltext anzeigen** / **Diagramm anzeigen** im Codekopf wechselt die Ansicht; Kopieren übernimmt den Quelltext. Architektur-, Kanban- und Paketdiagramme zeigen ihren Quelltext. Die lokale Darstellung ohne Netzwerk ist auf 50.000 Zeichen und 500 Kanten begrenzt.
 
 ## Unterhaltungen finden und navigieren {#navigate-conversations}
 

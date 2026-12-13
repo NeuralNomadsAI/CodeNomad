@@ -429,6 +429,11 @@ fn prose_for(
                 // CodeFrame strips trailing line breaks. Live diagrams need to
                 // know whether the final source line is complete.
                 let line_ended = shown.ends_with(['\n', '\r']);
+                let shown_tail = shown
+                    .rsplit(['\n', '\r'])
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
                 let search_overrides = search_overrides.clone();
                 let search_terms = query
                     .filter(|q| q.active)
@@ -510,7 +515,23 @@ fn prose_for(
                             let state = if !frame.open && !diagram_open {
                                 mermaid::Fence::Closed
                             } else if streaming && !truncated {
-                                mermaid::Fence::Streaming { line_ended }
+                                // Text after an open fence (prose closing a quote) ends its last
+                                // line. Markdown rewrites a container's whitespace (tabs after `>`),
+                                // so only the visible characters are compared.
+                                let last = frame.source.lines().last().unwrap_or_default();
+                                fn visible(text: &str) -> impl Iterator<Item = char> + '_ {
+                                    text.chars().rev().filter(|c| !c.is_whitespace())
+                                }
+                                let tail_is_last = visible(last)
+                                    .zip(
+                                        visible(&shown_tail)
+                                            .map(Some)
+                                            .chain(std::iter::repeat(None)),
+                                    )
+                                    .all(|(a, b)| b == Some(a));
+                                mermaid::Fence::Streaming {
+                                    line_ended: line_ended || !tail_is_last,
+                                }
                             } else {
                                 mermaid::Fence::Incomplete
                             };

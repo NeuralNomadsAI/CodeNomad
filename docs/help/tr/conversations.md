@@ -6,7 +6,7 @@ Akıl yürütme ve araç başlıkları her adımın ne kadar sürdüğünü gös
 
 ## Mermaid diyagramları {#mermaid}
 
-Mermaid Tiny, `mermaid` ve `mmd` bloklarını tamamlanan satırlar geldikçe çizer. Bir satır çizilemezse son geçerli diyagram blok kapanana kadar görünür kalabilir. Kod başlığında **Kaynağı göster** / **Diyagramı göster** kullanın; Kopyala kaynak metni korur. Tiny; zihin haritaları, mimari diyagramlar ve KaTeX içermez. Çizim yereldir, ağ erişimi yoktur; sınır 50.000 karakter ve 500 kenardır.
+CodeNomad, `mermaid` ve `mmd` bloklarını tamamlanan satırlar geldikçe çizer. Bir satır çizilemezse son geçerli diyagram blok kapanana kadar görünür kalabilir. Kod başlığında **Kaynağı göster** / **Diyagramı göster** kullanın; Kopyala kaynak metni korur. Mimari, kanban ve packet diyagramları kaynaklarını gösterir. Çizim yereldir, ağ erişimi yoktur; sınır 50.000 karakter ve 500 kenardır.
 
 ## Konuşmaları bulma ve gezinme {#navigate-conversations}
 
