@@ -843,6 +843,8 @@ pub(crate) fn choose_destination(s: &mut State, id: String, ticket: Option<u64>,
             l.pending = false;
             l.result = None;
             l.selection_ticket = None;
+            l.mission_navigation = None;
+            l.close_mission_reader_on_bind = false;
             tx.instant();
         }
         if s.shell.floating_sessions().is_some() {

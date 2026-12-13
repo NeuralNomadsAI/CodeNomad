@@ -356,8 +356,9 @@ pub(super) fn follow_mission_conversation(s: &mut State, tx: &mut rune::Tx) {
     } else {
         None
     };
+    let ticket = s.notifications.navigation_ticket();
     if let Some((id, question)) = active_missions(s)
-        .and_then(|panel| panel.take_pending_conversation(only_session.as_deref()))
+        .and_then(|panel| panel.take_pending_conversation_at(only_session.as_deref(), Some(ticket)))
     {
         open_mission_target(s, id, question, tx);
     }
@@ -474,12 +475,12 @@ pub(crate) fn mission_navigation_still_valid(
         )
 }
 
-pub(crate) fn retry_stale_mission_follow(s: &mut State, epoch: (u64, u64)) {
+pub(crate) fn retry_stale_mission_follow(s: &mut State, epoch: (u64, u64), ticket: u64) {
     if crate::shell::right_panel_visible(s)
         && right_panel_tab(s) == RightPanelTab::Missions
         && let Some(panel) = active_missions(s)
     {
-        panel.retry_followed_conversation(epoch);
+        panel.retry_followed_conversation(epoch, ticket);
     }
 }
 

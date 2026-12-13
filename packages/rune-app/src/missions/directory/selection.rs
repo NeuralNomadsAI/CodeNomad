@@ -43,6 +43,7 @@ impl Panel {
     fn queue_conversation(&mut self) {
         self.pending_conversation = self.follow_conversation.then(|| super::PendingConversation {
             epoch: self.navigation_epoch(),
+            ticket: None,
             question: None,
         });
         if self.follow_conversation {
@@ -65,12 +66,26 @@ impl Panel {
         self.pending_conversation.is_some()
     }
 
+    #[cfg(test)]
     pub(crate) fn take_pending_conversation(
         &mut self,
         only_session: Option<&str>,
     ) -> Option<(String, Option<RequestIdentity>)> {
+        self.take_pending_conversation_at(only_session, None)
+    }
+
+    pub(crate) fn take_pending_conversation_at(
+        &mut self,
+        only_session: Option<&str>,
+        current_ticket: Option<u64>,
+    ) -> Option<(String, Option<RequestIdentity>)> {
         let pending = self.pending_conversation.as_ref()?;
-        if pending.epoch != self.navigation_epoch() || !self.visible {
+        if pending.epoch != self.navigation_epoch()
+            || !self.visible
+            || pending
+                .ticket
+                .is_some_and(|ticket| current_ticket.is_some_and(|current| current != ticket))
+        {
             self.pending_conversation = None;
             return None;
         }
@@ -88,14 +103,20 @@ impl Panel {
 
     /// Re-queues conversation follow when an in-flight switch became stale without the user
     /// changing selection or leaving follow mode (for example, task reassignment during open).
-    pub(crate) fn retry_followed_conversation(&mut self, epoch: (u64, u64)) {
+    /// Fenced by `ticket` so any newer navigation outside Missions disarms a deferred retry.
+    pub(crate) fn retry_followed_conversation(&mut self, epoch: (u64, u64), ticket: u64) {
         if self.follow_conversation
             && !self.reader.is_open()
             && self.visible
             && self.navigation_epoch() == epoch
             && self.pending_conversation.is_none()
         {
-            self.queue_conversation();
+            self.pending_conversation = Some(super::PendingConversation {
+                epoch,
+                ticket: Some(ticket),
+                question: None,
+            });
+            (self.wake)();
         }
     }
 

@@ -103,6 +103,7 @@ pub(super) struct SelectedTask {
 
 struct PendingConversation {
     epoch: (u64, u64),
+    ticket: Option<u64>,
     question: Option<codenomad_client::missions::RequestIdentity>,
 }
 

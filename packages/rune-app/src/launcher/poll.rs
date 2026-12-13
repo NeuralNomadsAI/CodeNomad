@@ -221,12 +221,16 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if rebinding_failed && s.phase == Phase::Reconnecting {
             s.phase = Phase::Failed;
         }
-        let retry_epoch = (!ticket_stale
+        let retry_mission = (!ticket_stale
             && mission_stale
             && !stale_connection
             && !l.authentication_required
             && l.project.is_some())
-        .then(|| mission_navigation.as_ref().map(|navigation| navigation.epoch))
+        .then(|| {
+            let ticket = selection_ticket?;
+            let epoch = mission_navigation.as_ref()?.epoch;
+            Some((epoch, ticket))
+        })
         .flatten();
         if std::mem::take(&mut l.resume_after_job)
             && !l.authentication_required
@@ -237,8 +241,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if let Some((backend, path, req_id)) = temporary_cleanup {
             crate::shell::temporary::queue_abandon(s, backend, path, req_id);
         }
-        if let Some(epoch) = retry_epoch {
-            crate::workspace::retry_stale_mission_follow(s, epoch);
+        if let Some((epoch, ticket)) = retry_mission {
+            crate::workspace::retry_stale_mission_follow(s, epoch, ticket);
         }
         tx.instant();
         return true;
