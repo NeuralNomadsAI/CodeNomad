@@ -48,10 +48,10 @@ export interface MockHarnessOptions {
   readonly deferGoalCommand?: boolean
   readonly failGoalCommand?: () => boolean
   readonly failPrompt?: () => boolean
-  readonly failSynthetic?: () => boolean
+  readonly failSynthetic?: () => boolean | "hang"
   readonly failAutomation?: boolean
   readonly sessions?: Map<string, MockSession>
-  readonly failGoalRead?: (sessionID: string) => boolean
+  readonly failGoalRead?: (sessionID: string) => boolean | "hang"
   readonly failStorageGet?: (key: string) => boolean
   readonly failStorageSet?: (key: string) => boolean
   readonly failStorageScan?: () => boolean
@@ -125,7 +125,11 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
     },
     session: {
       synthetic: (input: {sessionID: string; text: string}) =>
-        options.failSynthetic?.() ? Effect.fail(new Error("synthetic refused")) : Effect.sync(() => { prompts.push(input) }),
+        Effect.suspend(() => {
+          const mode = options.failSynthetic?.()
+          if (mode === "hang") return Effect.never
+          return mode ? Effect.fail(new Error("synthetic refused")) : Effect.sync(() => { prompts.push(input) })
+        }),
       create: (input?: { title?: string; parentID?: string; agent?: string; model?: MockSession["model"] }) =>
         Effect.sync(() => {
           const id = `ses_mock_${++seq}`
@@ -246,11 +250,11 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
         if (definition.id === "opencode.goal") {
           return {
             get: ({ sessionID }: { sessionID: string }) =>
-              Effect.suspend(() =>
-                options.failGoalRead?.(sessionID)
-                  ? Effect.fail(new Error("rpc.unavailable"))
-                  : Effect.sync(() => goals.get(sessionID) ?? null),
-              ),
+              Effect.suspend(() => {
+                const mode = options.failGoalRead?.(sessionID)
+                if (mode === "hang") return Effect.never
+                return mode ? Effect.fail(new Error("rpc.unavailable")) : Effect.sync(() => goals.get(sessionID) ?? null)
+              }),
             events: {
               subscribe: () => Stream.fromQueue(goalEventQueue),
             },

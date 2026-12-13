@@ -156,14 +156,18 @@ export class MissionAutonomy {
   private async wake(doc: MissionDocV3, text: string) {
     if (!doc.sessionID || this.signal?.aborted || doc.status !== "running") return
     const live = await this.native.readGoal(doc.sessionID)
+    if (this.signal?.aborted) return
     if (live === "unavailable" || live?.status === "active") return this.suspend(doc, "blocked")
     const { waiting, retryAt, backgroundAt, ...state } = doc.autonomy!
     const next = await this.save(doc, { ...state, phase: "working", since: this.now(), turns: state.turns + 1 })
+    if (this.signal?.aborted) return next
     await this.native.applyExecution(doc.sessionID, doc.profiles?.coordinator)
+    if (this.signal?.aborted) return next
     const sent = await this.native.runSafe(this.ctx.session.synthetic({
       sessionID: Session.ID.make(doc.sessionID), text,
       metadata: { missionID: doc.id, runID: doc.runs.at(-1)?.id, turn: next.autonomy!.turns },
     }).pipe(Effect.as(true)), false)
+    if (this.signal?.aborted) return next
     return sent ? next : this.failOrSuspend(next, "error", DELIVERY_PASS_SUMMARY)
   }
 
@@ -305,6 +309,7 @@ export class MissionAutonomy {
     if (state.phase === "children") return this.idle(doc)
     if (state.phase !== "working") return
     const activity = await this.native.sessionActivity(doc.sessionID)
+    if (this.signal?.aborted) return
     if (activity === "unavailable") return "unavailable"
     if (activity.busy ? (activity.busyAt ?? Infinity) >= boot
       : state.since >= boot && (activity.idleAt ?? 0) <= state.since) return

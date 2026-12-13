@@ -413,3 +413,29 @@ it("a scheduled pass whose last schedule was disabled mid-run finishes failed ra
     assert.equal(h.automations.size, 0)
   } finally { await h.dispose() }
 })
+
+it("disposing the plugin mid-wake leaves a running scheduled pass intact for restart recovery", async () => {
+  for (const stage of ["goal", "synthetic"] as const) {
+    let entered = false
+    const h = await createMockPluginHarness({
+      autonomous: true,
+      skipStartupReconcile: true,
+      failGoalRead: stage === "goal" ? () => { entered = true; return "hang" } : undefined,
+      failSynthetic: stage === "synthetic" ? () => { entered = true; return "hang" } : undefined,
+    })
+    try {
+      const m = await h.callRpc("create", { title: `Abort ${stage}`, objective: "Check", schedules: [
+        { id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
+      ] })
+      assert.equal((await h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)).outcome, "fired")
+      const waking = Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID, background: [] }))
+      await waitUntil(() => entered)
+      await h.dispose()
+      await waking
+      const stored = [...h.storageData.values()].find(d => (d as any)?.id === m.id) as any
+      assert.equal(stored.status, "running", `stage=${stage}`)
+      assert.equal(stored.autonomy.phase, "working", `stage=${stage}`)
+      assert.equal(stored.runs.at(-1).status, "running", `stage=${stage}`)
+    } finally { await h.dispose() }
+  }
+})
