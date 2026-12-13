@@ -86,6 +86,19 @@ impl Panel {
         Some((id, question))
     }
 
+    /// Re-queues conversation follow when an in-flight switch became stale without the user
+    /// changing selection or leaving follow mode (for example, task reassignment during open).
+    pub(crate) fn retry_followed_conversation(&mut self, epoch: (u64, u64)) {
+        if self.follow_conversation
+            && !self.reader.is_open()
+            && self.visible
+            && self.navigation_epoch() == epoch
+            && self.pending_conversation.is_none()
+        {
+            self.queue_conversation();
+        }
+    }
+
     /// Re-verifies that `session_id` is still the exact destination of the active task or mission
     /// before completing an asynchronous Open conversation switch.
     pub(crate) fn matches_active_conversation_target(&self, session_id: &str) -> bool {

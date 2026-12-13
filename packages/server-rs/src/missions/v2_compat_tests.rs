@@ -1592,3 +1592,75 @@ fn content_response_matches_codenomad_client_envelope_and_refusals() {
     assert_eq!(after_emoji["content"]["text"], "ok");
     assert_eq!(after_emoji["content"]["characters"], 4);
 }
+
+#[test]
+fn cancelled_task_keeps_direct_summary_and_marks_late_reports_in_compact_and_full_history() {
+    let mut doc = parent_doc();
+    doc["nodes"][0]["status"] = json!("cancelled");
+    doc["nodes"][0]["summary"] = json!("Direct summary before cancel");
+    doc["nodes"][0]["summaryStatus"] = json!("completed");
+    doc["nodes"][0]["updatedAt"] = json!(1500);
+    // Cover both an explicit `late: true` report and a legacy v3 report written without the flag.
+    doc["reports"] = json!([
+        {
+            "id": "rpt_late_legacy",
+            "nodeKey": "api",
+            "sessionID": "ses_worker_1",
+            "outcome": "completed",
+            "summary": "Legacy late worker output",
+            "evidence": [],
+            "next": [],
+            "createdAt": 1600
+        },
+        {
+            "id": "rpt_late_flagged",
+            "nodeKey": "api",
+            "sessionID": "ses_worker_1",
+            "outcome": "failed",
+            "summary": "Flagged late worker output",
+            "evidence": [],
+            "next": [],
+            "createdAt": 1500,
+            "late": true
+        }
+    ]);
+
+    let (tasks, reports, _, _) = project_tasks_and_reports(&doc);
+    let task = tasks.iter().find(|t| t["key"] == "api").unwrap();
+    assert_eq!(task["status"], "withdrawn");
+    assert_eq!(task["reportCount"], 3);
+    assert_eq!(task["lateReportCount"], 2);
+    assert_eq!(task["report"]["id"], "rep-node_task_1");
+    assert_eq!(task["report"]["excerpt"], "Direct summary before cancel");
+    assert!(task["report"].get("late").is_none());
+    assert_eq!(task["lateReports"].as_array().unwrap().len(), 1);
+    assert_eq!(task["lateReports"][0]["id"], "rpt_late_flagged");
+    assert_eq!(task["lateReports"][0]["late"], true);
+    for id in ["rpt_late_legacy", "rpt_late_flagged"] {
+        let rep = reports.iter().find(|r| r["id"] == id).unwrap();
+        assert_eq!(rep["late"], true);
+    }
+    let direct = reports.iter().find(|r| r["id"] == "rep-node_task_1").unwrap();
+    assert!(direct.get("late").is_none());
+    assert_eq!(direct["excerpt"], "Direct summary before cancel");
+
+    let full_resp = build_content_response(
+        "proj_1",
+        "msn_root",
+        &doc,
+        &HashMap::from([
+            ("kind".into(), "task".into()),
+            ("taskKey".into(), "api".into()),
+            ("field".into(), "reports".into()),
+        ]),
+    );
+    let full: Vec<Value> = serde_json::from_str(full_resp["content"]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(full.len(), 3);
+    assert_eq!(full[0]["id"], "rpt_late_legacy");
+    assert_eq!(full[0]["late"], true);
+    assert_eq!(full[1]["id"], "rpt_late_flagged");
+    assert_eq!(full[1]["late"], true);
+    assert_eq!(full[2]["id"], "rep-node_task_1");
+    assert_eq!(full[2]["late"], false);
+    assert_eq!(full[2]["summary"], "Direct summary before cancel");
+}

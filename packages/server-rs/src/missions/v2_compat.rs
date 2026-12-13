@@ -299,7 +299,7 @@ fn project_task_with_context(
                 fields.insert(field.into(), body_descriptor(&text));
             }
         }
-        reports.push(json!({
+        let mut projected = json!({
             "id": rep["id"],
             "taskKey": key,
             "sessionId": rep["sessionID"].as_str().filter(|s| valid_id(s, 240)).unwrap_or(coord_sid),
@@ -307,9 +307,18 @@ fn project_task_with_context(
             "createdAt": rep["createdAt"].as_u64().unwrap_or(updated_at).min(JS_MAX),
             "excerpt": truncate_utf16(summary, 482),
             "bodies": fields,
-        }));
+        });
+        if super::v2_compat_content::report_is_late(rep, Some(node)) {
+            projected["late"] = json!(true);
+        }
+        reports.push(projected);
     }
-    if let Some((summary_text, outcome)) = super::v2_compat_content::node_result(node, recorded.last().copied()) {
+    let latest_non_late = recorded
+        .iter()
+        .rev()
+        .copied()
+        .find(|rep| !super::v2_compat_content::report_is_late(rep, Some(node)));
+    if let Some((summary_text, outcome)) = super::v2_compat_content::node_result(node, latest_non_late) {
         let session_id = node["sessionID"].as_str().filter(|s| valid_id(s, 240)).unwrap_or(coord_sid);
         reports.push(json!({
             "id": truncate_utf16(&format!("rep-{id}"), 240),
@@ -321,6 +330,11 @@ fn project_task_with_context(
             "bodies": { "summary": body_descriptor(summary_text) },
         }));
     }
+    let task_reports = &reports[first..];
+    let late_count = task_reports.iter().filter(|rep| rep["late"] == true).count();
+    let compact = &task_reports[task_reports.len().saturating_sub(3)..];
+    let late_reports: Vec<Value> =
+        compact.iter().rev().find(|rep| rep["late"] == true).cloned().into_iter().collect();
     let mut row = json!({
         "id": id,
         "key": key,
@@ -329,16 +343,19 @@ fn project_task_with_context(
         "status": status,
         "blockedBy": blocked_by,
         "order": index as u64,
-        "reportCount": reports.len() - first,
+        "reportCount": task_reports.len(),
         "role": role,
         "createdAt": created_at,
         "updatedAt": updated_at,
         "dependents": dependents,
         "outstandingExecution": status == "dispatching",
-        "lateReports": [],
+        "lateReports": late_reports,
         "bodies": bodies,
     });
-    if let Some(rep) = reports[first..].last() {
+    if late_count > 0 {
+        row["lateReportCount"] = json!(late_count);
+    }
+    if let Some(rep) = compact.iter().rev().find(|rep| rep["late"] != true) {
         row["report"] = rep.clone();
     }
     if let Some(child_id) = node["childMissionID"].as_str().filter(|s| valid_id(s, 240)) {

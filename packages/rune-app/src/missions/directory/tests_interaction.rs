@@ -460,6 +460,18 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     assert!(rt.state.panel.take_pending_conversation(None).is_none());
     rt.click("mission-task-select-tsk-spec");
     rt.frame(0.02);
+    let follow_epoch = rt.state.panel.navigation_epoch();
+    assert_eq!(
+        rt.state.panel.take_pending_conversation(None),
+        Some(("ses_worker_spec".into(), None))
+    );
+    // Reassigning the selected task while its worker is opening invalidates the old target;
+    // retrying at the unchanged epoch re-queues the current worker, while a stale epoch does not.
+    rt.state
+        .panel
+        .retry_followed_conversation((follow_epoch.0 + 1, follow_epoch.1));
+    assert!(rt.state.panel.take_pending_conversation(None).is_none());
+    rt.state.panel.retry_followed_conversation(follow_epoch);
     assert_eq!(
         rt.state.panel.take_pending_conversation(None),
         Some(("ses_worker_spec".into(), None))

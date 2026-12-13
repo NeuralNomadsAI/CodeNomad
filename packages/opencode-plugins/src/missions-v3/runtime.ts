@@ -526,16 +526,21 @@ export class MissionRuntimeV3 {
       if (!targetNode) throw new MissionStoreError("not-found", `Task ${taskKey} not found in mission ${targetMission.id}`)
       // A result arriving after the task was cancelled stays in the reports; the task stays cancelled.
       const status = mapReportToNodeStatus(input.outcome)
-      const updated = await this.store.update(targetMission.id, undefined, cur => ({
-        ...cur,
-        nodes: cur.nodes.map(n => n.key === taskKey && n.status !== "cancelled"
-          ? { ...n, status, ...(n.kind === "task" ? { summaryStatus: status } : {}), summary: reportEntry.summary, updatedAt: ts } : n),
-        reports: [...cur.reports, reportEntry],
-      }))
+      let storedReport = reportEntry
+      const updated = await this.store.update(targetMission.id, undefined, cur => {
+        const late = cur.nodes.some(n => n.key === taskKey && n.status === "cancelled")
+        storedReport = late ? { ...reportEntry, late: true } : reportEntry
+        return {
+          ...cur,
+          nodes: cur.nodes.map(n => n.key === taskKey && n.status !== "cancelled"
+            ? { ...n, status, ...(n.kind === "task" ? { summaryStatus: status } : {}), summary: reportEntry.summary, updatedAt: ts } : n),
+          reports: [...cur.reports, storedReport],
+        }
+      })
       this.emit(updated)
       const notify = Boolean(updated.sessionID && input.callerSessionID !== updated.sessionID)
-      if (notify && updated.sessionID && updated.status === "running") await this.native.promptSession(updated.sessionID, formatUpwardNotice("Task", targetNode.title, reportEntry))
-      return { mission: updated, report: reportEntry, notifiedParent: notify }
+      if (notify && updated.sessionID && updated.status === "running") await this.native.promptSession(updated.sessionID, formatUpwardNotice("Task", targetNode.title, storedReport))
+      return { mission: updated, report: storedReport, notifiedParent: notify }
     }
 
     const updated = await withMissionLifecycleLock(this.store.projectToken, targetMission.id, async () => {

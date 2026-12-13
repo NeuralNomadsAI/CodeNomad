@@ -651,10 +651,14 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       assert.doesNotMatch(system.map(s => s.text).join("\n"), /Secret/)
       await assert.rejects(h.callTool("mission_read", {}, "ses_judge"), /not available to Compare tasks/)
 
-      // A result arriving after cancellation stays in the reports; the task stays cancelled.
+      // A result arriving after cancellation stays in the reports as late; the task and its direct summary stay intact.
+      await h.callTool("mission_task", { action: "update", key: "judge", summary: "Saved before cancel." }, compare.sessionID!)
       await h.callTool("mission_task", { action: "update", key: "judge", status: "cancelled" }, compare.sessionID!)
       const late = await h.callTool("mission_report", { taskKey: "judge", outcome: "completed", summary: "Late." }, compare.sessionID!)
-      assert.equal(late.mission.nodes.find((n: any) => n.key === "judge").status, "cancelled")
+      assert.equal(late.report.late, true)
+      const cancelledJudge = late.mission.nodes.find((n: any) => n.key === "judge")
+      assert.equal(cancelledJudge.status, "cancelled")
+      assert.equal(cancelledJudge.summary, "Saved before cancel.")
       await assert.rejects(h.callTool("mission_task", { action: "update", key: "judge", status: "running" }, compare.sessionID!), /cancelled/)
 
       // Neither goal nor prompt reached the coordinator: the launch fails and the Mission waits for the next one.
