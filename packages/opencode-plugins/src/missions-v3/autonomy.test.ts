@@ -113,6 +113,48 @@ it("waits without polling across three levels and never wakes a stopped parent",
   } finally { await h.dispose() }
 })
 
+it("interrupting a waiting root pauses the independent child and grandchild too", async () => {
+  const { h, create, read, idle } = await setup()
+  try {
+    const root = await create()
+    const child = await create(root.id)
+    const leaf = await create(child.id)
+    await idle(root.sessionID)
+    await idle(child.sessionID)
+    await h.emitSessionEvent("session.execution.interrupted", { sessionID: root.sessionID, reason: "user" })
+    await waitUntil(() => h.interruptedSessions.includes(leaf.sessionID))
+    for (const m of [root, child, leaf]) assert.equal((await read(m.id)).status, "paused")
+    assert.equal(h.prompts.length, 3)
+  } finally { await h.dispose() }
+})
+
+it("a native child paused without a report releases its waiting parent", async () => {
+  const { h, create, read, idle } = await setup()
+  try {
+    const root = await create()
+    h.sessions.set("ses_native", { id: "ses_native", title: "Native", projectID: "prj_demo" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "Native", objective: "Check", sessionID: "ses_native" })
+    await idle(root.sessionID)
+    assert.equal((await read(root.id)).autonomy.phase, "children")
+    await h.emitGoalChanged(child.sessionID, { ...h.goals.get(child.sessionID)!, status: "paused", reason: "Stopped by the user" })
+    assert.equal((await read(root.id)).autonomy.turns, 1)
+  } finally { await h.dispose() }
+})
+
+it("quiet child results update the plan without sending a wake or disclosing the report", async () => {
+  const { h, create, read } = await setup()
+  try {
+    const root = await create()
+    const child = await h.callRpc("create", { parentID: root.id, title: "Quiet", objective: "Check", autoReport: false })
+    await h.callTool("mission_report", { outcome: "completed", summary: "Private" }, child.sessionID)
+    assert.equal((await read(root.id)).nodes[0].status, "completed")
+    assert.equal((await read(root.id)).nodes[0].summary, undefined)
+    assert.equal(h.prompts.length, 2)
+    await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, root.sessionID)
+    assert.equal((await read(root.id)).status, "completed")
+  } finally { await h.dispose() }
+})
+
 it("keeps a scheduled pass open without a Goal until its report and resets the next pass", async () => {
   const { h, read, idle } = await setup()
   try {

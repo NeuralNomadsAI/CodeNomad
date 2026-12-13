@@ -143,7 +143,8 @@ export class MissionRuntimeV3 {
     this.runShell = options.runShell ?? defaultRunShell
     this.signal = options.signal
     this.native = new MissionNativeBridge(ctx, store, this.now, this.signal)
-    this.autonomy = new MissionAutonomy(ctx, store, this.native, this.now, doc => this.emit(doc), this.signal)
+    this.autonomy = new MissionAutonomy(ctx, store, this.native, this.now, doc => this.emit(doc),
+      id => this.controlMission(id, "pause", { suspended: true }), this.signal)
   }
 
   private isAborted(): boolean {
@@ -556,6 +557,10 @@ export class MissionRuntimeV3 {
     })
 
     let notifiedParent = false
+    if (updated.autonomy && updated.status === "paused") await this.controlMission(updated.id, "pause", { suspended: true })
+    if (updated.parentID && !updated.autoReport && (input.outcome === "completed" || input.outcome === "failed")) {
+      await this.syncParentNode({ ...updated, status: input.outcome }, ts)
+    }
     if (updated.parentID && updated.autoReport) {
       const parent = await this.store.get(updated.parentID)
       if (parent) {
@@ -595,7 +600,7 @@ export class MissionRuntimeV3 {
   async controlMission(
     missionID: string,
     action: MissionControlAction,
-    options: { deleteSessions?: boolean } = {},
+    options: { deleteSessions?: boolean; suspended?: boolean } = {},
   ): Promise<{ affectedIDs: string[]; mission?: MissionDocV3 }> {
     const target = await this.store.get(missionID)
     if (!target) throw new MissionStoreError("not-found", `Mission ${missionID} not found`)
@@ -653,6 +658,7 @@ export class MissionRuntimeV3 {
     if (action === "pause" || action === "stop") {
       for (const node of treeTopDown) {
         await withMissionLifecycleLock(this.store.projectToken, node.id, async () => {
+          if (options.suspended && (this.isAborted() || (await this.store.get(missionID))?.status !== "paused")) return
           const latest = await this.store.get(node.id)
           if (!latest || isTerminalMissionStatus(latest.status) || (action === "pause" && latest.status === "paused")) return
           const runningTaskSessions = latest.nodes
@@ -768,9 +774,12 @@ export class MissionRuntimeV3 {
     await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, async () => {
       const resumed = await this.applyGoalChangeLocked(owner.mission.id, sessionID, goal)
       // A failed execution pauses the goal and may skip the idle event: the pass ends here once the coordinator is idle.
-      if (resumed || goal?.status !== "paused" || this.isAborted()) return
+      if (resumed || goal?.status === "active" || this.isAborted()) return
       const current = await this.store.get(owner.mission.id)
-      if (current) await this.settleIdlePass(current)
+      if (current) {
+        if (goal?.status === "paused") await this.settleIdlePass(current)
+        if (current.parentID && current.autoReport) await this.autonomy.childChanged(current.parentID)
+      }
     })
   }
 

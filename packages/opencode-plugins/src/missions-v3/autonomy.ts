@@ -18,6 +18,11 @@ function progress(doc: MissionDocV3) {
   return { resolved, started }
 }
 
+function reporting(child: MissionDocV3) {
+  return child.autoReport && child.status === "running" &&
+    (child.autonomy !== undefined || child.goal?.status === "active")
+}
+
 export class MissionAutonomy {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly owners = new Map<string, string>()
@@ -29,6 +34,7 @@ export class MissionAutonomy {
     private readonly native: MissionNativeBridge,
     private readonly now: () => number,
     private readonly emit: (doc: MissionDocV3) => void,
+    private readonly pauseTree: (id: string) => Promise<unknown>,
     private readonly signal?: AbortSignal,
   ) {
     signal?.addEventListener("abort", () => {
@@ -80,6 +86,10 @@ export class MissionAutonomy {
       }
     }
     this.emit(updated)
+    if (status === "paused" && updated.nodes.some(n => n.kind === "mission")) {
+      // The caller holds this Mission's lock. Descendant controls may call back into it.
+      void this.pauseTree(updated.id).catch(error => console.warn("Mission pause cascade failed", error))
+    }
     if (updated.parentID && updated.autoReport && status === "paused") {
       await this.childChanged(updated.parentID)
     }
@@ -112,7 +122,7 @@ export class MissionAutonomy {
       for (const n of doc.nodes) {
         if (n.kind !== "mission" || n.status !== "running") continue
         const child = await this.store.get(n.childMissionID)
-        if (child?.autoReport && child.status === "running" && child.parentID === doc.id && child.sessionID === n.sessionID) {
+        if (child && reporting(child) && child.parentID === doc.id && child.sessionID === n.sessionID) {
           waiting.push(child.id)
         }
       }
@@ -157,7 +167,7 @@ export class MissionAutonomy {
     for (const id of doc.autonomy!.waiting ?? []) {
       const child = await this.store.get(id)
       const node = doc.nodes.find(n => n.kind === "mission" && n.childMissionID === id)
-      if (child?.parentID === doc.id && child.autoReport && child.status === "running" && node?.status === "running") continue
+      if (child?.parentID === doc.id && reporting(child) && node?.status === "running") continue
       return this.advance(doc, "Sub-Mission state changed. Read the updated plan and results with tools.mission.read before continuing.")
     }
   }
