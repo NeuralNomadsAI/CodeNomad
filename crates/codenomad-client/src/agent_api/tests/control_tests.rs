@@ -213,7 +213,7 @@ fn model_action_checks_only_session_and_models_without_permission_or_form_reads(
         } else {
             let model = current_model_server.lock().unwrap().clone();
             format!(
-                r#"{{"data":{{"id":"ses_m","location":{{"directory":"/repo"}},"model":{{"id":"{model}","providerID":"p1"}},"time":{{"busy":0,"idle":1}}}}}}"#
+                r#"{{"data":{{"id":"ses_m","location":{{"directory":"/repo"}},"model":{{"id":"{model}","providerID":"p1","variant":"default"}},"time":{{"busy":0,"idle":1}}}}}}"#
             )
         }
     });
@@ -222,8 +222,9 @@ fn model_action_checks_only_session_and_models_without_permission_or_form_reads(
         .enable_all()
         .build()
         .unwrap();
-    rt.block_on(backend.agent_action(&Action::Model(json!({"id":"m1","providerID":"p1"}))))
-        .unwrap();
+    let requested = json!({"id":"m1","providerID":"p1"});
+    let (snapshot, _) = rt.block_on(backend.apply_model(&requested)).unwrap();
+    assert_eq!(snapshot.current, Some(requested));
     drop(server);
     assert_eq!(*current_model.lock().unwrap(), "m1");
     let requests = seen.lock().unwrap().clone();
@@ -542,6 +543,7 @@ fn models_decode_limits_and_available_budget() {
                 "cost": [{"input": 3.0, "output": 15.0}],
                 "limit": {"input": 168_000, "context": 200_000, "output": 32_000},
                 "variants": [
+                    {"id": "default"},
                     {"id": "high"},
                     {"id": "extended", "limit": {"context": 1_000_000, "output": 64_000}}
                 ]

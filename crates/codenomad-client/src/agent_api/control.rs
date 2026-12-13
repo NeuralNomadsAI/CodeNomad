@@ -276,7 +276,16 @@ impl Backend {
         let current = session
             .as_ref()
             .ok()
-            .map(|v| v["data"]["model"].clone())
+            .map(|v| {
+                let mut model = v["data"]["model"].clone();
+                // OpenCode can echo an omitted variant as "default".
+                if let Some(fields) = model.as_object_mut()
+                    && fields.get("variant").and_then(Value::as_str) == Some("default")
+                {
+                    fields.remove("variant");
+                }
+                model
+            })
             .filter(|v| !v.is_null());
         let agent = session
             .as_ref()
