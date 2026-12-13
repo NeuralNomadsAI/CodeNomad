@@ -7,6 +7,26 @@ use rune::{El, Icon, Tx};
 
 pub(super) const TOUCH_BAR_TARGET: f32 = 44.0;
 
+pub(super) fn new_tab_menu<S: 'static>(label: &str, touch: bool, open: fn(&mut S, &mut Tx)) -> El {
+    static DOWN: Icon = Icon {
+        name: "new-tab-menu-down",
+        view: 8.0,
+        body: r#"<path fill="currentColor" d="M0 2h8L4 7z"/>"#,
+    };
+    // Keep the centre of the plus and its arms inside the primary target.
+    IconButton::action(&DOWN, label)
+        .size(if touch { 20.0 } else { 13.0 })
+        .icon_size(if touch { 10.0 } else { 8.0 })
+        .help(label)
+        .on_press_tx(open)
+        .build()
+        .key("project-tabs-new-menu")
+        .has_popup(rune::HasPopup::Dialog)
+        .tab_index(-1)
+        .on_secondary_press(move |s, _, tx| open(s, tx))
+        .pin(None, None, Some(0.0), Some(0.0))
+}
+
 pub enum BarAction {
     Settings,
     Conversation,

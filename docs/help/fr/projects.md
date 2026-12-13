@@ -22,7 +22,7 @@ L’action **Ouvert** sélectionne aussi un onglet qui attend son serveur et fer
 
 ## Utiliser le menu Nouvel onglet {#new-instance-launcher}
 
-Appuyez longuement ou faites un clic droit sur `+` ; lorsque ce bouton a le focus clavier, utilisez **Alt+Down**, **Shift+F10** ou la touche Menu.
+Cliquez sur le petit triangle dans le coin du `+`, ou faites un appui long ou un clic droit sur le `+`. Lorsque ce bouton a le focus clavier, utilisez **Alt+Down**, **Shift+F10** ou la touche Menu.
 Tab ouvre la recherche, les flèches et Entrée sélectionnent, et Échap rend le focus à `+`.
 
 Dans le lanceur, sélectionnez un SideCar en cours d’exécution par son nom pour l’ouvrir dans un nouvel onglet.

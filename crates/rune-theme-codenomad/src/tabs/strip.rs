@@ -151,15 +151,24 @@ pub(super) fn strip_inner<S: 'static>(
     )
     .key("project-tabs-new")
     .tab_index(if skip_tab { -1 } else { 0 });
+    if compact {
+        new = new.fill(Color::TRANSPARENT);
+    }
     if let Some(on_context) = interaction.as_ref().and_then(|ix| ix.on_new_context) {
         new = new
             .has_popup(rune::HasPopup::Dialog)
             .on_secondary_press(move |s, _, tx| on_context(s, tx));
+        new = rune::row()
+            .size(new_size, new_size)
+            .child(new)
+            .child(super::actions::new_tab_menu(
+                word("newInstanceLauncher.recentTitle"),
+                touch,
+                on_context,
+            ));
     }
     if compact {
-        new = new
-            .mx(t.space(crate::Space::Xs).px())
-            .fill(Color::TRANSPARENT);
+        new = new.mx(t.space(crate::Space::Xs).px());
     }
     let raw_select = Rc::new(on_select);
     let select: Rc<dyn Fn(&mut S, &str, &mut Tx)> = if let Some(ref ix) = interaction {
