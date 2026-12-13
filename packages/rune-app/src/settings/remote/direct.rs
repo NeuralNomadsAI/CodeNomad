@@ -1163,9 +1163,6 @@ impl DirectAccess {
                 chrome::ActionIcon::ExternalLink,
                 !available || !self.meta_verified,
                 move |s: &mut S, tx| {
-                    if crate::settings::refuse_external_activation() {
-                        return;
-                    }
                     let Some(state) = access(s) else { return };
                     if !state.direct.meta_verified {
                         return;

@@ -43,20 +43,10 @@ pub fn bar<S: 'static>(
             })
             .fill(t.color("surface-shade-strong"))
             .leading(text(title).text_role(TextRole::Small).truncate())
-            .trailing(button(&MINUS, minimize, |_, tx| {
-                if !crate::automation::refuse_native_activation(
-                    "Automation cannot minimize Settings",
-                ) {
-                    tx.minimize();
-                }
-            }))
+            .trailing(button(&MINUS, minimize, |_, tx| tx.minimize()))
             .trailing(
                 button(&MAXIMIZE, maximize, |_, tx| {
-                    if !crate::automation::refuse_native_activation(
-                        "Automation cannot maximize or restore Settings",
-                    ) {
-                        tx.toggle_maximized();
-                    }
+                    tx.toggle_maximized();
                 })
                 .key("preferences-maximize"),
             )

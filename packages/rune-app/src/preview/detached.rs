@@ -93,11 +93,6 @@ pub(super) fn focus(s: &State, session_id: &str) -> bool {
 
 /// The main toolbar's toggle: moves the active session's preview into its own window.
 pub(crate) fn detach_active(s: &mut State, tx: &mut Tx) {
-    if rune_theme_codenomad::automation::refuse_native_activation(
-        "Automation cannot open the separate Web preview window",
-    ) {
-        return;
-    }
     let Some(session_id) = active_session_id(s) else {
         return;
     };

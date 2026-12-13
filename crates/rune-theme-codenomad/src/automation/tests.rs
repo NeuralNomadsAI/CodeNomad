@@ -34,13 +34,19 @@ fn a_drag_can_aim_past_the_unzoomed_edge_when_zoomed_out() {
 }
 
 #[test]
-fn click_and_self_drag_cannot_activate_a_window_by_its_caption() {
-    let rt = Runtime::new((), |_, _| el(), (200.0, 100.0), Env::new(true, 1.0));
+fn caption_buttons_use_the_same_hit_testing_as_other_controls() {
     for key in [
         "rune-caption-minimize",
         "rune-caption-maximize",
         "rune-caption-close",
     ] {
+        let mut rt = Runtime::new(
+            key,
+            |key, _| el().key(*key).size(30.0, 30.0).role("button"),
+            (200.0, 100.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
         let target = LiveTarget {
             ref_id: "e1".into(),
             role: "button".into(),
@@ -61,12 +67,8 @@ fn click_and_self_drag_cannot_activate_a_window_by_its_caption() {
             },
         ] {
             let mut steps = VecDeque::new();
-            assert!(
-                plan_pointer_steps(&rt, &action, &mut steps)
-                    .unwrap_err()
-                    .contains("native caption")
-            );
-            assert!(steps.is_empty());
+            plan_pointer_steps(&rt, &action, &mut steps).unwrap();
+            assert!(!steps.is_empty());
         }
     }
 }

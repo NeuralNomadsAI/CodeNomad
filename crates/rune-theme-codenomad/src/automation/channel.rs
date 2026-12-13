@@ -1,5 +1,5 @@
 use super::{
-    LiveJob, LiveOutcome,
+    GestureStep, LiveJob, LiveOutcome,
     gesture::{advance_live_job_with_mode, release_pressed_pointer},
     screenshot::{encode_png_bytes, pixels_to_rgba8},
 };
@@ -12,21 +12,6 @@ use std::{
         mpsc,
     },
 };
-
-thread_local! {
-    static INPUT_REFUSAL: std::cell::Cell<Option<Option<&'static str>>> = const { std::cell::Cell::new(None) };
-}
-
-/// Refuses an application command that would activate or open a separate native window.
-pub fn refuse_native_activation(message: &'static str) -> bool {
-    INPUT_REFUSAL.with(|refusal| {
-        if refusal.get().is_none() {
-            return false;
-        }
-        refusal.set(Some(Some(message)));
-        true
-    })
-}
 
 pub(super) struct PendingScreenshotRequest {
     reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
@@ -228,13 +213,7 @@ impl LiveChannel {
             if matches!(result, Ok(None)) || (was_pressed && job.pressed.is_none()) {
                 // Consume input before a native RedrawRequested can run its handlers with
                 // the ordinary popup presenter enabled.
-                INPUT_REFUSAL.with(|refusal| {
-                    refusal.set(Some(None));
-                    rt.frame(0.0);
-                    if let Some(Some(message)) = refusal.replace(None) {
-                        result = Err(message.to_owned());
-                    }
-                });
+                rt.frame(0.0);
             }
             let popup = rt.popup_menu().is_some();
             if rt.refuse_offscreen_dialogs() || popup {
@@ -250,6 +229,20 @@ impl LiveChannel {
             if result.is_err() && job.pressed.is_some() {
                 release_pressed_pointer(rt, &mut job);
                 rt.frame(0.0);
+            }
+            // A close handler can unregister this window during frame(), while the
+            // current job is outside the slot. There is no next frame to settle it.
+            if !self.live_pending.load(Ordering::Acquire) {
+                let reply = match result {
+                    Ok(Some(outcome)) => Ok(outcome),
+                    Ok(None) if matches!(job.steps.front(), Some(GestureStep::Settle)) => {
+                        Ok(LiveOutcome::Done)
+                    }
+                    Ok(None) => Err("Window closed during automation gesture".into()),
+                    Err(error) => Err(error),
+                };
+                job.finish(reply);
+                return true;
             }
             match result {
                 Ok(None) => {

@@ -160,10 +160,7 @@ pub(crate) fn check_announced(s: &mut State, url: String, tx: &mut Tx) {
 }
 
 pub(crate) fn open_apk(s: &mut State, version: &str, tx: &mut Tx) {
-    if rune_theme_codenomad::automation::refuse_native_activation(
-        "Automation cannot open an external application",
-    ) || s.desktop_updates.apk_open.is_some()
-    {
+    if s.desktop_updates.apk_open.is_some() {
         return;
     }
     let backend = update_backend(s);

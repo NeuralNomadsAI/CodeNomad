@@ -1,6 +1,6 @@
 use super::{PendingSideCarOpen, SideCarsSection};
 use crate::{
-    settings::{ServerOwner, preferences::Preferences, refuse_external_activation},
+    settings::{ServerOwner, preferences::Preferences},
     strings::t,
 };
 use codenomad_client::sidecars::{self, PrefixMode};
@@ -345,9 +345,7 @@ impl SideCarsSection {
                         if !Self::matches_owner(&prefs, row_owner, *row_epoch) {
                             return;
                         }
-                        if !refuse_external_activation() {
-                            let _ = tx.open_url(&external_url);
-                        }
+                        let _ = tx.open_url(&external_url);
                     },
                 )
                 .key(format!("sidecar-open-external-{}", sidecar.id));

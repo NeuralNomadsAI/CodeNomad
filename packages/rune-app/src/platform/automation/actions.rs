@@ -269,6 +269,9 @@ fn run_press(
     if let Err(err) = send_keys(bridge, vec![event], expires, cancelled) {
         return err;
     }
+    if bridge.is_closed() {
+        return json!({});
+    }
     if bridge.describe_focused().is_none() {
         let _ = bridge.ensure_fresh_tree(expires, cancelled);
     }

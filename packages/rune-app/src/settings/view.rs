@@ -480,12 +480,6 @@ impl Window {
         }
     }
 
-    fn request_close_from_input(&mut self, tx: &mut rune::Tx) {
-        if !refuse_automation_close() {
-            self.request_close(tx);
-        }
-    }
-
     pub(super) fn cancel_close_main(&self) {
         if let Some(request) = &self.close_request {
             request.close_main_after.take();
@@ -573,10 +567,6 @@ impl Window {
     }
 }
 
-fn refuse_automation_close() -> bool {
-    rune_theme_codenomad::automation::refuse_native_activation("Automation cannot close Settings")
-}
-
 #[cfg(target_os = "windows")]
 fn with_native_caption(frame: El, cx: &mut Cx<Window>, prefs: &Preferences) -> El {
     let locale = prefs.locale().unwrap_or_else(crate::strings::locale);
@@ -589,7 +579,7 @@ fn with_native_caption(frame: El, cx: &mut Cx<Window>, prefs: &Preferences) -> E
             t("window.controls.maximize"),
             t("window.controls.close"),
         ],
-        Window::request_close_from_input,
+        Window::request_close,
     ) {
         Some(caption) => chrome::with_caption(caption, frame),
         None => frame,
@@ -1020,9 +1010,6 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         if active_confirm_close == Some(CloseConfirm::ConfigFiles) {
             layers.push(super::config_files::confirm_discard(
                 |s: &mut Window, accept, tx| {
-                    if accept && refuse_automation_close() {
-                        return;
-                    }
                     s.confirm_close = None;
                     if accept {
                         s.config_files = Default::default();
@@ -1035,9 +1022,6 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         } else if active_confirm_close == Some(CloseConfirm::Palette) {
             layers.push(super::config_files::confirm_discard(
                 |s: &mut Window, accept, tx| {
-                    if accept && refuse_automation_close() {
-                        return;
-                    }
                     s.confirm_close = None;
                     if accept {
                         let mut prefs = s.shared.borrow_mut();
@@ -1057,9 +1041,6 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     t("settings.memory.cancel"),
                     t("settings.memory.discardConfirm"),
                     |s: &mut Window, accept, tx| {
-                        if accept && refuse_automation_close() {
-                            return;
-                        }
                         s.confirm_close = None;
                         if accept {
                             s.memory_editor = Default::default();
@@ -1102,7 +1083,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     s.narrow.close_picker_focus(tx);
                 },
                 |s: &mut Window, key, tx| s.select_nav_section(key, Some(tx)),
-                Window::request_close_from_input,
+                Window::request_close,
             );
             chrome::narrow_frame(chrome::narrow_pane(key, bar, [status, controls]), layers)
         } else {
