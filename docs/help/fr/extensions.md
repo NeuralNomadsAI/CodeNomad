@@ -8,16 +8,16 @@
 
 Parcourir les métadonnées du catalogue ne télécharge ni n’exécute le code de panneau de l’auteur. Le catalogue est maintenu dans [CodeNomad Panels](https://github.com/NeuralNomadsAI/CodeNomad-Panels) ; la présence dans celui-ci et les noms d’auteur revendiqués ne sont ni des signatures ni des preuves de confiance.
 
-## Examiner et installer sans activer {#install}
+## Vérifier et installer {#install}
 
 1. Choisissez **Installer…** sur une entrée du catalogue, ou **Installer depuis un ZIP…** pour un paquet obtenu séparément.
 2. Vérifiez l’ID du paquet, l’auteur, le dépôt, la version, l’API/les permissions et l’empreinte SHA-256. Développez les détails techniques au besoin.
 3. Vérifiez l’éditeur et, si possible, comparez l’empreinte par un canal de confiance.
-4. Seulement si vous faites confiance au code, sélectionnez **Je fais confiance à ce paquet et à son auteur**, puis **Installer sans activer**.
+4. Seulement si vous faites confiance au code, sélectionnez **Je fais confiance à ce paquet et à son auteur**, puis **Installer**.
 
 L’inspection télécharge/revalide le paquet sélectionné ; elle n’exécute pas le code de l’auteur. Une empreinte identifie des octets exacts, pas l’identité de l’auteur. Les paquets du catalogue viennent de l’élément de version GitHub exact déclaré, pas d’une URL arbitraire. Les paquets manuels sont des ZIP Rune contenant `manifest.json`, un module d’entrée (`init.js`, `init.ts`, `init.jsx` ou `init.tsx`) et les éventuels modules `.js`/`.ts`/`.jsx`/`.tsx`/`.json` associés ; les paquets invalides ou non pris en charge sont refusés.
 
-L’installation ne nécessite pas de redémarrage OpenCode et n’accorde jamais automatiquement l’activation.
+L’onglet est activé dès l’installation, sans redémarrer OpenCode.
 
 ## Paquets Rune {#rune}
 
@@ -38,10 +38,10 @@ Dans la personnalisation, **Réinitialiser** restaure la disposition intégrée 
 
 1. Utilisez **Changer de version…** ou inspectez un autre ZIP de même ID pour remplacer un paquet installé.
 2. Vérifiez la nouvelle empreinte et les permissions, confirmez la confiance puis installez le paquet modifié.
-3. Réactivez-le via la case normale seulement après avoir décidé de faire confiance au remplacement.
+3. Le remplacement conserve l’état d’activation de l’extension et les réglages du panneau.
 4. Pour désinstaller, utilisez **Supprimer…** et **Confirmer la suppression** après vérification de la cible.
 
-Un remplacement manuel par un paquet dont les octets diffèrent le désactive dans tous les projets et conserve ses réglages de panneau. Réinstaller des octets identiques laisse l’enregistrement intact, y compris son activation. Un panneau livré avec une intégration OpenCode active suit ses mises à jour si la version est plus récente, qu’elle provient de la même intégration, du même auteur et du même dépôt, et qu’elle ne demande aucune permission supplémentaire ; il conserve son activation et ses réglages. Le retrait supprime le paquet, son activation et ses réglages. Si le code est indésirable, commencez par le désactiver ; ne réinstallez qu’un paquet vérifié et digne de confiance.
+Réinstaller des octets identiques laisse l’enregistrement intact, y compris son activation. Un panneau livré avec une intégration OpenCode active suit ses mises à jour si la version est plus récente, qu’elle provient de la même intégration, du même auteur et du même dépôt, et qu’elle ne demande aucune permission supplémentaire ; il conserve son activation et ses réglages. Le retrait supprime le paquet, son activation et ses réglages. Si le code est indésirable, commencez par le désactiver ; ne réinstallez qu’un paquet vérifié et digne de confiance.
 
 ## Contexte, consentement aux ressources et limites du bac à sable {#permissions-sandbox}
 
@@ -66,7 +66,7 @@ Les paquets Rune utilisent `apiVersion: 1` et déclarent `session.context`. La r
 | `plugin.data` | Lire les instantanés de données publiés par le plugin OpenCode de cette extension pour la session en cours ou globalement. |
 | `plugin.actions` | Appeler des actions déclarées sur le plugin OpenCode de cette extension. |
 
-Dans les applications de bureau, une extension de panneau active peut être sortie du panneau droit avec **Détacher en fenêtre flottante** et ramenée avec **Rattacher au panneau** ; les plugins et intégrations OpenCode actifs qui embarquent un panneau apparaissent dans **Extensions** pour la même revue explicite et installation désactivée par défaut.
+Dans les applications de bureau, une extension de panneau active peut être sortie du panneau droit avec **Détacher en fenêtre flottante** et ramenée avec **Rattacher au panneau** ; les plugins et intégrations OpenCode actifs qui embarquent un panneau apparaissent dans **Extensions** pour la même vérification.
 
 L’accès aux ressources suit l’hôte/la session actuellement monté, pas une session choisie par l’auteur. Changer de session, déconnecter ou révoquer le consentement invalide l’ancien accès.
 
@@ -87,7 +87,7 @@ Le bac à sable n’est pas une isolation de processus/CPU ni une promesse d’i
 L’extension **Design** est une table lumineuse pour les images que vous créez avec l’agent Design de CodeNomad dans la **conversation Design** d’un projet. Elle affiche les images, prépare des demandes dans la zone de message et laisse chaque génération aux messages que vous envoyez.
 
 1. Connectez un fournisseur qui propose un modèle d’image. La génération d’images est activée, sauf si elle a été désactivée dans **Paramètres → Fournisseurs → Images** ([Génération et stockage d'images](providers.md#images)).
-2. Ouvrez **Personnaliser le panneau droit → Extensions**. Vérifiez et [installez **Design**](#install), puis [cochez sa case](#activate-scope).
+2. Ouvrez **Personnaliser le panneau droit → Extensions**. Vérifiez et [installez **Design**](#install).
 3. Ouvrez le panneau **Design** et choisissez **Ouvrir la conversation Design**.
 
 Tant que l’extension est activée, CodeNomad ajoute à OpenCode son agent Design et ses compétences d’image. Votre propre agent `design` et vos propres compétences `design-*` restent toujours prioritaires ; quand vous fournissez votre propre agent `design`, le panneau affiche **Votre propre agent Design est utilisé.**

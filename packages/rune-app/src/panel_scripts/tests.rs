@@ -172,7 +172,11 @@ fn zip_import_requires_a_current_review_and_explicit_trust() {
         s.panel_scripts.trusted = true;
         s.panel_scripts.install(&s.wake);
         let request = http.accept().await;
-        assert!(request.header.starts_with("POST /api/panel-scripts "));
+        assert!(
+            request
+                .header
+                .starts_with("POST /api/panel-scripts?enableByDefault=true ")
+        );
         assert_eq!(
             request.body,
             json!({
@@ -214,16 +218,34 @@ fn catalogue_install_needs_explicit_trust_and_sends_the_reviewed_manifest() {
         assert!(
             install
                 .header
-                .starts_with("POST /api/panel-scripts/catalog/install ")
+                .starts_with("POST /api/panel-scripts/catalog/install?enableByDefault=true ")
         );
         assert_eq!(install.body["manifest"], package_row()["manifest"]);
         assert_eq!(install.body["digest"], "reviewed");
         assert_eq!(install.body["acknowledged"], true);
         assert!(install.body["installed"].is_null());
         install.reply(200, json!({"installed":true})).await;
+        let activate = http.accept().await;
+        assert!(
+            activate
+                .header
+                .starts_with("PATCH /api/panel-scripts/test.design ")
+        );
+        assert_eq!(activate.body, json!({"digest":"reviewed","enabled":true}));
+        activate.reply(200, json!({"changed":true})).await;
         until(&mut s, |host| host.reviewed.is_none()).await;
-        reply_to_listing(&mut s, http.accept().await, 200, json!([package_row()])).await;
-        http.quiet().await;
+        let mut installed = package_row();
+        installed["enabled"] = json!(true);
+        reply_to_listing(&mut s, http.accept().await, 200, json!([installed])).await;
+        assert!(s.panel_scripts.installed()[0].enabled);
+        let sources = http.accept().await;
+        assert!(
+            sources
+                .header
+                .starts_with("GET /api/panel-scripts/test.design/sources?digest=reviewed ")
+        );
+        sources.reply(200, json!({"files":{"init.js":"module.exports = { render() { return require('@rune/ui').text('Ready') } }"}})).await;
+        until(&mut s, |host| host.enabled().any(|p| p.id == "test.design")).await;
     });
 }
 

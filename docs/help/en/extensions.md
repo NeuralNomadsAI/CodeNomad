@@ -8,16 +8,16 @@
 
 Browsing catalogue metadata does not download or execute the author's panel code. The catalogue is maintained in [CodeNomad Panels](https://github.com/NeuralNomadsAI/CodeNomad-Panels); inclusion and claimed author names are not signatures or proof of trust.
 
-## Review and install disabled {#install}
+## Review and install {#install}
 
 1. Choose **Install…** on a catalogue entry, or **Install from ZIP…** for a package you obtained separately.
 2. Review the package ID, author, repository, version, API/permissions and SHA-256 digest. Expand technical details when needed.
 3. Verify the publisher and, where available, compare the digest through a trusted channel.
-4. Only if you trust the code, select **I trust this package and its author**, then **Install disabled**.
+4. Only if you trust the code, select **I trust this package and its author**, then **Install**.
 
 Inspection downloads/revalidates the selected package; author code is not executed by inspection. A digest identifies exact bytes, not the author's identity. Catalogue packages come from the exact declared GitHub release asset, not an arbitrary URL. Manual packages are Rune ZIPs containing `manifest.json`, an entry script (`init.js`, `init.ts`, `init.jsx`, or `init.tsx`) and any companion `.js`/`.ts`/`.jsx`/`.tsx`/`.json` modules; invalid or unsupported packages are rejected.
 
-Installation needs no OpenCode restart and never grants activation automatically.
+Installation enables the tab without restarting OpenCode.
 
 ## Rune packages {#rune}
 
@@ -38,10 +38,10 @@ Extension packages and activation are stored in `panel-scripts.json` in the conn
 
 1. Use **Change version…** or inspect another ZIP with the same ID to replace an installed package.
 2. Review the new digest and permissions, acknowledge trust, then install the changed package.
-3. Reactivate through the normal checkbox only after deciding to trust the replacement.
+3. Replacing an extension keeps its activation state and panel settings.
 4. To uninstall, use **Remove…** and **Confirm removal** after reviewing the target.
 
-A manual replacement with different bytes disables the package across all projects and keeps its saved panel settings. Reinstalling identical bytes leaves the installed record unchanged, including activation. A panel shipped by an active OpenCode integration follows that integration’s updates when the version is newer, comes from the same integration, author and repository, and asks for no new permission; it keeps its activation and saved settings. Removal deletes the package, its activation settings and its saved panel settings. To recover from unwanted code, disable it first; reinstall only a verified trusted package.
+Reinstalling identical bytes leaves the installed record unchanged, including activation. A panel shipped by an active OpenCode integration follows that integration’s updates when the version is newer, comes from the same integration, author and repository, and asks for no new permission; it keeps its activation and saved settings. Removal deletes the package, its activation settings and its saved panel settings. To recover from unwanted code, disable it first; reinstall only a verified trusted package.
 
 ## Context, asset consent and sandbox limits {#permissions-sandbox}
 
@@ -66,7 +66,7 @@ Rune packages use `apiVersion: 1` and declare `session.context`. The review list
 | `plugin.data` | Read data snapshots published by this extension’s OpenCode plugin for the current session or globally. |
 | `plugin.actions` | Invoke declared actions on this extension’s OpenCode plugin. |
 
-In desktop apps, active panel extensions can be moved out of the right panel with **Detach to floating window** and brought back with **Reattach to panel**; active OpenCode plugins and integrations that bundle a panel appear in **Extensions** for the same explicit review and disabled-by-default install.
+In desktop apps, active panel extensions can be moved out of the right panel with **Detach to floating window** and brought back with **Reattach to panel**; active OpenCode plugins and integrations that bundle a panel appear in **Extensions** for the same explicit review.
 
 Asset access follows the currently mounted host/session, not an author-selected session. Switching sessions, disconnecting or revoking consent invalidates old access.
 
@@ -87,7 +87,7 @@ The sandbox is not process/CPU isolation or a promise that approved code is harm
 The **Design** extension is a light table for the images you create with CodeNomad's Design agent in a project's **Design conversation**. It shows the images, prepares requests in the message box and leaves every generation to the messages you send.
 
 1. Connect a provider that offers an image model. Image generation is on unless it was turned off in **Settings → Providers → Images** ([Image generation and storage](providers.md#images)).
-2. Open **Customize right panel → Extensions**. Review and [install **Design**](#install), then [select its checkbox](#activate-scope).
+2. Open **Customize right panel → Extensions**. Review and [install **Design**](#install).
 3. Open the **Design** panel and choose **Open the Design conversation**.
 
 While the extension is enabled, CodeNomad adds its Design agent and image skills to OpenCode. Your own `design` agent and your own `design-*` skills always take precedence; when you supply your own `design` agent, the panel shows **Your own Design agent is used.**

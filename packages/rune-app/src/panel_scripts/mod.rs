@@ -82,7 +82,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use codenomad_client::{
     Receiver, bounded,
-    panel_scripts::{Package, transient_inventory_error},
+    panel_scripts::{Installation, Package, transient_inventory_error},
 };
 
 use crate::{backend::Backend, platform};
@@ -570,7 +570,7 @@ impl Host {
         self.import = import::Import::default();
     }
 
-    /// Installs the reviewed package once its author is trusted. It starts disabled.
+    /// Installs the reviewed package once its author is trusted.
     pub(crate) fn install(&mut self, wake: &codenomad_client::Wake) {
         let Some(package) = self.reviewed.clone().filter(|_| self.trusted) else {
             return;
@@ -578,9 +578,13 @@ impl Host {
         let Some(source) = self.review_source.clone() else {
             return;
         };
+        let enable = self
+            .replaces
+            .as_ref()
+            .is_none_or(|old| old.enabled && old.digest != package.digest);
         let replaces = self.replaces.as_ref().map(|package| package.digest.clone());
         self.change(wake, After::CloseReview, |backend| async move {
-            match source {
+            let installed = match source {
                 ReviewSource::Catalogue => backend
                     .install_panel_script(&package, replaces.as_deref())
                     .await
@@ -603,7 +607,14 @@ impl Host {
                             import::error_key(error)
                         }
                     }),
+            }?;
+            if installed == Installation::SeparateActivation && enable {
+                backend
+                    .change_panel_script(&package.id, &package.digest, Some(true))
+                    .await
+                    .map_err(|_| "panelExtensions.activationFailed")?;
             }
+            Ok(())
         });
     }
 

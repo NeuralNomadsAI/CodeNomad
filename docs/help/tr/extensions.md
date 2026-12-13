@@ -8,16 +8,16 @@
 
 Katalog meta verilerine göz atmak yazarın panel kodunu indirmez veya çalıştırmaz. Katalog [CodeNomad Panels](https://github.com/NeuralNomadsAI/CodeNomad-Panels) deposundadır; dahil edilmesi ve belirtilen yazar adları imza veya güven kanıtı değildir.
 
-## İnceleyin ve devre dışı olarak yükleyin {#install}
+## İnceleyin ve yükleyin {#install}
 
 1. Katalog girişinde **Yükle…** öğesini veya ayrıca edindiğiniz bir paket için **ZIP dosyasından yükle…** öğesini seçin.
 2. Paket kimliğini, yazarı, depoyu, sürümü, API/izinleri ve SHA-256 özetini inceleyin. Gerektiğinde teknik ayrıntıları genişletin.
 3. Yayıncıyı doğrulayın ve mümkünse özeti güvenilir bir kanal aracılığıyla karşılaştırın.
-4. Yalnızca koda güveniyorsanız **Bu pakete ve yazarına güveniyorum** öğesini, ardından **Devre dışı yükle** öğesini seçin.
+4. Yalnızca koda güveniyorsanız **Bu pakete ve yazarına güveniyorum** öğesini, ardından **Yükle** öğesini seçin.
 
 İnceleme seçilen paketi indirir/yeniden doğrular; yazar kodu incelemeyle yürütülmez. Özet, yazarın kimliğini değil, tam baytları tanımlar. Katalog paketleri rastgele bir URL'den değil, tam olarak bildirilen GitHub sürüm varlığından gelir. Manuel paketler `manifest.json`, giriş modülü (`init.js`, `init.ts`, `init.jsx` veya `init.tsx`) ve eşlik eden `.js`/`.ts`/`.jsx`/`.tsx`/`.json` modüllerini içeren Rune ZIP'leridir; geçersiz veya desteklenmeyen paketler reddedilir.
 
-Kurulum OpenCode'un yeniden başlatılmasını gerektirmez ve etkinleştirmeyi hiçbir zaman otomatik olarak sağlamaz.
+Yükleme, OpenCode yeniden başlatılmadan sekmeyi etkinleştirir.
 
 ## Rune paketleri {#rune}
 
@@ -38,10 +38,10 @@ Uzantı paketleri ve etkinleştirme durumları, bağlı sunucunun veri dizininde
 
 1. Yüklü bir paketi değiştirmek için **Sürümü değiştir…** kullanın veya aynı kimliğe sahip başka bir ZIP'i inceleyin.
 2. Yeni özeti ve izinleri inceleyin, güven onayı verin ve değişen paketi yükleyin.
-3. Yalnızca yeni sürüme güvenmeye karar verdikten sonra normal onay kutusunu kullanarak yeniden etkinleştirin.
+3. Sürüm değiştiğinde etkinleştirme durumu ve panel ayarları korunur.
 4. Kaldırmak için hedefi inceledikten sonra **Kaldır…** ve **Kaldırmayı onayla** öğesini kullanın.
 
-Farklı baytlara sahip bir paketle elle değiştirme, paketi tüm projelerde devre dışı bırakır ve panel ayarlarını korur. Aynı baytları yeniden yüklemek, etkinleştirme durumu dahil kurulu kaydı değiştirmez. Etkin bir OpenCode entegrasyonuyla gelen panel, sürüm daha yeniyse, aynı entegrasyon, yazar ve depodan geliyorsa ve yeni izin istemiyorsa entegrasyonun güncellemelerini izler; etkinleştirme durumu ve ayarları korunur. Kaldırmak paketi, etkinleştirme durumunu ve ayarları siler. İstenmeyen kodu önce devre dışı bırakın; yalnızca doğrulanmış, güvenilir bir paketi yeniden yükleyin.
+Aynı baytları yeniden yüklemek, etkinleştirme durumu dahil kurulu kaydı değiştirmez. Etkin bir OpenCode entegrasyonuyla gelen panel, sürüm daha yeniyse, aynı entegrasyon, yazar ve depodan geliyorsa ve yeni izin istemiyorsa entegrasyonun güncellemelerini izler; etkinleştirme durumu ve ayarları korunur. Kaldırmak paketi, etkinleştirme durumunu ve ayarları siler. İstenmeyen kodu önce devre dışı bırakın; yalnızca doğrulanmış, güvenilir bir paketi yeniden yükleyin.
 
 ## Bağlam, varlık izni ve korumalı alan sınırları {#permissions-sandbox}
 
@@ -66,7 +66,7 @@ Rune paketleri `apiVersion: 1` kullanır ve `session.context` bildirir. İncelem
 | `plugin.data` | Bu uzantının OpenCode eklentisi tarafından geçerli oturum veya genel olarak yayımlanan veri anlık görüntülerini okur. |
 | `plugin.actions` | Bu uzantının OpenCode eklentisinde tanımlanan eylemleri çalıştırır. |
 
-Masaüstü uygulamalarında etkin panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıkarılabilir ve **Panele yeniden bağla** ile geri alınabilir; panel içeren etkin OpenCode eklentileri ve entegrasyonları aynı açık inceleme ve varsayılan olarak devre dışı kurulum için **Uzantılar** altında görünür.
+Masaüstü uygulamalarında etkin panel eklentileri **Yüzen pencereye ayır** ile sağ panelden çıkarılabilir ve **Panele yeniden bağla** ile geri alınabilir; panel içeren etkin OpenCode eklentileri ve entegrasyonları aynı açık inceleme için **Uzantılar** altında görünür.
 
 Varlık erişimi, yazarın seçtiği bir oturumu değil, halihazırda bağlı olan ana bilgisayarı/oturumu takip eder. Oturumları değiştirmek, bağlantıyı kesmek veya izni iptal etmek eski erişimi geçersiz kılar.
 
@@ -87,7 +87,7 @@ Korumalı alan süreç/CPU yalıtımı veya onaylanan kodun zararsız olduğu ga
 **Design** uzantısı, bir projenin **Design sohbeti** içinde CodeNomad'in Design ajanıyla oluşturduğunuz görseller için bir ışık masasıdır. Görselleri gösterir, mesaj kutusunda istekler hazırlar ve her üretimi sizin gönderdiğiniz mesajlara bırakır.
 
 1. Görsel modeli sunan bir sağlayıcı bağlayın. Görsel oluşturma, **Ayarlar → Provider'lar → Görseller** içinde kapatılmadıkça açıktır ([Görsel oluşturma ve saklama](providers.md#images)).
-2. **Sağ paneli özelleştir → Uzantılar** bölümünü açın. İnceleyip [**Design** uzantısını kurun](#install), ardından [kutusunu işaretleyin](#activate-scope).
+2. **Sağ paneli özelleştir → Uzantılar** bölümünü açın. İnceleyip [**Design** uzantısını kurun](#install).
 3. **Design** panelini açın ve **Design konuşmasını aç** öğesini seçin.
 
 Uzantı etkinken CodeNomad, Design ajanını ve görsel becerilerini OpenCode'a ekler. Kendi `design` ajanınız ve kendi `design-*` becerileriniz her zaman önceliklidir; kendi `design` ajanınızı sağladığınızda panel **Kendi Design ajanınız kullanılıyor.** gösterir.

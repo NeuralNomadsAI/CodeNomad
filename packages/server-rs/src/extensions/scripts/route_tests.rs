@@ -108,7 +108,7 @@ async fn zip_inspection_is_read_only_and_install_needs_consent_and_the_observed_
     assert_eq!(reply(client.get(&url), Status::OK).await, json!([]));
 
     let install = |bytes: &[u8], reviewed: &Value, installed: Value, acknowledged| {
-        client.post(&url).json(&json!({
+        client.post(&url).query(&[("enableByDefault", true)]).json(&json!({
             "archiveBase64": STANDARD.encode(bytes),
             "digest": reviewed["digest"],
             "installed": installed,
@@ -119,19 +119,18 @@ async fn zip_inspection_is_read_only_and_install_needs_consent_and_the_observed_
     let second = zip_package("return 2");
     reply(install(&second, &preview, Value::Null, true), Status::CONFLICT).await;
     assert_eq!(reply(client.get(&url), Status::OK).await, json!([]));
-    reply(install(&first, &preview, Value::Null, true), Status::OK).await;
-    assert_eq!(reply(client.get(&url), Status::OK).await[0]["enabled"], false);
-    reply(
+    assert_eq!(reply(install(&first, &preview, Value::Null, true), Status::OK).await["activationHandled"], true);
+    assert_eq!(reply(client.get(&url), Status::OK).await[0]["enabled"], true);
+    let toggle = |package: &Value, enabled: bool| {
         client.patch(format!("{url}/neuralnomads.design")).json(&json!({
-            "digest": preview["digest"], "enabled": true,
-        })),
-        Status::OK,
-    )
-    .await;
+            "digest": package["digest"], "enabled": enabled,
+        }))
+    };
+    reply(toggle(&preview, false), Status::OK).await;
     // A competing installation of the very same ZIP cannot settle a review of a first install.
     reply(install(&first, &preview, Value::Null, true), Status::CONFLICT).await;
     let rows = reply(client.get(&url), Status::OK).await;
-    assert_eq!(rows[0]["enabled"], true);
+    assert_eq!(rows[0]["enabled"], false);
     let replacement =
         reply(client.post(&inspect).json(&json!({"archiveBase64":STANDARD.encode(&second)})), Status::OK).await;
     reply(install(&second, &replacement, Value::Null, true), Status::CONFLICT).await;
@@ -140,6 +139,9 @@ async fn zip_inspection_is_read_only_and_install_needs_consent_and_the_observed_
     let replaced = reply(client.get(&url), Status::OK).await;
     assert_eq!(replaced[0]["digest"], replacement["digest"]);
     assert_eq!(replaced[0]["enabled"], false);
+    reply(toggle(&replacement, true), Status::OK).await;
+    reply(install(&first, &preview, replacement["digest"].clone(), true), Status::OK).await;
+    assert_eq!(reply(client.get(&url), Status::OK).await[0]["enabled"], true);
 }
 
 #[tokio::test]
@@ -249,7 +251,7 @@ async fn the_catalogue_installs_its_exact_package_and_leaves_html_extensions_alo
     assert_eq!(offered.as_array().unwrap().len(), 1);
     assert_eq!(reply(client.get(&url), Status::OK).await, json!([]));
     let install = |digest: &str, acknowledged| {
-        client.post(format!("{url}/catalog/install")).json(&json!({
+        client.post(format!("{url}/catalog/install?enableByDefault=true")).json(&json!({
             "id": "neuralnomads.design", "digest": digest, "manifest": design, "installed": null,
             "acknowledged": acknowledged,
         }))
@@ -258,7 +260,7 @@ async fn the_catalogue_installs_its_exact_package_and_leaves_html_extensions_alo
     reply(install(&"c".repeat(64), true), Status::CONFLICT).await;
     reply(install(&exact, true), Status::OK).await;
     let installed = reply(client.get(&url), Status::OK).await;
-    assert_eq!(installed[0]["enabled"], false);
+    assert_eq!(installed[0]["enabled"], true);
     assert_eq!(installed[0]["manifest"]["permissions"], json!(["session.context"]));
     assert!(!client.get(format!("{url}/solid")).send().await.unwrap().status().is_success());
     assert_eq!(fs::read_to_string(html_path).unwrap(), html_doc);

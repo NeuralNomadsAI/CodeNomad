@@ -76,7 +76,7 @@ Les identifiants d’appareil révoqués ou expirés par inactivité nécessiten
 ## État des fournisseurs, plugins et extensions {#providers-and-addons}
 
 - Un plugin ajouté a échoué ou affiche **Non confirmé** — Vérifiez le nom du paquet, sa version et l’accès au registre depuis l’hôte OpenCode. Cherchez dans le journal d’OpenCode la référence d’erreur de l’infobulle du plugin. **Non confirmé** apparaît aussi pour un plugin désactivé.
-- Extension installée manquante — Activez-la dans la personnalisation du panneau. Installation/remplacement la laisse désactivée jusqu’à votre activation explicite et approbation du consentement requis.
+- Extension installée manquante — Activez-la dans la personnalisation du panneau.
 - **Timeline complète indisponible** — Lisez l’erreur de chargement de `codenomad-session-pruning` dans le journal OpenCode.
 
 Voir [Fournisseurs](providers.md), [Intégrations](integrations.md) et [Extensions](extensions.md).

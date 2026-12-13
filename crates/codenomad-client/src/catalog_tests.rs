@@ -193,7 +193,7 @@ fn panel_scripts_zip_sends_exact_bytes_and_reviewed_replacement() {
                 json!({"manifest":manifest,"digest":"reviewed"}),
             ),
             reply(
-                "POST /api/panel-scripts",
+                "POST /api/panel-scripts?enableByDefault=true",
                 Some(json!({
                     "archiveBase64":"emlw","digest":"reviewed","installed":"observed","acknowledged":true,
                 })),
@@ -249,21 +249,22 @@ fn panel_scripts_catalogue_install_sends_the_reviewed_manifest() {
                 json!([{"manifest":manifest,"digest":"reviewed"}]),
             ),
             reply(
-                "POST /api/panel-scripts/catalog/install",
+                "POST /api/panel-scripts/catalog/install?enableByDefault=true",
                 Some(json!({
                     "id":"example.panel", "digest":"reviewed", "manifest":manifest,
                     "installed":null, "acknowledged":true,
                 })),
                 200,
-                json!({"installed":true}),
+                json!({"installed":true, "activationHandled":true}),
             ),
         ]);
         let backend = Backend::unauthenticated(&server.address).unwrap();
         let available = backend.panel_script_catalog().await.unwrap();
-        backend
+        let result = backend
             .install_panel_script(&available[0], None)
             .await
             .unwrap();
+        assert_eq!(result, crate::panel_scripts::Installation::Complete);
     });
 }
 

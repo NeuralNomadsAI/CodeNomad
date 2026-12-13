@@ -428,8 +428,8 @@ pub(super) fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Puts `record` among `data`, disabled as any new code is: a replacement keeps only the
-/// panel's preferences. `seen` is the installed digest the caller read before deciding
+/// Puts the reviewed `record` among `data`. A replacement respects a previous opt-out
+/// under the store lock. `seen` is the installed digest the caller read before deciding
 /// (`Some(None)`: not installed); another digest by now means the package changed meanwhile.
 /// `false`: these exact bytes are already installed, nothing changes.
 fn place(data: &mut Vec<Record>, mut record: Record, seen: Option<Option<&str>>) -> Result<bool, Failure> {
@@ -444,7 +444,7 @@ fn place(data: &mut Vec<Record>, mut record: Record, seen: Option<Option<&str>>)
             return Ok(false);
         }
         // Backfilling legacy `None -> Some(effective_plugin_id)` keeps the existing trust binding;
-        // changing ownership to a different plugin falls through as a disabled replacement.
+        // changing ownership to a different plugin falls through as a replacement.
         if data[position].plugin_id.is_none()
             && record.plugin_id.as_deref() == Some(data[position].effective_plugin_id())
         {
@@ -453,7 +453,9 @@ fn place(data: &mut Vec<Record>, mut record: Record, seen: Option<Option<&str>>)
         }
     }
     if let Some(position) = position {
-        record.preferences = data.remove(position).preferences;
+        let previous = data.remove(position);
+        record.enabled &= previous.enabled;
+        record.preferences = previous.preferences;
     }
     data.push(record);
     Ok(true)
@@ -490,7 +492,7 @@ pub(super) async fn store_async(app: &Shared, record: Record, seen: Option<Optio
         if place(&mut data, record, seen.as_ref().map(|seen| seen.as_deref()))? {
             save(app, &data)?;
         }
-        Ok(json!({"installed":true}))
+        Ok(json!({"installed":true,"activationHandled":true}))
     })
     .await
 }
@@ -612,22 +614,29 @@ struct Install {
     acknowledged: bool,
 }
 
+// Keep install bodies compatible with servers that reject unknown JSON fields.
+pub(super) fn enable_by_default(req: &Request) -> bool {
+    req.uri().query().is_some_and(|query| query.split('&').any(|pair| pair == "enableByDefault=true"))
+}
+
 async fn root(State(app): State<Shared>, Extension(principal): Extension<Principal>, req: Request) -> Response {
     let result = async {
         if req.method() == Method::GET {
             return Ok(listed(&read_cached(&app)?));
         }
+        let enable = enable_by_default(&req);
         let p: Install = payload(req, REQUEST_LIMIT).await?;
         if !p.acknowledged || !digest(&p.digest) || p.installed.as_deref().is_some_and(|value| !digest(value)) {
             return Err(INVALID);
         }
-        let record = parse(&app, decode(p.archive_base64)?).await?;
+        let mut record = parse(&app, decode(p.archive_base64)?).await?;
         if principal.0.is_cancelled() {
             return Err(DISABLED);
         }
         if record.digest != p.digest {
             return Err(CONFLICT);
         }
+        record.enabled = enable;
         store_async(&app, record, Some(p.installed)).await
     }
     .await;
@@ -1314,8 +1323,10 @@ async fn catalog_install(
     }
     response(
         async {
+            let enable = enable_by_default(&req);
             let p: Chosen = payload(req, 8192).await?;
             if !p.acknowledged
+                || (enable && (p.manifest.is_none() || p.installed.is_none()))
                 || !digest(&p.digest)
                 || p.installed.as_ref().and_then(Option::as_deref).is_some_and(|value| !digest(value))
             {
@@ -1327,7 +1338,7 @@ async fn catalog_install(
             }
             let bytes =
                 fetch(&format!("{}/{}/{}", source.releases, entry.release.tag, entry.release.asset), ZIP_LIMIT).await?;
-            let record = parse(&app, bytes).await?;
+            let mut record = parse(&app, bytes).await?;
             if principal.0.is_cancelled() {
                 return Err(DISABLED);
             }
@@ -1339,6 +1350,7 @@ async fn catalog_install(
             {
                 return Err(CONFLICT);
             }
+            record.enabled = enable;
             store_async(&app, record, p.installed).await
         }
         .await,

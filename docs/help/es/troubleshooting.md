@@ -76,7 +76,7 @@ Las credenciales de dispositivo revocadas o caducadas por inactividad requieren 
 ## Estado de proveedores, plugins y extensiones {#providers-and-addons}
 
 - Un plugin añadido falló o muestra **Sin confirmar** — Comprueba el nombre del paquete, su versión y el acceso al registro desde el equipo de OpenCode. Busca en el registro de OpenCode la referencia de error de la información emergente del plugin. **Sin confirmar** también aparece para un plugin desactivado.
-- Falta una extensión instalada — Actívala en la personalización del panel. La instalación/reemplazo la deja desactivada hasta que la actives explícitamente y apruebes el consentimiento requerido.
+- Falta una extensión instalada — Actívala en la personalización del panel.
 - **Cronología completa no disponible** — Consulta el error de carga de `codenomad-session-pruning` en el registro de OpenCode.
 
 Consulta [Proveedores](providers.md), [Integraciones](integrations.md) y [Extensiones](extensions.md).

@@ -76,7 +76,7 @@ Pairing links are single-use and short-lived. Revoked or inactivity-expired devi
 ## Provider, plugin and extension state {#providers-and-addons}
 
 - Added plugin failed or shows **Not confirmed** — Check the package name, version and registry access of the OpenCode host. Search the OpenCode log for the error reference in the plugin tooltip. **Not confirmed** also appears for a disabled plugin.
-- Installed extension missing — Enable it in panel customization. Installation/replacement leaves it disabled until you explicitly activate and approve required consent.
+- Installed extension missing — Enable it in panel customization.
 - **Full timeline unavailable** — Read the load error for `codenomad-session-pruning` in the OpenCode log.
 
 See [Providers](providers.md), [Integrations](integrations.md) and [Extensions](extensions.md).
