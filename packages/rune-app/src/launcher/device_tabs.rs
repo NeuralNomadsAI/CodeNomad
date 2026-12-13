@@ -33,9 +33,7 @@ pub(super) struct History {
     flight: Option<Receiver<PatchOutcome>>,
     sent: Vec<Value>,
     retry: Option<(Instant, u64)>,
-    #[cfg(mobile)]
     open: Option<Value>,
-    #[cfg(mobile)]
     revision: Option<u64>,
 }
 
@@ -77,11 +75,8 @@ impl History {
                 *self = Self::default();
             } else if current.client_id() != owner.client_id() {
                 // A fresh pairing gets a new device slot even on the same host.
-                #[cfg(mobile)]
-                {
-                    self.open = None;
-                    self.revision = None;
-                }
+                self.open = None;
+                self.revision = None;
             }
         }
         self.owner = Some(owner);

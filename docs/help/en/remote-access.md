@@ -130,6 +130,8 @@ The remote folder picker opens next to the server row. Click outside it or press
 
 **Recent tabs** groups folders and SideCars by the device that opened them. A remote folder opened from this computer stays in this computer’s history. Select a paired phone to see its recent and last synced open tabs. Opening one here leaves it open on the phone. [Restore remote tabs](projects.md#restore-remote-tabs).
 
+On Android and iOS, each pairing has its own history, whether you use the native app, a browser or the installed web app.
+
 In **Settings → Servers**, **Open** selects the server in **Browse**, reusing an empty tab if one is open.
 
 ### Connect to a saved server {#connect-server}

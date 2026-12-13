@@ -454,7 +454,7 @@ try {
           }
           const reading=async()=>await page.waitForFunction(()=>document.querySelector('[data-rune-a11y]')?.textContent.includes('Existing project history')&&document.querySelector('[data-rune-a11y]')?.textContent.includes('Existing answer'),undefined,{timeout:30000})
           await press(messages['folderSelection.servers.dialog.connect'])
-          if (values.mobile && !recallScene) {
+          if (values.mobile) {
             const folderLabel = messages['instanceInfo.labels.folder']
             const folderName = path.basename(values.project)
             const waitFolderValue = expected => page.waitForFunction(
@@ -472,7 +472,7 @@ try {
             })
             const rootBrowse = waitBrowse(null)
             void rootBrowse.catch(() => {})
-            await press(messages['folderSelection.browseMenu.thisComputer'])
+            await press(messages['folderSelection.browseMenu.remoteComputer'])
             await rootBrowse
             await page.getByRole('button', {name: folderName, exact: true}).waitFor()
             await waitFolderValue(path.dirname(values.project))

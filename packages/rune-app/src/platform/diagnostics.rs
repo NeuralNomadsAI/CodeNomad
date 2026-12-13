@@ -11,11 +11,18 @@ pub(crate) const PLATFORM: &str = if cfg!(target_arch = "wasm32") {
 
 pub(crate) fn os() -> &'static str {
     #[cfg(target_arch = "wasm32")]
-    if let Some(agent) = web_sys::window().and_then(|window| window.navigator().user_agent().ok()) {
+    if let Some(nav) = navigator()
+        && let Ok(agent) = nav.user_agent()
+    {
+        // iPadOS Safari can request the desktop site with a Macintosh user agent.
+        if agent.contains("Macintosh") && nav.max_touch_points() > 1 {
+            return "iPadOS";
+        }
         for (marker, os) in [
             ("Windows", "Windows"),
             ("Android", "Android"),
             ("iPhone", "iOS"),
+            ("iPod", "iOS"),
             ("iPad", "iPadOS"),
             ("Mac OS", "macOS"),
             ("CrOS", "ChromeOS"),

@@ -4086,7 +4086,17 @@ fn local_source_row_stays_this_computer_and_opening_remote_folder_keeps_recent_t
 
         // Starting to open a folder on the already-connected saved server must keep Recent tabs
         // visible instead of flipping the right panel back to the Connecting spinner.
+        let phone = "01234567-1234-4321-8000-0123456789ab";
         rt.update(|s, tx| {
+            let l = s.screen.launcher_mut().unwrap();
+            *l.saved_server
+                .as_ref()
+                .unwrap()
+                .recent_folders
+                .lock()
+                .unwrap() = launcher::remote_recents::snapshot(serde_json::json!({
+                "deviceTabs": {(phone): {"os": "android", "open": []}}
+            }));
             launcher::choose_project(s, "/srv/app", tx);
         });
         rt.frame(0.02);
@@ -4097,6 +4107,18 @@ fn local_source_row_stays_this_computer_and_opening_remote_folder_keeps_recent_t
         assert!(
             rt.find("recent-empty-browse").is_some(),
             "Recent tabs body must stay visible while opening a folder on a connected saved server"
+        );
+        assert!(rt.state.screen.launcher().unwrap().pending);
+        let (x, y) = rt.find(&format!("launcher-device-{phone}")).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        let l = rt.state.screen.launcher().unwrap();
+        assert_eq!(l.device_tabs.selected.as_deref(), Some(phone));
+        assert_eq!(l.server_id.as_deref(), Some("srv-remote"));
+        assert!(
+            !l.pending && l.result.is_none(),
+            "late folder replies must be detached"
         );
     });
 }

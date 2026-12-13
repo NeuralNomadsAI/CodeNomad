@@ -130,6 +130,8 @@ Die Ordnerauswahl öffnet sich an der Serverzeile. Ein Klick außerhalb oder `Es
 
 **Zuletzt verwendete Tabs** gruppiert Ordner und SideCars nach dem Gerät, auf dem sie geöffnet wurden. Remote-Ordner bleiben im Verlauf dieses Computers, wenn Sie sie hier öffnen. Wählen Sie ein gekoppeltes Telefon, um seine letzten und bei der letzten Synchronisierung offenen Tabs zu sehen. Sie bleiben beim Öffnen hier auf dem Telefon geöffnet. [Remote-Tabs wiederherstellen](projects.md#restore-remote-tabs).
 
+Unter Android und iOS hat jede Kopplung einen eigenen Verlauf, ob in der nativen App, im Browser oder in der installierten Web-App.
+
 Unter **Einstellungen → Server** wählt **Öffnen** den Server in **Durchsuchen** und verwendet einen bereits geöffneten leeren Tab, falls vorhanden.
 
 ### Gespeicherten Server erneut verbinden {#connect-server}

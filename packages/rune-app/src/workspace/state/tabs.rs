@@ -1005,7 +1005,6 @@ impl Ui {
         })
     }
 
-    #[cfg(mobile)]
     pub(crate) fn mobile_open_tabs(
         &self,
         host: &str,

@@ -130,6 +130,8 @@ Le sélecteur de dossiers distants s’ouvre près de la ligne du serveur. Cliqu
 
 **Onglets récents** regroupe les dossiers et SideCars par appareil d’ouverture. Un dossier distant ouvert depuis cet ordinateur reste dans son historique. Sélectionnez un téléphone jumelé pour voir ses récents et ses onglets ouverts lors de la dernière synchronisation. Ouvrir un onglet ici le laisse ouvert sur le téléphone. [Restaurer les onglets distants](projects.md#restore-remote-tabs).
 
+Sur Android et iOS, chaque jumelage a son propre historique, que vous utilisiez l’application native, un navigateur ou l’application web installée.
+
 Dans **Paramètres → Serveurs**, **Ouvrir** sélectionne le serveur dans **Parcourir** et réutilise un onglet vide s’il y en a un.
 
 ### Se reconnecter à un serveur enregistré {#connect-server}

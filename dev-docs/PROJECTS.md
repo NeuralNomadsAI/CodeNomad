@@ -52,7 +52,9 @@ Instance launcher exclude registered temporary folders
 The opening device owns recent entries. Desktop local opens use `ui.recentFolders`
 and `ui.sidecarRecents`. Saved-server opens go to `ui.deviceTabs.computer` on the
 primary host. The server maps the `mobile` key to the caller's pairing ID.
-Native phones publish open folder and SideCar references there. Selecting a
+Paired Android and iOS clients (native, browser or PWA) publish open folder
+and SideCar references there. Selecting a phone cancels a pending folder
+open while retaining the connection to the phone's host. Selecting a
 saved server lists its paired phones and limits reopening to that server.
 A reference records the
 saved profile and server identity for reopening. Restoring a tab preserves

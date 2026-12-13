@@ -405,6 +405,22 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) {
     tx.focus("browse", true);
 }
 
+pub(super) fn select_device(s: &mut State, id: &str, tx: &mut Tx) {
+    let intent = current_intent(s);
+    let Some(l) = s.screen.launcher_mut().filter(|l| l.project.is_none()) else {
+        return;
+    };
+    // Keep this server as the phone's host, but revoke its pending folder open.
+    cancel_connection(l, &intent);
+    if l.pending || l.managed_renewal.is_some() {
+        return;
+    }
+    l.device_tabs.cancel_open();
+    l.device_tabs.selected = Some(id.to_owned());
+    l.recent_query = Default::default();
+    tx.instant();
+}
+
 fn current_intent(s: &State) -> String {
     s.workspace
         .as_ref()

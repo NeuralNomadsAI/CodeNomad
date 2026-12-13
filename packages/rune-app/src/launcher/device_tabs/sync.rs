@@ -8,13 +8,24 @@ use codenomad_client::{
 use serde_json::{Value, json};
 use std::time::Duration;
 
+fn client_os() -> &'static str {
+    #[cfg(target_arch = "wasm32")]
+    {
+        static OS: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+        OS.get_or_init(|| match crate::platform::diagnostics::os() {
+            "Android" => "android",
+            "iOS" | "iPadOS" => "ios",
+            _ => "web",
+        })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    std::env::consts::OS
+}
+
 impl History {
     fn retry_later(&mut self) {
-        #[cfg(mobile)]
-        {
-            self.open = None;
-            self.revision = None;
-        }
+        self.open = None;
+        self.revision = None;
         let trailing = std::mem::replace(&mut self.pending, std::mem::take(&mut self.sent));
         for row in trailing {
             self.queue(row);
@@ -53,7 +64,9 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let Some(host) = saved_server::host(l) else {
         return false;
     };
-    if !cfg!(mobile)
+    let os = client_os();
+    let publish_open = matches!(os, "android" | "ios") && super::paired(l);
+    if !publish_open
         && l.device_tabs.pending.is_empty()
         && l.device_tabs.flight.is_none()
         && l.device_tabs.owns(host)
@@ -98,8 +111,8 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
     }
     let mut patch = json!({});
-    #[cfg(mobile)]
-    if let Some(ui) = &s.workspace
+    if publish_open
+        && let Some(ui) = &s.workspace
         && let Some(server) = host.client.server_identity()
         && let Some((revision, open)) = ui.mobile_open_tabs(server, h.revision)
     {
@@ -115,7 +128,7 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
         return changed;
     }
-    patch["os"] = std::env::consts::OS.into();
+    patch["os"] = os.into();
     h.sent = std::mem::take(&mut h.pending);
     for item in &h.sent {
         let Some(key) = item["key"].as_str() else {

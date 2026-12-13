@@ -130,6 +130,8 @@ El selector de carpetas remotas se abre junto a la fila del servidor. Haz clic f
 
 **Pestañas recientes** agrupa las carpetas y los SideCars por el dispositivo que los abrió. Una carpeta remota abierta aquí queda en el historial de este equipo. Selecciona un teléfono vinculado para ver sus pestañas recientes y las abiertas en la última sincronización. Abrirlas aquí no las cierra en el teléfono. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).
 
+En Android e iOS, cada vinculación tiene su propio historial, tanto en la aplicación nativa como en el navegador o la aplicación web instalada.
+
 En **Configuración → Servidores**, **Abrir** selecciona el servidor en **Explorar** y reutiliza una pestaña vacía si hay alguna abierta.
 
 ### Volver a conectar un servidor guardado {#connect-server}
