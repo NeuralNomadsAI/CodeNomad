@@ -6,7 +6,7 @@ Una pestaña de proyecto conecta CodeNomad a una carpeta del equipo del backend.
 
 Si no se restaura ninguna pestaña o cierras la última, CodeNomad muestra una pestaña vacía. Desde una pestaña de proyecto, pulsa **Nueva pestaña** (`+`) o `Ctrl/Cmd+N` para abrir una vacía. En una vacía, conectada y lista, el atajo abre **Buscar una carpeta** si el foco está en el lanzador fuera de un campo de texto. Elige un proyecto en **Explorar** o **Pestañas recientes**. **Pestaña temporal** y **Clonar repo Git** usan el servidor local.
 
-En las pestañas recientes, **Abierta** cambia a una pestaña de esta ventana. El punto verde **Abierto en otra ventana** indica una conexión en el servidor del proyecto fuera de esta ventana. Seleccionar la fila abre una pestaña independiente.
+En las pestañas recientes, el botón **Abierta** usa el color de acento del tema. Púlsalo para volver a la pestaña en esta ventana. El punto verde **Abierto en otra ventana** indica una conexión en el servidor del proyecto fuera de esta ventana. Seleccionar la fila abre una pestaña independiente.
 
 [Abrir un proyecto remoto en una pestaña](remote-access.md#remote-project-tabs) · [SideCars](browser-sidecars.md#register-sidecar)
 

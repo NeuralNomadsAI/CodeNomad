@@ -6,7 +6,7 @@ A project tab connects CodeNomad to a folder on the backend computer. Opening a 
 
 When no tabs are restored or the last tab closes, CodeNomad shows an empty tab. From a project tab, click **New tab** (`+`) or press `Ctrl/Cmd+N` to open an empty tab. On a connected, ready empty tab, the same shortcut opens **Browse for a folder** when focus is on the launcher outside a text field. Pick a project from **Browse** or **Recent tabs**. **Temporary tab** and **Clone repository** use the local backend.
 
-In Recents, **Open** switches to a tab in this window. The green **Open elsewhere** dot marks a connection on the project’s server outside this window. Selecting the row opens a separate tab.
+In Recent tabs, the **Open** button uses the theme’s accent color. Click it to switch to the existing tab in this window. The green **Open elsewhere** dot marks a connection on the project’s server outside this window. Selecting the row opens a separate tab.
 
 [Open a remote project in a tab](remote-access.md#remote-project-tabs) · [SideCars](browser-sidecars.md#register-sidecar)
 

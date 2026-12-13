@@ -21,7 +21,7 @@ use std::rc::Rc;
 /// Semantic text-button emphasis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonVariant {
-    /// High-emphasis affirmative command (`button-primary-bg`, `button-primary-text`).
+    /// High-emphasis action (`accent-primary`, `text-on-accent`).
     Primary,
     /// Default bordered control (`surface-control`, 1px `border-base`, `text-primary`).
     Secondary,

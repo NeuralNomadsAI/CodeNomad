@@ -6,7 +6,7 @@ Un onglet de projet relie CodeNomad à un dossier sur l’ordinateur du backend.
 
 Si aucun onglet n’est restauré ou si le dernier ferme, CodeNomad affiche un onglet vide. Depuis un projet, choisissez **Nouvel onglet** (`+`) ou `Ctrl/Cmd+N` pour en ouvrir un. Dans un onglet vide connecté et prêt, ce raccourci lance **Parcourir les dossiers** si le focus est dans le lanceur hors d’un champ de texte. Choisissez un projet dans **Parcourir** ou **Onglets récents**. **Onglet temporaire** et **Cloner un dépôt** utilisent le serveur local.
 
-Dans les onglets récents, **Ouvert** affiche l’onglet de cette fenêtre. Le point vert **Ouvert ailleurs** signale une connexion sur le serveur du projet en dehors de cette fenêtre. Cliquer sur la ligne ouvre un onglet distinct.
+Dans les onglets récents, le bouton **Ouvert** reprend la couleur d’accent du thème. Cliquez dessus pour retrouver l’onglet dans cette fenêtre. Le point vert **Ouvert ailleurs** signale une connexion sur le serveur du projet en dehors de cette fenêtre. Cliquer sur la ligne ouvre un onglet distinct.
 
 [Ouvrir un projet distant dans un onglet](remote-access.md#remote-project-tabs) · [SideCars](browser-sidecars.md#register-sidecar)
 

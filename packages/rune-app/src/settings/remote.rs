@@ -1346,7 +1346,7 @@ impl Remote {
                     rc = rc.child(chrome::remote_direct_pairing_row(
                         t("remoteControl.direct.title"),
                         chrome::build_stacked_picker(picker, layers),
-                        control(link_label, false, false, Action::PairDirect)
+                        control(link_label, true, false, Action::PairDirect)
                             .label(&format!("{link_label} · {origin}"))
                             .key("remote-direct-new-link"),
                     ));
