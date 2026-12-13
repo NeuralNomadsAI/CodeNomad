@@ -18,9 +18,14 @@ function progress(doc: MissionDocV3) {
   return { resolved, started }
 }
 
+export function hasFutureLaunch(child: MissionDocV3) {
+  return child.schedules.some(s => s.enabled && s.kind !== "shell" &&
+    (s.trigger.type !== "at" || s.lastTickAt === undefined))
+}
+
 function reporting(child: MissionDocV3, status: string) {
   if (!child.autoReport || !["pending", "ready", "running"].includes(status)) return false
-  if (child.status === "idle") return child.schedules.some(s => s.enabled && s.kind !== "shell")
+  if (child.status === "idle") return hasFutureLaunch(child)
   return child.status === "running" && (child.autonomy !== undefined || child.goal?.status === "active")
 }
 
@@ -211,7 +216,8 @@ export class MissionAutonomy {
   }
 
   async event(sid: string, created: number, event: "interrupt" | "quota" | "error") {
-    const id = this.owners.get(sid)
+    // A different Location can start a draft before this Location sees its first context hook.
+    const id = this.owners.get(sid) ?? (await this.store.findOwnerBySessionID(sid))?.mission.id
     if (!id) return
     await withMissionLifecycleLock(this.store.projectToken, id, async () => {
       const doc = await this.store.get(id)

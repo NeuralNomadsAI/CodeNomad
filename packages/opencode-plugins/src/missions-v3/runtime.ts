@@ -366,7 +366,8 @@ export class MissionRuntimeV3 {
                 id,
                 ...(prev.automationID ? { automationID: prev.automationID } : {}),
                 ...(!conditionsChanged && prev.checkpoints ? { checkpoints: prev.checkpoints } : {}),
-                ...(prev.lastTickAt !== undefined ? { lastTickAt: prev.lastTickAt } : {}),
+                ...(prev.lastTickAt !== undefined && JSON.stringify(prev.trigger) === JSON.stringify(clean.trigger)
+                  ? { lastTickAt: prev.lastTickAt } : {}),
                 ...(prev.lastRunID !== undefined ? { lastRunID: prev.lastRunID } : {}),
                 ...(prev.lastOutcome !== undefined ? { lastOutcome: prev.lastOutcome } : {}),
               }

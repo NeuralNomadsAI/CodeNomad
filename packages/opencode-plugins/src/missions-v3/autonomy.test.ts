@@ -189,6 +189,35 @@ it("a blocked coordinator interrupts its assigned workers", async () => {
   } finally { await h.dispose() }
 })
 
+it("the owning Location can interrupt a pass started by another plugin instance before its first step", async () => {
+  const { h, create, read } = await setup()
+  const other = await createMockPluginHarness({ autonomous: true, storageData: h.storageData,
+    skipStartupReconcile: true, now: () => Date.now() })
+  try {
+    const m = await create()
+    await other.emitSessionEvent("session.execution.interrupted", { sessionID: m.sessionID, reason: "user" })
+    await waitUntil(() => [...h.storageData.values()].some(d => (d as any)?.autonomy?.phase === "interrupted"))
+    assert.equal((await read(m.id)).status, "paused")
+  } finally { await other.dispose(); await h.dispose() }
+})
+
+it("a baseline-only one-shot tick releases the waiting parent", async () => {
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, runGit: async () => "a".repeat(40) })
+  try {
+    const root = await h.callRpc("create", { title: "Root", objective: "Check" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "Once", objective: "Check", schedules: [
+      { id: "once", enabled: true, name: "Once", kind: "mission", trigger: { type: "at", at: "2030-01-01T00:00:00Z" },
+        conditions: [{ kind: "branch-commits", ref: "refs/heads/main" }] },
+    ] })
+    await Effect.runPromise(h.idleHooks[0]!({ sessionID: root.sessionID, background: [] }))
+    const tick = await h.callTool("codenomad_mission_tick", { missionID: child.id, scheduleID: "once" }, child.sessionID)
+    assert.equal(tick.outcome, "waiting")
+    const result = (await h.callRpc("document", { missionID: root.id })).mission
+    assert.equal(result.nodes[0].status, "failed")
+    assert.equal(result.autonomy.turns, 1)
+  } finally { await h.dispose() }
+})
+
 it("failed one-shot delivery wakes the parent and a rejected resume keeps its subtree paused", async () => {
   let refuse = false
   const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, failPrompt: () => refuse })

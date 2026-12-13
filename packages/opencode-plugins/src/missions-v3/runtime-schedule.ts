@@ -1,5 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
-import { newPass } from "./autonomy"
+import { hasFutureLaunch, newPass } from "./autonomy"
 import { evaluateConditions, type EventEvaluatorDeps } from "./events"
 import { MISSION_GOAL_RESTART_REASON, buildOpeningPrompt, isRestartResumable, type MissionNativeBridge } from "./runtime-helpers"
 import { withMissionLifecycleLock, withScheduleTickLock } from "./runtime-locks"
@@ -204,6 +204,9 @@ async function runScheduleTickLocked(
       if (error instanceof ScheduleTickAbort) return { outcome: "skipped", reason: error.reason }
       if (error instanceof MissionStoreError && error.code === "not-found") return { outcome: "skipped", reason: "mission-not-found" }
       throw error
+    }
+    if (mission.parentID && mission.status === "idle" && evalResult.status !== "changed" && !hasFutureLaunch(mission)) {
+      await ctx.syncParent?.({ ...mission, status: "failed" })
     }
     if (evalResult.status === "unread") { ctx.emit(mission); return { outcome: "unread", reason: evalResult.error } }
     if (evalResult.status === "unchanged") { ctx.emit(mission); return { outcome: "waiting", reason: "conditions-unchanged" } }
