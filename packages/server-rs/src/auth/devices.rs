@@ -161,7 +161,8 @@ pub struct Devices {
     pub revocation_locked: bool,
     pending_revocations: HashMap<Uuid, Value>,
     pending_preview_revocations: HashSet<Uuid>,
-    pending_revoke_all_previews: bool,
+    preview_revoke_wanted: u64,
+    preview_revoke_done: u64,
     pairing_pin: Option<(String, Vec<String>)>,
     tokens: HashMap<Uuid, (bool, CancellationToken)>,
     written: HashMap<Uuid, Instant>,
@@ -250,13 +251,12 @@ pub async fn sweep(app: Shared, stop: CancellationToken) {
             last_sync = Instant::now();
         }
         if let Some(devices) = &app.devices {
-            let ((revoke_all, revoked_devices), expired_approvals) = {
+            let expired_approvals = {
                 let mut d = devices.lock().unwrap();
                 d.prune();
-                let preview_revocations = d.take_preview_revocations();
-                (preview_revocations, d.approvals.prune(Instant::now()))
+                d.approvals.prune(Instant::now())
             };
-            apply_preview_revocations(&app, revoke_all, revoked_devices);
+            flush_preview_revocations(&app, devices);
             if expired_approvals {
                 approval::changed(&app);
             }
@@ -270,9 +270,20 @@ enum DiskRead {
     Updated(Document, [u8; 32]),
 }
 
-fn apply_preview_revocations(app: &Shared, revoke_all: bool, revoked_devices: Vec<Uuid>) {
-    if revoke_all {
+fn flush_preview_revocations(app: &Shared, devices: &Arc<Lock<Devices>>) {
+    let (wanted, need_all, revoked_devices) = {
+        let mut d = devices.lock().unwrap();
+        let wanted = d.preview_revoke_wanted;
+        let need_all = d.has_pending_revoke_all_previews();
+        let revoked_devices: Vec<Uuid> = d.pending_preview_revocations.drain().collect();
+        (wanted, need_all, revoked_devices)
+    };
+    if need_all {
         app.previews.revoke_devices();
+        let mut d = devices.lock().unwrap();
+        if d.preview_revoke_done < wanted {
+            d.preview_revoke_done = wanted;
+        }
     }
     for id in revoked_devices {
         app.previews.revoke_device(id);
@@ -305,15 +316,12 @@ pub(crate) async fn sync_from_disk(app: &Shared) {
     .await
     .ok()
     .flatten();
-    let (revoke_all, revoked_devices) = {
+    if let Some((doc, digest, next_persisted)) = read {
         let mut d = devices.lock().unwrap();
-        if let Some((doc, digest, next_persisted)) = read {
-            d.apply_disk_sync(doc, digest, next_persisted);
-        }
-        d.take_preview_revocations()
-    };
+        d.apply_disk_sync(doc, digest, next_persisted);
+    }
     drop(io);
-    apply_preview_revocations(app, revoke_all, revoked_devices);
+    flush_preview_revocations(app, &devices);
 }
 impl Devices {
     pub(crate) fn paired_name(&self, id: Uuid) -> Option<&str> {
@@ -345,9 +353,19 @@ impl Devices {
     pub fn previews_allowed(&self) -> bool {
         self.doc.previews != Some(false)
     }
-    /// Effective remote preview admission, respecting administrator disable and revocation lock.
+    /// Effective remote preview admission, respecting administrator disable, revocation lock and
+    /// any queued global preview revocation still waiting to tear down prior remote previews.
     pub fn previews_allowed_for_remote(&self) -> bool {
-        !self.disabled_by_admin && !self.revocation_locked && self.previews_allowed()
+        !self.disabled_by_admin
+            && !self.revocation_locked
+            && !self.has_pending_revoke_all_previews()
+            && self.previews_allowed()
+    }
+    fn has_pending_revoke_all_previews(&self) -> bool {
+        self.preview_revoke_wanted != self.preview_revoke_done
+    }
+    fn request_revoke_all_previews(&mut self) {
+        self.preview_revoke_wanted = self.preview_revoke_wanted.wrapping_add(1);
     }
     pub fn starts_on_launch(&self) -> bool {
         self.doc.enabled == Some(true)
@@ -425,7 +443,8 @@ impl Devices {
             revocation_locked: false,
             pending_revocations: HashMap::new(),
             pending_preview_revocations: HashSet::new(),
-            pending_revoke_all_previews: false,
+            preview_revoke_wanted: 0,
+            preview_revoke_done: 0,
             pairing_pin: None,
             tokens,
             written,
@@ -523,18 +542,13 @@ impl Devices {
             }
         }
         if prev_previews_allowed && !self.previews_allowed() {
-            self.pending_revoke_all_previews = true;
+            self.request_revoke_all_previews();
         }
     }
     fn apply_disk_sync(&mut self, doc: Document, digest: Option<[u8; 32]>, persisted: bool) {
         self.persisted = persisted;
         self.apply_persisted_doc(doc, &HashSet::new(), false);
         self.disk_digest = digest;
-    }
-    fn take_preview_revocations(&mut self) -> (bool, Vec<Uuid>) {
-        let revoke_all = std::mem::take(&mut self.pending_revoke_all_previews);
-        let devices = self.pending_preview_revocations.drain().collect();
-        (revoke_all, devices)
     }
     #[cfg(test)]
     fn mutate_persisted<R>(&mut self, update: impl FnOnce(&mut Document) -> R) -> Result<R, Fail> {
@@ -990,7 +1004,7 @@ pub async fn authenticate_async(
         let gate = devices.lock().unwrap().persist_gate.clone();
         let io = gate.lock_owned().await;
         // Re-check `written` under `persist_gate` to collapse concurrent touches into one write.
-        let (file, fallback, pending_ids) = {
+        let (file, fallback, persisted, pending_ids) = {
             let mut d = devices.lock().unwrap();
             if d.disabled_by_admin || d.revocation_locked || !d.doc.devices.iter().any(&matches) {
                 d.drop_principal(id);
@@ -999,17 +1013,20 @@ pub async fn authenticate_async(
             if d.written.get(&id).is_some_and(|t| t.elapsed() < TOUCH_INTERVAL) {
                 return Some((id, d.principal_token(id, is_tunnel)));
             }
-            (d.file.clone(), d.doc.clone(), d.pending_revocations.keys().copied().collect::<HashSet<_>>())
+            (d.file.clone(), d.doc.clone(), d.persisted, d.pending_revocations.keys().copied().collect::<HashSet<_>>())
         };
         let pending_for_task = pending_ids.clone();
         let live = devices.clone();
         let hashed_for_task = hashed.clone();
         let origin_for_task = expected_origin.clone();
         let (io, outcome) = tokio::task::spawn_blocking(move || {
-            let res = (|| -> Result<(Document, bool), String> {
+            let res = (|| -> Result<(Document, bool, bool), String> {
                 let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
                 let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
                     Some(disk) => disk,
+                    None if persisted => {
+                        return Ok((Document { version: 1, route: fallback.route, ..Default::default() }, false, false));
+                    }
                     None => fallback,
                 };
                 doc.merge_activity(&live.lock().unwrap().doc);
@@ -1023,15 +1040,18 @@ pub async fn authenticate_async(
                         && d.live()
                 });
                 persist_doc(&file, &doc).map_err(|e| e.to_string())?;
-                Ok((doc, still_present))
+                Ok((doc, still_present, true))
             })();
             (io, res)
         })
         .await
         .ok()?;
-        let (doc, still_present) = outcome.ok()?;
+        let (doc, still_present, wrote) = outcome.ok()?;
         let mut d = devices.lock().unwrap();
-        d.apply_persisted_doc(doc, &pending_ids, true);
+        if !wrote {
+            d.persisted = false;
+        }
+        d.apply_persisted_doc(doc, &pending_ids, wrote);
         drop(io);
         if !still_present || d.disabled_by_admin || d.revocation_locked || !d.doc.devices.iter().any(&matches) {
             d.drop_principal(id);
@@ -1104,13 +1124,16 @@ pub async fn set_previews(State(app): State<Shared>, body: Bytes) -> Response {
     let Some(devices) = app.devices.clone() else { return crate::unavailable() };
     let app_task = app.clone();
     let saved = tokio::spawn(async move {
-        mutate_persisted_async(&devices, move |doc| {
+        let was_disabled = mutate_persisted_async(&devices, move |doc| {
+            let was_disabled = doc.previews == Some(false);
             doc.previews = (!enabled).then_some(false);
-            Ok(())
+            Ok(was_disabled)
         })
         .await??;
-        let (revoke_all, revoked_devices) = devices.lock().unwrap().take_preview_revocations();
-        apply_preview_revocations(&app_task, revoke_all || !enabled, revoked_devices);
+        if !enabled || was_disabled {
+            devices.lock().unwrap().request_revoke_all_previews();
+        }
+        flush_preview_revocations(&app_task, &devices);
         Ok::<(), String>(())
     })
     .await
