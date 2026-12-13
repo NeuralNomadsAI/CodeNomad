@@ -54,11 +54,10 @@ impl Panel {
         match (&mut self.one_time.mode, &mut self.calendars.editor) {
             (Some(Mode::Create(draft)), _) => draft.apply_brief(model, &prefs),
             (Some(Mode::Edit(draft)), _) => {
+                // In edit mode the checkbox controls future runs, not a creation preference.
                 let start = draft.form.start_on_creation;
                 draft.form.apply_brief(model, &prefs);
-                if !draft.can_enable() {
-                    draft.form.start_on_creation = start;
-                }
+                draft.form.start_on_creation = start;
             }
             (None, Some(draft)) => {
                 draft.title = TextEdit::new(&model.configuration_title());
@@ -101,7 +100,10 @@ impl Panel {
             ),
             (Some(Mode::Edit(draft)), _) => (
                 draft.form.title.text.as_str(),
-                draft.form.brief(),
+                MissionBrief {
+                    start_on_creation: None,
+                    ..draft.form.brief()
+                },
                 draft.form.brief_library.clone(),
             ),
             (None, Some(draft)) => (

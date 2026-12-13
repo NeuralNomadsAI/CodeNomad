@@ -384,7 +384,8 @@ export class MissionRuntimeV3 {
             status = input.scheduleEnabled ? "idle" : "paused"
           } else if (input.schedules && cur.schedules.length && !nextSchedules.length &&
             (cur.status === "idle" || (cur.status === "paused" && !cur.runs.some(r => r.status === "running")))) {
-            status = "draft"
+            const last = [...cur.runs].reverse().find(run => run.status !== "skipped")?.status
+            status = last === "completed" || last === "failed" || last === "stopped" ? last : "draft"
           }
           const autoReportPatch = !parentChanged
             ? {}

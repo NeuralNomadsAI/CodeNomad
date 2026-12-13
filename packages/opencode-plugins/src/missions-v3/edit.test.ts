@@ -30,7 +30,8 @@ it("removing a schedule keeps a completed child resolved in the parent plan", as
       schedules: [{ id: "s", name: "Daily", kind: "mission", enabled: true, trigger: { type: "every", every: "1 day" } }],
     })
     await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, child.sessionID)
-    await h.callRpc("update", { missionID: child.id, schedules: [], title: "Archived" })
+    const archived = await h.callRpc("update", { missionID: child.id, schedules: [], title: "Archived" })
+    assert.equal(archived.status, "completed")
     const node = (await h.callRpc("document", { missionID: root.id })).mission.nodes[0]
     assert.equal(node.title, "Archived")
     assert.equal(node.status, "completed")
