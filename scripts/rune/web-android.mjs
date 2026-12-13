@@ -137,7 +137,7 @@ async function runAndroid() {
     assertWebGL(evidence.gpu)
   }
   evidence.memory.launcher=await chromeMemory(run,cdp)
-  const policy=workspacePolicy({origin,project,assets,androidPrompt})
+  const policy=workspacePolicy({origin,project,assets,androidPrompt,mobilePreferences:true})
   const forbidden=[], errors=[]
   page.on('pageerror',error=>errors.push(error.message))
   await page.route('**/*',async route=>{
@@ -178,7 +178,9 @@ async function runAndroid() {
     await page.getByRole('option',{name:'synthetic Select'}).getByRole('button',{name:'Select',exact:true}).click()
   }else{
     await hit(connect)
-    await hit(button(project))
+    await hit(button(messages['folderSelection.browseMenu.remoteComputer']))
+    await hit(page.getByRole('option',{name:path.basename(project),exact:true}))
+    await hit(button(messages['directoryBrowser.openCurrent']))
   }
   if(!await row.isVisible()){
     await button(left).waitFor()

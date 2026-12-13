@@ -168,6 +168,28 @@ function hidesFixtureThinking(body){
       /^(bash|read|write|edit|patch|webfetch|websearch|glob|grep|task|execute|skill|question|invalid|other)$/.test(key)&&visibility(mode))
 }
 
+function mobileTabs(body,project){
+  const snapshot=body?.deviceTabs?.mobile
+  if(!project||!snapshot||Object.keys(body).length!==1||Object.keys(body.deviceTabs).length!==1||
+    !Object.keys(snapshot).every(k=>['os','windows','rows'].includes(k)))return false
+  const folder=row=>typeof row?.path==='string'&&path.normalize(row.path)===path.normalize(project)&&
+    row.profile===''&&row.sidecar===false&&typeof row.server==='string'&&/^[a-f0-9]{64}$/.test(row.key)&&
+    Object.keys(row).every(k=>['key','path','profile','server','sidecar','time','name'].includes(k))
+  if('windows' in snapshot){
+    const windows=Object.entries(snapshot.windows??{})
+    if(!windows.length||windows.length>33||!windows.every(([id])=>/^rune-[a-f0-9]{32}$/.test(id)))return false
+    const active=windows.filter(([,page])=>!(page?.closed===true&&Array.isArray(page.open)&&!page.open.length&&Object.keys(page).length===2))
+    if(!active.length)return Object.keys(snapshot).length===1
+    if(active.length!==1)return false
+    const page=active[0][1]
+    if(!Array.isArray(page?.open)||!page.open.every(folder))return false
+    if(!Object.keys(page).every(k=>k==='open'||(k==='partition'&&/^rune-[a-f0-9]{32}$/.test(page.partition))))return false
+  }
+  return snapshot.os==='web'&&
+    (!('rows' in snapshot)||snapshot.rows&&typeof snapshot.rows==='object'&&!Array.isArray(snapshot.rows)&&
+      Object.entries(snapshot.rows).every(([key,row])=>folder(row)&&key===row.key))
+}
+
 export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,menuPrompt,missions=false,mobilePreferences=false,markerFilters=false,keyboardActions=false,subsessions=false,allowOwned}){
   const workspaces=new Set(),claims=new Map(),owners=new Map()
   const allowedSessions=new Set(['ses_existing','ses_another','ses_linked','ses_linked_next',...(subsessions?['ses_child','ses_linked_child','ses_child_live']:[])])
@@ -187,6 +209,8 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
       if((method==='GET'||method==='HEAD')&&assets.has(p))return true
       if(method==='GET'&&['/api/workspaces','/api/meta','/api/events','/api/auth/status'].includes(p))return true
       if(method==='GET'&&(p==='/api/storage/config/ui'||p==='/api/storage/state/ui'))return true
+      if(mobilePreferences&&method==='PATCH'&&p==='/api/storage/state/ui')
+        return !!mobileTabs(body,project)
       if(mobilePreferences&&method==='GET'&&p==='/api/memory/settings')return true
       if(mobilePreferences&&method==='GET'&&p==='/api/filesystem'){
         const leaf=project?path.basename(project):null

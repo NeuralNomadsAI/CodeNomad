@@ -454,12 +454,12 @@ try {
           }
           const reading=async()=>await page.waitForFunction(()=>document.querySelector('[data-rune-a11y]')?.textContent.includes('Existing project history')&&document.querySelector('[data-rune-a11y]')?.textContent.includes('Existing answer'),undefined,{timeout:30000})
           await press(messages['folderSelection.servers.dialog.connect'])
-          if (values.mobile && !recallScene) {
-            const folderLabel = messages['instanceInfo.labels.folder']
+          if (values.mobile) {
+            const folderLabel = messages['directoryBrowser.currentFolder.inputAriaLabel']
             const folderName = path.basename(values.project)
             const waitFolderValue = expected => page.waitForFunction(
-              ({label, expected}) => [...document.querySelectorAll('[data-rune-a11y] [role="textbox"]')]
-                .some(el => el.getAttribute('aria-label') === label && el.textContent === expected),
+              ({label, expected}) => [...document.querySelectorAll('input,textarea,[data-rune-a11y] [role="textbox"]')]
+                .some(el => el.getAttribute('aria-label') === label && (el.value ?? el.textContent) === expected),
               {label: folderLabel, expected},
               {timeout: 15_000},
             )
@@ -472,18 +472,32 @@ try {
             })
             const rootBrowse = waitBrowse(null)
             void rootBrowse.catch(() => {})
-            await press(messages['folderSelection.browseMenu.thisComputer'])
+            await press(messages['folderSelection.browseMenu.remoteComputer'])
             await rootBrowse
-            await page.getByRole('button', {name: folderName, exact: true}).waitFor()
+            await page.getByRole('option', {name: folderName, exact: true}).waitFor()
             await waitFolderValue(path.dirname(values.project))
             const subBrowse = waitBrowse(folderName)
             void subBrowse.catch(() => {})
-            await press(folderName)
+            await press(folderName,'option')
             await subBrowse
             await page.getByRole('button', {name: messages['directoryBrowser.goToParent'], exact: true}).waitFor()
             await waitFolderValue(values.project)
             folderBrowse = true
+            const synced = page.waitForResponse(response => {
+              const req = response.request()
+              if (req.method() !== 'PATCH' || new URL(response.url()).pathname !== '/api/storage/state/ui') return false
+              const windows = req.postDataJSON()?.deviceTabs?.mobile?.windows ?? {}
+              return response.ok() && Object.values(windows).some(w => w.open.some(tab => tab.path === values.project))
+            })
+            void synced.catch(() => {})
             await press(messages['directoryBrowser.openCurrent'])
+            await synced
+            const state = await attestedGet('/api/storage/state/ui', context)
+            assert(state.ok, 'Read paired phone history')
+            const phone = (await state.json()).deviceTabs?.mobile
+            assert.equal(phone?.os, 'web')
+            assert(phone.open.some(tab => phone.rows?.[tab.key]?.path === tab.path),
+              'An open browser project must also appear in phone recents')
           } else {
             await press(values.project)
           }

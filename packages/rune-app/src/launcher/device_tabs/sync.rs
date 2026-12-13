@@ -10,11 +10,8 @@ use std::time::Duration;
 
 impl History {
     fn retry_later(&mut self) {
-        #[cfg(mobile)]
-        {
-            self.open = None;
-            self.revision = None;
-        }
+        self.open = None;
+        self.revision = None;
         let trailing = std::mem::replace(&mut self.pending, std::mem::take(&mut self.sent));
         for row in trailing {
             self.queue(row);
@@ -53,7 +50,12 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let Some(host) = saved_server::host(l) else {
         return false;
     };
-    if !cfg!(mobile)
+    // Mobile browsers in desktop mode may report a desktop OS from first use.
+    let publish_open = cfg!(mobile)
+        || (cfg!(target_arch = "wasm32")
+            && super::paired(l)
+            && host.client.supports("device-tab-windows"));
+    if !publish_open
         && l.device_tabs.pending.is_empty()
         && l.device_tabs.flight.is_none()
         && l.device_tabs.owns(host)
@@ -98,24 +100,60 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
     }
     let mut patch = json!({});
-    #[cfg(mobile)]
-    if let Some(ui) = &s.workspace
+    #[cfg(target_arch = "wasm32")]
+    if publish_open
+        && h.open
+            .as_ref()
+            .and_then(Value::as_array)
+            .is_some_and(|open| !open.is_empty())
+    {
+        let prefs = s.settings.shared.borrow();
+        if let Some(snapshot) = prefs
+            .saved(Owner::State)
+            .and_then(|state| state["deviceTabs"].get(id))
+            && snapshot["windowCapacityAvailable"] == true
+            && snapshot["trackedPages"]
+                .get(crate::platform::storage::tab_publisher(&host.client_id))
+                .is_none()
+        {
+            // A sibling may have displaced this document while the pairing was full.
+            h.open = None;
+            h.revision = None;
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    let first_snapshot = h.open.is_none();
+    if publish_open
+        && let Some(ui) = &s.workspace
         && let Some(server) = host.client.server_identity()
         && let Some((revision, open)) = ui.mobile_open_tabs(server, h.revision)
     {
         h.revision = Some(revision);
         if h.open.as_ref() != Some(&open) {
-            patch["open"] = open.clone();
+            #[cfg(target_arch = "wasm32")]
+            {
+                let page = crate::platform::storage::tab_publisher(&host.client_id);
+                patch["windows"][page] = json!({"open":open});
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                patch["open"] = open.clone();
+            }
             h.open = Some(open);
         }
     }
-    if h.pending.is_empty() && patch.get("open").is_none() {
+    if h.pending.is_empty() && patch.as_object().is_some_and(|p| p.is_empty()) {
         if changed {
             settings::invalidate_state_snapshot(s);
         }
         return changed;
     }
-    patch["os"] = std::env::consts::OS.into();
+    patch["os"] = if cfg!(target_arch = "wasm32") {
+        "web"
+    } else {
+        std::env::consts::OS
+    }
+    .into();
     h.sent = std::mem::take(&mut h.pending);
     for item in &h.sent {
         let Some(key) = item["key"].as_str() else {
@@ -130,7 +168,41 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let (out, rx) = bounded(1);
     h.flight = Some(rx);
     let wake = l.wake.clone();
+    #[cfg(target_arch = "wasm32")]
+    let known = s
+        .settings
+        .shared
+        .borrow()
+        .saved(Owner::State)
+        .and_then(|state| state["deviceTabs"]["mobile"]["trackedPages"].as_object())
+        .cloned();
     crate::platform::spawn(async move {
+        #[cfg(target_arch = "wasm32")]
+        if patch.get("windows").is_some() {
+            let page = crate::platform::storage::tab_publisher(&host.client_id);
+            if let Ok(value) = crate::platform::storage::register_page(page).await
+                && let Some(partition) = value.as_string()
+            {
+                // Retire missing pages in the same merge that adds the new one.
+                // At capacity even a single intervening write can evict a live sibling.
+                let peers = if first_snapshot {
+                    let Ok(state) = Owner::State.read(&host).await else {
+                        let _ = out.send(PatchOutcome::Uncertain).await;
+                        wake();
+                        return;
+                    };
+                    state["deviceTabs"]["mobile"]["trackedPages"]
+                        .as_object()
+                        .cloned()
+                } else {
+                    known
+                };
+                patch["windows"][page]["partition"] = json!(partition);
+                if let Some(peers) = peers {
+                    retire_pages(&mut patch["windows"], page, &partition, peers).await;
+                }
+            }
+        }
         let result = Owner::State
             .patch(&host, &json!({"deviceTabs":{(id):patch}}), false)
             .await;
@@ -138,4 +210,31 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         wake();
     });
     true
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn retire_pages(
+    windows: &mut Value,
+    page: &str,
+    partition: &str,
+    peers: serde_json::Map<String, Value>,
+) {
+    if !peers
+        .iter()
+        .any(|(id, owner)| id != page && owner == partition)
+    {
+        return;
+    }
+    let Ok(live) = crate::platform::storage::live_pages().await else {
+        return;
+    };
+    let live = js_sys::Array::from(&live);
+    if !live.includes(&page.into(), 0) {
+        return;
+    }
+    for (id, owner) in peers {
+        if owner == partition && !live.includes(&id.as_str().into(), 0) {
+            windows[id] = json!({"closed":true,"open":[]});
+        }
+    }
 }

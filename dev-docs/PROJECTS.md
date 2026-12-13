@@ -52,7 +52,11 @@ available. Both Recent tabs and the New tab launcher exclude registered temporar
 The opening device owns recent entries. Desktop local opens use `ui.recentFolders`
 and `ui.sidecarRecents`. Saved-server opens go to `ui.deviceTabs.computer` on the
 primary host. The server maps the `mobile` key to the caller's pairing ID.
-Native phones publish open folder and SideCar references there. Selecting a
+Paired Android and iOS clients (native, browser or PWA) publish open folder
+and SideCar references there. Each pairing keeps up to 32 nonempty browser
+pages. A displaced page republishes when capacity returns. Browser cleanup
+uses Web Locks scoped to a storage partition. Selecting a phone cancels a pending folder
+open while retaining the connection to the phone's host. Selecting a
 saved server lists its paired phones and limits reopening to that server.
 A reference records the
 saved profile and server identity for reopening. Restoring a tab preserves

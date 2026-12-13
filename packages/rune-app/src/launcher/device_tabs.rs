@@ -33,9 +33,7 @@ pub(super) struct History {
     flight: Option<Receiver<PatchOutcome>>,
     sent: Vec<Value>,
     retry: Option<(Instant, u64)>,
-    #[cfg(mobile)]
     open: Option<Value>,
-    #[cfg(mobile)]
     revision: Option<u64>,
 }
 
@@ -77,11 +75,8 @@ impl History {
                 *self = Self::default();
             } else if current.client_id() != owner.client_id() {
                 // A fresh pairing gets a new device slot even on the same host.
-                #[cfg(mobile)]
-                {
-                    self.open = None;
-                    self.revision = None;
-                }
+                self.open = None;
+                self.revision = None;
             }
         }
         self.owner = Some(owner);
@@ -281,12 +276,12 @@ pub(super) fn devices(s: &State, l: &Launcher) -> Vec<(String, String)> {
         .flatten()
         .filter(|(id, _)| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .filter_map(|(id, v)| {
-            let os = match v["os"].as_str()? {
-                "android" => "Android",
-                "ios" => "iOS",
+            let name = match v["os"].as_str()? {
+                "android" => v["deviceName"].as_str().unwrap_or("Android"),
+                "ios" => v["deviceName"].as_str().unwrap_or("iOS"),
+                "web" => v["deviceName"].as_str()?,
                 _ => return None,
             };
-            let name = v["deviceName"].as_str().unwrap_or(os);
             Some((id.clone(), format!("{name} · {}", &id[..6])))
         })
         .collect()

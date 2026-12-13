@@ -697,14 +697,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 l.device_tabs.selected.as_ref() == Some(&id),
                 None,
                 Vec::new(),
-                switch_blocked,
+                switch_blocked || l.project.is_some(),
                 screen::action_tx(&scope, move |s: &mut State, tx| {
-                    if let Some(l) = s.screen.launcher_mut() {
-                        l.device_tabs.cancel_open();
-                        l.device_tabs.selected = Some(id.clone());
-                        l.recent_query = Default::default();
-                        tx.instant();
-                    }
+                    launcher::saved_server::select_device(s, &id, tx);
                 }),
             ));
         }

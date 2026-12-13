@@ -130,6 +130,8 @@ Uzak klasör seçici, sunucu satırının yanında açılır. Kapatmak için dı
 
 **Son sekmeler**, klasörleri ve SideCar’ları açıldıkları cihaza göre gruplar. Bu bilgisayardan açılan uzak klasör bu bilgisayarın geçmişinde kalır. Eşleştirilmiş telefonu seçerek son sekmelerini ve son eşitlemede açık olan sekmelerini görün. Burada açılan sekmeler telefonda da açık kalır. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).
 
+Android ve iOS’ta yerel uygulama, tarayıcı veya yüklü web uygulaması kullanıldığında her eşleştirmenin kendi geçmişi vardır.
+
 **Ayarlar → Sunucular** bölümünde **Aç**, sunucuyu **Gözat** içinde seçer ve varsa açık bir boş sekmeyi kullanır.
 
 ### Kayıtlı sunucuya yeniden bağlanın {#connect-server}

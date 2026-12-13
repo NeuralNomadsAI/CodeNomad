@@ -1,4 +1,47 @@
 use super::{ClearOutcome, FILE_DRAFT_BYTES, MAX_BYTES, OUTLINE_BYTES, RestoreMode, Result};
+use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
+
+// A document keeps its publisher through reconnects. A duplicated tab gets a new
+// one even when the browser copies sessionStorage from the opener.
+static PUBLISHER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub(crate) fn tab_publisher(client_id: &str) -> &'static str {
+    PUBLISHER.get_or_init(|| client_id.to_owned())
+}
+
+// The browser releases a document's lock even when the OS kills the page
+// without pagehide. Safari and an installed app can share a pairing but have
+// separate lock managers, so identify the origin's storage partition as well.
+#[wasm_bindgen(inline_js = r#"
+let ready
+export async function registerPage(id) {
+    if (!navigator.locks) return false
+    const key = 'codenomad.tabs.partition'
+    ready ??= navigator.locks.request(key, () => {
+        const partition = localStorage.getItem(key)
+        if (partition && /^rune-[a-f0-9]{32}$/.test(partition)) return partition
+        localStorage.setItem(key, id)
+        return id
+    }).then(partition => new Promise((resolve, reject) => {
+        navigator.locks.request('codenomad.tabs.' + id, () => {
+            resolve(partition)
+            return new Promise(() => {})
+        }).catch(reject)
+    }))
+    return ready
+}
+export async function livePages() {
+    const prefix = 'codenomad.tabs.'
+    const {held} = await navigator.locks.query()
+    return held.filter(lock => lock.name.startsWith(prefix)).map(lock => lock.name.slice(prefix.length))
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(catch, js_name = registerPage)]
+    pub(crate) async fn register_page(id: &str) -> std::result::Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch, js_name = livePages)]
+    pub(crate) async fn live_pages() -> std::result::Result<JsValue, JsValue>;
+}
 
 #[derive(Clone)]
 pub struct Store {
@@ -35,6 +78,14 @@ impl BrowserStage {
     fn depart(&self) {
         if self.departing.replace(true) {
             return;
+        }
+        if let Some(page) = PUBLISHER.get() {
+            send_departure(
+                &self.window,
+                "PATCH",
+                "/api/storage/state/ui",
+                serde_json::json!({"deviceTabs":{"mobile":{"windows":{(page):{"closed":true,"open":[]}}}}}),
+            );
         }
         struct SessionStorage<'a>(&'a web_sys::Storage);
         impl super::WebDepartStorage for SessionStorage<'_> {
@@ -437,27 +488,28 @@ pub fn cancel_openings(openings: &crate::workspace::opening::Openings) {
         return;
     };
     for claim in openings.departure() {
-        let request = web_sys::RequestInit::new();
-        request.set_method("POST");
-        request.set_credentials(web_sys::RequestCredentials::Include);
-        request.set_body(
-            &serde_json::json!({"requestId":claim.request})
-                .to_string()
-                .into(),
-        );
-        let headers = js_sys::Object::new();
-        if js_sys::Reflect::set(&headers, &"content-type".into(), &"application/json".into()).ok()
-            != Some(true)
-            || js_sys::Reflect::set(request.as_ref(), &"headers".into(), &headers).ok()
-                != Some(true)
-            || js_sys::Reflect::set(request.as_ref(), &"keepalive".into(), &true.into()).ok()
-                != Some(true)
-        {
-            continue;
-        }
-        let _ = window.fetch_with_str_and_init(
+        send_departure(
+            &window,
+            "POST",
             &format!("{}api/workspaces/creation/cancel", claim.backend.base),
-            &request,
+            serde_json::json!({"requestId":claim.request}),
         );
     }
+}
+
+fn send_departure(window: &web_sys::Window, method: &str, url: &str, body: serde_json::Value) {
+    let request = web_sys::RequestInit::new();
+    request.set_method(method);
+    request.set_credentials(web_sys::RequestCredentials::Include);
+    request.set_body(&body.to_string().into());
+    let headers = js_sys::Object::new();
+    if js_sys::Reflect::set(&headers, &"content-type".into(), &"application/json".into()).ok()
+        != Some(true)
+        || js_sys::Reflect::set(request.as_ref(), &"headers".into(), &headers).ok() != Some(true)
+        || js_sys::Reflect::set(request.as_ref(), &"keepalive".into(), &true.into()).ok()
+            != Some(true)
+    {
+        return;
+    }
+    let _ = window.fetch_with_str_and_init(url, &request);
 }
