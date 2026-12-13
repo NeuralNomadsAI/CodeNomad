@@ -169,6 +169,7 @@ pub struct Devices {
     failures: u32,
     reset: Instant,
     persist_gate: Arc<tokio::sync::Mutex<()>>,
+    preview_flush_gate: Arc<tokio::sync::Mutex<()>>,
     invitation_lookups: Arc<Semaphore>,
 }
 fn entropy<const N: usize>() -> Result<[u8; N], Fail> {
@@ -256,7 +257,7 @@ pub async fn sweep(app: Shared, stop: CancellationToken) {
                 d.prune();
                 d.approvals.prune(Instant::now())
             };
-            flush_preview_revocations(&app, devices);
+            flush_preview_revocations(&app, devices).await;
             if expired_approvals {
                 approval::changed(&app);
             }
@@ -270,23 +271,30 @@ enum DiskRead {
     Updated(Document, [u8; 32]),
 }
 
-fn flush_preview_revocations(app: &Shared, devices: &Arc<Lock<Devices>>) {
-    let (wanted, need_all, revoked_devices) = {
-        let mut d = devices.lock().unwrap();
-        let wanted = d.preview_revoke_wanted;
-        let need_all = d.has_pending_revoke_all_previews();
-        let revoked_devices: Vec<Uuid> = d.pending_preview_revocations.drain().collect();
-        (wanted, need_all, revoked_devices)
-    };
-    if need_all {
-        app.previews.revoke_devices();
-        let mut d = devices.lock().unwrap();
-        if d.preview_revoke_done < wanted {
-            d.preview_revoke_done = wanted;
+async fn flush_preview_revocations(app: &Shared, devices: &Arc<Lock<Devices>>) {
+    let gate = devices.lock().unwrap().preview_flush_gate.clone();
+    let _flush = gate.lock().await;
+    loop {
+        let (wanted, need_all, revoked_devices) = {
+            let mut d = devices.lock().unwrap();
+            let wanted = d.preview_revoke_wanted;
+            let need_all = d.has_pending_revoke_all_previews();
+            let revoked_devices: Vec<Uuid> = d.pending_preview_revocations.drain().collect();
+            (wanted, need_all, revoked_devices)
+        };
+        if !need_all && revoked_devices.is_empty() {
+            break;
         }
-    }
-    for id in revoked_devices {
-        app.previews.revoke_device(id);
+        if need_all {
+            app.previews.revoke_devices();
+            let mut d = devices.lock().unwrap();
+            if d.preview_revoke_done < wanted {
+                d.preview_revoke_done = wanted;
+            }
+        }
+        for id in revoked_devices {
+            app.previews.revoke_device(id);
+        }
     }
 }
 
@@ -321,7 +329,7 @@ pub(crate) async fn sync_from_disk(app: &Shared) {
         d.apply_disk_sync(doc, digest, next_persisted);
     }
     drop(io);
-    flush_preview_revocations(app, &devices);
+    flush_preview_revocations(app, &devices).await;
 }
 impl Devices {
     pub(crate) fn paired_name(&self, id: Uuid) -> Option<&str> {
@@ -451,6 +459,7 @@ impl Devices {
             failures: 0,
             reset,
             persist_gate: Arc::new(tokio::sync::Mutex::new(())),
+            preview_flush_gate: Arc::new(tokio::sync::Mutex::new(())),
             invitation_lookups: Arc::new(Semaphore::new(INVITATION_LOOKUP_LIMIT)),
         }
     }
@@ -499,7 +508,13 @@ impl Devices {
             DiskRead::Missing | DiskRead::Unchanged => Ok(None),
         }
     }
-    fn apply_persisted_doc(&mut self, mut doc: Document, flushed_revocations: &HashSet<Uuid>, mark_persisted: bool) {
+    fn apply_persisted_doc(
+        &mut self,
+        mut doc: Document,
+        flushed_revocations: &HashSet<Uuid>,
+        mark_persisted: bool,
+        force_revoke_all_previews: bool,
+    ) {
         let prev_previews_allowed = self.previews_allowed();
         let prev_devices: HashMap<Uuid, (String, Option<String>)> =
             self.doc.devices.iter().map(|d| (d.id, (d.token_hash.clone(), d.origin.clone()))).collect();
@@ -541,13 +556,13 @@ impl Devices {
                 self.pending_preview_revocations.insert(id);
             }
         }
-        if prev_previews_allowed && !self.previews_allowed() {
+        if force_revoke_all_previews || (prev_previews_allowed && !self.previews_allowed()) {
             self.request_revoke_all_previews();
         }
     }
     fn apply_disk_sync(&mut self, doc: Document, digest: Option<[u8; 32]>, persisted: bool) {
         self.persisted = persisted;
-        self.apply_persisted_doc(doc, &HashSet::new(), false);
+        self.apply_persisted_doc(doc, &HashSet::new(), false, false);
         self.disk_digest = digest;
     }
     #[cfg(test)]
@@ -873,20 +888,22 @@ where
     tokio::spawn(async move {
         let gate = devices.lock().unwrap().persist_gate.clone();
         let io = gate.lock_owned().await;
-        let (file, fallback, pending_ids) = {
+        let (file, fallback, persisted, pending_ids) = {
             let d = devices.lock().unwrap();
-            (d.file.clone(), d.doc.clone(), d.pending_revocations.keys().copied().collect::<HashSet<_>>())
+            (d.file.clone(), d.doc.clone(), d.persisted, d.pending_revocations.keys().copied().collect::<HashSet<_>>())
         };
         let pending_for_task = pending_ids.clone();
         let live = devices.clone();
         let (io, outcome) = tokio::task::spawn_blocking(move || {
-            let res = (|| -> Result<Result<(Option<Document>, R), E>, String> {
+            let res = (|| -> Result<Result<(Option<(Document, bool)>, R), E>, String> {
                 let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
                 let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
                     Some(disk) => disk,
-                    None if allow_missing => fallback,
-                    None => return Err("Missing device registry".into()),
+                    None if !allow_missing => return Err("Missing device registry".into()),
+                    None if persisted => Document { version: 1, route: fallback.route, ..Default::default() },
+                    None => fallback,
                 };
+                let disk_previews_disabled = doc.previews == Some(false);
                 doc.merge_activity(&live.lock().unwrap().doc);
                 if !pending_for_task.is_empty() {
                     doc.devices.retain(|d| !pending_for_task.contains(&d.id));
@@ -895,19 +912,20 @@ where
                     Ok(result) => result,
                     Err(reason) => return Ok(Err(reason)),
                 };
-                Ok(Ok((written.then_some(doc), result)))
+                let force_revoke = disk_previews_disabled && doc.previews != Some(false);
+                Ok(Ok((written.then_some((doc, force_revoke)), result)))
             })();
             (io, res)
         })
         .await
         .map_err(|e| format!("Device registry task failed: {e}"))?;
-        let (doc, result) = match outcome? {
+        let (saved, result) = match outcome? {
             Ok(saved) => saved,
             Err(reason) => return Ok(Err(reason)),
         };
-        if let Some(doc) = doc {
+        if let Some((doc, force_revoke)) = saved {
             let mut d = devices.lock().unwrap();
-            d.apply_persisted_doc(doc, &pending_ids, true);
+            d.apply_persisted_doc(doc, &pending_ids, true, force_revoke);
         }
         drop(io);
         Ok(Ok(result))
@@ -933,31 +951,46 @@ pub async fn set_starts_on_launch_async(devices: &Arc<Lock<Devices>>, enabled: b
         };
         let pending_for_task = pending_ids.clone();
         let (io, outcome) = tokio::task::spawn_blocking(move || {
-            let res = (|| -> Result<Option<(Document, bool)>, String> {
+            let res = (|| -> Result<Option<(Document, bool, bool)>, String> {
                 let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
                 let disk = Devices::read_disk(&file).map_err(|e| e.to_string())?;
                 if !enabled && disk.is_none() && !persisted && !starts_on_launch {
                     return Ok(None);
                 }
-                let mut doc = disk.unwrap_or(fallback);
+                let deleted = disk.is_none() && persisted;
+                if !enabled && deleted {
+                    return Ok(Some((
+                        Document { version: 1, route: fallback.route, ..Default::default() },
+                        false,
+                        false,
+                    )));
+                }
+                let mut doc = match disk {
+                    Some(disk) => disk,
+                    None if deleted => Document { version: 1, route: fallback.route, ..Default::default() },
+                    None => fallback,
+                };
                 if !pending_for_task.is_empty() {
                     doc.devices.retain(|d| !pending_for_task.contains(&d.id));
                 }
-                if enabled && doc.enabled == Some(true) && persisted && pending_for_task.is_empty() {
-                    return Ok(Some((doc, false)));
+                if enabled && !deleted && doc.enabled == Some(true) && persisted && pending_for_task.is_empty() {
+                    return Ok(Some((doc, false, true)));
                 }
                 doc.enabled = Some(enabled);
                 persist_doc(&file, &doc).map_err(|e| e.to_string())?;
-                Ok(Some((doc, true)))
+                Ok(Some((doc, true, true)))
             })();
             (io, res)
         })
         .await
         .map_err(|e| format!("Device registry task failed: {e}"))?;
         let outcome = outcome?;
-        if let Some((doc, wrote)) = outcome {
+        if let Some((doc, wrote, next_persisted)) = outcome {
             let mut d = devices.lock().unwrap();
-            d.apply_persisted_doc(doc, &pending_ids, wrote);
+            if !next_persisted {
+                d.persisted = false;
+            }
+            d.apply_persisted_doc(doc, &pending_ids, wrote, false);
         }
         drop(io);
         Ok(())
@@ -1051,7 +1084,7 @@ pub async fn authenticate_async(
         if !wrote {
             d.persisted = false;
         }
-        d.apply_persisted_doc(doc, &pending_ids, wrote);
+        d.apply_persisted_doc(doc, &pending_ids, wrote, false);
         drop(io);
         if !still_present || d.disabled_by_admin || d.revocation_locked || !d.doc.devices.iter().any(&matches) {
             d.drop_principal(id);
@@ -1124,16 +1157,12 @@ pub async fn set_previews(State(app): State<Shared>, body: Bytes) -> Response {
     let Some(devices) = app.devices.clone() else { return crate::unavailable() };
     let app_task = app.clone();
     let saved = tokio::spawn(async move {
-        let was_disabled = mutate_persisted_async(&devices, move |doc| {
-            let was_disabled = doc.previews == Some(false);
+        mutate_persisted_async(&devices, move |doc| {
             doc.previews = (!enabled).then_some(false);
-            Ok(was_disabled)
+            Ok(())
         })
         .await??;
-        if !enabled || was_disabled {
-            devices.lock().unwrap().request_revoke_all_previews();
-        }
-        flush_preview_revocations(&app_task, &devices);
+        flush_preview_revocations(&app_task, &devices).await;
         Ok::<(), String>(())
     })
     .await
