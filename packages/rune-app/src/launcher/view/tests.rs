@@ -1410,19 +1410,15 @@ fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
             clone.rect
         );
 
-        // Browse card shows This computer + bottom ServerAddField, no Folder/Open fields.
-        let browse_card = find_el("launcher-browse-card");
-        let add_row = find_el("launcher-server-add-row");
+        let address = find_el(launcher::server_add::INPUT_KEY).rect;
+        let search = find_el("recent-filter").rect;
         assert!(rt.find("folder-path").is_none());
         assert!(rt.find("open-folder").is_none());
         assert!(
-            (add_row.rect[1] + add_row.rect[3] - (browse_card.rect[1] + browse_card.rect[3])).abs()
-                <= 4.0,
-            "server add row must sit at bottom of Browse card: row={:?} card={:?}",
-            add_row.rect,
-            browse_card.rect
+            (address[1] - search[1]).abs() <= 1.0 && (address[3] - search[3]).abs() <= 1.0,
+            "address and search must align: {address:?} {search:?}"
         );
-        let _add_input = find_el(launcher::server_add::INPUT_KEY);
+        assert!(address[1] + address[3] <= find_el("browse").rect[1]);
         assert!(
             rt.accessibility_json()
                 .to_string()
@@ -1694,8 +1690,7 @@ fn home_browse_separates_sidecar_settings_from_sources_and_keeps_column_headers(
         rt.frame(0.02);
         let elements = rt.elements();
 
-        // Browse root lists This computer + single SideCars settings shortcut (not flat SideCars
-        // nor + Nouveau SideCar) and sets the item count to 2.
+        // Only machines contribute to the Browse count.
         assert!(
             elements
                 .iter()
@@ -1720,8 +1715,8 @@ fn home_browse_separates_sidecar_settings_from_sources_and_keeps_column_headers(
             .expect("browse count");
         assert_eq!(
             browse_count.text.as_deref(),
-            Some("2 éléments"),
-            "Browse count must include This computer + SideCars settings shortcut"
+            Some("1 élément"),
+            "the SideCars footer is not a machine"
         );
 
         // Home column headers are >= 50px tall.
@@ -1733,32 +1728,21 @@ fn home_browse_separates_sidecar_settings_from_sources_and_keeps_column_headers(
             .iter()
             .find(|el| el.key.as_deref() == Some("browse"))
             .expect("this computer row");
-        let header_height = this_computer.rect[1] - browse_card.rect[1];
+        let header_height = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("launcher-browse-card-header"))
+            .unwrap()
+            .rect[3];
         assert!(
             header_height >= 50.0,
             "Home column header must be >= 50px, got {header_height}"
         );
 
-        // Focusing the plain server-add input paints a visible focus ring on the row.
-        let unfocused_border = elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some("launcher-server-add-row"))
-            .expect("unfocused server-add row")
-            .border_color;
-        rt.update(|s, _| {
-            s.screen.launcher_mut().unwrap().server_add.input.focused = true;
-        });
+        let (x, y) = rt.find(launcher::server_add::INPUT_KEY).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
         rt.frame(0.02);
-        let focused_row = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("launcher-server-add-row"))
-            .expect("focused server-add row");
-        assert!(
-            focused_row.border_color.is_some() && focused_row.border_color != unfocused_border,
-            "focused plain server-add input must switch its row border to the focus ring: unfocused={unfocused_border:?} focused={:?}",
-            focused_row.border_color
-        );
+        assert!(rt.state.screen.launcher().unwrap().server_add.input.focused);
 
         let separator = elements
             .iter()
@@ -1770,6 +1754,10 @@ fn home_browse_separates_sidecar_settings_from_sources_and_keeps_column_headers(
             .unwrap();
         assert!(separator.rect[1] >= this_computer.rect[1] + this_computer.rect[3]);
         assert!(separator.rect[1] + separator.rect[3] <= sidecars.rect[1]);
+        assert!(
+            (sidecars.rect[1] + sidecars.rect[3] - browse_card.rect[1] - browse_card.rect[3]).abs()
+                <= 2.0
+        );
 
         rt.update(|s, tx| {
             s.screen.launcher_mut().unwrap().authentication_required = true;
@@ -2289,10 +2277,14 @@ fn home_stacked_tall_browse_bounds_and_scrolls_internally() {
             "tall Browse and tall Recent must share viewport-bounded height equally: browse={browse:?} recent={recent:?}"
         );
         let add_row_before = rect_of(&rt, "launcher-server-add-row");
+        let sidecars_before = rect_of(&rt, "launcher-browse-sidecars");
+        let scroll = rect_of(&rt, "launcher-browse-card-scroll");
+        assert!(add_row_before[1] + add_row_before[3] <= scroll[1]);
+        assert!(scroll[1] + scroll[3] <= sidecars_before[1]);
         let first_row_before = rect_of(&rt, "browse");
         rt.wheel(
-            browse[0] + browse[2] * 0.5,
-            browse[1] + browse[3] * 0.5,
+            scroll[0] + scroll[2] * 0.5,
+            scroll[1] + scroll[3] * 0.5,
             -200.0,
         );
         rt.frame(0.02);
@@ -2304,8 +2296,9 @@ fn home_stacked_tall_browse_bounds_and_scrolls_internally() {
         );
         assert!(
             (add_row_after[1] - add_row_before[1]).abs() <= 0.5,
-            "server-add footer must stay pinned while Browse scrolls: before={add_row_before:?} after={add_row_after:?}"
+            "server address must stay pinned while Browse scrolls: before={add_row_before:?} after={add_row_after:?}"
         );
+        assert_eq!(rect_of(&rt, "launcher-browse-sidecars"), sidecars_before);
 
         // When Recent is empty, tall Browse claims the extra space while remaining bounded.
         let servers_again = fixture_remote_servers_json(10);
@@ -2746,8 +2739,8 @@ fn home_browse_lists_saved_servers_between_this_computer_and_sidecars_and_opens_
 
         let a11y = rt.accessibility_json().to_string();
         assert!(
-            a11y.contains("4 items"),
-            "Browse count must include This computer + 2 saved servers + SideCars settings shortcut: {a11y}"
+            a11y.contains("3 items"),
+            "Browse count must include This computer + 2 saved servers: {a11y}"
         );
         assert!(
             a11y.contains("Open a project on Studio")
@@ -2756,7 +2749,7 @@ fn home_browse_lists_saved_servers_between_this_computer_and_sidecars_and_opens_
         );
 
         // Clicking a saved server row selects it with host-policy allow_secrets=false while
-        // keeping the permanent Sources list and server-add footer visible in Browse.
+        // keeping the permanent Sources list and server-add toolbar visible in Browse.
         let (sx, sy) = rt.find("launcher-saved-server-srv-studio").unwrap();
         rt.pointer_down(sx, sy);
         rt.pointer_up(sx, sy);
@@ -2779,7 +2772,7 @@ fn home_browse_lists_saved_servers_between_this_computer_and_sidecars_and_opens_
                 && rt.find("launcher-saved-server-srv-studio").is_some()
                 && rt.find("launcher-saved-server-srv-unnamed").is_some()
                 && rt.find(launcher::server_add::INPUT_KEY).is_some(),
-            "permanent Sources list and server-add footer must stay visible while a saved server is selected"
+            "permanent Sources list and server-add toolbar must stay visible while a saved server is selected"
         );
 
         // Clicking This computer returns to local in 1 click.
@@ -2969,7 +2962,7 @@ fn home_browse_gates_saved_servers_on_multi_backend_auth_and_host_policy() {
         rt.frame(0.02);
         assert!(rt.find("launcher-saved-server-srv-studio").is_some());
 
-        // multiBackend = false hides saved servers and the add footer.
+        // multiBackend = false hides saved servers and the add toolbar.
         rt.update(|s, _| {
             settings::fixture_config_doc(
                 s,
@@ -2983,7 +2976,7 @@ fn home_browse_gates_saved_servers_on_multi_backend_auth_and_host_policy() {
         );
         assert!(
             rt.find(launcher::server_add::INPUT_KEY).is_none(),
-            "server-add footer must hide when multiBackend is disabled"
+            "server-add toolbar must hide when multiBackend is disabled"
         );
         assert!(rt.accessibility_json().to_string().contains("1 item"));
 

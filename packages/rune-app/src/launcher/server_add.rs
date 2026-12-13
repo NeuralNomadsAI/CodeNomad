@@ -1,4 +1,4 @@
-//! Inline server-add field in the Home Browse card footer, matching Solid `ServerAddField`.
+//! Server address and pairing controls in the Browse toolbar.
 use crate::{
     State, platform, screen,
     strings::{locale, t},
@@ -553,7 +553,6 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
     let field_disabled = disabled || state.busy;
     let placeholder = t("folderSelection.browseMenu.addField");
     let input = layout::hinted_literal_field(&state.input, placeholder)
-        .plain()
         .disabled(field_disabled)
         .label(placeholder)
         .input_mode(rune::InputMode::Url)
@@ -622,7 +621,6 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
     let field = theme::server_add_field(
         input,
         INPUT_KEY,
-        state.input.focused,
         SUBMIT_KEY,
         t("folderSelection.browseMenu.add"),
         submit_disabled,

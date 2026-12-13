@@ -25,9 +25,10 @@ Uncertain creation is reconciled through its original request.
 
 ### Browse and recent tabs
 
-An empty tab presents Browse and Recent tabs. Browse keeps a permanent Sources
-list (`This computer`, saved servers, a separated `SideCars` settings shortcut
-and the server-add footer). Selecting a source switches `Recent tabs`
+An empty tab presents Browse and Recent tabs. The server address and recent
+search fields sit above their independently scrolling lists. Browse counts
+`This computer` and saved servers. A divider separates the fixed `SideCars`
+settings shortcut at the bottom. Selecting a source switches `Recent tabs`
 and `SideCars` to that source; the active connected source exposes a trailing
 folder action (and `Ctrl+O` / re-clicking the active source / the empty-state
 browse button) that opens the native folder picker on desktop local hosts or
