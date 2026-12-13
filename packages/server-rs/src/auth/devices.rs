@@ -105,9 +105,12 @@ struct Document {
     invitations: Vec<Invitation>,
 }
 impl Document {
-    /// Disk owns membership. Newer touches only update credentials still present on disk.
+    /// Disk owns membership and liveness. Newer touches only update live credentials still on disk.
     fn merge_activity(&mut self, live: &Self) {
         for device in &mut self.devices {
+            if !device.live() {
+                continue;
+            }
             if let Some(current) = live.devices.iter().find(|current| {
                 current.id == device.id && current.token_hash == device.token_hash && current.origin == device.origin
             }) && current.last_seen() > device.last_seen()
@@ -157,6 +160,8 @@ pub struct Devices {
     pub disabled_by_admin: bool,
     pub revocation_locked: bool,
     pending_revocations: HashMap<Uuid, Value>,
+    pending_preview_revocations: HashSet<Uuid>,
+    pending_revoke_all_previews: bool,
     pairing_pin: Option<(String, Vec<String>)>,
     tokens: HashMap<Uuid, (bool, CancellationToken)>,
     written: HashMap<Uuid, Instant>,
@@ -245,13 +250,13 @@ pub async fn sweep(app: Shared, stop: CancellationToken) {
             last_sync = Instant::now();
         }
         if let Some(devices) = &app.devices {
-            let (expired_devices, expired_approvals) = {
+            let ((revoke_all, revoked_devices), expired_approvals) = {
                 let mut d = devices.lock().unwrap();
-                (d.prune(), d.approvals.prune(Instant::now()))
+                d.prune();
+                let preview_revocations = d.take_preview_revocations();
+                (preview_revocations, d.approvals.prune(Instant::now()))
             };
-            for id in expired_devices {
-                app.previews.revoke_device(id);
-            }
+            apply_preview_revocations(&app, revoke_all, revoked_devices);
             if expired_approvals {
                 approval::changed(&app);
             }
@@ -265,10 +270,13 @@ enum DiskRead {
     Updated(Document, [u8; 32]),
 }
 
-#[derive(Default)]
-struct SyncEffects {
-    revoked_devices: Vec<Uuid>,
-    revoke_all_previews: bool,
+fn apply_preview_revocations(app: &Shared, revoke_all: bool, revoked_devices: Vec<Uuid>) {
+    if revoke_all {
+        app.previews.revoke_devices();
+    }
+    for id in revoked_devices {
+        app.previews.revoke_device(id);
+    }
 }
 
 /// Synchronizes the in-memory device registry with changes persisted by other processes on the
@@ -297,21 +305,15 @@ pub(crate) async fn sync_from_disk(app: &Shared) {
     .await
     .ok()
     .flatten();
-    let effects = if let Some((doc, digest, next_persisted)) = read {
+    let (revoke_all, revoked_devices) = {
         let mut d = devices.lock().unwrap();
-        Some(d.apply_disk_sync(doc, digest, next_persisted))
-    } else {
-        None
+        if let Some((doc, digest, next_persisted)) = read {
+            d.apply_disk_sync(doc, digest, next_persisted);
+        }
+        d.take_preview_revocations()
     };
     drop(io);
-    if let Some(effects) = effects {
-        if effects.revoke_all_previews {
-            app.previews.revoke_devices();
-        }
-        for id in effects.revoked_devices {
-            app.previews.revoke_device(id);
-        }
-    }
+    apply_preview_revocations(app, revoke_all, revoked_devices);
 }
 impl Devices {
     pub(crate) fn paired_name(&self, id: Uuid) -> Option<&str> {
@@ -393,14 +395,14 @@ impl Devices {
                 None,
             ),
         };
-        Ok(Self::new(file, doc, persisted, disk_digest, origin, origins, ingress, disabled_by_admin))
+        let mut devices = Self::new(file, doc, persisted, origin, origins, ingress, disabled_by_admin);
+        devices.disk_digest = disk_digest;
+        Ok(devices)
     }
-    #[allow(clippy::too_many_arguments)]
     fn new(
         file: PathBuf,
         mut doc: Document,
         persisted: bool,
-        disk_digest: Option<[u8; 32]>,
         origin: String,
         origins: Vec<String>,
         ingress: bool,
@@ -413,7 +415,7 @@ impl Devices {
             file,
             doc,
             persisted,
-            disk_digest,
+            disk_digest: None,
             pairing: None,
             approvals: approval::Requests::default(),
             origin,
@@ -422,6 +424,8 @@ impl Devices {
             disabled_by_admin,
             revocation_locked: false,
             pending_revocations: HashMap::new(),
+            pending_preview_revocations: HashSet::new(),
+            pending_revoke_all_previews: false,
             pairing_pin: None,
             tokens,
             written,
@@ -477,11 +481,17 @@ impl Devices {
         }
     }
     fn apply_persisted_doc(&mut self, mut doc: Document, flushed_revocations: &HashSet<Uuid>, mark_persisted: bool) {
+        let prev_previews_allowed = self.previews_allowed();
+        let prev_devices: HashMap<Uuid, (String, Option<String>)> =
+            self.doc.devices.iter().map(|d| (d.id, (d.token_hash.clone(), d.origin.clone()))).collect();
+        let active_tokens: Vec<Uuid> = self.tokens.keys().copied().collect();
         // A request can touch the live registry while a previous snapshot is being written.
         doc.merge_activity(&self.doc);
+        // Any non-sync doc replacement invalidates the cached disk digest so a concurrent
+        // revert to an older file content is never mistaken for unchanged.
+        self.disk_digest = None;
         if mark_persisted {
             self.persisted = true;
-            self.disk_digest = None;
             if !flushed_revocations.is_empty() {
                 self.pending_revocations.retain(|id, _| !flushed_revocations.contains(id));
             }
@@ -492,23 +502,8 @@ impl Devices {
         if !self.pending_revocations.is_empty() {
             doc.devices.retain(|d| !self.pending_revocations.contains_key(&d.id));
         }
-        let removed: Vec<_> =
-            self.tokens.keys().copied().filter(|id| !doc.devices.iter().any(|d| d.id == *id)).collect();
-        for id in removed {
-            self.drop_principal(id);
-        }
         doc.invitations.clear();
         self.doc = doc;
-    }
-    fn apply_disk_sync(&mut self, doc: Document, digest: Option<[u8; 32]>, persisted: bool) -> SyncEffects {
-        let prev_previews_allowed = self.previews_allowed();
-        let prev_devices: HashMap<Uuid, (String, Option<String>)> =
-            self.doc.devices.iter().map(|d| (d.id, (d.token_hash.clone(), d.origin.clone()))).collect();
-        let active_tokens: Vec<Uuid> = self.tokens.keys().copied().collect();
-        self.persisted = persisted;
-        self.disk_digest = digest;
-        self.apply_persisted_doc(doc, &HashSet::new(), false);
-        let mut revoked_set = HashSet::new();
         for (id, (token_hash, origin)) in prev_devices {
             let kept = self
                 .doc
@@ -517,18 +512,29 @@ impl Devices {
                 .any(|d| d.id == id && d.token_hash == token_hash && d.origin == origin && d.live());
             if !kept {
                 self.drop_principal(id);
-                revoked_set.insert(id);
+                self.pending_preview_revocations.insert(id);
             }
         }
         for id in active_tokens {
             let kept = self.doc.devices.iter().any(|d| d.id == id && d.live());
             if !kept {
                 self.drop_principal(id);
-                revoked_set.insert(id);
+                self.pending_preview_revocations.insert(id);
             }
         }
-        let revoke_all_previews = prev_previews_allowed && !self.previews_allowed();
-        SyncEffects { revoked_devices: revoked_set.into_iter().collect(), revoke_all_previews }
+        if prev_previews_allowed && !self.previews_allowed() {
+            self.pending_revoke_all_previews = true;
+        }
+    }
+    fn apply_disk_sync(&mut self, doc: Document, digest: Option<[u8; 32]>, persisted: bool) {
+        self.persisted = persisted;
+        self.apply_persisted_doc(doc, &HashSet::new(), false);
+        self.disk_digest = digest;
+    }
+    fn take_preview_revocations(&mut self) -> (bool, Vec<Uuid>) {
+        let revoke_all = std::mem::take(&mut self.pending_revoke_all_previews);
+        let devices = self.pending_preview_revocations.drain().collect();
+        (revoke_all, devices)
     }
     #[cfg(test)]
     fn mutate_persisted<R>(&mut self, update: impl FnOnce(&mut Document) -> R) -> Result<R, Fail> {
@@ -570,7 +576,7 @@ impl Devices {
         }
         self.written.clear();
     }
-    pub fn prune(&mut self) -> Vec<Uuid> {
+    pub fn prune(&mut self) {
         let mut expired = Vec::new();
         self.doc.devices.retain(|d| {
             if d.live() {
@@ -580,10 +586,10 @@ impl Devices {
                 false
             }
         });
-        for &id in &expired {
+        for id in expired {
             self.drop_principal(id);
+            self.pending_preview_revocations.insert(id);
         }
-        expired
     }
     fn match_token(&mut self, token: &str, origin: Option<&str>, tunnel_active: bool) -> Option<(Uuid, bool, bool)> {
         if self.disabled_by_admin || self.revocation_locked || token.len() != 43 {
@@ -1778,40 +1784,10 @@ mod tests {
     async fn sync_from_disk_propagates_revocation_and_preview_policy_across_processes() {
         let dir = crate::shared::test_dir("rc-cross-process-sync");
         let origin = "https://phone.example.test".to_owned();
-        let make_app = |devices: Arc<Lock<Devices>>| {
-            let auth = crate::auth::State::new(crate::auth::Options {
-                password: None,
-                token: false,
-                managed_local: false,
-                skip: true,
-                idle: Duration::from_secs(60),
-                absolute: Duration::from_secs(60),
-            })
-            .unwrap();
-            let (tx, _rx) = tokio::sync::mpsc::channel(1);
-            let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
-                dir.join("config.yaml").to_str().unwrap(),
-            ));
-            let native = crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into());
-            Arc::new(crate::App::new(
-                auth,
-                0,
-                dir.clone(),
-                dir.clone(),
-                false,
-                settings,
-                Value::Null,
-                native,
-                PathBuf::new(),
-                Some(devices),
-                crate::files::watch::Watches::new(tx),
-            ))
-        };
-
         let devices_a = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
         let devices_b = open_for_test(&dir, origin.clone(), vec![origin.clone()]);
-        let app_a = make_app(devices_a.clone());
-        let app_b = make_app(devices_b.clone());
+        let app_a = test_app(&dir, devices_a.clone());
+        let app_b = test_app(&dir, devices_b.clone());
 
         // Process A pairs a device; Process B picks it up via disk sync and opens a live principal.
         let (device_id, token) = {
@@ -1841,6 +1817,39 @@ mod tests {
         assert_eq!(app_b.previews.logout_epoch(device_id), 1, "revoked device previews must revoke in sibling process");
         assert!(!devices_b.lock().unwrap().is_paired(device_id, Some(&origin)));
         assert!(devices_b.lock().unwrap().paired_name(device_id).is_none());
+
+        // Process A pairs a second device and expires it on disk; Process B must not resurrect it.
+        let (device2_id, token2) = {
+            let mut d = devices_a.lock().unwrap();
+            d.pairing = Some(Pairing {
+                hash: hash("sync-pair-code-2"),
+                until: Instant::now() + Duration::from_secs(60),
+                origin: Some(origin.clone()),
+                id: None,
+            });
+            let (pub_doc, tok, _) =
+                d.exchange("sync-pair-code-2", "Tablet".into(), Some(&origin), false, false).unwrap().unwrap();
+            (Uuid::parse_str(pub_doc["id"].as_str().unwrap()).unwrap(), tok)
+        };
+        sync_from_disk(&app_b).await;
+        let (_, cancel_b2) =
+            authenticate_async(&devices_b, &token2, Some(&origin), false).await.expect("device 2 admitted in B");
+        assert!(!cancel_b2.is_cancelled());
+        devices_a
+            .lock()
+            .unwrap()
+            .mutate_persisted(|doc| {
+                doc.devices
+                    .iter_mut()
+                    .find(|d| d.id == device2_id)
+                    .unwrap()
+                    .last_seen_at = "2020-01-01T00:00:00Z".into();
+            })
+            .unwrap();
+        sync_from_disk(&app_b).await;
+        assert!(cancel_b2.is_cancelled(), "device expired on disk must not be resurrected by local touch");
+        assert_eq!(app_b.previews.logout_epoch(device2_id), 1);
+        assert!(!devices_b.lock().unwrap().is_paired(device2_id, Some(&origin)));
 
         // Process A disables previews; Process B updates previews_allowed via disk sync.
         let resp = set_previews(State(app_a.clone()), Bytes::from_static(br#"{"enabled":false}"#)).await;
