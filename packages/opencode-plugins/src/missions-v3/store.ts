@@ -341,7 +341,8 @@ export class MissionStoreV3 {
             ...parent, revision: parent.revision + 1, updatedAt: Math.max(updatedAt, parent.updatedAt),
             nodes: recomputeNodeReadiness(parent.nodes.map(n => n !== existing ? n : {
               ...n, title: node.title, brief: node.brief, updatedAt,
-              status: next.status === current.status ? n.status : node.status,
+              status: next.status === current.status || ["completed", "failed", "cancelled"].includes(n.status)
+                ? n.status : node.status,
             })),
           })
           writes.push(updated)

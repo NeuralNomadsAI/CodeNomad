@@ -531,6 +531,7 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         edit.form.template = Template::Debug;
         edit.form.set_role_agent("coordinator", Some("build".into()));
         edit.form.parent_id = None;
+        assert!(edit.build_request().is_ok(), "an existing partial profile can keep inherited models");
         panel.unschedule_new_mission();
         panel.submit_one_time();
         let patch_req = http.accept().await;

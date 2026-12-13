@@ -2,6 +2,23 @@ import assert from "node:assert/strict"
 import { it } from "node:test"
 import { createMockPluginHarness } from "./test-harness"
 
+it("removing a schedule keeps a completed child resolved in the parent plan", async () => {
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true })
+  try {
+    const root = await h.callRpc("create", { title: "Root", objective: "Check" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "Check", objective: "Verify", start: true,
+      schedules: [{ id: "s", name: "Daily", kind: "mission", enabled: true, trigger: { type: "every", every: "1 day" } }],
+    })
+    await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, child.sessionID)
+    await h.callRpc("update", { missionID: child.id, schedules: [], title: "Archived" })
+    const node = (await h.callRpc("document", { missionID: root.id })).mission.nodes[0]
+    assert.equal(node.title, "Archived")
+    assert.equal(node.status, "completed")
+    assert.equal(node.summary, "Done")
+    await h.callTool("mission_report", { outcome: "completed", summary: "Verified" }, root.sessionID)
+  } finally { await h.dispose() }
+})
+
 it("enabling a migrated calendar restores its missing conversation before registering the schedule", async () => {
   const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true })
   try {
