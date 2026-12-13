@@ -1,7 +1,7 @@
 use super::{
     Reply, VersionMeta, can_change_session, choose_destination, clone, connection, disconnected,
-    linked, menus, meta, reply, saved_server, search, server_add, sessions::protected_session_ids,
-    stream, visits,
+    linked, menus, meta, reply, search, server_add, sessions::protected_session_ids, stream,
+    visits,
 };
 use crate::{Phase, State, backend::Backend, catalog::Project};
 use rune::{Tx, edit::TextEdit};
@@ -372,7 +372,6 @@ pub(super) fn apply_connected_with_meta(
         l.projects_stale = false;
     }
     l.password = TextEdit::new("");
-    saved_server::selected(l, tx);
     let selected_profile = l.saved_server.is_some();
     l.remote_recents.failed = l
         .saved_server

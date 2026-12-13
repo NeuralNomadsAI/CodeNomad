@@ -279,6 +279,7 @@ enum Reply {
         String,
         Option<VersionMeta>,
         Option<remote_recents::Snapshot>,
+        bool,
     ),
     SavedServerForgotten,
     ConnectFailed {

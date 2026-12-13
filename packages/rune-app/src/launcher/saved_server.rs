@@ -292,7 +292,9 @@ pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
     l.custom_names.clear();
     l.removed_recents.clear();
     l.clone.reset_for_connection_change();
-    l.server_add.reset();
+    if l.project.is_some() {
+        l.server_add.reset();
+    }
     l.disconnected.clear();
     l.connection_generation = l.connection_generation.wrapping_add(1);
     connection::watch_catalogue(l);
@@ -303,6 +305,16 @@ pub(crate) fn select(
     s: &mut State,
     profile: RemoteServerProfile,
     allow_secrets: bool,
+    tx: &mut Tx,
+) -> bool {
+    select_for(s, profile, allow_secrets, false, tx)
+}
+
+pub(super) fn select_for(
+    s: &mut State,
+    profile: RemoteServerProfile,
+    allow_secrets: bool,
+    browse: bool,
     tx: &mut Tx,
 ) -> bool {
     if !s.screen.launcher().is_some_and(has_restorable_home)
@@ -322,7 +334,7 @@ pub(crate) fn select(
         .is_some_and(|selected| same_destination(&selected.profile, &profile))
     {
         if l.connection.is_none() && !l.pending {
-            connect(l);
+            connect_with(l, false, browse);
         }
         return true;
     }
@@ -354,12 +366,15 @@ pub(crate) fn select(
         }),
     );
     l.folder = TextEdit::default();
-    connect(l);
+    connect_with(l, false, browse);
     if switched {
         s.session_snapshots.clear();
     }
     s.show_launcher();
-    tx.focus(format!("launcher-saved-server-{target_id}"), true);
+    tx.focus(
+        format!("launcher-saved-server-{target_id}"),
+        tx.focus_visible(),
+    );
     true
 }
 
@@ -402,7 +417,23 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) {
         crate::workspace::cancel_saved_server_restore(s);
     }
     super::meta::sync(s);
-    tx.focus("browse", true);
+    tx.focus("browse", tx.focus_visible());
+}
+
+/// Local actions must never fall through to a saved server, even if a switch is blocked.
+pub(crate) fn use_home(s: &mut State, tx: &mut Tx) -> bool {
+    if s.screen
+        .launcher()
+        .is_some_and(|l| l.saved_server.is_some())
+    {
+        back(s, tx);
+    }
+    s.screen.launcher().is_some_and(|l| {
+        l.saved_server.is_none()
+            && l.connection.is_some()
+            && !l.authentication_required
+            && !l.pending
+    })
 }
 
 pub(super) fn select_device(s: &mut State, id: &str, tx: &mut Tx) {
@@ -461,7 +492,7 @@ pub(super) fn escape(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool
 }
 
 pub(super) fn connect(l: &mut Launcher) {
-    connect_with(l, false);
+    connect_with(l, false, false);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -478,11 +509,11 @@ pub(super) fn can_request_access(l: &Launcher) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn request_access(s: &mut State, _: &mut Tx) {
     if let Some(l) = s.screen.launcher_mut().filter(|l| can_request_access(l)) {
-        connect_with(l, true);
+        connect_with(l, true, false);
     }
 }
 
-fn connect_with(l: &mut Launcher, request_access: bool) {
+fn connect_with(l: &mut Launcher, request_access: bool, browse: bool) {
     if l.pending {
         return;
     }
@@ -607,6 +638,7 @@ fn connect_with(l: &mut Launcher, request_access: bool) {
             server,
             version_meta,
             recents,
+            browse,
         ))
     });
 }
@@ -650,15 +682,6 @@ pub(crate) fn reconnect(s: &mut State) -> bool {
         s.show_launcher();
     }
     true
-}
-
-pub(super) fn selected(l: &mut Launcher, tx: &mut Tx) {
-    if let Some(selected) = l.saved_server.as_ref().filter(|_| l.project.is_none()) {
-        tx.focus(
-            format!("launcher-saved-server-{}", selected.profile.id),
-            true,
-        );
-    }
 }
 
 pub(super) fn secrets(l: &Launcher) -> bool {

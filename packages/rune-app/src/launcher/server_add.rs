@@ -37,7 +37,7 @@ pub(crate) struct ServerAddState {
     skip_tls: bool,
     busy: bool,
     browse_height_hold: Option<f32>,
-    flight: Option<(u64, String, Receiver<FlightOutcome>)>,
+    flight: Option<(String, Receiver<FlightOutcome>)>,
     #[cfg(not(target_arch = "wasm32"))]
     access_request: super::access_request::AccessRequest,
 }
@@ -119,7 +119,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
         let Some(l) = s.screen.launcher_mut() else {
             return false;
         };
-        let Some((generation, owner, rx)) = &l.server_add.flight else {
+        let Some((owner, rx)) = &l.server_add.flight else {
             return false;
         };
         #[cfg(not(target_arch = "wasm32"))]
@@ -128,7 +128,8 @@ pub(crate) fn poll(s: &mut State) -> bool {
         let code_changed = false;
         match rx.try_recv() {
             Ok(outcome) => {
-                let same_gen = *generation == l.connection_generation;
+                let same_host =
+                    super::saved_server::host(l).is_some_and(|host| &host.client_id == owner);
                 let owner = owner.clone();
                 l.server_add.flight = None;
                 l.server_add.busy = false;
@@ -136,7 +137,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 {
                     l.server_add.access_request = Default::default();
                 }
-                if !same_gen {
+                if !same_host {
                     return true;
                 }
                 (owner, outcome)
@@ -208,7 +209,7 @@ fn add(s: &mut State, request_access: bool) {
         return;
     };
     if l.server_add.busy
-        || l.pending
+        || (l.pending && !l.saved_server_connecting)
         || (l.saved_server.is_none() && l.authentication_required)
         || !super::saved_server::host_version_meta(l)
             .is_some_and(super::VersionMeta::allows_server_add)
@@ -272,7 +273,6 @@ fn add(s: &mut State, request_access: bool) {
         return;
     };
     let default_name = link_default_name(&base_url);
-    let generation = l.connection_generation;
     let wake = l.wake.clone();
     #[cfg(not(target_arch = "wasm32"))]
     let code = request_access.then(|| l.server_add.access_request.begin());
@@ -282,7 +282,7 @@ fn add(s: &mut State, request_access: bool) {
     let loopback = l.pairing_loopback_base.clone();
     let owner = backend.client_id.clone();
     let (out, rx) = bounded(1);
-    l.server_add.flight = Some((generation, owner, rx));
+    l.server_add.flight = Some((owner, rx));
     l.server_add.busy = true;
     platform::spawn(async move {
         let outcome = async {
@@ -417,7 +417,7 @@ mod tests {
             assert_eq!(connect.body["stagedProfile"]["baseUrl"], address);
             assert!(connect.body["expected"].is_null());
             connect.reply(200, json!({"ok": true})).await;
-            let (_, _, result) = rt
+            let (_, result) = rt
                 .state
                 .screen
                 .launcher_mut()

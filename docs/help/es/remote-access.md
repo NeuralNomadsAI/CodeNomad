@@ -126,6 +126,8 @@ Los campos de dirección del servidor y de búsqueda permanecen encima de sus li
 
 En una pestaña vacía, **Explorar** mantiene visibles **Este equipo** y tus servidores guardados. Para vincular uno nuevo, pega su enlace en **Dirección o enlace del servidor**. Selecciona un servidor guardado para cambiar **Pestañas recientes** y **SideCars** a ese servidor; si hace falta iniciar sesión o aprobar el dispositivo, los controles aparecen integrados en **Pestañas recientes**. Una vez conectado, vuelve a hacer clic en el servidor activo, elige su botón **Buscar una carpeta** o pulsa `Ctrl+O` para abrir **Ir a una carpeta**, navega y elige **Abrir**.
 
+Los teléfonos vinculados siguen visibles al explorar un servidor. Selecciona el icono del servidor en la cabecera de **Pestañas recientes** para ver su nombre y dirección.
+
 El selector de carpetas remotas se abre junto a la fila del servidor. Haz clic fuera o pulsa `Esc` para cerrarlo. En Windows, macOS y Linux, la aplicación de escritorio usa el selector del sistema para las carpetas locales.
 
 **Pestañas recientes** agrupa las carpetas y los SideCars por el dispositivo que los abrió. Una carpeta remota abierta aquí queda en el historial de este equipo. Selecciona un teléfono vinculado para ver sus pestañas recientes y las abiertas en la última sincronización. Abrirlas aquí no las cierra en el teléfono. [Restaurar pestañas remotas](projects.md#restore-remote-tabs).

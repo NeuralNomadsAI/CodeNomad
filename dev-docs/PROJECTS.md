@@ -26,12 +26,13 @@ Uncertain creation is reconciled through its original request.
 ### Browse and recent tabs
 
 An empty tab presents Browse and Recent tabs. The server address and recent
-search fields sit above their independently scrolling lists. Browse counts
-`This computer` and saved servers. A divider separates the fixed `SideCars`
-settings shortcut at the bottom. Selecting a source switches `Recent tabs`
-and `SideCars` to that source; the active connected source exposes a trailing
-folder action (and `Ctrl+O` / re-clicking the active source / the empty-state
-browse button) that opens the native folder picker on desktop local hosts or
+search fields sit above their independently scrolling lists. Browse retains
+the primary host's computers and paired devices while a server connects. The
+primary host owns the address field, Clone, Temporary tab, the version footer
+and the fixed `SideCars` shortcut. A source click changes `Recent tabs`;
+the server icon in its header reveals the name and address on demand.
+Each computer and server has a folder action. That action, `Ctrl+O`,
+re-clicking the active source or the empty-state browse button opens the native folder picker on desktop local hosts or
 an anchored folder popup (`packages/rune-app/src/shell/directory_browser/`) on
 saved servers and remote/web hosts. The popup follows the source row, dismisses
 on outside press or Escape and fits the available viewport. When a selected saved server is connecting,

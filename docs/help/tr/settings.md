@@ -4,7 +4,7 @@ Masaüstündeki **Ayarlar** penceresi, proje ayarları, sağlayıcılar ve istat
 
 ## Ayarları açın ve kapsamını belirleyin {#open-settings}
 
-1. Sekme çubuğundaki **Ayarları aç** dişlisini kullanın. Masaüstü uygulaması kayıtlı bir uzak projeden de yerel pencere açar. Tarayıcı ve mobil uygulama ayarları ana görünümde gösterir.
+1. Sekme çubuğundaki **Ayarları aç** dişlisini kullanın. Pencereyi kapatmak için dişliye tekrar tıklayın. Masaüstü uygulaması kayıtlı bir uzak projeden de yerel pencere açar. Tarayıcı ve mobil uygulama ayarları ana görünümde gösterir.
 2. Bir bölüm seçin. Model seçicide **Provider'ları yönet** ve bildirim geçmişindeki dişli kendi bölümlerini doğrudan açar. Görevler panelindeki dişli **Ayarlar** ekranını açar; orada **Görevler** bölümünü seçin.
 3. Ayrılmadan önce ayarın kapsamını ve herhangi bir **Kaydet** eylemini kontrol edin.
 

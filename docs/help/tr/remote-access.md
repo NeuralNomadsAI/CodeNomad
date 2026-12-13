@@ -126,6 +126,8 @@ Listeleri kaydırırken sunucu adresi ve arama alanları ilgili listenin üstün
 
 Boş bir sekmede **Gözat**, **Bu bilgisayar** öğesini ve kayıtlı sunucularınızı sürekli görünür tutar. Yeni bir uzak sunucuyu eşleştirmek için bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın. Bir kayıtlı sunucuyu seçtiğinizde **Son sekmeler** ve **SideCars** o sunucuya geçer; oturum açma veya cihaz onayı gerekiyorsa bu denetimler doğrudan **Son sekmeler** içinde görünür. Bağlandıktan sonra etkin sunucuya yeniden tıklayın, **Klasör seç** düğmesini kullanın veya `Ctrl+O` tuşuna basarak **Klasöre git** penceresini açın, klasöre gidin ve **Aç** düğmesini seçin.
 
+Sunucuya göz atarken eşleştirilmiş telefonlar görünür kalır. Sunucunun adını ve adresini görmek için **Son sekmeler** başlığındaki sunucu simgesini seçin.
+
 Uzak klasör seçici, sunucu satırının yanında açılır. Kapatmak için dışarı tıklayın veya `Esc` tuşuna basın. Windows, macOS ve Linux’ta masaüstü uygulaması yerel klasörler için sistemin klasör seçicisini kullanır.
 
 **Son sekmeler**, klasörleri ve SideCar’ları açıldıkları cihaza göre gruplar. Bu bilgisayardan açılan uzak klasör bu bilgisayarın geçmişinde kalır. Eşleştirilmiş telefonu seçerek son sekmelerini ve son eşitlemede açık olan sekmelerini görün. Burada açılan sekmeler telefonda da açık kalır. [Uzak sekmeleri geri yükleme](projects.md#restore-remote-tabs).

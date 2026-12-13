@@ -4,7 +4,7 @@ Das Desktop-Fenster **Einstellungen** verwendet für Projekteinstellungen, Anbie
 
 ## Einstellungen öffnen und Geltungsbereich erkennen {#open-settings}
 
-1. Verwenden Sie das Zahnrad **Einstellungen öffnen** in der Tab-Leiste. Die Desktop-App öffnet ein natives Fenster, auch aus einem gespeicherten entfernten Projekt. Browser- und Mobil-Apps zeigen Einstellungen in der Hauptansicht.
+1. Verwenden Sie das Zahnrad **Einstellungen öffnen** in der Tab-Leiste. Klicken Sie erneut auf das Zahnrad, um das Fenster zu schließen. Die Desktop-App öffnet ein natives Fenster, auch aus einem gespeicherten entfernten Projekt. Browser- und Mobil-Apps zeigen Einstellungen in der Hauptansicht.
 2. Wählen Sie einen Abschnitt. **Anbieter verwalten** in der Modellauswahl und das Zahnrad im Benachrichtigungsverlauf öffnen direkt ihre Abschnitte. Das Zahnrad im Missionspanel öffnet die **Einstellungen**; wählen Sie dort **Missionen**.
 3. Prüfen Sie vor dem Verlassen den Geltungsbereich und mögliche **Speichern**-Aktionen.
 

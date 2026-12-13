@@ -27,6 +27,7 @@ pub(crate) fn update_offer(s: &State) -> Option<UpdateOffer> {
 
 pub(crate) fn server_update_offer(s: &State) -> Option<UpdateOffer> {
     match s.screen.launcher() {
+        Some(l) if l.project.is_none() => super::saved_server::host_version_meta(l),
         Some(l) => l.version_meta.as_ref(),
         None => s.version_refresh.direct.as_ref(),
     }?

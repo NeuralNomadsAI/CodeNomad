@@ -9,7 +9,7 @@ use crate::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, field_kit, info_trigger, launcher as theme,
+    Space, field_kit, launcher as theme,
     layout::{self, Layout, literal_field},
 };
 
@@ -65,7 +65,7 @@ pub(super) fn needs_inline_panel(l: &launcher::Launcher) -> bool {
 pub(super) fn info_button(s: &State, selected: &saved_server::Selection, server_name: &str) -> El {
     let scope = s.input_scope.clone();
     let info_tip = format!("{server_name} — {}", selected.profile.base_url);
-    info_trigger::tip(
+    theme::server_indicator(
         server_name,
         &info_tip,
         selected.info_open,

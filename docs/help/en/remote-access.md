@@ -126,6 +126,8 @@ The server address and search fields stay above their lists as you scroll. **Sid
 
 In an empty tab, **Browse** keeps **This computer** and your saved servers visible. Paste a pairing link into **Server address or link** to pair with a new remote server. Select a saved server to switch **Recent tabs** and **SideCars** to it; if sign-in or device approval is needed, those controls appear inline in **Recent tabs**. Once connected, click the active server again, choose its **Browse for a folder** button, or press `Ctrl+O` to open **Go to a folder**, then navigate and choose **Open**.
 
+Paired phones stay visible while you browse a server. Select the server icon in the Recent tabs header to see its name and address.
+
 The remote folder picker opens next to the server row. Click outside it or press `Esc` to close it. On Windows, macOS and Linux, the desktop app uses the system folder picker for local folders.
 
 **Recent tabs** groups folders and SideCars by the device that opened them. A remote folder opened from this computer stays in this computer’s history. Select a paired phone to see its recent and last synced open tabs. Opening one here leaves it open on the phone. [Restore remote tabs](projects.md#restore-remote-tabs).

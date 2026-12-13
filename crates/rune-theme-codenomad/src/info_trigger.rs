@@ -24,6 +24,8 @@ fn trigger_side() -> f32 {
 }
 
 fn build_button<S: 'static>(
+    glyph: &'static rune::Icon,
+    size: f32,
     label: &str,
     description: &str,
     open: Option<bool>,
@@ -31,12 +33,12 @@ fn build_button<S: 'static>(
     press: TxAction<S>,
 ) -> El {
     let mut button = match open {
-        Some(open) => IconButton::disclosure(&INFO, label, open).neutral_treatment(),
-        None => IconButton::action(&INFO, label),
+        Some(open) => IconButton::disclosure(glyph, label, open).neutral_treatment(),
+        None => IconButton::action(glyph, label),
     };
     button = match anchor_key {
-        Some(key) => button.custom_glyph(icon(&INFO, ICON_SIZE).key(key).a11y_hidden()),
-        None => button.icon_size(ICON_SIZE),
+        Some(key) => button.custom_glyph(icon(glyph, size).key(key).a11y_hidden()),
+        None => button.icon_size(size),
     };
     button
         .no_help()
@@ -74,8 +76,19 @@ pub fn tip<S: 'static>(
             .collect();
         return structured_tip(label, &paragraphs, open, toggle);
     }
+    icon_tip(&INFO, ICON_SIZE, label, help, open, toggle)
+}
+
+pub(crate) fn icon_tip<S: 'static>(
+    glyph: &'static rune::Icon,
+    size: f32,
+    label: &str,
+    help: &str,
+    open: bool,
+    toggle: impl Fn(&mut S) + 'static,
+) -> El {
     let toggle: TxAction<S> = Rc::new(move |s, _| toggle(s));
-    let btn = build_button(label, help, Some(open), None, toggle.clone());
+    let btn = build_button(glyph, size, label, help, Some(open), None, toggle.clone());
     if open {
         pin_help(btn, help, "icon", toggle)
     } else {
@@ -113,6 +126,8 @@ pub fn structured_tip<S: 'static>(
         })
     };
     let button = build_button(
+        &INFO,
+        ICON_SIZE,
         label,
         &description,
         Some(open),
@@ -130,7 +145,7 @@ pub fn structured_tip<S: 'static>(
 
 /// Info (`i`) trigger that opens the relevant help section on click, Enter or Space.
 pub fn link<S: 'static>(label: &str, help: &str, open: impl Fn(&mut S, &mut Tx) + 'static) -> El {
-    build_button(label, help, None, None, Rc::new(open))
+    build_button(&INFO, ICON_SIZE, label, help, None, None, Rc::new(open))
 }
 
 #[cfg(test)]

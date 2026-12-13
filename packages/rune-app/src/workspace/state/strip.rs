@@ -45,26 +45,8 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
     let titles: Vec<_> = ui
         .entries
         .iter()
-        .enumerate()
-        .map(|(index, e)| match &e.saved {
-            Tab::Blank => {
-                let remote = if index == ui.active {
-                    s.screen
-                        .launcher()
-                        .is_some_and(|l| l.saved_server.is_some())
-                } else {
-                    e.selected_server.is_some()
-                };
-                (
-                    strings::t("newTab.title").to_owned(),
-                    None,
-                    if remote {
-                        TabKind::Server
-                    } else {
-                        TabKind::Blank
-                    },
-                )
-            }
+        .map(|e| match &e.saved {
+            Tab::Blank => (strings::t("newTab.title").to_owned(), None, TabKind::Blank),
             Tab::SideCar(id) => {
                 let name = e
                     .remote_sidecar

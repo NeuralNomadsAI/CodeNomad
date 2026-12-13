@@ -62,26 +62,15 @@ pub fn menu_viewport_width(width: f32) -> f32 {
     if width > 0.0 { width } else { 1024.0 }
 }
 
-pub fn recent_header_right(
-    retry: Option<El>,
-    source_glyph: &'static Icon,
-    source_label: &str,
-    show_source_name: bool,
-    info_button: Option<El>,
-) -> El {
-    let source = source_indicator(source_glyph, source_label, show_source_name);
-    if retry.is_none() && info_button.is_none() {
-        return source;
-    }
-    let mut trailing = row().center_y().separate(Space::Sm).min_w(0.0).shrink();
-    if let Some(retry) = retry {
-        trailing = trailing.child(retry);
-    }
-    trailing = trailing.child(source);
-    if let Some(info) = info_button {
-        trailing = trailing.child(info);
-    }
-    trailing
+pub fn recent_header_right(retry: Option<El>, source: El) -> El {
+    let Some(retry) = retry else { return source };
+    row()
+        .center_y()
+        .separate(Space::Sm)
+        .min_w(0.0)
+        .shrink()
+        .child(retry)
+        .child(source)
 }
 
 pub fn shell(
@@ -519,35 +508,31 @@ pub fn server_add_field<S: 'static>(
     root
 }
 
-pub fn source_indicator(glyph: &'static Icon, label: &str, show_name: bool) -> El {
+pub fn server_indicator<S: 'static>(
+    label: &str,
+    help: &str,
+    open: bool,
+    toggle: impl Fn(&mut S) + 'static,
+) -> El {
+    crate::info_trigger::icon_tip(
+        &SERVER,
+        tokens(dark()).length(Length::Icon).px(),
+        label,
+        help,
+        open,
+        toggle,
+    )
+}
+
+pub fn source_indicator(glyph: &'static Icon, label: &str) -> El {
     let t = tokens(dark());
     let size = t.length(Length::Icon).px();
-    if show_name {
-        row()
-            .key("recent-source-indicator")
-            .center_y()
-            .separate(Space::Sm)
-            .min_w(0.0)
-            .shrink()
-            .child(icon(glyph, size).color(t.color("text-muted")).a11y_hidden())
-            .child(
-                text(label)
-                    .key("recent-source-name")
-                    .text_role(TextRole::Body)
-                    .color(t.color("text-secondary"))
-                    .truncate()
-                    .shrink()
-                    .min_w(0.0)
-                    .help(label),
-            )
-    } else {
-        icon(glyph, size)
-            .key("recent-source-indicator")
-            .color(t.color("text-muted"))
-            .role("img")
-            .label(label)
-            .help(label)
-    }
+    icon(glyph, size)
+        .key("recent-source-indicator")
+        .color(t.color("text-muted"))
+        .role("img")
+        .label(label)
+        .help(label)
 }
 
 pub fn browse_row<S: 'static>(

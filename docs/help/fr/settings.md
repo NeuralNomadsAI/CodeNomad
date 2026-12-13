@@ -4,7 +4,7 @@ La fenêtre de bureau **Paramètres** utilise le serveur du projet sélectionné
 
 ## Ouvrir les paramètres et identifier leur portée {#open-settings}
 
-1. Utilisez l’engrenage **Ouvrir les paramètres** dans la barre d’onglets. L’application de bureau ouvre une fenêtre native, même depuis un projet distant enregistré. Les applications web et mobiles affichent les paramètres dans la vue principale.
+1. Utilisez l’engrenage **Ouvrir les paramètres** dans la barre d’onglets. Cliquez à nouveau sur l’engrenage pour fermer la fenêtre. L’application de bureau ouvre une fenêtre native, même depuis un projet distant enregistré. Les applications web et mobiles affichent les paramètres dans la vue principale.
 2. Sélectionnez une section. **Gérer les fournisseurs** dans le sélecteur de modèles et l’engrenage de l’historique des notifications ouvrent directement leurs sections. L’engrenage du panneau des missions ouvre **Paramètres** ; sélectionnez ensuite **Missions**.
 3. Vérifiez la portée du réglage et toute action **Enregistrer** avant de quitter.
 

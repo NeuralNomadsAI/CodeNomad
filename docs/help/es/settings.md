@@ -4,7 +4,7 @@ La ventana de escritorio **Configuración** usa el servidor del proyecto selecci
 
 ## Abrir la configuración e identificar el ámbito {#open-settings}
 
-1. Usa el engranaje **Abrir configuración** de la barra de pestañas. La aplicación de escritorio abre una ventana nativa, incluso desde un proyecto remoto guardado. Las aplicaciones móviles y de navegador muestran los ajustes en la vista principal.
+1. Usa el engranaje **Abrir configuración** de la barra de pestañas. Vuelve a pulsar el engranaje para cerrar la ventana. La aplicación de escritorio abre una ventana nativa, incluso desde un proyecto remoto guardado. Las aplicaciones móviles y de navegador muestran los ajustes en la vista principal.
 2. Elige una sección. **Gestionar proveedores** en el selector de modelos y el engranaje del historial de notificaciones abren sus secciones directamente. El engranaje del panel de misiones abre **Configuración**; allí selecciona **Misiones**.
 3. Comprueba el ámbito del ajuste y cualquier acción de **Guardar** antes de salir.
 

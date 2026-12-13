@@ -16,7 +16,7 @@ pub(super) fn new_tab_menu<S: 'static>(label: &str, touch: bool, open: fn(&mut S
     // Keep the centre of the plus and its arms inside the primary target.
     IconButton::action(&DOWN, label)
         .size(if touch { 20.0 } else { 13.0 })
-        .icon_size(if touch { 10.0 } else { 8.0 })
+        .icon_size(if touch { 8.0 } else { 6.0 })
         .help(label)
         .on_press_tx(open)
         .build()
@@ -69,27 +69,6 @@ impl BarAction {
             tokens(layout::dark()).length(Length::TouchCompact).px()
         };
         bar_button(self.icon(), label, help, side, move |s, _| invoke(s))
-    }
-
-    pub fn window_action<S: 'static>(
-        self,
-        touch: bool,
-        label: &'static str,
-        active: bool,
-        invoke: impl Fn(&mut S) + 'static,
-    ) -> El {
-        let help = self.resolved_help(label);
-        let side = if touch {
-            TOUCH_BAR_TARGET
-        } else {
-            tokens(layout::dark()).length(Length::TouchCompact).px()
-        };
-        bar_button_state(
-            IconButton::action(self.icon(), label).accent_treatment(active),
-            help,
-            side,
-            move |s, _| invoke(s),
-        )
     }
 
     pub fn disclosure<S: 'static>(
