@@ -386,7 +386,7 @@ fn paginated_inventory_and_linked_pages_preserve_per_read_epochs() {
                 .expect("paginated inventory + linked task must enqueue decoded result")
                 .unwrap();
             {
-                let (_, _, _, proofs, _) = cat_item
+                let (_, _, _, proofs, _, _) = cat_item
                     .as_ref()
                     .expect("paginated inventory + linked result must be Some");
                 let ep = |target: &str| {

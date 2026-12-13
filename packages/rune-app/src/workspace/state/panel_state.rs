@@ -790,11 +790,11 @@ pub(crate) fn suspend_missions(s: &mut State) {
 }
 
 fn invalidate_owned_directories(s: &mut State, workspace_id: &str) -> bool {
-    let scope = catalogue_scope(s);
+    let launcher = s.screen.launcher();
     let mut cleared = false;
     if let Some(ui) = s.workspace.as_mut() {
         for entry in &mut ui.entries {
-            if same_catalogue(entry, &scope)
+            if super::strip::matches_launcher(entry, launcher)
                 && (entry
                     .owned_directories
                     .as_ref()

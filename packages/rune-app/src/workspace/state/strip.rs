@@ -25,11 +25,14 @@ pub(super) fn same_tab_host(left: &super::Entry, right: &super::Entry) -> bool {
     }
 }
 
-pub(super) fn matches_launcher_host(target: &super::Entry, s: &State) -> bool {
+pub(super) fn matches_launcher(
+    target: &super::Entry,
+    launcher: Option<&crate::launcher::Launcher>,
+) -> bool {
     let Tab::Workspace(w) = &target.saved else {
         return false;
     };
-    s.screen.launcher().is_some_and(|l| {
+    launcher.is_some_and(|l| {
         if crate::launcher::matches_saved_backend(l, w) {
             target
                 .binding
@@ -48,6 +51,10 @@ pub(super) fn matches_launcher_host(target: &super::Entry, s: &State) -> bool {
     })
 }
 
+pub(super) fn matches_launcher_host(target: &super::Entry, s: &State) -> bool {
+    matches_launcher(target, s.screen.launcher())
+}
+
 pub(super) fn entry_stopped(entry: &super::Entry, is_active: bool, s: &State) -> bool {
     entry.project.as_ref().is_some_and(|project| {
         if is_active {
@@ -57,6 +64,7 @@ pub(super) fn entry_stopped(entry: &super::Entry, is_active: bool, s: &State) ->
                 || s.agent
                     .as_ref()
                     .is_some_and(crate::agent::Ui::is_scope_missing)
+                || s.phase.workspace_dead()
                 || (!s.screen.is_launcher() && s.phase.unavailable_or_stopped())
         } else {
             entry
