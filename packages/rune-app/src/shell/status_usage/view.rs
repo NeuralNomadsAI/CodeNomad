@@ -64,7 +64,7 @@ pub(super) fn collapsed_header(usage: &Usage, s: &State) -> (Option<El>, Option<
         && let Some(percent) = window.used_percent
     {
         let label = window_label(key);
-        let displayed = value(usage, window);
+        let displayed = value(usage, key, window);
         let resets = reset(window.reset_at);
         let tip = reading_help(&label, &displayed, resets.as_deref());
         let progress_label = t("providerUsage.progressLabel").replace("{window}", &label);
@@ -74,7 +74,7 @@ pub(super) fn collapsed_header(usage: &Usage, s: &State) -> (Option<El>, Option<
     }
     if let Some((key, window)) = windows.first() {
         let label = window_label(key);
-        let displayed = value(usage, window);
+        let displayed = value(usage, key, window);
         let resets = reset(window.reset_at);
         return (
             None,
@@ -206,7 +206,7 @@ pub(crate) fn usage(usage: &Usage, s: &State) -> El {
     }
     for (key, window) in &windows {
         let label = window_label(key);
-        let displayed = value(usage, window);
+        let displayed = value(usage, key, window);
         let resets = reset(window.reset_at);
         let tip = reading_help(&label, &displayed, resets.as_deref());
         let meter = window.used_percent.map(|percent| {
@@ -253,8 +253,9 @@ fn ratio(used: String, limit: Option<String>) -> String {
     }
 }
 
-fn value(usage: &Usage, window: &Window) -> String {
+fn value(usage: &Usage, key: &str, window: &Window) -> String {
     let decimal = |amount| numbers::decimal(locale(), amount);
+    let credits = base_window_key(key) == "credits_balance";
     match &window.consumption {
         Some(Consumption::Count { used, limit }) => {
             return t("providerUsage.usedCountOnly")
@@ -272,7 +273,15 @@ fn value(usage: &Usage, window: &Window) -> String {
         return ratio(money(limit), None);
     }
     if let Some(balance) = &window.balance_usd {
-        return ratio(money(balance.remaining), balance.total.map(money));
+        // Credit balances read as credits, not money: no currency sign.
+        let amount = |n: f64| {
+            if credits {
+                decimal((n * 100.0).round() / 100.0)
+            } else {
+                money(n)
+            }
+        };
+        return ratio(amount(balance.remaining), balance.total.map(amount));
     }
     if let Some(label) = &window.value_label {
         if let Some(estimate) = &usage.free_estimate

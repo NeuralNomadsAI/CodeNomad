@@ -95,16 +95,6 @@ pub async fn copilot(p: &Provider, auth: &Value, http: &Http) -> Quota {
     Ok(usage)
 }
 
-fn credit_amount(n: f64) -> String {
-    let formatted = fixed(n, 2);
-    let trimmed = if formatted.contains('.') {
-        formatted.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        formatted.as_str()
-    };
-    if matches!(trimmed, "" | "-" | "-0") { "0".into() } else { trimmed.into() }
-}
-
 pub async fn codex(http: &Http, token: &str, account: &str) -> Quota {
     let auth = format!("Bearer {token}");
     let payload = http
@@ -124,15 +114,12 @@ pub async fn codex(http: &Http, token: &str, account: &str) -> Quota {
     }
     let credits = &payload["credits"];
     let balance = num(&credits["balance"]);
-    if credits["unlimited"] == true || balance.is_some() {
-        let entry = if credits["unlimited"] == true {
-            let mut w = window(None, None, None, None);
-            w["consumption"] = json!({"unlimited": true});
-            w
-        } else {
-            window(None, None, None, balance.map(credit_amount))
-        };
-        windows.insert("credits_balance".into(), entry);
+    if credits["unlimited"] == true {
+        let mut w = window(None, None, None, None);
+        w["consumption"] = json!({"unlimited": true});
+        windows.insert("credits_balance".into(), w);
+    } else if let Some(n) = balance {
+        windows.insert("credits_balance".into(), super::shared::balance(n));
     }
     let s = &payload["spend_control"]["individual_limit"];
     let used = num(&s["used_percent"]);
