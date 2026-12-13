@@ -1,0 +1,302 @@
+import assert from "node:assert/strict"
+import { it } from "node:test"
+import { DateTime, Effect } from "effect"
+import { createMockPluginHarness, waitUntil } from "./test-harness"
+
+const setup = async () => {
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true })
+  const create = (parentID?: string) => h.callRpc("create", { title: "Test", objective: "Verify", parentID })
+  const read = async (id: string) => (await h.callRpc("document", { missionID: id })).mission
+  const idle = (sessionID: string) => Effect.runPromise(h.idleHooks[0]!({ sessionID, background: [] }))
+  return { h, create, read, idle }
+}
+
+it("continues past 50 advancing turns, then stops repeated activity without a native goal", async () => {
+  const { h, create, read, idle } = await setup()
+  try {
+    const m = await create()
+    for (let i = 0; i < 60; i++) {
+      await h.callTool("mission_task", { action: "create", key: `unit-${i}`, status: "completed", summary: `verified ${i}` }, m.sessionID)
+      await idle(m.sessionID)
+    }
+    assert.equal((await read(m.id)).autonomy.turns, 60)
+    assert.equal(h.commands.length, 0)
+    for (let i = 0; i < 7; i++) {
+      if (i < 5) await h.callTool("mission_report", { outcome: "progress", summary: `Checking again ${i}` }, m.sessionID)
+      await idle(m.sessionID)
+    }
+    assert.equal((await read(m.id)).autonomy.phase, "stalled")
+    assert.equal((await read(m.id)).status, "paused")
+    assert.equal(h.prompts.length, 65)
+  } finally { await h.dispose() }
+})
+
+it("charges a child once against its root budget and pauses both", async () => {
+  const { h, create, read } = await setup()
+  try {
+    const root = await h.callRpc("create", { title: "Budget", objective: "Check", tokenBudget: 100, start: true,
+      schedules: [{ id: "s", enabled: true, name: "Job", kind: "mission", trigger: { type: "every", every: "1 hour" } }] })
+    h.sessions.set("ses_adopted", { id: "ses_adopted", title: "Adopted", projectID: "prj_demo" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "Child", objective: "Check", sessionID: "ses_adopted" })
+    await h.callTool("mission_task", { action: "create", key: "t", status: "running", sessionID: "ses_worker" }, root.sessionID)
+    await Effect.runPromise(h.contextHooks[0]!({ sessionID: child.sessionID, system: [] }))
+    await h.emitSessionEvent("session.step.ended", { sessionID: child.sessionID, cost: 0.1,
+      tokens: { input: 80, output: 20, reasoning: 0, cache: { read: 0, write: 0 } } })
+    await waitUntil(() => h.interruptedSessions.includes(child.sessionID))
+    const result = await read(root.id)
+    assert.equal(result.autonomy.tokens, 100)
+    assert.equal(result.autonomy.phase, "budget")
+    assert.ok(h.interruptedSessions.includes("ses_worker"))
+    assert.equal(h.automations.size, 0)
+    assert.equal((await read(child.id)).status, "paused")
+  } finally { await h.dispose() }
+})
+
+it("detaching a child releases the wait, and inactivity pauses rather than stranding the coordinator", async () => {
+  const { h, create, read, idle } = await setup()
+  try {
+    const root = await create()
+    const child = await create(root.id)
+    await idle(root.sessionID)
+    await h.callRpc("update", { missionID: child.id, parentID: null })
+    assert.equal((await read(root.id)).autonomy.turns, 1)
+    await h.emitSessionEvent("session.execution.interrupted", { sessionID: root.sessionID, reason: "inactivity" })
+    await waitUntil(() => [...h.storageData.values()].some(d => (d as any)?.autonomy?.phase === "interrupted"))
+    assert.equal((await read(root.id)).status, "paused")
+  } finally { await h.dispose() }
+})
+
+it("accounts for the reporting step after the pass closes without reopening it", async () => {
+  const { h, read } = await setup()
+  try {
+    const m = await h.callRpc("create", { title: "Budget", objective: "Check", tokenBudget: 10 })
+    await Effect.runPromise(h.contextHooks[0]!({ sessionID: m.sessionID, system: [] }))
+    await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, m.sessionID)
+    await h.emitSessionEvent("session.step.ended", { sessionID: m.sessionID, cost: 0.1,
+      tokens: { input: 8, output: 2, reasoning: 0, cache: { read: 0, write: 0 } } })
+    await waitUntil(() => [...h.storageData.values()].some(d => (d as any)?.autonomy?.tokens === 10))
+    const done = await read(m.id)
+    assert.equal(done.status, "completed")
+    assert.equal(done.autonomy.phase, "finished")
+    assert.equal(done.autonomy.cost, 0.1)
+  } finally { await h.dispose() }
+})
+
+it("restores a quota retry despite an earlier background wait but never restarts a user-paused Mission", async () => {
+  const now = Date.now()
+  const h = await createMockPluginHarness({ autonomous: true, now: () => now, skipStartupReconcile: true })
+  const first = await h.callRpc("create", { title: "Quota", objective: "Check" })
+  const second = await h.callRpc("create", { title: "Stopped", objective: "Check" })
+  try {
+    await Effect.runPromise(h.idleHooks[0]!({ sessionID: first.sessionID, background: [{ sessionID: first.sessionID, kind: "shell" }] }))
+    await h.emitSessionEvent("session.execution.failed", { sessionID: first.sessionID, error: { status: 429 } })
+    await h.emitSessionEvent("session.execution.interrupted", { sessionID: second.sessionID, reason: "user" })
+    await waitUntil(() => h.rpcEvents.filter(e => (e.data as any).missionID === second.id).length > 1)
+    assert.equal((await h.callRpc("document", { missionID: first.id })).mission.autonomy.phase, "quota")
+  } finally { await h.dispose() }
+  // Expire the deadline without moving this process's boot time past the background notice.
+  for (const doc of h.storageData.values()) {
+    if ((doc as any)?.id === first.id) (doc as any).autonomy.retryAt = now - 1
+  }
+  const restored = await createMockPluginHarness({ autonomous: true, storageData: h.storageData, now: () => now })
+  try {
+    await waitUntil(() => restored.prompts.length > 0)
+    assert.deepEqual(restored.prompts.map(p => p.sessionID), [first.sessionID])
+    assert.equal((await restored.callRpc("document", { missionID: second.id })).mission.status, "paused")
+  } finally { await restored.dispose() }
+})
+
+it("waits without polling across three levels and never wakes a stopped parent", async () => {
+  const { h, create, read, idle } = await setup()
+  try {
+    const root = await create()
+    const middle = await create(root.id)
+    const leaf = await create(middle.id)
+    const waiting = await h.callTool("mission_report", { outcome: "progress", summary: "Delegated", waitForChildren: true }, root.sessionID)
+    assert.equal(waiting.waitingForChildren, true)
+    await idle(middle.sessionID)
+    for (let i = 0; i < 60; i++) await idle(root.sessionID)
+    assert.equal(h.prompts.length, 3)
+    assert.equal((await read(root.id)).autonomy.phase, "children")
+    await assert.rejects(h.callTool("mission_report", { outcome: "completed", summary: "early" }, root.sessionID))
+    await h.callTool("mission_report", { outcome: "completed", summary: "done" }, leaf.sessionID)
+    assert.equal(h.prompts.length, 4)
+    assert.equal(h.prompts.at(-1)?.sessionID, middle.sessionID)
+    await h.callTool("mission_report", { outcome: "completed", summary: "done" }, middle.sessionID)
+    assert.equal(h.prompts.length, 5)
+    assert.equal(h.prompts.at(-1)?.sessionID, root.sessionID)
+    const second = await create(root.id)
+    await idle(root.sessionID)
+    await h.callRpc("control", { missionID: root.id, action: "stop" })
+    await assert.rejects(h.callTool("mission_report", { outcome: "completed", summary: "late" }, second.sessionID))
+    assert.equal(h.prompts.length, 6)
+  } finally { await h.dispose() }
+})
+
+it("interrupting a waiting root pauses the independent child and grandchild too", async () => {
+  const { h, create, read, idle } = await setup()
+  try {
+    const root = await create()
+    const child = await create(root.id)
+    const leaf = await create(child.id)
+    await idle(root.sessionID)
+    await idle(child.sessionID)
+    await h.emitSessionEvent("session.execution.interrupted", { sessionID: root.sessionID, reason: "user" })
+    await waitUntil(() => h.interruptedSessions.includes(leaf.sessionID))
+    for (const m of [root, child, leaf]) assert.equal((await read(m.id)).status, "paused")
+    assert.equal(h.prompts.length, 3)
+  } finally { await h.dispose() }
+})
+
+it("a native child paused without a report releases its waiting parent", async () => {
+  const { h, create, read, idle } = await setup()
+  try {
+    const root = await create()
+    h.sessions.set("ses_native", { id: "ses_native", title: "Native", projectID: "prj_demo" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "Native", objective: "Check", sessionID: "ses_native" })
+    await idle(root.sessionID)
+    assert.equal((await read(root.id)).autonomy.phase, "children")
+    await h.emitGoalChanged(child.sessionID, { ...h.goals.get(child.sessionID)!, status: "paused", reason: "Stopped by the user" })
+    assert.equal((await read(root.id)).autonomy.turns, 1)
+  } finally { await h.dispose() }
+})
+
+it("quiet children release a waiting parent without forwarding the report", async () => {
+  const { h, create, read, idle } = await setup()
+  try {
+    const root = await create()
+    const child = await h.callRpc("create", { parentID: root.id, title: "Quiet", objective: "Check", autoReport: false })
+    for (let i = 0; i < 10; i++) await idle(root.sessionID)
+    assert.equal(h.prompts.length, 2)
+    await h.callTool("mission_report", { outcome: "completed", summary: "Private" }, child.sessionID)
+    assert.equal((await read(root.id)).nodes[0].status, "completed")
+    assert.equal((await read(root.id)).nodes[0].summary, undefined)
+    assert.equal(h.prompts.length, 3)
+    assert.equal(h.prompts.at(-1)?.sessionID, root.sessionID)
+    assert.ok(!h.prompts.at(-1)?.text.includes("Private"))
+    await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, root.sessionID)
+    assert.equal((await read(root.id)).status, "completed")
+  } finally { await h.dispose() }
+})
+
+it("a failed Automation registration never puts the parent into an indefinite wait", async () => {
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, failAutomation: true })
+  try {
+    const root = await h.callRpc("create", { title: "Root", objective: "Check" })
+    await h.callRpc("create", { parentID: root.id, title: "Periodic", objective: "Check", schedules: [
+      { id: "s", enabled: true, name: "Job", kind: "mission", trigger: { type: "every", every: "1 hour" } },
+    ] })
+    await Effect.runPromise(h.idleHooks[0]!({ sessionID: root.sessionID, background: [] }))
+    assert.equal(h.automations.size, 0)
+    assert.equal((await h.callRpc("document", { missionID: root.id })).mission.autonomy.turns, 1)
+  } finally { await h.dispose() }
+})
+
+it("a second Location recovers missed idle work but leaves an owned background job alone", async () => {
+  const h = await createMockPluginHarness({ autonomous: true, now: Date.now, skipStartupReconcile: true })
+  try {
+    const first = await h.callRpc("create", { title: "Shell", objective: "Check" })
+    const second = await h.callRpc("create", { title: "Idle", objective: "Check" })
+    const sessionID = first.sessionID
+    await Effect.runPromise(h.idleHooks[0]!({ sessionID, background: [{ kind: "shell", sessionID }] }))
+    for (const s of h.sessions.values()) s.time = { idle: DateTime.makeUnsafe(Date.now() + 1) }
+    const other = await createMockPluginHarness({ autonomous: true, storageData: h.storageData, sessions: h.sessions, now: Date.now })
+    try {
+      await waitUntil(() => other.prompts.length > 0)
+      assert.deepEqual(other.prompts.map(p => p.sessionID), [second.sessionID])
+      await Effect.runPromise(h.idleHooks[0]!({ sessionID, background: [] }))
+      assert.equal(h.prompts.length, 3)
+      assert.equal(h.prompts.at(-1)?.sessionID, sessionID)
+    } finally { await other.dispose() }
+  } finally { await h.dispose() }
+})
+
+it("keeps a scheduled pass open without a Goal until its report and resets the next pass", async () => {
+  const { h, read, idle } = await setup()
+  try {
+    const root = await h.callRpc("create", { title: "Parent", objective: "Wait for scheduled result" })
+    const m = await h.callRpc("create", { parentID: root.id, title: "Periodic", objective: "Check", schedules: [
+      { id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
+    ] })
+    const tick = () => h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)
+    for (let i = 0; i < 10; i++) await idle(root.sessionID)
+    assert.equal((await read(root.id)).autonomy.phase, "children")
+    assert.equal(h.automations.size, 1)
+    assert.equal((await tick()).outcome, "fired")
+    await idle(m.sessionID)
+    assert.equal((await tick()).outcome, "skipped")
+    await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, m.sessionID)
+    assert.equal((await read(m.id)).status, "idle")
+    assert.equal((await read(root.id)).autonomy.turns, 1)
+    assert.equal((await tick()).outcome, "fired")
+    assert.equal((await read(m.id)).autonomy.turns, 0)
+    assert.equal(h.commands.length, 0)
+  } finally { await h.dispose() }
+})
+
+it("a blocked coordinator interrupts its assigned workers", async () => {
+  const { h, create, read } = await setup()
+  try {
+    const m = await create()
+    await h.callTool("mission_task", { action: "create", key: "t", status: "running", sessionID: "ses_worker" }, m.sessionID)
+    await h.callTool("mission_report", { outcome: "blocked", summary: "Need access" }, m.sessionID)
+    assert.equal((await read(m.id)).status, "paused")
+    assert.ok(h.interruptedSessions.includes("ses_worker"))
+  } finally { await h.dispose() }
+})
+
+it("the owning Location can interrupt a pass started by another plugin instance before its first step", async () => {
+  const { h, create, read } = await setup()
+  const other = await createMockPluginHarness({ autonomous: true, storageData: h.storageData,
+    skipStartupReconcile: true, now: () => Date.now() })
+  try {
+    const m = await create()
+    await other.emitSessionEvent("session.execution.interrupted", { sessionID: m.sessionID, reason: "user" })
+    await waitUntil(() => [...h.storageData.values()].some(d => (d as any)?.autonomy?.phase === "interrupted"))
+    assert.equal((await read(m.id)).status, "paused")
+  } finally { await other.dispose(); await h.dispose() }
+})
+
+it("a baseline-only one-shot tick releases the waiting parent", async () => {
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, runGit: async () => "a".repeat(40) })
+  try {
+    const root = await h.callRpc("create", { title: "Root", objective: "Check" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "Once", objective: "Check", schedules: [
+      { id: "once", enabled: true, name: "Once", kind: "mission", trigger: { type: "at", at: "2030-01-01T00:00:00Z" },
+        conditions: [{ kind: "branch-commits", ref: "refs/heads/main" }] },
+    ] })
+    await Effect.runPromise(h.idleHooks[0]!({ sessionID: root.sessionID, background: [] }))
+    const tick = await h.callTool("codenomad_mission_tick", { missionID: child.id, scheduleID: "once" }, child.sessionID)
+    assert.equal(tick.outcome, "waiting")
+    const result = (await h.callRpc("document", { missionID: root.id })).mission
+    assert.equal(result.nodes[0].status, "failed")
+    assert.equal(result.autonomy.turns, 1)
+  } finally { await h.dispose() }
+})
+
+it("failed one-shot delivery wakes the parent and a rejected resume keeps its subtree paused", async () => {
+  let refuse = false
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, failPrompt: () => refuse })
+  try {
+    const root = await h.callRpc("create", { title: "Root", objective: "Check" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "One shot", objective: "Check", schedules: [
+      { id: "once", enabled: true, name: "Once", kind: "mission", trigger: { type: "at", at: "2030-01-01T00:00:00Z" } },
+    ] })
+    await Effect.runPromise(h.idleHooks[0]!({ sessionID: root.sessionID, background: [] }))
+    refuse = true
+    const tick = await h.callTool("codenomad_mission_tick", { missionID: child.id, scheduleID: "once" }, child.sessionID)
+    assert.equal(tick.outcome, "failed")
+    const after = (await h.callRpc("document", { missionID: root.id })).mission
+    assert.equal(after.nodes[0].status, "failed")
+    assert.equal(after.autonomy.turns, 1)
+    refuse = false
+    const other = await h.callRpc("create", { parentID: root.id, title: "Other", objective: "Check" })
+    await h.emitSessionEvent("session.execution.interrupted", { sessionID: other.sessionID, reason: "user" })
+    await waitUntil(() => [...h.storageData.values()].some(d => (d as any)?.id === root.id && (d as any).nodes[1]?.status === "blocked"))
+    await h.callRpc("control", { missionID: root.id, action: "pause" })
+    refuse = true
+    await assert.rejects(h.callRpc("control", { missionID: root.id, action: "resume" }))
+    assert.equal((await h.callRpc("document", { missionID: child.id })).mission.status, "paused")
+    assert.equal((await h.callRpc("document", { missionID: other.id })).mission.status, "paused")
+  } finally { await h.dispose() }
+})

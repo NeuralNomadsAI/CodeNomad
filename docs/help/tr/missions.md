@@ -68,9 +68,9 @@ Her rol için bir **Ajan** / **Model** / **Düşünme** satırını düzenlemek 
 
 Tek seferlik bir görevin otomatik başlangıcı doğrulanmazsa yeniden denemeden önce oluşturulan görevde **Durumu denetle** seçeneğini kullanın.
 
-### Koordinatör `/goal` hedefi {#coordinator-goal}
+### Koordinatör özerkliği {#coordinator-goal}
 
-Tek seferlik bir görevi başlatmak veya zamanlanmış bir geçişi tetiklemek, koordinatör için OpenCode `/goal` hedefini otomatik olarak etkinleştirir. Görevi duraklatmak veya sürdürmek hedefe de uygulanır; bitirmek veya durdurmak hedefi temizler. Görev çalışırken OpenCode’un yeniden başlaması nedeniyle duraklayan hedef en fazla üç kez otomatik olarak sürdürülür. Bundan sonra hedef duraklatılmış kalır. OpenCode otomasyonları etkinse kurtarma, CodeNomad kapalıyken de çalışır. Elle, takılma nedeniyle veya tur sınırında duraklatılan hedefler duraklatılmış kalır. Hedef durumu ve denetimleri görev özetinde görünür.
+Yeni konuşmadaki yeni görevler işler ilerledikçe tur sınırı olmadan sürer. Koordinatör alt görev raporlarını bekler ve ilerleme olmayan beş turdan sonra duraklar. Görev kontrollerinden devam edin. Mevcut görevler ve yeniden kullanılan konuşmalar OpenCode `/goal` kullanır.
 
 ## Zamanlama {#daily-schedules}
 

@@ -68,9 +68,9 @@ Legen Sie Vorgaben für **Alle Missionen** oder ein bestimmtes Playbook fest. Je
 
 Ist der automatische Start einer einmaligen Mission unbestätigt, wählen Sie vor einem erneuten Versuch **Status prüfen** bei der erstellten Mission.
 
-### Koordinator-`/goal` {#coordinator-goal}
+### Autonomie des Koordinators {#coordinator-goal}
 
-Beim Start einer einmaligen Mission oder beim Auslösen eines geplanten Durchlaufs setzt Missions automatisch OpenCode-`/goal` für den Koordinator. Pausieren und Fortsetzen der Mission pausiert und reaktiviert das Ziel; Beenden oder Stoppen löscht es. Während die Mission läuft, setzt Missions ein durch einen OpenCode-Neustart pausiertes Ziel bis zu dreimal automatisch fort. Danach bleibt das Ziel pausiert. Bei aktivierten OpenCode-Automationen funktioniert die Wiederaufnahme auch bei geschlossenem CodeNomad. Manuelle Pausen sowie Pausen wegen Stillstands oder Rundenlimit bleiben bestehen. Zielstatus und Aktionen stehen in der Missionsübersicht.
+Neue Missionen mit neuer Unterhaltung laufen ohne Rundenlimit, solange Aufgaben vorankommen. Der Koordinator wartet auf Berichte der Untermissionen und pausiert nach fünf Runden ohne Fortschritt. Über die Missionssteuerung fortsetzen. Bestehende Missionen und übernommene Unterhaltungen verwenden OpenCode `/goal`.
 
 ## Zeitplanung {#daily-schedules}
 

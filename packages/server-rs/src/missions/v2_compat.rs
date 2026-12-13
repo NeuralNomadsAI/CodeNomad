@@ -488,6 +488,11 @@ fn project_map_header(doc: &Value, project: &str, canonical: &str, dir: &str) ->
         },
         "control": Value::Null,
     });
+    if let Some(state) = doc.get("autonomy").filter(|_| doc["status"] == "running" || doc["status"] == "paused") {
+        header["root"]["autonomy"] = json!({
+            "phase": state["phase"], "turns": state["turns"], "tokens": state["tokens"]
+        });
+    }
     if let Some(profiles) = profiles {
         header["root"]["profiles"] = profiles;
     }

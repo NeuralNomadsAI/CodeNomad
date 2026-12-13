@@ -34,18 +34,22 @@ export interface MockHarness {
   readonly contextHooks: Array<(event: { sessionID: string; system: Array<{ type: "text"; text: string }>; tools?: Record<string, unknown> }) => Effect.Effect<void, unknown>>
   readonly idleHooks: Array<(event: { sessionID: string; background: ReadonlyArray<unknown> }) => Effect.Effect<void, unknown>>
   emitGoalChanged(sessionID: string, goal: Goal.State | null): Promise<void>
+  emitSessionEvent(type: string, data: unknown): Promise<void>
   callTool(name: string, input: Record<string, unknown>, sessionID: string): Promise<any>
   callRpc(method: string, input?: Record<string, unknown>): Promise<any>
   dispose(): Promise<void>
 }
 
 export interface MockHarnessOptions {
+  readonly autonomous?: boolean
   readonly runShell?: (command: string, cwd: string) => Promise<{ exitCode: number; output: string }>
   readonly runGit?: (dir: string, args: string[]) => Promise<string>
   readonly now?: () => number
   readonly deferGoalCommand?: boolean
   readonly failGoalCommand?: () => boolean
   readonly failPrompt?: () => boolean
+  readonly failAutomation?: boolean
+  readonly sessions?: Map<string, MockSession>
   readonly failGoalRead?: (sessionID: string) => boolean
   readonly failStorageGet?: (key: string) => boolean
   readonly failStorageScan?: () => boolean
@@ -74,12 +78,14 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
   const rpcEvents: MockHarness["rpcEvents"] = []
   let rpcHandlers: MockHarness["rpcHandlers"] = {}
   const tools = new Map<string, MockToolEntry>()
-  const sessions = new Map<string, MockSession>()
+  const sessions = options.sessions ?? new Map<string, MockSession>()
   const contextHooks: MockHarness["contextHooks"] = []
   const idleHooks: MockHarness["idleHooks"] = []
   const goalEventQueue = await Effect.runPromise(Queue.unbounded<{ data: { sessionID: string; goal: Goal.State | null } }>())
+  const events = await Effect.runPromise(Queue.unbounded<unknown>())
 
   const ctx = {
+    event: { subscribe: () => Stream.fromQueue(events) },
     location: {
       directory: "/repo/demo",
       project: { id: "prj_demo", canonical: "/repo/demo" },
@@ -115,6 +121,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
         }),
     },
     session: {
+      synthetic: (input: {sessionID: string; text: string}) => Effect.sync(() => { prompts.push(input) }),
       create: (input?: { title?: string; parentID?: string; agent?: string; model?: MockSession["model"] }) =>
         Effect.sync(() => {
           const id = `ses_mock_${++seq}`
@@ -195,7 +202,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
     experimental: {
       automation: {
         create: (input: { sessionID?: string; name: string; trigger: unknown; action: unknown }) =>
-          Effect.sync(() => {
+          options.failAutomation ? Effect.fail(new Error("automation refused")) : Effect.sync(() => {
             const id = `aut_${++seq}`
             const entry = { id, sessionID: input.sessionID, name: input.name, trigger: input.trigger, action: input.action }
             automations.set(id, entry)
@@ -281,6 +288,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
 
   const scope = await Effect.runPromise(Scope.make())
   const plugin = missionsV3Plugin({
+    driver: options.autonomous ? "mission" : "native",
     now: getNow,
     runShell: options.runShell,
     eventDeps: options.runGit ? { runGit: options.runGit, now: getNow } : undefined,
@@ -305,6 +313,9 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
     sessions,
     contextHooks,
     idleHooks,
+    async emitSessionEvent(type, data) {
+      await Effect.runPromise(Queue.offer(events, { type, data, created: getNow() }))
+    },
     async emitGoalChanged(sessionID, goal) {
       goals.set(sessionID, goal)
       await Effect.runPromise(Queue.offer(goalEventQueue, { data: { sessionID, goal } }))

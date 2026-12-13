@@ -3,8 +3,8 @@
 Mission schedules live directly inside `MissionDocV3.schedules[]` (`packages/opencode-plugins/src/missions-v3/schema.ts`) and execute inside OpenCode via native Automations (`ctx.experimental.automation`).
 
 ## Schedule kinds
-- `mission`: starts/wakes the Mission session with its opening prompt and arms native `/goal`; on idle after completion, scheduled Missions return to `idle` until the next tick.
-- `prompt`: sends a scheduled prompt to the Mission session (with event summary when conditions triggered) and arms `/goal`.
+- `mission`: starts the Mission session with its opening prompt and the stored continuation driver. A final report returns it to `idle` for the next tick.
+- `prompt`: sends a scheduled prompt to the Mission session (with event summary when conditions triggered) using the same driver.
 - `shell`: executes a bounded command (`windowsHide: true`, 60 s timeout) in the project directory and records a `MissionRunV3` entry without invoking the LLM.
 
 ## Triggers and conditions
@@ -15,6 +15,6 @@ Mission schedules live directly inside `MissionDocV3.schedules[]` (`packages/ope
   - `branch-commits`: local `git rev-parse --verify <ref>`
   - `remote-branch-commits`, `repository-activity`, `github-*`: authenticated forge API queries via `src/forge/`
 - If a Mission is already `running` when a tick arrives, the tick records `lastOutcome: "skipped"` rather than overlapping runs.
-- A pass also ends when its coordinator goes idle without a final report: a cleared or completed goal completes it, a goal OpenCode paused (a refused prompt, no progress) fails it with the goal's reason (`idlePassEnd`); a goal paused by a restart that the runtime still resumes keeps it running. The idle hook applies this; a paused-goal event, startup reconciliation and the next tick apply it too when the session went idle after the pass started, covering a failed execution without idle event and an idle event missed across a restart. A goal paused by a restart that will not be resumed ends the pass without that idle check.
+- For the native Goal driver, a pass also ends when its coordinator goes idle without a final report: a cleared or completed goal completes it, a goal OpenCode paused (a refused prompt, no progress) fails it with the goal's reason (`idlePassEnd`); a goal paused by a restart that the runtime still resumes keeps it running. The idle hook applies this; a paused-goal event, startup reconciliation and the next tick apply it too when the session went idle after the pass started, covering a failed execution without idle event and an idle event missed across a restart. A goal paused by a restart that will not be resumed ends the pass without that idle check.
 - Profiles follow CodeNomad's contract on every write (IDs of 1–240 characters, roles from the template's playbook, two distinct Compare models): one invalid row would fail CodeNomad's whole Missions list.
 - The coordinator session is switched to `profiles.coordinator` (agent, model and variant) before any `/goal` command or opening prompt wakes it; `profiles.roles` reaches the coordinator through its Mission context so it runs each task with that role's execution. Playbook role IDs are CodeNomad's profile role IDs.

@@ -45,6 +45,7 @@ const GetOutputSchema = Schema.Struct({
 })
 
 const CreateInputSchema = Schema.Struct({
+  tokenBudget: Schema.optionalKey(Schema.Number),
   parentID: Schema.optionalKey(Schema.NullOr(Schema.String)),
   title: Schema.String,
   objective: Schema.String,

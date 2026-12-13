@@ -12,6 +12,7 @@ import {
   renderMissionContext, stripScheduleServerFields, type MissionScheduleInput,
 } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
+import { MissionAutonomy, newPass } from "./autonomy"
 import { getPlaybook } from "./playbooks"
 import {
   closeIdlePass, failUndeliveredLaunch, idlePassEnd, isScheduledPass, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult,
@@ -39,6 +40,7 @@ export interface MissionChangedEvent {
 }
 
 export interface CreateMissionInput {
+  readonly tokenBudget?: number
   readonly parentID?: string | null
   readonly title: string
   readonly objective: string
@@ -77,6 +79,7 @@ export interface TaskManageInput {
 }
 
 export interface ReportMissionInput {
+  readonly waitForChildren?: boolean
   readonly callerSessionID: string
   readonly missionID?: string
   readonly taskKey?: string
@@ -89,6 +92,7 @@ export interface ReportMissionInput {
 }
 
 export interface MissionRuntimeOptions {
+  readonly driver?: "native" | "mission"
   readonly onChanged?: (event: MissionChangedEvent) => void
   readonly eventDeps?: EventEvaluatorDeps
   readonly runShell?: (command: string, cwd: string) => Promise<{ exitCode: number; output: string }>
@@ -128,6 +132,7 @@ export class MissionRuntimeV3 {
   private readonly native: MissionNativeBridge
   private readonly signal?: AbortSignal
   private readonly armedInThisProcess = new Set<string>()
+  readonly autonomy: MissionAutonomy
 
   constructor(
     private readonly ctx: Plugin.Context,
@@ -138,6 +143,8 @@ export class MissionRuntimeV3 {
     this.runShell = options.runShell ?? defaultRunShell
     this.signal = options.signal
     this.native = new MissionNativeBridge(ctx, store, this.now, this.signal)
+    this.autonomy = new MissionAutonomy(ctx, store, this.native, this.now, doc => this.emit(doc),
+      id => this.controlMission(id, "pause", { suspended: true }), child => this.syncParentNode(child, this.now()), this.signal)
   }
 
   private isAborted(): boolean {
@@ -145,6 +152,7 @@ export class MissionRuntimeV3 {
   }
 
   private emit(doc: Pick<MissionDocV3, "id" | "rootID" | "revision">): void {
+    if ("autonomy" in doc) this.autonomy.track(doc as MissionDocV3)
     this.options.onChanged?.({ missionID: doc.id, rootID: doc.rootID, revision: doc.revision })
   }
 
@@ -232,6 +240,7 @@ export class MissionRuntimeV3 {
           : n,
       ),
     })))
+    if (parent.autonomy && child.status !== "running") await this.autonomy.childChanged(parent.id)
   }
 
   async createMission(input: CreateMissionInput): Promise<MissionDocV3> {
@@ -241,6 +250,9 @@ export class MissionRuntimeV3 {
     if (parentID && !parent) throw new MissionStoreError("not-found", `Parent mission ${parentID} not found`)
     assertProfilesFit(input.profiles, input.template ?? "custom")
     assertSchedulesFit(input.schedules)
+    if (input.tokenBudget !== undefined && (input.sessionID || !Number.isSafeInteger(input.tokenBudget) || input.tokenBudget <= 0)) {
+      throw new MissionStoreError("invalid", "Expected a positive token budget")
+    }
     if (input.sessionID !== undefined) {
       if (!input.sessionID.trim()) {
         throw new MissionStoreError("invalid", "Session ID cannot be empty")
@@ -289,6 +301,7 @@ export class MissionRuntimeV3 {
         version: MISSION_V3_VERSION, id, projectID: this.store.projectID, projectCanonical: this.store.projectCanonical,
         parentID, rootID, title, objective, ...(input.notes ? { notes: input.notes } : {}),
         template: input.template ?? "custom", status: initialStatus, sessionID,
+        ...(!input.sessionID && this.options.driver !== "native" ? { autonomy: newPass(ts, input.tokenBudget) } : {}),
         ...(input.profiles ? { profiles: input.profiles } : {}),
         autoReport: input.autoReport ?? (parentID !== null),
         nodes: [], schedules, runs, reports: [], revision: 1, createdAt: ts, updatedAt: ts,
@@ -353,7 +366,8 @@ export class MissionRuntimeV3 {
                 id,
                 ...(prev.automationID ? { automationID: prev.automationID } : {}),
                 ...(!conditionsChanged && prev.checkpoints ? { checkpoints: prev.checkpoints } : {}),
-                ...(prev.lastTickAt !== undefined ? { lastTickAt: prev.lastTickAt } : {}),
+                ...(prev.lastTickAt !== undefined && JSON.stringify(prev.trigger) === JSON.stringify(clean.trigger)
+                  ? { lastTickAt: prev.lastTickAt } : {}),
                 ...(prev.lastRunID !== undefined ? { lastRunID: prev.lastRunID } : {}),
                 ...(prev.lastOutcome !== undefined ? { lastOutcome: prev.lastOutcome } : {}),
               }
@@ -394,9 +408,13 @@ export class MissionRuntimeV3 {
           updatedAt: ts,
         }),
       )
-      for (const changed of changedDocs) this.emit(changed)
+      for (const changed of changedDocs) {
+        this.emit(changed)
+        if (changed.autonomy?.waiting?.includes(updated.id)) await this.autonomy.childChanged(changed.id)
+      }
       const doc = await this.native.syncAutomations(updated, previousSchedules)
       this.emit(doc)
+      if (doc.parentID && input.schedules !== undefined) await this.autonomy.childChanged(doc.parentID)
       return doc
     })
   }
@@ -473,6 +491,9 @@ export class MissionRuntimeV3 {
 
     const targetMission = owner.mission
     const taskKey = input.taskKey ?? (owner.node?.kind === "task" ? owner.node.key : undefined)
+    if (input.waitForChildren && (taskKey || input.outcome !== "progress" || targetMission.sessionID !== input.callerSessionID)) {
+      throw new MissionStoreError("invalid", "Only the coordinator can request a wait in a Mission progress report")
+    }
     if (!taskKey && targetMission.sessionID && input.callerSessionID !== targetMission.sessionID) {
       const callerOwner = await this.store.findOwnerBySessionID(input.callerSessionID)
       if (callerOwner?.node?.kind === "task") {
@@ -499,7 +520,7 @@ export class MissionRuntimeV3 {
       }))
       this.emit(updated)
       const notify = Boolean(updated.sessionID && input.callerSessionID !== updated.sessionID)
-      if (notify && updated.sessionID) await this.native.promptSession(updated.sessionID, formatUpwardNotice("Task", targetNode.title, reportEntry))
+      if (notify && updated.sessionID && updated.status === "running") await this.native.promptSession(updated.sessionID, formatUpwardNotice("Task", targetNode.title, reportEntry))
       return { mission: updated, report: reportEntry, notifiedParent: notify }
     }
 
@@ -507,12 +528,18 @@ export class MissionRuntimeV3 {
       const fresh = await this.store.get(targetMission.id)
       if (!fresh) throw new MissionStoreError("not-found", `Mission ${targetMission.id} not found`)
       const isFinal = input.outcome === "completed" || input.outcome === "failed"
+      if (fresh.autonomy && fresh.status !== "running") throw new MissionStoreError("invalid", "Mission is not running")
+      if (fresh.autonomy && input.outcome === "completed" && fresh.nodes.some(n => !["completed","cancelled","failed"].includes(n.status))) {
+        throw new MissionStoreError("invalid", "Resolve open tasks and sub-Missions before completing the Mission")
+      }
       const hasSchedules = fresh.schedules.some(s => s.enabled)
       // A programmed Mission's launch, completed or failed, returns it to idle for the next launch.
       const nextStatus: MissionStatus = !isFinal ? fresh.status : hasSchedules ? "idle" : input.outcome
 
       let next = await this.store.update(fresh.id, fresh.revision, cur => ({
         ...cur, status: nextStatus, summary: reportEntry.summary,
+        ...(cur.autonomy && isFinal ? { autonomy: { ...cur.autonomy, phase: "finished" as const } } : {}),
+        ...(cur.autonomy && input.outcome === "blocked" ? { status: "paused" as const, autonomy: { ...cur.autonomy, phase: "blocked" as const } } : {}),
         runs: isFinal ? cur.runs.map((run, idx) =>
           idx === cur.runs.length - 1 && run.status === "running"
             ? { ...run, status: input.outcome === "completed" ? "completed" : "failed", endedAt: ts, summary: reportEntry.summary }
@@ -520,6 +547,8 @@ export class MissionRuntimeV3 {
         ) : cur.runs,
         reports: [...cur.reports, reportEntry],
       }))
+      if (input.waitForChildren && next.autonomy) next = await this.autonomy.waitForChildren(next) ?? next
+      if (next.autonomy && next.status === "paused") next = await this.autonomy.pauseWorkers(next)
       if (isFinal) {
         this.armedInThisProcess.delete(next.id)
         await this.native.clearGoal(next)
@@ -530,6 +559,10 @@ export class MissionRuntimeV3 {
     })
 
     let notifiedParent = false
+    if (updated.autonomy && updated.status === "paused") await this.controlMission(updated.id, "pause", { suspended: true })
+    if (updated.parentID && !updated.autoReport && input.outcome !== "progress") {
+      await this.syncParentNode({ ...updated, status: input.outcome === "blocked" ? "paused" : input.outcome }, ts)
+    }
     if (updated.parentID && updated.autoReport) {
       const parent = await this.store.get(updated.parentID)
       if (parent) {
@@ -541,7 +574,10 @@ export class MissionRuntimeV3 {
             : n),
         }))
         this.emit(parentUpdated)
-        if (parentUpdated.sessionID) {
+        if (parentUpdated.autonomy) {
+          await this.autonomy.childChanged(parentUpdated.id)
+          notifiedParent = true
+        } else if (parentUpdated.sessionID && parentUpdated.status === "running") {
           await this.native.promptSession(parentUpdated.sessionID, formatUpwardNotice("Sub-mission", updated.title, reportEntry))
           notifiedParent = true
         }
@@ -552,8 +588,8 @@ export class MissionRuntimeV3 {
 
   handleScheduleTick(missionID: string, scheduleID: string): Promise<ScheduleTickResult> {
     return runScheduleTick({
-      directory: this.ctx.location.directory, store: this.store, native: this.native,
-      now: this.now, emit: doc => this.emit(doc),
+      directory: this.ctx.location.directory, ...this.passContext,
+      now: this.now,
       onGoalArmed: id => { this.armedInThisProcess.add(id) },
       prepareLaunch: doc => withMissionLifecycleLock(this.store.projectToken, doc.id, async () => {
         const latest = await this.store.get(doc.id)
@@ -566,7 +602,7 @@ export class MissionRuntimeV3 {
   async controlMission(
     missionID: string,
     action: MissionControlAction,
-    options: { deleteSessions?: boolean } = {},
+    options: { deleteSessions?: boolean; suspended?: boolean } = {},
   ): Promise<{ affectedIDs: string[]; mission?: MissionDocV3 }> {
     const target = await this.store.get(missionID)
     if (!target) throw new MissionStoreError("not-found", `Mission ${missionID} not found`)
@@ -604,6 +640,7 @@ export class MissionRuntimeV3 {
             if (deleteSessions) await this.native.removeSession(latest.sessionID)
           }
           await this.store.remove(latest.id)
+          this.autonomy.track({ ...latest, status: "stopped" })
           this.armedInThisProcess.delete(latest.id)
           this.emit({ id: latest.id, rootID: latest.rootID, revision: latest.revision + 1 })
         })
@@ -614,6 +651,7 @@ export class MissionRuntimeV3 {
           this.emit(await this.store.update(parent.id, undefined, cur => ({
             ...cur, nodes: cur.nodes.filter(n => !(n.kind === "mission" && n.childMissionID === target.id)),
           })))
+          if (parent.autonomy) await this.autonomy.childChanged(parent.id)
         }
       }
       return { affectedIDs: bottomUp.map(d => d.id) }
@@ -622,6 +660,7 @@ export class MissionRuntimeV3 {
     if (action === "pause" || action === "stop") {
       for (const node of treeTopDown) {
         await withMissionLifecycleLock(this.store.projectToken, node.id, async () => {
+          if (options.suspended && (this.isAborted() || (await this.store.get(missionID))?.status !== "paused")) return
           const latest = await this.store.get(node.id)
           if (!latest || isTerminalMissionStatus(latest.status) || (action === "pause" && latest.status === "paused")) return
           const runningTaskSessions = latest.nodes
@@ -630,6 +669,8 @@ export class MissionRuntimeV3 {
           let updated = await this.store.update(latest.id, undefined, cur => ({
             ...cur,
             status: action === "pause" ? "paused" : "stopped",
+            ...(cur.autonomy ? { autonomy: { ...cur.autonomy,
+              phase: action === "stop" ? "finished" as const : cur.autonomy.phase === "budget" ? "budget" as const : "interrupted" as const } } : {}),
             ...(action === "stop"
               ? {
                   runs: cur.runs.map(r => (r.status === "running" ? { ...r, status: "stopped" as const, endedAt: ts } : r)),
@@ -655,17 +696,33 @@ export class MissionRuntimeV3 {
         await withMissionLifecycleLock(this.store.projectToken, node.id, async () => {
           const latest = await this.store.get(node.id)
           if (!latest || latest.status !== "paused") return
+          if (node.id !== missionID && latest.parentID && (await this.store.get(latest.parentID))?.status === "paused") return
           const nextStatus: MissionStatus = !latest.runs.some(r => r.status === "running") && latest.schedules.some(s => s.enabled) ? "idle" : "running"
-          let updated = await this.store.update(latest.id, undefined, cur => ({ ...cur, status: nextStatus }))
+          let updated = await this.store.update(latest.id, undefined, cur => ({ ...cur, status: nextStatus,
+            ...(cur.autonomy ? { autonomy: { ...newPass(ts, cur.autonomy.tokenBudget), turns: cur.autonomy.turns,
+              cost: cur.autonomy.cost, tokens: cur.autonomy.tokens,
+              budgetBase: cur.autonomy.phase === "budget" ? cur.autonomy.tokens : cur.autonomy.budgetBase ?? 0 } } : {}),
+          }))
           updated = await this.ensureCalendarCoordinator(updated)
           updated = await this.native.syncAutomations(updated)
           if (nextStatus === "running") {
             const armed = await this.native.armGoal(updated)
             updated = armed.mission
             if (armed.armed) this.armedInThisProcess.add(updated.id)
+            if (updated.autonomy) {
+              this.autonomy.track(updated)
+              await this.native.applyExecution(updated.sessionID!, updated.profiles?.coordinator)
+              if (!await this.native.promptSession(updated.sessionID!, buildOpeningPrompt(updated, "Resume"))) {
+                updated = await this.store.update(updated.id, undefined, cur => ({
+                  ...cur, status: "paused", autonomy: { ...cur.autonomy!, phase: "error" },
+                }))
+                updated = await this.native.syncAutomations(updated)
+              }
+            }
           }
           await this.syncParentNode(updated, ts)
           this.emit(updated)
+          if (updated.status === "paused") throw new MissionStoreError("invalid", "Coordinator resume was not delivered")
         })
       }
       return { affectedIDs: treeTopDown.map(d => d.id), mission: await this.store.get(missionID) }
@@ -690,6 +747,7 @@ export class MissionRuntimeV3 {
         sessionID,
         ...(cur.goal ? { goal: { ...cur.goal, restartResumes: 0, updatedAt: ts } } : {}),
         runs: [...cur.runs, { id: makeId("run"), trigger: "manual", status: "running", startedAt: ts }],
+        ...(cur.autonomy ? { autonomy: newPass(ts, cur.autonomy.tokenBudget) } : {}),
       }))
       started = await this.native.syncAutomations(started)
       const armed = await this.native.armGoal(started)
@@ -716,13 +774,16 @@ export class MissionRuntimeV3 {
   async handleGoalChanged(sessionID: string, goal: Goal.State | null): Promise<void> {
     if (this.isAborted()) return
     const owner = await this.store.findOwnerBySessionID(sessionID)
-    if (!owner || owner.node || this.isAborted()) return
+    if (!owner || owner.node || owner.mission.autonomy || this.isAborted()) return
     await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, async () => {
       const resumed = await this.applyGoalChangeLocked(owner.mission.id, sessionID, goal)
       // A failed execution pauses the goal and may skip the idle event: the pass ends here once the coordinator is idle.
-      if (resumed || goal?.status !== "paused" || this.isAborted()) return
+      if (resumed || goal?.status === "active" || this.isAborted()) return
       const current = await this.store.get(owner.mission.id)
-      if (current) await this.settleIdlePass(current)
+      if (current) {
+        if (goal?.status === "paused") await this.settleIdlePass(current)
+        if (current.parentID) await this.autonomy.childChanged(current.parentID)
+      }
     })
   }
 
@@ -733,7 +794,8 @@ export class MissionRuntimeV3 {
   }
 
   private get passContext() {
-    return { store: this.store, native: this.native, emit: (doc: Pick<MissionDocV3, "id" | "rootID" | "revision">) => this.emit(doc) }
+    return { store: this.store, native: this.native, emit: (doc: Pick<MissionDocV3, "id" | "rootID" | "revision">) => this.emit(doc),
+      syncParent: (child: MissionDocV3) => this.syncParentNode(child, this.now()) }
   }
 
   private async applyGoalChangeLocked(
@@ -818,6 +880,7 @@ export class MissionRuntimeV3 {
           const outcome = await withMissionLifecycleLock(this.store.projectToken, id, () =>
             this.reconcileMissionLocked(id),
           )
+          if (outcome === "budget") await this.controlMission(id, "pause")
           if (outcome === "reconciled") reconciled++
           else if (outcome === "unavailable") unavailable.push(id)
         } catch {
@@ -829,13 +892,18 @@ export class MissionRuntimeV3 {
     return reconciled
   }
 
-  private async reconcileMissionLocked(missionID: string): Promise<"reconciled" | "noop" | "unavailable"> {
+  private async reconcileMissionLocked(missionID: string): Promise<"reconciled" | "noop" | "unavailable" | "budget"> {
     if (this.isAborted()) return "noop"
     const doc = await this.store.get(missionID)
     if (!doc || this.isAborted()) return "noop"
+    if (doc.status === "running" && doc.autonomy?.phase === "budget") return "budget"
     const current = await this.native.syncAutomations(await this.ensureRootCoordinator(await this.ensureCalendarCoordinator(doc)))
     if (current.revision !== doc.revision) this.emit(current)
     if (this.isAborted()) return "noop"
+    if (current.autonomy) {
+      if (await this.autonomy.reconcile(current) === "unavailable") return "unavailable"
+      return "reconciled"
+    }
 
     // A scheduled pass that ended while the server was down closes instead of being re-armed.
     if (await this.settleIdlePass(current)) return "reconciled"
@@ -891,6 +959,7 @@ export class MissionRuntimeV3 {
     }
     const direct = findDirectOwner(sessionID)
     if (direct) {
+      this.autonomy.bindUsage(sessionID, direct.mission, docs)
       return direct.role === "coordinator"
         ? { role: "coordinator", missionID: direct.mission.id, snippet: renderMissionContext(direct.mission) }
         : { role: "task", missionID: direct.mission.id, taskKey: direct.node.key, snippet: renderMissionContext(direct.mission, direct.node) }
@@ -917,6 +986,7 @@ export class MissionRuntimeV3 {
       seen.add(parentID)
       const ancestor = findDirectOwner(parentID)
       if (ancestor) {
+        this.autonomy.bindUsage(sessionID, ancestor.mission, docs)
         return { role: "descendant", missionID: ancestor.mission.id, snippet: renderDescendantContext(ancestor.mission) }
       }
       cursor = parentID
@@ -933,7 +1003,7 @@ export class MissionRuntimeV3 {
   }
 
   async handleSessionIdle(sessionID: string, backgroundCount: number): Promise<void> {
-    if (backgroundCount > 0 || this.isAborted()) return
+    if (this.isAborted()) return
     const owner = await this.store.findOwnerBySessionID(sessionID)
     if (!owner || this.isAborted()) return
     const ts = this.now()
@@ -942,7 +1012,12 @@ export class MissionRuntimeV3 {
       await withMissionLifecycleLock(this.store.projectToken, owner.mission.id, async () => {
         if (this.isAborted()) return
         const mission = await this.store.get(owner.mission.id)
-        if (!mission || mission.sessionID !== sessionID || mission.status !== "running" || !isScheduledPass(mission)) return
+        if (!mission || mission.sessionID !== sessionID || mission.status !== "running") return
+        if (mission.autonomy) {
+          await this.autonomy.idle(mission, backgroundCount > 0)
+          return
+        }
+        if (backgroundCount > 0 || !isScheduledPass(mission)) return
         const armingAt = mission.goal?.armingAt
         const live = await this.native.readGoal(sessionID)
         if (this.isAborted()) return

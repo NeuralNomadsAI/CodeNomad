@@ -68,9 +68,9 @@ Establece valores por defecto para **Todas las misiones** o un guion concreto. C
 
 Si el inicio automático de una Misión de una sola ejecución no se confirma, usa **Comprobar estado** en la Misión creada antes de reintentar.
 
-### `/goal` del coordinador {#coordinator-goal}
+### Autonomía del coordinador {#coordinator-goal}
 
-Iniciar una misión única o lanzar una pasada programada activa automáticamente `/goal` de OpenCode para el coordinador. Pausar o reanudar la misión hace lo mismo con el objetivo; finalizarla o detenerla lo elimina. Mientras la misión está en ejecución, Misiones reanuda automáticamente hasta tres veces un objetivo pausado por un reinicio de OpenCode. A partir de entonces, el objetivo sigue en pausa. La recuperación funciona con CodeNomad cerrado si las automatizaciones de OpenCode están activadas. Se conservan las pausas manuales, por bloqueo o por límite de rondas. El estado y los controles del objetivo aparecen en el resumen de la misión.
+Las misiones nuevas con conversación nueva continúan sin límite de rondas mientras avanzan las tareas. El coordinador espera los informes de las submisiones y se pausa tras cinco rondas sin progreso. Usa los controles de la misión para reanudarla. Las misiones existentes y las conversaciones reutilizadas usan `/goal` de OpenCode.
 
 ## Programación {#daily-schedules}
 
