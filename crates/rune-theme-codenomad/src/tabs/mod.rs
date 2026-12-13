@@ -10,5 +10,5 @@ mod tests;
 
 pub use actions::BarAction;
 pub(crate) use actions::{bar_action_button, bar_action_button_compact};
-pub use item::{ProjectTab, Status, TabContext, project_tab_menu, tab};
+pub use item::{ProjectTab, Status, TabContext, TabKind, project_tab_menu, tab};
 pub use strip::{StripInteraction, strip, strip_interactive, strip_with_help};
