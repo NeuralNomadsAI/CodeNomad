@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin/effect"
 import { Goal } from "@opencode/schema/goal"
+import { TokenUsage } from "@opencode/schema/token-usage"
 import { Effect, Stream } from "effect"
 import { migrateLegacyMissionsV2ToV3, recoverGlobalProjectMissions } from "./migrate"
 import { emitMissionChanged, registerMissionsV3Rpc } from "./rpc"
@@ -107,8 +108,27 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
         yield* ctx.session.hook("experimental.idle", event =>
           Effect.promise(async () => {
             if (controller.signal.aborted) return
-            await runtime.handleSessionIdle(event.sessionID, event.background.length).catch(() => undefined)
+            await runtime.handleSessionIdle(event.sessionID, event.background.filter(work => work.sessionID === event.sessionID).length).catch(() => undefined)
           }),
+        )
+
+        if (options.driver !== "native") yield* Effect.forkScoped(
+          ctx.event.subscribe({ types: ["session.execution.interrupted", "session.execution.failed", "session.step.ended"] }).pipe(
+            Stream.runForEach(event => Effect.promise(async () => {
+              const sid = event.data.sessionID
+              if (event.location && event.location.directory !== ctx.location.directory) return
+              if (event.type === "session.execution.interrupted") {
+                if (event.data.reason === "user") await runtime.autonomy.event(sid, event.created, "interrupt")
+              } else if (event.type === "session.execution.failed") {
+                const { status, type } = event.data.error
+                await runtime.autonomy.event(sid, event.created, status === 429 || type === "provider.quota" ? "quota" : "error")
+              } else {
+                const { tokens, cost } = event.data
+                const exhausted = await runtime.autonomy.charge(sid, event.created, TokenUsage.total(tokens), cost)
+                for (const id of exhausted) await runtime.controlMission(id, "pause")
+              }
+            }).pipe(Effect.catchCause(cause => Effect.logWarning("Mission event failed", cause)))),
+          ),
         )
 
         // React to `rpc.opencode.goal.changed` events (no 1-minute watchdog polling).

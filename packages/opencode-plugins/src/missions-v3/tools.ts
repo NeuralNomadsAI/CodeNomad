@@ -49,6 +49,7 @@ const ManageScheduleInputSchema = Schema.Struct({
 })
 
 const ManageInputSchema = Schema.Struct({
+  tokenBudget: Schema.optionalKey(Schema.Number),
   action: Schema.Literals(["create", "update", "control"]),
   missionID: Schema.optionalKey(Schema.String),
   parentID: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -83,6 +84,7 @@ const TaskInputSchema = Schema.Struct({
 })
 
 const ReportInputSchema = Schema.Struct({
+  waitForChildren: Schema.optionalKey(Schema.Boolean),
   missionID: Schema.optionalKey(Schema.String),
   taskKey: Schema.optionalKey(Schema.String),
   outcome: MissionReportOutcomeSchema,
@@ -139,6 +141,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             const resolvedParentID =
               input.parentID !== undefined ? input.parentID : (callerMissionID ?? null)
             return runtime.createMission({
+              ...(input.tokenBudget !== undefined ? { tokenBudget: input.tokenBudget } : {}),
               parentID: resolvedParentID,
               title: input.title,
               objective: input.objective,
@@ -238,7 +241,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
     editor.add({
       name: "report",
       description:
-        "Submit a progress, blocked, completed, or failed report for a task or Mission. Automatically updates the node and reports upward to the parent Mission.",
+        "Report a task or Mission outcome. A coordinator can request waitForChildren on Mission progress. End the turn if waitingForChildren is true.",
       input: ReportInputSchema,
       options: { namespace: MISSION_TOOL_NAMESPACE, codemode: true },
       execute: (input, toolCtx) =>
@@ -248,6 +251,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             throw new Error("tools.mission.report is only allowed from a Mission coordinator or assigned task worker session")
           }
           if (caller.role === "task") {
+            if (input.waitForChildren) throw new Error("Only the coordinator can wait for sub-Missions")
             if (input.missionID !== undefined && input.missionID !== caller.missionID) {
               throw new Error("Task worker sessions can only report on their assigned Mission")
             }
@@ -267,8 +271,9 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             })
             return { report }
           }
-          return runtime.report({
+          const result = await runtime.report({
             callerSessionID: toolCtx.sessionID,
+            waitForChildren: input.waitForChildren,
             ...(input.missionID !== undefined ? { missionID: input.missionID } : {}),
             ...(input.taskKey !== undefined ? { taskKey: input.taskKey } : {}),
             outcome: input.outcome,
@@ -277,6 +282,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             ...(input.next !== undefined ? { next: input.next } : {}),
             ...(input.artifact !== undefined ? { artifact: input.artifact } : {}),
           })
+          return input.waitForChildren ? { ...result, waitingForChildren: result.mission.autonomy?.phase === "children" } : result
         }),
     })
 

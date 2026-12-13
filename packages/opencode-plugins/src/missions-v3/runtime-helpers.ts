@@ -206,6 +206,7 @@ export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3
     const schLines = mission.schedules.filter(s => s.enabled).slice(0, 4).map(s => `- ${s.name} (${s.kind})`)
     body = [
       `Mission: ${mission.title} (${mission.id}) | status=${mission.status} | template=${mission.template}`,
+      ...(mission.autonomy ? ["Mission drives continuation. Never use /goal. Record results via tools.mission.report; use completed with evidence, blocked for an impasse. End the turn when only reporting sub-Missions remain."] : []),
       ...(mission.parentID ? [`Parent: ${mission.parentID} (autoReport=${mission.autoReport})`] : []),
       `Objective: ${trimText(mission.objective, 420)}`,
       formatPlaybookHint(mission.template),
@@ -307,7 +308,7 @@ export class MissionNativeBridge {
     mission: MissionDocV3,
     prefetchedLive?: Goal.State | null | "unavailable",
   ): Promise<ArmGoalResult> {
-    if (!mission.sessionID || this.signal?.aborted) return { mission, armed: false, changed: false }
+    if (mission.autonomy || !mission.sessionID || this.signal?.aborted) return { mission, armed: false, changed: false }
     const live = prefetchedLive !== undefined ? prefetchedLive : await this.readGoal(mission.sessionID)
     if (live === "unavailable" || this.signal?.aborted) return { mission, armed: false, changed: false }
     const ts = this.now()
@@ -344,13 +345,13 @@ export class MissionNativeBridge {
   }
 
   async pauseGoal(mission: MissionDocV3): Promise<void> {
-    if (!mission.sessionID) return
+    if (mission.autonomy || !mission.sessionID) return
     const live = await this.readGoal(mission.sessionID)
     if (live && live !== "unavailable" && live.status === "active") await this.sendGoalCommand(mission.sessionID, "pause")
   }
 
   async clearGoal(mission: MissionDocV3): Promise<void> {
-    if (!mission.sessionID) return
+    if (mission.autonomy || !mission.sessionID) return
     const live = await this.readGoal(mission.sessionID)
     if (live && live !== "unavailable" && live.status !== "complete") await this.sendGoalCommand(mission.sessionID, "clear")
   }
@@ -458,7 +459,7 @@ export class MissionNativeBridge {
   }
 
   /** Whether the session is executing (its latest execution started after the previous one ended), and when it last went idle. */
-  async sessionActivity(sessionID: string): Promise<{ busy: boolean; idleAt?: number } | "unavailable"> {
+  async sessionActivity(sessionID: string): Promise<{ busy: boolean; busyAt?: number; idleAt?: number } | "unavailable"> {
     const info = await this.runSafe(
       this.ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.map(value => value as Session.Info | undefined)),
       undefined,
@@ -466,7 +467,7 @@ export class MissionNativeBridge {
     if (!info) return "unavailable"
     const busyAt = info.time.busy === undefined ? undefined : DateTime.toEpochMillis(info.time.busy)
     const idleAt = info.time.idle === undefined ? undefined : DateTime.toEpochMillis(info.time.idle)
-    return { busy: busyAt !== undefined && (idleAt === undefined || busyAt > idleAt), ...(idleAt !== undefined ? { idleAt } : {}) }
+    return { busy: busyAt !== undefined && (idleAt === undefined || busyAt > idleAt), busyAt, idleAt }
   }
 
   interruptSession(sessionID: string): Promise<void> {

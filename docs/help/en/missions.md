@@ -68,9 +68,9 @@ Set defaults for **All missions** or a particular playbook. Each change saves im
 
 If a one-time Mission’s automatic start is unconfirmed, use **Check status** on the created Mission before retrying.
 
-### Coordinator /goal {#coordinator-goal}
+### Coordinator autonomy {#coordinator-goal}
 
-Starting a one-time Mission or launching a scheduled passage arms OpenCode `/goal` on the coordinator automatically; pausing and resuming the Mission pauses and resumes that goal, and finishing or stopping clears it. While the Mission is running, Missions automatically resumes a goal paused by an OpenCode restart up to three times. After that, the goal stays paused. Recovery works with CodeNomad closed if OpenCode automations are enabled. Manual, stall, and round-limit pauses stay paused. The live goal status and controls appear in the Mission overview.
+New Missions with a new conversation continue while tasks advance, without a round limit. The coordinator waits for reporting sub-Missions and pauses after five turns without progress. Use the Mission controls to resume. Existing Missions and adopted conversations use OpenCode `/goal`.
 
 ## Scheduling {#daily-schedules}
 

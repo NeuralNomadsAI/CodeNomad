@@ -1,0 +1,218 @@
+import { Session } from "@opencode/schema/session"
+import { Effect } from "effect"
+import type { Plugin } from "@opencode/plugin/effect"
+import type { MissionNativeBridge } from "./runtime-helpers"
+import { withMissionLifecycleLock } from "./runtime-locks"
+import { type Autonomy, type MissionDocV3 } from "./schema"
+import type { MissionStoreV3 } from "./store"
+
+export function newPass(now: number, tokenBudget?: number): Autonomy {
+  return { phase: "working", turns: 0, stalls: 0, attempts: 0, tokens: 0, cost: 0, since: now,
+    ...(tokenBudget === undefined ? {} : { tokenBudget }) }
+}
+
+// Neither a new timestamp nor a differently worded progress message proves progress.
+function progress(doc: MissionDocV3) {
+  const resolved = doc.nodes.filter(n => n.status === "completed").length
+  const started = doc.nodes.filter(n => n.status === "running" || n.status === "completed").length
+  return { resolved, started }
+}
+
+export class MissionAutonomy {
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly owners = new Map<string, string>()
+  private readonly accounts = new Map<string, readonly string[]>()
+
+  constructor(
+    private readonly ctx: Plugin.Context,
+    private readonly store: MissionStoreV3,
+    private readonly native: MissionNativeBridge,
+    private readonly now: () => number,
+    private readonly emit: (doc: MissionDocV3) => void,
+    private readonly signal?: AbortSignal,
+  ) {
+    signal?.addEventListener("abort", () => {
+      for (const timer of this.timers.values()) clearTimeout(timer)
+      this.timers.clear()
+      this.owners.clear()
+      this.accounts.clear()
+    }, { once: true })
+  }
+
+  // The context hook already resolved native descendants and the Mission tree.
+  bindUsage(sid: string, owner: MissionDocV3, docs: readonly MissionDocV3[]) {
+    const accounts = new Set<string>()
+    let node: MissionDocV3 | undefined = owner
+    while (node && !accounts.has(node.id) && node.autonomy && node.status === "running") {
+      accounts.add(node.id)
+      const parent: string | null = node.parentID
+      node = parent ? docs.find(d => d.id === parent) : undefined
+    }
+    if (accounts.size) this.accounts.set(sid, [...accounts])
+    else this.accounts.delete(sid)
+  }
+
+  track(doc: MissionDocV3) {
+    if (!doc.autonomy || !doc.sessionID) return
+    if (doc.status === "running") this.owners.set(doc.sessionID, doc.id)
+    else this.owners.delete(doc.sessionID)
+    if (doc.status !== "running" || doc.autonomy.phase !== "quota") this.cancel(doc.id)
+  }
+
+  private cancel(id: string) {
+    clearTimeout(this.timers.get(id))
+    this.timers.delete(id)
+  }
+
+  private async save(doc: MissionDocV3, autonomy: Autonomy, status = doc.status) {
+    const updated = await this.store.update(doc.id, undefined, cur => {
+      if (cur.status !== doc.status || cur.sessionID !== doc.sessionID || cur.runs.at(-1)?.id !== doc.runs.at(-1)?.id) {
+        throw new Error("Mission pass changed")
+      }
+      return { ...cur, status, autonomy }
+    })
+    this.emit(updated)
+    if (updated.parentID && updated.autoReport && status === "paused") {
+      await this.childChanged(updated.parentID)
+    }
+    return updated
+  }
+
+  private async suspend(doc: MissionDocV3, phase: Autonomy["phase"]) {
+    return this.save(doc, { ...doc.autonomy!, phase, since: this.now() }, "paused")
+  }
+
+  private async wake(doc: MissionDocV3, text: string) {
+    if (!doc.sessionID || this.signal?.aborted || doc.status !== "running") return
+    const live = await this.native.readGoal(doc.sessionID)
+    if (live === "unavailable" || live?.status === "active") return this.suspend(doc, "blocked")
+    const { waiting, retryAt, ...state } = doc.autonomy!
+    const next = await this.save(doc, { ...state, phase: "working", since: this.now(), turns: state.turns + 1 })
+    await this.native.applyExecution(doc.sessionID, doc.profiles?.coordinator)
+    const sent = await this.native.runSafe(this.ctx.session.synthetic({
+      sessionID: Session.ID.make(doc.sessionID), text,
+      metadata: { missionID: doc.id, runID: doc.runs.at(-1)?.id, turn: next.autonomy!.turns },
+    }).pipe(Effect.as(true)), false)
+    return sent ? next : this.suspend(next, "error")
+  }
+
+  async waitForChildren(doc: MissionDocV3) {
+    const state = doc.autonomy!
+    if (doc.status !== "running" || state.phase !== "working") return
+    const waiting: string[] = []
+    if (!doc.nodes.some(n => n.kind === "task" && (n.status === "running" || n.status === "ready"))) {
+      for (const n of doc.nodes) {
+        if (n.kind !== "mission" || n.status !== "running") continue
+        const child = await this.store.get(n.childMissionID)
+        if (child?.autoReport && child.status === "running" && child.parentID === doc.id && child.sessionID === n.sessionID) {
+          waiting.push(child.id)
+        }
+      }
+    }
+    if (waiting.length) {
+      const saved = await this.save(doc, { ...state, phase: "children", waiting })
+      return await this.checkChildren(saved) ?? saved
+    }
+  }
+
+  // Called under the same lifecycle lock as pause, stop and final reports.
+  async idle(doc: MissionDocV3) {
+    const state = doc.autonomy!
+    if (doc.status !== "running" || state.phase !== "working") return
+    if (await this.waitForChildren(doc)) return
+    const { resolved, started } = progress(doc)
+    const advanced = !state.progress || resolved > state.progress.resolved || started > state.progress.started
+    const stalls = advanced ? 0 : state.stalls + 1
+    const current = { ...doc, autonomy: { ...state, stalls, progress: {
+      resolved: Math.max(state.progress?.resolved ?? 0, resolved),
+      started: Math.max(state.progress?.started ?? 0, started),
+    } } }
+    if (stalls >= 5) return this.suspend(current, "stalled")
+    return this.wake(current, stalls >= 2
+      ? "No task advanced. Change strategy, record concrete results, or report the blocker with tools.mission.report."
+      : "Continue the Mission from its current plan. Record task outcomes and finish with tools.mission.report.")
+  }
+
+  async childChanged(parentID: string) {
+    await withMissionLifecycleLock(this.store.projectToken, parentID, async () => {
+      const doc = await this.store.get(parentID)
+      if (doc?.status === "running" && doc.autonomy?.phase === "children") await this.checkChildren(doc)
+    })
+  }
+
+  private async checkChildren(doc: MissionDocV3): Promise<MissionDocV3 | undefined> {
+    for (const id of doc.autonomy!.waiting ?? []) {
+      const child = await this.store.get(id)
+      const node = doc.nodes.find(n => n.kind === "mission" && n.childMissionID === id)
+      if (child?.parentID === doc.id && child.autoReport && child.status === "running" && node?.status === "running") continue
+      return this.wake(doc, "Sub-Mission state changed. Read the updated plan and results with tools.mission.read before continuing.")
+    }
+  }
+
+  private schedule(doc: MissionDocV3) {
+    this.cancel(doc.id)
+    const at = doc.autonomy!.retryAt!
+    const timer = setTimeout(() => {
+      this.timers.delete(doc.id)
+      void withMissionLifecycleLock(this.store.projectToken, doc.id, async () => {
+        const latest = await this.store.get(doc.id)
+        if (latest?.status === "running" && latest.autonomy?.phase === "quota"
+          && latest.autonomy.retryAt === at && latest.runs.at(-1)?.id === doc.runs.at(-1)?.id) {
+          await this.wake(latest, "Retry the interrupted Mission step after the provider cooldown.")
+        }
+      }).catch(() => undefined)
+    }, Math.max(0, at - this.now()))
+    this.timers.set(doc.id, timer)
+  }
+
+  async charge(sid: string, created: number, tokens: number, cost: number) {
+    const owner = this.owners.get(sid)
+    const ids = this.accounts.get(sid) ?? (owner ? [owner] : [])
+    const exhausted: string[] = []
+    for (const id of ids) {
+      await withMissionLifecycleLock(this.store.projectToken, id, async () => {
+        const doc = await this.store.get(id)
+        const state = doc?.autonomy
+        if (!doc || !state || doc.status !== "running" || created < (doc.runs.at(-1)?.startedAt ?? state.since)) return
+        const total = state.tokens + tokens
+        const exceeded = state.tokenBudget !== undefined && total - (state.budgetBase ?? 0) >= state.tokenBudget
+        await this.save(doc, { ...state, tokens: total, cost: state.cost + cost, ...(exceeded ? { phase: "budget" as const } : {}) },
+          exceeded ? "paused" : "running")
+        if (exceeded && doc.sessionID) {
+          exhausted.push(id)
+          await this.native.interruptSession(doc.sessionID)
+        }
+      })
+    }
+    if (!this.owners.has(sid)) this.accounts.delete(sid)
+    return exhausted
+  }
+
+  async event(sid: string, created: number, event: "interrupt" | "quota" | "error") {
+    const id = this.owners.get(sid)
+    if (!id) return
+    await withMissionLifecycleLock(this.store.projectToken, id, async () => {
+      const doc = await this.store.get(id)
+      const state = doc?.autonomy
+      if (!doc || !state || doc.status !== "running" || doc.sessionID !== sid || created < state.since || this.signal?.aborted) return
+      if (event === "quota" && state.attempts < 3) {
+        const retryAt = this.now() + 60_000 * 4 ** state.attempts
+        this.schedule(await this.save(doc, { ...state, phase: "quota", attempts: state.attempts + 1, retryAt }))
+      } else {
+        await this.suspend(doc, event === "interrupt" ? "interrupted" : "error")
+      }
+    })
+  }
+
+  async reconcile(doc: MissionDocV3) {
+    this.track(doc)
+    if (doc.status !== "running" || !doc.sessionID) return
+    const state = doc.autonomy!
+    if (state.phase === "children") return this.checkChildren(doc)
+    if (state.phase === "quota" && state.retryAt) return this.schedule(doc)
+    if (state.phase !== "working" || state.since >= this.now() - process.uptime() * 1000) return
+    const activity = await this.native.sessionActivity(doc.sessionID)
+    if (activity === "unavailable" || (activity.busy && (activity.busyAt ?? Infinity) >= this.now() - process.uptime() * 1000)) return
+    await this.idle(doc)
+  }
+}

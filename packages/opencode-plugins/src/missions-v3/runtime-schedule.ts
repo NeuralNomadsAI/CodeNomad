@@ -1,4 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
+import { newPass } from "./autonomy"
 import { evaluateConditions, type EventEvaluatorDeps } from "./events"
 import { MISSION_GOAL_RESTART_REASON, buildOpeningPrompt, isRestartResumable, type MissionNativeBridge } from "./runtime-helpers"
 import { withMissionLifecycleLock, withScheduleTickLock } from "./runtime-locks"
@@ -87,7 +88,7 @@ export async function closeIdlePass(
 export async function settleIdlePassLocked(
   ctx: Pick<ScheduleTickContext, "store" | "native" | "emit">, mission: MissionDocV3, ts: number,
 ): Promise<MissionDocV3 | undefined> {
-  if (mission.status !== "running" || !mission.sessionID || !isScheduledPass(mission)) return undefined
+  if (mission.autonomy || mission.status !== "running" || !mission.sessionID || !isScheduledPass(mission)) return undefined
   // A launch migrated from v2 can be running without a running record; any idle time then ends it.
   const run = mission.runs.at(-1)
   const startedAt = run?.status === "running" ? run.startedAt : 0
@@ -255,6 +256,7 @@ async function runScheduleTickLocked(
         return {
           ...cur,
           status: "running",
+          ...(cur.autonomy ? { autonomy: newPass(ts, cur.autonomy.tokenBudget) } : {}),
           ...(cur.goal ? { goal: { ...cur.goal, restartResumes: 0, updatedAt: ts } } : {}),
           runs: [...cur.runs, runRecord],
           schedules: cur.schedules.map(s => (s.id === scheduleID ? { ...s, lastTickAt: ts, lastRunID: runID, lastOutcome: "fired" } : s)),

@@ -135,6 +135,7 @@ impl CoordinatorGoal {
         let wanted = match (target, snapshot) {
             (Some(ReaderTarget::Overview { mission_id }), Some(snap))
                 if snap.header.root.id == *mission_id
+                    && snap.header.root.autonomy().is_none()
                     && !backend.workspace.is_empty()
                     && !backend.client.server_identity_mismatch()
                     && backend.client.supports(CAPABILITY) =>

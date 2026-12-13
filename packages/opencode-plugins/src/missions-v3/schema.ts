@@ -153,6 +153,17 @@ export const MissionGoalStateV3Schema = Schema.Struct({
 })
 export type MissionGoalStateV3 = typeof MissionGoalStateV3Schema.Type
 
+export const AutonomySchema = Schema.Struct({
+  phase: Schema.Literals(["working", "children", "blocked", "interrupted", "stalled", "quota", "error", "finished", "budget"]),
+  turns: Schema.Number, stalls: Schema.Number, attempts: Schema.Number, since: Schema.Number,
+  progress: Schema.optionalKey(Schema.Struct({ resolved: Schema.Number, started: Schema.Number })),
+  retryAt: Schema.optionalKey(Schema.Number),
+  waiting: Schema.optionalKey(Schema.Array(Schema.String)),
+  tokens: Schema.Number, cost: Schema.Number, tokenBudget: Schema.optionalKey(Schema.Number),
+  budgetBase: Schema.optionalKey(Schema.Number),
+})
+export type Autonomy = typeof AutonomySchema.Type
+
 export const MissionDocV3Schema = Schema.Struct({
   version: Schema.Literal(MISSION_V3_VERSION),
   id: Schema.String, projectID: Schema.String, projectCanonical: Schema.String,
@@ -165,6 +176,7 @@ export const MissionDocV3Schema = Schema.Struct({
   nodes: Schema.Array(MissionNodeV3Schema), schedules: Schema.Array(MissionScheduleV3Schema),
   runs: Schema.Array(MissionRunV3Schema), reports: Schema.Array(MissionReportV3Schema),
   goal: Schema.optionalKey(MissionGoalStateV3Schema), summary: Schema.optionalKey(Schema.String),
+  autonomy: Schema.optionalKey(AutonomySchema),
   revision: Schema.Number, createdAt: Schema.Number, updatedAt: Schema.Number,
 })
 export type MissionDocV3 = typeof MissionDocV3Schema.Type

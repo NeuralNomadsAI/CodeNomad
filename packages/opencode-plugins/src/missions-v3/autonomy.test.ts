@@ -1,0 +1,113 @@
+import assert from "node:assert/strict"
+import { it } from "node:test"
+import { Effect } from "effect"
+import { createMockPluginHarness, waitUntil } from "./test-harness"
+
+const setup = async () => {
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true })
+  const create = (parentID?: string) => h.callRpc("create", { title: "Test", objective: "Verify", parentID })
+  const read = async (id: string) => (await h.callRpc("document", { missionID: id })).mission
+  const idle = (sessionID: string) => Effect.runPromise(h.idleHooks[0]!({ sessionID, background: [] }))
+  return { h, create, read, idle }
+}
+
+it("continues past 50 advancing turns, then stops repeated activity without a native goal", async () => {
+  const { h, create, read, idle } = await setup()
+  try {
+    const m = await create()
+    for (let i = 0; i < 60; i++) {
+      await h.callTool("mission_task", { action: "create", key: `unit-${i}`, status: "completed", summary: `verified ${i}` }, m.sessionID)
+      await idle(m.sessionID)
+    }
+    assert.equal((await read(m.id)).autonomy.turns, 60)
+    assert.equal(h.commands.length, 0)
+    for (let i = 0; i < 7; i++) {
+      if (i < 5) await h.callTool("mission_report", { outcome: "progress", summary: `Checking again ${i}` }, m.sessionID)
+      await idle(m.sessionID)
+    }
+    assert.equal((await read(m.id)).autonomy.phase, "stalled")
+    assert.equal((await read(m.id)).status, "paused")
+    assert.equal(h.prompts.length, 65)
+  } finally { await h.dispose() }
+})
+
+it("charges a child once against its root budget and pauses both", async () => {
+  const { h, create, read } = await setup()
+  try {
+    const root = await h.callRpc("create", { title: "Budget", objective: "Check", tokenBudget: 100 })
+    const child = await create(root.id)
+    await Effect.runPromise(h.contextHooks[0]!({ sessionID: child.sessionID, system: [] }))
+    await h.emitSessionEvent("session.step.ended", { sessionID: child.sessionID, cost: 0.1,
+      tokens: { input: 80, output: 20, reasoning: 0, cache: { read: 0, write: 0 } } })
+    await waitUntil(() => h.interruptedSessions.includes(child.sessionID))
+    const result = await read(root.id)
+    assert.equal(result.autonomy.tokens, 100)
+    assert.equal(result.autonomy.phase, "budget")
+    assert.equal((await read(child.id)).status, "paused")
+  } finally { await h.dispose() }
+})
+
+it("restores a quota retry once after restart but never restarts a user-paused Mission", async () => {
+  let now = Date.now()
+  const h = await createMockPluginHarness({ autonomous: true, now: () => now, skipStartupReconcile: true })
+  const first = await h.callRpc("create", { title: "Quota", objective: "Check" })
+  const second = await h.callRpc("create", { title: "Stopped", objective: "Check" })
+  try {
+    await h.emitSessionEvent("session.execution.failed", { sessionID: first.sessionID, error: { status: 429 } })
+    await h.emitSessionEvent("session.execution.interrupted", { sessionID: second.sessionID, reason: "user" })
+    await waitUntil(() => h.rpcEvents.filter(e => (e.data as any).missionID === second.id).length > 1)
+    assert.equal((await h.callRpc("document", { missionID: first.id })).mission.autonomy.phase, "quota")
+  } finally { await h.dispose() }
+  now += 90_000
+  const restored = await createMockPluginHarness({ autonomous: true, storageData: h.storageData, now: () => now })
+  try {
+    await waitUntil(() => restored.prompts.length > 0)
+    assert.deepEqual(restored.prompts.map(p => p.sessionID), [first.sessionID])
+    assert.equal((await restored.callRpc("document", { missionID: second.id })).mission.status, "paused")
+  } finally { await restored.dispose() }
+})
+
+it("waits without polling across three levels and never wakes a stopped parent", async () => {
+  const { h, create, read, idle } = await setup()
+  try {
+    const root = await create()
+    const middle = await create(root.id)
+    const leaf = await create(middle.id)
+    const waiting = await h.callTool("mission_report", { outcome: "progress", summary: "Delegated", waitForChildren: true }, root.sessionID)
+    assert.equal(waiting.waitingForChildren, true)
+    await idle(middle.sessionID)
+    for (let i = 0; i < 60; i++) await idle(root.sessionID)
+    assert.equal(h.prompts.length, 3)
+    assert.equal((await read(root.id)).autonomy.phase, "children")
+    await assert.rejects(h.callTool("mission_report", { outcome: "completed", summary: "early" }, root.sessionID))
+    await h.callTool("mission_report", { outcome: "completed", summary: "done" }, leaf.sessionID)
+    assert.equal(h.prompts.length, 4)
+    assert.equal(h.prompts.at(-1)?.sessionID, middle.sessionID)
+    await h.callTool("mission_report", { outcome: "completed", summary: "done" }, middle.sessionID)
+    assert.equal(h.prompts.length, 5)
+    assert.equal(h.prompts.at(-1)?.sessionID, root.sessionID)
+    const second = await create(root.id)
+    await idle(root.sessionID)
+    await h.callRpc("control", { missionID: root.id, action: "stop" })
+    await assert.rejects(h.callTool("mission_report", { outcome: "completed", summary: "late" }, second.sessionID))
+    assert.equal(h.prompts.length, 6)
+  } finally { await h.dispose() }
+})
+
+it("keeps a scheduled pass open without a Goal until its report and resets the next pass", async () => {
+  const { h, read, idle } = await setup()
+  try {
+    const m = await h.callRpc("create", { title: "Periodic", objective: "Check", schedules: [
+      { id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
+    ] })
+    const tick = () => h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)
+    assert.equal((await tick()).outcome, "fired")
+    await idle(m.sessionID)
+    assert.equal((await tick()).outcome, "skipped")
+    await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, m.sessionID)
+    assert.equal((await read(m.id)).status, "idle")
+    assert.equal((await tick()).outcome, "fired")
+    assert.equal((await read(m.id)).autonomy.turns, 0)
+    assert.equal(h.commands.length, 0)
+  } finally { await h.dispose() }
+})

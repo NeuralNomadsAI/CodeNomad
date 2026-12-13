@@ -203,6 +203,11 @@ pub struct Header {
 }
 
 impl Header {
+    pub fn autonomy(&self) -> Option<(&str, u64, u64)> {
+        let state = self.extra.get("autonomy")?;
+        Some((state["phase"].as_str()?, state["turns"].as_u64()?, state["tokens"].as_u64()?))
+    }
+
     pub fn project_id(&self) -> &str {
         &self.project
     }

@@ -28,7 +28,23 @@ pub(super) fn overview_body<S: 'static>(
     scoped: &Scoped<S>,
 ) -> El {
     let root = &snapshot.header.root;
-    if let Some(goal_el) = coordinator_goal_line(panel, scoped) {
+    if let Some((phase, turns, tokens)) = root.autonomy() {
+        let label = t(match phase {
+            "children" => "missions.autonomy.children",
+            "quota" => "missions.autonomy.quota",
+            "stalled" => "missions.autonomy.stalled",
+            "budget" => "missions.autonomy.budget",
+            "blocked" => "missions.control.report.outcome.blocked",
+            "interrupted" => "missions.control.run.paused",
+            "error" => "missions.control.status.failed",
+            _ => "missionsPanel.state.inProgress",
+        });
+        let line = t("missions.autonomy.line")
+            .replace("{state}", label)
+            .replace("{turns}", &turns.to_string())
+            .replace("{tokens}", &tokens.to_string());
+        body = body.child(rune_theme_codenomad::git_panel::note(line, "status"));
+    } else if let Some(goal_el) = coordinator_goal_line(panel, scoped) {
         body = body.child(goal_el);
     }
     let has_summary = root.body("summary").is_some_and(|b| b.characters > 0);

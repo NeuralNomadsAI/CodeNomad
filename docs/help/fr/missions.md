@@ -68,9 +68,9 @@ Définissez les valeurs par défaut pour **Toutes les missions** ou pour un scé
 
 Si le démarrage automatique d’une Mission ponctuelle reste incertain, utilisez **Vérifier l’état** sur la Mission créée avant de réessayer.
 
-### Objectif `/goal` du coordinateur {#coordinator-goal}
+### Autonomie du coordinateur {#coordinator-goal}
 
-Démarrer une mission ponctuelle ou lancer un passage programmé arme automatiquement `/goal` dans OpenCode pour le coordinateur. Mettre la mission en pause ou la reprendre fait de même avec l’objectif ; la terminer ou l’arrêter l’efface. Pendant l’exécution de la mission, Missions reprend automatiquement jusqu’à trois fois l’objectif mis en pause par un redémarrage d’OpenCode. Au-delà, l’objectif reste en pause. La reprise fonctionne même si CodeNomad est fermé, lorsque les automatisations OpenCode sont activées. Les pauses manuelles, dues à un blocage ou à une limite de tours restent en place. L’état et les commandes de l’objectif figurent dans le résumé de la mission.
+Les nouvelles missions avec une nouvelle conversation continuent tant que les tâches avancent, sans plafond de tours. Le coordinateur attend les rapports des sous-missions et se met en pause après cinq tours sans progrès. Reprenez depuis les commandes de la mission. Les missions existantes et les conversations réutilisées utilisent `/goal` d’OpenCode.
 
 ## Programmation {#daily-schedules}
 
