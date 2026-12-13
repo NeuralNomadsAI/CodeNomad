@@ -1722,6 +1722,7 @@
   "opencodeBinarySelector.validation.invalidBinary": "Geçersiz OpenCode binary'si",
   "opencodeBinarySelector.validation.v2Required": "CodeNomad, OpenCode V2 gerektirir. opencode2 binary'sini yükleyip seçin.",
   "opencodeBinarySelector.versionLabel": "v{version}",
+  "panelExtensions.activationFailed": "Uzantı yüklendi. Etkinleştirme kutusunu kontrol edin.",
   "panelExtensions.api4.composer.prefill": "Görüntülenen konuşmanın ileti düzenleyicisine metin eklemek. Asla mesaj göndermez.",
   "panelExtensions.api4.images.conversation": "Bu projenin Design konuşmasını açmak veya başlatmak.",
   "panelExtensions.api4.integration.viewport": "Bağlı bir OpenCode entegrasyonunun canlı görünüm penceresini gösterir ve etkileşim kurar.",

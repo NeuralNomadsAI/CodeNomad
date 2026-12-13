@@ -1722,6 +1722,7 @@
   "opencodeBinarySelector.validation.invalidBinary": "अमान्य OpenCode बाइनरी",
   "opencodeBinarySelector.validation.v2Required": "CodeNomad लाई OpenCode V2 आवश्यक छ। opencode2 बाइनरी स्थापना गरेर चयन गर्नुहोस्।",
   "opencodeBinarySelector.versionLabel": "v{version}",
+  "panelExtensions.activationFailed": "विस्तार स्थापना भयो। सक्रियताको बाकस जाँच्नुहोस्।",
   "panelExtensions.api4.composer.prefill": "प्रदर्शित कुराकानीको कम्पोजरमा पाठ थप्ने। यसले कहिल्यै सन्देश पठाउँदैन।",
   "panelExtensions.api4.images.conversation": "यस परियोजनाको Design कुराकानी खोल्ने वा सुरु गर्ने।",
   "panelExtensions.api4.integration.viewport": "जडान गरिएको OpenCode एकीकरणको लाइभ भ्यूपोर्ट देखाउन र अन्तरक्रिया गर्न।",

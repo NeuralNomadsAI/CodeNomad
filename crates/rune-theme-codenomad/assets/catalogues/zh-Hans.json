@@ -1722,6 +1722,7 @@
   "opencodeBinarySelector.validation.invalidBinary": "无效的 OpenCode 可执行文件",
   "opencodeBinarySelector.validation.v2Required": "CodeNomad 需要 OpenCode V2。请安装并选择 opencode2 可执行文件。",
   "opencodeBinarySelector.versionLabel": "v{version}",
+  "panelExtensions.activationFailed": "扩展已安装。请检查启用复选框。",
   "panelExtensions.api4.composer.prefill": "向所显示对话的输入框添加文本。绝不会发送消息。",
   "panelExtensions.api4.images.conversation": "打开或开始此项目的“Design”对话。",
   "panelExtensions.api4.integration.viewport": "显示并与已连接的 OpenCode 集成的实时视口交互。",

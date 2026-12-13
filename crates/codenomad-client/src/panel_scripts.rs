@@ -64,6 +64,23 @@ pub enum ZipError {
     Unavailable,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Installation {
+    Complete,
+    SeparateActivation,
+}
+
+fn installation(reply: &Value) -> Option<Installation> {
+    if reply["installed"] != true {
+        return None;
+    }
+    match reply.get("activationHandled") {
+        Some(Value::Bool(true)) => Some(Installation::Complete),
+        None => Some(Installation::SeparateActivation),
+        _ => None,
+    }
+}
+
 pub fn transient_inventory_error(error: &crate::history::Error) -> bool {
     error
         .downcast_ref::<reqwest::Error>()
@@ -195,13 +212,33 @@ impl Backend {
             .collect())
     }
 
+    async fn install_reviewed(
+        &self,
+        path: &str,
+        body: Value,
+        timeout: u64,
+    ) -> Result<Installation> {
+        let response = timed(
+            self.client
+                .post(self.panel_scripts_url(path))
+                .query(&[("enableByDefault", true)])
+                .json(&body),
+            timeout,
+        )
+        .send()
+        .await?
+        .error_for_status()?;
+        installation(&read_json_limited(response, INSPECT_BYTES).await?)
+            .ok_or_else(|| "unexpected panel installation reply".into())
+    }
+
     /// Installs an explicitly reviewed panel bundled by an active OpenCode integration.
     pub async fn install_integration_panel_script(
         &self,
         integration_id: &str,
         package: &Package,
         installed: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<Installation> {
         let body = json!({
             "instanceId": self.workspace,
             "integrationId": integration_id,
@@ -219,18 +256,9 @@ impl Backend {
             },
             "installed": installed,
             "acknowledged": true,
-            "enableByDefault": true,
         });
-        timed(
-            self.client
-                .post(self.panel_scripts_url("/integrations/install"))
-                .json(&body),
-            30,
-        )
-        .send()
-        .await?
-        .error_for_status()?;
-        Ok(())
+        self.install_reviewed("/integrations/install", body, 30)
+            .await
     }
 
     /// Validates a local ZIP and returns the manifest and byte digest for review.
@@ -255,24 +283,22 @@ impl Backend {
         bytes: &[u8],
         reviewed: &Package,
         installed: Option<&str>,
-    ) -> std::result::Result<(), ZipError> {
+    ) -> std::result::Result<Installation, ZipError> {
         let body = json!({
             "archiveBase64": encode_zip(bytes)?,
             "digest": reviewed.digest,
             "installed": installed,
             "acknowledged": true,
-            "enableByDefault": true,
         });
         let result = zip_response(
-            self.client.post(self.panel_scripts_url("")).json(&body),
+            self.client
+                .post(self.panel_scripts_url(""))
+                .query(&[("enableByDefault", true)])
+                .json(&body),
             INSPECT_BYTES,
         )
         .await?;
-        if result["installed"] == true {
-            Ok(())
-        } else {
-            Err(ZipError::Unavailable)
-        }
+        installation(&result).ok_or(ZipError::Unavailable)
     }
 
     /// Installs the catalogue's `package`, the user having read its manifest over `installed`,
@@ -282,7 +308,7 @@ impl Backend {
         &self,
         package: &Package,
         installed: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<Installation> {
         let body = json!({
             "id": package.id,
             "digest": package.digest,
@@ -298,18 +324,8 @@ impl Backend {
             },
             "installed": installed,
             "acknowledged": true,
-            "enableByDefault": true,
         });
-        timed(
-            self.client
-                .post(self.panel_scripts_url("/catalog/install"))
-                .json(&body),
-            40,
-        )
-        .send()
-        .await?
-        .error_for_status()?;
-        Ok(())
+        self.install_reviewed("/catalog/install", body, 40).await
     }
 
     /// Enables or disables the installed package, or removes it with `None`.

@@ -525,8 +525,6 @@ struct IntegrationInstall {
     #[serde(default)]
     installed: Option<String>,
     acknowledged: bool,
-    #[serde(default)]
-    enable_by_default: bool,
 }
 
 async fn fetch_panel_bundle(
@@ -585,6 +583,7 @@ pub(super) async fn integration_install_with_timeout(
     timeout: Duration,
 ) -> Response {
     let work = async {
+        let enable = super::scripts::enable_by_default(&req);
         let p: IntegrationInstall = payload(req, 16 * 1024).await?;
         if !p.acknowledged
             || !super::script_plugin_data::valid_plugin_id(&p.integration_id)
@@ -605,7 +604,7 @@ pub(super) async fn integration_install_with_timeout(
         if record.manifest.id != p.id || record.digest != p.digest || record.manifest != p.manifest {
             return Err(CONFLICT);
         }
-        record.enabled = p.enable_by_default;
+        record.enabled = enable;
         store_async(&app, record, Some(p.installed)).await
     };
     tokio::select! {

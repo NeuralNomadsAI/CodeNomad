@@ -492,7 +492,7 @@ pub(super) async fn store_async(app: &Shared, record: Record, seen: Option<Optio
         if place(&mut data, record, seen.as_ref().map(|seen| seen.as_deref()))? {
             save(app, &data)?;
         }
-        Ok(json!({"installed":true}))
+        Ok(json!({"installed":true,"activationHandled":true}))
     })
     .await
 }
@@ -612,8 +612,11 @@ struct Install {
     digest: String,
     installed: Option<String>,
     acknowledged: bool,
-    #[serde(default)]
-    enable_by_default: bool,
+}
+
+// Keep install bodies compatible with servers that reject unknown JSON fields.
+pub(super) fn enable_by_default(req: &Request) -> bool {
+    req.uri().query().is_some_and(|query| query.split('&').any(|pair| pair == "enableByDefault=true"))
 }
 
 async fn root(State(app): State<Shared>, Extension(principal): Extension<Principal>, req: Request) -> Response {
@@ -621,6 +624,7 @@ async fn root(State(app): State<Shared>, Extension(principal): Extension<Princip
         if req.method() == Method::GET {
             return Ok(listed(&read_cached(&app)?));
         }
+        let enable = enable_by_default(&req);
         let p: Install = payload(req, REQUEST_LIMIT).await?;
         if !p.acknowledged || !digest(&p.digest) || p.installed.as_deref().is_some_and(|value| !digest(value)) {
             return Err(INVALID);
@@ -632,7 +636,7 @@ async fn root(State(app): State<Shared>, Extension(principal): Extension<Princip
         if record.digest != p.digest {
             return Err(CONFLICT);
         }
-        record.enabled = p.enable_by_default;
+        record.enabled = enable;
         store_async(&app, record, Some(p.installed)).await
     }
     .await;
@@ -1313,17 +1317,16 @@ async fn catalog_install(
         #[serde(default, deserialize_with = "sent")]
         installed: Option<Option<String>>,
         acknowledged: bool,
-        #[serde(default, rename = "enableByDefault")]
-        enable_by_default: bool,
     }
     fn sent<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
         Option::<String>::deserialize(value).map(Some)
     }
     response(
         async {
+            let enable = enable_by_default(&req);
             let p: Chosen = payload(req, 8192).await?;
             if !p.acknowledged
-                || (p.enable_by_default && (p.manifest.is_none() || p.installed.is_none()))
+                || (enable && (p.manifest.is_none() || p.installed.is_none()))
                 || !digest(&p.digest)
                 || p.installed.as_ref().and_then(Option::as_deref).is_some_and(|value| !digest(value))
             {
@@ -1347,7 +1350,7 @@ async fn catalog_install(
             {
                 return Err(CONFLICT);
             }
-            record.enabled = p.enable_by_default;
+            record.enabled = enable;
             store_async(&app, record, p.installed).await
         }
         .await,

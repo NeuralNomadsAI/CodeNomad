@@ -172,11 +172,15 @@ fn zip_import_requires_a_current_review_and_explicit_trust() {
         s.panel_scripts.trusted = true;
         s.panel_scripts.install(&s.wake);
         let request = http.accept().await;
-        assert!(request.header.starts_with("POST /api/panel-scripts "));
+        assert!(
+            request
+                .header
+                .starts_with("POST /api/panel-scripts?enableByDefault=true ")
+        );
         assert_eq!(
             request.body,
             json!({
-                "archiveBase64":"WklQ", "digest":"reviewed", "installed":"observed", "acknowledged":true, "enableByDefault":true,
+                "archiveBase64":"WklQ", "digest":"reviewed", "installed":"observed", "acknowledged":true,
             })
         );
         request.reply(200, json!({"installed":true})).await;
@@ -214,14 +218,21 @@ fn catalogue_install_needs_explicit_trust_and_sends_the_reviewed_manifest() {
         assert!(
             install
                 .header
-                .starts_with("POST /api/panel-scripts/catalog/install ")
+                .starts_with("POST /api/panel-scripts/catalog/install?enableByDefault=true ")
         );
         assert_eq!(install.body["manifest"], package_row()["manifest"]);
         assert_eq!(install.body["digest"], "reviewed");
         assert_eq!(install.body["acknowledged"], true);
-        assert_eq!(install.body["enableByDefault"], true);
         assert!(install.body["installed"].is_null());
         install.reply(200, json!({"installed":true})).await;
+        let activate = http.accept().await;
+        assert!(
+            activate
+                .header
+                .starts_with("PATCH /api/panel-scripts/test.design ")
+        );
+        assert_eq!(activate.body, json!({"digest":"reviewed","enabled":true}));
+        activate.reply(200, json!({"changed":true})).await;
         until(&mut s, |host| host.reviewed.is_none()).await;
         let mut installed = package_row();
         installed["enabled"] = json!(true);

@@ -1722,6 +1722,7 @@
   "opencodeBinarySelector.validation.invalidBinary": "Неверный бинарник OpenCode",
   "opencodeBinarySelector.validation.v2Required": "Для CodeNomad требуется OpenCode V2. Установите и выберите бинарный файл opencode2.",
   "opencodeBinarySelector.versionLabel": "v{version}",
+  "panelExtensions.activationFailed": "Расширение установлено. Проверьте флажок активации.",
   "panelExtensions.api4.composer.prefill": "Добавлять текст в поле ввода отображаемого разговора. Никогда не отправляет сообщение.",
   "panelExtensions.api4.images.conversation": "Открывать или начинать разговор «Design» этого проекта.",
   "panelExtensions.api4.integration.viewport": "Отображать и управлять живым вьюпортом подключённой интеграции OpenCode.",

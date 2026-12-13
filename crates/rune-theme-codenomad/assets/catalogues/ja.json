@@ -1722,6 +1722,7 @@
   "opencodeBinarySelector.validation.invalidBinary": "OpenCode バイナリが無効です",
   "opencodeBinarySelector.validation.v2Required": "CodeNomad には OpenCode V2 が必要です。opencode2 バイナリをインストールして選択してください。",
   "opencodeBinarySelector.versionLabel": "v{version}",
+  "panelExtensions.activationFailed": "インストール済みです。有効化のチェックボックスを確認してください。",
   "panelExtensions.api4.composer.prefill": "表示中の会話の入力欄にテキストを追加します。メッセージを送信することはありません。",
   "panelExtensions.api4.images.conversation": "このプロジェクトの「Design」会話を開くか開始します。",
   "panelExtensions.api4.integration.viewport": "接続されたOpenCode統合のライブビューポートを表示・操作します。",

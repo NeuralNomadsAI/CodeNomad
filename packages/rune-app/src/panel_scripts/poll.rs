@@ -99,7 +99,12 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         let after = host.changing.take().map(|(after, _)| after);
         host.error = done.err();
         match after {
-            Some(After::CloseReview) if done == Err("panelExtensions.zip.conflict") => {
+            Some(After::CloseReview)
+                if matches!(
+                    done,
+                    Err("panelExtensions.zip.conflict" | "panelExtensions.activationFailed")
+                ) =>
+            {
                 host.close_review();
             }
             Some(After::CloseReview) if done.is_ok() => {

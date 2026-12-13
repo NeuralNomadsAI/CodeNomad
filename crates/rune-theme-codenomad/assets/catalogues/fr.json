@@ -1722,6 +1722,7 @@
   "opencodeBinarySelector.validation.invalidBinary": "Binaire OpenCode invalide",
   "opencodeBinarySelector.validation.v2Required": "CodeNomad nécessite OpenCode V2. Installez et sélectionnez le binaire opencode2.",
   "opencodeBinarySelector.versionLabel": "v{version}",
+  "panelExtensions.activationFailed": "Extension installée. Vérifiez sa case d’activation.",
   "panelExtensions.api4.composer.prefill": "Ajouter du texte à la zone de saisie de la conversation affichée. N’envoie jamais de message.",
   "panelExtensions.api4.images.conversation": "Ouvrir ou démarrer la conversation Design de ce projet.",
   "panelExtensions.api4.integration.viewport": "Afficher et piloter le viewport en direct d'une intégration OpenCode attachée.",

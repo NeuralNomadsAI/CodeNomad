@@ -108,19 +108,18 @@ async fn zip_inspection_is_read_only_and_install_needs_consent_and_the_observed_
     assert_eq!(reply(client.get(&url), Status::OK).await, json!([]));
 
     let install = |bytes: &[u8], reviewed: &Value, installed: Value, acknowledged| {
-        client.post(&url).json(&json!({
+        client.post(&url).query(&[("enableByDefault", true)]).json(&json!({
             "archiveBase64": STANDARD.encode(bytes),
             "digest": reviewed["digest"],
             "installed": installed,
             "acknowledged": acknowledged,
-            "enableByDefault": true,
         }))
     };
     reply(install(&first, &preview, Value::Null, false), Status::BAD_REQUEST).await;
     let second = zip_package("return 2");
     reply(install(&second, &preview, Value::Null, true), Status::CONFLICT).await;
     assert_eq!(reply(client.get(&url), Status::OK).await, json!([]));
-    reply(install(&first, &preview, Value::Null, true), Status::OK).await;
+    assert_eq!(reply(install(&first, &preview, Value::Null, true), Status::OK).await["activationHandled"], true);
     assert_eq!(reply(client.get(&url), Status::OK).await[0]["enabled"], true);
     let toggle = |package: &Value, enabled: bool| {
         client.patch(format!("{url}/neuralnomads.design")).json(&json!({
@@ -252,10 +251,9 @@ async fn the_catalogue_installs_its_exact_package_and_leaves_html_extensions_alo
     assert_eq!(offered.as_array().unwrap().len(), 1);
     assert_eq!(reply(client.get(&url), Status::OK).await, json!([]));
     let install = |digest: &str, acknowledged| {
-        client.post(format!("{url}/catalog/install")).json(&json!({
+        client.post(format!("{url}/catalog/install?enableByDefault=true")).json(&json!({
             "id": "neuralnomads.design", "digest": digest, "manifest": design, "installed": null,
             "acknowledged": acknowledged,
-            "enableByDefault": true,
         }))
     };
     reply(install(&exact, false), Status::BAD_REQUEST).await;

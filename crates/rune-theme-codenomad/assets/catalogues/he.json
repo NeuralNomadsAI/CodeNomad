@@ -1722,6 +1722,7 @@
   "opencodeBinarySelector.validation.invalidBinary": "קובץ בינארי לא תקין של OpenCode",
   "opencodeBinarySelector.validation.v2Required": "CodeNomad דורש OpenCode V2. יש להתקין ולבחור בקובץ הבינארי opencode2.",
   "opencodeBinarySelector.versionLabel": "v{version}",
+  "panelExtensions.activationFailed": "ההרחבה הותקנה. בדקו את תיבת הסימון להפעלה.",
   "panelExtensions.api4.composer.prefill": "הוספת טקסט לשדה הקלט של השיחה המוצגת. אף פעם אינה שולחת הודעה.",
   "panelExtensions.api4.images.conversation": "פתיחה או התחלה של שיחת Design של פרויקט זה.",
   "panelExtensions.api4.integration.viewport": "הצגה ואינטראקציה עם חלון התצוגה החי של אינטגרציית OpenCode מחוברת.",
