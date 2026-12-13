@@ -1,6 +1,6 @@
 use super::{
     AutomationBridge, HostIdentity, UiRead, UiTask, WindowDispatcher, automation_compositor,
-    windows::SecondaryWindows,
+    windows::SECONDARY,
 };
 use crate::{Phase, State};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -254,7 +254,7 @@ fn settings_is_an_independent_offscreen_target_until_closed() {
     let main = Arc::new(AutomationBridge::default());
     let _main_window = OffscreenLoop::spawn(&main, false);
     main.set_focused(true);
-    let registry = SecondaryWindows::default();
+    let registry = &SECONDARY;
     let identity = HostIdentity {
         native_identity: "rune:offscreen".into(),
         run_id: "current".into(),
@@ -365,7 +365,6 @@ fn settings_is_an_independent_offscreen_target_until_closed() {
 
     let close = execute(json!({"action":"press","key":"Escape"}), document);
     assert!(close.get("error").is_none(), "{close}");
-    registry.close("settings");
     assert_eq!(targets().len(), 1);
     for action in ["inspect", "screenshot", "click"] {
         assert_eq!(

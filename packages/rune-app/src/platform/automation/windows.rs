@@ -10,7 +10,7 @@ use std::{
     time::Instant,
 };
 
-static SECONDARY: SecondaryWindows = SecondaryWindows(Mutex::new(BTreeMap::new()));
+pub(super) static SECONDARY: SecondaryWindows = SecondaryWindows(Mutex::new(BTreeMap::new()));
 
 pub(crate) const SETTINGS_WINDOW_ID: &str = "settings";
 

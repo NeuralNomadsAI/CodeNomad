@@ -43,8 +43,7 @@ pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
         let spec = rune_theme_codenomad::settings::spec(title, Snapshot::default, view);
         let lifetime = snapshot.lifetime.clone();
         let window = rune::open_window(
-            rune_theme_codenomad::shell::window(rune::WindowSpec::new("developer-tools", spec))
-                .state(snapshot),
+            crate::platform::automation::secondary("developer-tools", spec).state(snapshot),
         );
         s.titlebar_menu.devtools = Some((window, lifetime));
     });

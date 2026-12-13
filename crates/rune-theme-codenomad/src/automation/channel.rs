@@ -1,5 +1,5 @@
 use super::{
-    LiveJob, LiveOutcome,
+    GestureStep, LiveJob, LiveOutcome,
     gesture::{advance_live_job_with_mode, release_pressed_pointer},
     screenshot::{encode_png_bytes, pixels_to_rgba8},
 };
@@ -229,6 +229,20 @@ impl LiveChannel {
             if result.is_err() && job.pressed.is_some() {
                 release_pressed_pointer(rt, &mut job);
                 rt.frame(0.0);
+            }
+            // A close handler can unregister this window during frame(), while the
+            // current job is outside the slot. There is no next frame to settle it.
+            if !self.live_pending.load(Ordering::Acquire) {
+                let reply = match result {
+                    Ok(Some(outcome)) => Ok(outcome),
+                    Ok(None) if matches!(job.steps.front(), Some(GestureStep::Settle)) => {
+                        Ok(LiveOutcome::Done)
+                    }
+                    Ok(None) => Err("Window closed during automation gesture".into()),
+                    Err(error) => Err(error),
+                };
+                job.finish(reply);
+                return true;
             }
             match result {
                 Ok(None) => {
