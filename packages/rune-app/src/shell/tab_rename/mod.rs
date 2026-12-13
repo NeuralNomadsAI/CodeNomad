@@ -148,6 +148,12 @@ pub(crate) fn open_for_tab_with_return_focus(
     rename.open = true;
     rename.scope = Some(scope);
     rename.tab_key = Some(tab_key.to_owned());
+    rename.device_key = s.workspace.as_ref().and_then(|ui| {
+        ui.device_history_key(
+            tab_key,
+            crate::launcher::device_tabs::paired(s.screen.launcher()?),
+        )
+    });
     rename.target_folder = None;
     rename.input = input;
     rename.return_focus = return_focus;
@@ -191,6 +197,7 @@ pub(crate) fn open_for_folder(
     rename.open = true;
     rename.scope = Some(scope);
     rename.tab_key = tab_key;
+    rename.device_key = None;
     rename.target_folder = rename.tab_key.is_none().then(|| folder.to_owned());
     rename.input = input;
     rename.return_focus = return_focus;
@@ -225,13 +232,7 @@ pub(crate) fn commit(s: &mut State, tx: &mut Tx) {
         return;
     }
     let raw = s.tab_rename.input.text.clone();
-    let device_key = s.tab_rename.device_key.clone().or_else(|| {
-        s.workspace.as_ref()?.device_history_key(
-            s.tab_rename.tab_key.as_deref()?,
-            crate::launcher::device_tabs::paired(s.screen.launcher()?),
-        )
-    });
-    if let Some(key) = device_key {
+    if let Some(key) = s.tab_rename.device_key.clone() {
         if let Some(tab) = s.tab_rename.tab_key.clone() {
             workspace::rename_tab(s, &tab, &raw);
         }

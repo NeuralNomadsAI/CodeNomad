@@ -62,20 +62,20 @@ impl History {
     }
 
     fn bind(&mut self, owner: settings::ServerOwner) {
-        if owner.server().is_none()
-            && self
-                .owner
-                .as_ref()
-                .is_some_and(|current| current.client_id() == owner.client_id())
-        {
-            return;
-        }
-        if self
-            .owner
-            .as_ref()
-            .is_some_and(|current| !current.same_server(&owner))
-        {
-            *self = Self::default();
+        if let Some(current) = &self.owner {
+            if owner.server().is_none() && current.client_id() == owner.client_id() {
+                return;
+            }
+            if !current.same_server(&owner) {
+                *self = Self::default();
+            } else if current.client_id() != owner.client_id() {
+                // A fresh pairing gets a new device slot even on the same host.
+                #[cfg(mobile)]
+                {
+                    self.open = None;
+                    self.revision = None;
+                }
+            }
         }
         self.owner = Some(owner);
     }
