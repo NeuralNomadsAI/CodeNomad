@@ -143,6 +143,7 @@ pub(super) struct Entry {
     project: Option<Project>,
     sessions: Vec<Session>,
     listed_sessions: HashSet<String>,
+    owned_directories: Option<(String, HashSet<(bool, String)>)>,
     creation_uncertain: bool,
     creation_uncertain_linked: Option<String>,
     rebind_after_send: Option<String>,
@@ -195,6 +196,10 @@ impl Entry {
     }
     pub(in crate::workspace) fn binding_ref(&self) -> Option<&Backend> {
         self.binding.as_ref()
+    }
+    pub(super) fn invalidate_owned_directories(&mut self) -> bool {
+        self.idle_markers.invalidate_owned_dirs();
+        self.owned_directories.take().is_some()
     }
     pub(in crate::workspace) fn missions_ref(&self) -> Option<&crate::missions::Panel> {
         self.missions.as_ref()
@@ -697,6 +702,7 @@ fn entry(key: String, mut saved: Tab) -> Entry {
         project: None,
         sessions: Vec::new(),
         listed_sessions: HashSet::new(),
+        owned_directories: None,
         creation_uncertain: false,
         creation_uncertain_linked: None,
         rebind_after_send: None,

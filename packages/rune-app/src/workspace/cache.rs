@@ -175,11 +175,19 @@ impl Cache {
         self.launcher_visible
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(super) fn workspace_stopped(&self, workspace_id: &str) -> bool {
         self.files
             .as_ref()
             .is_some_and(|files| files.stopped && files.workspace_id() == workspace_id)
+    }
+
+    pub(super) fn is_unavailable_or_stopped(&self, workspace_id: &str) -> bool {
+        self.workspace_stopped(workspace_id)
+            || self.phase.unavailable_or_stopped()
+            || self
+                .agent
+                .as_ref()
+                .is_some_and(crate::agent::Ui::is_scope_missing)
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -716,7 +724,7 @@ pub(super) fn status(
     agent: Option<&agent::Ui>,
 ) -> Option<rune_theme_codenomad::tabs::Status> {
     use rune_theme_codenomad::tabs::Status;
-    if agent.is_some_and(|a| !a.ids().is_empty()) {
+    if agent.is_some_and(agent::Ui::has_own_or_global_input) {
         Some(Status::Permission)
     } else if *phase == Phase::Streaming || agent.is_some_and(|a| a.online && a.running) {
         Some(Status::Working)

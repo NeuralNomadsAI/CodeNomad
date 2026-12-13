@@ -15,6 +15,7 @@ pub(super) type InventorySnapshot = (
     Sessions,
     Vec<(String, u64)>,
     Vec<codenomad_client::http::ChildSession>,
+    HashSet<(bool, String)>,
 );
 
 pub(super) async fn load(
@@ -121,12 +122,13 @@ pub(super) async fn load(
             scope = InventoryScope::Continue(&cursor);
         }
     }
+    let owned_dirs = super::families::owned_directory_keys(&project.path, &trees.trees);
     let (rows, children) = super::families::project(members, &project.path, &trees.trees, selected);
     let proofs: Vec<(String, u64)> = rows
         .iter()
         .filter_map(|row| Some((row.id.clone(), *id_epochs.get(&row.id)?)))
         .collect();
-    Ok(Some((Sessions { rows, next: None }, proofs, children)))
+    Ok(Some((Sessions { rows, next: None }, proofs, children, owned_dirs)))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -174,7 +176,7 @@ mod tests {
                 ];
                 request.reply(200, json!({"data":rows,"cursor":null})).await;
             });
-            let (sessions, _, children) =
+            let (sessions, _, children, _) =
                 load(&backend, &project, None, &reads, &cancelled, &epoch)
                     .await
                     .unwrap()

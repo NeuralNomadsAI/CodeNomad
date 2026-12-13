@@ -389,6 +389,16 @@ impl Ui {
         self.forms.iter().any(|f| self.is_own_form(f))
     }
 
+    pub(crate) fn has_own_or_global_input(&self) -> bool {
+        self.has_own_permissions()
+            || self.forms.iter().any(|f| {
+                matches!(
+                    f.owner,
+                    crate::agent_api::FormOwner::Session | crate::agent_api::FormOwner::Global(_)
+                )
+            })
+    }
+
     pub(crate) fn has_session_permission(&self, session_id: &str) -> bool {
         self.permissions
             .iter()

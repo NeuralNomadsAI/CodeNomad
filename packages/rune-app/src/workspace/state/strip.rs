@@ -1,21 +1,269 @@
+use super::catalogue::families::{exact_key, path_strictly_within};
+use super::idle_markers::{NestedLiveTab, TabScope};
 use super::{State, Tab, busy, close, close_blocked, new_tab, select};
 use crate::strings;
 use rune::El;
 use rune_theme_codenomad::tabs::TabKind;
+use std::collections::HashSet;
+
+pub(super) fn same_tab_host(left: &super::Entry, right: &super::Entry) -> bool {
+    let (Tab::Workspace(a), Tab::Workspace(b)) = (&left.saved, &right.saved) else {
+        return false;
+    };
+    if !super::same_backend(a, b) {
+        return false;
+    }
+    if a.backend_id.is_some() && a.server_id.is_none() {
+        return match (&left.binding, &right.binding) {
+            (Some(ba), Some(bb)) => ba.base == bb.base,
+            _ => false,
+        };
+    }
+    match (&left.binding, &right.binding) {
+        (Some(ba), Some(bb)) => ba.base == bb.base,
+        _ => true,
+    }
+}
+
+pub(super) fn matches_launcher(
+    target: &super::Entry,
+    launcher: Option<&crate::launcher::Launcher>,
+) -> bool {
+    let Tab::Workspace(w) = &target.saved else {
+        return false;
+    };
+    launcher.is_some_and(|l| {
+        if crate::launcher::matches_saved_backend(l, w) {
+            target
+                .binding
+                .as_ref()
+                .zip(l.connection.as_ref())
+                .is_none_or(|(b, c)| b.base == c.base)
+        } else {
+            w.backend_id.is_some()
+                && w.server_id.is_none()
+                && target
+                    .binding
+                    .as_ref()
+                    .zip(l.connection.as_ref())
+                    .is_some_and(|(b, c)| b.base == c.base)
+        }
+    })
+}
+
+pub(super) fn matches_launcher_host(target: &super::Entry, s: &State) -> bool {
+    matches_launcher(target, s.screen.launcher())
+}
+
+pub(super) fn entry_stopped(entry: &super::Entry, is_active: bool, s: &State) -> bool {
+    entry.project.as_ref().is_some_and(|project| {
+        if is_active {
+            s.files
+                .as_ref()
+                .is_some_and(|files| files.stopped && files.workspace_id() == project.id)
+                || s.agent
+                    .as_ref()
+                    .is_some_and(crate::agent::Ui::is_scope_missing)
+                || s.phase.workspace_dead()
+                || (!s.screen.is_launcher() && s.phase.unavailable_or_stopped())
+        } else {
+            entry
+                .cache
+                .as_ref()
+                .is_some_and(|cache| cache.is_unavailable_or_stopped(&project.id))
+        }
+    })
+}
+
+pub(super) fn build_tab_scope<'a>(
+    entries: &'a [super::Entry],
+    index: usize,
+    active_index: usize,
+    s: &'a State,
+    empty_listed: &'a HashSet<String>,
+) -> TabScope<'a> {
+    let entry = &entries[index];
+    let project_root = entry.project_root().and_then(exact_key);
+    let owned_directories = entry.project.as_ref().and_then(|project| {
+        entry
+            .owned_directories
+            .as_ref()
+            .filter(|(id, _)| id == &project.id)
+            .map(|(_, dirs)| dirs)
+    });
+    let auth_required = s
+        .screen
+        .launcher()
+        .is_some_and(|l| l.authentication_required);
+    #[cfg(target_arch = "wasm32")]
+    let pairing_blocked = crate::platform::pairing::required(s);
+    #[cfg(not(target_arch = "wasm32"))]
+    let pairing_blocked = false;
+    let mut self_roots: Vec<&(bool, String)> = Vec::new();
+    if let Some(root) = &project_root {
+        self_roots.push(root);
+    }
+    if let Some(owned) = owned_directories {
+        for dir in owned {
+            if project_root.as_ref() != Some(dir) {
+                self_roots.push(dir);
+            }
+        }
+    }
+    let mut nested_open_tabs: Vec<(bool, String)> = Vec::new();
+    let mut nested_live_tabs: Vec<NestedLiveTab<'a>> = Vec::new();
+    if !self_roots.is_empty() {
+        let dir_strictly_nested = |dir: &(bool, String)| {
+            self_roots.iter().any(|sr| path_strictly_within(dir, sr))
+                && !self_roots.iter().any(|sr| **sr == *dir)
+        };
+        for (j, other) in entries.iter().enumerate() {
+            if j == index || !same_tab_host(entry, other) {
+                continue;
+            }
+            let other_root = other.project_root().and_then(exact_key);
+            let same_project_id = entry
+                .project
+                .as_ref()
+                .zip(other.project.as_ref())
+                .is_some_and(|(a, b)| a.id == b.id);
+            if same_project_id || (other_root.is_some() && other_root == project_root) {
+                continue;
+            }
+            let other_owned = other.project.as_ref().and_then(|project| {
+                other
+                    .owned_directories
+                    .as_ref()
+                    .filter(|(id, _)| id == &project.id)
+                    .map(|(_, dirs)| dirs)
+            });
+            let other_root_nested = other_root.as_ref().is_some_and(&dir_strictly_nested);
+            let has_nested_owned = other_owned
+                .is_some_and(|dirs| dirs.iter().any(&dir_strictly_nested));
+            if !other_root_nested && !has_nested_owned {
+                continue;
+            }
+            let mut push_nested = |dir: (bool, String)| {
+                if !dir_strictly_nested(&dir)
+                    || nested_open_tabs.iter().any(|existing| *existing == dir)
+                {
+                    return;
+                }
+                nested_open_tabs.push(dir);
+            };
+            if let Some(or) = other_root {
+                push_nested(or);
+            }
+            if let Some(dirs) = other_owned {
+                for od in dirs {
+                    push_nested(od.clone());
+                }
+            }
+            if !other_root_nested {
+                continue;
+            }
+            let other_launcher_host = matches_launcher_host(other, s);
+            let other_stopped = entry_stopped(other, j == active_index, s);
+            let other_connected = if j == active_index {
+                s.screen
+                    .launcher()
+                    .is_some_and(|l| l.connection.is_some())
+            } else {
+                other.binding.is_some()
+            };
+            let other_live = other.project.is_some()
+                && other_connected
+                && !(other_launcher_host && (auth_required || pairing_blocked))
+                && !other_stopped;
+            if other_live {
+                let (other_active, active_has_own_input) = match &other.saved {
+                    Tab::Workspace(w) if j == active_index && !s.screen.is_launcher() => (
+                        w.active_session_id.as_deref(),
+                        s.agent
+                            .as_ref()
+                            .is_some_and(|a| a.has_own_permissions() || a.has_own_forms()),
+                    ),
+                    Tab::Workspace(w)
+                        if j != active_index
+                            && other
+                                .cache
+                                .as_ref()
+                                .is_some_and(|cache| !cache.is_launcher_visible()) =>
+                    {
+                        (
+                            w.active_session_id.as_deref(),
+                            other
+                                .cache
+                                .as_ref()
+                                .and_then(crate::workspace::cache::Cache::agent)
+                                .is_some_and(|a| a.has_own_permissions() || a.has_own_forms()),
+                        )
+                    }
+                    _ => (None, false),
+                };
+                nested_live_tabs.push(NestedLiveTab {
+                    tracker: &other.idle_markers,
+                    active_session: other_active,
+                    active_has_own_input,
+                });
+            }
+        }
+    }
+    let active_session = match &entry.saved {
+        Tab::Workspace(w) if index != active_index || !s.screen.is_launcher() => {
+            w.active_session_id.as_deref()
+        }
+        _ => None,
+    };
+    let (listed_sessions, linked_rows, backend) = if index == active_index {
+        let launcher = s.screen.launcher();
+        (
+            launcher.map_or(empty_listed, |l| &l.listed_sessions),
+            launcher.map_or(&[][..], |l| l.linked.rows.as_slice()),
+            entry
+                .binding
+                .as_ref()
+                .or_else(|| launcher.and_then(|l| l.connection.as_ref())),
+        )
+    } else {
+        let on_launcher_host = matches_launcher_host(entry, s);
+        (
+            &entry.listed_sessions,
+            entry.linked.rows.as_slice(),
+            entry.binding.as_ref().or_else(|| {
+                on_launcher_host
+                    .then(|| s.screen.launcher().and_then(|l| l.connection.as_ref()))
+                    .flatten()
+            }),
+        )
+    };
+    TabScope {
+        project_root,
+        owned_directories,
+        nested_open_tabs,
+        nested_live_tabs,
+        listed_sessions,
+        linked_rows,
+        active_session,
+        backend,
+        project_id: entry.project.as_ref().map(|p| p.id.as_str()),
+    }
+}
 
 fn fallback_status(
     entry: &super::Entry,
     clock: f64,
     keep_unseen: bool,
+    scope: &TabScope<'_>,
 ) -> Option<rune_theme_codenomad::tabs::Status> {
-    if entry.idle_markers.any_needs_input() {
+    if entry.idle_markers.any_needs_input_in_scope(scope) {
         Some(rune_theme_codenomad::tabs::Status::Permission)
-    } else if entry.idle_markers.any_working() {
+    } else if entry.idle_markers.any_working_in_scope(scope) {
         Some(rune_theme_codenomad::tabs::Status::Working)
     } else {
         entry
             .idle_markers
-            .tab_idle_visible(clock, keep_unseen)
+            .tab_idle_visible_in_scope(clock, keep_unseen, scope)
             .then_some(rune_theme_codenomad::tabs::Status::Idle)
     }
 }
@@ -72,34 +320,36 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         })
         .collect();
     let keep_unseen = crate::settings::keep_unseen_subagent_idle_status(s);
+    let empty_listed = HashSet::new();
     let tabs: Vec<_> = ui
         .entries
         .iter()
         .zip(&titles)
         .enumerate()
         .map(|(index, (entry, (title, help, kind)))| {
+            let scope = build_tab_scope(&ui.entries, index, ui.active, s, &empty_listed);
             rune_theme_codenomad::tabs::ProjectTab {
                 id: &entry.key,
                 title: title.as_str(),
                 help: *help,
                 kind: *kind,
                 status: if index == ui.active && !s.screen.is_launcher() {
-                    if entry.idle_markers.any_needs_input() {
+                    if entry.idle_markers.any_needs_input_in_scope(&scope) {
                         Some(rune_theme_codenomad::tabs::Status::Permission)
                     } else {
                         super::super::cache::status(&s.phase, s.agent.as_ref())
-                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen))
+                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen, &scope))
                     }
                 } else if let Some(cache) = &entry.cache {
-                    if entry.idle_markers.any_needs_input() {
+                    if entry.idle_markers.any_needs_input_in_scope(&scope) {
                         Some(rune_theme_codenomad::tabs::Status::Permission)
                     } else {
                         cache
                             .status()
-                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen))
+                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen, &scope))
                     }
                 } else {
-                    fallback_status(entry, ui.clock, keep_unseen)
+                    fallback_status(entry, ui.clock, keep_unseen, &scope)
                 },
                 // `close` ignores presses while busy; hiding the button for that instant
                 // would flicker the whole strip on every session switch.

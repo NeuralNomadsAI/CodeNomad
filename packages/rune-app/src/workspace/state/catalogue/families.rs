@@ -186,8 +186,39 @@ struct OwnedPaths {
     tree_prefixes: Vec<(bool, String)>,
 }
 
-fn exact_key(path: &str) -> Option<(bool, String)> {
+pub(in crate::workspace::state) fn exact_key(path: &str) -> Option<(bool, String)> {
     server_path_comparison_key(path).map(|key| (path.starts_with('/'), key.into_owned()))
+}
+
+pub(in crate::workspace::state) fn owned_directory_keys(
+    opened: &str,
+    trees: &[Worktree],
+) -> HashSet<(bool, String)> {
+    OwnedPaths::new(opened, trees).exact
+}
+
+pub(in crate::workspace::state) fn path_within_or_equal(
+    child: &(bool, String),
+    parent: &(bool, String),
+) -> bool {
+    if child.0 != parent.0 {
+        return false;
+    }
+    if child.1 == parent.1 {
+        return true;
+    }
+    if parent.0 && parent.1.is_empty() {
+        return child.1.starts_with('/');
+    }
+    child.1.starts_with(parent.1.as_str())
+        && child.1.as_bytes().get(parent.1.len()) == Some(&b'/')
+}
+
+pub(in crate::workspace::state) fn path_strictly_within(
+    child: &(bool, String),
+    parent: &(bool, String),
+) -> bool {
+    child.1 != parent.1 && path_within_or_equal(child, parent)
 }
 
 fn prefix_key(path: &str) -> Option<(bool, String)> {

@@ -1,7 +1,9 @@
+use super::super::catalogue::families::{exact_key, path_strictly_within};
+use super::super::strip::{entry_stopped, matches_launcher_host, same_tab_host};
 use super::super::{State, Tab, Tx, Ui};
 use super::hints::{
-    apply_hints, entry_knows_root, observe_bound_tab, spawn_active_hydration, spawn_parent_lookup,
-    spawn_pending_hydration,
+    apply_hints, entry_knows_root, observe_bound_tab, spawn_active_hydration,
+    spawn_owned_dirs_fetch, spawn_parent_lookup, spawn_pending_hydration,
 };
 use super::{
     ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS, ACTIVE_HYDRATION_MAX_BACKOFF_SECS, ActiveContinuation,
@@ -30,11 +32,38 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
         .screen
         .launcher()
         .is_some_and(|l| l.authentication_required);
+    #[cfg(target_arch = "wasm32")]
+    let pairing_blocked = crate::platform::pairing::required(s);
+    #[cfg(not(target_arch = "wasm32"))]
+    let pairing_blocked = false;
+    let roots: Vec<Option<(bool, String)>> = ui
+        .entries
+        .iter()
+        .map(|entry| entry.project_root().and_then(exact_key))
+        .collect();
+    let mut in_nested_pair = vec![false; ui.entries.len()];
+    for i in 0..ui.entries.len() {
+        let Some(root_i) = roots[i].as_ref() else {
+            continue;
+        };
+        for j in (i + 1)..ui.entries.len() {
+            let Some(root_j) = roots[j].as_ref() else {
+                continue;
+            };
+            if root_i != root_j
+                && same_tab_host(&ui.entries[i], &ui.entries[j])
+                && (path_strictly_within(root_j, root_i) || path_strictly_within(root_i, root_j))
+            {
+                in_nested_pair[i] = true;
+                in_nested_pair[j] = true;
+            }
+        }
+    }
     let mut viewed = None;
 
     for index in 0..ui.entries.len() {
         let is_active = index == active_index;
-        observe_bound_tab(&mut ui.entries[index], is_active, s, now, keep_unseen);
+        changed |= observe_bound_tab(&mut ui.entries[index], is_active, s, now, keep_unseen);
         if is_active {
             if let Some(agent) = s.agent.as_ref() {
                 changed |=
@@ -157,13 +186,22 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                             |sid| {
                                 if roots.contains(sid) {
                                     Some(None)
-                                } else if let (Some(conn), Some(proj)) = (conn_ref, proj_ref) {
+                                } else if let (Some(conn), Some(proj)) = (conn_ref, proj_ref)
+                                    && conn.client.session_directory(&proj.id, sid).is_some()
+                                {
                                     conn.session_parent_id(proj, sid).map(Some)
                                 } else {
                                     None
                                 }
                             },
                         );
+                        if let (Some(conn), Some(proj)) = (conn_ref, proj_ref) {
+                            for sid in &applied_snapshot.ids {
+                                if let Some(dir) = conn.client.session_directory(&proj.id, sid) {
+                                    changed |= entry.idle_markers.set_directory(sid, dir);
+                                }
+                            }
+                        }
                         entry.idle_markers.active_hydration_workspace =
                             Some(hydration.workspace_id);
                         if applied_snapshot.complete {
@@ -401,10 +439,6 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             }
         }
 
-        #[cfg(target_arch = "wasm32")]
-        let pairing_blocked = crate::platform::pairing::required(s);
-        #[cfg(not(target_arch = "wasm32"))]
-        let pairing_blocked = false;
         let auth_blocked = auth_required || pairing_blocked;
 
         // Drain parent lookup completion and launch next queued lookup if needed.
@@ -432,8 +466,13 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                                 [(child_id, directory, updated)],
                             );
                         }
-                        let keep_changed =
+                        let mut keep_changed =
                             !matches!(reply.outcome, ParentLookupOutcome::TransientFailure);
+                        if let Some(dir) = reply.directory {
+                            keep_changed |= ui.entries[index]
+                                .idle_markers
+                                .set_directory(&lookup.session_id, dir);
+                        }
                         if let Some(retry_at) = ui.entries[index].idle_markers.apply_parent_outcome(
                             &lookup.session_id,
                             reply.outcome,
@@ -464,7 +503,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
         }
         if !auth_blocked
             && ui.entries[index].idle_markers.parent_lookup.is_none()
-            && let (Some(backend), Some(project)) = (entry_backend, entry_project)
+            && let (Some(backend), Some(project)) = (entry_backend.as_ref(), entry_project.as_ref())
         {
             for _ in 0..2 {
                 if let Some(wake) = ui.entries[index].idle_markers.refill_pending_parents(now) {
@@ -514,15 +553,79 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             }
         }
 
-        let (visible, wake_deadline) = ui.entries[index]
-            .idle_markers
-            .idle_presentation(now, keep_unseen);
-        if let Some(deadline) = wake_deadline {
-            tx.wake_at(deadline);
+        // Drain and launch lightweight `/worktrees` fetch for `owned_directories` on any tab
+        // (active, inactive, collapsed sidebar, or wasm32/mobile) that participates in a nested
+        // tab pair or observes a session outside its own root directory.
+        if let Some(fetch) = ui.entries[index].idle_markers.owned_dirs_fetch.take() {
+            let still_current = entry_project
+                .as_ref()
+                .is_some_and(|p| p.id == fetch.workspace_id)
+                && ui.entries[index].idle_markers.owned_dirs_generation == fetch.generation;
+            match fetch.reply.try_recv() {
+                Ok(Some(dirs)) if still_current => {
+                    ui.entries[index].owned_directories = Some((fetch.workspace_id, dirs));
+                    ui.entries[index].idle_markers.owned_dirs_retry_after = None;
+                    ui.entries[index].idle_markers.owned_dirs_retry_backoff = 0.0;
+                    changed = true;
+                }
+                Ok(None) | Err(TryRecvError::Closed) if still_current => {
+                    let backoff = if ui.entries[index].idle_markers.owned_dirs_retry_backoff > 0.0 {
+                        (ui.entries[index].idle_markers.owned_dirs_retry_backoff * 2.0)
+                            .min(ACTIVE_HYDRATION_MAX_BACKOFF_SECS)
+                    } else {
+                        ACTIVE_HYDRATION_INITIAL_BACKOFF_SECS
+                    };
+                    let retry_at = now + backoff;
+                    ui.entries[index].idle_markers.owned_dirs_retry_backoff = backoff;
+                    ui.entries[index].idle_markers.owned_dirs_retry_after = Some(retry_at);
+                    tx.wake_at(retry_at);
+                }
+                Err(TryRecvError::Empty) if still_current => {
+                    ui.entries[index].idle_markers.owned_dirs_fetch = Some(fetch);
+                }
+                _ => {}
+            }
         }
-        if ui.entries[index].idle_markers.last_visible != visible {
-            ui.entries[index].idle_markers.last_visible = visible;
-            changed = true;
+        let has_current_owned = entry_project.as_ref().is_some_and(|p| {
+            ui.entries[index]
+                .owned_directories
+                .as_ref()
+                .is_some_and(|(id, _)| id == &p.id)
+        });
+        let on_launcher_host = matches_launcher_host(&ui.entries[index], s);
+        let owned_dirs_backend = ui.entries[index]
+            .binding
+            .clone()
+            .or_else(|| on_launcher_host.then(|| shared_conn.clone()).flatten());
+        if !has_current_owned
+            && ui.entries[index].idle_markers.owned_dirs_fetch.is_none()
+            && !(is_active && ui.entries[index].catalogue.request.is_some())
+            && !(on_launcher_host && (auth_required || pairing_blocked))
+            && !entry_stopped(&ui.entries[index], is_active, s)
+            && let (Some(backend), Some(project)) =
+                (owned_dirs_backend.as_ref(), entry_project.as_ref())
+            && (in_nested_pair[index]
+                || ui.entries[index]
+                    .idle_markers
+                    .has_foreign_directory_marker(
+                        roots[index].as_ref(),
+                        Some(backend),
+                        Some(project.id.as_str()),
+                    ))
+        {
+            if let Some(retry_at) = ui.entries[index].idle_markers.owned_dirs_retry_after
+                && now < retry_at
+            {
+                tx.wake_at(retry_at);
+            } else {
+                let generation = ui.entries[index].idle_markers.owned_dirs_generation;
+                ui.entries[index].idle_markers.owned_dirs_fetch = Some(spawn_owned_dirs_fetch(
+                    s,
+                    backend.clone(),
+                    project.clone(),
+                    generation,
+                ));
+            }
         }
     }
     if let Some(session) = viewed {
@@ -538,5 +641,48 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
         }
         changed |= s.notifications.read_session(&session);
     }
+    changed |= refresh_idle_presentation_in(s, ui, now, tx);
+    changed
+}
+
+fn refresh_idle_presentation_in(s: &State, ui: &mut Ui, now: f64, tx: &mut Tx) -> bool {
+    let keep_unseen = settings::keep_unseen_subagent_idle_status(s);
+    let active_index = ui.active;
+    let empty_listed = HashSet::new();
+    let mut changed = false;
+    for index in 0..ui.entries.len() {
+        let (visible, wake_deadline) = {
+            let scope = super::super::strip::build_tab_scope(
+                &ui.entries,
+                index,
+                active_index,
+                s,
+                &empty_listed,
+            );
+            ui.entries[index]
+                .idle_markers
+                .idle_presentation_in_scope(now, keep_unseen, &scope)
+        };
+        if let Some(deadline) = wake_deadline {
+            tx.wake_at(deadline);
+        }
+        if ui.entries[index].idle_markers.last_visible != visible {
+            ui.entries[index].idle_markers.last_visible = visible;
+            changed = true;
+        }
+    }
+    changed
+}
+
+pub(in crate::workspace::state) fn refresh_idle_presentation(
+    s: &mut State,
+    now: f64,
+    tx: &mut Tx,
+) -> bool {
+    let Some(mut ui) = s.workspace.take() else {
+        return false;
+    };
+    let changed = refresh_idle_presentation_in(s, &mut ui, now, tx);
+    s.workspace = Some(ui);
     changed
 }

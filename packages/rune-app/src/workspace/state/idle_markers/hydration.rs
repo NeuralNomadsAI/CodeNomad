@@ -39,6 +39,7 @@ impl Tracker {
         cleared
     }
 
+    #[cfg(test)]
     /// Evaluates Solid `getInstanceStatusPresentation` idle eligibility and wake deadline.
     pub(in crate::workspace::state) fn idle_presentation(
         &self,
@@ -105,12 +106,53 @@ impl Tracker {
         status
     }
 
+    #[cfg(test)]
     pub(in crate::workspace::state) fn tab_idle_visible(
         &self,
         now: f64,
         keep_unseen_subagent_idle_status: bool,
     ) -> bool {
         self.idle_presentation(now, keep_unseen_subagent_idle_status)
+            .0
+    }
+
+    pub(in crate::workspace::state) fn idle_presentation_in_scope(
+        &self,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+        scope: &super::TabScope<'_>,
+    ) -> (bool, Option<f64>) {
+        let mut last_deadline: Option<f64> = None;
+        for (id, marker) in &self.sessions {
+            if !marker.parent_known || marker.working {
+                continue;
+            }
+            let Some(idle_since) = marker.idle_since else {
+                continue;
+            };
+            if !self.session_in_tab_scope(id, scope, false) {
+                continue;
+            }
+            if marker.parent_id.is_some() && !keep_unseen_subagent_idle_status {
+                let deadline = idle_since + IDLE_STATUS_VISIBILITY_SECS;
+                if deadline > now {
+                    last_deadline = Some(last_deadline.map_or(deadline, |prev| prev.max(deadline)));
+                }
+            } else {
+                // Indefinite idle marker (root session or kept subagent): no expiry wake needed.
+                return (true, None);
+            }
+        }
+        (last_deadline.is_some(), last_deadline)
+    }
+
+    pub(in crate::workspace::state) fn tab_idle_visible_in_scope(
+        &self,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+        scope: &super::TabScope<'_>,
+    ) -> bool {
+        self.idle_presentation_in_scope(now, keep_unseen_subagent_idle_status, scope)
             .0
     }
 
