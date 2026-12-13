@@ -188,3 +188,30 @@ it("a blocked coordinator interrupts its assigned workers", async () => {
     assert.ok(h.interruptedSessions.includes("ses_worker"))
   } finally { await h.dispose() }
 })
+
+it("failed one-shot delivery wakes the parent and a rejected resume keeps its subtree paused", async () => {
+  let refuse = false
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, failPrompt: () => refuse })
+  try {
+    const root = await h.callRpc("create", { title: "Root", objective: "Check" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "One shot", objective: "Check", schedules: [
+      { id: "once", enabled: true, name: "Once", kind: "mission", trigger: { type: "at", at: "2030-01-01T00:00:00Z" } },
+    ] })
+    await Effect.runPromise(h.idleHooks[0]!({ sessionID: root.sessionID, background: [] }))
+    refuse = true
+    const tick = await h.callTool("codenomad_mission_tick", { missionID: child.id, scheduleID: "once" }, child.sessionID)
+    assert.equal(tick.outcome, "failed")
+    const after = (await h.callRpc("document", { missionID: root.id })).mission
+    assert.equal(after.nodes[0].status, "failed")
+    assert.equal(after.autonomy.turns, 1)
+    refuse = false
+    const other = await h.callRpc("create", { parentID: root.id, title: "Other", objective: "Check" })
+    await h.emitSessionEvent("session.execution.interrupted", { sessionID: other.sessionID, reason: "user" })
+    await waitUntil(() => [...h.storageData.values()].some(d => (d as any)?.id === root.id && (d as any).nodes[1]?.status === "blocked"))
+    await h.callRpc("control", { missionID: root.id, action: "pause" })
+    refuse = true
+    await assert.rejects(h.callRpc("control", { missionID: root.id, action: "resume" }))
+    assert.equal((await h.callRpc("document", { missionID: child.id })).mission.status, "paused")
+    assert.equal((await h.callRpc("document", { missionID: other.id })).mission.status, "paused")
+  } finally { await h.dispose() }
+})

@@ -19,6 +19,7 @@ export interface ScheduleTickContext {
   readonly now: () => number
   readonly emit: (doc: Pick<MissionDocV3, "id" | "rootID" | "revision">) => void
   readonly onGoalArmed?: (missionID: string) => void
+  readonly syncParent?: (child: MissionDocV3) => Promise<void>
   /** Readies the coordinator before a launch (an earlier sub-Mission gets its root conversation). */
   readonly prepareLaunch?: (mission: MissionDocV3) => Promise<MissionDocV3>
   readonly eventDeps?: EventEvaluatorDeps
@@ -68,7 +69,7 @@ export function isScheduledPass(mission: MissionDocV3): boolean {
  * or takes the pass outcome once no schedule remains enabled.
  */
 export async function closeIdlePass(
-  ctx: Pick<ScheduleTickContext, "store" | "native" | "emit">, mission: MissionDocV3, end: IdlePassEnd, ts: number,
+  ctx: Pick<ScheduleTickContext, "store" | "native" | "emit" | "syncParent">, mission: MissionDocV3, end: IdlePassEnd, ts: number,
 ): Promise<MissionDocV3> {
   const closed = await ctx.store.update(mission.id, undefined, cur => ({
     ...cur, status: cur.schedules.some(s => s.enabled) ? "idle" : end.status,
@@ -76,6 +77,7 @@ export async function closeIdlePass(
   }))
   await ctx.native.clearGoal(closed)
   ctx.emit(closed)
+  if (closed.parentID) await ctx.syncParent?.({ ...closed, status: end.status })
   return closed
 }
 
@@ -86,7 +88,7 @@ export async function closeIdlePass(
  * The caller holds the Mission's lifecycle lock and passes the Mission as just read under it.
  */
 export async function settleIdlePassLocked(
-  ctx: Pick<ScheduleTickContext, "store" | "native" | "emit">, mission: MissionDocV3, ts: number,
+  ctx: Pick<ScheduleTickContext, "store" | "native" | "emit" | "syncParent">, mission: MissionDocV3, ts: number,
 ): Promise<MissionDocV3 | undefined> {
   if (mission.autonomy || mission.status !== "running" || !mission.sessionID || !isScheduledPass(mission)) return undefined
   // A launch migrated from v2 can be running without a running record; any idle time then ends it.
@@ -107,7 +109,7 @@ export async function settleIdlePassLocked(
  * and a programmed Mission waits for its next launch. Only that launch's run is closed, and its schedule records it.
  */
 export function failUndeliveredLaunch(
-  ctx: Pick<ScheduleTickContext, "store" | "native" | "emit">, missionID: string, runID: string | undefined, ts: number,
+  ctx: Pick<ScheduleTickContext, "store" | "native" | "emit" | "syncParent">, missionID: string, runID: string | undefined, ts: number,
   scheduleID?: string,
 ): Promise<void> {
   return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
@@ -276,6 +278,7 @@ async function runScheduleTickLocked(
     const armed = await ctx.native.armGoal(transitioned)
     if (armed.armed) ctx.onGoalArmed?.(armed.mission.id)
     ctx.emit(armed.mission)
+    if (armed.mission.parentID) await ctx.syncParent?.(armed.mission)
     return { kind: "fired" as const, mission: armed.mission, armed: armed.armed }
   })
   if (transition.kind === "skipped") {

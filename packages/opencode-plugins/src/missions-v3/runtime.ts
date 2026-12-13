@@ -144,7 +144,7 @@ export class MissionRuntimeV3 {
     this.signal = options.signal
     this.native = new MissionNativeBridge(ctx, store, this.now, this.signal)
     this.autonomy = new MissionAutonomy(ctx, store, this.native, this.now, doc => this.emit(doc),
-      id => this.controlMission(id, "pause", { suspended: true }), this.signal)
+      id => this.controlMission(id, "pause", { suspended: true }), child => this.syncParentNode(child, this.now()), this.signal)
   }
 
   private isAborted(): boolean {
@@ -587,8 +587,8 @@ export class MissionRuntimeV3 {
 
   handleScheduleTick(missionID: string, scheduleID: string): Promise<ScheduleTickResult> {
     return runScheduleTick({
-      directory: this.ctx.location.directory, store: this.store, native: this.native,
-      now: this.now, emit: doc => this.emit(doc),
+      directory: this.ctx.location.directory, ...this.passContext,
+      now: this.now,
       onGoalArmed: id => { this.armedInThisProcess.add(id) },
       prepareLaunch: doc => withMissionLifecycleLock(this.store.projectToken, doc.id, async () => {
         const latest = await this.store.get(doc.id)
@@ -695,6 +695,7 @@ export class MissionRuntimeV3 {
         await withMissionLifecycleLock(this.store.projectToken, node.id, async () => {
           const latest = await this.store.get(node.id)
           if (!latest || latest.status !== "paused") return
+          if (node.id !== missionID && latest.parentID && (await this.store.get(latest.parentID))?.status === "paused") return
           const nextStatus: MissionStatus = !latest.runs.some(r => r.status === "running") && latest.schedules.some(s => s.enabled) ? "idle" : "running"
           let updated = await this.store.update(latest.id, undefined, cur => ({ ...cur, status: nextStatus,
             ...(cur.autonomy ? { autonomy: { ...newPass(ts, cur.autonomy.tokenBudget), turns: cur.autonomy.turns,
@@ -720,6 +721,7 @@ export class MissionRuntimeV3 {
           }
           await this.syncParentNode(updated, ts)
           this.emit(updated)
+          if (updated.status === "paused") throw new MissionStoreError("invalid", "Coordinator resume was not delivered")
         })
       }
       return { affectedIDs: treeTopDown.map(d => d.id), mission: await this.store.get(missionID) }
@@ -791,7 +793,8 @@ export class MissionRuntimeV3 {
   }
 
   private get passContext() {
-    return { store: this.store, native: this.native, emit: (doc: Pick<MissionDocV3, "id" | "rootID" | "revision">) => this.emit(doc) }
+    return { store: this.store, native: this.native, emit: (doc: Pick<MissionDocV3, "id" | "rootID" | "revision">) => this.emit(doc),
+      syncParent: (child: MissionDocV3) => this.syncParentNode(child, this.now()) }
   }
 
   private async applyGoalChangeLocked(

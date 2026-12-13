@@ -36,6 +36,7 @@ export class MissionAutonomy {
     private readonly now: () => number,
     private readonly emit: (doc: MissionDocV3) => void,
     private readonly pauseTree: (id: string) => Promise<unknown>,
+    private readonly syncParent: (child: MissionDocV3) => Promise<void>,
     private readonly signal?: AbortSignal,
   ) {
     signal?.addEventListener("abort", () => {
@@ -86,9 +87,7 @@ export class MissionAutonomy {
       // The caller holds this Mission's lock. Descendant controls may call back into it.
       void this.pauseTree(updated.id).catch(error => console.warn("Mission pause cascade failed", error))
     }
-    if (updated.parentID && updated.autoReport && status === "paused") {
-      await this.childChanged(updated.parentID)
-    }
+    if (updated.parentID && status === "paused") await this.syncParent(updated)
     return updated
   }
 
