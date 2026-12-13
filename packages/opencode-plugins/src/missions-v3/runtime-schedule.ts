@@ -1,5 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
-import { hasFutureLaunch, isScheduledPass, newPass } from "./autonomy"
+import { activeRun, hasFutureLaunch, isScheduledPass, newPass } from "./autonomy"
 export { isScheduledPass }
 import { evaluateConditions, type EventEvaluatorDeps } from "./events"
 import { MISSION_GOAL_RESTART_REASON, buildOpeningPrompt, isRestartResumable, type MissionNativeBridge } from "./runtime-helpers"
@@ -66,14 +66,17 @@ export function idlePassEnd(mission: MissionDocV3, goal: Goal.State | null): Idl
 export async function closeIdlePass(
   ctx: Pick<ScheduleTickContext, "store" | "native" | "emit" | "syncParent">, mission: MissionDocV3, end: IdlePassEnd, ts: number,
 ): Promise<MissionDocV3> {
-  const closed = await ctx.store.update(mission.id, undefined, cur => ({
-    ...cur, status: cur.schedules.some(s => s.enabled) ? "idle" : end.status,
-    ...(cur.autonomy ? (() => {
-      const { waiting: _w, retryAt: _r, backgroundAt: _b, ...state } = cur.autonomy
-      return { autonomy: { ...state, phase: end.status === "failed" ? "error" as const : "finished" as const, since: ts } }
-    })() : {}),
-    runs: cur.runs.map((r, idx) => (idx === cur.runs.length - 1 && r.status === "running" ? { ...r, ...end, endedAt: ts } : r)),
-  }))
+  const closed = await ctx.store.update(mission.id, undefined, cur => {
+    const targetRunID = activeRun(cur)?.id
+    return {
+      ...cur, status: cur.schedules.some(s => s.enabled) ? "idle" : end.status,
+      ...(cur.autonomy ? (() => {
+        const { waiting: _w, retryAt: _r, backgroundAt: _b, pendingPrompt: _p, ...state } = cur.autonomy
+        return { autonomy: { ...state, phase: end.status === "failed" ? "error" as const : "finished" as const, since: ts } }
+      })() : {}),
+      runs: cur.runs.map(r => (r.status === "running" && (targetRunID === undefined || r.id === targetRunID) ? { ...r, ...end, endedAt: ts } : r)),
+    }
+  })
   await ctx.native.clearGoal(closed)
   ctx.emit(closed)
   if (closed.parentID) await ctx.syncParent?.({ ...closed, status: end.status })
@@ -104,26 +107,25 @@ export async function settleIdlePassLocked(
 }
 
 /**
- * Clears `autonomy.since` when a launch's opening prompt was interrupted by plugin disposal, so an in-process
- * replacement plugin reconciles and wakes the pass instead of assuming the disposed instance still owns it.
+ * Clears `autonomy.since` and stores the undelivered opening prompt when plugin disposal interrupts a launch, so an
+ * in-process replacement plugin reconciles and delivers the original prompt instead of stranding or losing it.
  */
 export function markLaunchPending(
-  ctx: Pick<ScheduleTickContext, "store">, missionID: string, runID: string | undefined,
+  ctx: Pick<ScheduleTickContext, "store">, missionID: string, runID: string | undefined, promptText: string,
 ): Promise<void> {
   return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
     const current = await ctx.store.get(missionID)
-    const run = current?.runs.at(-1)
+    const run = current ? (runID !== undefined ? current.runs.find(r => r.id === runID && r.status === "running") : activeRun(current)) : undefined
     if (
       current?.status !== "running"
       || !current.autonomy
       || current.autonomy.phase !== "working"
       || current.autonomy.turns !== 0
-      || run?.status !== "running"
-      || (runID !== undefined && run.id !== runID)
+      || !run
     ) return
     await ctx.store.update(missionID, undefined, cur =>
-      cur.status === "running" && cur.autonomy?.phase === "working" && cur.autonomy.turns === 0 && cur.runs.at(-1)?.id === run.id
-        ? { ...cur, autonomy: { ...cur.autonomy, since: 0 } }
+      cur.status === "running" && cur.autonomy?.phase === "working" && cur.autonomy.turns === 0 && activeRun(cur)?.id === run.id
+        ? { ...cur, autonomy: { ...cur.autonomy, since: 0, pendingPrompt: promptText } }
         : cur,
     )
   })
@@ -137,12 +139,10 @@ export function failUndeliveredLaunch(
   ctx: Pick<ScheduleTickContext, "store" | "native" | "emit" | "syncParent">, missionID: string, runID: string | undefined, ts: number,
   scheduleID?: string,
 ): Promise<void> {
-  if (ctx.native.isAborted()) return Promise.resolve()
   return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
-    if (ctx.native.isAborted()) return
     const current = await ctx.store.get(missionID)
-    const run = current?.runs.at(-1)
-    if (current?.status !== "running" || run?.status !== "running" || (runID !== undefined && run.id !== runID)) return
+    const run = current ? (runID !== undefined ? current.runs.find(r => r.id === runID && r.status === "running") : activeRun(current)) : undefined
+    if (current?.status !== "running" || !run) return
     const marked = scheduleID === undefined ? current : await ctx.store.update(missionID, undefined, cur => ({
       ...cur, schedules: cur.schedules.map(s => (s.id === scheduleID ? { ...s, lastOutcome: "failed" as const } : s)),
     }))
@@ -325,7 +325,7 @@ async function runScheduleTickLocked(
     // nothing delivered fails at once.
     if (!(await ctx.native.promptSession(mission.sessionID, text)) && !transition.armed) {
       if (ctx.native.isAborted()) {
-        await markLaunchPending(ctx, mission.id, runID)
+        await markLaunchPending(ctx, mission.id, runID, text)
         return { outcome: "fired", runID }
       }
       await failUndeliveredLaunch(ctx, mission.id, runID, ctx.now(), scheduleID)

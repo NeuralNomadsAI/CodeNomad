@@ -432,7 +432,9 @@ it("disposing the plugin mid-wake or mid-launch leaves a running scheduled pass 
     })
     try {
       const m = await h.callRpc("create", { title: `Abort ${stage}`, objective: "Check", schedules: [
-        { id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
+        stage === "launch"
+          ? { id: "check", enabled: true, name: "Check", kind: "prompt", prompt: "Check staging logs", trigger: { type: "every", every: "1 hour" } }
+          : { id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
       ] })
       if (stage === "launch") {
         const ticking = h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "check" }, m.sessionID)
@@ -443,6 +445,7 @@ it("disposing the plugin mid-wake or mid-launch leaves a running scheduled pass 
         assert.equal(stored.status, "running")
         assert.equal(stored.autonomy.phase, "working")
         assert.equal(stored.autonomy.since, 0)
+        assert.equal(stored.autonomy.pendingPrompt, "Check staging logs")
         assert.equal(stored.runs.at(-1).status, "running")
         assert.equal(stored.schedules[0].lastOutcome, "fired")
       } else {
@@ -467,14 +470,20 @@ it("disposing the plugin mid-wake or mid-launch leaves a running scheduled pass 
       try {
         await waitUntil(() => replacement.prompts.length === 1)
         const recovered = (await replacement.callRpc("document", { missionID: m.id })).mission
-        assert.equal(recovered.autonomy.turns, 1, `stage=${stage}`)
+        if (stage === "launch") {
+          assert.equal(replacement.prompts[0].text, "Check staging logs")
+          assert.equal(recovered.autonomy.turns, 0)
+          assert.equal(recovered.autonomy.pendingPrompt, undefined)
+        } else {
+          assert.equal(recovered.autonomy.turns, 1, `stage=${stage}`)
+        }
         assert.equal(recovered.autonomy.stalls, 0, `stage=${stage}`)
       } finally { await replacement.dispose() }
     } finally { await h.dispose() }
   }
 })
 
-it("disposing the plugin mid-resume restores the paused parent without mutating descendants", async () => {
+it("disposing the plugin mid-resume restores the paused parent without mutating descendants or leaking Automations", async () => {
   let hangResume = false
   let entered = false
   const h = await createMockPluginHarness({
@@ -487,9 +496,12 @@ it("disposing the plugin mid-resume restores the paused parent without mutating 
     },
   })
   try {
-    const root = await h.callRpc("create", { title: "Root", objective: "Check" })
+    const root = await h.callRpc("create", { title: "Root", objective: "Check", start: true, schedules: [
+      { id: "check", enabled: true, name: "Check", kind: "mission", trigger: { type: "every", every: "1 hour" } },
+    ] })
     const child = await h.callRpc("create", { parentID: root.id, title: "Child", objective: "Check" })
     await h.callRpc("control", { missionID: root.id, action: "pause" })
+    assert.equal(h.automations.size, 0)
     hangResume = true
     const resuming = h.callRpc("control", { missionID: root.id, action: "resume" })
     await waitUntil(() => entered)
@@ -501,5 +513,81 @@ it("disposing the plugin mid-resume restores the paused parent without mutating 
     assert.equal(storedRoot.autonomy.phase, "interrupted")
     assert.equal(storedChild.status, "paused")
     assert.equal(storedChild.autonomy.phase, "interrupted")
+    assert.equal(h.automations.size, 0)
+  } finally { await h.dispose() }
+})
+
+it("closes the coordinator run even when an overlapping shell run completed after it", async () => {
+  let finishShell!: () => void
+  const shellDone = new Promise<{ exitCode: number; output: string }>(resolve => {
+    finishShell = () => resolve({ exitCode: 0, output: "ok" })
+  })
+  const h = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    runShell: () => shellDone,
+  })
+  const read = async (id: string) => (await h.callRpc("document", { missionID: id })).mission
+  try {
+    const m = await h.callRpc("create", { title: "Mixed", objective: "Check", schedules: [
+      { id: "sh", enabled: true, name: "Shell", kind: "shell", command: "echo ok", trigger: { type: "every", every: "1 hour" } },
+      { id: "ms", enabled: true, name: "Mission", kind: "mission", trigger: { type: "every", every: "1 day" } },
+    ] })
+    const shellTick = h.callTool("codenomad_mission_tick", { missionID: m.id, scheduleID: "sh" }, m.sessionID)
+    await h.callRpc("control", { missionID: m.id, action: "start" })
+    finishShell()
+    await shellTick
+    const beforeFail = await read(m.id)
+    assert.equal(beforeFail.runs.length, 2)
+    assert.equal(beforeFail.runs[0].status, "running")
+    assert.equal(beforeFail.runs[1].status, "completed")
+    await h.emitSessionEvent("session.execution.failed", { sessionID: m.sessionID, error: { status: 400, type: "invalid_request_error", message: "Rejected" } })
+    const stored = () => [...h.storageData.values()].find(d => (d as any)?.id === m.id) as any
+    await waitUntil(() => stored()?.status === "idle")
+    const afterFail = await read(m.id)
+    assert.equal(afterFail.runs[0].status, "failed")
+    assert.equal(afterFail.runs[0].summary, "Rejected")
+    assert.ok(afterFail.runs[0].endedAt)
+    assert.equal(afterFail.runs[1].status, "completed")
+  } finally { await h.dispose() }
+})
+
+it("recovers from a transient storage write error after quota retry delivery when idle arrives", async () => {
+  let failWrite = false
+  let now = Date.now()
+  const h = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    now: () => now,
+    failStorageSet: () => failWrite,
+  })
+  const read = async (id: string) => (await h.callRpc("document", { missionID: id })).mission
+  try {
+    const m = await h.callRpc("create", { title: "Quota", objective: "Check" })
+    await h.emitSessionEvent("session.execution.failed", { sessionID: m.sessionID, error: { status: 429, type: "provider.quota", message: "Busy" } })
+    const stored = () => [...h.storageData.values()].find(d => (d as any)?.id === m.id) as any
+    await waitUntil(() => stored()?.autonomy?.phase === "quota")
+    // Force an immediate cooldown timer on a replacement harness, then fail the post-synthetic save.
+    stored().autonomy.retryAt = now - 1
+    await h.dispose()
+    const reloaded = await createMockPluginHarness({
+      autonomous: true,
+      storageData: h.storageData,
+      sessions: h.sessions,
+      now: () => now,
+      failStorageSet: () => failWrite,
+    })
+    try {
+      failWrite = true
+      await waitUntil(() => reloaded.prompts.length === 1)
+      // Give the rejected save a tick to settle; persisted state stays in quota.
+      await new Promise(resolve => setTimeout(resolve, 25))
+      assert.equal((await reloaded.callRpc("document", { missionID: m.id })).mission.autonomy.phase, "quota")
+      failWrite = false
+      await Effect.runPromise(reloaded.idleHooks[0]!({ sessionID: m.sessionID, background: [] }))
+      const after = (await reloaded.callRpc("document", { missionID: m.id })).mission
+      assert.equal(after.autonomy.phase, "working")
+      assert.equal(reloaded.prompts.length, 2)
+    } finally { await reloaded.dispose() }
   } finally { await h.dispose() }
 })

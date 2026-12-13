@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import type { Plugin } from "@opencode/plugin/effect"
 import type { MissionNativeBridge } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
-import { MISSION_SUMMARY_MAX, trimText, type Autonomy, type MissionDocV3 } from "./schema"
+import { MISSION_SUMMARY_MAX, trimText, type Autonomy, type MissionDocV3, type MissionRunV3 } from "./schema"
 import type { MissionStoreV3 } from "./store"
 
 const STALLED_PASS_SUMMARY = "Stopped after five turns without task progress"
@@ -17,10 +17,18 @@ export function newPass(now: number, tokenBudget?: number): Autonomy {
     ...(tokenBudget === undefined ? {} : { tokenBudget }) }
 }
 
+/** The latest running run record, even if a completed shell schedule appended after it. */
+export function activeRun(doc: MissionDocV3): MissionRunV3 | undefined {
+  for (let i = doc.runs.length - 1; i >= 0; i--) {
+    if (doc.runs[i]!.status === "running") return doc.runs[i]
+  }
+  return undefined
+}
+
 /** A running scheduled pass, by its record, even when its last schedule was disabled meanwhile. */
 export function isScheduledPass(mission: MissionDocV3): boolean {
-  const run = mission.runs.at(-1)
-  return mission.schedules.some(s => s.enabled) || (run?.status === "running" && run.trigger === "schedule")
+  const run = activeRun(mission)
+  return mission.schedules.some(s => s.enabled) || run?.trigger === "schedule"
 }
 
 // Neither a new timestamp nor a differently worded progress message proves progress.
@@ -74,7 +82,7 @@ export class MissionAutonomy {
     while (node && !visited.has(node.id)) {
       visited.add(node.id)
       if (node.autonomy?.phase === "budget") throw new MissionBudgetExhausted("Mission token budget exhausted")
-      if (node.autonomy && node.status === "running") accounts.set(node.id, node.runs.at(-1)?.id)
+      if (node.autonomy && node.status === "running") accounts.set(node.id, activeRun(node)?.id)
       const parent: string | null = node.parentID
       node = parent ? docs.find(d => d.id === parent) : undefined
     }
@@ -95,8 +103,9 @@ export class MissionAutonomy {
   }
 
   private async save(doc: MissionDocV3, autonomy: Autonomy, status = doc.status) {
+    const runID = activeRun(doc)?.id
     let updated = await this.store.update(doc.id, undefined, cur => {
-      if (cur.status !== doc.status || cur.sessionID !== doc.sessionID || cur.runs.at(-1)?.id !== doc.runs.at(-1)?.id) {
+      if (cur.status !== doc.status || cur.sessionID !== doc.sessionID || activeRun(cur)?.id !== runID) {
         throw new Error("Mission pass changed")
       }
       return { ...cur, status, autonomy }
@@ -120,17 +129,18 @@ export class MissionAutonomy {
   }
 
   private async suspend(doc: MissionDocV3, phase: Autonomy["phase"]) {
-    const { waiting, retryAt, backgroundAt, ...state } = doc.autonomy!
+    const { waiting, retryAt, backgroundAt, pendingPrompt, ...state } = doc.autonomy!
     return this.save(doc, { ...state, phase, since: this.now() }, "paused")
   }
 
   private async closeFailedPass(doc: MissionDocV3, phase: Autonomy["phase"], summary: string) {
     const ts = this.now()
-    const { waiting, retryAt, backgroundAt, ...state } = doc.autonomy!
+    const { waiting, retryAt, backgroundAt, pendingPrompt, ...state } = doc.autonomy!
     const endSummary = trimText(summary, MISSION_SUMMARY_MAX)
+    const runID = activeRun(doc)?.id
     let runningTaskSessions: string[] = []
     let updated = await this.store.update(doc.id, undefined, cur => {
-      if (cur.status !== doc.status || cur.sessionID !== doc.sessionID || cur.runs.at(-1)?.id !== doc.runs.at(-1)?.id) {
+      if (cur.status !== doc.status || cur.sessionID !== doc.sessionID || activeRun(cur)?.id !== runID) {
         throw new Error("Mission pass changed")
       }
       runningTaskSessions = cur.nodes
@@ -141,8 +151,8 @@ export class MissionAutonomy {
         status: cur.schedules.some(s => s.enabled) ? "idle" as const : "failed" as const,
         autonomy: { ...state, phase, since: ts },
         nodes: cur.nodes.map(n => (n.kind === "task" && n.status === "running" ? { ...n, status: "cancelled" as const, updatedAt: ts } : n)),
-        runs: cur.runs.map((r, idx) =>
-          idx === cur.runs.length - 1 && r.status === "running"
+        runs: cur.runs.map(r =>
+          r.status === "running" && (runID === undefined || r.id === runID)
             ? { ...r, status: "failed" as const, endedAt: ts, ...(endSummary ? { summary: endSummary } : {}) }
             : r,
         ),
@@ -159,21 +169,22 @@ export class MissionAutonomy {
     return isScheduledPass(doc) ? this.closeFailedPass(doc, phase, summary) : this.suspend(doc, phase)
   }
 
-  private async wake(doc: MissionDocV3, text: string) {
+  private async wake(doc: MissionDocV3, text: string, options: { countTurn?: boolean; onSent?: () => void } = {}) {
     if (!doc.sessionID || this.signal?.aborted || doc.status !== "running") return
     const live = await this.native.readGoal(doc.sessionID)
     if (this.signal?.aborted) return
     if (live === "unavailable" || live?.status === "active") return this.suspend(doc, "blocked")
-    const { waiting, retryAt, backgroundAt, ...state } = doc.autonomy!
-    const nextTurn = state.turns + 1
+    const { waiting, retryAt, backgroundAt, pendingPrompt, ...state } = doc.autonomy!
+    const nextTurn = options.countTurn === false ? state.turns : state.turns + 1
     await this.native.applyExecution(doc.sessionID, doc.profiles?.coordinator)
     if (this.signal?.aborted) return
     const ts = this.now()
     const sent = await this.native.runSafe(this.ctx.session.synthetic({
       sessionID: Session.ID.make(doc.sessionID), text,
-      metadata: { missionID: doc.id, runID: doc.runs.at(-1)?.id, turn: nextTurn },
+      metadata: { missionID: doc.id, runID: activeRun(doc)?.id, turn: nextTurn },
     }).pipe(Effect.as(true)), false)
     if (!sent) return this.signal?.aborted ? undefined : this.failOrSuspend(doc, "error", DELIVERY_PASS_SUMMARY)
+    options.onSent?.()
     return this.save(doc, { ...state, phase: "working", since: ts, turns: nextTurn })
   }
 
@@ -199,7 +210,8 @@ export class MissionAutonomy {
   // Called under the same lifecycle lock as pause, stop and final reports.
   async idle(doc: MissionDocV3, background = false) {
     const state = doc.autonomy!
-    if (doc.status !== "running" || (state.phase !== "working" && state.phase !== "children")) return
+    const quotaSettled = state.phase === "quota" && !this.timers.has(doc.id) && (state.retryAt ?? 0) <= this.now()
+    if (doc.status !== "running" || (state.phase !== "working" && state.phase !== "children" && !quotaSettled)) return
     // OpenCode's completion notice wakes this session, even across a Location reload.
     if (background) return this.save(doc, { ...state, backgroundAt: this.now() })
     if (state.backgroundAt !== undefined) {
@@ -243,19 +255,23 @@ export class MissionAutonomy {
     }
   }
 
-  private schedule(doc: MissionDocV3) {
+  private schedule(doc: MissionDocV3, delayMs?: number) {
     this.cancel(doc.id)
     const at = doc.autonomy!.retryAt!
+    const runID = activeRun(doc)?.id
     const timer = setTimeout(() => {
       this.timers.delete(doc.id)
+      let sent = false
       void withMissionLifecycleLock(this.store.projectToken, doc.id, async () => {
         const latest = await this.store.get(doc.id)
         if (latest?.status === "running" && latest.autonomy?.phase === "quota"
-          && latest.autonomy.retryAt === at && latest.runs.at(-1)?.id === doc.runs.at(-1)?.id) {
-          await this.wake(latest, "Retry the interrupted Mission step after the provider cooldown.")
+          && latest.autonomy.retryAt === at && activeRun(latest)?.id === runID) {
+          await this.wake(latest, "Retry the interrupted Mission step after the provider cooldown.", { onSent: () => { sent = true } })
         }
-      }).catch(() => undefined)
-    }, Math.max(0, at - this.now()))
+      }).catch(() => {
+        if (!sent && !this.signal?.aborted) this.schedule(doc, 5_000)
+      })
+    }, delayMs ?? Math.max(0, at - this.now()))
     this.timers.set(doc.id, timer)
   }
 
@@ -269,7 +285,7 @@ export class MissionAutonomy {
       await withMissionLifecycleLock(this.store.projectToken, id, async () => {
         const doc = await this.store.get(id)
         const state = doc?.autonomy
-        const run = doc?.runs.at(-1)
+        const run = doc ? (activeRun(doc) ?? doc.runs.at(-1)) : undefined
         if (!doc || !state || created < (run?.startedAt ?? state.since)) return
         if (accounts && accounts.get(id) !== run?.id) return
         // The reporting tool can finish the pass before its step usage arrives.
@@ -290,7 +306,7 @@ export class MissionAutonomy {
     await withMissionLifecycleLock(this.store.projectToken, id, async () => {
       const doc = await this.store.get(id)
       const state = doc?.autonomy
-      if (!doc || !state || state.phase === "budget" || doc.status !== "running" || doc.sessionID !== sid || created < Math.max(state.since, doc.runs.at(-1)?.startedAt ?? 0) || this.signal?.aborted) return
+      if (!doc || !state || state.phase === "budget" || doc.status !== "running" || doc.sessionID !== sid || created < Math.max(state.since, activeRun(doc)?.startedAt ?? 0) || this.signal?.aborted) return
       if (event === "quota" && state.attempts < 3) {
         const retryAt = this.now() + 60_000 * 4 ** state.attempts
         this.schedule(await this.save(doc, { ...state, phase: "quota", attempts: state.attempts + 1, retryAt }))
@@ -319,6 +335,10 @@ export class MissionAutonomy {
     if (activity === "unavailable") return "unavailable"
     if (activity.busy ? (activity.busyAt ?? Infinity) >= boot
       : state.since >= boot && (activity.idleAt ?? 0) <= state.since) return
+    if (state.since === 0 && state.pendingPrompt !== undefined) {
+      await this.wake(doc, state.pendingPrompt, { countTurn: false })
+      return
+    }
     await this.idle(doc)
   }
 }
