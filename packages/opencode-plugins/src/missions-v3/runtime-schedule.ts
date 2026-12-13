@@ -115,13 +115,14 @@ export function markLaunchPending(
 ): Promise<void> {
   return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
     const current = await ctx.store.get(missionID)
-    const run = current ? (runID !== undefined ? current.runs.find(r => r.id === runID && r.status === "running") : activeRun(current)) : undefined
+    const run = current ? activeRun(current) : undefined
     if (
       current?.status !== "running"
       || !current.autonomy
       || current.autonomy.phase !== "working"
       || current.autonomy.turns !== 0
       || !run
+      || (runID !== undefined && run.id !== runID)
     ) return
     await ctx.store.update(missionID, undefined, cur =>
       cur.status === "running" && cur.autonomy?.phase === "working" && cur.autonomy.turns === 0 && activeRun(cur)?.id === run.id
@@ -141,8 +142,8 @@ export function failUndeliveredLaunch(
 ): Promise<void> {
   return withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
     const current = await ctx.store.get(missionID)
-    const run = current ? (runID !== undefined ? current.runs.find(r => r.id === runID && r.status === "running") : activeRun(current)) : undefined
-    if (current?.status !== "running" || !run) return
+    const run = current ? activeRun(current) : undefined
+    if (current?.status !== "running" || !run || (runID !== undefined && run.id !== runID)) return
     const marked = scheduleID === undefined ? current : await ctx.store.update(missionID, undefined, cur => ({
       ...cur, schedules: cur.schedules.map(s => (s.id === scheduleID ? { ...s, lastOutcome: "failed" as const } : s)),
     }))
@@ -208,6 +209,7 @@ async function runScheduleTickLocked(
   let eventSummary: string | undefined
   if (schedule.conditions && schedule.conditions.length > 0) {
     const evalResult = await evaluateConditions(schedule.conditions, ctx.directory, schedule.checkpoints ?? [], ctx.eventDeps)
+    if (ctx.native.isAborted()) return { outcome: "skipped", reason: "aborted" }
     let skippedRunning = false
     try {
       mission = await ctx.store.update(missionID, undefined, cur => {
@@ -273,6 +275,7 @@ async function runScheduleTickLocked(
 
   const runRecord: MissionRunV3 = { id: runID, trigger: "schedule", scheduleID, status: "running", startedAt: ts }
   const transition = await withMissionLifecycleLock(ctx.store.projectToken, missionID, async () => {
+    if (ctx.native.isAborted()) return { kind: "skipped" as const, reason: "aborted" }
     let skippedRunning = false
     let transitioned: MissionDocV3
     try {

@@ -439,7 +439,7 @@ export class MissionNativeBridge {
     const automationUpdates = new Map<string, string | undefined>()
 
     for (const schedule of mission.schedules) {
-      if (this.signal?.aborted) return mission
+      if (this.signal?.aborted) break
       const want = allowActive && schedule.enabled && Boolean(mission.sessionID)
       if (want && !schedule.automationID && mission.sessionID) {
         const created = await this.createAutomation(mission.id, mission.sessionID, schedule)
@@ -454,7 +454,7 @@ export class MissionNativeBridge {
       }
     }
 
-    if (!changed || this.signal?.aborted) return mission
+    if (!changed) return mission
     return this.store.update(mission.id, undefined, cur => ({
       ...cur,
       schedules: cur.schedules.map(s => {

@@ -325,8 +325,15 @@ export class MissionAutonomy {
     this.track(doc)
     if (doc.status !== "running" || !doc.sessionID) return
     const state = doc.autonomy!
-    if (state.phase === "quota" && state.retryAt) return this.schedule(doc)
     const boot = this.now() - process.uptime() * 1000
+    if (state.phase === "quota" && state.retryAt) {
+      if (state.retryAt <= this.now()) {
+        const activity = await this.native.sessionActivity(doc.sessionID)
+        if (this.signal?.aborted) return
+        if (activity !== "unavailable" && activity.busy && (activity.busyAt ?? Infinity) >= boot) return
+      }
+      return this.schedule(doc)
+    }
     if (state.backgroundAt !== undefined && state.backgroundAt >= boot) return
     if (state.phase === "children") return this.idle(doc)
     if (state.phase !== "working") return

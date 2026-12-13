@@ -12,7 +12,7 @@ import {
   renderMissionContext, stripScheduleServerFields, type MissionScheduleInput,
 } from "./runtime-helpers"
 import { withMissionLifecycleLock } from "./runtime-locks"
-import { MissionAutonomy, newPass } from "./autonomy"
+import { MissionAutonomy, activeRun, newPass } from "./autonomy"
 import { getPlaybook } from "./playbooks"
 import {
   closeIdlePass, failUndeliveredLaunch, idlePassEnd, isScheduledPass, markLaunchPending, runScheduleTick, settleIdlePassLocked, type ScheduleTickResult,
@@ -555,17 +555,20 @@ export class MissionRuntimeV3 {
       // A programmed Mission's launch, completed or failed, returns it to idle for the next launch.
       const nextStatus: MissionStatus = !isFinal ? fresh.status : hasSchedules ? "idle" : input.outcome
 
-      let next = await this.store.update(fresh.id, fresh.revision, cur => ({
-        ...cur, status: nextStatus, summary: reportEntry.summary,
-        ...(cur.autonomy && isFinal ? { autonomy: { ...cur.autonomy, phase: "finished" as const } } : {}),
-        ...(cur.autonomy && input.outcome === "blocked" ? { status: "paused" as const, autonomy: { ...cur.autonomy, phase: "blocked" as const } } : {}),
-        runs: isFinal ? cur.runs.map((run, idx) =>
-          idx === cur.runs.length - 1 && run.status === "running"
-            ? { ...run, status: input.outcome === "completed" ? "completed" : "failed", endedAt: ts, summary: reportEntry.summary }
-            : run,
-        ) : cur.runs,
-        reports: [...cur.reports, reportEntry],
-      }))
+      let next = await this.store.update(fresh.id, fresh.revision, cur => {
+        const runID = activeRun(cur)?.id
+        return {
+          ...cur, status: nextStatus, summary: reportEntry.summary,
+          ...(cur.autonomy && isFinal ? { autonomy: { ...cur.autonomy, phase: "finished" as const } } : {}),
+          ...(cur.autonomy && input.outcome === "blocked" ? { status: "paused" as const, autonomy: { ...cur.autonomy, phase: "blocked" as const } } : {}),
+          runs: isFinal ? cur.runs.map(run =>
+            run.status === "running" && (runID === undefined || run.id === runID)
+              ? { ...run, status: input.outcome === "completed" ? "completed" : "failed", endedAt: ts, summary: reportEntry.summary }
+              : run,
+          ) : cur.runs,
+          reports: [...cur.reports, reportEntry],
+        }
+      })
       if (input.waitForChildren && next.autonomy) next = await this.autonomy.waitForChildren(next) ?? next
       if (next.autonomy && next.status === "paused") next = await this.autonomy.pauseWorkers(next)
       if (isFinal) {

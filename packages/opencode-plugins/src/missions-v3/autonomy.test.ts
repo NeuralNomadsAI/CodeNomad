@@ -549,10 +549,32 @@ it("closes the coordinator run even when an overlapping shell run completed afte
     assert.equal(afterFail.runs[0].summary, "Rejected")
     assert.ok(afterFail.runs[0].endedAt)
     assert.equal(afterFail.runs[1].status, "completed")
+    // Verify final report also closes the coordinator run when a shell run completes after it.
+    let finishShell2!: () => void
+    const shellDone2 = new Promise<{ exitCode: number; output: string }>(resolve => {
+      finishShell2 = () => resolve({ exitCode: 0, output: "ok2" })
+    })
+    const h2 = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, runShell: () => shellDone2 })
+    try {
+      const m2 = await h2.callRpc("create", { title: "Mixed report", objective: "Check", schedules: [
+        { id: "sh", enabled: true, name: "Shell", kind: "shell", command: "echo ok", trigger: { type: "every", every: "1 hour" } },
+        { id: "ms", enabled: true, name: "Mission", kind: "mission", trigger: { type: "every", every: "1 day" } },
+      ] })
+      const shellTick2 = h2.callTool("codenomad_mission_tick", { missionID: m2.id, scheduleID: "sh" }, m2.sessionID)
+      await h2.callRpc("control", { missionID: m2.id, action: "start" })
+      finishShell2()
+      await shellTick2
+      await h2.callTool("mission_report", { outcome: "completed", summary: "Reported ok" }, m2.sessionID)
+      const afterReport = (await h2.callRpc("document", { missionID: m2.id })).mission
+      assert.equal(afterReport.status, "idle")
+      assert.equal(afterReport.runs[0].status, "completed")
+      assert.ok(afterReport.runs[0].endedAt)
+      assert.equal(afterReport.runs[1].status, "completed")
+    } finally { await h2.dispose() }
   } finally { await h.dispose() }
 })
 
-it("recovers from a transient storage write error after quota retry delivery when idle arrives", async () => {
+it("recovers from a transient storage write error after quota retry delivery without duplicating an active retry on reload", async () => {
   let failWrite = false
   let now = Date.now()
   const h = await createMockPluginHarness({
@@ -561,7 +583,6 @@ it("recovers from a transient storage write error after quota retry delivery whe
     now: () => now,
     failStorageSet: () => failWrite,
   })
-  const read = async (id: string) => (await h.callRpc("document", { missionID: id })).mission
   try {
     const m = await h.callRpc("create", { title: "Quota", objective: "Check" })
     await h.emitSessionEvent("session.execution.failed", { sessionID: m.sessionID, error: { status: 429, type: "provider.quota", message: "Busy" } })
@@ -580,14 +601,27 @@ it("recovers from a transient storage write error after quota retry delivery whe
     try {
       failWrite = true
       await waitUntil(() => reloaded.prompts.length === 1)
-      // Give the rejected save a tick to settle; persisted state stays in quota.
       await new Promise(resolve => setTimeout(resolve, 25))
       assert.equal((await reloaded.callRpc("document", { missionID: m.id })).mission.autonomy.phase, "quota")
       failWrite = false
-      await Effect.runPromise(reloaded.idleHooks[0]!({ sessionID: m.sessionID, background: [] }))
-      const after = (await reloaded.callRpc("document", { missionID: m.id })).mission
-      assert.equal(after.autonomy.phase, "working")
-      assert.equal(reloaded.prompts.length, 2)
+      // Reload while the delivered retry is still busy executing: must not send a duplicate retry.
+      h.sessions.get(m.sessionID)!.time = { busy: DateTime.makeUnsafe(now) }
+      await reloaded.dispose()
+      const reloadedBusy = await createMockPluginHarness({
+        autonomous: true,
+        storageData: h.storageData,
+        sessions: h.sessions,
+        now: () => now,
+      })
+      try {
+        await new Promise(resolve => setTimeout(resolve, 25))
+        assert.equal(reloadedBusy.prompts.length, 0)
+        // Once the executing retry goes idle, idle() advances cleanly out of quota.
+        await Effect.runPromise(reloadedBusy.idleHooks[0]!({ sessionID: m.sessionID, background: [] }))
+        const after = (await reloadedBusy.callRpc("document", { missionID: m.id })).mission
+        assert.equal(after.autonomy.phase, "working")
+        assert.equal(reloadedBusy.prompts.length, 1)
+      } finally { await reloadedBusy.dispose() }
     } finally { await reloaded.dispose() }
   } finally { await h.dispose() }
 })
