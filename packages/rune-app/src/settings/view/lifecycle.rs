@@ -306,7 +306,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else {
                 let cancelled = s.shared.borrow_mut().memory.cancel_cleanup_confirmation();
                 if !cancelled {
-                    s.request_close_from_input(tx);
+                    s.request_close(tx);
                 }
             }
             true

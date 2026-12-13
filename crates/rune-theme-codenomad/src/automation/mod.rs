@@ -9,8 +9,8 @@ mod screenshot;
 #[cfg(test)]
 mod tests;
 
+pub use channel::LiveChannel;
 use channel::{ArmedReadback, PendingScreenshotRequest};
-pub use channel::{LiveChannel, refuse_native_activation};
 pub use gesture::{advance_live_job, advance_live_job_with_mode};
 pub use offscreen::AutomationCompositor;
 pub use popup::missing_option_error;

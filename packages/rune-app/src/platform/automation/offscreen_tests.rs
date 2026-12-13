@@ -310,11 +310,6 @@ fn settings_is_an_independent_offscreen_target_until_closed() {
     let document = Some(&inspection["document"]);
     assert_eq!(inspection["context"]["windowId"], "settings");
     assert!(inspection["context"].get("sessionId").is_none());
-    let close = execute(json!({"action":"press","key":"Escape"}), document);
-    assert_eq!(
-        close["error"], "Automation cannot close Settings",
-        "{close}"
-    );
     let shortcuts = ref_for(snapshot, "\"Keyboard shortcuts\"");
     assert_eq!(
         execute(json!({"action":"click","ref":shortcuts}), document),
@@ -352,14 +347,11 @@ fn settings_is_an_independent_offscreen_target_until_closed() {
         json!({"action":"inspect", "query":"Sponsor or contribute"}),
         document,
     );
-    let sponsor = ref_for(
-        info_page["snapshot"].as_str().unwrap(),
-        "\"Sponsor or contribute\"",
-    );
-    let external = execute(json!({"action":"click","ref":sponsor}), document);
-    assert_eq!(
-        external["error"], "Automation cannot open an external application",
-        "{external}"
+    assert!(
+        info_page["snapshot"]
+            .as_str()
+            .unwrap()
+            .contains("Sponsor or contribute")
     );
 
     let screenshot = execute(json!({"action":"screenshot"}), document);
@@ -371,6 +363,8 @@ fn settings_is_an_independent_offscreen_target_until_closed() {
     assert_eq!(cache.load(png).wait(), Ok(expected_size));
     assert_eq!(targets(), open, "operations leave native focus unchanged");
 
+    let close = execute(json!({"action":"press","key":"Escape"}), document);
+    assert!(close.get("error").is_none(), "{close}");
     registry.close("settings");
     assert_eq!(targets().len(), 1);
     for action in ["inspect", "screenshot", "click"] {

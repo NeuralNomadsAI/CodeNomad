@@ -54,11 +54,7 @@ fn open_from_bar(s: &mut State) {
     if let Some((window, token, _)) = &s.settings.window
         && Rc::strong_count(token) > 1
     {
-        if !rune_theme_codenomad::automation::refuse_native_activation(
-            "Automation cannot activate the separate Preferences window",
-        ) {
-            window.focus();
-        }
+        window.focus();
     } else {
         open(s);
     }
@@ -131,11 +127,6 @@ pub(crate) fn open_voice(s: &mut State) {
 
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 fn open_window(s: &mut State, target_section: Option<Section>) {
-    if rune_theme_codenomad::automation::refuse_native_activation(
-        "Automation cannot activate the separate Preferences window",
-    ) {
-        return;
-    }
     let host = &s.settings;
     if let Some((window, token, request)) = &host.window
         && Rc::strong_count(token) > 1
@@ -280,12 +271,6 @@ fn defer_main_exit(s: &mut State, exit: view::MainExit) -> bool {
             view::MainExit::Quit => true,
         };
         if (alive && must_close) || has_reopen {
-            if rune_theme_codenomad::automation::refuse_native_activation(
-                "Close requires a decision in the separate Preferences window",
-            ) {
-                crate::platform::close_reason::clear();
-                return true;
-            }
             request.close_main_after.set(Some(exit));
             request.requested.set(true);
             if alive {

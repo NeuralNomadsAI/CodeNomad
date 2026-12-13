@@ -122,27 +122,17 @@ pub fn available() -> bool {
 }
 
 pub(crate) fn toggle_full_screen(tx: &mut Tx) {
-    #[cfg(not(target_arch = "wasm32"))]
-    if rune_theme_codenomad::automation::refuse_native_activation(
-        "Automation cannot activate the window to enter or leave full screen",
-    ) {
-        return;
-    }
     tx.toggle_full_screen();
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn close_window_with_cause(s: &mut State, tx: &mut Tx, cause: super::close_reason::CloseCause) {
-    if !rune_theme_codenomad::automation::refuse_native_activation(
-        "Automation cannot close the native window from its menu",
+    super::close_reason::arm(cause);
+    if matches!(
+        crate::settings::close_request(s, tx),
+        shell::CloseResponse::Close
     ) {
-        super::close_reason::arm(cause);
-        if matches!(
-            crate::settings::close_request(s, tx),
-            shell::CloseResponse::Close
-        ) {
-            tx.close_window();
-        }
+        tx.close_window();
     }
 }
 
@@ -485,12 +475,7 @@ fn reload_view(s: &mut State, force: bool, tx: &mut Tx) {
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn new_window(_: &mut State, _: &mut Tx) {
-    if cfg!(test)
-        || shell::is_headless()
-        || rune_theme_codenomad::automation::refuse_native_activation(
-            "Automation cannot open a separate native window",
-        )
-    {
+    if cfg!(test) || shell::is_headless() {
         return;
     }
     if let Err(error) = crate::platform::launch::spawn_window("--new-window", true, None) {
@@ -696,9 +681,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     move |s, tx| {
                         if desktop != Desktop::Mac {
                             #[cfg(any(windows, target_os = "linux"))]
-                            if !rune_theme_codenomad::automation::refuse_native_activation(
-                                "Automation cannot quit CodeNomad from its menu",
-                            ) {
+                            {
                                 super::close_reason::arm(super::close_reason::CloseCause::FileQuit);
                                 crate::settings::request_quit(s, tx);
                             }
@@ -932,13 +915,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     true,
                     None,
                     None,
-                    |_, tx| {
-                        if !rune_theme_codenomad::automation::refuse_native_activation(
-                            "Automation cannot activate or restore the window to maximize it",
-                        ) {
-                            tx.toggle_maximized();
-                        }
-                    },
+                    |_, tx| tx.toggle_maximized(),
                 ),
                 TitlebarMenuEntry::Separator,
                 menu_item(
@@ -957,11 +934,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn minimize(_: &mut State, tx: &mut Tx) {
-    if !rune_theme_codenomad::automation::refuse_native_activation(
-        "Automation cannot minimize the native window",
-    ) {
-        tx.minimize();
-    }
+    tx.minimize();
 }
 
 pub(crate) fn handle_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {

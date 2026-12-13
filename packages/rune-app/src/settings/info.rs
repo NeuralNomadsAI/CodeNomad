@@ -371,9 +371,6 @@ impl Info {
 
     #[cfg(mobile)]
     fn check_apk_feed(&mut self, prefs: &Preferences, url: &str) -> bool {
-        if super::refuse_external_activation() {
-            return true;
-        }
         let Some(backend) = prefs.backend.as_ref() else {
             return false;
         };
@@ -538,10 +535,7 @@ impl Info {
                     t("releases.desktop.install"),
                     busy || self.failed,
                     move |s: &mut S| {
-                        if !rune_theme_codenomad::automation::refuse_native_activation(
-                            "Automation cannot install and restart the desktop app",
-                        ) && let Some(info) = access(s)
-                        {
+                        if let Some(info) = access(s) {
                             info.install_requested = true;
                             info.release_open.clear();
                         }

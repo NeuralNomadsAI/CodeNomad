@@ -136,9 +136,6 @@ impl McpOAuth {
         backend: Backend,
         wake: &Waker,
     ) {
-        if crate::settings::refuse_external_activation() {
-            return;
-        }
         self.cancel();
         self.error = None;
         self.seq_counter = self.seq_counter.wrapping_add(1);

@@ -16,11 +16,6 @@ struct Snapshot {
 }
 
 pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
-    if rune_theme_codenomad::automation::refuse_native_activation(
-        "Automation cannot open or close the developer tools window",
-    ) {
-        return;
-    }
     if let Some((window, lifetime)) = s.titlebar_menu.devtools.take()
         && Rc::strong_count(&lifetime) > 1
     {

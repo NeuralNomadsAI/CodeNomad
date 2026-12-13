@@ -1606,15 +1606,6 @@ pub(crate) struct ExternalLink {
     seq: u64,
 }
 
-pub(crate) fn refuse_external_activation() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    return rune_theme_codenomad::automation::refuse_native_activation(
-        "Automation cannot open an external application",
-    );
-    #[cfg(target_arch = "wasm32")]
-    false
-}
-
 impl ExternalLink {
     pub(crate) fn failed(&self) -> bool {
         self.failed
@@ -1631,9 +1622,6 @@ impl ExternalLink {
         tx: &mut rune::Tx,
         access: impl Fn(&mut S) -> Option<&mut Self> + 'static,
     ) {
-        if refuse_external_activation() {
-            return;
-        }
         self.clear();
         let seq = self.seq;
         let launch = tx.open_url_then(url, move |s: &mut S, result, _| {

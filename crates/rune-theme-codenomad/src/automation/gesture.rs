@@ -255,19 +255,6 @@ pub(super) fn plan_pointer_steps<S: 'static>(
     action: &LivePointerAction,
     steps: &mut VecDeque<GestureStep>,
 ) -> Result<(), String> {
-    let source = match action {
-        LivePointerAction::Click { target, .. } => Some(target),
-        LivePointerAction::Drag { from, .. } => Some(from),
-        LivePointerAction::Hover { .. } => None,
-    };
-    if source.is_some_and(|target| {
-        matches!(
-            target.key.as_deref(),
-            Some("rune-caption-minimize" | "rune-caption-maximize" | "rune-caption-close")
-        )
-    }) {
-        return Err("Automation cannot change window state through the native caption".into());
-    }
     match action {
         LivePointerAction::Click {
             target,

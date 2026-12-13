@@ -220,9 +220,6 @@ impl Diagnostics {
                         t("settings.info.diagnostics.reportBug"),
                         !ready,
                         move |s, tx| {
-                            if crate::settings::refuse_external_activation() {
-                                return;
-                            }
                             let Some(info) = access(s) else {
                                 return;
                             };
