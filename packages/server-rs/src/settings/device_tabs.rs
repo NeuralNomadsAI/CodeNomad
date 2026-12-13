@@ -1,6 +1,10 @@
 //! Each browser document updates one slot in the pairing's atomic UI-state merge.
 use super::{Doc, Value, json};
 
+fn page_id(id: &str) -> bool {
+    id.strip_prefix("rune-").is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 pub(super) fn admit_window(snapshot: &mut Value) -> bool {
     let Some(windows) = snapshot.get_mut("windows") else { return true };
     let Some(windows) = windows.as_object_mut().filter(|w| (1..=crate::events::DEVICE_STREAMS).contains(&w.len()))
@@ -9,7 +13,8 @@ pub(super) fn admit_window(snapshot: &mut Value) -> bool {
     };
     let batch = windows.len() > 1;
     for (id, window) in windows {
-        if !id.strip_prefix("rune-").is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        if !page_id(id)
+            || window.get("partition").is_some_and(|v| !v.as_str().is_some_and(page_id))
             || !window["open"].is_array()
             || window.get("closed").is_some_and(|v| v != true)
             || (batch && window["closed"] != true)
@@ -42,10 +47,10 @@ pub(super) fn combine_windows(snapshot: &mut Doc, own: bool) {
     snapshot.remove("trackedPages");
     let Some(Value::Object(windows)) = snapshot.remove("windows") else { return };
     let mut entries = Doc::new();
-    let mut tracked = Vec::new();
+    let mut tracked = Doc::new();
     for (id, window) in windows.iter().filter(|(_, w)| w["closed"] != true) {
-        if own && window["tracked"] == true {
-            tracked.push(id);
+        if own && let Some(partition) = window.get("partition") {
+            tracked.insert(id.clone(), partition.clone());
         }
         for row in window["open"].as_array().into_iter().flatten() {
             if let Some(key) = row["key"].as_str() {
@@ -54,7 +59,7 @@ pub(super) fn combine_windows(snapshot: &mut Doc, own: bool) {
         }
     }
     if own {
-        snapshot.insert("trackedPages".into(), json!(tracked));
+        snapshot.insert("trackedPages".into(), Value::Object(tracked));
     }
     snapshot.insert("open".into(), Value::Array(entries.into_values().collect()));
 }

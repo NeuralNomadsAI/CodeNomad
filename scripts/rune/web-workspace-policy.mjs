@@ -183,7 +183,7 @@ function mobileTabs(body,project){
     if(windows.length!==1)return false
     const page=windows[0][1]
     if(!Array.isArray(page?.open)||!page.open.every(folder))return false
-    if(!Object.keys(page).every(k=>k==='open'||(k==='tracked'&&page.tracked===true)))return false
+    if(!Object.keys(page).every(k=>k==='open'||(k==='partition'&&/^rune-[a-f0-9]{32}$/.test(page.partition))))return false
   }
   return snapshot.os==='android'&&
     (!('rows' in snapshot)||snapshot.rows&&typeof snapshot.rows==='object'&&!Array.isArray(snapshot.rows)&&

@@ -10,17 +10,24 @@ pub(crate) fn tab_publisher(client_id: &str) -> &'static str {
 }
 
 // The browser releases a document's lock even when the OS kills the page
-// without pagehide. Only reconcile peers which published after taking a lock.
+// without pagehide. Safari and an installed app can share a pairing but have
+// separate lock managers, so identify the origin's storage partition as well.
 #[wasm_bindgen(inline_js = r#"
 let ready
 export async function registerPage(id) {
     if (!navigator.locks) return false
-    ready ??= new Promise((resolve, reject) => {
+    const key = 'codenomad.tabs.partition'
+    ready ??= navigator.locks.request(key, () => {
+        const partition = localStorage.getItem(key)
+        if (partition && /^rune-[a-f0-9]{32}$/.test(partition)) return partition
+        localStorage.setItem(key, id)
+        return id
+    }).then(partition => new Promise((resolve, reject) => {
         navigator.locks.request('codenomad.tabs.' + id, () => {
-            resolve(true)
+            resolve(partition)
             return new Promise(() => {})
         }).catch(reject)
-    })
+    }))
     return ready
 }
 export async function livePages() {

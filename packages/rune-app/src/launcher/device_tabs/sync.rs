@@ -157,11 +157,10 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         #[cfg(target_arch = "wasm32")]
         if patch.get("windows").is_some() {
             let page = crate::platform::storage::tab_publisher(&host.client_id);
-            if crate::platform::storage::register_page(page)
-                .await
-                .is_ok_and(|v| v.is_truthy())
+            if let Ok(value) = crate::platform::storage::register_page(page).await
+                && let Some(partition) = value.as_string()
             {
-                patch["windows"][page]["tracked"] = true.into();
+                patch["windows"][page]["partition"] = partition.into();
             }
         }
         let result = Owner::State
@@ -180,11 +179,14 @@ async fn reconcile_pages(host: &crate::backend::Backend, result: PatchOutcome) -
     let PatchOutcome::Applied(state) = &result else {
         return result;
     };
-    let Some(peers) = state["deviceTabs"]["mobile"]["trackedPages"].as_array() else {
+    let Some(peers) = state["deviceTabs"]["mobile"]["trackedPages"].as_object() else {
         return result;
     };
     let page = crate::platform::storage::tab_publisher(&host.client_id);
-    if !peers.iter().any(|id| id == page) || peers.len() < 2 {
+    let Some(partition) = peers.get(page).filter(|v| v.is_string()) else {
+        return result;
+    };
+    if peers.len() < 2 {
         return result;
     }
     let Ok(live) = crate::platform::storage::live_pages().await else {
@@ -195,9 +197,9 @@ async fn reconcile_pages(host: &crate::backend::Backend, result: PatchOutcome) -
         return result;
     }
     let mut windows = serde_json::Map::new();
-    for id in peers.iter().filter_map(Value::as_str) {
-        if !live.includes(&id.into(), 0) {
-            windows.insert(id.into(), json!({"closed":true,"open":[]}));
+    for (id, owner) in peers {
+        if owner == partition && !live.includes(&id.as_str().into(), 0) {
+            windows.insert(id.clone(), json!({"closed":true,"open":[]}));
         }
     }
     if windows.is_empty() {
