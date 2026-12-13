@@ -408,37 +408,48 @@ define_class!(
             action: &WKNavigationAction,
             features: &WKWindowFeatures,
         ) -> Option<Retained<WKWebView>> {
-            let inner = self.ivars().inner.upgrade()?;
-            let uri = unsafe { action.request().URL() }?
-                .absoluteString()?
-                .to_string();
-            let state = inner.try_borrow().ok()?;
-            if state.disposed
-                || state.kind == ViewKind::OfflineHtml
-                || !state.url_allowed_for_view(&uri)
-            {
-                return None;
-            }
-            let direct = state.direct;
-            let origin = state.current_origin.clone();
-            drop(state);
-            let (width, height) = unsafe { (features.width(), features.height()) };
-            let popup = unsafe { features.toolbarsVisibility() }
-                .map_or(width.is_some() || height.is_some(), |v| !v.boolValue());
-            if !direct || !popup {
-                let _ = load_url_on_webview(web_view, &uri);
-                return None;
-            }
-            let size = CGSize::new(
-                width.map_or(600.0, |w| w.doubleValue().clamp(240.0, 1600.0)),
-                height.map_or(800.0, |h| h.doubleValue().clamp(160.0, 1200.0)),
-            );
-            self.open_popup(configuration, size, origin)
+            // `method_id` converts only the final expression to the Objective-C return type.
+            self.handle_new_window(web_view, configuration, action, features)
         }
     }
 );
 
 impl RuneWebViewDelegate {
+    fn handle_new_window(
+        &self,
+        web_view: &WKWebView,
+        configuration: &WKWebViewConfiguration,
+        action: &WKNavigationAction,
+        features: &WKWindowFeatures,
+    ) -> Option<Retained<WKWebView>> {
+        let inner = self.ivars().inner.upgrade()?;
+        let uri = unsafe { action.request().URL() }?
+            .absoluteString()?
+            .to_string();
+        let state = inner.try_borrow().ok()?;
+        if state.disposed
+            || state.kind == ViewKind::OfflineHtml
+            || !state.url_allowed_for_view(&uri)
+        {
+            return None;
+        }
+        let direct = state.direct;
+        let origin = state.current_origin.clone();
+        drop(state);
+        let (width, height) = unsafe { (features.width(), features.height()) };
+        let popup = unsafe { features.toolbarsVisibility() }
+            .map_or(width.is_some() || height.is_some(), |v| !v.boolValue());
+        if !direct || !popup {
+            let _ = load_url_on_webview(web_view, &uri);
+            return None;
+        }
+        let size = CGSize::new(
+            width.map_or(600.0, |w| w.doubleValue().clamp(240.0, 1600.0)),
+            height.map_or(800.0, |h| h.doubleValue().clamp(160.0, 1200.0)),
+        );
+        self.open_popup(configuration, size, origin)
+    }
+
     fn new(inner: Weak<RefCell<Inner>>, mtm: MainThreadMarker) -> Retained<Self> {
         Self::with_role(inner, mtm, false)
     }
