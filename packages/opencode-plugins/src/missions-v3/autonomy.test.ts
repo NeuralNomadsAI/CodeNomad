@@ -34,8 +34,11 @@ it("continues past 50 advancing turns, then stops repeated activity without a na
 it("charges a child once against its root budget and pauses both", async () => {
   const { h, create, read } = await setup()
   try {
-    const root = await h.callRpc("create", { title: "Budget", objective: "Check", tokenBudget: 100 })
-    const child = await create(root.id)
+    const root = await h.callRpc("create", { title: "Budget", objective: "Check", tokenBudget: 100, start: true,
+      schedules: [{ id: "s", enabled: true, name: "Job", kind: "mission", trigger: { type: "every", every: "1 hour" } }] })
+    h.sessions.set("ses_adopted", { id: "ses_adopted", title: "Adopted", projectID: "prj_demo" })
+    const child = await h.callRpc("create", { parentID: root.id, title: "Child", objective: "Check", sessionID: "ses_adopted" })
+    await h.callTool("mission_task", { action: "create", key: "t", status: "running", sessionID: "ses_worker" }, root.sessionID)
     await Effect.runPromise(h.contextHooks[0]!({ sessionID: child.sessionID, system: [] }))
     await h.emitSessionEvent("session.step.ended", { sessionID: child.sessionID, cost: 0.1,
       tokens: { input: 80, output: 20, reasoning: 0, cache: { read: 0, write: 0 } } })
@@ -43,7 +46,23 @@ it("charges a child once against its root budget and pauses both", async () => {
     const result = await read(root.id)
     assert.equal(result.autonomy.tokens, 100)
     assert.equal(result.autonomy.phase, "budget")
+    assert.ok(h.interruptedSessions.includes("ses_worker"))
+    assert.equal(h.automations.size, 0)
     assert.equal((await read(child.id)).status, "paused")
+  } finally { await h.dispose() }
+})
+
+it("detaching a child releases the wait, and inactivity pauses rather than stranding the coordinator", async () => {
+  const { h, create, read, idle } = await setup()
+  try {
+    const root = await create()
+    const child = await create(root.id)
+    await idle(root.sessionID)
+    await h.callRpc("update", { missionID: child.id, parentID: null })
+    assert.equal((await read(root.id)).autonomy.turns, 1)
+    await h.emitSessionEvent("session.execution.interrupted", { sessionID: root.sessionID, reason: "inactivity" })
+    await waitUntil(() => [...h.storageData.values()].some(d => (d as any)?.autonomy?.phase === "interrupted"))
+    assert.equal((await read(root.id)).status, "paused")
   } finally { await h.dispose() }
 })
 

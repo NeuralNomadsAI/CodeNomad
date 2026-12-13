@@ -43,8 +43,10 @@ export class MissionAutonomy {
   bindUsage(sid: string, owner: MissionDocV3, docs: readonly MissionDocV3[]) {
     const accounts = new Set<string>()
     let node: MissionDocV3 | undefined = owner
-    while (node && !accounts.has(node.id) && node.autonomy && node.status === "running") {
-      accounts.add(node.id)
+    const visited = new Set<string>()
+    while (node && !visited.has(node.id)) {
+      visited.add(node.id)
+      if (node.autonomy && node.status === "running") accounts.add(node.id)
       const parent: string | null = node.parentID
       node = parent ? docs.find(d => d.id === parent) : undefined
     }
@@ -65,12 +67,18 @@ export class MissionAutonomy {
   }
 
   private async save(doc: MissionDocV3, autonomy: Autonomy, status = doc.status) {
-    const updated = await this.store.update(doc.id, undefined, cur => {
+    let updated = await this.store.update(doc.id, undefined, cur => {
       if (cur.status !== doc.status || cur.sessionID !== doc.sessionID || cur.runs.at(-1)?.id !== doc.runs.at(-1)?.id) {
         throw new Error("Mission pass changed")
       }
       return { ...cur, status, autonomy }
     })
+    if (status === "paused") {
+      updated = await this.native.syncAutomations(updated)
+      for (const n of updated.nodes) {
+        if (n.kind === "task" && n.status === "running" && n.sessionID) await this.native.interruptSession(n.sessionID)
+      }
+    }
     this.emit(updated)
     if (updated.parentID && updated.autoReport && status === "paused") {
       await this.childChanged(updated.parentID)
@@ -120,6 +128,11 @@ export class MissionAutonomy {
     const state = doc.autonomy!
     if (doc.status !== "running" || state.phase !== "working") return
     if (await this.waitForChildren(doc)) return
+    return this.advance(doc)
+  }
+
+  private async advance(doc: MissionDocV3, notice?: string) {
+    const state = doc.autonomy!
     const { resolved, started } = progress(doc)
     const advanced = !state.progress || resolved > state.progress.resolved || started > state.progress.started
     const stalls = advanced ? 0 : state.stalls + 1
@@ -128,9 +141,9 @@ export class MissionAutonomy {
       started: Math.max(state.progress?.started ?? 0, started),
     } } }
     if (stalls >= 5) return this.suspend(current, "stalled")
-    return this.wake(current, stalls >= 2
+    return this.wake(current, notice ?? (stalls >= 2
       ? "No task advanced. Change strategy, record concrete results, or report the blocker with tools.mission.report."
-      : "Continue the Mission from its current plan. Record task outcomes and finish with tools.mission.report.")
+      : "Continue the Mission from its current plan. Record task outcomes and finish with tools.mission.report."))
   }
 
   async childChanged(parentID: string) {
@@ -145,7 +158,7 @@ export class MissionAutonomy {
       const child = await this.store.get(id)
       const node = doc.nodes.find(n => n.kind === "mission" && n.childMissionID === id)
       if (child?.parentID === doc.id && child.autoReport && child.status === "running" && node?.status === "running") continue
-      return this.wake(doc, "Sub-Mission state changed. Read the updated plan and results with tools.mission.read before continuing.")
+      return this.advance(doc, "Sub-Mission state changed. Read the updated plan and results with tools.mission.read before continuing.")
     }
   }
 
@@ -176,12 +189,8 @@ export class MissionAutonomy {
         if (!doc || !state || doc.status !== "running" || created < (doc.runs.at(-1)?.startedAt ?? state.since)) return
         const total = state.tokens + tokens
         const exceeded = state.tokenBudget !== undefined && total - (state.budgetBase ?? 0) >= state.tokenBudget
-        await this.save(doc, { ...state, tokens: total, cost: state.cost + cost, ...(exceeded ? { phase: "budget" as const } : {}) },
-          exceeded ? "paused" : "running")
-        if (exceeded && doc.sessionID) {
-          exhausted.push(id)
-          await this.native.interruptSession(doc.sessionID)
-        }
+        await this.save(doc, { ...state, tokens: total, cost: state.cost + cost, ...(exceeded ? { phase: "budget" as const } : {}) })
+        if (exceeded) exhausted.push(id)
       })
     }
     if (!this.owners.has(sid)) this.accounts.delete(sid)
@@ -210,9 +219,12 @@ export class MissionAutonomy {
     const state = doc.autonomy!
     if (state.phase === "children") return this.checkChildren(doc)
     if (state.phase === "quota" && state.retryAt) return this.schedule(doc)
-    if (state.phase !== "working" || state.since >= this.now() - process.uptime() * 1000) return
+    if (state.phase !== "working") return
     const activity = await this.native.sessionActivity(doc.sessionID)
-    if (activity === "unavailable" || (activity.busy && (activity.busyAt ?? Infinity) >= this.now() - process.uptime() * 1000)) return
+    if (activity === "unavailable") return
+    const boot = this.now() - process.uptime() * 1000
+    if (activity.busy ? (activity.busyAt ?? Infinity) >= boot
+      : state.since >= boot && (activity.idleAt ?? 0) <= state.since) return
     await this.idle(doc)
   }
 }

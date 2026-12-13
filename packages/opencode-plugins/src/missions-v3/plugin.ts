@@ -118,7 +118,9 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
               const sid = event.data.sessionID
               if (event.location && event.location.directory !== ctx.location.directory) return
               if (event.type === "session.execution.interrupted") {
-                if (event.data.reason === "user") await runtime.autonomy.event(sid, event.created, "interrupt")
+                if (event.data.reason === "user" || event.data.reason === "inactivity") {
+                  await runtime.autonomy.event(sid, event.created, "interrupt")
+                }
               } else if (event.type === "session.execution.failed") {
                 const { status, type } = event.data.error
                 await runtime.autonomy.event(sid, event.created, status === 429 || type === "provider.quota" ? "quota" : "error")

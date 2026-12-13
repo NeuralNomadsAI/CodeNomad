@@ -406,7 +406,10 @@ export class MissionRuntimeV3 {
           updatedAt: ts,
         }),
       )
-      for (const changed of changedDocs) this.emit(changed)
+      for (const changed of changedDocs) {
+        this.emit(changed)
+        if (changed.autonomy?.waiting?.includes(updated.id)) await this.autonomy.childChanged(changed.id)
+      }
       const doc = await this.native.syncAutomations(updated, previousSchedules)
       this.emit(doc)
       return doc
@@ -542,6 +545,7 @@ export class MissionRuntimeV3 {
         reports: [...cur.reports, reportEntry],
       }))
       if (input.waitForChildren && next.autonomy) next = await this.autonomy.waitForChildren(next) ?? next
+      if (next.autonomy && next.status === "paused") next = await this.native.syncAutomations(next)
       if (isFinal) {
         this.armedInThisProcess.delete(next.id)
         await this.native.clearGoal(next)
@@ -657,7 +661,8 @@ export class MissionRuntimeV3 {
           let updated = await this.store.update(latest.id, undefined, cur => ({
             ...cur,
             status: action === "pause" ? "paused" : "stopped",
-            ...(cur.autonomy ? { autonomy: { ...cur.autonomy, phase: action === "pause" ? "interrupted" as const : "finished" as const } } : {}),
+            ...(cur.autonomy ? { autonomy: { ...cur.autonomy,
+              phase: action === "stop" ? "finished" as const : cur.autonomy.phase === "budget" ? "budget" as const : "interrupted" as const } } : {}),
             ...(action === "stop"
               ? {
                   runs: cur.runs.map(r => (r.status === "running" ? { ...r, status: "stopped" as const, endedAt: ts } : r)),
@@ -699,7 +704,10 @@ export class MissionRuntimeV3 {
               this.autonomy.track(updated)
               await this.native.applyExecution(updated.sessionID!, updated.profiles?.coordinator)
               if (!await this.native.promptSession(updated.sessionID!, buildOpeningPrompt(updated, "Resume"))) {
-                updated = await this.store.update(updated.id, undefined, cur => ({ ...cur, status: "paused" }))
+                updated = await this.store.update(updated.id, undefined, cur => ({
+                  ...cur, status: "paused", autonomy: { ...cur.autonomy!, phase: "error" },
+                }))
+                updated = await this.native.syncAutomations(updated)
               }
             }
           }
@@ -858,6 +866,7 @@ export class MissionRuntimeV3 {
           const outcome = await withMissionLifecycleLock(this.store.projectToken, id, () =>
             this.reconcileMissionLocked(id),
           )
+          if (outcome === "budget") await this.controlMission(id, "pause")
           if (outcome === "reconciled") reconciled++
           else if (outcome === "unavailable") unavailable.push(id)
         } catch {
@@ -869,10 +878,11 @@ export class MissionRuntimeV3 {
     return reconciled
   }
 
-  private async reconcileMissionLocked(missionID: string): Promise<"reconciled" | "noop" | "unavailable"> {
+  private async reconcileMissionLocked(missionID: string): Promise<"reconciled" | "noop" | "unavailable" | "budget"> {
     if (this.isAborted()) return "noop"
     const doc = await this.store.get(missionID)
     if (!doc || this.isAborted()) return "noop"
+    if (doc.status === "running" && doc.autonomy?.phase === "budget") return "budget"
     const current = await this.native.syncAutomations(await this.ensureRootCoordinator(await this.ensureCalendarCoordinator(doc)))
     if (current.revision !== doc.revision) this.emit(current)
     if (this.isAborted()) return "noop"
