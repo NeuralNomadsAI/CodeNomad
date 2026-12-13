@@ -626,7 +626,17 @@ impl Devices {
     ) -> Option<(Uuid, CancellationToken)> {
         let (id, is_tunnel, needs_persist) = self.match_token(token, origin, tunnel_active)?;
         if needs_persist {
-            let still_present = self.mutate_persisted(|doc| doc.devices.iter().any(|d| d.id == id && d.live())).ok()?;
+            let hashed = hex(&hash(token));
+            let still_present = self
+                .mutate_persisted(|doc| {
+                    doc.devices.iter().any(|d| {
+                        d.id == id
+                            && bool::from(d.token_hash.as_bytes().ct_eq(hashed.as_bytes()))
+                            && d.origin.as_deref() == origin
+                            && d.live()
+                    })
+                })
+                .ok()?;
             if !still_present {
                 self.drop_principal(id);
                 return None;
@@ -967,14 +977,22 @@ pub async fn authenticate_async(
         }
         (id, is_tunnel)
     };
+    let hashed = hex(&hash(token));
+    let expected_origin = origin.map(str::to_owned);
     let devices = devices.clone();
     tokio::spawn(async move {
+        let matches = |d: &Device| {
+            d.id == id
+                && bool::from(d.token_hash.as_bytes().ct_eq(hashed.as_bytes()))
+                && d.origin == expected_origin
+                && d.live()
+        };
         let gate = devices.lock().unwrap().persist_gate.clone();
         let io = gate.lock_owned().await;
         // Re-check `written` under `persist_gate` to collapse concurrent touches into one write.
         let (file, fallback, pending_ids) = {
             let mut d = devices.lock().unwrap();
-            if d.disabled_by_admin || d.revocation_locked || !d.doc.devices.iter().any(|x| x.id == id && x.live()) {
+            if d.disabled_by_admin || d.revocation_locked || !d.doc.devices.iter().any(&matches) {
                 d.drop_principal(id);
                 return None;
             }
@@ -985,6 +1003,8 @@ pub async fn authenticate_async(
         };
         let pending_for_task = pending_ids.clone();
         let live = devices.clone();
+        let hashed_for_task = hashed.clone();
+        let origin_for_task = expected_origin.clone();
         let (io, outcome) = tokio::task::spawn_blocking(move || {
             let res = (|| -> Result<(Document, bool), String> {
                 let _lock = lock_registry_file(&file).map_err(|e| e.to_string())?;
@@ -996,7 +1016,12 @@ pub async fn authenticate_async(
                 if !pending_for_task.is_empty() {
                     doc.devices.retain(|d| !pending_for_task.contains(&d.id));
                 }
-                let still_present = doc.devices.iter().any(|d| d.id == id && d.live());
+                let still_present = doc.devices.iter().any(|d| {
+                    d.id == id
+                        && bool::from(d.token_hash.as_bytes().ct_eq(hashed_for_task.as_bytes()))
+                        && d.origin == origin_for_task
+                        && d.live()
+                });
                 persist_doc(&file, &doc).map_err(|e| e.to_string())?;
                 Ok((doc, still_present))
             })();
@@ -1008,11 +1033,7 @@ pub async fn authenticate_async(
         let mut d = devices.lock().unwrap();
         d.apply_persisted_doc(doc, &pending_ids, true);
         drop(io);
-        if !still_present
-            || d.disabled_by_admin
-            || d.revocation_locked
-            || !d.doc.devices.iter().any(|x| x.id == id && x.live())
-        {
+        if !still_present || d.disabled_by_admin || d.revocation_locked || !d.doc.devices.iter().any(&matches) {
             d.drop_principal(id);
             return None;
         }
@@ -1088,9 +1109,8 @@ pub async fn set_previews(State(app): State<Shared>, body: Bytes) -> Response {
             Ok(())
         })
         .await??;
-        if !enabled {
-            app_task.previews.revoke_devices();
-        }
+        let (revoke_all, revoked_devices) = devices.lock().unwrap().take_preview_revocations();
+        apply_preview_revocations(&app_task, revoke_all || !enabled, revoked_devices);
         Ok::<(), String>(())
     })
     .await
