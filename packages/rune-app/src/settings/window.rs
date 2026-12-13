@@ -70,6 +70,7 @@ pub(crate) fn open_sidecars(s: &mut State) {
     let target = s
         .screen
         .launcher()
+        .filter(|l| l.project.is_some())
         .and_then(|l| l.saved_server.as_ref())
         .map_or(Target::Local, |server| {
             Target::Remote(server.profile.id.clone())

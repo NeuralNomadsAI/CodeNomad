@@ -38,7 +38,7 @@ saved servers and remote/web hosts. The popup follows the source row, dismisses
 on outside press or Escape and fits the available viewport. When a selected saved server is connecting,
 awaiting device approval or requires sign-in, those controls render inline in
 the right panel while the left Sources list remains interactive. Entering
-`SideCars` opens Settings with the source preselected. Recent folders and
+`SideCars` opens Settings on the primary host, with its own server selector. Recent folders and
 SideCars can be filtered by name, host and path. A row opens a new occurrence (or focuses an open
 SideCar tab); the Open badge selects the matching tab in this window. A matching
 live backend record outside the window yields the Open elsewhere indicator.

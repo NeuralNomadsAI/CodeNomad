@@ -124,7 +124,7 @@ In the tab bar, a server icon marks a remote project and a globe marks a SideCar
 
 The server address and search fields stay above their lists as you scroll. **SideCars** stays at the bottom of **Browse**, below the divider.
 
-In an empty tab, **Browse** keeps **This computer** and your saved servers visible. Paste a pairing link into **Server address or link** to pair with a new remote server. Select a saved server to switch **Recent tabs** and **SideCars** to it; if sign-in or device approval is needed, those controls appear inline in **Recent tabs**. Once connected, click the active server again, choose its **Browse for a folder** button, or press `Ctrl+O` to open **Go to a folder**, then navigate and choose **Open**.
+In an empty tab, **Browse** keeps **This computer** and your saved servers visible. Paste a pairing link into **Server address or link** to pair with a new remote server. Select a saved server to switch **Recent tabs** to it; if sign-in or device approval is needed, those controls appear inline in **Recent tabs**. Once connected, click the active server again, choose its **Browse for a folder** button, or press `Ctrl+O` to open **Go to a folder**, then navigate and choose **Open**.
 
 Paired phones stay visible while you browse a server. Select the server icon in the Recent tabs header to see its name and address.
 

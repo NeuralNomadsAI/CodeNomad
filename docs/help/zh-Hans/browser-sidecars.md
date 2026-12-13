@@ -98,7 +98,7 @@ SideCar 是 CodeNomad 的可信扩展，而不是沙箱预览：其页面以 Cod
 
 SideCar 页面（`/sidecars/`）及其 WebSocket 默认使用主机回环连接。要从其他设备打开，请在主机的 **设置 → SideCars** 中打开 **通过 HTTPS 打开 SideCars**，并使用[通过直连 HTTPS 配对的浏览器](remote-control.md#direct-https)。[远程控制隧道](remote-control.md#remote-surface)会阻止这些页面和 WebSocket。已配对设备仍可使用注册 API（`/api/sidecars`）。网页预览（`/previews/`）使用各自的访问令牌，并在启用期间保持可用。
 
-在空白标签页中，选择 **浏览 → SideCars** 会打开当前所选计算机的设置。使用 **服务器** 切换计算机，即可在相应计算机上添加、编辑或删除 SideCar。远程 SideCar 在隔离的预览标签页中打开，无法访问 CodeNomad 或其 Cookie。
+在空白标签页中，选择 **浏览 → SideCars** 会打开主机的设置。使用 **服务器** 切换计算机，即可在相应计算机上添加、编辑或删除 SideCar。远程 SideCar 在隔离的预览标签页中打开，无法访问 CodeNomad 或其 Cookie。
 
 ## OpenVSCode Server 示例 {#openvscode}
 
