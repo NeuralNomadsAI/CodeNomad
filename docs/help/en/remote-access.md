@@ -120,6 +120,8 @@ The server editor has a **Skip TLS verification** checkbox. The inline **Server 
 
 ## Open a remote project in a tab {#remote-project-tabs}
 
+The server address and search fields stay above their lists as you scroll. **SideCars** stays at the bottom of **Browse**, below the divider.
+
 In an empty tab, **Browse** keeps **This computer** and your saved servers visible. Paste a pairing link into **Server address or link** to pair with a new remote server. Select a saved server to switch **Recent tabs** and **SideCars** to it; if sign-in or device approval is needed, those controls appear inline in **Recent tabs**. Once connected, click the active server again, choose its **Browse for a folder** button, or press `Ctrl+O` to open **Go to a folder**, then navigate and choose **Open**.
 
 The remote folder picker opens next to the server row. Click outside it or press `Esc` to close it. On Windows, macOS and Linux, the desktop app uses the system folder picker for local folders.

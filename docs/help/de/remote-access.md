@@ -120,6 +120,8 @@ Der Servereditor enthält das Kontrollkästchen **TLS-Prüfung überspringen**. 
 
 ## Ein Remote-Projekt in einem Tab öffnen {#remote-project-tabs}
 
+Beim Scrollen bleiben die Felder für Serveradresse und Suche über der jeweiligen Liste. **SideCars** bleibt unten in **Durchsuchen** unter der Trennlinie.
+
 Wählen Sie in einem leeren Tab eine Quelle unter **Durchsuchen**, wo **Dieser Computer** und Ihre gespeicherten Server sichtbar bleiben. Fügen Sie zum Koppeln eines neuen Servers den Link in **Serveradresse oder -link** ein. Die Auswahl eines gespeicherten Servers schaltet **Zuletzt verwendete Tabs** und **SideCars** auf diesen Server um; erforderliche Anmelde- oder Gerätefreigabe-Steuerelemente erscheinen direkt in **Zuletzt verwendete Tabs**. Sobald der Server verbunden ist, klicken Sie erneut auf den aktiven Server, wählen Sie seine Schaltfläche **Ordner auswählen** oder drücken Sie `Ctrl+O`, um **Zu einem Ordner wechseln** zu öffnen, navigieren Sie zum Zielordner und wählen Sie **Öffnen**.
 
 Die Ordnerauswahl öffnet sich an der Serverzeile. Ein Klick außerhalb oder `Esc` schließt sie. Für lokale Ordner verwendet die Desktop-App unter Windows, macOS und Linux die Ordnerauswahl des Betriebssystems.

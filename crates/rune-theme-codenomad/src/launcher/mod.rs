@@ -323,12 +323,14 @@ pub fn link_button<S: 'static>(
 
 pub fn columns(stacked: bool, stacked_metrics: StackedMetrics, left: El, right: El) -> El {
     if stacked {
-        let browse = left.h(stacked_metrics.browse_height.unwrap_or(PANEL_MIN_HEIGHT));
+        let browse = left.h(stacked_metrics
+            .browse_height
+            .unwrap_or(PANEL_MIN_HEIGHT.max(stacked_metrics.browse_min)));
         let recent = right.h(stacked_metrics.recent_height.unwrap_or(PANEL_MIN_HEIGHT));
         col()
             .key(stacked::STACKED_COLUMNS_KEY)
             .full_width()
-            .min_h(stacked::stacked_main_min_height())
+            .min_h(stacked_metrics.stacked_min())
             .separate(Space::Md)
             .instant_changes()
             .child(browse)
@@ -337,7 +339,7 @@ pub fn columns(stacked: bool, stacked_metrics: StackedMetrics, left: El, right: 
         row()
             .key("launcher-home-columns-desktop")
             .full_width()
-            .min_h(PANEL_MIN_HEIGHT)
+            .min_h(PANEL_MIN_HEIGHT.max(stacked_metrics.browse_min))
             .separate(Space::Md)
             .instant_changes()
             .child(col().grow(1.0).shrink().min_w(0.0).child(left.remaining()))
@@ -391,6 +393,12 @@ pub fn card_with_toolbar(
     let t = tokens(dark());
     let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
+    // Both headers reserve the touch target of the optional server info button.
+    let header_min = if layout::touch_controls() {
+        50.0_f32.max(t.length(Length::TouchTarget).px() + 2.0 * pad_y)
+    } else {
+        50.0
+    };
     let header_content = crate::section_header::SectionHeader::new(title)
         .scale(crate::section_header::HeaderScale::Launcher)
         .title_key(format!("{key}-title"))
@@ -403,7 +411,7 @@ pub fn card_with_toolbar(
     let header = row()
         .key(format!("{key}-header"))
         .full_width()
-        .min_h(50.0)
+        .min_h(header_min)
         .center_y()
         .px(pad_x)
         .py(pad_y)
@@ -455,7 +463,6 @@ pub fn card_with_toolbar(
 pub fn server_add_field<S: 'static>(
     input: rune_kit::TextInput,
     input_key: &str,
-    input_focused: bool,
     submit_key: &str,
     submit_label: &str,
     submit_disabled: bool,
@@ -464,14 +471,8 @@ pub fn server_add_field<S: 'static>(
     error: Option<&str>,
     extra_option: Option<El>,
 ) -> El {
-    let dark_mode = dark();
-    let t = tokens(dark_mode);
-    let input = input
-        .plain()
-        .width(None)
-        .build(&crate::field_kit(dark_mode))
-        .key(input_key);
-    let btn_size = t.length(Length::Control).px();
+    let t = tokens(dark());
+    let btn_size = crate::search_field::FieldSize::Compact.height(dark(), layout::touch_controls());
     let mut submit_btn = IconButton::action(&PLUS, submit_label)
         .key(submit_key)
         .size(btn_size)
@@ -492,20 +493,10 @@ pub fn server_add_field<S: 'static>(
                     rune::Phase::Up => on_hold(s, false, tx),
                 });
     }
-    let mut field_row = row()
-        .key("launcher-server-add-row")
-        .full_width()
-        .center_y()
-        .pl(t.space(Space::Sm).px())
-        .gap(t.space(Space::Xs).px())
-        .fill(t.color("surface-field"))
-        .child(rune::el().grow(1.0).shrink().min_w(0.0).child(input))
-        .child(submit_btn);
-    field_row = if input_focused {
-        field_row.border(1.0, t.color("focus-ring-color"))
-    } else {
-        field_row.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base").alpha(0.5))
-    };
+    let field_row = crate::search_field::SearchField::boxed(input.trailing(submit_btn), input_key)
+        .without_leading_icon()
+        .row_key("launcher-server-add-row")
+        .build();
     let mut root = col().full_width().min_w(0.0).child(field_row);
     if let Some(err) = error.filter(|s| !s.is_empty()) {
         root = root.child(

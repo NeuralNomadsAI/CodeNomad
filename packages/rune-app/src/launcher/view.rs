@@ -491,9 +491,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let switch_blocked =
         waiting || remote::approval_blocks_switch(l) || (busy && !l.saved_server_connecting);
     let (browse_count, browse_body) = {
-        let count = Some(recent::format_item_count(
-            1 + saved_servers.len() + usize::from(active_sidecars_supported),
-        ));
+        let count = Some(recent::format_item_count(1 + saved_servers.len()));
         let local_selected = remote.is_none();
         let local_ready =
             local_selected && l.connection.is_some() && !l.authentication_required && !l.pending;
@@ -625,38 +623,43 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }),
             ));
         }
-        if active_sidecars_supported {
-            body = body
-                .child(theme::source_separator())
-                .child(theme::browse_row(
-                    "launcher-browse-sidecars",
-                    &theme::GLOBE,
-                    t("settings.nav.sidecars"),
-                    None,
-                    None,
-                    busy || waiting,
-                    screen::action_tx(&scope, |s, _| settings::open_sidecars(s)),
-                ));
-        }
         (count, body)
     };
-    let allows_server_add = server_add_supported(s, l);
     let stacked_metrics = theme::measure_stacked(
         cx,
         stacked,
-        allows_server_add,
+        active_sidecars_supported,
         l.server_add.browse_height_hold(),
     );
-    let browse_footer = allows_server_add.then(|| {
-        launcher::server_add::view(s, l.pending || waiting, stacked_metrics.browse_height)
+    let browse_toolbar = server_add_supported(s, l).then(|| {
+        theme::section_padding(launcher::server_add::view(
+            s,
+            l.pending || waiting,
+            stacked_metrics.browse_height,
+        ))
+    });
+    let browse_footer = active_sidecars_supported.then(|| {
+        col()
+            .full_width()
+            .child(theme::source_separator())
+            .child(theme::browse_row(
+                "launcher-browse-sidecars",
+                &theme::GLOBE,
+                t("settings.nav.sidecars"),
+                None,
+                None,
+                busy || waiting,
+                screen::action_tx(&scope, |s, _| settings::open_sidecars(s)),
+            ))
     });
 
-    let browse_card = theme::card(
+    let browse_card = theme::card_with_toolbar(
         theme::BROWSE_CARD_KEY,
         t("folderSelection.browseMenu.title"),
         t("folderSelection.browseMenu.title"),
         browse_count,
         None,
+        browse_toolbar,
         browse_body,
         browse_footer,
         true,
