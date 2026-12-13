@@ -49,6 +49,8 @@ Son elecciones de ejecución para los envíos posteriores, no modificaciones de 
 
 ## Borradores y adjuntos {#drafts-attachments}
 
+Selecciona texto en un mensaje y haz clic derecho en la selección. En el teléfono, las acciones aparecen automáticamente. **Añadir como cita** y **Añadir como código** insertan el texto en la posición del cursor o sustituyen la selección del borrador. **Copiar** lleva solo el texto seleccionado al portapapeles.
+
 Con la restauración al iniciar activada, la aplicación de escritorio recupera los archivos y las imágenes pegadas en los borradores guardados dentro de los límites de adjuntos.
 
 Pasa el puntero por una imagen adjunta para verla o elige **Ampliar imagen**.

@@ -54,3 +54,10 @@ pub(crate) use actions::{
 pub(crate) use auto_session::{
     AutoSession, cancel as cancel_auto_session, poll as poll_auto_session,
 };
+
+pub(crate) fn can_insert_text(s: &crate::State) -> bool {
+    !s.screen.is_launcher()
+        && !s.composer.shell_mode
+        && !s.composer_editing_locked()
+        && !s.draft.is_composing()
+}

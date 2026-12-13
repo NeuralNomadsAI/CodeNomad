@@ -43,6 +43,7 @@ pub struct Display {
     pub(crate) receipts: super::receipts::Receipts,
     pub(crate) messages: super::message_actions::Actions,
     pub(crate) queue: super::queue::Queue,
+    pub(super) selection_scope: std::rc::Weak<()>,
     focused_key: Option<String>,
     task_focus_pinned: std::cell::Cell<bool>,
     pub(super) groups_cache: RefCell<

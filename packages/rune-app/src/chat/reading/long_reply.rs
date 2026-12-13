@@ -138,7 +138,9 @@ pub(crate) fn probe(s: &State) -> Option<El> {
     }
     let id = reading.reply_hold_probe;
     let scope = reading.scope();
-    let target = reading.measured_reply.as_ref()?.target.clone();
+    let measured = reading.measured_reply.as_ref()?;
+    let target = measured.target.clone();
+    let previous_height = measured.height;
     Some(
         rune_theme_codenomad::layout::layout_probe(format!("long-reply-hold-{id}")).on_mount(
             move |s: &mut State, tx| {
@@ -169,12 +171,13 @@ pub(crate) fn probe(s: &State) -> Option<El> {
                         return;
                     };
                     let room_below_rows = (top + viewport_h) - (rows_y + rows_h);
-                    // A taller viewport may still carry the old, oversized
-                    // scroll offset until Rune clamps it before drawing.
-                    let reply_top_at_bottom = y + room_below_rows.max(0.0);
+                    // Layout already includes this frame's delta; bottom-follow still
+                    // has last frame's offset. Only excess distance indicates a scroll.
+                    let growth = (h - previous_height).max(0.0);
+                    let reply_top_at_bottom = y + room_below_rows;
                     if reading.reply_input_clock == Some(tx.clock())
                         || reading.paging_key_clock == Some(tx.clock())
-                        || room_below_rows < -0.5
+                        || room_below_rows < -growth - 0.5
                         || !(h > 0.0
                             && viewport_h > 0.0
                             && (reply_top_at_bottom < top - 0.5 || h > viewport_h))
@@ -256,7 +259,7 @@ mod tests {
         rt
     }
 
-    fn grow(rt: &mut Runtime<State>, lines: usize) {
+    fn append(rt: &mut Runtime<State>, lines: usize) {
         rt.update(|s, _| {
             let current = s.messages.last().unwrap().body.matches("\n\n").count();
             let (events, incoming) = bounded(1);
@@ -273,7 +276,22 @@ mod tests {
             assert!(crate::chat::events::poll_chat(s, 1));
             s.incoming = None;
         });
+    }
+
+    fn grow(rt: &mut Runtime<State>, lines: usize) {
+        append(rt, lines);
         settle(rt);
+    }
+
+    #[test]
+    fn a_delta_every_frame_holds_the_reply_start_before_the_stream_pauses() {
+        let mut rt = runtime(true, 1);
+        for lines in 2..70 {
+            append(&mut rt, lines);
+            rt.update_if(poll);
+            rt.frame(0.018);
+        }
+        assert!(at_reply_start(&rt));
     }
 
     fn at_reply_start(rt: &Runtime<State>) -> bool {

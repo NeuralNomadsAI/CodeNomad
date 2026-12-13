@@ -166,11 +166,36 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         &active_close_help,
         skip_tab,
         interaction,
-        select,
+        move |s, id, tx| {
+            let pointer_switch = !touch
+                && !tx.by_keys()
+                && s.workspace.as_ref().is_some_and(|ui| ui.active_key() != id);
+            select(s, id, tx);
+            if pointer_switch && super::active_workspace(s).is_some_and(|(key, _)| key == id) {
+                focus_project(s, tx);
+            }
+        },
         close,
         new_tab,
         actions,
     )
+}
+
+fn focus_project(s: &State, tx: &mut rune::Tx) {
+    if crate::shell::shortcut_blocked_for_menu(s) || s.shell.has_floating() {
+        return;
+    }
+    if super::active_session(s).is_some() {
+        if crate::timeline::conversation_shown(s) || s.screen.is_launcher() {
+            // Cold restores can mount the conversation on a later frame.
+            // Rune cancels this request on the next key or pointer press.
+            tx.focus_when_shown("history", false);
+        }
+    } else if s.shell.visible(0) {
+        tx.focus_when_shown("session-list", false);
+    } else if s.no_session_composer_active() {
+        tx.focus("composer", false);
+    }
 }
 
 pub(super) fn project_title(entry: &super::Entry, saved: &super::Workspace) -> String {

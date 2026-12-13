@@ -49,6 +49,8 @@ Ces choix d’exécution concernent les envois suivants, pas les réponses anté
 
 ## Brouillons et pièces jointes {#drafts-attachments}
 
+Sélectionnez du texte dans un message, puis faites un clic droit sur la sélection. Sur téléphone, les actions apparaissent automatiquement. **Ajouter en citation** et **Ajouter en code** insèrent le texte au curseur ou remplacent la sélection dans le brouillon. **Copier** place uniquement le texte sélectionné dans le presse-papiers.
+
 Si la restauration au démarrage est activée, l’application de bureau restaure les fichiers et les images collées des brouillons enregistrés, dans les limites de pièces jointes.
 
 Survolez une image jointe pour l’aperçu ou choisissez **Agrandir l’image**.

@@ -550,6 +550,8 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Action::ClearInput => crate::composer::menu::clear(s, tx),
         Action::FocusInput => {
+            // A floating panel makes the conversation column inert.
+            s.shell.close_floating(tx);
             tx.focus("composer", false);
             tx.scroll_into_view("composer");
         }

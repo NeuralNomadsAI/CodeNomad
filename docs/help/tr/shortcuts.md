@@ -70,6 +70,8 @@ Normal bir web tarayıcısı sekmesinde, tarayıcının ayırdığı varsayılan
 
 ## Klavye düzenleri ve metin girişi {#layouts-ime}
 
+Açık bir konuşması olan başka bir proje sekmesine tıklayın. Ok tuşlarıyla konuşmayı kaydırabilir veya taslağa yazmaya başlayabilirsiniz. Odak oturum listesindeyken bir harf, adı o harfle başlayan oturuma götürür. Giriş alanına dönmek için `Mod+P` tuşlarına basın.
+
 Rakam sırası ve köşeli parantez kısayolları AZERTY/QWERTZ dahil kayıt, yürütme ve çakışma kontrolünde fiziksel tuş konumlarını kullanır. Diğer tuşlar mantıksal değerlerini kullanır. Kullanacağınız klavyeyle kaydedip gösterilen sonucu kontrol edin.
 
 IME birleşimi sırasında metin girişi önceliklidir. İstem geçmişi ve Escape eylemleri ayrıca odağa, seçici/Shell durumuna ve devam eden işleme bağlıdır; her ArrowUp veya Escape basışının koşulsuz genel eylem olduğunu varsaymayın. Masaüstünde gönderme odağı konuşmaya taşır; böylece oklar, sayfa tuşları ve Boşluk konuşmayı kaydırır. Bir karakter yazmak o karakterle birlikte ileti düzenleyicisine döner; **Girdiye odaklan** ise istem geçmişini kullanmadan önce odağı oraya döndürür.

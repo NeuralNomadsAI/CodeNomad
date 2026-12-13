@@ -70,6 +70,8 @@ Dans un onglet ordinaire de navigateur web, les raccourcis réservés par le nav
 
 ## Dispositions clavier et saisie de texte {#layouts-ime}
 
+Quand vous cliquez sur un autre onglet de projet avec une conversation ouverte, les flèches font défiler la conversation et vous pouvez écrire directement dans le brouillon. Dans la liste des sessions, une lettre mène à une session par son initiale. Utilisez `Mod+P` pour revenir à la saisie.
+
 Les raccourcis de la rangée de chiffres et des crochets utilisent les positions physiques des touches pour la capture, l’exécution et les conflits, y compris sur AZERTY/QWERTZ. Les autres touches utilisent leurs valeurs logiques. Capturez sur le clavier prévu, puis vérifiez le résultat affiché.
 
 Pendant la composition IME, la saisie de texte prime. L’historique des prompts et les actions Échap dépendent aussi du focus, de l’état du sélecteur/shell et de l’opération actuelle ; ne supposez pas qu’ArrowUp ou Échap soit toujours une action globale inconditionnelle. Sur ordinateur, l’envoi place le focus sur la conversation pour que les flèches, les touches de défilement par page et Espace la fassent défiler ; taper un caractère revient à la zone de saisie avec ce caractère, et **Activer la saisie** y revient avant d’utiliser l’historique des prompts.
