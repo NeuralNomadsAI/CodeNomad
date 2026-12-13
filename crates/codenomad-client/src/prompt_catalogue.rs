@@ -27,21 +27,73 @@ pub struct ProjectMatch {
 
 impl Backend {
     pub async fn prompt_directory(&self) -> Result<String> {
+        self.prompt_location().await.map(|(directory, _)| directory)
+    }
+
+    /// Direct windows lack a project catalogue. Seed the same parent index
+    /// before the session is exposed to the composer, reusing the location read.
+    pub async fn direct_prompt_directory(&self) -> Result<String> {
+        let (directory, mut row) = self.prompt_location().await?;
+        let mut children = Vec::new();
+        let mut id = self.session.clone();
+        let mut seen = std::collections::HashSet::new();
+        let ancestry = async {
+            while seen.len() < 32 && seen.insert(id.clone()) {
+                let Some(parent) = row["parentID"]
+                    .as_str()
+                    .filter(|p| valid_id(p) && !seen.contains(*p))
+                else {
+                    break;
+                };
+                let parent = parent.to_owned();
+                children.push(crate::http::ChildSession {
+                    id: id.clone(),
+                    parent_id: parent.clone(),
+                    title: row["title"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(512)
+                        .collect(),
+                    updated: row["time"]["updated"].as_u64().unwrap_or_default(),
+                });
+                let Ok(mut next) = self.control_get(&format!("session/{parent}")).await else {
+                    break;
+                };
+                if next["data"]["id"] != parent
+                    || next["data"]["location"].get("workspaceID").is_some()
+                {
+                    break;
+                }
+                id = parent;
+                row = next["data"].take();
+            }
+        };
+        crate::runtime::timeout(std::time::Duration::from_secs(10), ancestry).await;
+        if !children.is_empty() {
+            self.client
+                .record_session_children(&self.workspace, children);
+        }
+        Ok(directory)
+    }
+
+    async fn prompt_location(&self) -> Result<(String, Value)> {
         if !valid_id(&self.workspace) || !valid_id(&self.session) {
             return Err("invalid prompt catalogue session".into());
         }
-        let response = self
+        let mut response = self
             .control_get(&format!("session/{}", self.session))
             .await?;
         let location = &response["data"]["location"];
         if response["data"]["id"] != self.session || location.get("workspaceID").is_some() {
             return Err("foreign prompt catalogue session".into());
         }
-        location["directory"]
+        let directory = location["directory"]
             .as_str()
             .filter(|path| crate::absolute_server_path(path))
             .map(str::to_owned)
-            .ok_or_else(|| "invalid prompt catalogue directory".into())
+            .ok_or("invalid prompt catalogue directory")?;
+        Ok((directory, response["data"].take()))
     }
 
     pub async fn prompt_catalogue(&self, directory: &str, kind: Catalogue) -> Result<Vec<Named>> {

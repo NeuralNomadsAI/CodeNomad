@@ -1205,9 +1205,12 @@ fn thinking_inherits_only_down_the_current_session_branch() {
         }],
     );
     assert_eq!(select(&mut s, "direct-child").as_deref(), Some("high"));
-    backend.workspace = "project-b".into();
+    backend.workspace = "another-worktree".into();
     s.composer.picker.bind(backend);
-    assert_eq!(select(&mut s, "child"), None);
+    assert_eq!(select(&mut s, "root").as_deref(), Some("high"));
+    s.composer
+        .picker
+        .bind(crate::backend::Backend::unauthenticated("http://127.0.0.1:10/").unwrap());
     assert_eq!(select(&mut s, "root"), None);
 }
 

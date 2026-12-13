@@ -235,7 +235,7 @@ async fn authenticate_and_run_bound(
             let directory = if reading.is_some() {
                 let (attested, directory) = codenomad_client::runtime::zip(
                     target.attest_server(),
-                    target.prompt_directory(),
+                    target.direct_prompt_directory(),
                 )
                 .await;
                 if attested.is_err() {
@@ -250,10 +250,10 @@ async fn authenticate_and_run_bound(
                     publish(&out, &wake, Event::authentication_required(target)).await;
                     return;
                 }
-                target.prompt_directory().await
+                target.direct_prompt_directory().await
             };
             #[cfg(target_arch = "wasm32")]
-            let directory = target.prompt_directory().await;
+            let directory = target.direct_prompt_directory().await;
             match directory {
                 Ok(directory) => {
                     target.session_directory = Some(directory);
