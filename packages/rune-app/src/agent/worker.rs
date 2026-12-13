@@ -368,10 +368,16 @@ pub(super) fn start_with_catalog(
         catalog
     });
     crate::platform::spawn(async move {
+        let mut initial = true;
         while let Ok(job) = rx.recv().await {
             let result = match job {
                 Job::Read(catalog, generation) => {
-                    let (snapshot, catalog_dir) = backend.session_snapshot().await;
+                    let (snapshot, catalog_dir) = if initial {
+                        backend.initial_session_snapshot().await
+                    } else {
+                        backend.session_snapshot().await
+                    };
+                    initial = !snapshot.session_known;
                     Result::Session(snapshot, catalog_dir, catalog, generation)
                 }
                 Job::PickModel(reference, generation, receipt) => {

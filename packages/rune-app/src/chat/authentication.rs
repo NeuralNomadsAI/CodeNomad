@@ -436,7 +436,7 @@ async fn attest(
         return Reply::Failed("authRecovery.unavailable");
     }
     if !backend.session.is_empty() {
-        match backend.prompt_directory().await {
+        match backend.direct_prompt_directory().await {
             Ok(directory) => backend.session_directory = Some(directory),
             Err(error) if codenomad_client::http::authentication_expired(&error) => {
                 return Reply::Required;

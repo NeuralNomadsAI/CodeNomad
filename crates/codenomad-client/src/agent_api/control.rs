@@ -326,6 +326,17 @@ impl Backend {
         let session = self.control_get(&format!("session/{}", self.session)).await;
         self.decode_session_snapshot(&session, None, None, None)
     }
+
+    pub async fn initial_session_snapshot(&self) -> (Snapshot, Option<String>) {
+        let mut session = self.control_get(&format!("session/{}", self.session)).await;
+        let snapshot = self.decode_session_snapshot(&session, None, None, None);
+        if snapshot.0.is_child
+            && let Ok(value) = &mut session
+        {
+            self.seed_session_parents(value["data"].take()).await;
+        }
+        snapshot
+    }
     pub async fn permissions_snapshot(&self) -> Option<Vec<Permission>> {
         self.control_get_permissions_within(
             &format!("session/{}/permission", self.session),

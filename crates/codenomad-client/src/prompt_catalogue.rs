@@ -33,7 +33,15 @@ impl Backend {
     /// Direct windows lack a project catalogue. Seed the same parent index
     /// before the session is exposed to the composer, reusing the location read.
     pub async fn direct_prompt_directory(&self) -> Result<String> {
-        let (directory, mut row) = self.prompt_location().await?;
+        let (directory, row) = self.prompt_location().await?;
+        self.seed_session_parents(row).await;
+        Ok(directory)
+    }
+
+    pub(crate) async fn seed_session_parents(&self, mut row: Value) {
+        if row["parentID"].is_null() || row["id"] != self.session {
+            return;
+        }
         let mut children = Vec::new();
         let mut id = self.session.clone();
         let mut seen = std::collections::HashSet::new();
@@ -74,7 +82,6 @@ impl Backend {
             self.client
                 .record_session_children(&self.workspace, children);
         }
-        Ok(directory)
     }
 
     async fn prompt_location(&self) -> Result<(String, Value)> {
