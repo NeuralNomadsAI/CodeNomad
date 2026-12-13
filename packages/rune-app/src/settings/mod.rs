@@ -35,33 +35,6 @@ pub(crate) fn state_loaded(s: &crate::State) -> bool {
     s.settings.shared.borrow().state_loaded()
 }
 
-pub(crate) fn model_thinking_selection(
-    s: &crate::State,
-    provider_id: &str,
-    model_id: &str,
-) -> Option<String> {
-    s.settings
-        .shared
-        .borrow()
-        .model_thinking_selection(provider_id, model_id)
-}
-
-pub(crate) fn thinking_selection_pending(s: &crate::State) -> bool {
-    s.settings.shared.borrow().thinking_selection_pending()
-}
-
-pub(crate) fn set_model_thinking_selection(
-    s: &mut crate::State,
-    provider_id: &str,
-    model_id: &str,
-    variant: Option<&str>,
-) {
-    s.settings
-        .shared
-        .borrow_mut()
-        .set_model_thinking_selection(provider_id, model_id, variant);
-}
-
 pub(crate) fn model_favorites(s: &crate::State) -> Vec<(String, String)> {
     s.settings.shared.borrow().model_favorites()
 }

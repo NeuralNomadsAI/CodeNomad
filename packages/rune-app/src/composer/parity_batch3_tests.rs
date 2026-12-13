@@ -659,13 +659,9 @@ fn ba73_thinking_menu_renders_40px_rows_and_blue_checkmark_on_current_value() {
     let low = node(&tree, "thinking-option-1").expect("low thinking option");
     assert!(!has_state(low, "selected"));
 
-    // Selecting low closes menu, persists the per-model thinking choice, and dispatches Action::Model.
+    // Selecting low closes menu, and dispatches Action::Model.
     click(&mut rt, "thinking-option-1");
     assert!(rt.find("composer-thinking-menu").is_none());
-    assert_eq!(
-        crate::settings::model_thinking_selection(&rt.state, "claude-agent", "opus").as_deref(),
-        Some("low")
-    );
     let mut dispatched_low = false;
     while let Ok(job) = jobs_rx.try_recv() {
         if let crate::agent::Job::Act(crate::agent_api::Action::Model(reference), _) = job
