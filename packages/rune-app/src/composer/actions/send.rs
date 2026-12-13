@@ -226,6 +226,8 @@ pub(crate) fn send_voice_prompt(
         || s.status_permissions.settling()
         || crate::git::placement_unconfirmed(s)
         || s.agent.as_ref().is_some_and(|a| a.blocks_prompt(false))
+        || crate::composer::view::awaiting_inherited_thinking(s)
+        || retry_inherited_choice(s)
     {
         return Err("This conversation cannot accept a message now.");
     }
@@ -267,6 +269,16 @@ pub(crate) fn send_voice_prompt(
     } else {
         "submitted"
     })
+}
+
+fn retry_inherited_choice(s: &mut State) -> bool {
+    if !s.stream_offline
+        && let Some(agent) = s.agent.as_mut().filter(|a| a.is_child)
+    {
+        agent.synced_thinking = None;
+        return crate::composer::view::sync_remembered_thinking(s);
+    }
+    false
 }
 
 pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
@@ -343,6 +355,10 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         if has_payload {
             refuse_send_if_transport_failed(s);
         }
+        return;
+    }
+    if !s.composer.shell_mode && retry_inherited_choice(s) {
+        tx.instant();
         return;
     }
     let Ok(id) = message_id() else {

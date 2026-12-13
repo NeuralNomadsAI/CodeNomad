@@ -65,8 +65,17 @@ impl Backend {
                         .collect(),
                     updated: row["time"]["updated"].as_u64().unwrap_or_default(),
                 });
-                let Ok(mut next) = self.control_get(&format!("session/{parent}")).await else {
-                    break;
+                let mut next = match self.control_get(&format!("session/{parent}")).await {
+                    Ok(next) => next,
+                    Err(error)
+                        if error
+                            .downcast_ref::<reqwest::Error>()
+                            .and_then(reqwest::Error::status)
+                            .is_some_and(|s| matches!(s.as_u16(), 403 | 404)) =>
+                    {
+                        return true;
+                    }
+                    Err(_) => return false,
                 };
                 if next["data"]["id"] != parent
                     || next["data"]["location"].get("workspaceID").is_some()
@@ -76,13 +85,16 @@ impl Backend {
                 id = parent;
                 row = next["data"].take();
             }
+            true
         };
-        crate::runtime::timeout(std::time::Duration::from_secs(10), ancestry).await;
+        let complete = crate::runtime::timeout(std::time::Duration::from_secs(10), ancestry)
+            .await
+            .unwrap_or(false);
         if !children.is_empty() {
             self.client
                 .record_session_children(&self.workspace, children);
         }
-        row["parentID"].is_null()
+        complete
     }
 
     async fn prompt_location(&self) -> Result<(String, Value)> {

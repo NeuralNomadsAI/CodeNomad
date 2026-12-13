@@ -369,12 +369,19 @@ pub(super) fn start_with_catalog(
     });
     crate::platform::spawn(async move {
         let mut initial = true;
+        let mut ancestry_retries = 0;
         while let Ok(job) = rx.recv().await {
             let result = match job {
                 Job::Read(catalog, generation) => {
                     let (snapshot, catalog_dir) = if initial {
-                        let (snapshot, complete) = backend.initial_session_snapshot().await;
+                        let (mut snapshot, complete) = backend.initial_session_snapshot().await;
                         initial = !complete;
+                        if !complete && snapshot.0.session_known && ancestry_retries < 2 {
+                            // Use the existing control-read backoff before admitting the
+                            // first prompt. A permanently absent parent must not strand the child.
+                            ancestry_retries += 1;
+                            snapshot.0.session_known = false;
+                        }
                         snapshot
                     } else {
                         backend.session_snapshot().await
