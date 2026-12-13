@@ -8,16 +8,16 @@
 
 Das Durchsuchen von Katalogmetadaten lädt oder startet keinen Panel-Code des Autors. Der Katalog wird in [CodeNomad Panels](https://github.com/NeuralNomadsAI/CodeNomad-Panels) gepflegt; Aufnahme und angegebene Autorennamen sind weder Signaturen noch Vertrauensbeweis.
 
-## Prüfen und deaktiviert installieren {#install}
+## Prüfen und installieren {#install}
 
 1. Wählen Sie **Installieren…** an einem Katalogeintrag oder **Aus ZIP installieren…** für ein separat beschafftes Paket.
 2. Prüfen Sie Paket-ID, Autor, Repository, Version, API/Berechtigungen und SHA-256-Digest. Klappen Sie technische Details bei Bedarf auf.
 3. Prüfen Sie den Herausgeber und vergleichen Sie den Digest, soweit verfügbar, über einen vertrauenswürdigen Kanal.
-4. Wählen Sie nur bei Vertrauen in den Code **Ich vertraue diesem Paket und seinem Autor**, dann **Deaktiviert installieren**.
+4. Wählen Sie nur bei Vertrauen in den Code **Ich vertraue diesem Paket und seinem Autor**, dann **Installieren**.
 
 Prüfung lädt/validiert das gewählte Paket erneut; dabei wird kein Autorencode ausgeführt. Ein Digest identifiziert exakte Bytes, nicht die Autorenidentität. Katalogpakete stammen aus exakt der erklärten GitHub-Release-Datei, nicht aus beliebiger URL. Manuelle Pakete sind Rune-ZIPs mit `manifest.json`, einem Einstiegsmodul (`init.js`, `init.ts`, `init.jsx` oder `init.tsx`) und etwaigen zugehörigen `.js`/`.ts`/`.jsx`/`.tsx`/`.json`-Modulen; ungültige oder nicht unterstützte Pakete werden abgelehnt.
 
-Installation benötigt keinen OpenCode-Neustart und gewährt niemals automatisch Aktivierung.
+Die Installation aktiviert den Tab ohne Neustart von OpenCode.
 
 ## Rune-Pakete {#rune}
 
@@ -38,10 +38,10 @@ Erweiterungspakete und deren Aktivierung stehen in `panel-scripts.json` im Daten
 
 1. Verwenden Sie **Version ändern…** oder prüfen Sie eine andere ZIP mit derselben ID zum Ersetzen eines installierten Pakets.
 2. Prüfen Sie den neuen Digest und die Berechtigungen, bestätigen Sie Ihr Vertrauen und installieren Sie das geänderte Paket.
-3. Reaktivieren Sie über das normale Kontrollkästchen erst nach Ihrer Entscheidung, dem Ersatz zu vertrauen.
+3. Beim Ersetzen bleiben der Aktivierungsstatus und die Panel-Einstellungen erhalten.
 4. Verwenden Sie zum Deinstallieren **Entfernen…** und **Entfernen bestätigen** nach Zielprüfung.
 
-Der manuelle Ersatz durch ein Paket mit anderen Bytes deaktiviert es in allen Projekten und behält seine Panel-Einstellungen. Eine Neuinstallation identischer Bytes lässt den Eintrag samt Aktivierung unverändert. Ein Panel einer aktiven OpenCode-Integration folgt ihren Updates, wenn die Version neuer ist, von derselben Integration, demselben Autor und Repository stammt und keine neuen Berechtigungen verlangt; Aktivierung und Einstellungen bleiben erhalten. Beim Entfernen werden Paket, Aktivierung und Einstellungen gelöscht. Deaktivieren Sie unerwünschten Code zuerst und installieren Sie nur ein geprüftes, vertrauenswürdiges Paket erneut.
+Eine Neuinstallation identischer Bytes lässt den Eintrag samt Aktivierung unverändert. Ein Panel einer aktiven OpenCode-Integration folgt ihren Updates, wenn die Version neuer ist, von derselben Integration, demselben Autor und Repository stammt und keine neuen Berechtigungen verlangt; Aktivierung und Einstellungen bleiben erhalten. Beim Entfernen werden Paket, Aktivierung und Einstellungen gelöscht. Deaktivieren Sie unerwünschten Code zuerst und installieren Sie nur ein geprüftes, vertrauenswürdiges Paket erneut.
 
 ## Kontext, Asset-Zustimmung und Sandbox-Grenzen {#permissions-sandbox}
 
@@ -66,7 +66,7 @@ Rune-Pakete verwenden `apiVersion: 1` und deklarieren `session.context`. Die Pr�
 | `plugin.data` | Daten-Snapshots lesen, die das OpenCode-Plugin dieser Erweiterung für die aktuelle Sitzung oder global veröffentlicht. |
 | `plugin.actions` | Deklarierte Aktionen im OpenCode-Plugin dieser Erweiterung ausführen. |
 
-In Desktop-Apps lassen sich aktive Panel-Erweiterungen mit **In schwebendes Fenster abdocken** aus dem rechten Panel lösen und mit **Wieder im Panel andocken** zurückholen; aktive OpenCode-Plugins und -Integrationen mit eingebettetem Panel erscheinen unter **Erweiterungen** zur selben Prüfung und zunächst deaktivierten Installation.
+In Desktop-Apps lassen sich aktive Panel-Erweiterungen mit **In schwebendes Fenster abdocken** aus dem rechten Panel lösen und mit **Wieder im Panel andocken** zurückholen; aktive OpenCode-Plugins und -Integrationen mit eingebettetem Panel erscheinen unter **Erweiterungen** zur selben Prüfung.
 
 Asset-Zugriff folgt dem aktuell eingebundenen Host/der Sitzung, nicht einer vom Autor ausgewählten Sitzung. Sitzungswechsel, Trennung oder Zustimmungswiderruf macht alten Zugriff ungültig.
 
@@ -87,7 +87,7 @@ Die Sandbox ist keine Prozess-/CPU-Isolation und kein Versprechen harmlosen gene
 Die Erweiterung **Design** ist ein Leuchttisch für die Bilder, die Sie mit dem Design-Agenten von CodeNomad in der **Design-Unterhaltung** eines Projekts erstellen. Sie zeigt die Bilder, bereitet Anfragen im Nachrichtenfeld vor und überlässt jede Generierung den Nachrichten, die Sie senden.
 
 1. Verbinden Sie einen Anbieter, der ein Bildmodell bietet. Die Bildgenerierung ist eingeschaltet, sofern sie nicht unter **Einstellungen → Anbieter → Bilder** abgeschaltet wurde ([Bildgenerierung und -speicherung](providers.md#images)).
-2. Öffnen Sie **Rechtes Panel anpassen → Erweiterungen**. Prüfen und [installieren Sie **Design**](#install), dann [aktivieren Sie sein Kontrollkästchen](#activate-scope).
+2. Öffnen Sie **Rechtes Panel anpassen → Erweiterungen**. Prüfen und [installieren Sie **Design**](#install).
 3. Öffnen Sie das Panel **Design** und wählen Sie **Design-Unterhaltung öffnen**.
 
 Solange die Erweiterung aktiviert ist, fügt CodeNomad OpenCode seinen Design-Agenten und seine Bild-Skills hinzu. Ihr eigener `design`-Agent und Ihre eigenen `design-*`-Skills haben immer Vorrang; wenn Sie einen eigenen `design`-Agenten bereitstellen, zeigt das Panel **Ihr eigener Design-Agent wird verwendet.**

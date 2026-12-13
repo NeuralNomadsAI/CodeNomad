@@ -8,16 +8,16 @@
 
 Explorar metadatos del catálogo no descarga ni ejecuta el código del panel del autor. El catálogo se mantiene en [CodeNomad Panels](https://github.com/NeuralNomadsAI/CodeNomad-Panels); la inclusión y los nombres de autor declarados no son firmas ni pruebas de confianza.
 
-## Revisar e instalar desactivada {#install}
+## Revisar e instalar {#install}
 
 1. Elige **Instalar…** en una entrada del catálogo o **Instalar desde ZIP…** para un paquete obtenido por separado.
 2. Revisa el ID del paquete, autor, repositorio, versión, API/permisos y resumen SHA-256. Expande los detalles técnicos cuando lo necesites.
 3. Verifica al editor y, cuando sea posible, compara el resumen por un canal de confianza.
-4. Solo si confías en el código, selecciona **Confío en este paquete y en su autor** y después **Instalar desactivada**.
+4. Solo si confías en el código, selecciona **Confío en este paquete y en su autor** y después **Instalar**.
 
 La inspección descarga/revalida el paquete seleccionado; no ejecuta el código del autor. Un resumen identifica bytes exactos, no la identidad del autor. Los paquetes del catálogo proceden del recurso exacto declarado de una versión de GitHub, no de una URL arbitraria. Los paquetes manuales son ZIP de Rune con `manifest.json`, un módulo de entrada (`init.js`, `init.ts`, `init.jsx` o `init.tsx`) y los módulos `.js`/`.ts`/`.jsx`/`.tsx`/`.json` complementarios; los paquetes inválidos o no compatibles se rechazan.
 
-La instalación no necesita reiniciar OpenCode y nunca concede activación automáticamente.
+La instalación activa la pestaña sin reiniciar OpenCode.
 
 ## Paquetes Rune {#rune}
 
@@ -38,10 +38,10 @@ En la personalización, **Restablecer** restaura el diseño integrado y conserva
 
 1. Usa **Cambiar versión…** o inspecciona otro ZIP con el mismo ID para reemplazar un paquete instalado.
 2. Revisa la nueva huella y los permisos, confirma la confianza e instala el paquete modificado.
-3. Reactívalo mediante la casilla normal solo después de decidir confiar en el reemplazo.
+3. El reemplazo conserva el estado de activación y los ajustes del panel.
 4. Para desinstalar, usa **Eliminar…** y **Confirmar eliminación** tras revisar el objetivo.
 
-El reemplazo manual por un paquete con bytes distintos lo desactiva en todos los proyectos y conserva sus ajustes de panel. Reinstalar bytes idénticos deja intacto el registro, incluida la activación. Un panel distribuido con una integración activa de OpenCode sigue sus actualizaciones si la versión es más nueva, procede de la misma integración, autor y repositorio y no pide permisos nuevos; mantiene la activación y los ajustes. Al quitarlo se borran el paquete, la activación y los ajustes. Si el código no es deseado, desactívalo primero y reinstala solo un paquete verificado y de confianza.
+Reinstalar bytes idénticos deja intacto el registro, incluida la activación. Un panel distribuido con una integración activa de OpenCode sigue sus actualizaciones si la versión es más nueva, procede de la misma integración, autor y repositorio y no pide permisos nuevos; mantiene la activación y los ajustes. Al quitarlo se borran el paquete, la activación y los ajustes. Si el código no es deseado, desactívalo primero y reinstala solo un paquete verificado y de confianza.
 
 ## Contexto, consentimiento de recursos y límites del aislamiento {#permissions-sandbox}
 
@@ -66,7 +66,7 @@ Los paquetes Rune usan `apiVersion: 1` y declaran `session.context`. La revisió
 | `plugin.data` | Leer instantáneas de datos publicadas por el complemento de OpenCode de esta extensión para la sesión actual o de forma global. |
 | `plugin.actions` | Ejecutar acciones declaradas en el complemento de OpenCode de esta extensión. |
 
-En aplicaciones de escritorio, las extensiones de panel activas pueden sacarse del panel derecho con **Separar en ventana flotante** y devolverse con **Volver a acoplar al panel**; los plugins e integraciones de OpenCode activos que incluyen un panel aparecen en **Extensiones** para la misma revisión explícita e instalación desactivada por defecto.
+En aplicaciones de escritorio, las extensiones de panel activas pueden sacarse del panel derecho con **Separar en ventana flotante** y devolverse con **Volver a acoplar al panel**; los plugins e integraciones de OpenCode activos que incluyen un panel aparecen en **Extensiones** para la misma revisión explícita.
 
 El acceso a recursos sigue al anfitrión/sesión montado actualmente, no a una sesión elegida por el autor. Cambiar de sesión, desconectar o revocar el consentimiento invalida el acceso anterior.
 
@@ -87,7 +87,7 @@ El aislamiento no es aislamiento de proceso/CPU ni una promesa de que el código
 La extensión **Design** es una mesa de luz para las imágenes que creas con el agente Design de CodeNomad en la **conversación Design** de un proyecto. Muestra las imágenes, prepara solicitudes en el cuadro de mensaje y deja cada generación a los mensajes que tú envías.
 
 1. Conecta un proveedor que ofrezca un modelo de imagen. La generación de imágenes está activada salvo que se haya desactivado en **Configuración → Proveedores → Imágenes** ([Generación y almacenamiento de imágenes](providers.md#images)).
-2. Abre **Personalizar panel derecho → Extensiones**. Revisa e [instala **Design**](#install), luego [marca su casilla](#activate-scope).
+2. Abre **Personalizar panel derecho → Extensiones**. Revisa e [instala **Design**](#install).
 3. Abre el panel **Design** y elige **Abrir la conversación Design**.
 
 Mientras la extensión está activada, CodeNomad añade a OpenCode su agente Design y sus habilidades de imagen. Tu propio agente `design` y tus propias habilidades `design-*` siempre tienen prioridad; cuando aportas tu propio agente `design`, el panel muestra **Se usa tu propio agente Design.**

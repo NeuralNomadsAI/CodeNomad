@@ -76,7 +76,7 @@ Widerrufene oder wegen Inaktivität abgelaufene Gerätezugangsdaten benötigen e
 ## Anbieter-, Plugin- und Erweiterungszustand {#providers-and-addons}
 
 - Hinzugefügtes Plugin fehlgeschlagen oder **Nicht bestätigt** — Prüfen Sie Paketname, Version und Registry-Zugriff des OpenCode-Hosts. Suchen Sie im OpenCode-Protokoll nach der Fehlerreferenz aus dem Plugin-Tooltip. **Nicht bestätigt** erscheint auch für ein deaktiviertes Plugin.
-- Installierte Erweiterung fehlt — Aktivieren Sie sie in der Panel-Anpassung. Installation/Ersatz lässt sie deaktiviert, bis Sie ausdrücklich aktivieren und erforderlicher Zustimmung zustimmen.
+- Installierte Erweiterung fehlt — Aktivieren Sie sie in der Panel-Anpassung.
 - **Vollständige Zeitleiste nicht verfügbar** — Lesen Sie den Ladefehler von `codenomad-session-pruning` im OpenCode-Protokoll.
 
 Siehe [Anbieter](providers.md), [Integrationen](integrations.md) und [Erweiterungen](extensions.md).

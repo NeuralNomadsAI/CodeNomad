@@ -570,7 +570,7 @@ impl Host {
         self.import = import::Import::default();
     }
 
-    /// Installs the reviewed package once its author is trusted. It starts disabled.
+    /// Installs the reviewed package once its author is trusted.
     pub(crate) fn install(&mut self, wake: &codenomad_client::Wake) {
         let Some(package) = self.reviewed.clone().filter(|_| self.trusted) else {
             return;

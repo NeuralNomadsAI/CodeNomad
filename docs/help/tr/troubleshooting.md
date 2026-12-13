@@ -76,7 +76,7 @@ WSL yürütülebilir dosyasında amaçlanan dağıtımı ve Windows localhost y�
 ## Sağlayıcı, eklenti ve uzantı durumu {#providers-and-addons}
 
 - Eklenen eklenti başarısız oldu veya **Onaylanmadı** gösteriyor — OpenCode ana makinesinden paket adını, sürümü ve kayıt defteri erişimini denetleyin. Eklenti araç ipucundaki hata referansını OpenCode günlüğünde arayın. **Onaylanmadı** devre dışı bir eklenti için de görünür.
-- Yüklü uzantı eksik — Panel özelleştirmesinde etkinleştirin. Kurulum/değiştirme işlemi, siz açıkça etkinleştirip gerekli onayı onaylayana kadar onu devre dışı bırakır.
+- Yüklü uzantı eksik — Panel özelleştirmesinde etkinleştirin.
 - **Tam zaman çizelgesi kullanılamıyor** — OpenCode günlüğündeki `codenomad-session-pruning` yükleme hatasını okuyun.
 
 Bkz. [Sağlayıcılar](providers.md), [Entegrasyonlar](integrations.md) ve [Uzantılar](extensions.md).

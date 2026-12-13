@@ -525,6 +525,8 @@ struct IntegrationInstall {
     #[serde(default)]
     installed: Option<String>,
     acknowledged: bool,
+    #[serde(default)]
+    enable_by_default: bool,
 }
 
 async fn fetch_panel_bundle(
@@ -567,7 +569,7 @@ async fn fetch_panel_bundle(
     Ok((record, description))
 }
 
-/// Installs an explicitly reviewed panel bundled by an active OpenCode plugin (disabled).
+/// Installs an explicitly reviewed panel bundled by an active OpenCode plugin.
 pub(super) async fn integration_install(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -595,7 +597,7 @@ pub(super) async fn integration_install_with_timeout(
         let deadline = Instant::now() + timeout;
         let endpoint = app.native.acquire(deadline).await.map_err(|_| UNAVAILABLE)?;
         let dir = workspace.path.to_string_lossy();
-        let (record, _description) =
+        let (mut record, _description) =
             fetch_panel_bundle(&app, &endpoint, &p.integration_id, &p.id, &dir, deadline).await?;
         if principal.0.is_cancelled() {
             return Err(DISABLED);
@@ -603,6 +605,7 @@ pub(super) async fn integration_install_with_timeout(
         if record.manifest.id != p.id || record.digest != p.digest || record.manifest != p.manifest {
             return Err(CONFLICT);
         }
+        record.enabled = p.enable_by_default;
         store_async(&app, record, Some(p.installed)).await
     };
     tokio::select! {

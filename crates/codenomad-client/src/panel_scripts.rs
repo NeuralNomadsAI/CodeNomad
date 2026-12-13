@@ -195,7 +195,7 @@ impl Backend {
             .collect())
     }
 
-    /// Installs an explicitly reviewed panel bundled by an active OpenCode integration (disabled).
+    /// Installs an explicitly reviewed panel bundled by an active OpenCode integration.
     pub async fn install_integration_panel_script(
         &self,
         integration_id: &str,
@@ -219,6 +219,7 @@ impl Backend {
             },
             "installed": installed,
             "acknowledged": true,
+            "enableByDefault": true,
         });
         timed(
             self.client
@@ -260,6 +261,7 @@ impl Backend {
             "digest": reviewed.digest,
             "installed": installed,
             "acknowledged": true,
+            "enableByDefault": true,
         });
         let result = zip_response(
             self.client.post(self.panel_scripts_url("")).json(&body),
@@ -296,6 +298,7 @@ impl Backend {
             },
             "installed": installed,
             "acknowledged": true,
+            "enableByDefault": true,
         });
         timed(
             self.client

@@ -195,7 +195,7 @@ fn panel_scripts_zip_sends_exact_bytes_and_reviewed_replacement() {
             reply(
                 "POST /api/panel-scripts",
                 Some(json!({
-                    "archiveBase64":"emlw","digest":"reviewed","installed":"observed","acknowledged":true,
+                    "archiveBase64":"emlw","digest":"reviewed","installed":"observed","acknowledged":true,"enableByDefault":true,
                 })),
                 409,
                 json!({"error":"panel-extension-conflict"}),
@@ -252,7 +252,7 @@ fn panel_scripts_catalogue_install_sends_the_reviewed_manifest() {
                 "POST /api/panel-scripts/catalog/install",
                 Some(json!({
                     "id":"example.panel", "digest":"reviewed", "manifest":manifest,
-                    "installed":null, "acknowledged":true,
+                    "installed":null, "acknowledged":true, "enableByDefault":true,
                 })),
                 200,
                 json!({"installed":true}),
