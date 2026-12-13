@@ -29,6 +29,8 @@ Les marqueurs d’outils suivent **Contenu des messages** : un type d’outil ma
 
 La chronologie est masquée si la conversation est trop étroite (moins de 420 pixels CSS) ; utilisez alors la recherche et les commandes de transcription. Sa préférence de visibilité enregistrée n’est pas effacée par cette adaptation.
 
+Un groupe d’outils replié a un seul repère dans la chronologie, avec l’icône du premier outil. Dépliez le groupe pour voir l’icône de chaque outil.
+
 ## Choisir la bonne opération sur l’historique {#operation-reference}
 
 La recherche déplie le résultat sélectionné. S’il est masqué, affichez son type ou les entrées des outils dans **Contenu des messages**, puis sélectionnez-le de nouveau. Un résultat masqué dans une autre session vous laisse dans la conversation actuelle.

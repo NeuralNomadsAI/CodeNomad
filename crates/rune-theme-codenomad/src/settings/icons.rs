@@ -100,7 +100,7 @@ pub(super) fn section_icon(key: &str) -> &'static rune::Icon {
     }
 }
 
-pub(super) fn content_icon(key: &str) -> &'static rune::Icon {
+pub(crate) fn content_icon(key: &str) -> &'static rune::Icon {
     match key {
         "thinking" => &BRAIN,
         "diagnostics" => &STETHOSCOPE,
@@ -108,7 +108,7 @@ pub(super) fn content_icon(key: &str) -> &'static rune::Icon {
         "usage" => &COINS,
         "system" => &INFO,
         "toolgroups" => &LAYERS,
-        "bash" | "shell" | "terminal" => &TERMINAL,
+        "bash" | "shell" | "terminal" | "command" => &TERMINAL,
         "read" => &BOOK_OPEN,
         "write" => &FILE_EDIT,
         "edit" => &crate::shell::icons::PENCIL,

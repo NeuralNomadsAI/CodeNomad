@@ -132,13 +132,13 @@ fn cache_key(s: &State, rows: &[Row], at_tail: bool) -> CacheKey {
 }
 
 #[derive(Default)]
-pub(super) struct Groups {
+pub(crate) struct Groups {
     chunks: HashMap<(usize, usize), Chunk>,
     waiting: HashMap<String, HashSet<String>>,
 }
 
 impl Groups {
-    pub(super) fn project(s: &State) -> Rc<Self> {
+    pub(crate) fn project(s: &State) -> Rc<Self> {
         let rows = s.transcript_display.messages.visible(&s.messages);
         let at_tail = !s.history_detached;
         let key = cache_key(s, rows, at_tail);
@@ -357,6 +357,21 @@ impl Groups {
 
     pub(super) fn get(&self, row: usize, start: usize) -> Option<&Chunk> {
         self.chunks.get(&(row, start))
+    }
+
+    pub(crate) fn collapsed_tools<'a>(&'a self, s: &State) -> HashMap<&'a str, &'a str> {
+        let mut tools = HashMap::new();
+        for chunk in self.chunks.values() {
+            if !chunk.first || chunk.summary.kind == Kind::Reasoning || chunk.expanded(s) {
+                continue;
+            }
+            for key in &chunk.summary.keys {
+                if let Some(tool) = key.strip_prefix("group-") {
+                    tools.insert(tool, chunk.summary.key.as_str());
+                }
+            }
+        }
+        tools
     }
 
     pub(super) fn tool_group_keys_for(&self, tool_key: &str) -> Option<&[String]> {

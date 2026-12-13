@@ -151,7 +151,9 @@ before and during the freeze
 in native order. Text and reasoning runs, tools, compaction and system context
 use stable message/kind/ordinal keys. Message content controls visibility;
 tools awaiting input can remain visible, and collapsed groups land on their
-header. A jump can reveal omitted parts before landing. The rail renders
+header. A collapsed tool group in the loaded passage uses its first visible
+tool's marker. Expanding it exposes the individual markers with their
+Message content icons. A jump can reveal omitted parts before landing. The rail renders
 visible fixed-height bands of 64 markers through `crates/rune-theme-codenomad/src/timeline/`;
 previews and transcript measurements leave its extent unchanged.
 

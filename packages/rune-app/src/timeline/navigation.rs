@@ -121,9 +121,13 @@ pub(super) fn cancel_search(s: &mut State) {
     set_filtered(s, false);
 }
 
+fn rail_target(t: &super::Timeline, id: &str) -> Option<Marker> {
+    let id = t.folded_tools.get(id).map_or(id, String::as_str);
+    t.markers.iter().find(|m| m.id == id).cloned()
+}
+
 pub(super) fn select(s: &mut State, id: &str, tx: &mut Tx) {
-    let target = owner(s).markers.iter().find(|m| m.id == id).cloned();
-    if let Some(target) = target {
+    if let Some(target) = rail_target(owner(s), id) {
         start(s, target, tx);
     }
 }
@@ -414,8 +418,7 @@ pub(crate) fn restore_locked_marker(s: &mut State) {
         .jump
         .requested_active
         .as_ref()
-        .and_then(|id| t.markers.iter().find(|m| &m.id == id))
-        .cloned()
+        .and_then(|id| rail_target(t, id))
     else {
         return;
     };

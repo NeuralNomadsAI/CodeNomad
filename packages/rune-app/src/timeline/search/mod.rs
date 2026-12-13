@@ -358,6 +358,7 @@ pub(crate) fn invalidate(s: &mut State) {
 
 fn set_highlight(s: &mut State, next: Option<crate::chat::search_hit::SearchHit>) {
     if next.is_some() || s.transcript_display.search_highlight.is_some() {
+        super::structure_changed(s);
         s.revision += 1;
     }
     s.transcript_display.search_highlight = next;

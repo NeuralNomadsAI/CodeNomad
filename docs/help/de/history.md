@@ -29,6 +29,8 @@ Werkzeugmarkierungen folgen **Nachrichteninhalt**: Ein dort ausgeblendeter Werkz
 
 Bei zu schmaler Unterhaltung (unter 420 CSS-Pixeln) ist die Timeline ausgeblendet; verwenden Sie dort Suche und Verlaufssteuerung. Die gespeicherte Sichtbarkeitseinstellung wird durch diese responsive Änderung nicht gelöscht.
 
+Eine eingeklappte Werkzeuggruppe hat in der Zeitleiste eine Markierung mit dem Symbol des ersten Werkzeugs. Klappen Sie die Gruppe auf, um die einzelnen Werkzeugsymbole zu sehen.
+
 ## Richtigen Verlaufsvorgang wählen {#operation-reference}
 
 Die Suche klappt das gewählte Ergebnis auf. Ist es ausgeblendet, blende seinen Typ oder die Tool-Eingaben unter **Nachrichteninhalt** ein und wähle es erneut. Bei einem ausgeblendeten Ergebnis in einer anderen Sitzung bleibt die aktuelle Unterhaltung geöffnet.

@@ -32,6 +32,7 @@ pub(crate) mod speech;
 mod tests;
 mod tool_diff;
 mod tool_groups;
+pub(crate) use tool_groups::Groups;
 mod tool_patch;
 pub(crate) use tool_diff::{ComposerCaretPins, Preferences as ToolDiffPreferences};
 pub(crate) mod tools;

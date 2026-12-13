@@ -433,6 +433,9 @@ impl Display {
     }
 
     pub(super) fn set_expanded(s: &mut State, key: &str, expanded: bool) {
+        if key.starts_with("tool-") {
+            crate::timeline::structure_changed(s);
+        }
         let pin_group = (!expanded && key.starts_with("tool-"))
             .then(|| {
                 let groups = super::tool_groups::Groups::project(s);
@@ -463,6 +466,7 @@ impl Display {
     }
 
     pub(super) fn set_group_expanded(s: &mut State, keys: &[String], expanded: bool) {
+        crate::timeline::structure_changed(s);
         let active = &mut s.transcript_display.active;
         active.expansion_serial = active.expansion_serial.wrapping_add(1);
         let serial = active.expansion_serial;
@@ -483,6 +487,7 @@ impl Display {
         keys: &[String],
         collapsed: bool,
     ) {
+        crate::timeline::structure_changed(s);
         let entry = &mut s.transcript_display.active.group_search_collapsed;
         if entry.0 != search_id {
             entry.0 = search_id;

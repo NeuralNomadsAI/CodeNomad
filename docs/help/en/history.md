@@ -29,6 +29,8 @@ Tool markers follow **Message content**: a tool type hidden there has no marker 
 
 The timeline is hidden when the conversation is too narrow (below 420 CSS pixels); use search and transcript controls there. Its saved visibility preference is not erased by that responsive change.
 
+A collapsed tool group has one timeline marker with the first tool’s icon. Expand the group to see each tool’s own icon.
+
 ## Choose the right history operation {#operation-reference}
 
 Search opens a collapsed result. If the result is hidden, show its type or tool inputs in **Message content**, then select it again. A hidden result in another session leaves you in the current conversation.
