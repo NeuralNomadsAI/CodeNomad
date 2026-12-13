@@ -28,7 +28,7 @@ pub(crate) struct Target {
 pub(super) struct History {
     pub selected: Option<String>,
     opening: Option<Target>,
-    owner: String,
+    owner: Option<settings::ServerOwner>,
     pending: Vec<Value>,
     flight: Option<Receiver<PatchOutcome>>,
     sent: Vec<Value>,
@@ -55,13 +55,29 @@ impl History {
         self.opening = None;
     }
 
-    fn bind(&mut self, owner: &str) {
-        if self.owner != owner {
-            *self = Self {
-                owner: owner.to_owned(),
-                ..Default::default()
-            };
+    fn owns(&self, host: &Backend) -> bool {
+        self.owner
+            .as_ref()
+            .is_some_and(|owner| owner.same_backend_server(host))
+    }
+
+    fn bind(&mut self, owner: settings::ServerOwner) {
+        if owner.server().is_none()
+            && self
+                .owner
+                .as_ref()
+                .is_some_and(|current| current.client_id() == owner.client_id())
+        {
+            return;
         }
+        if self
+            .owner
+            .as_ref()
+            .is_some_and(|current| !current.same_server(&owner))
+        {
+            *self = Self::default();
+        }
+        self.owner = Some(owner);
     }
 }
 
@@ -109,9 +125,9 @@ fn record(
     let Some(host) = saved_server::host(l) else {
         return;
     };
-    let owner = host.client_id.clone();
+    let owner = settings::ServerOwner::from_backend(host);
     let id = key(&profile, &server, path, sidecar);
-    l.device_tabs.bind(&owner);
+    l.device_tabs.bind(owner);
     let mut row = json!({
         "key":id, "profile":profile, "server":server, "path":path,
         "name":name, "sidecar":sidecar, "time":time
@@ -134,6 +150,57 @@ pub(super) fn remember_folder(s: &mut State, path: &str, time: u64, name: Option
         .map(|p| p.profile.id.clone())
         .unwrap_or_default();
     record(s, profile, server, path, name, false, time);
+}
+
+pub(super) fn remember_kept(
+    s: &mut State,
+    backend: &Backend,
+    path: &str,
+    time: u64,
+    name: Option<&str>,
+) {
+    let Some(l) = s.screen.launcher() else { return };
+    let Some(host) = saved_server::host(l) else {
+        return;
+    };
+    if settings::ServerOwner::from_backend(backend).same_backend_server(host)
+        && let Some(server) = saved_server::host_server_id(l)
+    {
+        record(s, String::new(), server.to_owned(), path, name, false, time);
+    }
+}
+
+pub(crate) fn folder_name(s: &State, path: &str) -> Option<String> {
+    let l = s.screen.launcher()?;
+    if l.saved_server.is_none() && !paired(l) {
+        return None;
+    }
+    let profile = l
+        .saved_server
+        .as_ref()
+        .map_or("", |p| p.profile.id.as_str());
+    let id = key(profile, l.server_id.as_deref()?, path, false);
+    if l.device_tabs.owns(saved_server::host(l)?) {
+        for row in l
+            .device_tabs
+            .pending
+            .iter()
+            .rev()
+            .chain(l.device_tabs.sent.iter().rev())
+        {
+            if row["key"] == id {
+                if row.get("path").is_none() {
+                    return None;
+                }
+                if let Some(name) = row["name"].as_str() {
+                    return Some(name.to_owned());
+                }
+            }
+        }
+    }
+    s.settings.shared.borrow().saved(Owner::State)?["deviceTabs"][device(l)]["rows"][id]["name"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 pub(super) fn remember_sidecar(s: &mut State, backend: Option<&Backend>, id: &str, time: u64) {
@@ -240,7 +307,7 @@ pub(crate) fn append(
             }
         }
     }
-    if selected == own && l.device_tabs.owner == host.client_id {
+    if selected == own && l.device_tabs.owns(host) {
         for item in l.device_tabs.sent.iter().chain(&l.device_tabs.pending) {
             if let Some(id) = item["key"].as_str() {
                 let mut next = item.clone();
@@ -345,9 +412,9 @@ pub(super) fn remove(s: &mut State, id: &str, tx: &mut Tx) {
     super::dismiss_recent_menu(s, tx);
     if let Some(l) = s.screen.launcher_mut()
         && l.device_tabs.selected.is_none()
-        && let Some(owner) = saved_server::host(l).map(|b| b.client_id.clone())
+        && let Some(owner) = saved_server::host(l).map(settings::ServerOwner::from_backend)
     {
-        l.device_tabs.bind(&owner);
+        l.device_tabs.bind(owner);
         l.device_tabs.queue(json!({"key":id}));
         tx.instant();
     }

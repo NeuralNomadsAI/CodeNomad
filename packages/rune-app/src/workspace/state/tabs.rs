@@ -715,7 +715,7 @@ pub(super) fn path_basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-fn sanitize_project_name(raw: &str) -> Option<String> {
+pub(super) fn sanitize_project_name(raw: &str) -> Option<String> {
     let cleaned: String = raw
         .chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
@@ -948,7 +948,7 @@ impl Ui {
         })
     }
 
-    pub(crate) fn device_history_key(&self, tab: &str) -> Option<String> {
+    pub(crate) fn device_history_key(&self, tab: &str, paired: bool) -> Option<String> {
         let Tab::Workspace(w) = &self.entries.iter().find(|e| e.key == tab)?.saved else {
             return None;
         };
@@ -957,7 +957,7 @@ impl Ui {
             .as_deref()
             .filter(|id| !matches!(*id, "external" | "web"))
             .unwrap_or("");
-        if profile.is_empty() && !cfg!(mobile) {
+        if profile.is_empty() && !paired {
             return None;
         }
         Some(crate::launcher::device_tabs::key(

@@ -490,6 +490,10 @@ pub(crate) fn remember_kept_recent(
     if folder.trim().is_empty() {
         return;
     }
+    if s.screen.launcher().is_some_and(super::device_tabs::paired) {
+        super::device_tabs::remember_kept(s, backend, folder, now_ms, custom_name);
+        return;
+    }
     if s.screen
         .launcher()
         .is_some_and(|l| l.saved_server.is_none())

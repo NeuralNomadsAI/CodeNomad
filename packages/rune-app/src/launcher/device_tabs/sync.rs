@@ -56,12 +56,13 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if !cfg!(mobile)
         && l.device_tabs.pending.is_empty()
         && l.device_tabs.flight.is_none()
-        && l.device_tabs.owner == host.client_id
+        && l.device_tabs.owns(host)
     {
         return false;
     }
     let host = host.clone();
-    l.device_tabs.bind(&host.client_id);
+    l.device_tabs
+        .bind(settings::ServerOwner::from_backend(&host));
     let id = device(l);
     let h = &mut l.device_tabs;
     let mut changed = false;

@@ -3958,6 +3958,13 @@ fn remote_open_records_only_on_the_opening_computer() {
         );
         launcher::menus::remember_recent(&mut s, "/srv/app", 123);
         assert!(recent::collect_recent_entries(&s).is_empty());
+        let app_key = launcher::device_tabs::key("studio", "other", "/srv/app", false);
+        launcher::device_tabs::rename(&mut s, &app_key, "My studio");
+        launcher::menus::remember_recent(&mut s, "/srv/app", 124);
+        assert_eq!(
+            launcher::device_tabs::folder_name(&s, "/srv/app").as_deref(),
+            Some("My studio")
+        );
         let phone = "01234567-1234-4321-8000-0123456789ab";
         let folder = "/srv/mobile";
         let key = launcher::device_tabs::key("", "other", folder, false);
@@ -3994,6 +4001,7 @@ fn remote_open_records_only_on_the_opening_computer() {
         assert_eq!(row["profile"], "studio");
         assert_eq!(row["server"], "other");
         assert_eq!(row["path"], "/srv/app");
+        assert_eq!(row["name"], "My studio");
         assert!(request.body.get("recentFolders").is_none());
         let result = request.body.clone();
         request.reply(200, result).await;
