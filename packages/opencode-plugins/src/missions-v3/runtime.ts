@@ -240,7 +240,7 @@ export class MissionRuntimeV3 {
           : n,
       ),
     })))
-    if (parent.autonomy && child.autoReport && child.status !== "running") await this.autonomy.childChanged(parent.id)
+    if (parent.autonomy && child.status !== "running") await this.autonomy.childChanged(parent.id)
   }
 
   async createMission(input: CreateMissionInput): Promise<MissionDocV3> {
@@ -560,8 +560,8 @@ export class MissionRuntimeV3 {
 
     let notifiedParent = false
     if (updated.autonomy && updated.status === "paused") await this.controlMission(updated.id, "pause", { suspended: true })
-    if (updated.parentID && !updated.autoReport && (input.outcome === "completed" || input.outcome === "failed")) {
-      await this.syncParentNode({ ...updated, status: input.outcome }, ts)
+    if (updated.parentID && !updated.autoReport && input.outcome !== "progress") {
+      await this.syncParentNode({ ...updated, status: input.outcome === "blocked" ? "paused" : input.outcome }, ts)
     }
     if (updated.parentID && updated.autoReport) {
       const parent = await this.store.get(updated.parentID)
@@ -782,7 +782,7 @@ export class MissionRuntimeV3 {
       const current = await this.store.get(owner.mission.id)
       if (current) {
         if (goal?.status === "paused") await this.settleIdlePass(current)
-        if (current.parentID && current.autoReport) await this.autonomy.childChanged(current.parentID)
+        if (current.parentID) await this.autonomy.childChanged(current.parentID)
       }
     })
   }
@@ -1003,7 +1003,7 @@ export class MissionRuntimeV3 {
   }
 
   async handleSessionIdle(sessionID: string, backgroundCount: number): Promise<void> {
-    if (backgroundCount > 0 || this.isAborted()) return
+    if (this.isAborted()) return
     const owner = await this.store.findOwnerBySessionID(sessionID)
     if (!owner || this.isAborted()) return
     const ts = this.now()
@@ -1014,10 +1014,10 @@ export class MissionRuntimeV3 {
         const mission = await this.store.get(owner.mission.id)
         if (!mission || mission.sessionID !== sessionID || mission.status !== "running") return
         if (mission.autonomy) {
-          await this.autonomy.idle(mission)
+          await this.autonomy.idle(mission, backgroundCount > 0)
           return
         }
-        if (!isScheduledPass(mission)) return
+        if (backgroundCount > 0 || !isScheduledPass(mission)) return
         const armingAt = mission.goal?.armingAt
         const live = await this.native.readGoal(sessionID)
         if (this.isAborted()) return

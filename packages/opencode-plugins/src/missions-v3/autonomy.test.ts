@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { it } from "node:test"
-import { Effect } from "effect"
+import { DateTime, Effect } from "effect"
 import { createMockPluginHarness, waitUntil } from "./test-harness"
 
 const setup = async () => {
@@ -141,17 +141,53 @@ it("a native child paused without a report releases its waiting parent", async (
   } finally { await h.dispose() }
 })
 
-it("quiet child results update the plan without sending a wake or disclosing the report", async () => {
-  const { h, create, read } = await setup()
+it("quiet children release a waiting parent without forwarding the report", async () => {
+  const { h, create, read, idle } = await setup()
   try {
     const root = await create()
     const child = await h.callRpc("create", { parentID: root.id, title: "Quiet", objective: "Check", autoReport: false })
+    for (let i = 0; i < 10; i++) await idle(root.sessionID)
+    assert.equal(h.prompts.length, 2)
     await h.callTool("mission_report", { outcome: "completed", summary: "Private" }, child.sessionID)
     assert.equal((await read(root.id)).nodes[0].status, "completed")
     assert.equal((await read(root.id)).nodes[0].summary, undefined)
-    assert.equal(h.prompts.length, 2)
+    assert.equal(h.prompts.length, 3)
+    assert.equal(h.prompts.at(-1)?.sessionID, root.sessionID)
+    assert.ok(!h.prompts.at(-1)?.text.includes("Private"))
     await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, root.sessionID)
     assert.equal((await read(root.id)).status, "completed")
+  } finally { await h.dispose() }
+})
+
+it("a failed Automation registration never puts the parent into an indefinite wait", async () => {
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, failAutomation: true })
+  try {
+    const root = await h.callRpc("create", { title: "Root", objective: "Check" })
+    await h.callRpc("create", { parentID: root.id, title: "Periodic", objective: "Check", schedules: [
+      { id: "s", enabled: true, name: "Job", kind: "mission", trigger: { type: "every", every: "1 hour" } },
+    ] })
+    await Effect.runPromise(h.idleHooks[0]!({ sessionID: root.sessionID, background: [] }))
+    assert.equal(h.automations.size, 0)
+    assert.equal((await h.callRpc("document", { missionID: root.id })).mission.autonomy.turns, 1)
+  } finally { await h.dispose() }
+})
+
+it("a second Location recovers missed idle work but leaves an owned background job alone", async () => {
+  const h = await createMockPluginHarness({ autonomous: true, now: Date.now, skipStartupReconcile: true })
+  try {
+    const first = await h.callRpc("create", { title: "Shell", objective: "Check" })
+    const second = await h.callRpc("create", { title: "Idle", objective: "Check" })
+    const sessionID = first.sessionID
+    await Effect.runPromise(h.idleHooks[0]!({ sessionID, background: [{ kind: "shell", sessionID }] }))
+    for (const s of h.sessions.values()) s.time = { idle: DateTime.makeUnsafe(Date.now() + 1) }
+    const other = await createMockPluginHarness({ autonomous: true, storageData: h.storageData, sessions: h.sessions, now: Date.now })
+    try {
+      await waitUntil(() => other.prompts.length > 0)
+      assert.deepEqual(other.prompts.map(p => p.sessionID), [second.sessionID])
+      await Effect.runPromise(h.idleHooks[0]!({ sessionID, background: [] }))
+      assert.equal(h.prompts.length, 3)
+      assert.equal(h.prompts.at(-1)?.sessionID, sessionID)
+    } finally { await other.dispose() }
   } finally { await h.dispose() }
 })
 

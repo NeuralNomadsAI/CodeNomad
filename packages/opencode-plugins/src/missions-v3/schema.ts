@@ -159,6 +159,7 @@ export const AutonomySchema = Schema.Struct({
   progress: Schema.optionalKey(Schema.Struct({ resolved: Schema.Number, started: Schema.Number })),
   retryAt: Schema.optionalKey(Schema.Number),
   waiting: Schema.optionalKey(Schema.Array(Schema.String)),
+  backgroundAt: Schema.optionalKey(Schema.Number),
   tokens: Schema.Number, cost: Schema.Number, tokenBudget: Schema.optionalKey(Schema.Number),
   budgetBase: Schema.optionalKey(Schema.Number),
 })

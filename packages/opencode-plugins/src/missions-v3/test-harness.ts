@@ -48,6 +48,8 @@ export interface MockHarnessOptions {
   readonly deferGoalCommand?: boolean
   readonly failGoalCommand?: () => boolean
   readonly failPrompt?: () => boolean
+  readonly failAutomation?: boolean
+  readonly sessions?: Map<string, MockSession>
   readonly failGoalRead?: (sessionID: string) => boolean
   readonly failStorageGet?: (key: string) => boolean
   readonly failStorageScan?: () => boolean
@@ -76,7 +78,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
   const rpcEvents: MockHarness["rpcEvents"] = []
   let rpcHandlers: MockHarness["rpcHandlers"] = {}
   const tools = new Map<string, MockToolEntry>()
-  const sessions = new Map<string, MockSession>()
+  const sessions = options.sessions ?? new Map<string, MockSession>()
   const contextHooks: MockHarness["contextHooks"] = []
   const idleHooks: MockHarness["idleHooks"] = []
   const goalEventQueue = await Effect.runPromise(Queue.unbounded<{ data: { sessionID: string; goal: Goal.State | null } }>())
@@ -200,7 +202,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
     experimental: {
       automation: {
         create: (input: { sessionID?: string; name: string; trigger: unknown; action: unknown }) =>
-          Effect.sync(() => {
+          options.failAutomation ? Effect.fail(new Error("automation refused")) : Effect.sync(() => {
             const id = `aut_${++seq}`
             const entry = { id, sessionID: input.sessionID, name: input.name, trigger: input.trigger, action: input.action }
             automations.set(id, entry)

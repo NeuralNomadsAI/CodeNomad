@@ -19,12 +19,12 @@ function progress(doc: MissionDocV3) {
 }
 
 export function hasFutureLaunch(child: MissionDocV3) {
-  return child.schedules.some(s => s.enabled && s.kind !== "shell" &&
+  return child.schedules.some(s => s.enabled && s.automationID && s.kind !== "shell" &&
     (s.trigger.type !== "at" || s.lastTickAt === undefined))
 }
 
-function reporting(child: MissionDocV3, status: string) {
-  if (!child.autoReport || !["pending", "ready", "running"].includes(status)) return false
+function canAdvance(child: MissionDocV3, status: string) {
+  if (!["pending", "ready", "running"].includes(status)) return false
   if (child.status === "idle") return hasFutureLaunch(child)
   return child.status === "running" && (child.autonomy !== undefined || child.goal?.status === "active")
 }
@@ -112,7 +112,7 @@ export class MissionAutonomy {
     if (!doc.sessionID || this.signal?.aborted || doc.status !== "running") return
     const live = await this.native.readGoal(doc.sessionID)
     if (live === "unavailable" || live?.status === "active") return this.suspend(doc, "blocked")
-    const { waiting, retryAt, ...state } = doc.autonomy!
+    const { waiting, retryAt, backgroundAt, ...state } = doc.autonomy!
     const next = await this.save(doc, { ...state, phase: "working", since: this.now(), turns: state.turns + 1 })
     await this.native.applyExecution(doc.sessionID, doc.profiles?.coordinator)
     const sent = await this.native.runSafe(this.ctx.session.synthetic({
@@ -130,7 +130,7 @@ export class MissionAutonomy {
       for (const n of doc.nodes) {
         if (n.kind !== "mission") continue
         const child = await this.store.get(n.childMissionID)
-        if (child && reporting(child, n.status) && child.parentID === doc.id && child.sessionID === n.sessionID) {
+        if (child && canAdvance(child, n.status) && child.parentID === doc.id && child.sessionID === n.sessionID) {
           waiting.push(child.id)
         }
       }
@@ -142,9 +142,16 @@ export class MissionAutonomy {
   }
 
   // Called under the same lifecycle lock as pause, stop and final reports.
-  async idle(doc: MissionDocV3) {
+  async idle(doc: MissionDocV3, background = false) {
     const state = doc.autonomy!
-    if (doc.status !== "running" || state.phase !== "working") return
+    if (doc.status !== "running" || (state.phase !== "working" && state.phase !== "children")) return
+    // OpenCode's completion notice wakes this session, even across a Location reload.
+    if (background) return this.save(doc, { ...state, backgroundAt: this.now() })
+    if (state.backgroundAt !== undefined) {
+      const { backgroundAt, ...rest } = state
+      doc = await this.save(doc, rest)
+    }
+    if (state.phase === "children") return this.checkChildren(doc)
     if (await this.waitForChildren(doc)) return
     return this.advance(doc)
   }
@@ -172,10 +179,11 @@ export class MissionAutonomy {
   }
 
   private async checkChildren(doc: MissionDocV3): Promise<MissionDocV3 | undefined> {
+    if (doc.autonomy!.backgroundAt !== undefined) return
     for (const id of doc.autonomy!.waiting ?? []) {
       const child = await this.store.get(id)
       const node = doc.nodes.find(n => n.kind === "mission" && n.childMissionID === id)
-      if (child?.parentID === doc.id && node && reporting(child, node.status)) continue
+      if (child?.parentID === doc.id && node && canAdvance(child, node.status)) continue
       return this.advance(doc, "Sub-Mission state changed. Read the updated plan and results with tools.mission.read before continuing.")
     }
   }
@@ -236,12 +244,13 @@ export class MissionAutonomy {
     this.track(doc)
     if (doc.status !== "running" || !doc.sessionID) return
     const state = doc.autonomy!
-    if (state.phase === "children") return this.checkChildren(doc)
+    const boot = this.now() - process.uptime() * 1000
+    if (state.backgroundAt !== undefined && state.backgroundAt >= boot) return
+    if (state.phase === "children") return this.idle(doc)
     if (state.phase === "quota" && state.retryAt) return this.schedule(doc)
     if (state.phase !== "working") return
     const activity = await this.native.sessionActivity(doc.sessionID)
     if (activity === "unavailable") return "unavailable"
-    const boot = this.now() - process.uptime() * 1000
     if (activity.busy ? (activity.busyAt ?? Infinity) >= boot
       : state.since >= boot && (activity.idleAt ?? 0) <= state.since) return
     await this.idle(doc)

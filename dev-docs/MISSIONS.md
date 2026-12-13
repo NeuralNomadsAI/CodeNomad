@@ -16,7 +16,7 @@ Missions are recursive, headless orchestration documents managed by the `codenom
 
 ## Continuation
 
-The plugin creates managed coordinators with a persistent `autonomy` record. Documents without it, including adopted conversations, use the native Goal path. The lifecycle lock serializes idle decisions, child wakes and user controls. The coordinator finishes a pass with `mission.report`. The idle hook waits for owned background work and reporting children, otherwise admitting a synthetic continuation. Five consecutive turns without a new high-water mark in started or completed tasks pause the Mission. A user interruption requires explicit resume.
+The plugin creates managed coordinators with a persistent `autonomy` record. Documents without it, including adopted conversations, use the native Goal path. The lifecycle lock serializes idle decisions, child wakes and user controls. The coordinator finishes a pass with `mission.report`. The idle hook waits for owned background work and children with active work or a registered future launch, otherwise admitting a synthetic continuation. Quiet children synchronize their status only. Five consecutive turns without a new high-water mark in started or completed tasks pause the Mission. A user interruption requires explicit resume.
 
 `tokenBudget` on creation is an optional token allowance for the pass. The context hook associates observed steps with the owning Mission and ancestors. Accounting uses OpenCode step totals; concurrent requests can finish after the threshold. Resuming an exhausted budget grants another allowance. Quota errors use persisted cooldown deadlines (1, 4 and 16 minutes), then pause. Qualify against an isolated service with `scripts/test-mission-autonomy-native.mjs`.
 
