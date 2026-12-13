@@ -393,6 +393,12 @@ pub fn card_with_toolbar(
     let t = tokens(dark());
     let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
+    // Both headers reserve the touch target of the optional server info button.
+    let header_min = if layout::touch_controls() {
+        50.0_f32.max(t.length(Length::TouchTarget).px() + 2.0 * pad_y)
+    } else {
+        50.0
+    };
     let header_content = crate::section_header::SectionHeader::new(title)
         .scale(crate::section_header::HeaderScale::Launcher)
         .title_key(format!("{key}-title"))
@@ -405,7 +411,7 @@ pub fn card_with_toolbar(
     let header = row()
         .key(format!("{key}-header"))
         .full_width()
-        .min_h(50.0)
+        .min_h(header_min)
         .center_y()
         .px(pad_x)
         .py(pad_y)
