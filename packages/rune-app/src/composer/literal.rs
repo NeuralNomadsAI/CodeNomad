@@ -3,13 +3,18 @@ use std::ops::Range;
 
 pub(crate) fn insert_block(s: &mut crate::State, mut block: String, tx: &mut rune::Tx) {
     super::recall::clear_recalled(s);
-    let (start, _) = s.draft.range();
+    let (start, end) = s.draft.range();
     if start > 0 && !s.draft.text[..start].ends_with('\n') {
         block.insert(0, '\n');
     }
     // A quoted [Pasted #n] must never expand an attachment from this draft.
-    paste(&mut s.draft, &block);
-    super::view::changed(s, tx);
+    let size = s.draft.text.len() - (end - start) + block.len();
+    if size <= super::long_paste::MAX_INLINE_FALLBACK_BYTES
+        || !super::long_paste::paste(s, &block, tx)
+    {
+        paste(&mut s.draft, &block);
+        super::view::changed(s, tx);
+    }
     tx.focus("composer", false);
     tx.scroll_into_view("composer");
 }

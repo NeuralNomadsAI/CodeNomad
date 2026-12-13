@@ -26,7 +26,7 @@ pub(crate) fn on_menu(
 ) -> impl Fn(&mut State, &str, (f32, f32), &mut Tx) {
     let look = rune_theme_codenomad::layout::popup_menu_look();
     move |s, href, press, tx| {
-        if s.current_scope(&scope) {
+        if s.current_scope(&scope) && !super::selection::open_menu(s, press, locale, &look, tx) {
             menu(href, press, &scope, locale, look.clone(), tx);
         }
     }

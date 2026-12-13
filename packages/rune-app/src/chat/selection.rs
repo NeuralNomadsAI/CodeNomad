@@ -14,8 +14,8 @@ fn block(text: &str, action: Action) -> String {
     match action {
         Action::Quote => {
             let mut out = String::new();
-            for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-                out.push_str("> ");
+            for line in text.trim_matches('\n').lines() {
+                out.push_str(if line.is_empty() { ">" } else { "> " });
                 out.push_str(line);
                 out.push('\n');
             }
@@ -72,12 +72,6 @@ pub(super) fn attach(s: &State, cx: &Cx<State>, history: El, overlays: &mut Vec<
     {
         return history;
     }
-    let insert = can_insert(s);
-    let actions = [
-        (Action::Quote, t("messageSection.quote.addAsQuote"), insert),
-        (Action::Code, t("messageSection.quote.addAsCode"), insert),
-        (Action::Copy, t("messageSection.quote.copy"), true),
-    ];
     let scope = s.input_scope.clone();
     let boxes = cx.selection_rects();
     if cx.touch_controls() {
@@ -86,7 +80,7 @@ pub(super) fn attach(s: &State, cx: &Cx<State>, history: El, overlays: &mut Vec<
             cx.window_layout("history"),
         ) {
             overlays.extend(selection::touch_bar(
-                actions,
+                actions(s),
                 host,
                 view,
                 &boxes,
@@ -101,33 +95,60 @@ pub(super) fn attach(s: &State, cx: &Cx<State>, history: El, overlays: &mut Vec<
         }
         return history;
     }
+    s.transcript_display.selection_boxes.replace(boxes);
     let look = rune_theme_codenomad::layout::popup_menu_look();
+    let locale = crate::strings::locale();
     history.on_secondary_press(move |s: &mut State, point, tx| {
-        if !s.current_scope(&scope)
-            || !boxes.iter().any(|r| {
-                point.x >= r[0]
-                    && point.x <= r[0] + r[2]
-                    && point.y >= r[1]
-                    && point.y <= r[1] + r[3]
-            })
-        {
-            return;
+        if s.current_scope(&scope) {
+            open_menu(s, (point.x, point.y), locale, &look, tx);
         }
-        let Some(sel) = tx.text_selection().filter(|sel| !sel.truncated()) else {
-            return;
-        };
-        let text = sel.text().to_owned();
-        let scope = scope.clone();
-        selection::menu(
-            actions,
-            (point.x, point.y),
-            look.clone(),
-            tx,
-            move |s: &mut State, action, tx| {
-                if s.current_scope(&scope) {
-                    apply(s, action, &text, tx);
-                }
-            },
-        );
     })
+}
+
+fn actions(s: &State) -> selection::Actions {
+    let insert = can_insert(s);
+    [
+        (Action::Quote, t("messageSection.quote.addAsQuote"), insert),
+        (Action::Code, t("messageSection.quote.addAsCode"), insert),
+        (Action::Copy, t("messageSection.quote.copy"), true),
+    ]
+}
+
+pub(super) fn open_menu(
+    s: &State,
+    (x, y): (f32, f32),
+    locale: &'static str,
+    look: &rune_theme_codenomad::layout::PopupMenuLook,
+    tx: &mut Tx,
+) -> bool {
+    if !s
+        .transcript_display
+        .selection_scope
+        .ptr_eq(&Rc::downgrade(&s.input_scope))
+        || !s
+            .transcript_display
+            .selection_boxes
+            .borrow()
+            .iter()
+            .any(|r| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3])
+    {
+        return false;
+    }
+    let Some(sel) = tx.text_selection().filter(|sel| !sel.truncated()) else {
+        return false;
+    };
+    let text = sel.text().to_owned();
+    let scope = s.input_scope.clone();
+    selection::menu(
+        crate::strings::with_locale(locale, || actions(s)),
+        (x, y),
+        look.clone(),
+        tx,
+        move |s: &mut State, action, tx| {
+            if s.current_scope(&scope) {
+                apply(s, action, &text, tx);
+            }
+        },
+    );
+    true
 }

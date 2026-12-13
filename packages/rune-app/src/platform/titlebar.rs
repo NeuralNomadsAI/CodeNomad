@@ -178,6 +178,8 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     let app = crate::platform::automation::attach(app)
         .on_open_url(crate::launcher::open_url)
         .on_popup_menu(crate::shell::render::open_popup_fallback);
+    #[cfg(windows)]
+    let app = app.on_window_event(crate::settings::shortcuts::dead_key_shortcut);
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     let app = if super::window_restore::open_inactive() {
         app.open_inactive()

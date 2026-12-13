@@ -334,6 +334,39 @@ fn matches(
     physical.is_none() && chord.matches(event)
 }
 
+// A dead key can reach the Windows host without producing a logical KeyEvent.
+// Route modified physical slots through normal focus, overlay and binding handling.
+#[cfg(windows)]
+pub(crate) fn dead_key_shortcut(_: &mut State, event: &rune::WindowEvent, tx: &mut Tx) -> bool {
+    let rune::WindowEvent::Key(raw) = event else {
+        return false;
+    };
+    if !raw.pressed
+        || !raw.mods.ctrl
+        || raw.mods.alt
+        || raw.mods.logo
+        || !matches!(
+            raw.logical_key,
+            rune::LogicalKey::Dead(_) | rune::LogicalKey::Unidentified(_)
+        )
+    {
+        return false;
+    }
+    let rune::PhysicalKey::Code(code) = raw.physical_key else {
+        return false;
+    };
+    let Some(slot) = physical_slot(code) else {
+        return false;
+    };
+    if !raw.repeat {
+        tx.send_key(KeyEvent {
+            key: Key::Command(slot),
+            mods: raw.mods,
+        });
+    }
+    true
+}
+
 fn physical_slot(key: PhysicalKeyCode) -> Option<char> {
     use PhysicalKeyCode::{
         BracketLeft, BracketRight, Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7,
