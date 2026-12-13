@@ -65,6 +65,22 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         return false;
     };
     let os = client_os();
+    // Desktop mode can mask the phone OS. Keep the platform that this
+    // pairing already reported, including after a browser reload.
+    #[cfg(target_arch = "wasm32")]
+    let os = if os == "web" && super::paired(l) {
+        let prefs = s.settings.shared.borrow();
+        match prefs
+            .saved(Owner::State)
+            .and_then(|state| state["deviceTabs"]["mobile"]["os"].as_str())
+        {
+            Some("android") => "android",
+            Some("ios") => "ios",
+            _ => os,
+        }
+    } else {
+        os
+    };
     let publish_open = matches!(os, "android" | "ios")
         && super::paired(l)
         && (!cfg!(target_arch = "wasm32") || host.client.supports("device-tab-windows"));
@@ -138,7 +154,9 @@ pub(super) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
         return changed;
     }
-    patch["os"] = os.into();
+    if os != "web" {
+        patch["os"] = os.into();
+    }
     h.sent = std::mem::take(&mut h.pending);
     for item in &h.sent {
         let Some(key) = item["key"].as_str() else {

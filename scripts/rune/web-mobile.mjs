@@ -120,8 +120,14 @@ export async function pairFixture({origin, targetPid, profile: fixtureProfile, p
       else assert.equal(body.length,0)
       pairedEntry[method]=response.status
     }
-    for (const pathname of ['/login', '/api/remote-control/devices', '/snippets/missing.js', '/app.d.ts', '/app_bg.wasm.br']) {
+    for (const pathname of ['/login', '/api/remote-control/devices', '/snippets/missing.js']) {
       assert.equal((await get(pathname)).status, 404, pathname)
+    }
+    // Files outside the runtime asset list reach the remote router's fallback.
+    for (const pathname of ['/app.d.ts', '/app_bg.wasm.br']) {
+      const response=await get(pathname)
+      assert.equal(response.status,501,pathname)
+      assert.deepEqual(await response.json(),{error:'Route not implemented in this prototype'})
     }
     const wasm = await get('/app_bg.wasm', {headers: {'accept-encoding': 'br'}})
     assert.equal(wasm.status, 200)

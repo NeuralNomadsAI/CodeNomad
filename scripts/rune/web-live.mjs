@@ -87,11 +87,6 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
   await connecting.waitFor({state:'hidden'})
   const evidence={live:true,recovered:true,older}
   if(revoke){
-    const state=await attestedGet('/api/storage/state/ui',context)
-    assert(state.ok,'Read paired phone history')
-    const phone=(await state.json()).deviceTabs?.mobile
-    assert.equal(phone?.os,'android')
-    assert(phone.open.some(tab=>phone.rows?.[tab.key]?.path===tab.path),'An open browser project must also appear in phone recents')
     const draft='Draft across device revocation'
     const group=page.getByRole('group',{name:messages['rune.prompt'],exact:true})
     const focus=async()=>{

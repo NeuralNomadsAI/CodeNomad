@@ -179,7 +179,7 @@ async function runAndroid() {
   }else{
     await hit(connect)
     await hit(button(messages['folderSelection.browseMenu.remoteComputer']))
-    await hit(button(path.basename(project)))
+    await hit(page.getByRole('option',{name:path.basename(project),exact:true}))
     await hit(button(messages['directoryBrowser.openCurrent']))
   }
   if(!await row.isVisible()){
