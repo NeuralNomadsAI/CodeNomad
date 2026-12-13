@@ -251,6 +251,9 @@ impl Ui {
 
     pub(crate) fn stream_opened(&mut self) {
         let was_online = self.online;
+        if !was_online {
+            self.synced_thinking = None;
+        }
         self.online = true;
         self.reset_recovery_retries();
         let refresh_catalog =
@@ -272,6 +275,7 @@ impl Ui {
         }
     }
     pub fn refresh_controls(&mut self) {
+        self.synced_thinking = None;
         self.session_error = false;
         self.session_read_failed = false;
         self.permissions_lane.error = false;

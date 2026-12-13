@@ -373,9 +373,16 @@ pub(super) fn start_with_catalog(
         while let Ok(job) = rx.recv().await {
             let result = match job {
                 Job::Read(catalog, generation) => {
+                    if catalog && !initial && ancestry_retries > 0 {
+                        initial = true;
+                        ancestry_retries = 0;
+                    }
                     let (snapshot, catalog_dir) = if initial {
                         let (mut snapshot, complete) = backend.initial_session_snapshot().await;
                         initial = !complete && ancestry_retries < 2;
+                        if complete {
+                            ancestry_retries = 0;
+                        }
                         if !complete && snapshot.0.session_known && ancestry_retries < 2 {
                             // Use the existing control-read backoff before admitting the
                             // first prompt. A permanently absent parent must not strand the child.
