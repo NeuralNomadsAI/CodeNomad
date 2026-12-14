@@ -120,7 +120,7 @@ fn committing_segments_separates_focus_from_commit_with_rtl_home_end_and_no_doub
 
     // RTL reverses Left/Right without committing on navigation.
     rt.update(|s, tx| {
-        s.locale = "ar";
+        s.locale = "he";
         s.commits.clear();
         tx.focus("segment0", true);
     });
@@ -202,7 +202,7 @@ fn permissions_toggle_explicit_commit_rtl_and_aria_disabled_focus_retention() {
 
     // RTL keeps Left/Right navigation focus-only.
     rt.update(|s, tx| {
-        s.locale = "ar";
+        s.locale = "he";
         tx.focus("segment0", true);
     });
     rt.frame(1.0 / 60.0);
@@ -251,6 +251,7 @@ fn custom_segmented_follows_focus_skips_disabled_and_respects_rtl() {
                         CustomSegment::new("seg-0", "Zero", el().size(48.0, 24.0)),
                         CustomSegment::new("seg-1", "One", el().size(48.0, 24.0)).disabled(true),
                         CustomSegment::new("seg-2", "Two", el().size(48.0, 24.0)),
+                        CustomSegment::new("seg-3", "Three", el().size(48.0, 24.0)),
                     ])
                     .on_select(|s: &mut App, i| {
                         s.selected = i;
@@ -278,26 +279,29 @@ fn custom_segmented_follows_focus_skips_disabled_and_respects_rtl() {
     assert_eq!(focused_key(&rt).as_deref(), Some("seg-2"));
     assert_eq!(rt.state.hits, [2]);
 
-    // Wrapping Right returns to seg-0; End/Home land on last/first enabled items.
+    // Right advances to seg-3, wraps to seg-0; End/Home land on last/first enabled items.
     send_key(&mut rt, Key::Right);
-    assert_eq!(rt.state.hits, [2, 0]);
+    assert_eq!(focused_key(&rt).as_deref(), Some("seg-3"));
+    send_key(&mut rt, Key::Right);
+    assert_eq!(focused_key(&rt).as_deref(), Some("seg-0"));
+    assert_eq!(rt.state.hits, [2, 3, 0]);
     send_key(&mut rt, Key::End);
-    assert_eq!(rt.state.hits, [2, 0, 2]);
+    assert_eq!(rt.state.hits, [2, 3, 0, 3]);
     send_key(&mut rt, Key::Home);
-    assert_eq!(rt.state.hits, [2, 0, 2, 0]);
+    assert_eq!(rt.state.hits, [2, 3, 0, 3, 0]);
 
-    // Disabled middle item ignores clicks.
-    click_key(&mut rt, "seg-1");
-    assert_eq!(rt.state.hits, [2, 0, 2, 0]);
-
-    // Enter/Space activate once without repeat spam.
+    // Enter/Space activate once while focused without repeat spam.
     send_key(&mut rt, Key::Enter);
     repeat_key(&mut rt, Key::Enter);
     send_key(&mut rt, Key::Text(" ".into()));
     repeat_key(&mut rt, Key::Text(" ".into()));
-    assert_eq!(rt.state.hits, [2, 0, 2, 0, 0, 0]);
+    assert_eq!(rt.state.hits, [2, 3, 0, 3, 0, 0, 0]);
 
-    // Inherited RTL inverts Left/Right while still skipping disabled seg-1.
+    // Disabled middle item ignores clicks.
+    click_key(&mut rt, "seg-1");
+    assert_eq!(rt.state.hits, [2, 3, 0, 3, 0, 0, 0]);
+
+    // Inherited RTL inverts Left/Right across 3 enabled items while still skipping disabled seg-1.
     rt.update(|s, tx| {
         s.rtl = true;
         s.hits.clear();
@@ -307,9 +311,12 @@ fn custom_segmented_follows_focus_skips_disabled_and_respects_rtl() {
     send_key(&mut rt, Key::Left);
     assert_eq!(focused_key(&rt).as_deref(), Some("seg-2"));
     assert_eq!(rt.state.hits, [2]);
+    send_key(&mut rt, Key::Left);
+    assert_eq!(focused_key(&rt).as_deref(), Some("seg-3"));
+    assert_eq!(rt.state.hits, [2, 3]);
     send_key(&mut rt, Key::Right);
-    assert_eq!(focused_key(&rt).as_deref(), Some("seg-0"));
-    assert_eq!(rt.state.hits, [2, 0]);
+    assert_eq!(focused_key(&rt).as_deref(), Some("seg-2"));
+    assert_eq!(rt.state.hits, [2, 3, 2]);
 }
 
 #[test]

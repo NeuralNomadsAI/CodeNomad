@@ -124,7 +124,7 @@ fn apply_group_behavior(
     if availability == SegmentedAvailability::AriaDisabledFocusable {
         // Items stay focusable without `on_press`; consume plain Enter/Space so an in-flight
         // write neither commits nor leaks Enter to an enclosing default button.
-        root = root.on_key_handler(KeyHandler::from_erased(|_, event, _| {
+        root = root.chain_on_key_handler(KeyHandler::from_erased(|_, event, _| {
             event.mods == Mods::default()
                 && (event.key == Key::Enter || matches!(&event.key, Key::Text(ch) if ch == " "))
         }));
