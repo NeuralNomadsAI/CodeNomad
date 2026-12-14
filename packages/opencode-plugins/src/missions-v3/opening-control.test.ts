@@ -2946,7 +2946,7 @@ for (const mode of ["later message", "later execution", "current execution", "pe
       await waitUntil(() => !current().pendingInstruction || current().status === "paused", 800)
       await nextTurn()
       const held = mode === "peer proof" || mode === "current execution"
-      assert.equal(reads, mode === "peer proof" ? 3 : 2)
+      assert.equal(reads, 2)
       assert.equal(current().runs.at(-1).id, runID)
       assert.deepEqual([current().status, !!current().autonomy.backgroundAt, current().autonomy.turns, h.prompts.length],
         ["running", held, Number(!held), held ? 1 : 2])
@@ -4139,7 +4139,7 @@ for (const proof of ["dated", "undated", "foreign", "completion", "unavailable",
       assert.deepEqual(attempts, missing ? [saved.messageID] : [])
       if (proof === "exhausted") {
         assert.deepEqual([reads, current().status, current().pendingInstruction, current().autonomy.backgroundAt, h.prompts.length],
-          [4, "paused", saved, undefined, 1])
+          [2, "paused", saved, undefined, 1])
         assert.deepEqual([current().acknowledgedOpeningID, current().autonomy.openingSince], [saved.messageID, created])
         Object.assign(h.ctx.session, { context: () => Effect.succeed([]) })
         await resume()

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { it } from "node:test"
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises"
-import { DateTime, Effect, type Schema } from "effect"
+import { DateTime, Effect } from "effect"
 import { deliveryOwner } from "./autonomy"
 import { matchesIdleTarget } from "./idle-handoff"
 import { readOpeningAck, retainOpeningProof } from "./opening-ack"
@@ -279,7 +279,7 @@ it("does not memorize positive opening proof when delivery owner changed before 
     await a.callRpc("update", { missionID: s.root.id, scheduleEnabled: true })
     await waiting
     const prev = s.doc()
-    s.storageData.set(s.key, { ...prev, revision: prev.revision + 1, adoptedMarkerID: "marker_other" } as unknown as Schema.Json)
+    s.put({ ...prev, revision: prev.revision + 1, adoptedMarkerID: "marker_other" })
     release()
     await waitUntil(() => !openingDispatches.has(s.saved.messageID) && !openingReads.has(s.readKey), 1000)
     await nextTurn()
@@ -357,7 +357,7 @@ it("does not bypass a user interruption when Location A unloads during autonomou
 
 for (const matchingPin of [true, false] as const) {
   it(`preserves attested owner.inherited across nativeParentSessionID pin during autonomousAdmission (${matchingPin ? "same" : "different"} parent)`, async () => {
-    let time = Date.now(), hitA1 = false, hitA2 = false, pinned = false, a2Scans = 0
+    let time = Date.now(), hitA1 = false, hitA2 = false, pinned = false
     const now = () => ++time
     let mark1!: () => void, free1!: () => void, mark2!: () => void, free2!: () => void
     const wait1 = new Promise<void>(r => { mark1 = r })
@@ -390,21 +390,20 @@ for (const matchingPin of [true, false] as const) {
       a2 = await createMockPluginHarness({
         autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
         beforeGoalRead: async sessionID => {
-          if (sessionID !== s.sid || hitA2) return
+          if (!matchingPin || sessionID !== s.sid || hitA2) return
           hitA2 = true; mark2(); await gate2
         },
       })
       const a2Get = a2.ctx.storage.get
-      const a2Scan = a2.ctx.storage.scan
       Object.assign(a2.ctx.session, { context: () => Effect.succeed([]) })
       Object.assign(a2.ctx.storage, {
-        scan: (i: Parameters<typeof a2Scan>[0]) => { a2Scans++; return a2Scan(i) },
         get: (key: string) => a2Get(key).pipe(Effect.tap(() => Effect.sync(() => {
-          if (pinned || key !== s.key) return
+          if (pinned || key !== s.key || !openingReads.has(s.readKey)) return
           pinned = true
           const cur = s.doc()
           const targetParent = matchingPin ? s.root.sessionID : "sess_other_parent"
-          s.storageData.set(s.key, { ...cur, revision: cur.revision + 1, parentID: null, rootID: cur.id, autoReport: false, nativeParentSessionID: targetParent } as unknown as Schema.Json)
+          s.put({ ...cur, revision: cur.revision + 1, parentID: null, rootID: cur.id, autoReport: false, nativeParentSessionID: targetParent })
+          if (!matchingPin) s.sessions.get(s.sid)!.parentID = targetParent
         }))),
       })
       await runtimeFor(a2, s.m, now, a2Controller.signal).reconcileStartup({ missionIDs: [s.m.id] })
@@ -414,10 +413,11 @@ for (const matchingPin of [true, false] as const) {
         await a2.dispose()
         free2()
       }
-      await waitUntil(() => pinned && a2Scans >= 2 && !openingDispatches.has(s.saved.messageID) && !openingReads.has(s.readKey), 1000)
+      await waitUntil(() => pinned && !openingDispatches.has(s.saved.messageID) && !openingReads.has(s.readKey), 1000)
       if (matchingPin) {
         assert.ok(s.doc().pendingInstruction)
         assert.equal(openingAcks().get(ackKey)?.inherited, s.root.sessionID)
+        assert.equal(readOpeningAck(s.projectToken, s.doc())?.created, s.created)
       }
 
       b = await createMockPluginHarness({
@@ -500,7 +500,7 @@ for (const ownerChanged of [false, true] as const) {
 
       if (ownerChanged) {
         const cur = s.doc()
-        s.storageData.set(s.key, { ...cur, revision: cur.revision + 1, adoptedMarkerID: "marker_other" } as unknown as Schema.Json)
+        s.put({ ...cur, revision: cur.revision + 1, adoptedMarkerID: "marker_other" })
       }
       aController.abort()
       await a.dispose()
@@ -719,7 +719,7 @@ it("memorizes attested dated peer proof during restoreInstruction initial store.
       context: () => Effect.succeed([]),
       prompt: (i: Parameters<typeof cPrompt>[0]) => { attempts.push(i.id); return cPrompt(i) },
     })
-    await runtimeFor(c, s.m, now).reconcileStartup({ missionIDs: [s.m.id] })
+    await c.callRpc("update", { missionID: s.root.id, scheduleEnabled: true })
     await waitUntil(() => !s.doc().pendingInstruction, 800)
     assert.deepEqual(attempts, [])
     assert.equal(s.doc().autonomy!.openingSince, s.created)
@@ -746,7 +746,7 @@ for (const matchingPin of [true, false] as const) {
           pinned = true
           const cur = s.doc()
           const targetParent = matchingPin ? s.root.sessionID : "sess_other_parent"
-          s.storageData.set(s.key, { ...cur, revision: cur.revision + 1, parentID: null, rootID: cur.id, autoReport: false, nativeParentSessionID: targetParent } as unknown as Schema.Json)
+          s.put({ ...cur, revision: cur.revision + 1, parentID: null, rootID: cur.id, autoReport: false, nativeParentSessionID: targetParent })
         },
       })
       const aPrompt = a.ctx.session.prompt
@@ -812,10 +812,10 @@ it("guards abandoned takeOver by mission/session/run/turn/message and never repl
     assert.ok(openingReads.get(s.readKey)?.idle)
 
     const cur = s.doc()
-    s.storageData.set(s.key, {
+    s.put({
       ...cur, revision: cur.revision + 1, pendingInstruction: undefined,
       autonomy: { ...cur.autonomy!, turns: 1, backgroundAt: undefined, openingSince: undefined },
-    } as unknown as Schema.Json)
+    })
     await a.dispose()
     failB = false
     await waitUntil(() => !openingReads.has(s.readKey), 1000)

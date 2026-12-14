@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
-import { DateTime, Effect } from "effect"
+import { DateTime, Effect, type Schema } from "effect"
 import type { OpeningAck } from "./opening-ack"
 import { MissionRuntimeV3 } from "./runtime"
 import { hubSlot } from "./runtime-hub"
 import { openingReadKey } from "./runtime-locks"
-import { missionDocKey, type MissionDocV3 } from "./schema"
+import {
+  decodeMissionDoc, missionDocKey, stripUndefined, validateMissionDocInvariants, type MissionDocV3,
+} from "./schema"
 import { openingDispatches } from "./store"
 import { createMockPluginHarness, harnessStore, tickArgs, waitUntil, type MockHarness } from "./test-harness"
 
@@ -29,6 +31,12 @@ export async function setupPendingOpening(now: () => number, withBackground: boo
     const store = harnessStore(setup, m)
     const key = missionDocKey(store.projectToken, m.id)
     const doc = () => setup.storageData.get(key) as MissionDocV3
+    const put = (next: MissionDocV3) => {
+      const clean = decodeMissionDoc(stripUndefined(next))
+      validateMissionDocInvariants(clean)
+      setup.storageData.set(key, clean as unknown as Schema.Json)
+      return clean
+    }
     const { prompt } = setup.ctx.session
     Object.assign(setup.ctx.session, {
       prompt: (i: Parameters<typeof prompt>[0]) => prompt(i).pipe(Effect.andThen(Effect.never)),
@@ -64,6 +72,7 @@ export async function setupPendingOpening(now: () => number, withBackground: boo
       sessions: setup.sessions,
       storageData: setup.storageData,
       doc,
+      put,
     }
   } finally {
     await setup.dispose()

@@ -3,7 +3,7 @@ import { it } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { DateTime, Effect, type Schema } from "effect"
 import { deliveryOwner } from "./autonomy"
-import { readOpeningAck, retainOpeningProof } from "./opening-ack"
+import { readOpeningAck, retainOpeningProof, writeOpeningAck } from "./opening-ack"
 import { MissionRuntimeV3 } from "./runtime"
 import { MissionNativeBridge } from "./runtime-helpers"
 import {
@@ -108,13 +108,13 @@ for (const mode of ["confirmed-valid", "confirmed-stale", "confirmed-no-busy", "
       assert.ok(openingReads.get(s.readKey)?.idle)
 
       const cur = s.doc()
-      s.storageData.set(s.key, {
+      s.put({
         ...cur,
         revision: cur.revision + 1,
         pendingInstruction: undefined,
         ...(mode === "confirmed-idleReads" ? { adoptedMarkerID: "marker_other" } : {}),
         autonomy: { ...cur.autonomy!, since: dispatchAt, openingSince: dispatchAt, backgroundAt: undefined },
-      } as unknown as Schema.Json)
+      })
       if (mode === "confirmed-stale") {
         b.sessions.get(s.sid)!.time = { busy: DateTime.makeUnsafe(dispatchAt - 10), idle: DateTime.makeUnsafe(dispatchAt + 15) }
       } else if (mode === "confirmed-no-busy") {
@@ -154,10 +154,10 @@ for (const variant of ["pending", "confirmed", "confirmed-new-wait"] as const) {
     let a: MockHarness | undefined, b: MockHarness | undefined
     try {
       const cur = s.doc()
-      s.storageData.set(s.key, {
+      s.put({
         ...cur, revision: cur.revision + 1, acknowledgedOpeningID: s.saved.messageID,
         autonomy: { ...cur.autonomy!, openingSince: s.created },
-      } as unknown as Schema.Json)
+      })
 
       a = await createMockPluginHarness({
         autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
@@ -237,9 +237,7 @@ for (const kind of ["child-match", "child-mismatch", "root-match", "root-mismatc
       openingAcks().delete(ackKey)
       if (asRoot) {
         const cur = s.doc()
-        s.storageData.set(s.key, {
-          ...cur, revision: cur.revision + 1, parentID: null, rootID: cur.id, autoReport: false,
-        } as unknown as Schema.Json)
+        s.put({ ...cur, revision: cur.revision + 1, parentID: null, rootID: cur.id, autoReport: false })
         s.sessions.get(s.sid)!.parentID = undefined
       }
       b = await createMockPluginHarness({
@@ -259,9 +257,7 @@ for (const kind of ["child-match", "child-mismatch", "root-match", "root-mismatc
           if (!pinned) {
             pinned = true
             const cur = s.doc()
-            s.storageData.set(s.key, {
-              ...cur, revision: cur.revision + 1, nativeParentSessionID: targetPin,
-            } as unknown as Schema.Json)
+            s.put({ ...cur, revision: cur.revision + 1, nativeParentSessionID: targetPin })
           }
           return bGet(i)
         },
@@ -304,12 +300,11 @@ it("memorizes undated exact message as delivery proof without authorizing activi
   try {
     // Remove the independent dispatch boundary (openingSince) and advance since past s.busy
     // so an undated exact message alone cannot authorize earlier activity.
-    const resumed: MissionDocV3 = {
+    const resumed = s.put({
       ...s.doc(), revision: s.doc().revision + 1,
       autonomy: { ...s.doc().autonomy!, openingSince: undefined, since: s.busy + 50 },
-    }
+    })
     assert.equal(resumed.autonomy!.openingSince, undefined)
-    s.storageData.set(s.key, resumed as unknown as Schema.Json)
     openingAcks().delete(ackKey)
     a = await createMockPluginHarness({
       autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
@@ -430,10 +425,10 @@ for (const mode of ["cleared-by-confirm", "replaced-wait", "replay-clear-unavail
           if (mode === "replay-clear-unavailable" && !confirmedDuringCheck) {
             confirmedDuringCheck = true
             const cur = s.doc()
-            s.storageData.set(s.key, {
+            s.put({
               ...cur, revision: cur.revision + 1, pendingInstruction: undefined, acknowledgedOpeningID: undefined,
               autonomy: { ...cur.autonomy!, since: s.created, openingSince: s.created, backgroundAt: wait },
-            } as unknown as Schema.Json)
+            })
           }
           return bGet(i)
         },
@@ -518,7 +513,7 @@ for (const outcome of ["matching-pin", "different-parent", "adopted"] as const) 
         openingDispatches.set(s.saved.messageID, {
           at: dispatchAt, monotonicAt: nextObservation(), confirmed: false, refused: false, inherited: s.root.sessionID,
         })
-        s.storageData.set(s.key, mutated as unknown as Schema.Json)
+        s.put(mutated)
         await peer.ownsExecution(beforeMove, s.busy)
       })
 
@@ -581,7 +576,7 @@ for (const outcome of ["matching-pin", "different-parent", "adopted"] as const) 
                   ...cur, revision: cur.revision + 1, parentID: null, rootID: cur.id, autoReport: false,
                   nativeParentSessionID: outcome === "matching-pin" ? s.root.sessionID : "sess_other_parent",
                 }
-              s.storageData.set(s.key, mutated as unknown as Schema.Json)
+              s.put(mutated)
             }
           }
           return bScan(i)
@@ -611,3 +606,55 @@ for (const outcome of ["matching-pin", "different-parent", "adopted"] as const) 
     }
   })
 }
+
+it("preserves pausedWait on a single idle identity across releaseOpening, retainIdle, and same-observed writeOpeningAck", async () => {
+  let time = Date.now()
+  const now = () => ++time
+  const s = await setupPendingOpening(now, true)
+  const ackKey = `${s.projectToken}:${s.m.id}`
+  const wait = s.doc().autonomy!.backgroundAt!
+  let a: MockHarness | undefined
+  try {
+    const acknowledged = s.put({ ...s.doc(), revision: s.doc().revision + 1, acknowledgedOpeningID: s.saved.messageID })
+    const paused = s.put({ ...acknowledged, status: "paused", revision: acknowledged.revision + 1 })
+    const observed = nextObservation()
+    const idle: OpeningIdle = {
+      at: now(), observed, owned: false,
+      adopt: () => undefined, discard: () => undefined,
+      record: async () => false, replay: async () => undefined, takeOver: () => true,
+    }
+    const read: OpeningRead = { restoring: true, proof: { created: s.created }, idle }
+    openingReads.set(s.readKey, read)
+    retainOpeningProof({
+      projectToken: s.projectToken, doc: acknowledged, saved: s.saved, read, poppedIdle: idle,
+      owner: deliveryOwner(acknowledged), interrupted: false, openingStart: () => s.created,
+    })
+
+    a = await createMockPluginHarness({
+      autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
+    })
+    new MissionNativeBridge(a.ctx, harnessStore(a, s.m), now).releaseOpening(paused)
+    assert.equal(idle.pausedWait, wait)
+    assert.equal(readOpeningAck(s.projectToken, paused)?.idle, idle)
+
+    // Non-abandoned release invoking read.retainIdle must keep pausedWait intact.
+    read.restoring = false
+    releaseOpeningRead(s.readKey, read, false)
+    assert.equal(readOpeningAck(s.projectToken, paused)?.idle?.pausedWait, wait)
+
+    // Even a distinct OpeningIdle with the same observed and no pausedWait cannot clobber pausedWait,
+    // regardless of write order.
+    const unstamped: OpeningIdle = { ...idle, pausedWait: undefined }
+    writeOpeningAck(s.projectToken, paused, { idle: unstamped })
+    assert.equal(readOpeningAck(s.projectToken, paused)?.idle?.pausedWait, wait)
+
+    openingAcks().delete(ackKey)
+    writeOpeningAck(s.projectToken, paused, { idle: { ...idle, pausedWait: undefined } })
+    writeOpeningAck(s.projectToken, paused, { idle: { ...idle, pausedWait: wait } })
+    assert.equal(readOpeningAck(s.projectToken, paused)?.idle?.pausedWait, wait)
+  } finally {
+    openingReads.delete(s.readKey)
+    openingAcks().delete(ackKey)
+    await a?.dispose()
+  }
+})

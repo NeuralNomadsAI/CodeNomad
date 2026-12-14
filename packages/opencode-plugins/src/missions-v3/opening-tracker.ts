@@ -125,7 +125,8 @@ export class MissionOpeningTracker {
       const retained = this.openingAck(doc)?.idle
       const idle = read?.idle && (!retained || read.idle.observed >= retained.observed) ? read.idle : retained
       if (idle && !idle.owned && (!ack || doc.revision >= ack.revision)) {
-        this.rememberOpening(doc, undefined, read?.proof?.created, { ...idle, pausedWait: idle.pausedWait ?? state.backgroundAt })
+        idle.pausedWait ??= state.backgroundAt
+        this.rememberOpening(doc, undefined, read?.proof?.created, idle)
       }
     }
     if (!openingDispatches.size) return
