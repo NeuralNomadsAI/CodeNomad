@@ -190,10 +190,13 @@ fn inventory_outage(error: &codenomad_client::history::Error) -> bool {
 #[test]
 fn convergence_inventory_tcp_refusal_is_an_outage() {
     crate::platform::block_on(async {
-        // Reserve a loopback port without listening, so no other test can accept the GET.
-        let socket = tokio::net::TcpSocket::new_v4().unwrap();
-        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let addr = socket.local_addr().unwrap();
+        // Bind and drop an ephemeral listener so macOS XNU immediately replies with RST
+        // (`ECONNREFUSED`) instead of stalling SYNs on a bound-but-unlistened socket.
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
         let error = reqwest::Client::builder()
             .no_proxy()
             .build()

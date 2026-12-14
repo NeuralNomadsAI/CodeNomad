@@ -2974,7 +2974,7 @@ for (const owned of [true, false]) for (const overlap of owned ? [true, false] :
       if (overlap === "graceful") await h.callRpc("control", { missionID: current().id, action: "pause", graceful: true })
       const session = h.sessions.get(sid)!
       session.time = { busy: session.time?.busy ?? DateTime.makeUnsafe(now()), idle: DateTime.makeUnsafe(now()) }
-      let hook: Promise<void> | undefined, confirmed = false
+      let hook: Promise<void> | undefined, hookActive = false, confirmed = false
       const crossing = overlap === "renewal" || overlap === "stale renewal"
       let release!: () => void, checking = false, finish!: () => void
       const gate = new Promise<void>(resolve => { release = resolve })
@@ -2982,19 +2982,20 @@ for (const owned of [true, false]) for (const overlap of owned ? [true, false] :
       const baseGet = h.ctx.session.get
       Object.assign(h.ctx.session, {
         get: (input: Parameters<typeof baseGet>[0]) => {
-          if (hook) confirmed = !current().pendingInstruction
+          if (owned && hookActive) confirmed = !current().pendingInstruction
           return baseGet(input)
         },
         context: () => {
-          if (hook) confirmed = !current().pendingInstruction
+          if (hookActive) confirmed = !current().pendingInstruction
           const messages = Effect.succeed([{ type: "user", id: saved.messageID, time: { created: DateTime.makeUnsafe(created) } }])
-          return crossing && hook ? Effect.promise(() => hold).pipe(Effect.andThen(messages)) : messages
+          return crossing && hookActive ? Effect.promise(() => hold).pipe(Effect.andThen(messages)) : messages
         },
       })
       onGoal = async () => {
         onGoal = undefined
         if (overlap) delayOwnerScan(h)
-        hook = peer.handleSessionIdle(sid, Number(owned))
+        hookActive = true
+        hook = peer.handleSessionIdle(sid, Number(owned)).finally(() => { hookActive = false })
         if (!overlap) await hook
       }
       await resume()

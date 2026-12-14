@@ -1091,4 +1091,45 @@ mod tests {
         assert!(registry.subscriptions.lock().unwrap().watched_paths.is_empty());
         let _ = std::fs::remove_dir_all(&parent);
     }
+
+    #[tokio::test]
+    async fn registry_ignores_folder_create_and_metadata_on_watched_dirs_but_revokes_git_folder() {
+        let registry = Arc::new(CheckoutWatcherRegistry::new());
+        let parent = crate::shared::test_dir("watch-dir-revoke-filter");
+        let dir = parent.join("checkout");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let lease = registry.subscribe_blocking(vec![dir.clone()]).unwrap();
+
+        for path in [&dir, &parent] {
+            let mut mkdir_ev = notify::Event::new(EventKind::Create(notify::event::CreateKind::Folder));
+            mkdir_ev.paths.push(path.clone());
+            registry.inject_event(Ok(mkdir_ev));
+
+            let mut meta_ev = notify::Event::new(EventKind::Modify(notify::event::ModifyKind::Metadata(
+                notify::event::MetadataKind::Any,
+            )));
+            meta_ev.paths.push(path.clone());
+            registry.inject_event(Ok(meta_ev));
+        }
+
+        assert!(
+            !lease.revoked.load(Ordering::Acquire),
+            "folder create and metadata events on watched dir or ancestor must not revoke lease"
+        );
+
+        let mut git_dir_ev = notify::Event::new(EventKind::Create(notify::event::CreateKind::Folder));
+        git_dir_ev.paths.push(dir.join(".git"));
+        registry.inject_event(Ok(git_dir_ev));
+
+        assert!(
+            lease.revoked.load(Ordering::Acquire),
+            "creating a .git directory inside a watched checkout must still revoke lease"
+        );
+
+        drop(lease);
+        registry.wait_pending_unwatches().await;
+        assert_eq!(registry.watched_path_count(), 0);
+        let _ = std::fs::remove_dir_all(&parent);
+    }
 }

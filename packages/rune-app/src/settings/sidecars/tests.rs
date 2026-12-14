@@ -165,6 +165,9 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
     assert!(server.requests.lock().unwrap().iter().any(
         |(method, path, _)| method == "PUT" && path == "/api/backends/studio/api/sidecars/docs"
     ));
+    // Defer the blank home-launcher tab's periodic SideCar refresh so the Studio-only request assertion below stays scoped to Settings traffic.
+    main.settings.sidecar_refresh =
+        Some(codenomad_client::runtime::Instant::now() + std::time::Duration::from_secs(60));
     crate::settings::poll(&mut main, &mut tx);
     crate::workspace::select(&mut main, &key, &mut tx);
     let preview = main.preview.active_sidecar.as_ref().unwrap();
