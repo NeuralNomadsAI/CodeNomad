@@ -1,6 +1,6 @@
 use super::MENU_ITEM_GLYPH;
 use crate::{
-    Length, Space, TextRole,
+    Length, Space, TextRole, kit,
     layout::{self, Layout},
     shell::icons,
     tokens,
@@ -172,26 +172,36 @@ pub fn filter_favorites_toggle<S: 'static>(
     on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    crate::favorite_star::toggle(label, active)
+    let hover_ink = kit(layout::dark()).c.icon_base;
+    let mut star = crate::favorite_star::mark(active, MENU_ITEM_GLYPH);
+    if !active {
+        star = star.group_color(hover_ink);
+    }
+    let label_text = label.to_owned();
+    let mut btn = crate::button::Button::secondary(label)
         .key(key)
-        .size(t.length(Length::ControlSmall).px())
-        .icon_size(MENU_ITEM_GLYPH)
-        .surface(crate::icon_button::IconButtonSurface::Bordered {
-            fill_role: "surface-control",
-            border_width: t.metric("tabActive", "borderBottomWidth").px(),
-        })
-        .focus_ring_role("accent-primary")
-        .no_help()
-        .caption(
-            text(label)
+        .control_size(crate::button::ControlSize::Small)
+        .muted(true)
+        .pressed(active)
+        .leading(star)
+        .label_with(move |_, ink| {
+            text(label_text)
                 .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
+                .color(ink)
                 .truncate()
                 .min_w(0.0)
-                .a11y_hidden(),
-        )
+        })
         .on_press_tx(on_toggle)
         .build()
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            t.metric("windowIconFocus", "outlineOffset").px(),
+            t.color("accent-primary"),
+        );
+    if !active {
+        btn = btn.hover_group_pointer().press_color(hover_ink);
+    }
+    btn
 }
 
 /// Footer row pairing `Favorites only` toggle on the leading side and `Reset` on the trailing side.
