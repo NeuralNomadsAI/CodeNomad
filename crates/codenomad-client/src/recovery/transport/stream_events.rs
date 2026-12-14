@@ -106,7 +106,7 @@ impl TransportLoop<'_> {
                     )
                     .await;
                 }
-                if let Some(Event::Message(row)) = crate::wire::decode_native(&native) {
+                if let Some(Event::Message(row)) = crate::wire::decode_native(native) {
                     if let Some(created) = native["time"]["created"]
                         .as_u64()
                         .or_else(|| native["created"].as_u64())
@@ -117,7 +117,7 @@ impl TransportLoop<'_> {
                     }
                     if row.role != "user"
                         && let Some(meta) = Backend::extract_message_meta(&native["data"])
-                            .or_else(|| Backend::extract_message_meta(&native))
+                            .or_else(|| Backend::extract_message_meta(native))
                     {
                         self.backend.record_message_meta_if_absent(&row.id, meta);
                     }
@@ -168,7 +168,7 @@ impl TransportLoop<'_> {
                 }
             }
             "session.text.started" | "session.text.delta" | "session.text.ended" => {
-                let Some(Event::Text(_, event)) = crate::wire::decode_native(&native) else {
+                let Some(Event::Text(_, event)) = crate::wire::decode_native(native) else {
                     return Step::Continue;
                 };
                 let row_idx = self.reader.resident.iter().rposition(|r| r.id == id);
@@ -245,7 +245,7 @@ impl TransportLoop<'_> {
                 }
             }
             "session.reasoning.started" | "session.reasoning.delta" | "session.reasoning.ended" => {
-                let Some(Event::Reasoning(id, event)) = crate::wire::decode_native(&native) else {
+                let Some(Event::Reasoning(id, event)) = crate::wire::decode_native(native) else {
                     return Step::Continue;
                 };
                 let row_idx = self.reader.resident.iter().rposition(|row| row.id == id);

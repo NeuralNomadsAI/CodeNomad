@@ -7,11 +7,12 @@ mod stream_events;
 mod tests;
 mod wake;
 
+pub(super) use settle::select_input;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-pub(super) use settle::{MAX_RX_BURST_BEFORE_INBOX, next_input, select_input};
+pub(super) use settle::{MAX_RX_BURST_BEFORE_INBOX, next_input};
 
 use settle::{
-    PendingShells, close_and_reject_queued, finish_authentication_required, select_input,
+    PendingShells, close_and_reject_queued, finish_authentication_required,
     settle_departing_transport, settle_on_close,
 };
 use wake::{WakeCoalescer, reject_command};
