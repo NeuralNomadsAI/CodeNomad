@@ -376,23 +376,23 @@ export class MissionAutonomy {
     } finally {
       if (ownRead && idleReads.get(key) === admissionRead) idleReads.delete(key)
     }
-    const replayMissed = () => { if (!this.signal?.aborted) reentrant?.replay() }
     if (this.signal?.aborted || admission === "blocked" || admission === "changed"
       || this.native.interrupted(doc) || this.deferDecision(doc, hook) || renewedWork === "abort") {
       const restored = await restore()
-      replayMissed()
+      // A dead reader's abort signal does not decide for a surviving peer.
+      reentrant?.replay()
       return restored
     }
     if (admission === "ended") {
       await this.reconcile(await restore() ?? doc, { busyAt: sharedBusyAt })
-      replayMissed()
+      if (!this.signal?.aborted) reentrant?.replay()
       return
     }
     if (admission === "failed" || admission === "interrupted") return this.settleOutcome(doc, admission)
     if (admission === "refused") return this.failOrSuspend(doc, "error", DELIVERY_PASS_SUMMARY)
     if ((admission === "unavailable" || renewedWork === "unavailable") && state.phase === "quota") {
       await restore()
-      replayMissed()
+      reentrant?.replay()
       return "unavailable" as const
     }
     if (admission !== "ready" || renewedWork === "unavailable") return this.suspend(await restore() ?? doc, "blocked")
