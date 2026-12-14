@@ -251,7 +251,6 @@
     "packages/rune-app/src/workspace/state/tests/drafts/delivery.rs": 1075,
     "packages/rune-app/src/workspace/state/tests/tabs.rs": 1285,
     "packages/rune-app/src/workspace/tests.rs": 1433,
-    "packages/server-rs/src/auth/devices.rs": 2038,
     "packages/server-rs/src/auth/remote.rs": 1002,
     "packages/server-rs/src/auth/remote_tests.rs": 1763,
     "packages/server-rs/src/events/hub.rs": 1014,
