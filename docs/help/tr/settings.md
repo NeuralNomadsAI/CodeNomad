@@ -125,7 +125,7 @@ Yapılandırma düzenleyicisi, çalışan bir OpenCode hizmetine bağlantı gere
 | Mevcut pencereyi ikinci başlatmaya odakla | Yalnızca yerel masaüstü; sekme oluşturmayı değil, ikinci başlatma penceresi davranışını değiştirir. |
 | Sağlayıcı kredi bakiyesi | Kullanımdaki ek bakiyeleri gösterir; kredi satın almaz veya hesap değiştirmez. |
 | Yalnızca boşluk değişikliklerini gizle | Stage edilmemiş, yalnızca boşluk/satır sonu değişen dosyaları Değişiklikler ve toplu işlemlerinden çıkarır; stage edilmiş dosyalar görünür kalır. Bkz. [Dosyalar](files.md). |
-| .gitignore dosyalarını dikkate al | Varsayılan olarak kapalıdır. Etkinleştirildiğinde Git tarafından yok sayılan dosya ve klasörleri Dosyalar panelinden (Workspace) ve `@` dosya aramasından gizler; `.ignore` kuralları (`!` olumsuzlama dahil) `@` aramasında her zaman geçerlidir. Bkz. [Dosyalar](files.md). |
+| .gitignore dosyalarını dikkate al | Varsayılan olarak kapalıdır. Etkinleştirildiğinde Git tarafından yok sayılan dosya ve klasörleri Dosyalar panelinden (Çalışma alanı) ve `@` dosya aramasından gizler; `.ignore` kuralları (`!` olumsuzlama dahil) `@` aramasında her zaman geçerlidir. Bkz. [Dosyalar](files.md). |
 | Uzun asistan yanıtlarını beklet | Bir akış yanıtı görünümün ötesine geçtiğinde otomatik takibi durdurur. |
 | Ortam Değişkenleri | Her istem veya oturum komutundan önce sunucu tarafında uygulanır; okumalar halihazırda çalışmakta olan yürütmeyi güncellemez. Bkz. [OpenCode kurulumu](opencode.md). |
 

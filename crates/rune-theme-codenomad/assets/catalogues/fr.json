@@ -6,7 +6,7 @@
   "advancedSettings.hideDiffWhitespace.title": "Masquer les changements d'espaces",
   "advancedSettings.respectGitignore.subtitle": "Masque les fichiers et dossiers ignorés par Git dans le panneau Fichiers et la recherche @. Les règles de négation dans .ignore restent appliquées à la recherche @.",
   "advancedSettings.respectGitignore.title": "Respecter les fichiers .gitignore",
-  "advancedSettings.unavailable": "Rune n'applique pas encore ce réglage.",
+  "advancedSettings.unavailable": "Rune n’applique pas encore ce réglage.",
   "agentSelector.badge.subagent": "sous-agent",
   "agentSelector.none": "Aucun",
   "agentSelector.placeholder": "Sélectionner un agent...",

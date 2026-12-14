@@ -42,7 +42,18 @@ static CACHE: LazyLock<Cache> = LazyLock::new(Cache::default);
 
 pub(crate) fn file_saved(path: &Path, target: &Path) {
     use crate::fs_util::paths::under;
-    CACHE.invalidate(|root| under(root, path) || under(root, target));
+    let is_ignore_file = [path, target].into_iter().any(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(".gitignore") || n.eq_ignore_ascii_case(".ignore"))
+    });
+    CACHE.invalidate(|root| {
+        under(root, path)
+            || under(root, target)
+            || (is_ignore_file
+                && (path.parent().is_some_and(|dir| under(dir, root))
+                    || target.parent().is_some_and(|dir| under(dir, root))))
+    });
 }
 
 pub(crate) fn invalidate_all() {

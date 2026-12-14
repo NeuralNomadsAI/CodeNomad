@@ -192,10 +192,15 @@ impl IgnoreLayer {
             return None;
         }
         let canon_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        let (repo_root, common_git_dir) = find_enclosing_git_repo(&canon_root)?;
+        let (repo_root, common_git_dir) = if respect_gitignore {
+            let (repo, common) = find_enclosing_git_repo(&canon_root)?;
+            (repo, Some(common))
+        } else {
+            (find_enclosing_git_root(&canon_root)?, None)
+        };
         let mut layer: Option<Rc<Self>> = None;
 
-        if respect_gitignore
+        if let Some(common_git_dir) = common_git_dir
             && let Some(exclude_rules) = load_rules(&common_git_dir.join("info").join("exclude"))
         {
             let scope = if repo_root == canon_root {
@@ -349,11 +354,18 @@ impl IgnoreLayer {
 }
 
 fn read_bounded_bytes(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
-    let meta = fs::metadata(path).ok()?;
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let file = opts.open(path).ok()?;
+    let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > max_bytes {
         return None;
     }
-    let mut file = fs::File::open(path).ok()?;
     let mut buf = Vec::with_capacity(meta.len().min(65_536) as usize);
     file.take(max_bytes + 1).read_to_end(&mut buf).ok()?;
     if buf.len() as u64 > max_bytes {
@@ -422,17 +434,65 @@ fn is_safe_git_pointer(raw: &str, resolved: &Path) -> bool {
     true
 }
 
+fn is_link_entry(path: &Path) -> Option<bool> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() {
+        return Some(true);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x0400 != 0 && fs::read_link(path).is_ok() {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Checks each path component without following unsafe links so a local symlink pointing to a
+/// UNC share or device path is rejected before `metadata`/`open` can probe it.
+fn path_has_unsafe_link(path: &Path, depth: u8) -> bool {
+    if depth > 4 {
+        return true;
+    }
+    let mut cur = PathBuf::new();
+    for comp in path.components() {
+        cur.push(comp);
+        if matches!(comp, Component::Normal(_)) && is_link_entry(&cur) == Some(true) {
+            let Ok(target) = fs::read_link(&cur) else {
+                return true;
+            };
+            let raw = target.to_string_lossy();
+            let resolved = if target.is_absolute() {
+                target.clone()
+            } else {
+                cur.parent().map_or_else(|| target.clone(), |p| p.join(&target))
+            };
+            if !is_safe_git_pointer(&raw, &resolved) || path_has_unsafe_link(&resolved, depth + 1) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Only admits a real non-symlink `.git` directory for nested sub-repositories inside a workspace
 /// so untrusted `.git` pointer files in subdirectories cannot redirect reads outside the host/root.
 fn resolve_nested_git_dir(dir: &Path) -> Option<PathBuf> {
     let dot_git = dir.join(".git");
+    if is_link_entry(&dot_git) != Some(false) {
+        return None;
+    }
     let meta = fs::symlink_metadata(&dot_git).ok()?;
     meta.is_dir().then_some(dot_git)
 }
 
 fn resolve_git_common_dir(dir: &Path) -> Option<PathBuf> {
     let dot_git = dir.join(".git");
-    let meta = fs::metadata(&dot_git).ok()?;
+    if is_link_entry(&dot_git) != Some(false) {
+        return None;
+    }
+    let meta = fs::symlink_metadata(&dot_git).ok()?;
     if meta.is_dir() {
         return Some(dot_git);
     }
@@ -450,10 +510,16 @@ fn resolve_git_common_dir(dir: &Path) -> Option<PathBuf> {
         let candidate = PathBuf::from(raw_gitdir);
         if candidate.is_absolute() { candidate } else { dir.join(candidate) }
     };
-    if !is_safe_git_pointer(raw_gitdir, &gitdir) {
+    if !is_safe_git_pointer(raw_gitdir, &gitdir)
+        || path_has_unsafe_link(&gitdir, 0)
+        || is_link_entry(&gitdir) != Some(false)
+    {
         return None;
     }
-    if let Some(common_bytes) = read_bounded_bytes(&gitdir.join("commondir"), MAX_GIT_POINTER_BYTES) {
+    let commondir_file = gitdir.join("commondir");
+    if is_link_entry(&commondir_file) == Some(false)
+        && let Some(common_bytes) = read_bounded_bytes(&commondir_file, MAX_GIT_POINTER_BYTES)
+    {
         let common_text = String::from_utf8_lossy(&common_bytes);
         let raw_common = common_text.lines().next().map(str::trim).unwrap_or_default();
         if !raw_common.is_empty() {
@@ -461,13 +527,30 @@ fn resolve_git_common_dir(dir: &Path) -> Option<PathBuf> {
                 let candidate = PathBuf::from(raw_common);
                 if candidate.is_absolute() { candidate } else { gitdir.join(candidate) }
             };
-            if !is_safe_git_pointer(raw_common, &common) {
+            if !is_safe_git_pointer(raw_common, &common)
+                || path_has_unsafe_link(&common, 0)
+                || is_link_entry(&common) != Some(false)
+            {
                 return None;
             }
             return Some(common);
         }
     }
     Some(gitdir)
+}
+
+fn find_enclosing_git_root(start: &Path) -> Option<PathBuf> {
+    let mut cur = Some(start);
+    while let Some(dir) = cur {
+        let dot_git = dir.join(".git");
+        if is_link_entry(&dot_git) == Some(false)
+            && fs::symlink_metadata(&dot_git).ok().is_some_and(|m| m.is_dir() || m.is_file())
+        {
+            return Some(dir.to_path_buf());
+        }
+        cur = dir.parent();
+    }
+    None
 }
 
 fn find_enclosing_git_repo(start: &Path) -> Option<(PathBuf, PathBuf)> {

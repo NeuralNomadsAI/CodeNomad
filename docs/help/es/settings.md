@@ -125,7 +125,7 @@ Los archivos de configuración requieren una conexión a un servicio OpenCode en
 | Enfocar la ventana existente en el segundo inicio | Solo escritorio nativo; cambia el comportamiento de la ventana en el segundo inicio, no la creación de pestañas. |
 | Saldo de créditos del proveedor | Muestra saldos complementarios en Uso; no compra créditos ni cambia de cuenta. |
 | Ocultar cambios solo de espacios | Omite archivos sin preparar con cambios solo de espacios/finales de línea de Cambios y sus acciones masivas; los archivos preparados siguen visibles. Consulta [Archivos](files.md). |
-| Respetar archivos .gitignore | Desactivado por defecto. Activado, oculta los archivos y carpetas ignorados por Git en el panel de archivos (Workspace) y en la búsqueda de archivos `@`; las reglas `.ignore` (incluidas las negaciones `!`) siempre se aplican a la búsqueda `@`. Consulta [Archivos](files.md). |
+| Respetar archivos .gitignore | Desactivado por defecto. Activado, oculta los archivos y carpetas ignorados por Git en el panel de archivos (Espacio de trabajo) y en la búsqueda de archivos `@`; las reglas `.ignore` (incluidas las negaciones `!`) siempre se aplican a la búsqueda `@`. Consulta [Archivos](files.md). |
 | Retener respuestas largas del asistente | Detiene el seguimiento automático cuando una respuesta en streaming supera el área visible. |
 | Variables de entorno | Se aplican en el servidor antes de cada mensaje o comando de sesión; las lecturas no actualizan ejecuciones ya iniciadas. Consulta [configuración de OpenCode](opencode.md). |
 

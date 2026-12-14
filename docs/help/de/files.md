@@ -17,7 +17,7 @@ Der rechte Panel-Tab **Dateien** vereint das Durchsuchen von Checkouts, lokale �
 
 Aufgeklappte Ordner bleiben bei Moduswechseln erhalten. Sichtbare Arbeitsbereichsordner übernehmen auf dem Backend-Host erstellte, bearbeitete, umbenannte oder gelöschte Dateien von selbst, bei andauernder Aktivität höchstens alle fünf Sekunden; eingeklappte Ordner und andere Worktrees werden erst erneut gelesen, wenn Sie sie anzeigen.
 
-Von Git ignorierte Dateien und Ordner bleiben standardmäßig sichtbar. Aktivieren Sie **Einstellungen → Erweitert → .gitignore-Dateien beachten**, um sie im Workspace und in der `@`-Dateisuche auszublenden. `.ignore`-Regeln (einschließlich `!`-Negationen) gelten immer für die `@`-Dateisuche und haben Vorrang vor `.gitignore`.
+Von Git ignorierte Dateien und Ordner bleiben standardmäßig sichtbar. Aktivieren Sie **Einstellungen → Erweitert → .gitignore-Dateien beachten**, um sie im Arbeitsbereich und in der `@`-Dateisuche auszublenden. `.ignore`-Regeln (einschließlich `!`-Negationen) gelten immer für die `@`-Dateisuche und haben Vorrang vor `.gitignore`.
 
 Zeilenaktionen umfassen **Pfad kopieren** und, soweit der Client Backend-Pfade öffnen kann, Dateimanager-/Editor-/Terminal-Aktionen wie **Mit Standardanwendung öffnen**, **Im Ordner anzeigen**, **Im Dateimanager öffnen** und **Terminal hier öffnen**. Bei wenig Platz können Aktionen unter **Weitere Aktionen für {name}** erscheinen; der Datei- oder Ordnername ersetzt `{name}`. Ein Remote-Browser darf einen Serverpfad nicht als lokalen Gerätepfad voraussetzen; siehe [Fernsteuerung](remote-control.md). Unter Android öffnen das Anhängen von Gerätedateien sowie das Speichern von Anhängen oder Diagnosen die native Android-Systemdateiauswahl (Storage Access Framework).
 

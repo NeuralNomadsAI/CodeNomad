@@ -431,9 +431,12 @@ impl Signals {
         };
         let kind = frame["type"].as_str();
         let workspace = match kind {
-            Some("workspace.worktreesChanged" | "workspace.stopped" | "workspace.filesChanged") => {
-                &frame["workspaceId"]
-            }
+            Some(
+                "workspace.worktreesChanged"
+                | "workspace.stopped"
+                | "workspace.filesChanged"
+                | "workspace.nativeFilesystemChanged",
+            ) => &frame["workspaceId"],
             _ => &frame["instanceId"],
         };
         let Some(id) = workspace.as_str().filter(|id| valid_id(id)) else {

@@ -381,6 +381,9 @@ pub(super) fn parse_workspace_event(value: &Value) -> Option<WorkspaceEvent> {
         "workspace.worktreesChanged" => Some(WorkspaceEvent::WorktreesChanged {
             workspace_id: id.into(),
         }),
+        "workspace.nativeFilesystemChanged" => Some(WorkspaceEvent::NativeFilesystemChanged {
+            workspace_id: id.into(),
+        }),
         "workspace.filesChanged" => {
             let changes = value["changes"]
                 .as_array()?
