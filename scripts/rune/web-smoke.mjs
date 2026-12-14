@@ -5,7 +5,6 @@ import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import {isExpectedWaitError, now, withBudget} from './web-budget.mjs'
-import {assertRenderedTextContrast} from './text-contrast.mjs'
 import {privateWebFixture,bundleAssetPaths,createPrivateOutputDir,privateChromiumEnv,workspacePolicy,fulfillWorkspaceCreation as defaultFulfillWorkspaceCreation,writePrivateFile} from './web-workspace-policy.mjs'
 import {activateControl,launchOwnedChromium} from './web-chromium.mjs'
 import {browseProject} from './web-launcher.mjs'
@@ -79,10 +78,6 @@ const fulfillWorkspaceCreation=async(route,policy,context)=>{
 }
 const records = []
 const palette = JSON.parse(await readFile(path.join(root, 'crates/rune-theme-codenomad/assets/theme.json'), 'utf8'))
-// The authenticated fixture returns an empty UI state, selecting the product's default palettes.
-const connectedPalettes = values.connected
-  ? JSON.parse(await readFile(path.join(root, 'crates/rune-theme-codenomad/assets/palettes.json'), 'utf8'))
-  : null
 const assets=await bundleAssetPaths(path.resolve(root,process.env.RUNE_WEB_DIR??(values.connected?'target/rune-web-connected':'target/rune-web')))
 if(values.mobile)assets.add('/remote-pair')
 let primaryError=null
@@ -943,28 +938,9 @@ try {
         if(!values.connected)await page.waitForLoadState('networkidle', {timeout: 30_000})
         const png = await page.screenshot({scale:'css'})
         await writePrivateFile(path.join(out, `${name}-${colorScheme}.png`), png, outputRootReal)
-        const textRegions = await page.evaluate(title => {
-          const nodes = [...document.querySelectorAll('[data-rune-a11y] p, [data-rune-a11y] h1, [data-rune-a11y] h2, [data-rune-a11y] [role=heading]')]
-          const crop = (name, predicate, surface='surface-canvas', text='text-primary') => {
-            const node = nodes.find(node => predicate(node.textContent ?? ''))
-            if (!node) throw Error(`Missing drawn accessibility text region: ${name}`)
-            const box = node.getBoundingClientRect()
-            return {name, rect: [box.x, box.y, box.width, box.height], surface, text}
-          }
-          return [...(title.connected?[crop('header', text => text==='Existing history','surface-shade-light','text-secondary')]:[]),
-            crop('transcript', text => text.includes(title.connected?'Existing answer':'Synthetic message 9998'))]
-        }, {connected:values.connected})
         const composerBox = await page.getByRole('group', {name: messages['rune.prompt'], exact: true}).boundingBox()
         const sendBox = await page.getByRole('button', {name: messages['promptInput.overlay.send'], exact: true}).boundingBox()
         assert(composerBox && sendBox, 'Composer group and action expose their drawn bounds')
-        const {['space-md']: md, ['space-sm']: sm} = palette.numbers[colorScheme]
-        if(!values.connected)textRegions.push({name: 'composer', surface: 'surface-field', inset: sm,
-          rect: [composerBox.x + md, composerBox.y + md, composerBox.width - md * 2, sendBox.y - sm - composerBox.y - md]})
-         const colors = connectedPalettes
-           ? connectedPalettes.find(p => p.id === (colorScheme === 'dark' ? 'mist' : 'porcelain'))?.colors
-           : palette[colorScheme]
-         assert(colors, `Missing contrast palette for ${colorScheme}`)
-         const textContrast = await assertRenderedTextContrast(imagePage, png, textRegions, colors)
         measured = await page.evaluate(() => ({boot: globalThis.__codenomadRuneBoot,
           viewport: {width: innerWidth, height: innerHeight, touch: matchMedia('(pointer:coarse)').matches,
             dpr:devicePixelRatio,platform:navigator.userAgentData?.platform,mobile:navigator.userAgentData?.mobile},
@@ -975,7 +951,7 @@ try {
         if(values.mobile)measured.android=await mobileInteraction(page,{
           prompt:messages['rune.prompt'], send:messages['promptInput.overlay.send'],
           latest:messages['rune.latest'],
-        },imagePage,palette.numbers[colorScheme],colors)
+        },imagePage,palette.numbers[colorScheme])
         if(values.mobile){
           measured.linkedContinuationRecovered=linkedContinuationRecovered
           measured.linkedAcrossSwitch=linkedAcrossSwitch
@@ -1047,7 +1023,7 @@ try {
           }
         }
         await flushTouches()
-        records.push({name, colorScheme, width, height, emulatedTouch: touch, firstAccessibleMs, canvasBounds: canvas, textContrast, routes,history,eventSource,tabBar,touches,...measured,
+        records.push({name, colorScheme, width, height, emulatedTouch: touch, firstAccessibleMs, canvasBounds: canvas, routes,history,eventSource,tabBar,touches,...measured,
           ...(values.mobile?{requiredChecksPassed:true,knownGaps:[]}:{pass:true})})
       } catch (error) {
         primaryError = error

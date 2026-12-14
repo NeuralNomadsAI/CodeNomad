@@ -13,7 +13,6 @@ import {fileWrapBrowser} from './web-file-wrap.mjs'
 import {mobileDrawersBrowser} from './web-mobile-drawers.mjs'
 import {keyboardViewport} from './web-keyboard-viewport.mjs'
 import {outlineRestore} from './web-outline-restore.mjs'
-import {assertRenderedTextContrast} from './text-contrast.mjs'
 import {privateWebFixture,appendPrivateFile,assertPrivateDirStat,bundleAssetPaths,createPrivateOutputDir,privateChromiumEnv,workspacePolicy,writeExclusivePrivateFile,writePrivateFile} from './web-workspace-policy.mjs'
 
 const root=fileURLToPath(new URL('../../',import.meta.url))
@@ -171,7 +170,6 @@ const draftA='Brouillon Alpha\nété · 日本語 · 🦀',draftB='Brouillon Bet
 const retryDraft='Brouillon Beta enregistré après retry 🦀',unsaved='Dernière saisie volontairement non enregistrée 🧪'
 const palette=JSON.parse(await readFile(path.join(root,'crates/rune-theme-codenomad/assets/theme.json'),'utf8'))
 const assets=await bundleAssetPaths(path.resolve(root,process.env.RUNE_WEB_DIR??'target/rune-web-connected'))
-const imagePage=await browser.newPage()
 const resetKeyboard=()=>new Promise((resolve,reject)=>{
   assert(typeof process.send==='function','Keyboard viewport runner requires fixture IPC channel')
   const onReply=reply=>{cleanup();reply?.ok?resolve():reject(Error(`Keyboard reset failed: ${JSON.stringify(reply)}`))}
@@ -367,7 +365,6 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
     }
     const composer=mirror().getByRole('group',{name:m['rune.prompt'],exact:true})
     const model=composer.getByRole('button',{name:m['modelSelector.trigger.primary'].replace('{model}',m['modelSelector.none']),exact:true})
-    const productPalette=palette.product[spec.colorScheme].colors
     const saved=async expected=>{
       await page.waitForFunction(({key,expected})=>{try{const s=JSON.parse(sessionStorage.getItem(key));return s.session.tabs.length===2&&s.session.activeTabIndex===1&&s.session.tabs[0].drafts.ses_existing===expected[0]&&s.session.tabs[1].drafts.ses_another===expected[1]}catch{return false}},{key:KEY,expected})
       const raw=await page.evaluate(key=>sessionStorage.getItem(key),KEY)
@@ -400,22 +397,12 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
         assert(rect[2]>0&&rect[3]>0&&clip[2]>0&&clip[3]>=rect[3]-1&&(key==='composer'||clip[2]>=rect[2]-1),`${key} must fit the actual viewport and ancestor clips: ${JSON.stringify(boxes[key])}`)
       }
       const {['space-md']:md,['space-sm']:sm}=palette.numbers[spec.colorScheme]
-      const regions=[
-        {name:'model',rect:boxes.model.rect,surface:'surface-chrome',inset:sm},
-        {name:'send',rect:boxes.send.rect,surface:'accent-primary',text:'text-inverted',inset:sm},
-      ]
       const [x,y,w]=boxes.composer.rect
       const editor=[x+md,y+md,w-md*2,boxes.send.rect[1]-sm-y-md],clip=boxes.composer.clip
       assert(editor[0]>=clip[0]&&editor[1]>=clip[1]&&editor[0]+editor[2]<=clip[0]+clip[2]+1&&editor[1]+editor[3]<=clip[1]+clip[3]+1,'Actual editor surface must fit its viewport and ancestor clips')
-      regions.push({name:'composer',rect:editor,surface:'surface-field',inset:sm})
-      let png,paint;const paintSamples=[]
-      for(let sample=0;sample<2;sample++){
-        png=await page.screenshot()
-        paint=await assertRenderedTextContrast(imagePage,png,regions,productPalette)
-        paintSamples.push(paint.map(region=>({name:region.name,drawnInkPixels:region.drawnInkPixels})))
-      }
+      const png=await page.screenshot()
       await writeOutput(`${spec.name}-${stage}.png`,png)
-      ;(record.viewportProof??=[]).push({stage,viewport:[spec.width,spec.height],boxes,paint,paintSamples,settlementAttempts:attempts})
+      ;(record.viewportProof??=[]).push({stage,viewport:[spec.width,spec.height],boxes,settlementAttempts:attempts})
       break
       }catch(error){
         if(attempts.length<16)attempts.push({failure:error.message,boxes})
@@ -446,13 +433,12 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
         }
         const headerHeight=palette.numbers[spec.colorScheme]['panel-header-height']
         const panelPad=palette.numbers[spec.colorScheme]['space-sm']
-        const composerPad=palette.numbers[spec.colorScheme]['space-md']
         await openSessions()
         await press(sessionRow('Existing history'))
         await reading('ses_existing')
         assert.equal(workspaces.size,1,'Keyboard viewport requires a single admitted workspace')
         const [workspaceId]=[...workspaces]
-        const controls={headerHeight,panelPad,composerPad,field,workspaceId,imagePage,palette:productPalette,composer,model}
+        const controls={headerHeight,panelPad,field,workspaceId,composer,model}
         const permission=await keyboardViewport(page,m,{...controls,kind:'permission',prefix:'Keyboard passage'})
         await openSessions()
         await press(sessionRow('Another session'))

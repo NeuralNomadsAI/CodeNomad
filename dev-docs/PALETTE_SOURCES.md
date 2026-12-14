@@ -37,9 +37,6 @@ follows the palette's original accent, keeping the same ink in normal and high
 contrast. Saved palette inputs remain intact, and Off derives the normal tokens
 directly from them.
 
-`scripts/rune/text-contrast.mjs` measures whether sampled rendered text
-contains enough ink pixels at 4.5:1 contrast, with an erased-ink control.
-
 ## Theme references
 
 - Zed One, Ayu and Gruvbox: [Zed theme assets](https://github.com/zed-industries/zed/tree/main/assets/themes).
