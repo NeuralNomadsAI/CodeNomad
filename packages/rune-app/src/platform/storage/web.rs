@@ -50,7 +50,7 @@ pub struct Store {
     storage: web_sys::Storage,
     staged: std::rc::Rc<BrowserStage>,
     _listener: std::rc::Rc<BrowserListener>,
-    mission_seen_retry: std::rc::Rc<std::cell::RefCell<crate::missions::task_seen::PendingSeen>>,
+    mission_seen_retry: std::rc::Rc<std::cell::RefCell<crate::mission_seen::PendingSeen>>,
 }
 struct BrowserStage {
     window: web_sys::Window,
@@ -157,8 +157,8 @@ impl Drop for BrowserListener {
     }
 }
 impl Store {
-    pub(crate) fn mission_task_seen(&self) -> crate::missions::task_seen::SeenProjects {
-        use crate::missions::task_seen::{STORE_BYTES, decode_projects};
+    pub(crate) fn mission_task_seen(&self) -> crate::mission_seen::SeenProjects {
+        use crate::mission_seen::{STORE_BYTES, decode_projects};
         web_sys::window()
             .and_then(|window| window.local_storage().ok().flatten())
             .and_then(|storage| storage.get_item(Self::MISSION_TASK_SEEN).ok().flatten())
@@ -168,9 +168,9 @@ impl Store {
 
     pub(crate) fn save_mission_task_seen(
         &self,
-        write: crate::missions::task_seen::SeenWrite,
+        write: crate::mission_seen::SeenWrite,
     ) -> impl Future<Output = Result<()>> + use<> {
-        use crate::missions::task_seen::{STORE_BYTES, decode_projects, encode_projects};
+        use crate::mission_seen::{STORE_BYTES, decode_projects, encode_projects};
         let store = self.clone();
         async move {
             let mut retry = store.mission_seen_retry.borrow_mut();

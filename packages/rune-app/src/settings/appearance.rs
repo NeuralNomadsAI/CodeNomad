@@ -99,12 +99,17 @@ pub(super) fn effective_contrast(preference: &str, system: bool) -> bool {
     preference == "on" || preference == "auto" && system
 }
 
+impl super::Host {
+    pub(crate) fn app_locale(&self) -> &'static str {
+        self.shared
+            .borrow()
+            .locale()
+            .unwrap_or_else(strings::locale)
+    }
+}
+
 pub(crate) fn app_locale(s: &State) -> &'static str {
-    s.settings
-        .shared
-        .borrow()
-        .locale()
-        .unwrap_or_else(strings::locale)
+    s.settings.app_locale()
 }
 
 pub(crate) fn app_dark(s: &State) -> bool {

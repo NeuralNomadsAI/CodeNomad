@@ -74,7 +74,7 @@ pub(crate) struct Reader {
     unhydrated_preview: bool,
     fast_tail_preview: bool,
     tail_fallback: Option<(Vec<crate::history::Row>, bool)>,
-    pub(super) pending_placement: bool,
+    pub(crate) pending_placement: bool,
     cold_initial: bool,
     first_draw: Option<rune::Live<[f32; 4]>>,
     pub(crate) snapshot_scope: Option<

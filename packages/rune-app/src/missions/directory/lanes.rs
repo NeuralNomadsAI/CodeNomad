@@ -83,7 +83,7 @@ impl Panel {
             #[cfg(not(test))]
             let solid_seen = match (solid_scope, &page) {
                 (Some(scope), Ok(page)) if !signal.is_cancelled() => {
-                    Some(crate::missions::task_seen::SolidSeen::load(&scope, page).await)
+                    Some(crate::missions::task_seen::load_solid_seen(&scope, page).await)
                 }
                 _ => None,
             };

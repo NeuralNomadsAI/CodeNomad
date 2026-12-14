@@ -16,7 +16,9 @@ mod git;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use platform::host;
 mod launcher;
+mod mission_seen;
 mod missions;
+mod panel_layout;
 mod panel_scripts;
 pub(crate) use launcher::view as launcher_view;
 mod platform;
@@ -166,6 +168,16 @@ impl Phase {
         )
     }
 }
+impl State {
+    pub(crate) fn placement_pending(&self) -> bool {
+        launcher::pending_selection(self).is_some()
+            || self
+                .reader
+                .as_ref()
+                .is_some_and(|reader| reader.pending_placement)
+    }
+}
+
 fn init() -> State {
     State {
         wake: std::sync::Arc::new(|| {}),

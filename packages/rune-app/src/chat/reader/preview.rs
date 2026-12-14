@@ -308,8 +308,5 @@ impl Reader {
 }
 
 pub(crate) fn placement_pending(s: &State) -> bool {
-    crate::launcher::pending_selection(s).is_some()
-        || s.reader
-            .as_ref()
-            .is_some_and(|reader| reader.pending_placement)
+    s.placement_pending()
 }

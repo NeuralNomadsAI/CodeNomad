@@ -6,7 +6,7 @@ mod profile_policy;
 pub(crate) mod windows;
 
 use super::*;
-use crate::missions::task_seen::{PendingSeen, SeenWrite};
+use crate::mission_seen::{PendingSeen, SeenWrite};
 pub(crate) use draft_blobs::payloads as draft_payloads;
 use file_drafts::FileDraftQueue;
 use std::{
@@ -683,8 +683,8 @@ struct ProfileControl {
 }
 
 impl Store {
-    pub(crate) fn mission_task_seen(&self) -> crate::missions::task_seen::SeenProjects {
-        use crate::missions::task_seen::{STORE_BYTES, decode_projects};
+    pub(crate) fn mission_task_seen(&self) -> crate::mission_seen::SeenProjects {
+        use crate::mission_seen::{STORE_BYTES, decode_projects};
         self.files
             .load_file("mission-task-seen.json", STORE_BYTES)
             .ok()
@@ -696,7 +696,7 @@ impl Store {
         &self,
         write: SeenWrite,
     ) -> impl Future<Output = Result<()>> + use<> {
-        use crate::missions::task_seen::{STORE_BYTES, decode_projects, encode_projects};
+        use crate::mission_seen::{STORE_BYTES, decode_projects, encode_projects};
         let (done, reply) = tokio::sync::oneshot::channel::<Result<()>>();
         if let Ok(mut tail) = self.mission_seen_write.lock() {
             let previous = tail.take();

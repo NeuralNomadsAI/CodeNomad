@@ -3,7 +3,11 @@
 //! Reads/writes `panel-layout.json` inside the active Rune profile directory on desktop and
 //! `localStorage` under Solid's layout keys on Web. The first desktop workspace import
 //! supplies the selected profile's Solid widths through the Rune snapshot.
-use super::{MAX_PANEL_WIDTH, PANEL_WIDTH_KEYS};
+pub(crate) const MAX_PANEL_WIDTH: u16 = 16_384;
+pub(crate) const PANEL_WIDTH_KEYS: [&str; 2] = [
+    "opencode-session-sidebar-width-v8",
+    "opencode-session-right-drawer-width-v1",
+];
 use rune_theme_codenomad::shell::PANEL_MIN;
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
