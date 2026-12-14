@@ -91,10 +91,13 @@ export class MissionIdleHandler {
     }
   }
 
-  async handleSessionIdle(sessionID: string, backgroundCount: number, ownedBackground = backgroundCount, accounting?: Promise<void>): Promise<void> {
+  async handleSessionIdle(
+    sessionID: string, backgroundCount: number, ownedBackground = backgroundCount, accounting?: Promise<void>,
+    prior?: { observed: number; at: number },
+  ): Promise<void> {
     if (this.host.isAborted()) return
-    const observed = nextObservation()
-    const at = this.host.now()
+    const observed = prior?.observed ?? nextObservation()
+    const at = prior?.at ?? this.host.now()
     if (backgroundCount > 0) this.host.idlePublication.cancel(sessionID)
     const store = this.host.store.withReadRetry()
     const owner = await store.findOwnerBySessionID(sessionID)
@@ -192,9 +195,10 @@ export class MissionIdleHandler {
           )
         },
         takeOver: () => {
-          if (!this.host.isAborted()) {
-            void this.handleSessionIdle(sessionID, backgroundCount, ownedBackground, accounting).catch(() => undefined)
-          }
+          if (this.host.isAborted() || !order.current()) return
+          order.retain()
+          void this.handleSessionIdle(sessionID, backgroundCount, ownedBackground, accounting, { observed, at })
+            .catch(() => undefined).finally(order.release)
         },
       }
       try {

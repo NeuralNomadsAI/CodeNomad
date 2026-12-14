@@ -60,6 +60,7 @@ export type OpeningRead = {
   confirmed?: MissionDocV3
   unproved?: OpeningIdle
   recorded?: boolean
+  abandoned?: boolean
 }
 type CoordinatorObservation = {
   // Shared only by observations of the same activation. An overlapping idle
@@ -154,9 +155,10 @@ export function releaseOpeningRead(key: string, read: OpeningRead, aborted = fal
   if (read.restoring || read.result || read.checks || read.verifying) return
   if (openingReads.get(key) !== read) return
   openingReads.delete(key)
-  const { confirmed, idle, unproved } = read
+  const { confirmed, idle, unproved, abandoned } = read
   read.idle = undefined
   read.unproved = undefined
+  read.abandoned = false
   unproved?.discard(false)
   if (!idle) return
   if (confirmed) {
@@ -164,8 +166,8 @@ export function releaseOpeningRead(key: string, read: OpeningRead, aborted = fal
     idle.discard(false)
     return
   }
+  if (aborted || abandoned) idle.takeOver()
   idle.discard(false)
-  if (aborted) idle.takeOver()
 }
 
 // Keep the newest valid observation only while checks or their detached
@@ -205,19 +207,24 @@ export function observeIdle(key: string, observed: number) {
 
 export type IdleOrderHandle = ReturnType<typeof observeIdle>
 
-function finishInstruction(messageID: string, key: string) {
+function allReadersAborted(pending?: InstructionRetry) {
+  return !!pending && pending.readers.size > 0 && [...pending.readers.keys()].every(owner => Boolean(owner?.aborted))
+}
+
+function finishInstruction(messageID: string, key: string, abandoned = false) {
   const pending = instructionRetries.get(messageID)
   clearTimeout(pending?.timer)
   instructionRetries.delete(messageID)
   const read = openingReads.get(key)
+  const dispatch = openingDispatches.get(messageID)
+  openingDispatches.delete(messageID)
   if (read) {
     read.restoring = false
+    if (abandoned) read.abandoned = true
     // An in-flight reader still holds the document from before requeue.
-    const dispatch = openingDispatches.get(messageID)
     read.openingSince = dispatch?.created ?? dispatch?.at ?? read.openingSince
-    releaseOpeningRead(key, read)
+    releaseOpeningRead(key, read, abandoned)
   }
-  openingDispatches.delete(messageID)
   pending?.finish?.()
 }
 
@@ -244,20 +251,22 @@ function scheduleInstruction(messageID: string, pending: InstructionRetry, resul
     instructionConfirming.delete(messageID)
     void instructionLock(messageID, async () => {
       if (instructionRetries.get(messageID)?.timer !== timer) return
+      let handled = false
       try {
         for (const [owner, reader] of pending.readers) {
           if (owner?.aborted) continue
           const outcome = await reader.read(pending.attempt)
-          if (typeof outcome === "object") return handOffDelivery(pending, outcome.delivered)
+          if (typeof outcome === "object") { handled = true; return handOffDelivery(pending, outcome.delivered) }
           // A retry can itself dispatch. Its publication window belongs to
           // the message even if the sender unloaded during the first read.
           if (outcome === "unconfirmed") return scheduleInstruction(messageID, pending, outcome)
           if (owner?.aborted) continue
+          handled = true
           if (outcome === "unavailable") scheduleInstruction(messageID, pending, outcome)
           return
         }
       } finally {
-        if (pending.timer === timer) finishInstruction(messageID, pending.key)
+        if (pending.timer === timer) finishInstruction(messageID, pending.key, !handled && allReadersAborted(pending))
       }
     }).catch(() => undefined)
   }, pending.delay)
@@ -303,23 +312,27 @@ export async function withInstructionLock(
     // release each context read so the next attempt gets fresh evidence.
     const read: OpeningRead = openingReads.get(key) ?? {}
     read.restoring = true
+    read.abandoned = false
     openingReads.set(key, read)
+    let handled = false
     try {
       const result = await restore(deadline, pending?.attempt)
-      if (!retry || !pending) return
+      if (!retry || !pending) { handled = true; return }
       if (typeof result === "object") {
+        handled = true
         keep = false
         return handOffDelivery(pending, result.delivered)
       }
       if (keep && result !== "unconfirmed" && (result === "waiting" || retry.signal?.aborted)) return
       if (result !== "unavailable" && result !== "unconfirmed") {
+        handled = !retry.signal?.aborted
         keep = false
         return
       }
       scheduleInstruction(messageID, pending, result)
       keep = true
     } finally {
-      if (!keep) finishInstruction(messageID, key)
+      if (!keep) finishInstruction(messageID, key, !handled && Boolean(retry?.signal?.aborted))
     }
   })
   if (retry?.confirm && (!busy || instructionConfirming.has(messageID))) {

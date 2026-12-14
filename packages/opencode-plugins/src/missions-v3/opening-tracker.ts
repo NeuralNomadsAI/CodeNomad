@@ -4,9 +4,12 @@ import { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { DateTime, Effect } from "effect"
-import { activeRun, deliveryOwner, pendingText, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
+import { activeRun, pendingText, type DeliveryOwner } from "./autonomy"
+import {
+  openingAcknowledgements, readOpeningAck, writeOpeningAck,
+  type OpeningAck,
+} from "./opening-ack"
 import { OpeningBrief } from "./opening-brief"
-import { hubSlot } from "./runtime-hub"
 import {
   openingReadKey, openingReads, releaseOpeningRead,
   type OpeningIdle, type OpeningRead,
@@ -14,6 +17,8 @@ import {
 import { type MissionDocV3 } from "./schema"
 import { type MissionSessionBridge } from "./session-bridge"
 import { openingDispatches, type MissionStoreV3 } from "./store"
+
+export { type OpeningAck } from "./opening-ack"
 
 type RunSafe = <A>(effect: Effect.Effect<A, unknown>, fallback: A, signal?: AbortSignal) => Promise<A>
 
@@ -70,12 +75,6 @@ function decideOpeningIdleOutcome(input: {
   return { kind: "record", start }
 }
 
-// Positive proof can outlive the Location while storage is unavailable.
-export type OpeningAck = DeliveryOwner & Pick<MissionDocV3, "pendingInstruction" | "revision"> & {
-  at?: number; created?: number; idle?: OpeningIdle; waitSince?: number
-}
-const acknowledgements = hubSlot("helpers.openingAcknowledgements", () => new Map<string, OpeningAck>())
-
 export class MissionOpeningTracker {
   constructor(
     private readonly ctx: Plugin.Context,
@@ -86,37 +85,12 @@ export class MissionOpeningTracker {
     private readonly signal?: AbortSignal,
   ) {}
 
-  private sameOpeningAck(doc: MissionDocV3, ack: OpeningAck) {
-    return !!doc.pendingInstruction && sameDeliveryOwner(doc, ack)
-      && isDeepStrictEqual(ack.pendingInstruction, doc.pendingInstruction)
+  openingAck(doc: MissionDocV3): OpeningAck | undefined {
+    return readOpeningAck(this.store.projectToken, doc)
   }
 
-  openingAck(doc: MissionDocV3) {
-    const key = `${this.store.projectToken}:${doc.id}`
-    const ack = acknowledgements.get(key)
-    return ack && this.sameOpeningAck(doc, ack) ? ack : undefined
-  }
-
-  rememberOpening(doc: MissionDocV3, at?: number, created?: number, idle?: OpeningIdle, owner = deliveryOwner(doc)) {
-    const { pendingInstruction, revision } = doc
-    if (!pendingInstruction) return
-    const key = `${this.store.projectToken}:${doc.id}`
-    const existing = acknowledgements.get(key)
-    const same = !!existing && this.sameOpeningAck(doc, existing)
-    if (existing && !same && existing.revision > revision) return
-    const previous = same ? existing : undefined
-    const nextIdle = idle && previous?.idle
-      ? (idle.observed >= previous.idle.observed ? idle : previous.idle)
-      : idle ?? previous?.idle
-    acknowledgements.set(key, {
-      pendingInstruction,
-      revision: same ? Math.max(existing.revision, revision) : revision,
-      ...owner,
-      at: at ?? previous?.at,
-      created: created ?? previous?.created,
-      idle: nextIdle,
-      waitSince: previous?.waitSince,
-    })
+  rememberOpening(doc: MissionDocV3, at?: number, created?: number, idle?: OpeningIdle, owner?: DeliveryOwner) {
+    writeOpeningAck(this.store.projectToken, doc, { at, created, idle, owner })
   }
 
   openingStart(doc: MissionDocV3, busyAt?: number, created?: number) {
@@ -137,8 +111,11 @@ export class MissionOpeningTracker {
 
   releaseOpening(doc: MissionDocV3) {
     const key = `${this.store.projectToken}:${doc.id}`
-    const ack = acknowledgements.get(key)
-    if (ack && doc.revision >= ack.revision && !this.openingAck(doc)) acknowledgements.delete(key)
+    const ack = openingAcknowledgements.get(key)
+    if (ack && doc.revision >= ack.revision) {
+      if (!this.openingAck(doc)) openingAcknowledgements.delete(key)
+      else if (doc.status !== "running" || doc.autonomy?.phase === "interrupted") ack.background = undefined
+    }
     const state = doc.autonomy
     // The retry lock ends at suspension. Keep an unresolved completion
     // with its exact receipt so explicit Resume can verify it again.
@@ -362,7 +339,10 @@ export class MissionOpeningTracker {
         // until a late creation timestamp can validate that wait.
         read.waitSince = idle.owned && busyAt !== undefined ? busyAt : undefined
         const currentAck = this.openingAck(doc)
-        if (currentAck) currentAck.waitSince = read.waitSince
+        if (currentAck) {
+          currentAck.waitSince = read.waitSince
+          currentAck.background = undefined
+        }
         const liveDispatch = openingDispatches.get(messageID)
         const latestProof = liveDispatch?.created ?? read.proof?.created ?? currentAck?.created ?? afterDispatch?.created ?? initialDispatch?.created
         if (liveDispatch && !fencedByOpeningDispatch(idle.observed, liveDispatch, latestProof)) {
