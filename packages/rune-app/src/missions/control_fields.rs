@@ -137,10 +137,10 @@ impl Panel {
             .detail
             .snapshot
             .as_ref()
-            .filter(|_| self.detail.authoritative())
+            .filter(|_| self.detail.header_authoritative())
             .map(|snapshot| snapshot.header.root.revision);
         // A busy refresh retains the display until the new header settles.
-        if self.detail.busy() {
+        if revision.is_none() && self.detail.busy() {
             return false;
         }
         self.control_fields.poll(revision)
@@ -151,7 +151,7 @@ impl Panel {
             .detail
             .snapshot
             .as_ref()
-            .filter(|_| self.detail.authoritative())
+            .filter(|_| self.detail.header_authoritative())
             .map(|snapshot| &snapshot.header)
         else {
             return;

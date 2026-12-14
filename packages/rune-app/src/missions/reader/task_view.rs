@@ -737,19 +737,16 @@ fn render_report<S: 'static>(
     }
     if report.body("artifact").is_some_and(|b| b.characters > 0) {
         let selector = ContentSelector::report(report.id.clone(), "artifact");
-        let loaded_compare = panel
-            .reader
-            .body_view(project_id, mission_id, &selector)
-            .body
-            .filter(|b| b.utf16_len >= b.characters)
+        let view = panel.reader.body_view(project_id, mission_id, &selector);
+        let complete = view.body.filter(|b| b.utf16_len >= b.characters);
+        let loaded_compare = complete
             .and_then(|b| serde_json::from_str::<serde_json::Value>(&b.text).ok())
             .and_then(|val| CompareArtifact::parse(&val));
         if let Some(compare) = loaded_compare {
             body = body.child(render_compare_artifact(
                 panel, scoped, &report.id, &compare, profiles,
             ));
-        } else if auto_compare {
-            let view = panel.reader.body_view(project_id, mission_id, &selector);
+        } else if auto_compare && (complete.is_none() || view.status != BodyStatus::Ready) {
             let key = (project_id.to_owned(), mission_id.to_owned(), selector);
             body = body.child(body_status_note(view.status, key, artifact_disc, scoped));
         } else if show_raw_artifact {

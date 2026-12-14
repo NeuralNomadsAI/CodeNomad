@@ -3,8 +3,8 @@
 //! `packages/server/src/opencode/mission-calendars.ts`, and
 //! `packages/server/src/missions/calendar-run.ts`.
 use super::{
-    CalendarUnsupportedReason, LaunchCriterion, LaunchPolicy, Profiles, RunState, Status, Summary,
-    TaskMode, Template,
+    CalendarUnsupportedReason, LaunchCriterion, LaunchPolicy, LifecycleOutcome, Profiles, RunState,
+    Status, Summary, TaskMode, Template,
     directory::panel_id,
     launch::{document_id_valid, native_document_id_valid},
 };
@@ -12,6 +12,7 @@ use crate::{
     backend::{Backend, read_json_limited},
     history::{Result, valid_id},
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +28,8 @@ const CALENDAR_MUTATION_TIMEOUT: Duration = Duration::from_secs(90);
 const CALENDAR_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const SCHEDULE_CARRIER_PREFIX: &str = "ses_cn_schedule_";
 const GOAL_CARRIER_PREFIX: &str = "ses_cn_goal_";
+
+mod pages;
 
 pub fn calendar_id_valid(id: &str) -> bool {
     document_id_valid(id)
@@ -394,9 +397,7 @@ impl CalendarConfiguration {
     ) -> Result<()> {
         if let Some(raw_title) = &self.title {
             let title = raw_title.trim();
-            if title.is_empty()
-                || title.encode_utf16().count() > 60
-                || title.contains(['\r', '\n'])
+            if title.is_empty() || title.encode_utf16().count() > 60 || title.contains(['\r', '\n'])
             {
                 return Err("invalid Mission calendar text fields".into());
             }
@@ -518,10 +519,31 @@ struct CalendarErrorBody {
 impl Backend {
     pub async fn mission_calendars(&self, directory: Option<&str>) -> Result<CalendarOutcome> {
         let url = calendar_url(self, None, None, directory)?;
+        let response = self.calendar_read(url).send().await?;
+        self.calendar_pages(response, directory).await
+    }
+
+    fn calendar_read(&self, url: Url) -> reqwest::RequestBuilder {
         let request = self.client.get(url).timeout(CALENDAR_READ_TIMEOUT);
         #[cfg(target_arch = "wasm32")]
         let request = request.fetch_cache_no_store();
-        decode_calendar_response(request.send().await?).await
+        request
+    }
+
+    /// Lifecycle discovery must not depend on every other calendar being readable.
+    pub async fn mission_calendar_for(&self, mission: &str) -> Result<CalendarOutcome> {
+        if !panel_id(mission) {
+            return Err("invalid Mission calendar target".into());
+        }
+        let response = self
+            .calendar_read(calendar_url(self, None, None, None)?)
+            .header(
+                "x-codenomad-calendar-mission",
+                URL_SAFE_NO_PAD.encode(mission),
+            )
+            .send()
+            .await?;
+        decode_calendar_response(response).await
     }
 
     pub async fn save_mission_calendar(
@@ -541,7 +563,8 @@ impl Backend {
             .json(request)
             .send()
             .await?;
-        decode_calendar_response(response).await
+        self.calendar_pages(response, request.directory.as_deref())
+            .await
     }
 
     pub async fn control_mission_calendar(
@@ -550,17 +573,56 @@ impl Backend {
         action: CalendarAction,
         directory: Option<&str>,
     ) -> Result<CalendarOutcome> {
+        let request = self.calendar_control_request(calendar_id, action, directory)?;
+        self.calendar_pages(request.send().await?, directory).await
+    }
+
+    fn calendar_control_request(
+        &self,
+        calendar_id: &str,
+        action: CalendarAction,
+        directory: Option<&str>,
+    ) -> Result<reqwest::RequestBuilder> {
         if !calendar_id_valid(calendar_id) {
             return Err("invalid Mission calendar ID".into());
         }
         let url = calendar_url(self, Some(calendar_id), Some(action), directory)?;
+        Ok(self.client.post(url).timeout(CALENDAR_MUTATION_TIMEOUT))
+    }
+
+    /// Confirms the calendar step at the captured revision, not a new Mission revision.
+    pub async fn control_mission_calendar_at_revision(
+        &self,
+        calendar_id: &str,
+        action: CalendarAction,
+        mission_id: &str,
+        expected_revision: u64,
+    ) -> Result<LifecycleOutcome> {
+        if !panel_id(mission_id) || !(1..=JS_MAX).contains(&expected_revision) {
+            return Err("invalid Mission calendar control target".into());
+        }
         let response = self
-            .client
-            .post(url)
-            .timeout(CALENDAR_MUTATION_TIMEOUT)
+            .calendar_control_request(calendar_id, action, None)?
+            .json(&serde_json::json!({
+                "missionID": mission_id, "expectedRevision": expected_revision
+            }))
             .send()
             .await?;
-        decode_calendar_response(response).await
+        let status = response.status();
+        let body = read_json_limited(response, CALENDAR_RESPONSE_BYTES).await?;
+        if status == StatusCode::CONFLICT && body["code"] == "revision-conflict" {
+            return Ok(LifecycleOutcome::Rejected);
+        }
+        if let CalendarOutcome::Ok(list) = settle_calendar(status, body)?
+            && list.iter().any(|row| {
+                row.id == calendar_id
+                    && row.current_mission_id() == Some(mission_id)
+                    && row.paused == (action == CalendarAction::Pause)
+            })
+        {
+            return Ok(LifecycleOutcome::Acknowledged(expected_revision));
+        }
+        Ok(LifecycleOutcome::Unconfirmed)
     }
 
     pub async fn delete_mission_calendar(
@@ -578,7 +640,7 @@ impl Backend {
             .timeout(CALENDAR_MUTATION_TIMEOUT)
             .send()
             .await?;
-        decode_calendar_response(response).await
+        self.calendar_pages(response, directory).await
     }
 }
 

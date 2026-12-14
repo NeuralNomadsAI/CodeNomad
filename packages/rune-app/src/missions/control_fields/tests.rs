@@ -65,6 +65,7 @@ fn panel_at(revision: u64, json: String) -> (Panel, Source) {
         Reads::default(),
         std::sync::Arc::new(|| {}),
     );
+    panel.detail.observe("mission", revision);
     panel.detail.snapshot = Some(Snapshot {
         header,
         tasks: Rc::new(TaskRows::new(vec![])),
@@ -168,6 +169,73 @@ fn receipt_pagination_navigates_and_clears_on_page_part_and_revision_changes() {
 }
 
 #[test]
+fn control_pages_settle_during_task_paging_and_survive_its_failure() {
+    use crate::files::test_http::{Http, wait};
+    use codenomad_client::missions::content_digest;
+
+    let (mut panel, _) = panel_at(8, "{}".into());
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        panel.backend = http.backend.clone();
+        let snapshot = panel.detail.snapshot.as_mut().unwrap();
+        snapshot.header.tasks.page.order = "a".repeat(43);
+        snapshot.header.tasks.page.total = 51;
+        snapshot.end = 50;
+        let poll_detail = |panel: &mut Panel| {
+            panel.detail.poll(
+                &panel.backend,
+                "project",
+                "mission",
+                None,
+                &panel.reads,
+                &panel.wake,
+            );
+        };
+        assert!(panel.detail.continue_tasks());
+        poll_detail(&mut panel);
+        let tasks = http.accept().await;
+        assert_eq!(tasks.body["task"]["offset"], 50);
+
+        panel.read_control_field(ControlPart::Pending, 0);
+        assert!(panel.control_fields.flight.is_some());
+        let pending = http.accept().await;
+        assert_eq!(pending.body["part"], "pending");
+        let digest = content_digest(r#"["a","b"]"#);
+        pending.reply(200, json!({
+            "available":true,"version":1,"projectID":"project","source":"mission","missionID":"mission",
+            "revision":8,"field":"control","part":"pending","discardedEvents":0,"controlUnavailable":false,
+            "notificationUnavailable":false,"cleanupUnavailable":false,"window":{"order":digest,"offset":0,"end":2,"total":2},
+            "page":{"digest":digest,"total":2,"pieces":[
+                {"index":0,"offset":0,"characters":3,"text":"\"a\""},
+                {"index":1,"offset":0,"characters":3,"text":"\"b\""}]}
+        })).await;
+        wait(async {
+            while !panel.poll_control_fields() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert_eq!(panel.control_fields.shown.as_ref().unwrap().rows.len(), 2);
+        tasks.reply(503, json!({})).await;
+        wait(async {
+            while panel.detail.busy() {
+                poll_detail(&mut panel);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(panel.detail.failed);
+        assert!(!panel.poll_control_fields());
+        assert_eq!(panel.control_fields.shown.as_ref().unwrap().rows.len(), 2);
+        panel.read_control_field(ControlPart::Receipts, 0);
+        assert!(panel.control_fields.flight.is_some());
+        panel.detail.observe("mission", 9);
+        assert!(panel.poll_control_fields());
+        assert!(panel.control_fields.flight.is_none());
+    });
+}
+
+#[test]
 fn stale_revision_and_non_authoritative_state_refuse_control_field_gestures() {
     let mut owner = Lifecycle::default();
     let (mut panel, source) = panel_at(8, "{\"ok\":true}".into());
@@ -197,7 +265,7 @@ fn stale_revision_and_non_authoritative_state_refuse_control_field_gestures() {
 
     // Non-authoritative due to a newer observed revision refuses both gestures.
     panel.detail.observe("mission", 9);
-    assert!(!panel.detail.authoritative());
+    assert!(!panel.detail.header_authoritative());
     panel.control(
         "occ",
         &mut owner,
@@ -217,7 +285,7 @@ fn stale_revision_and_non_authoritative_state_refuse_control_field_gestures() {
     // Non-authoritative due to failed detail read also refuses both gestures.
     let (mut panel, source) = panel_at(8, "{\"ok\":true}".into());
     panel.detail.failed = true;
-    assert!(!panel.detail.authoritative());
+    assert!(!panel.detail.header_authoritative());
     panel.control(
         "occ",
         &mut owner,

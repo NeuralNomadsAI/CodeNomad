@@ -101,7 +101,7 @@ impl ControlReceipt {
             && self.partial_descendants <= self.receipts
             && self
                 .completed_revision
-                .is_none_or(|r| (self.expected_revision..=revision).contains(&r))
+                .is_none_or(|r| self.expected_revision < r && r <= revision)
             && self
                 .graceful
                 .is_none_or(|graceful| graceful && self.action == LifecycleAction::Pause)
@@ -283,6 +283,41 @@ mod tests {
                 .as_secs(),
             30
         );
+    }
+
+    #[test]
+    fn settled_resume_acknowledges_start_at_the_final_revision_on_post_and_readback() {
+        let target = LifecycleTarget {
+            mission: "msn_root".into(),
+            project: "proj_1".into(),
+            canonical: "/repo".into(),
+            coordinator: "ses_root".into(),
+            coordinator_location: Some(("/repo".into(), None)),
+        };
+        for (expected, revision) in [(3, 8), (5, 11)] {
+            let request = LifecycleRequest::new(LifecycleAction::Start, expected, false).unwrap();
+            let body = json!({"mission":{
+                "id":"msn_root","projectID":"proj_1","projectCanonical":"/repo","revision":revision,
+                "status":"completed","runState":"running","coordinatorSessionId":"ses_root",
+                "actors":[{"kind":"coordinator","sessionId":"ses_root","location":{"directory":"/repo"}}],
+                "control":{"missionID":"msn_root","requestID":request.request_id,"action":"start",
+                    "expectedRevision":expected,"completedRevision":revision,"pending":[],"receipts":[],"unconfirmedReceipts":0}
+            }});
+            assert_eq!(
+                settle(reqwest::StatusCode::OK, &body, &target, &request),
+                LifecycleOutcome::Acknowledged(revision)
+            );
+            let mut receipt: ControlReceipt = serde_json::from_value(json!({
+                "id":request.request_id,"requestID":request.request_id,"action":"start",
+                "expectedRevision":expected,"completedRevision":revision,
+                "pending":0,"receipts":0,"unconfirmedReceipts":0,"partialDescendants":0,
+            }))
+            .unwrap();
+            assert!(receipt.valid(revision) && receipt.matches(&request));
+            assert!(!receipt.valid(revision - 1));
+            receipt.completed_revision = Some(expected);
+            assert!(!receipt.valid(revision));
+        }
     }
 
     #[test]

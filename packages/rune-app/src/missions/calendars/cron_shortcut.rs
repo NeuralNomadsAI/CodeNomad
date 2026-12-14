@@ -234,7 +234,8 @@ pub(crate) fn parse_month_day(raw: &str) -> Option<u8> {
 /// A date written YYYY-MM-DD, checked as a real calendar day.
 pub(crate) fn parse_date(raw: &str) -> Option<String> {
     let date = raw.trim();
-    codenomad_client::missions::local_date_time_valid(&format!("{date}T00:00")).then(|| date.to_owned())
+    codenomad_client::missions::local_date_time_valid(&format!("{date}T00:00"))
+        .then(|| date.to_owned())
 }
 
 /// Today's UTC date as YYYY-MM-DD, the default of a new one-time launch.
@@ -324,9 +325,15 @@ mod tests {
         );
         assert_eq!(format_monthly(7, 30, 15), "30 7 15 * *");
 
-        assert_eq!(parse_cron("*/15 * * * *"), ParsedShortcut::Minutes { every: 15 });
+        assert_eq!(
+            parse_cron("*/15 * * * *"),
+            ParsedShortcut::Minutes { every: 15 }
+        );
         assert_eq!(format_minutes(5), "*/5 * * * *");
-        assert_eq!(parse_cron(&format_minutes(30)), ParsedShortcut::Minutes { every: 30 });
+        assert_eq!(
+            parse_cron(&format_minutes(30)),
+            ParsedShortcut::Minutes { every: 30 }
+        );
         assert_eq!(parse_cron("*/7 * * * *"), ParsedShortcut::Custom);
         assert_eq!(parse_cron("*/15 9 * * *"), ParsedShortcut::Custom);
         assert_eq!(parse_cron("0 9 1 1 *"), ParsedShortcut::Custom);

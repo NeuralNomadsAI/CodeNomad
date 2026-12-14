@@ -150,6 +150,8 @@ fn programmed_pause_waits_and_keeps_the_captured_request_if_calendar_reply_is_un
                 .header
                 .starts_with("POST /api/workspaces/owned/missions/calendars/cal_audit/pause ")
         );
+        let expected = json!({"missionID":"mission","expectedRevision":7});
+        assert_eq!(first.body, expected);
         http.quiet().await;
         drop(first);
         wait(done.recv()).await.unwrap();
@@ -176,6 +178,7 @@ fn programmed_pause_waits_and_keeps_the_captured_request_if_calendar_reply_is_un
                 .header
                 .starts_with("POST /api/workspaces/owned/missions/calendars/cal_audit/pause ")
         );
+        assert_eq!(pause.body, expected);
         http.quiet().await;
         pause.reply(200, calendar(true)).await;
         let mission = http.accept().await;
@@ -263,6 +266,255 @@ fn programmed_resume_waits_for_the_exact_lifecycle_receipt_and_keeps_calendar_id
         assert_eq!(owner.poll()[0].2, LifecycleOutcome::Acknowledged(8));
         assert_eq!(owner.readback(&source, Some(&confirmed), 4), None);
         assert!(!owner.unresolved(&source, &confirmed));
+        http.quiet().await;
+    });
+}
+
+fn settled_resume(request: &LifecycleRequest) -> (Value, MapHeader) {
+    let mut ack = lifecycle_ack(request);
+    ack["mission"]["status"] = json!("completed");
+    ack["mission"]["runState"] = json!("running");
+    ack["mission"]["revision"] = json!(11);
+    ack["mission"]["control"]["completedRevision"] = json!(11);
+    let mut control = receipt(request, 0, 0);
+    control["completedRevision"] = json!(11);
+    let mut current = header(11, Some(control));
+    current.root.status = Status::Completed;
+    current.root.run_state = Some(RunState::Running);
+    (ack, current)
+}
+
+#[test]
+fn programmed_resume_settles_the_last_pass_but_resumes_a_remaining_calendar() {
+    crate::platform::block_on(async {
+        // The first pass finishes during Resume. Both limits project completed/running.
+        for (launch_limit, lost, failed) in [
+            (1, false, false),
+            (1, true, false),
+            (1, false, true),
+            (2, false, false),
+        ] {
+            let http = Http::new().await;
+            let (wake, done) = witness();
+            let source = source("tab");
+            let request = action(LifecycleAction::Start, 5);
+            let mut owner = Lifecycle::default();
+            owner.retain_checks_for(Some(&source));
+            owner.start_programmed(
+                &source,
+                request.clone(),
+                None,
+                http.backend.clone(),
+                wake.clone(),
+                Some(CalendarAction::Resume),
+            );
+            http.accept().await.reply(200, calendar(true)).await;
+            let start = http.accept().await;
+            assert_eq!(start.body, serde_json::to_value(&request).unwrap());
+            let (mut ack, mut current) = settled_resume(&request);
+            if failed {
+                ack["mission"]["status"] = json!("failed");
+                current.root.status = Status::Failed;
+            }
+            if lost {
+                drop(start);
+                wait(done.recv()).await.unwrap();
+                assert_eq!(owner.poll()[0].2, LifecycleOutcome::Unconfirmed);
+                let retry = owner.readback(&source, Some(&current), 1).unwrap();
+                assert_eq!(retry, request);
+                owner.start(&source, retry, None, http.backend.clone(), wake);
+            } else {
+                start.reply(200, ack).await;
+            }
+            let read = http.accept().await;
+            assert!(read.header.starts_with("GET "));
+            if launch_limit == 2 {
+                read.reply(200, calendar(false)).await;
+                let resume = http.accept().await;
+                assert!(resume.header.starts_with(
+                    "POST /api/workspaces/owned/missions/calendars/cal_audit/resume "
+                ));
+                assert_eq!(
+                    resume.body,
+                    json!({"missionID":"mission","expectedRevision":11})
+                );
+                resume.reply(200, calendar(false)).await;
+            } else {
+                read.reply(200, json!({"calendars":[]})).await;
+            }
+            wait(done.recv()).await.unwrap();
+            owner.poll();
+            assert_eq!(owner.readback(&source, Some(&current), 2), None);
+            assert!(owner.idle(&source, &current));
+            assert_eq!(owner.feedback(&source), None);
+            http.quiet().await;
+        }
+    });
+}
+
+#[test]
+fn programmed_resume_requires_an_empty_inventory_and_an_exact_final_receipt() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let source = source("tab");
+        let request = action(LifecycleAction::Start, 5);
+        let (ack, current) = settled_resume(&request);
+        let mut replaced = calendar(false);
+        replaced["calendars"][0]["id"] = json!("cal_other");
+        let mut foreign = calendar(false);
+        foreign["calendars"][0]["missionID"] = json!("another");
+        for (status, body) in [
+            (503, json!({"code":"calendar-unavailable"})),
+            (404, json!({"message":"Not Found"})),
+            (200, replaced),
+            (200, foreign),
+            (200, json!({"calendars":[], "window":{"total":1}})),
+            (200, json!({"calendars":[]})),
+        ] {
+            let empty = body == json!({"calendars":[]});
+            let mut owner = Lifecycle::default();
+            let (wake, done) = witness();
+            owner.retain_checks_for(Some(&source));
+            owner.start_programmed(
+                &source,
+                request.clone(),
+                None,
+                http.backend.clone(),
+                wake,
+                Some(CalendarAction::Resume),
+            );
+            http.accept().await.reply(200, calendar(true)).await;
+            http.accept().await.reply(200, ack.clone()).await;
+            http.accept().await.reply(status, body).await;
+            wait(done.recv()).await.unwrap();
+            owner.poll();
+            http.quiet().await;
+            if !empty {
+                assert_eq!(owner.readback(&source, Some(&current), 1), None);
+                assert!(owner.unresolved(&source, &current));
+                continue;
+            }
+            let (_, mut invalid) = settled_resume(&request);
+            invalid.root.revision = 12;
+            assert_eq!(owner.readback(&source, Some(&invalid), 1), None);
+            assert!(owner.unresolved(&source, &invalid));
+            invalid.root.revision = 11;
+            invalid.root.status = Status::Active;
+            assert_eq!(owner.readback(&source, Some(&invalid), 2), None);
+            assert!(owner.unresolved(&source, &invalid));
+            for mut invalid in [
+                header(11, None),
+                header(11, Some(receipt(&request, 1, 0))),
+                header(11, Some(receipt(&request, 0, 1))),
+                header(11, Some(receipt(&request, 0, 0))), // Completed at revision 6.
+            ] {
+                invalid.root.status = Status::Completed;
+                invalid.root.run_state = Some(RunState::Running);
+                assert_eq!(owner.readback(&source, Some(&invalid), 3), None);
+                assert!(owner.unresolved(&source, &invalid));
+            }
+        }
+    });
+}
+
+#[test]
+fn programmed_resume_can_recover_after_calendar_ack_loss_with_a_v3_header() {
+    check_programmed_resume_after_ack_loss(None);
+}
+
+#[test]
+fn programmed_resume_yields_to_a_newer_pause_without_a_control_receipt() {
+    let mut paused = header(9, None);
+    paused.root.run_state = Some(RunState::Paused);
+    check_programmed_resume_after_ack_loss(Some(paused));
+}
+
+#[test]
+fn programmed_resume_respects_a_newer_calendar_pause_between_passes() {
+    // The pass ended at revision 9. Pausing the calendar at 10 preserves
+    // the last pass outcome and the compatibility run state running.
+    for status in [Status::Completed, Status::Failed, Status::Stopped] {
+        let mut paused = header(10, None);
+        paused.root.status = status;
+        paused.root.run_state = Some(RunState::Running);
+        check_programmed_resume_after_ack_loss(Some(paused));
+    }
+}
+
+fn check_programmed_resume_after_ack_loss(paused_again: Option<MapHeader>) {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let (wake, done) = witness();
+        let source = source("tab");
+        let request = action(LifecycleAction::Start, 7);
+        let mut owner = Lifecycle::default();
+        owner.retain_checks_for(Some(&source));
+        owner.start_programmed(
+            &source,
+            request.clone(),
+            None,
+            http.backend.clone(),
+            wake.clone(),
+            Some(CalendarAction::Resume),
+        );
+        http.accept().await.reply(200, calendar(true)).await;
+        let start = http.accept().await;
+        assert_eq!(start.body["requestId"], request.request_id);
+        start.reply(200, lifecycle_ack(&request)).await;
+        http.accept().await.reply(200, calendar(false)).await;
+        let resume = http.accept().await;
+        let path = "POST /api/workspaces/owned/missions/calendars/cal_audit/resume ";
+        assert!(resume.header.starts_with(path));
+        drop(resume);
+        wait(done.recv()).await.unwrap();
+        assert_eq!(owner.poll()[0].2, LifecycleOutcome::Unconfirmed);
+
+        // The compatibility header has control:null even after the exact HTTP acknowledgement.
+        let mut live = header(8, None);
+        live.root.run_state = Some(RunState::Running);
+        assert!(owner.check(&source, &live, false, 1));
+        assert_eq!(owner.readback(&source, Some(&live), 2), None);
+        assert!(owner.replayable(&source, 8));
+        http.quiet().await;
+        assert!(owner.check(&source, &live, true, 2));
+        if let Some(paused) = paused_again {
+            // A different client paused the Mission between Check and the retry read.
+            if let Some(retry) = owner.readback(&source, Some(&paused), 3) {
+                owner.start(&source, retry, None, http.backend.clone(), wake);
+                let read = http.accept().await;
+                assert!(
+                    read.header
+                        .starts_with("GET /api/workspaces/owned/missions/calendars ")
+                );
+                read.reply(200, calendar(true)).await;
+                http.quiet().await;
+                wait(done.recv()).await.unwrap();
+                owner.poll();
+            }
+            assert!(!owner.replayable(&source, paused.root.revision));
+            assert!(
+                owner.idle(&source, &paused),
+                "newer pause left Resume stuck on Check"
+            );
+            http.quiet().await;
+            return;
+        }
+        let retry = owner.readback(&source, Some(&live), 3).unwrap();
+        assert_eq!(retry, request);
+        owner.start(&source, retry, None, http.backend.clone(), wake);
+        let read = http.accept().await;
+        assert!(
+            read.header
+                .starts_with("GET /api/workspaces/owned/missions/calendars ")
+        );
+        read.reply(200, calendar(true)).await;
+        let resume = http.accept().await;
+        assert!(resume.header.starts_with(path));
+        resume.reply(200, calendar(false)).await;
+        wait(done.recv()).await.unwrap();
+        assert_eq!(owner.poll()[0].2, LifecycleOutcome::Acknowledged(8));
+        assert_eq!(owner.readback(&source, Some(&live), 4), None);
+        assert!(owner.idle(&source, &live));
         http.quiet().await;
     });
 }

@@ -29,11 +29,7 @@ fn mission_menu_item<S: 'static>(
     item
 }
 
-fn conversation_button<S: 'static>(
-    ui: &Panel,
-    scoped: Scoped<S>,
-    label: &'static str,
-) -> El {
+fn conversation_button<S: 'static>(ui: &Panel, scoped: Scoped<S>, label: &'static str) -> El {
     mtheme::toolbar_icon_button(
         &mtheme::ARROW_UP_RIGHT,
         label,
@@ -110,11 +106,8 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         )
         .key("mission-toolbar-overview");
 
-        let open_btn = conversation_button(
-            ui,
-            scoped.clone(),
-            t("missionsPanel.task.openConversation"),
-        );
+        let open_btn =
+            conversation_button(ui, scoped.clone(), t("missionsPanel.task.openConversation"));
 
         let bar = mtheme::selection_toolbar(t("missionsPanel.picker.actions"))
             .child(match staged.recovery {
@@ -462,8 +455,10 @@ pub(super) fn build_selection_toolbar<S: 'static>(
         // Older servers only expose launch criteria in the calendar view.
         let edit_owner = scoped.clone();
         if let Some(cal) = selected_cal
-            && ui.detail.snapshot.as_ref().is_some_and(|snap| snap.header.root.id == selected_id
-                && snap.header.root.edit_configuration().is_none())
+            && ui.detail.snapshot.as_ref().is_some_and(|snap| {
+                snap.header.root.id == selected_id
+                    && snap.header.root.edit_configuration().is_none()
+            })
         {
             let cal_id = cal.id.clone();
             items.push(mission_menu_item(

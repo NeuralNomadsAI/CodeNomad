@@ -3,6 +3,17 @@ use crate::missions::{observation::Observation, one_time, reader::ReaderTarget};
 use codenomad_client::missions::DirectoryChanged;
 
 impl Panel {
+    fn select_created_mission(&mut self, id: String, parent_id: Option<String>) {
+        // A pre-creation directory cannot prove the new selection is absent.
+        self.cancel_summary_read();
+        if let Some(pid) = parent_id {
+            self.expanded_missions.insert(pid.clone());
+            self.ensure_ancestors_expanded(&pid);
+        }
+        self.select_mission(&id);
+        self.expanded_missions.insert(id);
+    }
+
     pub(crate) fn poll(&mut self) -> bool {
         let mut changed = false;
         if let Some(supported) = self
@@ -104,13 +115,7 @@ impl Panel {
             if self.one_time.settle_calendar_creation(&calendar_id)
                 && let Some(id) = mission_id
             {
-                self.cancel_summary_read();
-                if let Some(pid) = parent_id {
-                    self.expanded_missions.insert(pid.clone());
-                    self.ensure_ancestors_expanded(&pid);
-                }
-                self.select_mission(&id);
-                self.expanded_missions.insert(id);
+                self.select_created_mission(id, parent_id);
             }
         }
         if cal_mutated && self.visible {
@@ -148,13 +153,7 @@ impl Panel {
         match one_time_effect {
             one_time::PollEffect::None => {}
             one_time::PollEffect::Created { id, parent_id } => {
-                self.cancel_summary_read();
-                if let Some(pid) = parent_id {
-                    self.expanded_missions.insert(pid.clone());
-                    self.ensure_ancestors_expanded(&pid);
-                }
-                self.select_mission(&id);
-                self.expanded_missions.insert(id);
+                self.select_created_mission(id, parent_id);
                 self.refresh();
             }
             one_time::PollEffect::Updated => {
@@ -419,6 +418,7 @@ impl Panel {
                             changed = true;
                         }
                     } else if !has_more || self.detail.lookup_settled(&st.task_id, &st.task_key) {
+                        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
                         self.pending_conversation = None;
                         self.selected_task = None;
                         self.selected_task_lookup_failed = None;

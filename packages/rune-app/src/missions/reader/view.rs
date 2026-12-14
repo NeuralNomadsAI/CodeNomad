@@ -133,6 +133,7 @@ pub(crate) fn view_with_open<S: 'static>(
             },
         ));
     }
+    let mut retry_detail = false;
     if let ReaderTarget::Playbook { template } = target {
         content = content.child(render_playbook(panel, &scoped, *template));
     } else if let Some(snapshot) = snapshot {
@@ -178,26 +179,7 @@ pub(crate) fn view_with_open<S: 'static>(
                 {
                     content = content.child(theme::note(t("missions.control.loading"), "status"));
                 } else if panel.detail.failed {
-                    let retry_owner = scoped.clone();
-                    content = content
-                        .child(theme::note(t("missionsPanel.pages.failed"), "alert"))
-                        .child(
-                            layout::action_row().child(
-                                theme::button(
-                                    t("missionsPanel.reader.retry"),
-                                    Flat,
-                                    false,
-                                    move |s: &mut S, tx| {
-                                        if let Some(p) = retry_owner.get(s) {
-                                            p.detail.retry();
-                                            p.wake();
-                                            tx.instant();
-                                        }
-                                    },
-                                )
-                                .key("mission-reader-detail-retry"),
-                            ),
-                        );
+                    retry_detail = true;
                 } else {
                     content =
                         content.child(theme::note(t("missions.control.reader.missing"), "status"));
@@ -211,13 +193,22 @@ pub(crate) fn view_with_open<S: 'static>(
             if snapshot.tasks.find_by_id_or_key(task_id, task_key).is_none()
         ) && panel.reader.lookup_failed().is_some();
         if panel.reader.pending_lookup().is_some() {
-            content = content.child(theme::note(t("missions.control.loading"), "status"));
+            if panel.detail.failed && !panel.detail.busy() {
+                retry_detail = true;
+            } else {
+                content = content.child(theme::note(t("missions.control.loading"), "status"));
+            }
         } else if panel.reader.lookup_failed().is_some() && !target_missing_lookup_failed {
             content = content.child(theme::note(t("missionsPanel.pages.failed"), "alert"));
         } else if panel.reader.lookup_missing().is_some() {
             content = content.child(theme::note(t("missions.control.reader.missing"), "status"));
         }
     } else if panel.detail.failed {
+        retry_detail = true;
+    } else {
+        content = content.child(theme::note(t("missions.control.loading"), "status"));
+    }
+    if retry_detail {
         let retry_owner = scoped.clone();
         content = content
             .child(theme::note(t("missionsPanel.pages.failed"), "alert"))
@@ -238,8 +229,6 @@ pub(crate) fn view_with_open<S: 'static>(
                     .key("mission-reader-detail-retry"),
                 ),
             );
-    } else {
-        content = content.child(theme::note(t("missions.control.loading"), "status"));
     }
 
     col()

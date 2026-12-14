@@ -236,19 +236,6 @@ impl Observation {
         saw_current.then_some(out)
     }
 
-    pub fn working(&self) -> bool {
-        self.current_actor_states.values().any(|state| {
-            matches!(
-                state,
-                ActorState::Running
-                    | ActorState::Queued
-                    | ActorState::Background
-                    | ActorState::Form
-                    | ActorState::Permission,
-            )
-        })
-    }
-
     pub fn refresh(&mut self) {
         self.pending = Some(0);
     }

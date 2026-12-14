@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import path from "node:path"
 import { Schema } from "effect"
+import { nonNegativeInt } from "../schema-contract"
 
 export const MISSION_V3_VERSION = 3 as const
 export const MISSION_V3_STORAGE_PREFIX = "missions-v3"
@@ -106,12 +107,31 @@ export const MissionScheduleV3Schema = Schema.Struct({
   lastTickAt: Schema.optionalKey(Schema.Number), lastRunID: Schema.optionalKey(Schema.String),
   lastOutcome: Schema.optionalKey(MissionScheduleOutcomeSchema),
 })
-export type MissionScheduleV3 = typeof MissionScheduleV3Schema.Type
+// Registration receipts belong to storage; calendar clients compare the public schedule fields.
+const StoredSchedule = Schema.Struct({
+  ...MissionScheduleV3Schema.fields, oneShotDueAt: Schema.optionalKey(nonNegativeInt), generation: Schema.optionalKey(nonNegativeInt),
+})
+export type MissionScheduleV3 = typeof StoredSchedule.Type
+
+// Only an observed, verified one-shot can leave a launch decision behind.
+const DeferredTickSchema = Schema.Struct({
+  runID: Schema.String, sessionID: Schema.String, lastRunID: Schema.optionalKey(Schema.String),
+  directory: Schema.optionalKey(Schema.String),
+  scheduleID: Schema.String, ruleKey: Schema.String, receivedAt: Schema.Number,
+  checkpoints: Schema.optionalKey(Schema.Array(MissionEventCheckpointV3Schema)), summary: Schema.optionalKey(Schema.String),
+})
+export type DeferredTick = typeof DeferredTickSchema.Type
+
+export function tickRuleKey(rule: MissionScheduleV3) {
+  const { lastTickAt: _, lastOutcome: _outcome, ...binding } = rule
+  return stableToken(JSON.stringify(binding))
+}
 
 export const MissionRunV3Schema = Schema.Struct({
   id: Schema.String,
   trigger: Schema.Literals(["manual", "schedule", "parent", "resume"]),
   scheduleID: Schema.optionalKey(Schema.String),
+  shell: Schema.optionalKey(Schema.Boolean),
   status: Schema.Literals(["running", "completed", "failed", "stopped", "skipped"]),
   startedAt: Schema.Number, endedAt: Schema.optionalKey(Schema.Number),
   summary: Schema.optionalKey(Schema.String),
@@ -165,7 +185,14 @@ export const AutonomySchema = Schema.Struct({
   tokens: Schema.Number, cost: Schema.Number, tokenBudget: Schema.optionalKey(Schema.Number),
   budgetBase: Schema.optionalKey(Schema.Number),
 })
-export type Autonomy = typeof AutonomySchema.Type
+const StoredAutonomy = Schema.Struct({
+  ...AutonomySchema.fields,
+  // Resume acknowledges prior interruptions, but an accepted opening can already be idle.
+  openingSince: Schema.optionalKey(Schema.Number),
+  // A text-only opening admitted by the idle hook shares this execution.
+  sharedBusyAt: Schema.optionalKey(Schema.Number),
+})
+export type Autonomy = typeof StoredAutonomy.Type
 
 export const MissionDocV3Schema = Schema.Struct({
   version: Schema.Literal(MISSION_V3_VERSION),
@@ -173,16 +200,176 @@ export const MissionDocV3Schema = Schema.Struct({
   parentID: Schema.NullOr(Schema.String), rootID: Schema.String,
   title: Schema.String, objective: Schema.String, notes: Schema.optionalKey(Schema.String),
   template: MissionTemplateIdSchema, status: MissionStatusSchema,
+  gracefulPause: Schema.optionalKey(Schema.Boolean),
   profiles: Schema.optionalKey(MissionProfilesV3Schema),
   sessionID: Schema.optionalKey(Schema.String), autoReport: Schema.Boolean,
   migrationCalendarDirectory: Schema.optionalKey(Schema.String),
   nodes: Schema.Array(MissionNodeV3Schema), schedules: Schema.Array(MissionScheduleV3Schema),
+  launches: Schema.optionalKey(nonNegativeInt),
+  launchLimit: Schema.optionalKey(nonNegativeInt),
+  launchEndsAt: Schema.optionalKey(nonNegativeInt),
   runs: Schema.Array(MissionRunV3Schema), reports: Schema.Array(MissionReportV3Schema),
   goal: Schema.optionalKey(MissionGoalStateV3Schema), summary: Schema.optionalKey(Schema.String),
   autonomy: Schema.optionalKey(AutonomySchema),
   revision: Schema.Number, createdAt: Schema.Number, updatedAt: Schema.Number,
 })
-export type MissionDocV3 = typeof MissionDocV3Schema.Type
+const CommandWindow = Schema.Struct({ from: Schema.Number, to: Schema.Number })
+const StoredMission = Schema.Struct({
+  ...MissionDocV3Schema.fields, schedules: Schema.Array(StoredSchedule),
+  autonomy: Schema.optionalKey(StoredAutonomy),
+  // Native coordinator identity is independent of logical reparenting and adoption.
+  nativeParentSessionID: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  adoptedMarkerID: Schema.optionalKey(Schema.String),
+  // The coordinator owns the parent link even after task reports evict its report.
+  coordinatorReportID: Schema.optionalKey(Schema.String),
+  // A tick can wait through explicit settlement and eviction of its report.
+  reportedRunID: Schema.optionalKey(Schema.String),
+  // A calendar edit can change the next launch without changing the Goal
+  // settlement policy of the pass already admitted.
+  calendarPass: Schema.optionalKey(Schema.Boolean),
+  // An edit suspends the calendar while descendant passes can still be active.
+  calendarSuspended: Schema.optionalKey(Schema.Boolean),
+  // A manually stopped prepared calendar has a plan but no counted launch.
+  uncountedPassTasks: Schema.optionalKey(Schema.Array(Schema.String)),
+  deferredTicks: Schema.optionalKey(Schema.Array(DeferredTickSchema)),
+  // An interruption can keep a delivered opening pending until Resume.
+  acknowledgedOpeningID: Schema.optionalKey(Schema.String),
+  // The admitted prompt includes the event summary and can outlive a rule edit.
+  pendingInstruction: Schema.optionalKey(Schema.Struct({
+    sessionID: Schema.String, runID: Schema.String, goalID: Schema.optionalKey(Schema.String),
+    messageID: Schema.String, text: Schema.String,
+  })),
+  // History accepts evidence only. Reservations await admission. Retired
+  // bindings stay revoked even when their successor is archived or removed.
+  workerOrder: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([
+    nonNegativeInt, Schema.Struct({ reserved: nonNegativeInt }), Schema.Struct({ retired: nonNegativeInt }),
+    Schema.Struct({ history: nonNegativeInt, tied: Schema.optionalKey(Schema.Boolean) }),
+  ]))),
+  // Execution can start out of assignment order without changing a queued report's binding.
+  workerExecution: Schema.optionalKey(Schema.Record(Schema.String, nonNegativeInt)),
+  goal: Schema.optionalKey(Schema.Struct({
+    ...MissionGoalStateV3Schema.fields, armingObjective: Schema.optionalKey(Schema.String),
+    armingPreviousID: Schema.optionalKey(Schema.String),
+    // A lost confirmation leaves either a candidate ID or a window for a delayed activation.
+    armingID: Schema.optionalKey(Schema.String), armingUntil: Schema.optionalKey(Schema.Number),
+    // A later passive read restricts which activation may confirm the launch.
+    observedID: Schema.optionalKey(Schema.String),
+    // The first observation can overtake queued creation events.
+    readback: Schema.optionalKey(Schema.Struct({
+      sessionID: Schema.String, runID: Schema.String, boot: Schema.String,
+      armingAt: Schema.Number, armingObjective: Schema.String, armingPreviousID: Schema.optionalKey(Schema.String),
+      observedAt: Schema.Number, armingUntil: Schema.optionalKey(Schema.Number),
+    })),
+    // A status observation can identify the goal before its creation event arrives.
+    creation: Schema.optionalKey(Schema.Struct({
+      sessionID: Schema.String, runID: Schema.String, armingAt: Schema.Number, armingUntil: Schema.Number, armingObjective: Schema.String,
+      release: Schema.optionalKey(Schema.Boolean),
+    })),
+    dispatchedAt: Schema.optionalKey(Schema.Number),
+    activatedAt: Schema.optionalKey(Schema.Number),
+    restartPending: Schema.optionalKey(Schema.Struct({
+      queueID: Schema.String, sessionID: Schema.String, runID: Schema.String, pausedAt: Schema.Number,
+    })),
+    blockedRestart: Schema.optionalKey(Schema.Union([
+      Schema.Struct({ boot: Schema.String, sessionID: Schema.String, runID: Schema.String, pausedAt: Schema.Number }),
+      Schema.Struct({ sessionID: Schema.String, runID: Schema.String, armingAt: Schema.Number, armingObjective: Schema.String }),
+    ])),
+    issued: Schema.optionalKey(Schema.Boolean),
+    // A queued launch can identify the suspended opening without authorizing native control.
+    openingOnly: Schema.optionalKey(Schema.Boolean),
+    childResult: Schema.optionalKey(Schema.String),
+    childWait: Schema.optionalKey(Schema.Struct({
+      sessionID: Schema.String, runID: Schema.String, pausedAt: Schema.optionalKey(Schema.Number),
+      pauseWindow: Schema.optionalKey(CommandWindow),
+      interrupted: Schema.optionalKey(Schema.Boolean),
+      queuedIn: Schema.optionalKey(Schema.String),
+      resumeAt: Schema.optionalKey(Schema.Number),
+      resumeWindow: Schema.optionalKey(Schema.Struct({
+        ...CommandWindow.fields,
+        restart: Schema.optionalKey(Schema.Struct({ boot: Schema.String, pausedAt: Schema.Number })),
+      })),
+    })),
+  })),
+  // A paused stop retains only unconfirmed interruptions. An empty list waits for descendants.
+  pendingStopSessionIDs: Schema.optionalKey(Schema.Array(Schema.String)),
+  pendingGoalClear: Schema.optionalKey(Schema.Union([
+    Schema.Struct({ sessionID: Schema.String, goalID: Schema.String }),
+    Schema.Struct({ sessionID: Schema.String, armingAt: Schema.Number, armingObjective: Schema.String }),
+  ])),
+})
+export type MissionDocV3 = typeof StoredMission.Type
+
+export function beforeFirstPass(doc: MissionDocV3) {
+  return doc.launches === undefined ? !doc.runs.some(run => run.status !== "skipped") : doc.launches === 0
+}
+
+/** A completed command can follow the active coordinator in stored history. */
+export function activeRun(doc: MissionDocV3): MissionRunV3 | undefined {
+  for (let i = doc.runs.length - 1; i >= 0; i--) {
+    if (doc.runs[i]!.status === "running") return doc.runs[i]
+  }
+  return undefined
+}
+
+/** A command can append its result after a newer admission. Keep receipt
+ * order as the tie-breaker for launches within the same millisecond. */
+export function lastAdmittedRun(doc: MissionDocV3): MissionRunV3 | undefined {
+  let latest: MissionRunV3 | undefined
+  for (const run of doc.runs) {
+    if (run.status !== "skipped" && (!latest || run.startedAt >= latest.startedAt)) latest = run
+  }
+  return latest
+}
+
+export function passID(doc: MissionDocV3) {
+  return (activeRun(doc) ?? doc.runs.at(-1))?.id
+}
+
+export function matchesDeferredTick(doc: MissionDocV3, rule: MissionScheduleV3, tick: DeferredTick) {
+  return doc.status === "idle" && !doc.pendingStopSessionIDs && doc.sessionID === tick.sessionID
+    && doc.runs.at(-1)?.id === tick.lastRunID && rule.id === tick.scheduleID && rule.enabled && rule.trigger.type === "at"
+    && rule.lastOutcome === "waiting" && rule.lastTickAt === tick.receivedAt && tickRuleKey(rule) === tick.ruleKey
+}
+
+/** Revoke the decision in the same write as a pause, replacement or competing
+ * pass. Keep the consumed deadline even if an edit later restores the rule. */
+export function pruneDeferredTicks(doc: MissionDocV3): MissionDocV3 {
+  if (!doc.deferredTicks) return doc
+  const { deferredTicks, ...rest } = doc
+  const retained: DeferredTick[] = []
+  const schedules = doc.schedules.map(rule => {
+    const tick = deferredTicks.find(t => t.scheduleID === rule.id)
+    if (!tick || rule.lastOutcome !== "waiting" || rule.lastTickAt !== tick.receivedAt) return rule
+    if (!matchesDeferredTick(doc, rule, tick)) return { ...rule, lastOutcome: "skipped" as const }
+    retained.push(tick)
+    return rule
+  })
+  return { ...rest, schedules, ...(retained.length ? { deferredTicks: retained } : {}) }
+}
+
+export function stopPending(doc: MissionDocV3): boolean {
+  return doc.status === "paused" && doc.pendingStopSessionIDs !== undefined
+}
+
+/** Interruption targets belong to storage, including when a tool returns a Mission directly. */
+export function publicMission(doc: MissionDocV3) {
+  const { pendingStopSessionIDs: _, pendingGoalClear: _clear, pendingInstruction: _instruction, acknowledgedOpeningID: _ack, deferredTicks: _ticks,
+    workerOrder: _order, workerExecution: _execution, calendarSuspended: _calendar, calendarPass: _pass, uncountedPassTasks: _uncounted,
+    nativeParentSessionID: _parent, adoptedMarkerID: _marker, coordinatorReportID: _report, reportedRunID: _run, ...mission } = doc
+  mission.schedules = mission.schedules.map(({ generation: _, ...schedule }) => schedule)
+  if (mission.autonomy) {
+    const { openingSince: _opening, sharedBusyAt: _shared, ...autonomy } = mission.autonomy
+    mission.autonomy = autonomy
+  }
+  if (mission.goal) {
+    const { armingObjective: _objective, armingPreviousID: _previous, armingID: _arming, armingUntil: _until, observedID: _observed,
+      creation: _creation, readback: _readback, dispatchedAt: _dispatch, activatedAt: _active,
+      issued: _issued, openingOnly: _opening, childWait: _wait, childResult: _result,
+      restartPending: _pending, blockedRestart: _blocked, ...goal } = mission.goal
+    mission.goal = goal
+  }
+  return stopPending(doc) ? { ...mission, stopPending: true } : mission
+}
 
 export const MissionTreeRollupSchema = Schema.Struct({
   missionID: Schema.String, totalMissions: Schema.Number, activeMissions: Schema.Number,
@@ -193,9 +380,9 @@ export const MissionTreeRollupSchema = Schema.Struct({
 })
 export type MissionTreeRollup = typeof MissionTreeRollupSchema.Type
 
-export const decodeMissionDoc = Schema.decodeUnknownSync(MissionDocV3Schema)
-export const decodeMissionDocOption = Schema.decodeUnknownOption(MissionDocV3Schema)
-export const encodeMissionDoc = Schema.encodeSync(MissionDocV3Schema)
+export const decodeMissionDoc = Schema.decodeUnknownSync(StoredMission)
+export const decodeMissionDocOption = Schema.decodeUnknownOption(StoredMission)
+export const encodeMissionDoc = Schema.encodeSync(StoredMission)
 
 export function stableToken(value: string, length = 24): string {
   return createHash("sha256").update(value).digest("hex").slice(0, length)

@@ -52,7 +52,6 @@ fn selected_mission_loads_remaining_tasks_without_another_click() {
         .await
         .unwrap();
         assert!(detail.failed && detail.header_authoritative());
-        assert!(!detail.authoritative());
         detail.lookup_task(None, Some("task-50"));
         assert!(
             detail.busy(),
@@ -79,10 +78,121 @@ fn selected_mission_loads_remaining_tasks_without_another_click() {
         })
         .await
         .unwrap();
-        assert!(detail.authoritative());
+        assert!(!detail.failed && detail.header_authoritative());
         detail.observe("mission", 2);
         assert!(!detail.header_authoritative());
         assert_eq!(detail.snapshot.unwrap().tasks.len(), 51);
+    });
+}
+
+#[test]
+fn changed_task_order_keeps_the_unverified_tail_visible_through_failure_and_retry() {
+    use crate::files::test_http::{Http, wait};
+    use codenomad_client::missions::TaskStatus;
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut detail = Detail::default();
+        detail.observe("mission", 1);
+        let reads = Reads::default();
+        let wake: Wake = Arc::new(|| {});
+        let poll = |d: &mut Detail| {
+            d.poll(&http.backend, "project", "mission", None, &reads, &wake);
+        };
+        let header = |revision, order: &str| {
+            serde_json::from_value(json!({
+                "root":{"version":1,"id":"mission","projectID":"project","projectCanonical":"/repo",
+                    "status":"active","template":"custom","coordinatorSessionId":"session","revision":revision,
+                    "excerpt":"","createdAt":1,"updatedAt":2,"historyTruncated":false,"bodies":{}},
+                "collections":{},
+                "tasks":{"page":{"order":order.repeat(43),"offset":0,"end":50,"total":105,
+                    "counts":{"ready":104,"completed":1},"reports":0},"pins":[],"reportPins":[],"version":"v1"}
+            })).unwrap()
+        };
+        let task = |i, done| {
+            json!({
+                "id":format!("n-{i}"),"key":format!("task-{i}"),"title":"Task","role":"worker",
+                "status":if done {"completed"} else {"ready"},"order":i,"blockedBy":[],"reportCount":0,
+                "createdAt":1,"updatedAt":2,"dependents":0,"outstandingExecution":false
+            })
+        };
+        let rows = |end, completed| {
+            (0..end)
+                .map(|i| serde_json::from_value(task(i, i == completed)).unwrap())
+                .collect()
+        };
+        detail.snapshot = Some(Snapshot {
+            header: header(1, "a"),
+            tasks: Rc::new(TaskRows::new(rows(105, 104))),
+            reports: HashMap::new(),
+            end: 105,
+            attention_end: 0,
+        });
+        detail.staged = Some((
+            Demand::Refresh,
+            Ok(Answer::New(header(2, "b"), rows(50, 0), HashMap::new(), 50)),
+        ));
+        poll(&mut detail);
+        assert!(detail.continue_tasks());
+        poll(&mut detail);
+        let request = http.accept().await;
+        assert_eq!(request.body["task"]["offset"], 50);
+        assert_eq!(request.body["task"]["order"], "b".repeat(43));
+        let check_tail = |detail: &Detail| {
+            let snap = detail.snapshot.as_ref().unwrap();
+            assert_eq!(snap.end, 50);
+            assert_eq!(snap.tasks.len(), 50);
+            assert_eq!(snap.tasks.iter().count(), 50);
+            assert!(!snap.tasks.contains("task-104"));
+            assert!(snap.tasks.find_by_id_or_key("n-104", "task-104").is_none());
+            let displayed = snap.tasks.displayed();
+            assert_eq!(displayed.len(), 105);
+            assert_eq!(displayed[0].status, TaskStatus::Completed);
+            assert_eq!(displayed[104].status, TaskStatus::Completed);
+        };
+        check_tail(&detail);
+        request.reply(503, json!({})).await;
+        wait(async {
+            while detail.busy() {
+                poll(&mut detail);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(detail.failed);
+        check_tail(&detail);
+        detail.retry();
+        for (start, end) in [(50_u64, 100), (100, 105)] {
+            poll(&mut detail);
+            let request = http.accept().await;
+            assert_eq!(request.body["task"]["offset"], start);
+            let text = json!({
+                "taskPage":{"order":"b".repeat(43),"offset":start,"end":end,"total":105,
+                    "counts":{"ready":104,"completed":1},"reports":0},
+                "tasks":(start..end).map(|i| task(i, false)).collect::<Vec<_>>(),"reports":[]
+            })
+            .to_string();
+            request.reply(200, json!({
+                "available":true,"version":1,"projectID":"project","missionID":"mission","source":"tasks","revision":2,
+                "discardedEvents":0,"controlUnavailable":false,"notificationUnavailable":false,"cleanupUnavailable":false,
+                "page":{"total":1,"digest":codenomad_client::missions::content_digest(&format!("[{text}]")),
+                    "pieces":[{"index":0,"offset":0,"characters":text.len(),"text":text}]}
+            })).await;
+            wait(async {
+                while detail.busy() {
+                    poll(&mut detail);
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            let snap = detail.snapshot.as_ref().unwrap();
+            assert_eq!(snap.tasks.len(), end);
+            assert_eq!(snap.tasks.displayed().len(), 105);
+            assert_eq!(detail.continue_tasks(), end < 105);
+        }
+        let snap = detail.snapshot.unwrap();
+        assert_eq!(snap.tasks.displayed()[104].status, TaskStatus::Ready);
+        assert!(snap.tasks.contains("task-104"));
     });
 }
 

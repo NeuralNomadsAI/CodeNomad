@@ -135,10 +135,7 @@ fn build_shortcut_picker<S: 'static>(
     owner: Scoped<S>,
     layers: &mut Vec<El>,
 ) -> El {
-    let labels: Vec<&'static str> = CronShortcut::ALL
-        .iter()
-        .map(|s| t(s.label_key()))
-        .collect();
+    let labels: Vec<&'static str> = CronShortcut::ALL.iter().map(|s| t(s.label_key())).collect();
     let picker_id = SchedulePicker::Shortcut(index);
     let is_open = open_picker == Some(picker_id) && !busy;
     let toggle_owner = owner.clone();
@@ -210,8 +207,16 @@ fn build_interval_picker<S: 'static>(
 ) -> El {
     let number = (index + 1).to_string();
     let (accessible_key, key_name, picker_id) = match interval {
-        Interval::Hours => ("missions.scheduling.criterionHours", "hours", SchedulePicker::Hours(index)),
-        Interval::Minutes => ("missions.scheduling.criterionMinutes", "minutes", SchedulePicker::Minutes(index)),
+        Interval::Hours => (
+            "missions.scheduling.criterionHours",
+            "hours",
+            SchedulePicker::Hours(index),
+        ),
+        Interval::Minutes => (
+            "missions.scheduling.criterionMinutes",
+            "minutes",
+            SchedulePicker::Minutes(index),
+        ),
     };
     let accessible = catalogue::format(locale(), accessible_key, &[("number", &number)]);
     let labels: Vec<String> = interval.values().iter().map(u8::to_string).collect();

@@ -51,6 +51,7 @@ impl OneTimeController {
                         .unwrap_or(CreateMissionOutcome::Uncertain);
                     if let (Some(automatic_play), CreateMissionOutcome::Created(created)) =
                         (&automatic_play, &outcome)
+                        && created.fresh
                     {
                         automatic_play.start(&backend, &wake, created).await;
                     }
@@ -226,6 +227,7 @@ impl OneTimeController {
         let Some(req_id) = draft.uncertain_request.clone() else {
             return;
         };
+        let automatic_play = self.lifecycle.clone().filter(|_| draft.start_on_creation);
         self.error = None;
         self.serial = self.serial.wrapping_add(1);
         let serial = self.serial;
@@ -240,6 +242,13 @@ impl OneTimeController {
                 .mission_creation_receipt(&req_id)
                 .await
                 .unwrap_or(CreationReceipt::Unknown);
+            // Unlike a replayed POST, the matching GET settles an uncertain
+            // creation for which this draft has never dispatched Start.
+            if let (Some(automatic_play), CreationReceipt::Created(created)) =
+                (&automatic_play, &outcome)
+            {
+                automatic_play.start(&backend, &wake, created).await;
+            }
             let _ = out.send(Event::ReceiptDone { serial, outcome }).await;
             wake();
         });
@@ -298,7 +307,10 @@ impl OneTimeController {
         let mut effect = PollEffect::None;
         while let Ok(ev) = self.incoming.try_recv() {
             match ev {
-                Event::PrefsLoaded(result) => {
+                Event::PrefsLoaded(signal, result) => {
+                    if signal.is_cancelled() {
+                        continue;
+                    }
                     self.prefs_cancel = None;
                     self.prefs_loading = false;
                     changed = true;
@@ -322,7 +334,10 @@ impl OneTimeController {
                         }
                     }
                 }
-                Event::CatalogLoaded(result) => {
+                Event::CatalogLoaded(signal, result) => {
+                    if signal.is_cancelled() {
+                        continue;
+                    }
                     self.catalog_cancel = None;
                     self.catalog_loading = false;
                     match result {

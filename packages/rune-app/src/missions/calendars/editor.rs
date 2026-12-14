@@ -1,9 +1,9 @@
 //! Structured `launch.when` and calendar configuration editor state.
 use super::{
     cron_shortcut::{
-        CronShortcut, DEFAULT_WEEKDAYS, HOUR_INTERVALS, MINUTE_INTERVALS, ParsedShortcut, format_daily,
-        format_hours, format_minutes, format_monthly, format_time, format_weekly, parse_cron,
-        parse_date, parse_month_day, parse_time, today_utc,
+        CronShortcut, DEFAULT_WEEKDAYS, HOUR_INTERVALS, MINUTE_INTERVALS, ParsedShortcut,
+        format_daily, format_hours, format_minutes, format_monthly, format_time, format_weekly,
+        parse_cron, parse_date, parse_month_day, parse_time, today_utc,
     },
     summary::{local_timezone, primary_zone},
 };
@@ -209,7 +209,10 @@ impl CriterionDraft {
                     self.primary = TextEdit::new(&format_monthly(hour, minute, day));
                 }
             }
-            CronShortcut::Hours | CronShortcut::Minutes | CronShortcut::Once | CronShortcut::Custom => {}
+            CronShortcut::Hours
+            | CronShortcut::Minutes
+            | CronShortcut::Once
+            | CronShortcut::Custom => {}
         }
     }
 
@@ -407,7 +410,10 @@ impl CriterionDraft {
                             at: format!("{date}T{}", format_time(hour, minute)),
                             zone: secondary.to_owned(),
                         };
-                        return once.validate().map(|()| once).map_err(|_| "missions.scheduling.error.zone");
+                        return once
+                            .validate()
+                            .map(|()| once)
+                            .map_err(|_| "missions.scheduling.error.zone");
                     }
                     CronShortcut::Hours | CronShortcut::Minutes | CronShortcut::Custom => {}
                 }
@@ -566,10 +572,16 @@ impl NewCalendar {
             CalendarLaunch::Criteria(policy) => Some(policy.when.as_slice()),
             CalendarLaunch::Opaque(_) => None,
         };
-        let zone = when.and_then(|rows| rows.iter().find_map(|row| match row {
-            LaunchCriterion::Cron { zone, .. } | LaunchCriterion::At { zone, .. } => Some(zone.clone()),
-            _ => None,
-        })).unwrap_or_else(local_timezone);
+        let zone = when
+            .and_then(|rows| {
+                rows.iter().find_map(|row| match row {
+                    LaunchCriterion::Cron { zone, .. } | LaunchCriterion::At { zone, .. } => {
+                        Some(zone.clone())
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(local_timezone);
         Self {
             calendar_id: id.to_owned(),
             schedule: ScheduleDraft::from_criteria(when, zone),
@@ -658,23 +670,19 @@ pub(crate) struct ScheduleDraft {
 fn normalize_criterion(item: LaunchCriterion) -> LaunchCriterion {
     match item {
         LaunchCriterion::Cron { expression, zone } => LaunchCriterion::Cron {
-            expression: expression
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" "),
+            expression: expression.split_whitespace().collect::<Vec<_>>().join(" "),
             zone: zone.trim().to_owned(),
         },
-        LaunchCriterion::At { at, zone } => LaunchCriterion::At { at: at.trim().to_owned(), zone: zone.trim().to_owned() },
+        LaunchCriterion::At { at, zone } => LaunchCriterion::At {
+            at: at.trim().to_owned(),
+            zone: zone.trim().to_owned(),
+        },
         other => other,
     }
 }
 
 fn normalize_criteria(items: &[LaunchCriterion]) -> Vec<LaunchCriterion> {
-    items
-        .iter()
-        .cloned()
-        .map(normalize_criterion)
-        .collect()
+    items.iter().cloned().map(normalize_criterion).collect()
 }
 
 pub(super) fn is_retained_policy(view: &CalendarView) -> bool {
@@ -730,7 +738,10 @@ impl CalendarEditor {
             let Some(profiles) = self.profiles.as_ref() else {
                 return Err("missions.recurrence.profilesRequired");
             };
-            if template.is_none() && profiles.validate_explicit_for_template(self.template).is_err()
+            if template.is_none()
+                && profiles
+                    .validate_explicit_for_template(self.template)
+                    .is_err()
             {
                 return Err("missions.recurrence.profilesRequired");
             }
@@ -843,7 +854,10 @@ impl ScheduleDraft {
             return Ok(None);
         }
         let policy = self.build_policy()?;
-        Ok((self.initial_criteria.as_ref() != Some(&normalize_criteria(&policy.when))).then_some(policy))
+        Ok(
+            (self.initial_criteria.as_ref() != Some(&normalize_criteria(&policy.when)))
+                .then_some(policy),
+        )
     }
 
     fn build_policy(&self) -> Result<LaunchPolicy, &'static str> {

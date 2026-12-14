@@ -132,7 +132,7 @@ fn interrupted_initial_load_preserves_new_completions_and_rejects_a_deleted_pref
         Read::Refresh,
         page("project", "new", 0, 1, vec![completed])
     ));
-    assert!(!panel.seen_completed.contains("a"));
+    assert!(!panel.seen_completed.contains_key("a"));
 }
 
 #[test]
@@ -161,11 +161,11 @@ fn automatic_paging_seeds_only_the_initial_completions() {
         summary("last", "Last"),
     );
     load("refresh", completed("first"), completed("last"));
-    assert!(panel.seen_completed.contains("old"));
-    assert!(!panel.seen_completed.contains("first"));
-    assert!(!panel.seen_completed.contains("last"));
+    assert!(panel.seen_completed.contains_key("old"));
+    assert!(!panel.seen_completed.contains_key("first"));
+    assert!(!panel.seen_completed.contains_key("last"));
     panel.select("last");
-    assert!(panel.seen_completed.contains("last"));
+    assert!(panel.seen_completed.contains_key("last"));
 }
 
 #[test]

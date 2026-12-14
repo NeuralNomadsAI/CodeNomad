@@ -50,13 +50,15 @@ fn detail_snapshot(
     project_id: &str,
     title: &str,
     revision: u64,
-    has_notes: bool,
+    notes: Option<&str>,
 ) -> crate::missions::detail::Snapshot {
     let mut bodies = json!({
         "objective": { "characters": 23, "digest": content_digest("Full editable objective") }
     });
-    if has_notes {
-        bodies["notes"] = json!({ "characters": 14, "digest": content_digest("Existing notes") });
+    if let Some(notes) = notes {
+        bodies["notes"] = json!({
+            "characters": notes.encode_utf16().count(), "digest": content_digest(notes)
+        });
     }
     let header: MapHeader = serde_json::from_value(json!({
         "root": {
@@ -304,6 +306,206 @@ async fn check_automatic_first_play(
     http.quiet().await;
 }
 
+fn edit_panel(http: &Http) -> Panel {
+    let mut panel = make_panel(http);
+    panel.one_time.open_edit(
+        &panel.backend,
+        &panel.reads,
+        &panel.wake,
+        "project",
+        "msn_1",
+        "Alpha",
+        4,
+        Template::Custom,
+        false,
+        false,
+        false,
+    );
+    panel
+}
+
+#[test]
+fn one_time_objective_cannot_exceed_the_plugins_utf16_limit() {
+    let mut draft = CreateDraft::new(&Default::default());
+    let text = "😀".repeat(codenomad_client::missions::MISSION_OBJECTIVE_MAX / 2);
+    draft.objective = TextEdit::new(&text);
+    assert_eq!(draft.build_request().unwrap().objective, text);
+    draft.objective.text.push('!');
+    assert_eq!(
+        draft.build_request().unwrap_err(),
+        "missions.create.objectivePlaceholder"
+    );
+
+    let http = crate::platform::block_on(Http::new());
+    let mut panel = edit_panel(&http);
+    let Some(Mode::Edit(edit)) = &mut panel.one_time.mode else {
+        unreachable!()
+    };
+    edit.form.objective = TextEdit::new(&text);
+    assert_eq!(edit.build_request().unwrap().objective, text);
+    edit.form.objective.text.push('!');
+    assert_eq!(
+        edit.build_request().unwrap_err(),
+        "missions.create.objectivePlaceholder"
+    );
+}
+
+#[test]
+fn automatic_first_play_survives_a_lost_create_acknowledgement() {
+    check_replayed_creation(true);
+}
+
+#[test]
+fn automatic_first_play_does_not_repeat_on_a_replayed_create_post() {
+    check_replayed_creation(false);
+}
+
+fn check_replayed_creation(lost_ack: bool) {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let backend = http.backend.clone();
+        let attest = tokio::spawn(async move { backend.attest_server().await });
+        http.accept()
+            .await
+            .reply(200, json!({"serverId":"server","apiContract":1}))
+            .await;
+        assert_eq!(attest.await.unwrap().unwrap(), "server");
+        let mut lifecycle = Lifecycle::default();
+        let mut panel = make_panel(&http).with_lifecycle(&lifecycle, "tab");
+        panel.one_time.prefs_loaded = true;
+        panel.open_create_mission();
+        let draft = panel.one_time.create_draft_mut().unwrap();
+        draft.objective = TextEdit::new("Start after creation");
+        draft.start_on_creation = true;
+        panel.submit_one_time();
+        let create = http.accept().await;
+        assert!(
+            create
+                .header
+                .starts_with("POST /api/workspaces/fixture/missions ")
+        );
+        let id = create.body["requestId"].clone();
+        let response = json!({
+            "requestId":id, "state":"created", "acknowledgement":"replayed",
+            "missionID":"msn_created_1", "coordinatorSessionId":"ses_new",
+            "mission":{"id":"msn_created_1","revision":1,"projectID":"project","projectCanonical":"/repo",
+                "coordinatorSessionId":"ses_new","actors":[automatic_play_coordinator()]}
+        });
+        if lost_ack {
+            drop(create);
+            poll_until(&mut panel, |p| !p.one_time.busy).await;
+            panel.reconcile_one_time_creation();
+            let receipt = http.accept().await;
+            assert!(receipt.header.starts_with(&format!(
+                "GET /api/workspaces/fixture/missions/creation/{} ",
+                id.as_str().unwrap()
+            )));
+            receipt.reply(200, response).await;
+        } else {
+            create.reply(200, response).await;
+        }
+        poll_until(&mut panel, |p| {
+            p.selected.as_deref() == Some("msn_created_1")
+        })
+        .await;
+        let snapshot = detail_snapshot("msn_created_1", "project", "Created", 1, None);
+        let source = Source::new("tab", &panel.backend, &snapshot.header).unwrap();
+        lifecycle.poll();
+        if !lost_ack {
+            assert!(lifecycle.idle(&source, &snapshot.header));
+            http.quiet().await;
+            return;
+        }
+        assert!(
+            lifecycle.busy(&source),
+            "creation confirmed but automatic Start never dispatched"
+        );
+        let play = http.accept().await;
+        assert!(
+            play.header
+                .starts_with("POST /api/workspaces/fixture/missions/msn_created_1/control ")
+        );
+        assert_eq!(play.body["action"], "start");
+        assert_eq!(play.body["expectedRevision"], 1);
+        panel.reconcile_one_time_creation();
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn queued_preferences_from_before_rebind_cannot_seed_a_new_draft() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+        let (wake, ready) = bounded(1);
+        panel.wake = Arc::new(move || {
+            let _ = wake.try_send(());
+        });
+        panel.open_create_mission();
+        while ready.try_recv().is_ok() {}
+        let prefs = http.accept().await;
+        prefs
+            .reply(
+                200,
+                json!({"settings":{"missionProfileDefaults":[{
+                    "template":"custom","profiles":{"coordinator":{"agent":"previous"}}
+                }]}}),
+            )
+            .await;
+        crate::files::test_http::wait(ready.recv()).await.unwrap();
+        panel.one_time.close();
+        let mut replacement = Backend::unauthenticated(&http.backend.base).unwrap();
+        replacement.workspace.clone_from(&panel.backend.workspace);
+        assert!(panel.same_workspace(&replacement));
+        assert!(!panel.matches(&replacement));
+        panel.rebind(replacement);
+        panel.open_create_mission();
+        let current = http.accept().await;
+        assert!(current.header.starts_with("GET /api/storage/config/ui "));
+        panel.poll();
+        let draft = panel.one_time.create_draft_mut().unwrap();
+        assert_eq!(draft.execution_for("coordinator"), None);
+        current.reply(200, json!({"settings":{}})).await;
+        poll_until(&mut panel, |p| p.one_time.prefs_loaded).await;
+        assert!(panel.one_time.prefs.defaults.is_empty());
+    });
+}
+
+#[test]
+fn template_selection_survives_an_app_locale_different_from_the_callback_locale() {
+    let http = crate::platform::block_on(Http::new());
+    let mut panel = make_panel(&http);
+    panel.one_time.prefs_loaded = true;
+    panel.open_create_mission();
+    check_template_selection(panel);
+    check_template_selection(edit_panel(&http));
+}
+
+fn check_template_selection(panel: Panel) {
+    let mut rt = Runtime::new(
+        (panel, TextEdit::new("")),
+        |s, _| {
+            crate::strings::with_locale("fr", || {
+                panel_view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (460.0, 900.0),
+        Env::new(true, 1.0),
+    );
+    crate::strings::with_locale("en", || {
+        rt.frame(0.0);
+        rt.click("mission-one-time-template-trigger");
+        rt.frame(0.02);
+        assert!(rt.accessibility_json().to_string().contains("Débogage"));
+        rt.click("option1");
+        rt.frame(0.02);
+    });
+    assert_eq!(
+        rt.state.0.one_time.form_mut().unwrap().template,
+        Template::Debug
+    );
+}
+
 #[test]
 fn uncertain_creation_reconciles_via_creation_receipt() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -443,6 +645,100 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
     });
 }
 
+fn edit_body(field: &str, text: &str) -> serde_json::Value {
+    json!({
+        "available":true, "version":1, "projectID":"project", "missionID":"msn_1", "revision":4,
+        "content":{"kind":"mission", "field":field, "digest":content_digest(text),
+            "offset":0, "characters":text.encode_utf16().count(), "text":text, "next":null}
+    })
+}
+
+#[test]
+fn edit_objective_preserves_existing_unicode_notes_at_the_scalar_limit() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        for mut notes in ["a".repeat(19_999) + "😀", "😀".repeat(10_001)] {
+            let mut panel = make_panel(&http);
+            panel.detail.snapshot = Some(detail_snapshot(
+                "msn_1",
+                "project",
+                "Alpha",
+                4,
+                Some(&notes),
+            ));
+            panel.open_edit_mission("msn_1");
+            for (field, text) in [
+                ("objective", "Full editable objective"),
+                ("notes", notes.as_str()),
+            ] {
+                let read = http.accept().await;
+                assert!(read.header.contains(&format!("field={field}")));
+                read.reply(200, edit_body(field, text)).await;
+            }
+            poll_until(
+                &mut panel,
+                |p| matches!(&p.one_time.mode, Some(Mode::Edit(d)) if d.bodies_ready),
+            )
+            .await;
+            let Some(Mode::Edit(draft)) = &mut panel.one_time.mode else {
+                unreachable!()
+            };
+            assert_eq!(draft.form.notes.text, notes);
+            draft.form.objective = TextEdit::new("Updated objective");
+            let request = draft
+                .build_request()
+                .expect("valid notes blocked an objective edit");
+            assert_eq!(request.objective, "Updated objective");
+            assert!(request.notes.is_none());
+
+            notes.pop();
+            notes.push('🚀');
+            draft.form.notes = TextEdit::new(&notes);
+            assert_eq!(draft.build_request().unwrap().notes, Some(notes));
+        }
+    });
+}
+
+#[test]
+fn edit_visible_during_rebind_reloads_the_interrupted_body() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+        panel.fixture_set_visible(true);
+        panel.detail.snapshot = Some(detail_snapshot("msn_1", "project", "Alpha", 4, None));
+        panel.open_edit_mission("msn_1");
+        let interrupted = http.accept().await;
+        assert!(interrupted.header.contains("field=objective"));
+        let mut replacement = Backend::unauthenticated(&http.backend.base).unwrap();
+        replacement.workspace.clone_from(&panel.backend.workspace);
+        panel.rebind(replacement);
+        panel.poll();
+        assert!(
+            matches!(&panel.one_time.mode, Some(Mode::Edit(d)) if d.loading_bodies),
+            "visible editor left locked after rebind without a replacement read"
+        );
+        drop(interrupted);
+        loop {
+            let read = http.accept().await;
+            if read.header.contains("/missions/msn_1/content?")
+                && read.header.contains("field=objective")
+            {
+                read.reply(200, edit_body("objective", "Full editable objective"))
+                    .await;
+                break;
+            }
+            // Directory refreshes can arrive before the editor read.
+            read.reply(503, json!({})).await;
+        }
+        poll_until(&mut panel, |p| {
+            matches!(&p.one_time.mode, Some(Mode::Edit(d))
+                if d.bodies_ready && !d.loading_bodies && !d.load_failed
+                    && d.form.objective.text == "Full editable objective")
+        })
+        .await;
+    });
+}
+
 #[test]
 fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -452,7 +748,13 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         panel.one_time.prefs_loaded = true;
         panel.one_time.prefs.delete_managed_sessions = true;
         panel.summaries = vec![summary("msn_1", "Alpha", 4)];
-        panel.detail.snapshot = Some(detail_snapshot("msn_1", "project", "Alpha", 4, true));
+        panel.detail.snapshot = Some(detail_snapshot(
+            "msn_1",
+            "project",
+            "Alpha",
+            4,
+            Some("Existing notes"),
+        ));
         panel.selected = Some("msn_1".into());
 
         // 1. Edit loads full objective & notes, then handles 409 revision conflict cleanly.
@@ -522,7 +824,9 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         })
         .await;
 
-        let Some(Mode::Edit(edit)) = &mut panel.one_time.mode else { panic!() };
+        let Some(Mode::Edit(edit)) = &mut panel.one_time.mode else {
+            panic!()
+        };
         let unchanged = edit.build_request().unwrap();
         assert!(unchanged.launch.is_none());
         assert!(unchanged.title.is_none());
@@ -531,9 +835,13 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         assert!(!edit.can_enable());
         edit.form.title = TextEdit::new("Updated title");
         edit.form.template = Template::Debug;
-        edit.form.set_role_agent("coordinator", Some("build".into()));
+        edit.form
+            .set_role_agent("coordinator", Some("build".into()));
         edit.form.parent_id = None;
-        assert!(edit.build_request().is_ok(), "an existing partial profile can keep inherited models");
+        assert!(
+            edit.build_request().is_ok(),
+            "an existing partial profile can keep inherited models"
+        );
         panel.unschedule_new_mission();
         panel.submit_one_time();
         let patch_req = http.accept().await;
@@ -548,7 +856,10 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         assert_eq!(patch_req.body["title"], "Updated title");
         assert_eq!(patch_req.body["template"], "debug");
         assert_eq!(patch_req.body["profiles"]["coordinator"]["agent"], "build");
-        assert_eq!(patch_req.body.get("parentID"), Some(&serde_json::Value::Null));
+        assert_eq!(
+            patch_req.body.get("parentID"),
+            Some(&serde_json::Value::Null)
+        );
         assert_eq!(patch_req.body.get("launch"), Some(&serde_json::Value::Null));
         assert!(patch_req.body.get("scheduleEnabled").is_none());
         assert_eq!(patch_req.body["objective"], obj_text);
@@ -969,7 +1280,7 @@ fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hid
         let mut panel = make_panel(&http);
         panel.one_time.prefs_loaded = true;
         panel.summaries = vec![summary("msn_safe", "Safe Edit", 7)];
-        panel.detail.snapshot = Some(detail_snapshot("msn_safe", "project", "Safe Edit", 7, false));
+        panel.detail.snapshot = Some(detail_snapshot("msn_safe", "project", "Safe Edit", 7, None));
         panel.selected = Some("msn_safe".into());
 
         // 1. Missing project fails closed and refuses to submit PATCH.
@@ -984,7 +1295,7 @@ fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hid
         no_proj_panel.one_time.prefs_loaded = true;
         no_proj_panel.summaries = vec![summary("msn_safe", "Safe Edit", 7)];
         no_proj_panel.detail.snapshot =
-            Some(detail_snapshot("msn_safe", "", "Safe Edit", 7, false));
+            Some(detail_snapshot("msn_safe", "", "Safe Edit", 7, None));
         no_proj_panel.selected = Some("msn_safe".into());
         no_proj_panel.open_edit_mission("msn_safe");
         assert!(matches!(
@@ -1238,7 +1549,14 @@ fn create_notes_multiline_unschedule_escape_and_footer_order() {
     // Scheduling and then returning to one-time keeps title, objective, and notes intact.
     rt.update(|s, _| s.0.schedule_new_mission());
     rt.frame(0.02);
-    assert!(!rt.state.0.one_time.create_draft_mut().unwrap().profiles_open);
+    assert!(
+        !rt.state
+            .0
+            .one_time
+            .create_draft_mut()
+            .unwrap()
+            .profiles_open
+    );
     assert!(rt.find("mission-create-unschedule").is_some());
     rt.click("mission-create-unschedule");
     rt.frame(0.02);

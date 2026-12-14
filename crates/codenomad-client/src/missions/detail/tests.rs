@@ -4,6 +4,47 @@ use sha2::{Digest, Sha256};
 
 const ORDER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+#[test]
+fn bridge_one_time_edit_must_not_accept_an_objective_the_engine_will_truncate() {
+    use crate::missions::{MISSION_OBJECTIVE_MAX, UpdateMissionRequest};
+
+    let objective = "a".repeat(MISSION_OBJECTIVE_MAX - 2) + "🦀";
+    let mut request = UpdateMissionRequest::new(4, objective, None).unwrap();
+    assert_eq!(units(&request.objective), MISSION_OBJECTIVE_MAX);
+    request.validate().unwrap();
+    request.objective.push('x');
+    assert!(
+        request.validate().is_err(),
+        "accepted {} UTF-16 units for a {}-unit field",
+        units(&request.objective),
+        MISSION_OBJECTIVE_MAX
+    );
+}
+
+#[test]
+fn bridge_v3_report_keeps_the_structured_deliverable() {
+    let wire = json!({
+        "id":"rpt_1", "nodeKey":"judge", "sessionID":"ses_worker", "outcome":"completed",
+        "createdAt":12, "summary":"Comparison", "evidence":[], "next":[],
+        "artifact":{"version":1,"kind":"comparison","runRefs":["left","right"],"verdict":"a",
+            "results":[{"criterion":"quality","a":8,"b":7,"observation":"Fewer errors",
+                "evidence":[{"kind":"file","path":"scores.txt","sha256":"a".repeat(64)}]}]}
+    });
+    assert!(crate::missions::CompareArtifact::parse(&wire["artifact"]).is_some());
+    let doc: crate::missions::v3::MissionDocV3 = serde_json::from_value(json!({
+        "version":3, "id":"msn_1", "projectID":"project", "projectCanonical":"/repo",
+        "parentID":null, "rootID":"msn_1", "title":"Compare", "objective":"Judge both runs",
+        "template":"compare", "status":"idle", "autoReport":true,
+        "launches":1, "launchLimit":2, "launchEndsAt":5000,
+        "nodes":[], "schedules":[], "runs":[], "reports":[wire],
+        "revision":4, "createdAt":1, "updatedAt":12
+    }))
+    .unwrap();
+    let decoded = serde_json::to_value(&doc.reports[0]).unwrap();
+    assert_eq!(decoded["summary"], wire["summary"]);
+    assert_eq!(decoded["artifact"], wire["artifact"]);
+}
+
 fn source(text: String, source: &str, revision: u64) -> [Value; 2] {
     let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(
         format!("[{text}]")
@@ -89,6 +130,56 @@ fn detail_is_project_mission_and_revision_fenced_before_task_publication() {
     let mut foreign = window;
     foreign["tasks"][0]["order"] = json!(1);
     assert!(verified(open(), source(foreign.to_string(), "tasks", 3)).is_err());
+}
+
+#[test]
+fn pending_stop_requires_an_active_paused_header() {
+    let b = backend();
+    let decode = |row: &Value| {
+        verified(
+            b.mission_header("project", "mission").unwrap(),
+            source(row.to_string(), "mission", 3),
+        )
+    };
+    let mut row = header_row();
+    assert!(!decode(&row).unwrap().root.stop_pending);
+    row["root"]["stopPending"] = json!(true);
+    assert!(decode(&row).is_err());
+    row["root"]["runState"] = json!("paused");
+    assert!(decode(&row).unwrap().root.stop_pending);
+    row["root"]["gracefulPause"] = json!(true);
+    assert!(decode(&row).is_err());
+}
+
+#[test]
+fn graceful_pause_accepts_only_bounded_distinct_worker_sessions() {
+    let b = backend();
+    let mut row = header_row();
+    row["root"]["runState"] = json!("paused");
+    row["root"]["gracefulPause"] = json!(true);
+    row["tasks"]["page"]["counts"] = json!({"dispatching":1});
+    let mut decode = |ids: Value| {
+        row["root"]["runningTaskSessionIDs"] = ids;
+        verified(
+            b.mission_header("project", "mission").unwrap(),
+            source(row.to_string(), "mission", 3),
+        )
+    };
+    let header = decode(json!(["ses_worker"])).unwrap();
+    assert_eq!(header.root.graceful_pause, Some(true));
+    assert_eq!(
+        header.root.running_task_session_ids.unwrap(),
+        ["ses_worker"]
+    );
+    for invalid in [
+        json!(["global"]),
+        json!(["ses_fixture"]),
+        json!(["ses_worker", "ses_worker"]),
+        json!(["invalid session"]),
+        json!((0..129).map(|i| format!("ses_{i}")).collect::<Vec<_>>()),
+    ] {
+        assert!(decode(invalid).is_err());
+    }
 }
 
 #[test]

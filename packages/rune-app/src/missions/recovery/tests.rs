@@ -184,8 +184,15 @@ fn recovery_posts_the_exact_target_and_retries_the_same_reopened_native_identity
         panel.recover("tab", &lifecycle, &mut recovery, &source, &coordinator, 8);
         http.quiet().await;
 
-        panel.select_task("mission", "task", "worker");
         panel.observation = Default::default();
+        // The selected ID may still be off page while its old key is already reused.
+        let snapshot = panel.detail.snapshot.as_mut().unwrap();
+        snapshot.header.tasks.page.total = 2;
+        panel.select_task("mission", "off-page", "worker");
+        panel.recover("tab", &lifecycle, &mut recovery, &source, &report, 8);
+        http.quiet().await;
+
+        panel.select_task("mission", "task", "worker");
         panel.recover("tab", &lifecycle, &mut recovery, &source, &report, 8);
         let request = http.accept().await;
         assert_eq!(

@@ -312,6 +312,7 @@ impl Store {
         cancel: Option<&CancellationToken>,
     ) -> Result<bool> {
         if !regular_directory(&self.directory)?
+            || !self.git.validate_layout()?
             || self.git.symbolic_head().await? != "refs/heads/main"
             || self.git.head().await?.is_none()
         {

@@ -70,6 +70,8 @@ pub(super) struct TaskRows {
     rows: Vec<Rc<Task>>,
     keys: HashMap<String, usize>,
     ids: HashMap<String, usize>,
+    // Only the tree and its rail see unverified rows from the previous window.
+    display: Option<Vec<Rc<Task>>>,
     rail: Rc<RailLayout>,
 }
 
@@ -88,10 +90,11 @@ impl TaskRows {
     }
 
     pub fn find_by_id_or_key(&self, id: &str, key: &str) -> Option<&Task> {
-        self.ids
-            .get(id)
-            .or_else(|| self.keys.get(key))
-            .map(|&i| self.rows[i].as_ref())
+        // A later run can reuse the key while the selected ID is off page or gone.
+        if id.is_empty() {
+            return self.find_by_key(key);
+        }
+        self.ids.get(id).map(|&i| self.rows[i].as_ref())
     }
 
     pub fn find_by_key(&self, key: &str) -> Option<&Task> {
@@ -102,12 +105,31 @@ impl TaskRows {
         self.rows.iter().map(Rc::as_ref)
     }
 
-    pub fn new(mut tasks: Vec<Task>) -> Self {
+    pub fn displayed(&self) -> &[Rc<Task>] {
+        self.display.as_deref().unwrap_or(&self.rows)
+    }
+
+    #[cfg(test)]
+    pub fn new(tasks: Vec<Task>) -> Self {
+        Self::refreshed(tasks, None, 0)
+    }
+
+    pub fn refreshed(mut tasks: Vec<Task>, previous: Option<&Self>, total: u64) -> Self {
         tasks.sort_unstable_by_key(|task| task.order);
+        let display = previous
+            .filter(|_| (tasks.len() as u64) < total)
+            .map(|old| {
+                old.displayed()
+                    .iter()
+                    .filter(|task| task.order < total)
+                    .cloned()
+                    .collect()
+            });
         let mut own = Self {
             rows: tasks.into_iter().map(Rc::new).collect(),
             keys: HashMap::new(),
             ids: HashMap::new(),
+            display,
             rail: Rc::new(RailLayout::default()),
         };
         own.index();
@@ -120,6 +142,28 @@ impl TaskRows {
         for (i, task) in self.rows.iter().enumerate() {
             self.keys.insert(task.key.clone(), i);
             self.ids.insert(task.id.clone(), i);
+        }
+        if let Some(display) = &mut self.display {
+            display.retain(|task| {
+                !self.keys.contains_key(&task.key)
+                    && !self.ids.contains_key(&task.id)
+                    && self
+                        .rows
+                        .binary_search_by_key(&task.order, |row| row.order)
+                        .is_err()
+            });
+            if !display.is_empty() {
+                display.extend(self.rows.iter().cloned());
+                display.sort_unstable_by_key(|task| task.order);
+                let keys = display
+                    .iter()
+                    .enumerate()
+                    .map(|(i, task)| (task.key.clone(), i))
+                    .collect();
+                self.rail = Rc::new(build_rail_layout(display, &keys));
+                return;
+            }
+            self.display = None;
         }
         self.rail = Rc::new(build_rail_layout(&self.rows, &self.keys));
     }
@@ -184,7 +228,7 @@ impl TaskRows {
         let language = locale();
         let rtl = catalogue::direction(language) == "rtl";
         let visible_indices: Vec<usize> = self
-            .rows
+            .displayed()
             .iter()
             .enumerate()
             .filter_map(|(index, task)| {
@@ -204,7 +248,7 @@ impl TaskRows {
                 .role("tree")
                 .label(t("missionsPanel.tasks"));
             for index in visible_indices {
-                let task = &self.rows[index];
+                let task = &self.displayed()[index];
                 let row_el = crate::strings::with_locale(language, || {
                     self.row(
                         index,
@@ -227,10 +271,13 @@ impl TaskRows {
         let rows = self.clone();
         layout::transcript_rows(
             indices.len(),
-            move |_: &S, i| Cow::Owned(format!("mission-task-{}", keys.rows[key_indices[i]].id)),
+            move |_: &S, i| {
+                let id = &keys.displayed()[key_indices[i]].id;
+                Cow::Owned(format!("mission-task-{id}"))
+            },
             move |_: &S, i| {
                 let index = indices[i];
-                let task = &rows.rows[index];
+                let task = &rows.displayed()[index];
                 crate::strings::with_locale(language, || {
                     rows.row(
                         index,
@@ -261,6 +308,8 @@ impl TaskRows {
         marks: Option<&TaskMarks<S>>,
         asked: bool,
     ) -> El {
+        let current = self.contains(&task.key);
+        let actor_states = actor_states.filter(|_| current);
         let title = title(task);
         let coordinator = actor_states.map_or("", |(coordinator, _)| coordinator.as_str());
         let activities = actor_states.map(|(_, map)| map.as_ref());
@@ -303,7 +352,7 @@ impl TaskRows {
                 )
             });
         let on_select = on_select.cloned();
-        mtheme::task_row(
+        let row = mtheme::task_row(
             format!("mission-task-{}", task.id),
             format!("mission-task-select-{}", task.id),
             selected,
@@ -319,7 +368,8 @@ impl TaskRows {
                     cb(s, id.clone(), key.clone(), tx);
                 }
             },
-        )
+        );
+        if current { row } else { row.inert() }
     }
 }
 
@@ -354,11 +404,16 @@ mod tests {
             }))
             .unwrap()
         };
-        let rows = Rc::new(TaskRows::new(vec![
-            make_task("old", "completed", 10),
-            make_task("new", "completed", 11),
-            make_task("working", "queued", 12),
-        ]));
+        let previous = TaskRows::new(vec![make_task("tail", "completed", 13)]);
+        let rows = Rc::new(TaskRows::refreshed(
+            vec![
+                make_task("old", "completed", 10),
+                make_task("new", "completed", 11),
+                make_task("working", "queued", 12),
+            ],
+            Some(&previous),
+            14,
+        ));
         let mut seen = super::super::TaskSeen::default();
         seen.seed(10.0);
         let mut rt = Runtime::new(
@@ -402,6 +457,14 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("mission-task-seen-old").is_none());
         assert!(rt.find("mission-task-seen-working").is_none());
+        for key in ["mission-task-seen-tail", "mission-task-select-tail"] {
+            let (x, y) = rt.find(key).expect("the unread tail remains visible");
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.0);
+            assert!(!rt.state.seen.seen("mission", "tail", 13.0));
+            assert!(!rt.state.selected);
+        }
         let (x, y) = rt.find("mission-task-seen-new").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);

@@ -19,7 +19,7 @@ pub(super) enum Step {
     CheckStalePause,
     FinishStalePause,
     Mission,
-    ResumeCalendar(u64),
+    ResumeCalendar { revision: u64, absent: bool },
 }
 
 pub(super) async fn run(
@@ -65,7 +65,15 @@ pub(super) async fn run(
             match calendar {
                 Some(calendar) if calendar.paused => true,
                 Some(_) if step != Step::CheckStalePause => {
-                    control_calendar(backend, target, schedule).await
+                    match control_calendar(backend, target, schedule, request.expected_revision)
+                        .await
+                    {
+                        LifecycleOutcome::Acknowledged(_) => true,
+                        LifecycleOutcome::Rejected => {
+                            return (step, programming, LifecycleOutcome::Rejected);
+                        }
+                        LifecycleOutcome::Unconfirmed => false,
+                    }
                 }
                 _ => false,
             }
@@ -95,25 +103,26 @@ pub(super) async fn run(
             programming.as_ref().map(|schedule| schedule.action),
         ) {
             (LifecycleOutcome::Acknowledged(revision), Some(CalendarAction::Resume)) => {
-                step = Step::ResumeCalendar(revision);
+                step = Step::ResumeCalendar {
+                    revision,
+                    absent: false,
+                };
             }
             _ => return (step, programming, outcome),
         }
     }
 
-    if let Step::ResumeCalendar(revision) = step
+    if let Step::ResumeCalendar { revision, absent } = &mut step
         && let Some(schedule) = &programming
-        && matches!(
-            lookup(backend, target, Some(&schedule.id)).await,
-            Ok(Some(_))
-        )
-        && control_calendar(backend, target, schedule).await
     {
-        return (
-            Step::Mission,
-            programming,
-            LifecycleOutcome::Acknowledged(revision),
-        );
+        let calendar = lookup(backend, target, Some(&schedule.id)).await;
+        *absent = matches!(calendar, Ok(None));
+        if let Ok(Some(_)) = calendar {
+            let outcome = control_calendar(backend, target, schedule, *revision).await;
+            if outcome != LifecycleOutcome::Unconfirmed {
+                return (Step::Mission, programming, outcome);
+            }
+        }
     }
     (step, programming, LifecycleOutcome::Unconfirmed)
 }
@@ -123,11 +132,14 @@ async fn lookup(
     target: &LifecycleTarget,
     bound: Option<&str>,
 ) -> Result<Option<CalendarView>, ()> {
-    let list = match backend.mission_calendars(None).await {
+    let list = match backend.mission_calendar_for(&target.mission).await {
         Ok(CalendarOutcome::Ok(list)) => list,
         Ok(CalendarOutcome::RouteUnavailable) if bound.is_none() => return Ok(None),
         _ => return Err(()),
     };
+    if list.is_empty() {
+        return Ok(None);
+    }
     let mut matching = list
         .into_iter()
         .filter(|row| row.current_mission_id() == Some(target.mission.as_str()));
@@ -144,12 +156,15 @@ async fn control_calendar(
     backend: &Backend,
     target: &LifecycleTarget,
     programming: &Programming,
-) -> bool {
-    let pause = programming.action == CalendarAction::Pause;
-    matches!(
-        backend.control_mission_calendar(&programming.id, programming.action, None).await,
-        Ok(CalendarOutcome::Ok(list)) if list.iter().any(|row|
-            row.id == programming.id && row.current_mission_id() == Some(target.mission.as_str())
-                && row.paused == pause)
-    )
+    expected_revision: u64,
+) -> LifecycleOutcome {
+    backend
+        .control_mission_calendar_at_revision(
+            &programming.id,
+            programming.action,
+            &target.mission,
+            expected_revision,
+        )
+        .await
+        .unwrap_or(LifecycleOutcome::Unconfirmed)
 }

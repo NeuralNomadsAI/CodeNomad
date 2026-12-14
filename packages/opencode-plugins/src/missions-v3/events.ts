@@ -5,7 +5,7 @@ import path from "node:path"
 import { forgeRepositoryOpener, type ForgeRepositoryOpener } from "../forge/open-repository"
 import { includedCliTransport, type ForgeTransport } from "../forge/transport"
 import { runGitProcess } from "../workspaces/git-process"
-import { readForgeEvents } from "./forge-activity"
+import { FORGE_PAGE_SIZE, readForgeEvents, readForgeSnapshot, type ForgeFeed } from "./forge-activity"
 import {
   stableToken,
   type MissionEventCheckpointV3,
@@ -14,7 +14,6 @@ import {
 
 const EVENT_DEADLINE_MS = 15_000
 const MAX_LOCAL_FILE_BYTES = 4 * 1024 * 1024
-const FORGE_PAGE_SIZE = 25
 const REPO_SLUG_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+$/
 
 export interface EventEvaluatorDeps {
@@ -209,39 +208,26 @@ async function readRemoteBranch(
   }
 }
 
-function filterForgeItems(
-  raw: unknown,
-  options: { readonly author?: string; readonly excludePullRequests?: boolean },
-): unknown {
-  if (!Array.isArray(raw)) return raw
-  const wantAuthor = options.author?.trim().toLowerCase()
-  return raw.filter(item => {
-    if (!item || typeof item !== "object") return false
-    const rec = item as Record<string, unknown>
-    if (options.excludePullRequests && "pull_request" in rec && rec.pull_request != null) {
-      return false
+function repositoryFeeds(condition: Extract<MissionEventConditionV3, { activity: string }>): ForgeFeed[] {
+  const { provider, repository, activity, author } = condition
+  const gitlab = provider === "gitlab", gitea = provider === "gitea"
+  const prefix = gitlab ? `projects/${encodeURIComponent(repository)}` : `repos/${repository}`
+  const kinds = activity === "all" ? ["issues", "pull-requests", "releases"] : [activity]
+  return kinds.map(kind => {
+    const query = new URLSearchParams({ [gitea ? "limit" : "per_page"]: String(FORGE_PAGE_SIZE) })
+    const path = kind === "pull-requests" ? (gitlab ? "merge_requests" : "pulls") : kind
+    if (kind !== "releases") {
+      query.set("state", "all")
+      if (gitlab) {
+        query.set("scope", "all")
+        if (author) query.set("author_username", author)
+      } else if (kind === "issues") {
+        if (gitea) query.set("type", "issues")
+        if (author) query.set(gitea ? "created_by" : "creator", author)
+      }
     }
-    if (wantAuthor) {
-      const user = rec.user as Record<string, unknown> | undefined
-      const author = rec.author as Record<string, unknown> | undefined
-      const login = String(user?.login ?? author?.login ?? author?.username ?? "").toLowerCase()
-      if (login !== wantAuthor) return false
-    }
-    return true
+    return { endpoint: `${prefix}/${path}?${query}`, author, excludePullRequests: kind === "issues" }
   })
-}
-
-function summarizeForgeItems(raw: unknown): string[] {
-  if (!Array.isArray(raw)) throw new Error("Expected array response from forge API")
-  const tokens: string[] = []
-  for (const item of raw.slice(0, FORGE_PAGE_SIZE)) {
-    if (!item || typeof item !== "object") continue
-    const rec = item as Record<string, unknown>
-    const id = String(rec.id ?? rec.iid ?? rec.number ?? rec.tag_name ?? "")
-    const stamp = String(rec.updated_at ?? rec.created_at ?? rec.published_at ?? "")
-    if (id) tokens.push(`${id}@${stamp}`)
-  }
-  return tokens.sort()
 }
 
 async function readForgeActivity(
@@ -262,8 +248,12 @@ async function readForgeActivity(
   previous?: MissionEventCheckpointV3,
 ): Promise<{ fingerprint: string; summary: string; data?: MissionEventCheckpointV3["data"]; changed?: boolean }> {
   let transport: ForgeTransport
-  let endpoint: string
-  let filterOpts: { author?: string; excludePullRequests?: boolean } = {}
+  let feeds: ForgeFeed[]
+  if (condition.author !== undefined) {
+    const author = condition.author.trim().replace(/^@/, "").toLowerCase()
+    if (!author) throw new Error("Missing forge author")
+    condition = { ...condition, author }
+  }
   if (condition.kind === "repository-activity") {
     const repoSlug = validateRepoSlug(condition.repository)
     const conn = await deps.forge.openRepository(root, false, signal)
@@ -274,70 +264,36 @@ async function readForgeActivity(
       return readForgeEvents(conn.transport, condition, previous, signal)
     }
     transport = conn.transport
-    const repo = condition.provider === "gitlab" ? encodeURIComponent(repoSlug) : repoSlug
-    const prefix = condition.provider === "gitlab" ? `projects/${repo}` : `repos/${repo}`
-    const query = new URLSearchParams({ per_page: String(FORGE_PAGE_SIZE) })
-    if (condition.activity === "releases") {
-      endpoint = `${prefix}/releases?${query.toString()}`
-    } else if (condition.activity === "pull-requests") {
-      if (condition.provider === "gitlab") {
-        if (condition.author) query.set("author_username", condition.author)
-        endpoint = `${prefix}/merge_requests?${query.toString()}`
-      } else {
-        query.set("state", "all")
-        endpoint = `${prefix}/pulls?${query.toString()}`
-      }
-    } else {
-      query.set("state", "all")
-      if (condition.author) {
-        query.set(condition.provider === "gitlab" ? "author_username" : "creator", condition.author)
-      }
-      endpoint = `${prefix}/issues?${query.toString()}`
-    }
-    if (condition.author) filterOpts = { author: condition.author }
+    feeds = repositoryFeeds(condition)
   } else {
     transport = deps.githubTransport()
     const repo = condition.repository ? validateRepoSlug(condition.repository) : undefined
     if (condition.kind === "github-notification") {
-      endpoint = repo
-        ? `repos/${repo}/notifications?all=true&per_page=${FORGE_PAGE_SIZE}`
-        : `notifications?all=true&per_page=${FORGE_PAGE_SIZE}`
+      feeds = [{ endpoint: `${repo ? `repos/${repo}/` : ""}notifications?all=true&per_page=${FORGE_PAGE_SIZE}` }]
     } else if (condition.kind === "github-security-alert") {
       if (!repo) throw new Error("github-security-alert requires repository")
-      endpoint = `repos/${repo}/dependabot/alerts?per_page=${FORGE_PAGE_SIZE}`
-    } else if (condition.kind === "github-pull-request") {
-      if (!repo) throw new Error("github-pull-request requires repository")
-      const query = new URLSearchParams({
-        state: "all",
-        sort: "created",
-        direction: "desc",
-        per_page: String(FORGE_PAGE_SIZE),
-      })
-      endpoint = `repos/${repo}/pulls?${query.toString()}`
-      if (condition.author) filterOpts = { author: condition.author }
+      feeds = [{ endpoint: `repos/${repo}/dependabot/alerts?per_page=${FORGE_PAGE_SIZE}` }]
     } else {
       if (!repo) throw new Error(`${condition.kind} requires repository`)
+      const issue = condition.kind === "github-issue"
       const query = new URLSearchParams({
         state: "all",
         sort: "created",
         direction: "desc",
         per_page: String(FORGE_PAGE_SIZE),
       })
-      if (condition.author) query.set("creator", condition.author)
-      endpoint = `repos/${repo}/issues?${query.toString()}`
-      filterOpts = {
-        ...(condition.author ? { author: condition.author } : {}),
-        excludePullRequests: true,
-      }
+      if (issue && condition.author) query.set("creator", condition.author)
+      feeds = [{
+        endpoint: `repos/${repo}/${issue ? "issues" : "pulls"}?${query}`,
+        author: condition.author, excludePullRequests: issue,
+      }]
     }
   }
-  const response = await transport.request(endpoint, signal)
-  if (response.status !== 200) throw new Error(`Forge activity request failed (${response.status})`)
-  const parsed = filterForgeItems(JSON.parse(response.body), filterOpts)
-  const tokens = summarizeForgeItems(parsed)
+  const { tokens, ...checkpoint } = await readForgeSnapshot(transport, feeds, previous, signal)
   return {
     fingerprint: sha256(JSON.stringify(tokens)),
     summary: `New ${condition.kind} activity (${tokens.length} tracked)`,
+    ...checkpoint,
   }
 }
 

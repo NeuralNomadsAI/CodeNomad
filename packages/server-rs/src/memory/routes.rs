@@ -4,7 +4,7 @@
 use super::model::{self, Code, MemoryError, Scope, fail};
 use super::service::{self, Target};
 use crate::shared::fastify;
-use crate::{Error, Shared, auth::Principal};
+use crate::{Error, Shared, auth::Principal, opencode::Endpoint};
 use axum::{
     Json,
     body::Bytes,
@@ -302,16 +302,28 @@ fn contract(document: &Value) -> &'static str {
     "supported"
 }
 
-/// Only authoritative answers are retained, per native connection generation.
+/// The endpoint can change before the event bridge advances its generation.
 async fn capability(app: &Shared) -> &'static str {
-    static CACHE: Mutex<Option<(u64, &'static str)>> = Mutex::new(None);
-    let generation = app.inner.lock().unwrap().generation;
-    if let Some((g, v)) = *CACHE.lock().unwrap()
-        && g == generation
-    {
-        return v;
-    }
-    let response = app.native.get("/openapi.json").timeout(Duration::from_secs(5)).send().await;
+    static CACHE: Mutex<Option<(Weak<Endpoint>, u64, &'static str)>> = Mutex::new(None);
+    let Some(endpoint) = app.native.endpoint() else { return "unavailable" };
+    let key = Arc::downgrade(&endpoint);
+    let current = || {
+        let state = app.inner.lock().unwrap();
+        let connection = app.native.guard_current(&endpoint)?;
+        Some((state, connection))
+    };
+    let generation = {
+        let Some((state, _connection)) = current() else { return "unavailable" };
+        if let Some((cached, generation, result)) = CACHE.lock().unwrap().as_ref()
+            && *generation == state.generation
+            && cached.ptr_eq(&key)
+        {
+            return *result;
+        }
+        state.generation
+    };
+    let response =
+        app.native.request_at(&endpoint, Method::GET, "/openapi.json").timeout(Duration::from_secs(5)).send().await;
     let result = match response {
         Ok(r) if r.status() == Status::UNAUTHORIZED || r.status() == Status::FORBIDDEN => "authentication",
         Ok(r) if r.status().is_success() => match crate::opencode::read_json(r, 8 * 1024 * 1024).await {
@@ -321,8 +333,12 @@ async fn capability(app: &Shared) -> &'static str {
         },
         _ => "unavailable",
     };
+    let Some((state, _connection)) = current() else { return "unavailable" };
+    if state.generation != generation {
+        return "unavailable";
+    }
     if matches!(result, "supported" | "unsupported") {
-        *CACHE.lock().unwrap() = Some((generation, result));
+        *CACHE.lock().unwrap() = Some((key, generation, result));
     }
     result
 }
@@ -451,12 +467,7 @@ async fn prepare_with_enabled(app: &Shared, session: &str, enabled: bool) -> Val
     attempt.await.unwrap_or_else(|_: MemoryError| json!({"supported": true, "value": null}))
 }
 
-async fn instruction(
-    app: &Shared,
-    endpoint: &Arc<crate::opencode::Endpoint>,
-    session: &str,
-    value: Option<&str>,
-) -> bool {
+async fn instruction(app: &Shared, endpoint: &Arc<Endpoint>, session: &str, value: Option<&str>) -> bool {
     if !app.native.current(endpoint) {
         return false;
     }

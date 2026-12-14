@@ -1,3 +1,6 @@
+mod pause_activity;
+mod selection_refresh;
+
 use super::{row_activity::task_marks_wanted, *};
 use crate::missions::{child_activity, observation::RowActivity};
 use codenomad_client::missions::{Status, TaskMark, TaskStatus};

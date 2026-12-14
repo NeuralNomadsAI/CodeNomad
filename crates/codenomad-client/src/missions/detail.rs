@@ -184,6 +184,11 @@ pub struct Header {
     pub excerpt: String,
     pub status: Status,
     pub run_state: Option<RunState>,
+    pub graceful_pause: Option<bool>,
+    #[serde(default)]
+    pub stop_pending: bool,
+    #[serde(rename = "runningTaskSessionIDs")]
+    pub running_task_session_ids: Option<Vec<String>>,
     pub revision: u64,
     #[serde(rename = "projectID")]
     pub(super) project: String,
@@ -222,7 +227,11 @@ impl Header {
 
     pub fn autonomy(&self) -> Option<(&str, u64, u64)> {
         let state = self.extra.get("autonomy")?;
-        Some((state["phase"].as_str()?, state["turns"].as_u64()?, state["tokens"].as_u64()?))
+        Some((
+            state["phase"].as_str()?,
+            state["turns"].as_u64()?,
+            state["tokens"].as_u64()?,
+        ))
     }
 
     pub fn project_id(&self) -> &str {
@@ -453,6 +462,19 @@ fn header(page: Verified, mission: &str) -> Result<MapHeader> {
         || root.project != page.project
         || Some(root.revision) != page.revision
         || !panel_id(&root.coordinator_session_id)
+        || root.stop_pending
+            && (root.status != Status::Active
+                || root.run_state != Some(RunState::Paused)
+                || root.graceful_pause == Some(true))
+        || root.running_task_session_ids.as_ref().is_some_and(|ids| {
+            root.graceful_pause != Some(true)
+                || !pins_valid(ids, 128)
+                || ids.iter().any(|id| {
+                    id == "global"
+                        || id == &root.coordinator_session_id
+                        || !crate::history::valid_id(id)
+                })
+        })
         || !(1..=20_000).contains(&units(&root.project_canonical))
         || units(&root.excerpt) > 1004
         || root.title.as_ref().is_some_and(|title| units(title) > 60)

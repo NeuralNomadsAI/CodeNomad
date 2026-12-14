@@ -363,7 +363,9 @@ impl Panel {
                 }
                 Err(error) => {
                     draft.validation_error = Some(error);
-                    if error == "missions.recurrence.profilesRequired" || draft.compare_error() == Some(error) {
+                    if error == "missions.recurrence.profilesRequired"
+                        || draft.compare_error() == Some(error)
+                    {
                         draft.profiles_open = true;
                         self.ensure_one_time_catalog();
                     }

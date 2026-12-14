@@ -11,6 +11,7 @@ import {
   MissionReportOutcomeSchema,
   MissionTemplateIdSchema,
   MissionTriggerV3Schema,
+  publicMission,
 } from "./schema"
 
 export const MISSION_TOOL_NAMESPACE = "mission"
@@ -85,9 +86,9 @@ const TaskInputSchema = Schema.Struct({
 })
 
 const ReportInputSchema = Schema.Struct({
-  waitForChildren: Schema.optionalKey(Schema.Boolean),
   missionID: Schema.optionalKey(Schema.String),
   taskKey: Schema.optionalKey(Schema.String),
+  waitForChildren: Schema.optionalKey(Schema.Boolean),
   outcome: MissionReportOutcomeSchema,
   summary: Schema.String,
   evidence: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -99,6 +100,7 @@ const ReportInputSchema = Schema.Struct({
 const TickInputSchema = Schema.Struct({
   missionID: Schema.String,
   scheduleID: Schema.String,
+  generation: Schema.optionalKey(Schema.Number),
 })
 
 function wrapTool<T>(work: () => Promise<T>): Effect.Effect<Tool.Result, Tool.Error> {
@@ -141,7 +143,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             }
             const resolvedParentID =
               input.parentID !== undefined ? input.parentID : (callerMissionID ?? null)
-            return runtime.createMission({
+            return publicMission(await runtime.createMission({
               ...(input.tokenBudget !== undefined ? { tokenBudget: input.tokenBudget } : {}),
               parentID: resolvedParentID,
               title: input.title,
@@ -152,12 +154,12 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
               ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
               ...(input.sessionID !== undefined ? { sessionID: input.sessionID } : {}),
               ...(input.start !== undefined ? { start: input.start } : {}),
-            })
+            }))
           }
           const targetID = input.missionID ?? callerMissionID
           if (!targetID) throw new Error("missionID is required outside a Mission session")
           if (input.action === "update") {
-            return runtime.updateMission({
+            return publicMission(await runtime.updateMission({
               missionID: targetID,
               ...(input.scheduleEnabled !== undefined ? { scheduleEnabled: input.scheduleEnabled } : {}),
               ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
@@ -168,14 +170,15 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
               ...(input.template !== undefined ? { template: input.template } : {}),
               ...(input.schedules !== undefined ? { schedules: input.schedules } : {}),
               ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
-            })
+            }))
           }
           if (!input.controlAction) {
             throw new Error("tools.mission.manage(control) requires controlAction")
           }
-          return runtime.controlMission(targetID, input.controlAction, {
-            ...(input.deleteSessions !== undefined ? { deleteSessions: input.deleteSessions } : {}),
+          const result = await runtime.controlMission(targetID, input.controlAction, {
+            expectedRevision: input.expectedRevision, deleteSessions: input.deleteSessions,
           })
+          return result.mission ? { ...result, mission: publicMission(result.mission) } : result
         }),
     })
 
@@ -194,7 +197,8 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             const own = (await runtime.readTree(caller.missionID)).mission
             if (own && isBlindMission(own)) throw new Error("tools.mission.read is not available to Compare tasks")
           }
-          return runtime.readTree(input.missionID ?? caller.missionID, toolCtx.sessionID)
+          const result = await runtime.readTree(input.missionID ?? caller.missionID, toolCtx.sessionID)
+          return { ...result, mission: result.mission && publicMission(result.mission), tree: result.tree.map(publicMission) }
         }),
     })
 
@@ -212,7 +216,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
           }
           const missionID = input.missionID ?? caller.missionID
           if (!missionID) throw new Error("missionID is required outside a Mission session")
-          const mission = await runtime.manageTask({
+          const mission = publicMission(await runtime.manageTask({
             missionID,
             action: input.action,
             key: input.key,
@@ -223,7 +227,7 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             ...(input.status !== undefined ? { status: input.status } : {}),
             ...(input.sessionID !== undefined ? { sessionID: input.sessionID } : {}),
             ...(input.summary !== undefined ? { summary: input.summary } : {}),
-          })
+          }))
           // An open task comes back with the text its subagent must receive: role contract, deliverable, safety.
           const node = mission.nodes.find(n => n.kind === "task" && n.key === input.key)
           const open = node && node.status !== "completed" && node.status !== "cancelled" && node.status !== "failed"
@@ -265,6 +269,8 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
               callerSessionID: toolCtx.sessionID,
               missionID: caller.missionID,
               taskKey: caller.taskKey,
+              workerTaskID: caller.taskID,
+              workerOrder: caller.workerOrder,
               outcome: input.outcome,
               summary: input.summary,
               ...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
@@ -284,7 +290,10 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
             ...(input.next !== undefined ? { next: input.next } : {}),
             ...(input.artifact !== undefined ? { artifact: input.artifact } : {}),
           })
-          return input.waitForChildren ? { ...result, waitingForChildren: result.mission.autonomy?.phase === "children" } : result
+          return { ...result, mission: publicMission(result.mission),
+            ...(input.waitForChildren ? { waitingForChildren: result.mission.autonomy
+              ? result.mission.autonomy.phase === "children"
+              : !!result.mission.goal?.childWait && !result.mission.goal.childWait.interrupted } : {}) }
         }),
     })
 
@@ -298,14 +307,9 @@ export function registerMissionsV3Tools(ctx: Plugin.Context, runtime: MissionRun
         codemode: true,
         permission: MISSION_TICK_PERMISSION,
       },
-      execute: (input, toolCtx) =>
-        wrapTool(async () => {
-          const mission = await runtime.store.get(input.missionID)
-          if (!mission || !mission.sessionID || toolCtx.sessionID !== mission.sessionID) {
-            throw new Error("codenomad.mission_tick must run inside the owning Mission session")
-          }
-          return runtime.handleScheduleTick(input.missionID, input.scheduleID)
-        }),
+      execute: (input, toolCtx) => wrapTool(() => runtime.handleScheduleTick(input.missionID, input.scheduleID, {
+        sessionID: toolCtx.sessionID, automation: toolCtx.automation, generation: input.generation,
+      })),
     })
   })
 }

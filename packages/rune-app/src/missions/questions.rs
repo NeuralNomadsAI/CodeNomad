@@ -260,7 +260,12 @@ mod tests {
                 rt.frame(0.02);
             }
             assert_eq!(rt.state.2.len(), 2);
-            assert!(rt.state.0.take_pending_conversation(Some("other")).is_none());
+            assert!(
+                rt.state
+                    .0
+                    .take_pending_conversation(Some("other"))
+                    .is_none()
+            );
             assert_eq!(
                 rt.state.0.take_pending_conversation(Some("helper")),
                 Some((helper.session_id.clone(), Some(helper.clone())))

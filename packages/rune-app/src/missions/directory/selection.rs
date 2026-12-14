@@ -41,11 +41,13 @@ impl Panel {
     }
 
     fn queue_conversation(&mut self) {
-        self.pending_conversation = self.follow_conversation.then(|| super::PendingConversation {
-            epoch: self.navigation_epoch(),
-            ticket: None,
-            question: None,
-        });
+        self.pending_conversation = self
+            .follow_conversation
+            .then(|| super::PendingConversation {
+                epoch: self.navigation_epoch(),
+                ticket: None,
+                question: None,
+            });
         if self.follow_conversation {
             (self.wake)();
         }
@@ -89,7 +91,11 @@ impl Panel {
             self.pending_conversation = None;
             return None;
         }
-        let question = pending.question.as_ref().filter(|q| self.matches_active_question(q)).cloned();
+        let question = pending
+            .question
+            .as_ref()
+            .filter(|q| self.matches_active_question(q))
+            .cloned();
         let id = question
             .as_ref()
             .map(|q| q.session_id.clone())
@@ -289,13 +295,6 @@ impl Panel {
             self.observation.reset();
             self.selected = Some(id.into());
             self.ensure_ancestors_expanded(id);
-            if self
-                .summaries
-                .iter()
-                .any(|row| row.id == id && row.status == Status::Completed)
-            {
-                self.seen_completed.insert(id.to_owned());
-            }
             self.reader.follow_selection(Some(id));
             if self.visible {
                 self.row_activity_due = Some(self.now + 0.5);
@@ -303,6 +302,14 @@ impl Panel {
         } else {
             self.detail.cancel_lookup();
             self.reader.follow_mission_selection(id);
+        }
+        if let Some(row) = self
+            .summaries
+            .iter()
+            .find(|row| row.id == id && row.status == Status::Completed)
+        {
+            self.seen_completed
+                .insert(id.to_owned(), row.finish_sequence);
         }
         self.queue_conversation();
     }

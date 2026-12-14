@@ -16,11 +16,27 @@ pub(super) async fn page(
     view: &str,
     offset: usize,
 ) -> Result<(OpenedWorkspace, Inventory), Error> {
-    let (opened, output) = call_rpc(app, wid, "inventory", json!({ "view": view, "offset": offset }), false).await?;
+    read(app, wid, view, offset, None).await
+}
+
+pub(super) async fn read(
+    app: &App,
+    wid: &str,
+    view: &str,
+    offset: usize,
+    mission: Option<&str>,
+) -> Result<(OpenedWorkspace, Inventory), Error> {
+    let mut input = json!({ "view": view, "offset": offset });
+    if let Some(id) = mission {
+        input["missionID"] = json!(id);
+    }
+    let (opened, output) = call_rpc(app, wid, "inventory", input, false).await?;
     let page: Inventory =
         serde_json::from_value(output).map_err(|_| error(Status::BAD_GATEWAY, "Malformed Mission inventory"))?;
     let remaining = page.total.saturating_sub(offset);
     if page.order.len() != 43
+        || page.missions.len() > 50
+        || mission.is_some_and(|id| page.total > 1 || page.missions.iter().any(|doc| doc["id"] != id))
         || page.missions.len() > remaining
         || (remaining > 0 && page.missions.is_empty())
         || !page.missions.iter().all(|doc| opened.owns_doc(doc))
@@ -30,7 +46,7 @@ pub(super) async fn page(
     Ok((opened, page))
 }
 
-/// Calendar edits and the unpaged HTTP list require a complete, single-revision inventory.
+/// The unpaged HTTP list requires a complete, single-revision inventory.
 pub(super) async fn all(app: &App, wid: &str, view: &str) -> Result<(OpenedWorkspace, Vec<Value>), Error> {
     let (opened, mut current) = page(app, wid, view, 0).await?;
     // Retry only the read, never the mutation whose response we are building.

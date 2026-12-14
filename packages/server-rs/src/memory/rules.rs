@@ -18,6 +18,9 @@ pub fn js_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 /// `duplicate`: exact normalized titles win, then the best Jaccard text match ≥ 0.75.
 /// Refused (`invalid`) when a text needed for the decision cannot be segmented like ICU.
 fn duplicate<'a>(entries: &'a [Entry], content: &Content) -> Result<Option<&'a Entry>> {
+    if entries.is_empty() {
+        return Ok(None);
+    }
     let mut ordered: Vec<&Entry> = entries.iter().collect();
     ordered.sort_by(|a, b| js_cmp(&a.id, &b.id));
     let title = text::normalize_title(&content.title);

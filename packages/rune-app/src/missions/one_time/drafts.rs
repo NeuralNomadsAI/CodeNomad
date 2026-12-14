@@ -216,14 +216,18 @@ impl CreateDraft {
             .and_then(|p| to_wire_profiles(self.template, p))
     }
 
+    fn validated_objective(&self) -> Result<String, &'static str> {
+        let objective = self.objective.text.trim();
+        if objective.is_empty() || objective.encode_utf16().count() > MISSION_OBJECTIVE_MAX {
+            return Err("missions.create.objectivePlaceholder");
+        }
+        Ok(objective.to_owned())
+    }
+
     pub(in crate::missions) fn build_request(
         &mut self,
     ) -> Result<CreateMissionRequest, &'static str> {
-        let objective = self.objective.text.trim().to_owned();
-        let obj_len = objective.chars().count();
-        if obj_len == 0 || obj_len > MISSION_OBJECTIVE_MAX {
-            return Err("missions.create.objectivePlaceholder");
-        }
+        let objective = self.validated_objective()?;
         let title_trimmed = self.title.text.trim();
         let title = if title_trimmed.is_empty() {
             None
@@ -353,6 +357,7 @@ impl EditDraft {
         if let Some(error) = form.compare_error() {
             return Err(error);
         }
+        let objective = form.validated_objective()?;
         let profiles = form.wire_profiles();
         let profiles_changed =
             profiles != self.initial_profiles || form.template != self.initial_template;
@@ -363,7 +368,7 @@ impl EditDraft {
                 .then(|| form.title.text.trim().to_owned()),
             template: profiles_changed.then_some(form.template),
             profiles: profiles_changed.then(|| profiles.clone().unwrap_or_default()),
-            objective: form.objective.text.trim().to_owned(),
+            objective,
             notes: (form.notes.text != self.initial_notes).then(|| form.notes.text.clone()),
             parent_id: None,
             launch: None,

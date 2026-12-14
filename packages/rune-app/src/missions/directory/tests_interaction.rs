@@ -453,7 +453,10 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     rt.pointer_down(ox, oy);
     rt.pointer_up(ox, oy);
     rt.frame(0.02);
-    assert_eq!(rt.state.panel.take_pending_conversation(None), Some(("ses_worker_spec".into(), None)));
+    assert_eq!(
+        rt.state.panel.take_pending_conversation(None),
+        Some(("ses_worker_spec".into(), None))
+    );
     rt.click("mission-task-select-tsk-impl");
     rt.frame(0.02);
     assert!(rt.state.panel.follow_conversation);
@@ -465,19 +468,16 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
         rt.state.panel.take_pending_conversation(None),
         Some(("ses_worker_spec".into(), None))
     );
-    // Reassigning the selected task while its worker is opening invalidates the old target;
-    // retrying at the unchanged epoch re-queues the current worker, while a stale epoch or
-    // superseded navigation ticket disarms the retry.
-    rt.state
-        .panel
-        .retry_followed_conversation((follow_epoch.0 + 1, follow_epoch.1), 7);
-    assert!(rt.state.panel.take_pending_conversation_at(None, Some(7)).is_none());
-    rt.state.panel.retry_followed_conversation(follow_epoch, 7);
-    assert!(rt.state.panel.take_pending_conversation_at(None, Some(8)).is_none());
-    assert!(!rt.state.panel.has_pending_conversation());
-    rt.state.panel.retry_followed_conversation(follow_epoch, 8);
+    // A stale epoch or a superseded navigation ticket disarms the retry.
+    let panel = &mut rt.state.panel;
+    panel.retry_followed_conversation((follow_epoch.0 + 1, follow_epoch.1), 7);
+    assert!(panel.take_pending_conversation_at(None, Some(7)).is_none());
+    panel.retry_followed_conversation(follow_epoch, 7);
+    assert!(panel.take_pending_conversation_at(None, Some(8)).is_none());
+    assert!(!panel.has_pending_conversation());
+    panel.retry_followed_conversation(follow_epoch, 8);
     assert_eq!(
-        rt.state.panel.take_pending_conversation_at(None, Some(8)),
+        panel.take_pending_conversation_at(None, Some(8)),
         Some(("ses_worker_spec".into(), None))
     );
 
@@ -507,10 +507,7 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     rt.pointer_down(rox, roy);
     rt.pointer_up(rox, roy);
     rt.frame(0.02);
-    assert_eq!(
-        rt.state.opened_sessions,
-        vec!["ses_worker_spec"]
-    );
+    assert_eq!(rt.state.opened_sessions, vec!["ses_worker_spec"]);
     assert_eq!(rt.state.panel.navigation_epoch(), epoch_before_hide);
     rt.update(|h, _| h.panel.fixture_set_visible(true));
     rt.frame(0.02);
@@ -595,24 +592,47 @@ fn single_selection_toolbar_handoff_no_scenario_chip_and_task_reader_parity() {
     rt.frame(0.02);
     assert!(!rt.state.panel.has_reader());
 
-    // M2: when a selected task disappears from a complete snapshot, poll() clears selected_task
-    // and returns the toolbar to mission controls instead of leaving it wedged in disabled task mode.
-    rt.state.panel.select_task("msn-1", "tsk-impl", "impl");
-    assert!(rt.state.panel.selected_task.is_some());
-    if let Some(snap) = rt.state.panel.detail.snapshot.as_mut() {
-        let remaining_task: Task = serde_json::from_value(task_with_worker_json).unwrap();
-        snap.tasks = Rc::new(TaskRows::new(vec![remaining_task]));
-        snap.header.tasks.page.total = 1;
-        snap.header.tasks.page.end = 1;
-    }
-    assert!(
-        rt.state.panel.poll(),
-        "poll must report change when clearing a disappeared selected_task"
+    // An in-flight open follows a reassignment of the same task.
+    let panel = &mut rt.state.panel;
+    panel.select_task("msn-1", "tsk-spec", "spec");
+    panel.toggle_conversation();
+    let epoch = panel.navigation_epoch();
+    assert_eq!(
+        panel.take_pending_conversation(None),
+        Some(("ses_worker_spec".into(), None))
     );
-    assert!(
-        rt.state.panel.selected_task.is_none(),
-        "disappeared selected_task must be cleared"
+    let mut reassigned = task_with_worker_json;
+    reassigned["actorSessionId"] = json!("ses_reassigned");
+    let task: Task = serde_json::from_value(reassigned).unwrap();
+    let snap = panel.detail.snapshot.as_mut().unwrap();
+    snap.tasks = Rc::new(TaskRows::new(vec![task]));
+    snap.header.tasks.page.total = 1;
+    snap.header.tasks.page.end = 1;
+    snap.end = 1;
+    panel.observation.fixture_actor("ses_reassigned");
+    assert!(!panel.matches_active_conversation_target("ses_worker_spec"));
+    panel.retry_followed_conversation(epoch, 9);
+    assert_eq!(
+        panel.take_pending_conversation_at(None, Some(9)),
+        Some(("ses_reassigned".into(), None))
     );
+
+    // The replacement is still opening when the selected task disappears.
+    let opening = panel.navigation_epoch();
+    let snap = panel.detail.snapshot.as_mut().unwrap();
+    snap.tasks = Rc::new(TaskRows::new(Vec::new()));
+    snap.header.tasks.page.total = 0;
+    snap.header.tasks.page.end = 0;
+    snap.end = 0;
+    assert!(panel.poll());
+    assert!(panel.selected_task.is_none());
+    assert!(panel.follow_conversation);
+    assert_eq!(
+        panel.selected_conversation().as_deref(),
+        Some("ses_fixture")
+    );
+    panel.retry_followed_conversation(opening, 10);
+    assert!(panel.take_pending_conversation_at(None, Some(10)).is_none());
     rt.frame(0.02);
     let restored_tree = rt.accessibility_json();
     assert!(
