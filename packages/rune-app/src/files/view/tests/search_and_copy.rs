@@ -72,6 +72,10 @@ fn file_search_ctrl_f_steps_matches_and_closes_on_escape() {
         press(&mut rt, Key::Command('f'), primary_mods());
         assert!(rt.state.files.as_ref().unwrap().presentation.source);
         assert!(rt.find("file-search-input").is_some());
+        assert!(
+            rt.find("file-search-count").is_none(),
+            "empty query must omit the match-count status element"
+        );
 
         // Type query and verify 3 case-insensitive matches ("1 / 3").
         rt.paste("alpha");
@@ -84,6 +88,10 @@ fn file_search_ctrl_f_steps_matches_and_closes_on_escape() {
                 .unwrap_or_default()
         };
         assert_eq!(count_text(&rt), "1 / 3");
+        let tree = rt.accessibility_json();
+        let count_node =
+            accessible(&tree, "file-search-count").expect("file-search-count accessible node");
+        assert_eq!(count_node["role"].as_str(), Some("status"));
         let scroll_y = |rt: &Runtime<State>| {
             rt.state
                 .files
@@ -94,6 +102,34 @@ fn file_search_ctrl_f_steps_matches_and_closes_on_escape() {
                 .captured_scroll()[1]
         };
         let initial_y = scroll_y(&rt);
+
+        // Clicking prev/next steps matches while preserving focus in the search input.
+        click(&mut rt, "file-search-next");
+        assert_eq!(count_text(&rt), "2 / 3");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.focused && el.path.contains("file-search-input")),
+            "clicking file-search-next must keep focus in file-search-input"
+        );
+        click(&mut rt, "file-search-prev");
+        assert_eq!(count_text(&rt), "1 / 3");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.focused && el.path.contains("file-search-input")),
+            "clicking file-search-prev must keep focus in file-search-input"
+        );
+
+        // IME preedit suppresses Enter stepping and Escape dismissal.
+        rt.ime(rune::Ime::Preedit("かな".into(), None, Vec::new()));
+        rt.frame(0.02);
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(count_text(&rt), "1 / 3");
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(rt.find("file-search-bar").is_some());
+        rt.ime(rune::Ime::Preedit(String::new(), None, Vec::new()));
+        rt.frame(0.02);
 
         // Enter advances forward and scrolls down to the far match on line 54.
         press(&mut rt, Key::Enter, Mods::default());

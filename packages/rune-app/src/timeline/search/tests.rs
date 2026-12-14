@@ -1278,3 +1278,130 @@ fn history_search_toggle_honors_enter_space_and_ignores_modified_enter() {
         "Enter on history-search-toggle must close search"
     );
 }
+
+#[test]
+fn history_search_nav_keeps_input_focus_and_escape_respects_ime_and_modifiers() {
+    let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "here".into();
+    super::super::observe(&mut s, &crate::transport::Event::Connected(backend));
+    s.transcript_display.timeline.online = true;
+    let mut rt = Runtime::new(s, view, (900.0, 600.0), Env::new(false, 1.0));
+    rt.frame(0.016);
+    rt.update(|s, tx| {
+        let m = state(s);
+        m.open = true;
+        m.text = "needle".into();
+        m.query = TextEdit::new("needle");
+        m.query.focused = true;
+        m.selected = Some(0);
+        m.results = Some(Ranked::Ranked {
+            version: 1,
+            capped: false,
+            examined_before: 0,
+            exclusions: Vec::new(),
+            page: Page {
+                hits: vec![
+                    hit("here", "m-0", Kind::Text, 0),
+                    hit("here", "m-1", Kind::Text, 0),
+                ],
+                cursor: None,
+                scanned: 2,
+                skipped: 0,
+            },
+        });
+        tx.focus_when_shown(FOCUS, true);
+    });
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("history-search-row") && el.role == "search"),
+        "history-search-row must expose the search landmark role"
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.path.contains(FIELD) && el.focused),
+        "history search input should be focused"
+    );
+
+    // Clicking next/prev steps matches without stealing focus from history-search-query.
+    for (btn_key, expected) in [
+        ("history-search-next", Some(1)),
+        ("history-search-prev", Some(0)),
+    ] {
+        let [bx, by, bw, bh] = rt
+            .presented(btn_key)
+            .unwrap_or_else(|| panic!("{btn_key} presented"))
+            .0;
+        rt.pointer_down(bx + bw / 2.0, by + bh / 2.0);
+        rt.pointer_up(bx + bw / 2.0, by + bh / 2.0);
+        rt.frame(0.016);
+        assert_eq!(state(&mut rt.state).selected, expected);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.path.contains(FIELD) && el.focused),
+            "clicking {btn_key} must keep focus in history-search-query"
+        );
+    }
+
+    // Escape during IME preedit must not close history search.
+    rt.ime(rune::Ime::Preedit("かな".into(), None, Vec::new()));
+    rt.frame(0.016);
+    assert!(
+        state(&mut rt.state).query.is_composing(),
+        "history search input must be composing during IME preedit"
+    );
+    let plain_escape = KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    };
+    rt.key(plain_escape.clone());
+    rt.key_up(plain_escape.clone());
+    rt.frame(0.016);
+    assert!(
+        is_open(&rt.state),
+        "Escape during IME preedit must not close history search"
+    );
+
+    rt.ime(rune::Ime::Preedit(String::new(), None, Vec::new()));
+    rt.frame(0.016);
+    assert!(
+        !state(&mut rt.state).query.is_composing(),
+        "empty preedit must leave composition"
+    );
+
+    // Modified Escape must not close history search; re-focus before testing plain Escape
+    // because unhandled Escape blurs the underlying TextEdit.
+    let ctrl_escape = KeyEvent {
+        key: Key::Escape,
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    };
+    rt.key(ctrl_escape.clone());
+    rt.key_up(ctrl_escape);
+    rt.frame(0.016);
+    assert!(
+        is_open(&rt.state),
+        "Ctrl+Escape must not close history search"
+    );
+
+    rt.update(|s, tx| {
+        state(s).query.focused = true;
+        tx.focus_when_shown(FOCUS, true);
+    });
+    rt.frame(0.016);
+    rt.key(plain_escape.clone());
+    rt.key_up(plain_escape);
+    rt.frame(0.016);
+    assert!(
+        !is_open(&rt.state),
+        "plain Escape must close history search"
+    );
+}
