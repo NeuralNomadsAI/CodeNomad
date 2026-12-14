@@ -17,10 +17,13 @@ pub(super) const PART_LIMIT: usize = 1000;
 mod context;
 #[cfg(test)]
 mod first_frame_tests;
+mod row_estimates;
 #[cfg(test)]
 mod shell_tests;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use row_estimates::{row_has_visible_content, tail_start_for_visible_rows};
 
 #[cfg(feature = "test-support")]
 pub(crate) fn load_scene(s: &mut State) {
@@ -58,68 +61,6 @@ pub(super) fn paints_row(s: &State, index: usize) -> bool {
 
 pub(super) fn paints_message(s: &State, row: &crate::Message) -> bool {
     !is_hidden_control_row(row) && super::anchors::context_visible(s, &row.role)
-}
-
-/// True when `row` paints at least one visible block under the active Message content filter.
-pub(crate) fn row_has_visible_content(s: &State, row: &crate::Message) -> bool {
-    if !paints_message(s, row) {
-        return false;
-    }
-    match row.role.as_str() {
-        "user" | "compaction" | "system" => true,
-        "shell" => {
-            row.parts.iter().any(|part| matches!(part, Part::Shell(_)))
-                || tools::shell_fallback(row).is_some()
-        }
-        _ => {
-            let parts = row.display_parts();
-            if parts.is_empty() {
-                return !row.body.trim().is_empty();
-            }
-            if parts.len() > PART_LIMIT {
-                return true;
-            }
-            let (head, tail) = part_window(parts.len(), super::anchors::steps(s, &row.id));
-            let show_reasoning = super::anchors::reasoning_visible(s);
-            parts.iter().enumerate().any(|(i, part)| {
-                if !(i < head || i >= tail) {
-                    return false;
-                }
-                match part {
-                    Part::Text(body) => !body.text.trim().is_empty(),
-                    Part::Skill(_) | Part::File(_) => true,
-                    Part::Tool(tool) => tools::visible(s, &row.id, tool),
-                    Part::Reasoning(fragment) => show_reasoning && fragment.visible(),
-                    Part::SubagentReport(_)
-                    | Part::System(_)
-                    | Part::Shell(_)
-                    | Part::PriorUsage(_) => false,
-                }
-            })
-        }
-    }
-}
-
-/// Returns the start index in `rows` whose suffix contains at least `target_visible` rows that
-/// actually paint under the active Message content filter (or `0` if fewer exist).
-pub(crate) fn tail_start_for_visible_rows(
-    s: &State,
-    rows: &[crate::history::Row],
-    target_visible: usize,
-) -> usize {
-    if target_visible == 0 || rows.len() <= target_visible {
-        return 0;
-    }
-    let mut visible = 0usize;
-    for (index, row) in rows.iter().enumerate().rev() {
-        if row_has_visible_content(s, row) {
-            visible += 1;
-            if visible >= target_visible {
-                return index;
-            }
-        }
-    }
-    0
 }
 
 pub(super) fn paints_part(s: &State, row: usize, part: usize) -> bool {
@@ -504,7 +445,17 @@ pub fn rows(s: &State, touch: bool) -> El {
     let queued = (!queued.is_empty()).then(|| std::rc::Rc::new(queued));
     let queued_index = move |i| queued.as_deref().map_or(&[][..], Vec::as_slice)[i - committed];
     let queued_row = queued_index.clone();
-    transcript::message_rows_with_mode(
+    let row_keys_ver = s.transcript_display.row_keys_version(
+        s.revision,
+        visible.len(),
+        pending.len(),
+        &s.input_scope,
+    );
+    let estimates_version =
+        row_estimates::estimates_version(s, row_keys_ver, groups.waiting_fingerprint);
+    let groups_est = groups.clone();
+    let group_memo = std::cell::RefCell::new(row_estimates::GroupExpansionMemo::default());
+    transcript::message_rows_with_estimates(
         count,
         estimated_height,
         instant,
@@ -518,6 +469,16 @@ pub fn rows(s: &State, touch: bool) -> El {
                     .into()
             }
         },
+        move |s: &State, i| {
+            let mut memo = group_memo.borrow_mut();
+            (i < committed)
+                .then(|| s.messages.get(i))
+                .flatten()
+                .and_then(|row| {
+                    row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo)
+                })
+        },
+        estimates_version,
         move |s: &State, i| {
             crate::strings::with_locale(locale, || {
                 if i < committed {
@@ -539,12 +500,7 @@ pub fn rows(s: &State, touch: bool) -> El {
     )
     .key("rows")
     .virtual_rows_version((
-        s.transcript_display.row_keys_version(
-            s.revision,
-            visible.len(),
-            pending.len(),
-            &s.input_scope,
-        ),
+        row_keys_ver,
         touch,
         (!pending.is_empty()).then(|| (super::queue::available(s), super::queue::can_edit(s))),
     ))
@@ -571,7 +527,11 @@ pub fn rows_for_preview(
         .map(|r| std::sync::Arc::as_ptr(r) as usize);
     let session_id = backend.session.clone();
     let owned_backend = backend.clone();
-    transcript::message_rows_with_mode(
+    let estimates_version =
+        row_estimates::preview_estimates_version(s, session_id.clone(), count, first_ptr, last_ptr);
+    let groups_est = groups.clone();
+    let group_memo = std::cell::RefCell::new(row_estimates::GroupExpansionMemo::default());
+    transcript::message_rows_with_estimates(
         count,
         estimated_height,
         true,
@@ -581,6 +541,15 @@ pub fn rows_for_preview(
                 .map_or("", |row| row.id.as_str())
                 .into()
         },
+        move |s: &State, i| {
+            let mut memo = group_memo.borrow_mut();
+            crate::launcher::pending_warm_preview(s)
+                .and_then(|(snap, _)| snap.messages.get(i))
+                .and_then(|row| {
+                    row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo)
+                })
+        },
+        estimates_version,
         move |s: &State, i| {
             crate::strings::with_locale(locale, || {
                 let Some((snap, _)) = crate::launcher::pending_warm_preview(s) else {
