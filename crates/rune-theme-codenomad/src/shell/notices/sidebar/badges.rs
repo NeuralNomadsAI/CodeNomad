@@ -1,7 +1,6 @@
 use crate::{
     chip::{Chip, ChipTone},
     layout,
-    palettes::mix_oklab_color,
     shell::icons,
     status_dot::StatusDot,
     tokens,
@@ -60,27 +59,13 @@ pub fn session_status_pill<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let (fg, bg) = kind.colors(t);
-    // Resolve the tint once so selection and floating panels cannot change the fill under the text.
-    let bg = mix_oklab_color(bg.alpha(1.0), bg.a, t.color("surface-secondary"));
-    let hover = if on_clear.is_some() {
-        mix_oklab_color(fg, 0.22, t.color("surface-hover"))
-    } else {
-        bg
-    };
-    let candidates = [fg, t.color("text-primary")];
-    let ink = layout::readable_on(hover, &candidates);
-    let (ink, hover) = if layout::contrast_ratio(ink, bg) >= 4.5 {
-        (ink, hover)
-    } else {
-        (layout::readable_on(bg, &candidates), bg)
-    };
     let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
     let font = TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
     let mut chip = Chip::new(label)
         .key(key)
         .tone(ChipTone::Custom {
             bg,
-            fg: ink,
+            fg,
             border: Some(fg.alpha(0.28)),
         })
         .min_height(19.0)
@@ -99,7 +84,7 @@ pub fn session_status_pill<S: 'static>(
         chip.build_button(
             clear_aria.unwrap_or(label),
             false,
-            Some(hover),
+            Some(fg.alpha(0.22)),
             true,
             move |s, tx| clear(s, tx),
         )
