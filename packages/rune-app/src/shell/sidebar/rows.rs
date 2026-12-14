@@ -47,6 +47,7 @@ pub(super) fn session_list_items(
     labels: Rc<RowLabels>,
     title: &str,
     render_locale: &'static str,
+    width: f32,
     touch: bool,
     rtl: bool,
     compact_actions: bool,
@@ -306,8 +307,15 @@ pub(super) fn session_list_items(
             });
             let arch_disabled = session_actions::archive_disabled(s, &id);
             let del_disabled = session_actions::delete_disabled(s, &id);
-            let row_compact_desktop =
-                !compact_actions && (status_pill.is_some() || archived_pill.is_some());
+            let row_compact_desktop = !compact_actions
+                && super::row_uses_compact_desktop_trigger(
+                    width,
+                    title,
+                    entry.depth,
+                    l.show_search,
+                    expander.is_some(),
+                    status_pill.is_some() || archived_pill.is_some(),
+                );
             let row_compact_actions = compact_actions || row_compact_desktop;
             let (inline_actions, overflow_trigger) = if row_compact_actions {
                 let menu = build_session_menu(
@@ -558,10 +566,21 @@ pub(super) fn session_list_items(
             {
                 slots.push((RowFocus::Status, format!("session-status-{current_id}")));
             }
-            if compact_actions
-                || badge_info.is_some()
-                || session_actions::is_archived(s, current_id)
-            {
+            let nav_title = if entry.title.is_empty() {
+                nav_labels.untitled
+            } else {
+                entry.title.as_str()
+            };
+            let nav_compact_desktop = !compact_actions
+                && super::row_uses_compact_desktop_trigger(
+                    width,
+                    nav_title,
+                    entry.depth,
+                    s.screen.launcher().is_some_and(|l| l.show_search),
+                    entry.has_children || any_has_children,
+                    badge_info.is_some() || session_actions::is_archived(s, current_id),
+                );
+            if compact_actions || nav_compact_desktop {
                 slots.push((
                     RowFocus::Overflow,
                     format!("session-actions-{current_id}:trigger"),

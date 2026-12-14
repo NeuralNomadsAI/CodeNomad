@@ -184,11 +184,13 @@ pub fn view(
     // during layout after `strings::with_locale` restores the thread-local locale.
     let labels = Rc::new(RowLabels::resolve());
     let any_clearable = workspace::active_has_clearable_badges(s);
+    let any_has_children = rows.iter().any(|r| r.has_children);
     let items = session_list_items(
         rows.clone(),
         labels.clone(),
         title,
         render_locale,
+        width,
         touch,
         rtl,
         compact_actions,
@@ -322,8 +324,21 @@ pub fn view(
         .filter(|(_, _, row_compact_desktop)| compact_actions || *row_compact_desktop)
         .and_then(|(id, _, row_compact_desktop)| {
             rows.iter().find(|entry| entry.id == *id).and_then(|entry| {
-                let row_has_compact_trigger =
-                    compact_actions || super::row_has_compact_desktop_trigger(s, &entry.id);
+                let display_label = if entry.title.is_empty() {
+                    labels.untitled
+                } else {
+                    entry.title.as_str()
+                };
+                let row_has_compact_trigger = compact_actions
+                    || super::row_uses_compact_desktop_trigger(
+                        width,
+                        display_label,
+                        entry.depth,
+                        l.show_search,
+                        entry.has_children || any_has_children,
+                        super::badges::row_has_badge(s, &entry.id)
+                            || session_actions::is_archived(s, &entry.id),
+                    );
                 row_has_compact_trigger.then_some((entry, *row_compact_desktop))
             })
         })

@@ -454,7 +454,7 @@ fn hash_remote_search(
     hasher.finish()
 }
 
-fn visible_rows(s: &State, l: &launcher::Launcher) -> (Rc<Vec<VisibleRow>>, usize) {
+pub(super) fn visible_rows(s: &State, l: &launcher::Launcher) -> (Rc<Vec<VisibleRow>>, usize) {
     let worktree_options = if l.show_search {
         worktree_filter_options(s)
     } else {

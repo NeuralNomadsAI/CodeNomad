@@ -525,3 +525,102 @@ fn first_click_on_right_half_of_unhovered_row_switches_session_during_redraw() {
         "first click on right half of unhovered row must immediately trigger session switch"
     );
 }
+
+#[test]
+fn long_title_desktop_row_folds_actions_into_overflow_menu_instead_of_overlapping_text() {
+    let mut s = ready_project_state();
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = project.id.clone();
+    backend.session = "ses_short".into();
+    workspace::bound(&mut s, &backend);
+    {
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(backend);
+        l.sessions = vec![
+            Session {
+                id: "ses_short".into(),
+                title: "Short".into(),
+            },
+            Session {
+                id: "ses_long".into(),
+                title: "Assemblage Missions · Fin du travail pendant la confirmation".into(),
+            },
+        ];
+    }
+
+    let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    // 1. Short title fits inline actions on hover.
+    let short_row = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("session-row-ses_short"))
+        .expect("short row")
+        .rect;
+    rt.pointer_move(
+        short_row[0] + short_row[2] * 0.5,
+        short_row[1] + short_row[3] * 0.5,
+    );
+    settle(&mut rt);
+    assert!(
+        rt.find("session-rename-ses_short").is_some(),
+        "short title row must show inline actions on hover"
+    );
+    assert!(
+        rt.find("session-actions-ses_short:trigger").is_none(),
+        "short title row must not collapse to overflow menu when inline actions fit"
+    );
+
+    // 2. Long title does not fit inline actions beside the title -> folds into `…` menu trigger.
+    let long_row = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("session-row-ses_long"))
+        .expect("long row")
+        .rect;
+    rt.pointer_move(
+        long_row[0] + long_row[2] * 0.5,
+        long_row[1] + long_row[3] * 0.5,
+    );
+    settle(&mut rt);
+    assert!(
+        rt.find("session-rename-ses_long").is_none(),
+        "long title row must not paint inline actions over the title text"
+    );
+    let (tx, ty) = rt
+        .find("session-actions-ses_long:trigger")
+        .expect("long title row must expose compact overflow trigger on hover");
+
+    // 3. Clicking `…` opens the action menu and poll_session_menu keeps it open.
+    rt.pointer_move(tx, ty);
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    settle(&mut rt);
+    rt.update(|s, tx| {
+        let _ = crate::launcher::poll_session_menu(s, tx);
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find("session-actions-ses_long:menu").is_some(),
+        "compact overflow menu must stay open across poll_session_menu for long-title rows"
+    );
+
+    // 4. Keyboard Right arrow from the long row focuses the `…` trigger instead of missing inline buttons.
+    rt.update(|_, tx| tx.focus("session-ses_long", true));
+    settle(&mut rt);
+    let right = rune::KeyEvent {
+        key: rune::Key::Right,
+        mods: rune::Mods::default(),
+    };
+    rt.key(right.clone());
+    settle(&mut rt);
+    rt.key_up(right);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.focused && el.key.as_deref() == Some("session-actions-ses_long:trigger")),
+        "Right arrow on a long-title row must focus the compact overflow trigger"
+    );
+}
