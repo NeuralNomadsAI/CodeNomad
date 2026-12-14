@@ -246,6 +246,43 @@ impl Drop for TempDir {
     }
 }
 
+#[test]
+fn superseded_save_leaves_the_new_draft_eligible_and_a_frozen_exit_unconfirmed() {
+    let root = TempDir::new();
+    let store = crate::platform::block_on(Store::open(root.0.join("rune"))).unwrap();
+    let mut state = Persistence::new();
+    state.store = Some(store.clone());
+    let mut snapshot = Snapshot {
+        revision: 1,
+        saved_at: 1,
+        panel_widths: [None; 2],
+        file_wrap: None,
+        tabs: vec![super::super::Tab::Blank],
+        active: Some(0),
+    };
+    // The newer edit is already staged before the background writer takes its lock.
+    store.stage(b"newer", &[]);
+    let (wake, done) = completion_signal();
+    state.start_save(&snapshot, wake);
+    done.recv_timeout(Duration::from_secs(3)).unwrap();
+    let mut rt = rune::Runtime::new(
+        state,
+        |_, _| rune::el(),
+        (100.0, 100.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(|p, tx| {
+        assert!(p.poll_save_ready(1, 1.0, tx));
+        assert!(p.poll_save_ready(2, 1.0, tx));
+        assert_eq!(p.saved, 0);
+    });
+    snapshot.revision = 2;
+    store.begin_startup_mutation();
+    assert!(!rt.state.flush(&snapshot));
+    assert_eq!(rt.state.saved, 0);
+    assert!(crate::platform::block_on(store.load()).unwrap().is_none());
+}
+
 #[cfg(not(mobile))]
 #[test]
 fn audit_host_final_policy_repair_reloads_before_blank_window_can_flush() {
@@ -575,6 +612,7 @@ fn web_pagehide_keeps_records_when_session_storage_quota_fails_after_clear() {
     let release = depart_web_state(
         &mut quota_store,
         WebDepartInput {
+            retain_records: false,
             frozen: false,
             restore: RestoreMode::Enabled,
             snapshot_suppressed: true,
@@ -592,6 +630,7 @@ fn web_pagehide_keeps_records_when_session_storage_quota_fails_after_clear() {
     assert!(!depart_web_state(
         &mut oversized_store,
         WebDepartInput {
+            retain_records: false,
             frozen: false,
             restore: RestoreMode::Enabled,
             snapshot_suppressed: true,
@@ -607,6 +646,7 @@ fn web_pagehide_keeps_records_when_session_storage_quota_fails_after_clear() {
     assert!(!depart_web_state(
         &mut invalid_utf8_store,
         WebDepartInput {
+            retain_records: false,
             frozen: false,
             restore: RestoreMode::Enabled,
             snapshot_suppressed: true,
@@ -622,6 +662,7 @@ fn web_pagehide_keeps_records_when_session_storage_quota_fails_after_clear() {
     assert!(!depart_web_state(
         &mut borrow_failed_store,
         WebDepartInput {
+            retain_records: false,
             frozen: false,
             restore: RestoreMode::Enabled,
             snapshot_suppressed: true,
@@ -638,6 +679,7 @@ fn web_pagehide_keeps_records_when_session_storage_quota_fails_after_clear() {
     assert!(depart_web_state(
         &mut ok_clear_store,
         WebDepartInput {
+            retain_records: false,
             frozen: false,
             restore: RestoreMode::Enabled,
             snapshot_suppressed: true,
@@ -663,6 +705,7 @@ fn web_pagehide_keeps_records_when_session_storage_quota_fails_after_clear() {
     assert!(!depart_web_state(
         &mut normal_quota_store,
         WebDepartInput {
+            retain_records: false,
             frozen: false,
             restore: RestoreMode::Enabled,
             snapshot_suppressed: false,
@@ -683,6 +726,7 @@ fn web_pagehide_keeps_records_when_session_storage_quota_fails_after_clear() {
     assert!(depart_web_state(
         &mut normal_ok_store,
         WebDepartInput {
+            retain_records: false,
             frozen: false,
             restore: RestoreMode::Enabled,
             snapshot_suppressed: false,
@@ -697,11 +741,30 @@ fn web_pagehide_keeps_records_when_session_storage_quota_fails_after_clear() {
         Some("1")
     );
 
+    // A partial checkpoint still saves recoverable data, without marking the records released.
+    let mut partial = MemoryWebStorage::default();
+    assert!(!depart_web_state(
+        &mut partial,
+        WebDepartInput {
+            retain_records: true,
+            frozen: false,
+            restore: RestoreMode::Enabled,
+            snapshot_suppressed: false,
+            snapshot: Some(b"recoverable"),
+            pending_file_drafts: Some(None),
+            max_file_draft_bytes: 256 * 1024,
+            keys: test_web_keys(),
+        },
+    ));
+    assert_eq!(partial.items["state"], "recoverable");
+    assert!(!partial.items.contains_key("released"));
+
     // Frozen or Unknown restore keeps records without touching storage; Disabled releases cleanly.
     let mut frozen_store = MemoryWebStorage::default();
     assert!(!depart_web_state(
         &mut frozen_store,
         WebDepartInput {
+            retain_records: false,
             frozen: true,
             restore: RestoreMode::Enabled,
             snapshot_suppressed: true,
@@ -717,6 +780,7 @@ fn web_pagehide_keeps_records_when_session_storage_quota_fails_after_clear() {
     assert!(depart_web_state(
         &mut disabled_store,
         WebDepartInput {
+            retain_records: false,
             frozen: false,
             restore: RestoreMode::Disabled,
             snapshot_suppressed: false,
