@@ -258,7 +258,7 @@ fn selected_mission_saves_recorded_fields_and_reconciles_a_lost_acknowledgement(
     assert_eq!(records[0]["objective"], objective);
     assert_eq!(records[0]["notes"], notes);
     assert_eq!(records[0]["template"], "debug");
-    assert!(records[0].get("taskMode").is_none());
+    assert_eq!(records[0]["taskMode"], "independent");
     assert_eq!(records[0]["profiles"]["coordinator"]["agent"], "build");
     write
         .reply(503, json!({"error":"lost acknowledgement"}))
