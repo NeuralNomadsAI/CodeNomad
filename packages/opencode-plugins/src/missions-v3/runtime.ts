@@ -24,7 +24,7 @@ import {
   assertControlReady, assertNoPendingStop, childWaitChanged, deferForTree, withGoalControl,
   withMissionDeletion, withMissionLifecycleLock, withMissionTreeControl, type TreeReplay,
 } from "./runtime-locks"
-import { pauseMissionTree } from "./runtime-pause"
+import { pauseAutonomousTree, pauseBudgetMission, pauseMissionTree } from "./runtime-pause"
 import { DEFAULT_RECONCILE_UNAVAILABLE_RETRIES, MissionReconciler } from "./runtime-reconcile"
 import {
   deliverLaunch, isShellPass, launchBudgetSpent, nextPassPlan, runScheduleTick,
@@ -98,10 +98,13 @@ export class MissionRuntimeV3 {
     this.native = new MissionNativeBridge(ctx, store, this.now, this.signal)
     const committed = store.withReadRetry()
     this.autonomy = new MissionAutonomy(ctx, committed, this.native, this.now, (doc, before) => this.emit(doc, before),
-      (id, expectedRevision) => pauseMissionTree({
-        ...this.controlContext, store: committed,
-        syncParentNode: (doc, ts) => this.syncParentNode(doc, ts, { committed: true, store: committed }),
-      }, id, expectedRevision, false, this.now()),
+      {
+        tree: doc => this.pauseAutonomousTree(doc),
+        budget: doc => pauseBudgetMission({
+          ...this.controlContext, store: committed,
+          syncParentNode: (child, ts) => this.syncParentNode(child, ts, { committed: true, store: committed }),
+        }, doc, this.now, () => this.isAborted()),
+      },
       (child, summary, check) => this.syncParentNode(child, this.now(), {
         committed: true, store: check ? committed.withReadRetry(2) : committed,
         summary, registered: check?.remaining, inline: check?.inline,
@@ -176,6 +179,7 @@ export class MissionRuntimeV3 {
         this.updateParentNode(child, ts, change, replay, store, passSummary),
       deliverOpening: launch => this.deliverOpening(launch),
       controlMission: (id, action, opts) => this.controlMission(id, action, opts),
+      pauseAutonomousTree: doc => this.pauseAutonomousTree(doc),
     })
   }
 
@@ -684,6 +688,14 @@ export class MissionRuntimeV3 {
 
   private get controlContext() {
     return { ...this.passContext, disarm: (id: string) => { this.armedInThisProcess.delete(id) } }
+  }
+
+  private pauseAutonomousTree(paused: MissionDocV3) {
+    const committed = this.store.withReadRetry()
+    return pauseAutonomousTree({
+      ...this.controlContext, store: committed,
+      syncParentNode: (doc, ts) => this.syncParentNode(doc, ts, { committed: true, store: committed }),
+    }, paused, this.now, () => this.isAborted())
   }
 
   private get passContext() {

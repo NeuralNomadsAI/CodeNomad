@@ -207,6 +207,7 @@ export class MissionAutonomy {
     opening?: { owner: MissionDocV3; messageID: string }
   }>()
   private readonly watchedTurns = new Map<string, Pick<Autonomy, "since" | "turns" | "retryAt">>()
+  private readonly pendingChecks = new Map<string, Set<Promise<unknown>>>()
 
   constructor(
     private readonly ctx: Plugin.Context,
@@ -214,7 +215,7 @@ export class MissionAutonomy {
     private readonly native: MissionNativeBridge,
     private readonly now: () => number,
     private readonly emit: (doc: MissionDocV3, before?: MissionDocV3) => void,
-    private readonly pauseTree: (id: string, expectedRevision?: number) => Promise<unknown>,
+    private readonly pause: { tree: (doc: MissionDocV3) => Promise<unknown>; budget: (doc: MissionDocV3) => Promise<unknown> },
     private readonly syncParent: (child: MissionDocV3, summary?: string, check?: { remaining: boolean; inline: boolean }) => Promise<void>,
     private readonly watchBusy: (doc: MissionDocV3, busyAt: number) => void,
     private readonly signal?: AbortSignal,
@@ -222,10 +223,7 @@ export class MissionAutonomy {
   ) {
     signal?.addEventListener("abort", () => {
       for (const timer of this.timers.values()) clearTimeout(timer)
-      this.timers.clear()
-      this.owners.clear()
-      this.accounts.clear()
-      this.watchedTurns.clear()
+      for (const map of [this.timers, this.owners, this.accounts, this.watchedTurns, this.pendingChecks]) map.clear()
     }, { once: true })
   }
 
@@ -237,7 +235,7 @@ export class MissionAutonomy {
     while (node && !visited.has(node.id)) {
       visited.add(node.id)
       if (withPendingUsage(this.store.projectToken, node).autonomy?.phase === "budget") {
-        if (node.autonomy?.phase !== "budget") void this.pauseBudget(node)
+        if (node.autonomy?.phase !== "budget") void this.pause.budget(node)
         throw new MissionBudgetExhausted("Mission token budget exhausted")
       }
       if (node.autonomy && node.status === "running") accounts.set(node.id, activeRun(node)?.id)
@@ -304,7 +302,7 @@ export class MissionAutonomy {
     this.emit(updated, doc)
     if (status === "paused" && updated.nodes.some(n => n.kind === "mission")) {
       // The caller holds this Mission's lock. Descendant controls may call back into it.
-      void this.pauseTree(updated.id).catch(error => console.warn("Mission pause cascade failed", error))
+      void this.pause.tree(updated).catch(error => console.warn("Mission pause cascade failed", error))
     }
     if (updated.parentID && status === "paused") await this.syncParent(updated)
     return updated
@@ -427,19 +425,32 @@ export class MissionAutonomy {
     return this.save(doc, { ...working, phase: "working", since, turns, sharedBusyAt }, doc.status, "retry")
   }
 
-  private async canAdvance(child: MissionDocV3, status: string, newWait = false) {
+  private async canAdvance(parentID: string, child: MissionDocV3, status: string, newWait = false) {
     // A published failure releases the current wait. A later request can
     // discover a registration that has become visible again.
-    const reopen = newWait && status === "failed" && firstLaunchStatus(child) === "ready"
+    const key = `${parentID}:${child.id}`, pendingDeferred = !newWait && (this.pendingChecks.get(key)?.size ?? 0) > 0
+    const reopen = (newWait || pendingDeferred) && status === "failed" && firstLaunchStatus(child) === "ready"
     if (!reopen && !["pending", "ready", "running"].includes(status)) return false
-    if (child.status === "idle") return this.native.hasFutureLaunch(child, async (checked, remaining, deferred) => {
-      if (checked !== child) this.emit(checked)
-      const projected = firstLaunchStatus(checked, remaining)
-      if (projected && projected !== status) await this.syncParent(checked, undefined, { remaining, inline: !deferred })
-      else if (checked !== child && !remaining) {
-        await this.syncParent({ ...checked, status: lastPassOutcome(checked) ?? "failed" }, undefined, { remaining, inline: !deferred })
-      }
-    })
+    if (child.status === "idle") {
+      if (pendingDeferred) return true
+      let confirmed = false, release: (() => void) | undefined
+      return this.native.hasFutureLaunch(child, async (checked, remaining, deferred) => {
+        if (deferred) release?.()
+        confirmed = remaining
+        if (checked !== child) this.emit(checked)
+        const projected = firstLaunchStatus(checked, remaining)
+        if (projected && projected !== status && !(status === "pending" && projected === "ready")) {
+          await this.syncParent(checked, undefined, { remaining, inline: !deferred })
+        } else if (checked !== child && !remaining) {
+          await this.syncParent({ ...checked, status: lastPassOutcome(checked) ?? "failed" }, undefined, { remaining, inline: !deferred })
+        }
+      }, false, reopen ? done => {
+        const set = this.pendingChecks.get(key) ?? new Set<Promise<unknown>>()
+        this.pendingChecks.set(key, set.add(done))
+        release = () => { if (set.delete(done) && !set.size) this.pendingChecks.delete(key) }
+        void done.finally(() => { release?.(); if (!confirmed && !this.signal?.aborted) void this.childChanged(parentID).catch(() => undefined) })
+      } : undefined)
+    }
     if (child.status !== "running") return false
     if (activeRun(child)?.shell) return isRunningShellPass(child) || this.native.hasFutureLaunch(child)
     if (child.autonomy) return true
@@ -464,7 +475,7 @@ export class MissionAutonomy {
     for (const n of doc.nodes) {
       if (n.kind !== "mission") continue
       const child = await this.store.get(n.childMissionID)
-      if (child?.parentID === doc.id && child.sessionID === n.sessionID && await this.canAdvance(child, n.status, true)) {
+      if (child?.parentID === doc.id && child.sessionID === n.sessionID && await this.canAdvance(doc.id, child, n.status, true)) {
         waiting.push(child.id)
       }
     }
@@ -573,7 +584,7 @@ export class MissionAutonomy {
     for (const id of doc.autonomy!.waiting ?? []) {
       const child = await this.store.get(id)
       const node = doc.nodes.find(n => n.kind === "mission" && n.childMissionID === id)
-      if (child?.parentID === doc.id && node && child.sessionID === node.sessionID && await this.canAdvance(child, node.status)) continue
+      if (child?.parentID === doc.id && node && child.sessionID === node.sessionID && await this.canAdvance(doc.id, child, node.status)) continue
       released = true
       break
     }
@@ -665,7 +676,7 @@ export class MissionAutonomy {
       const opening = binding?.opening && checked?.busyAt !== undefined
         ? { ...binding.opening, busyAt: checked.busyAt } : undefined
       const exhausted = await this.charge(sid, accounts, !!binding, created, tokens, cost, opening)
-      for (const doc of exhausted) await this.pauseBudget(doc)
+      for (const doc of exhausted) await this.pause.budget(doc)
     })
     return this.trackEvent({ project: this.store.projectToken, sessionID: sid, created, accounts, done })
   }
@@ -733,25 +744,13 @@ export class MissionAutonomy {
     return exhausted
   }
 
-  private async pauseBudget(doc: MissionDocV3) {
-    try {
-      // Pausing a child can update its parent's link before its own pause.
-      const current = await this.store.get(doc.id)
-      if (current?.status !== "running" || current.sessionID !== doc.sessionID || activeRun(current)?.id !== activeRun(doc)?.id
-        || withPendingUsage(this.store.projectToken, current).autonomy?.phase !== "budget") return
-      await this.pauseTree(doc.id, current.revision)
-    } catch (error) {
-      console.warn("Mission budget pause failed", error)
-    }
-  }
-
   private async beforeDecision(doc: MissionDocV3) {
     // A child's budget pause can publish its link inside this same FIFO.
     // Only a later independent wake may retry an unresolved charge.
     if (this.pendingEvent(doc)) return
     const current = await this.recoverUsage(doc).catch(() => undefined)
     if (current?.status !== "running" || current.autonomy?.attempts !== doc.autonomy?.attempts) return
-    if (current.autonomy?.phase === "budget") return void this.pauseBudget(current)
+    if (current.autonomy?.phase === "budget") return void this.pause.budget(current)
     return current
   }
 
@@ -761,7 +760,7 @@ export class MissionAutonomy {
     const current = withPendingUsage(this.store.projectToken, doc)
     if (current.autonomy?.phase !== "budget") return current
     // The tree control needs the lifecycle lock held by this decision.
-    void this.pauseBudget(current)
+    void this.pause.budget(current)
   }
 
   // Called with this Mission's lifecycle lock, including on a peer's startup.

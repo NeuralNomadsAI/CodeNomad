@@ -173,11 +173,16 @@ export class MissionScheduleSync {
 
   async hasFutureLaunch(
     child: MissionDocV3, onChecked?: (doc: MissionDocV3, remaining: boolean, deferred: boolean) => Promise<void>, locked = false,
+    onDeferred?: (done: Promise<unknown>) => void,
   ) {
     if (!child.sessionID) return false
     const project = this.store.projectToken
     const plan = this.launchCheck(child)
-    if (!plan.check.length || (plan.available && !onChecked)) return plan.available
+    if (!plan.check.length) {
+      if (onChecked) await onChecked(child, plan.available, false)
+      return plan.available
+    }
+    if (plan.available && !onChecked) return true
     const deferred = !!onChecked && !locked && (lifecycleBusy(project, child.id) || isPausing(project, child.id))
     const inspect = async () => {
       const { remaining, elapsed } = await this.inspectLaunches(child, plan)
@@ -204,8 +209,9 @@ export class MissionScheduleSync {
       return inspect()
     }
     if (deferred) {
-      void setImmediate().then(() => !this.signal?.aborted && withMissionLifecycleLock(project, child.id, current, "after-control"))
+      const done = setImmediate().then(() => !this.signal?.aborted && withMissionLifecycleLock(project, child.id, current, "after-control"))
         .catch(() => undefined)
+      onDeferred?.(done)
       return true
     }
     return withMissionLifecycleLock(project, child.id, current)
@@ -408,31 +414,35 @@ export class MissionScheduleSync {
       return result
     } finally {
       if (!published && (withdrawals.size || staged.size || previous.sessionID !== sessionID)) {
-        const current = await this.store.get(next.id, true).catch(() => undefined)
-        if (current) {
-          for (const rule of staged.values()) {
-            if (!current.schedules.some(s => s.automationID === rule.id || (current.sessionID === sessionID
-              && s.id === ownedScheduleID(next, rule) && matchesRule(s, rule)))) await this.removeOwned(next, rule.id)
+        try {
+          const current = await this.store.get(next.id, true).catch(() => undefined)
+          if (current) {
+            for (const rule of staged.values()) {
+              if (!current.schedules.some(s => s.automationID === rule.id || (current.sessionID === sessionID
+                && s.id === ownedScheduleID(next, rule) && matchesRule(s, rule)))) await this.removeOwned(next, rule.id)
+            }
+            if (withdrawals.size && current.sessionID === sessionID) {
+              // Staged cleanup can await a child report. Bind compensation
+              // to the withdrawn rule under the lock, not the earlier revision.
+              const calendar = deadlines.size ? await this.store.update(current.id, undefined, cur => {
+                if (cur.sessionID !== sessionID) throw new MissionStoreError("conflict", "Mission coordinator changed")
+                const schedules = cur.schedules.map(s => {
+                  const receipt = deadlines.get(s.id)
+                  if (!receipt || !withdrawals.has(receipt.automationID)
+                    || !previous.schedules.some(old => isDeepStrictEqual(old, s))) return s
+                  return { ...s, oneShotDueAt: receipt.oneShotDueAt, automationID: schedulesActive(cur) ? receipt.automationID : s.automationID }
+                })
+                return { ...cur, schedules }
+              }, "retry") : current
+              const restored = await this.registerCalendar(calendar, { receiptPolicy: "retry", withdrawals })
+              if (restored.revision !== current.revision) await repaired(restored)
+            }
+            if (current.sessionID !== sessionID && previous.sessionID !== sessionID) {
+              await this.store.cleanupUnclaimedSessions([sessionID], id => this.removeSessionFn(id))
+            }
           }
-          if (withdrawals.size && current.sessionID === sessionID) {
-            // Staged cleanup can await a child report. Bind compensation
-            // to the withdrawn rule under the lock, not the earlier revision.
-            const calendar = deadlines.size ? await this.store.update(current.id, undefined, cur => {
-              if (cur.sessionID !== sessionID) throw new MissionStoreError("conflict", "Mission coordinator changed")
-              const schedules = cur.schedules.map(s => {
-                const receipt = deadlines.get(s.id)
-                if (!receipt || !withdrawals.has(receipt.automationID)
-                  || !previous.schedules.some(old => isDeepStrictEqual(old, s))) return s
-                return { ...s, oneShotDueAt: receipt.oneShotDueAt, automationID: schedulesActive(cur) ? receipt.automationID : s.automationID }
-              })
-              return { ...cur, schedules }
-            }, "retry") : current
-            const restored = await this.registerCalendar(calendar, { receiptPolicy: "retry", withdrawals })
-            if (restored.revision !== current.revision) await repaired(restored)
-          }
-          if (current.sessionID !== sessionID && previous.sessionID !== sessionID) {
-            await this.store.cleanupUnclaimedSessions([sessionID], id => this.removeSessionFn(id))
-          }
+        } catch (error) {
+          console.warn("Mission schedule edit rollback failed", error)
         }
       }
     }

@@ -116,6 +116,7 @@ function createLocks() {
     scheduleTickLock: createKeyedLock(), missionLifecycleLock: createKeyedLock(), treeLock: createKeyedLock(),
     instructionLock: createKeyedLock(),
     instructionRetries: new Map<string, InstructionRetry>(),
+    instructionConfirming: new Map<string, Promise<unknown>>(),
     deleting: new Set<string>(), controls: new Map<string, Control>(),
     activeShellRuns: new Map<string, string>(),
     pendingPrompts: new Map<string, Set<AbortController & { hold?: (until: Promise<void>) => void }>>(),
@@ -133,6 +134,15 @@ export const openingReads = locks.openingReads ??= new Map()
 const idleOrders = locks.idleOrders ??= new Map()
 const instructionLock = locks.instructionLock ??= createKeyedLock()
 const instructionRetries = locks.instructionRetries ??= new Map()
+const instructionConfirming = locks.instructionConfirming ??= new Map()
+
+/** A confirm-only check never dispatches a prompt or awaits Resume. Wait for
+ * any in-flight confirm check on the same message before checking the lock. */
+export async function awaitConfirmingInstruction(messageID: string) {
+  while (instructionConfirming.has(messageID)) {
+    await instructionConfirming.get(messageID)
+  }
+}
 
 export function nextObservation() {
   return (locks.observation = (locks.observation ?? 0) + 1)
@@ -262,7 +272,7 @@ function scheduleInstruction(messageID: string, pending: InstructionRetry, resul
 export async function withInstructionLock(
   projectToken: string, id: string, saved: Instruction,
   restore: (deadline?: number, attempt?: number) => Promise<InstructionResult>,
-  retry?: Pick<InstructionRetry, "delay" | "project" | "mission"> & InstructionReader & { signal?: AbortSignal },
+  retry?: Pick<InstructionRetry, "delay" | "project" | "mission"> & InstructionReader & { signal?: AbortSignal; confirm?: boolean },
 ) {
   const { messageID } = saved
   const key = openingReadKey(projectToken, id, saved)
@@ -311,6 +321,13 @@ export async function withInstructionLock(
       if (!keep) finishInstruction(messageID, key)
     }
   })
+  if (retry?.confirm && !busy) {
+    const tracked = checked.catch(() => undefined)
+    instructionConfirming.set(messageID, tracked)
+    return checked.finally(() => {
+      if (instructionConfirming.get(messageID) === tracked) instructionConfirming.delete(messageID)
+    })
+  }
   if (!busy) return checked
   void checked.catch(() => undefined)
 }

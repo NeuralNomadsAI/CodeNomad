@@ -5,7 +5,7 @@ import { canCheckChildWake, sameChildWake, wakeForChildren } from "./child-wait"
 import { matchesArming } from "./goal-observation"
 import { MissionNativeBridge } from "./runtime-helpers"
 import {
-  childInterrupts, deferForTree, lifecycleBusy, withGoalControl, withInstructionLock,
+  awaitConfirmingInstruction, childInterrupts, deferForTree, lifecycleBusy, withGoalControl, withInstructionLock,
   withMissionLifecycleLock, type InstructionResult, type TreeReplay,
 } from "./runtime-locks"
 import {
@@ -106,7 +106,7 @@ export class MissionWakeCoordinator {
       const result = await this.host.native.restoreInstruction(doc, replay, saved => {
         if (!this.host.isAborted()) this.host.emit(saved, doc)
       }, restore, mode, "retry")
-      if (!result) return
+      if (!result || result.confirmed) return
       if (deadline !== undefined && !result.delivered) return "waiting"
       if (result.unconfirmed) return "unconfirmed"
       // The retry and its delivery proof belong to the message, even if
@@ -124,7 +124,7 @@ export class MissionWakeCoordinator {
     const restore = (replay?: TreeReplay): Promise<void> => withInstructionLock(this.host.store.projectToken, doc.id, instruction,
       (deadline, attempt) => check(replay, deadline, attempt), {
         read: attempt => check(undefined, undefined, attempt), signal: this.host.signal, delay: DEFAULT_RECONCILE_RETRY_DELAY_MS,
-        project: this.host.store.projectToken, mission: doc.id,
+        project: this.host.store.projectToken, mission: doc.id, confirm: mode === "confirm",
         takeOver: delivered => {
           if (delivered.id !== doc.id || !this.host.native.sameCoordinator(doc, delivered)
             || delivered.runs.at(-1)?.id !== instruction.runID || delivered.autonomy?.turns !== doc.autonomy?.turns) return false
@@ -167,7 +167,7 @@ export class MissionWakeCoordinator {
         }
         if (result?.delivered) {
           delivered = result.delivered
-          this.recheckBranch(delivered)
+          if (!result.confirmed) this.recheckBranch(delivered)
         } else {
           settled = await settleUndeliveredLaunch(this.host.passContext, doc, this.host.now, replay, result?.refused ? undefined : "blocked")
         }
@@ -195,6 +195,8 @@ export class MissionWakeCoordinator {
         await this.host.syncParentNode(synced, this.host.now(), { committed: true })
       }
     }
+    // A confirm-only check never dispatches a prompt or awaits Resume.
+    await awaitConfirmingInstruction(instruction.messageID)
     // Pause while the message lock still owns the dispatch. The store
     // carries its boundary into the restored receipt on every pause path.
     let acquired = false

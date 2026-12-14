@@ -129,6 +129,7 @@ export interface MissionCrudHost {
     missionID: string, action: MissionControlAction,
     options?: { expectedRevision?: number; graceful?: boolean; deleteSessions?: boolean; deleteManagedSessions?: boolean },
   ): Promise<{ affectedIDs: string[]; mission?: MissionDocV3 }>
+  pauseAutonomousTree(paused: MissionDocV3): Promise<void>
 }
 
 export class MissionCrudHandler {
@@ -580,7 +581,7 @@ export class MissionCrudHandler {
       return { mission: updated, report: reportEntry, notifiedParent }
     }
 
-    let blocked = false
+    let blocked: MissionDocV3 | undefined
     const { updated, parent } = await withMissionLifecycleLock(projectToken, id, async () => {
       const fresh = requireRevision(id, await this.host.store.get(id, !!recovery))
       // Keep late evidence without settling another pass or overriding a control action.
@@ -615,8 +616,11 @@ export class MissionCrudHandler {
           ) : cur.runs,
         }
       }, recovery ? "retry" : "confirm")
-      blocked = next.status === "paused" && next.autonomy?.phase === "blocked"
-      if (next.autonomy && next.status === "paused") next = await this.host.autonomy.pauseWorkers(next)
+      if (next.status === "paused" && next.autonomy?.phase === "blocked") blocked = next
+      if (next.autonomy && next.status === "paused") {
+        next = await this.host.autonomy.pauseWorkers(next)
+        if (blocked) blocked = next
+      }
       if (wait && next.goal?.childWait) {
         const waiting = next
         const paused = await pauseForChildren(this.host.passContext, next, this.host.now)
@@ -641,7 +645,7 @@ export class MissionCrudHandler {
       }
       const parent = await this.host.updateParentNode(next, ts, {
         status: mapReportToNodeStatus(outcome), ...(next.autoReport ? { summary: reportEntry.summary } : {}),
-      }, blocked || !!recovery || checkingChildren)
+      }, !!blocked || !!recovery || checkingChildren)
       return { updated: next, parent }
     }, { replay: recovery, duringControl: async () => {
       // Keep the reservation until the queued write can register its effect.
@@ -653,21 +657,19 @@ export class MissionCrudHandler {
     } }).finally(async () => {
       // The committed block owns its cascade even if parent publication fails.
       if (!blocked) return
-      if (!recovery) await this.host.controlMission(id, "pause")
+      const cascade = blocked
+      const run = () => this.host.pauseAutonomousTree(cascade)
+        .catch(error => console.warn("Mission pause cascade failed", error))
+      if (!recovery) await run()
       else {
         // A replay still owns the resume reservation. Wait outside it and
         // guard the cascade against a newer pass or a subsequent resume.
         const resume = pendingResume(projectToken, id)
-        if (resume) void resume.then(async () => {
-          const current = await this.host.store.get(id, true)
-          if (this.host.isAborted() || current?.status !== "paused" || current.autonomy?.phase !== "blocked"
-            || !samePass(current) || current.coordinatorReportID !== reportEntry.id) return
-          await this.host.controlMission(id, "pause", { expectedRevision: current.revision })
-        }).catch(error => console.warn("Mission pause cascade failed", error))
+        if (resume) void resume.then(run)
       }
     })
     if (parent?.autonomy) {
-      const delivered = isFinal || blocked || !recovery ? await this.host.wake.checkAutonomousParent(parent) : false
+      const delivered = isFinal || !!blocked || !recovery ? await this.host.wake.checkAutonomousParent(parent) : false
       return { mission: updated, report: reportEntry, notifiedParent: updated.autoReport && delivered }
     }
     const notifiedParent = updated.autoReport && !!parent && !isShellPass(parent)

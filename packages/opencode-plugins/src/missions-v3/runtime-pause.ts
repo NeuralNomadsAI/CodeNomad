@@ -66,8 +66,8 @@ export function pauseMissionTree(
     // Keep an observed goal's original opening through a refused pause.
     // Matching the adopted goal here grants no ownership of it.
     for (const { doc, live } of prepared) {
-      if (live?.status === "active" && (issuedGoal(doc, live) || openingBinding(doc, live)
-        || (doc.goal?.status === "active" && doc.goal.goalID === live.id))) {
+      if (doc.autonomy || (live?.status === "active" && (issuedGoal(doc, live) || openingBinding(doc, live)
+        || (doc.goal?.status === "active" && doc.goal.goalID === live.id)))) {
         holdOpeningBriefs(store.projectToken, doc.id)
       } else native.cancelPrompts(doc.id, "pause")
     }
@@ -128,4 +128,62 @@ export function pauseMissionTree(
     }
     if (errors.length) throw errors[0]
   })
+}
+
+export async function pauseAutonomousTree(
+  ctx: TreeControlContext, paused: MissionDocV3, ts: () => number, isAborted: () => boolean,
+) {
+  const { store } = ctx
+  const samePaused = (current: MissionDocV3 | undefined): current is MissionDocV3 =>
+    !isAborted() && current?.status === "paused" && current.sessionID === paused.sessionID
+    && activeRun(current)?.id === activeRun(paused)?.id
+    && current.autonomy?.phase === paused.autonomy?.phase
+    && current.autonomy?.since === paused.autonomy?.since
+    && current.autonomy?.turns === paused.autonomy?.turns
+    && current.coordinatorReportID === paused.coordinatorReportID
+  let current = await store.get(paused.id, true)
+  while (samePaused(current)) {
+    const revision = current.revision
+    try {
+      await pauseMissionTree({
+        ...ctx,
+        syncParentNode: (doc, at) => doc.id === paused.id ? Promise.resolve() : ctx.syncParentNode(doc, at),
+      }, paused.id, revision, false, ts())
+      return
+    } catch (error) {
+      if (!(error instanceof MissionStoreError) || error.code !== "conflict") throw error
+      const latest = await store.get(paused.id, true)
+      if (!samePaused(latest)) return
+      if (latest.revision === revision) throw error
+      current = latest
+    }
+  }
+}
+
+export async function pauseBudgetMission(
+  ctx: TreeControlContext, exhausted: MissionDocV3, ts: () => number, isAborted: () => boolean,
+) {
+  const { store } = ctx
+  const stillExhausted = (current: MissionDocV3 | undefined): current is MissionDocV3 =>
+    !isAborted() && current?.status === "running" && current.sessionID === exhausted.sessionID
+    && activeRun(current)?.id === activeRun(exhausted)?.id
+    && withPendingUsage(store.projectToken, current).autonomy?.phase === "budget"
+  try {
+    let current = await store.get(exhausted.id, true)
+    while (stillExhausted(current)) {
+      const revision = current.revision
+      try {
+        await pauseMissionTree(ctx, exhausted.id, revision, false, ts())
+        return
+      } catch (error) {
+        if (!(error instanceof MissionStoreError) || error.code !== "conflict") throw error
+        const latest = await store.get(exhausted.id, true)
+        if (!stillExhausted(latest)) return
+        if (latest.revision === revision) throw error
+        current = latest
+      }
+    }
+  } catch (error) {
+    console.warn("Mission budget pause failed", error)
+  }
 }
