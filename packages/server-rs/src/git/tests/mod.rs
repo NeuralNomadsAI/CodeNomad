@@ -341,7 +341,7 @@ async fn git_init_notifies_sibling_and_nested_workspaces_but_skips_nested_git_re
 
 #[tokio::test]
 async fn git_init_refuses_retired_endpoint_and_cancellation_releases_reservation_and_invalidates_once() {
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
 

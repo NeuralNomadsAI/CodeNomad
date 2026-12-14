@@ -58,8 +58,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
-    time::{Duration, Instant},
+    sync::LazyLock,
+    time::Duration,
 };
 use tokio::process::Command;
 

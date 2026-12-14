@@ -1,6 +1,6 @@
 //! Bounded Git command execution slots, timing instrumentation, and capped output readers.
 use super::{bad, conflict, missing_git};
-use crate::{Error, shared::read_capped, worktrees};
+use crate::{Error, shared::read_capped};
 use std::{
     future::Future,
     io,
@@ -24,7 +24,7 @@ pub(super) static PROBE_SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore:
 pub(crate) struct GitTiming {
     slot_wait_ns: AtomicU64,
     exec_ns: AtomicU64,
-    calls: AtomicU64,
+    pub(super) calls: AtomicU64,
 }
 
 impl GitTiming {
@@ -50,7 +50,7 @@ pub(crate) async fn with_timing<F: Future>(timing: Arc<GitTiming>, fut: F) -> F:
 }
 
 pub(super) struct GitPhaseTimer {
-    started: Instant,
+    pub(super) started: Instant,
     target: Option<(Arc<GitTiming>, bool)>,
 }
 
@@ -110,7 +110,7 @@ pub(crate) async fn test_git_serial() -> tokio::sync::MutexGuard<'static, ()> {
 pub struct Output {
     pub code: i32,
     pub bytes: Vec<u8>,
-    err: Vec<u8>,
+    pub(super) err: Vec<u8>,
 }
 impl Output {
     pub fn text(&self) -> String {
@@ -122,7 +122,7 @@ impl Output {
     pub fn not_a_repository(&self) -> bool {
         self.code == 128 && self.err.starts_with(b"fatal: not a git repository (or any ")
     }
-    fn mutation(self) -> Result<(), Error> {
+    pub(super) fn mutation(self) -> Result<(), Error> {
         if self.code == 0 {
             Ok(())
         } else {
@@ -254,7 +254,7 @@ pub(super) async fn run_on_slot(
         }
     };
     #[cfg(test)]
-    checkout_probe::after_spawn().await;
+    super::checkout_probe::after_spawn().await;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     let outcome = tokio::time::timeout(Duration::from_secs(15), async {
