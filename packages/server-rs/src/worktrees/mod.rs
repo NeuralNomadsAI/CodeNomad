@@ -60,7 +60,7 @@ pub(crate) async fn root_only_with_slot(
     let path = workspace.path.clone();
     let canonical_ok = tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        dunce::canonicalize(&path).ok().as_ref() == Some(&path)
+        crate::fs_util::paths::canonicalize(&path).ok().as_ref() == Some(&path)
     })
     .await
     .unwrap_or(false);
@@ -155,7 +155,7 @@ pub async fn exact_root_supported(app: &App, workspace: &Workspace) -> Result<bo
                 inventory::HttpSnapshot::NonGit => {
                     let opened = workspace.path.clone();
                     let canonical_ok = tokio::task::spawn_blocking(move || {
-                        dunce::canonicalize(&opened).ok().as_ref() == Some(&opened)
+                        crate::fs_util::paths::canonicalize(&opened).ok().as_ref() == Some(&opened)
                     })
                     .await
                     .unwrap_or(false);
@@ -339,12 +339,16 @@ pub async fn event_ownership(
     directory: &str,
 ) -> EventOwnership {
     let scope = app.scope.clone();
+    let anchor = w.path.clone();
     let dir = directory.to_owned();
-    let path = match tokio::task::spawn_blocking(move || ownership::resolve_media_path_checked(&scope, &dir)).await {
-        Ok(Ok(Some((path, _anchor)))) => path,
-        Ok(Ok(None)) => return EventOwnership::NotOwned,
-        Ok(Err(())) | Err(_) => return EventOwnership::Unavailable,
-    };
+    let path =
+        match tokio::task::spawn_blocking(move || ownership::resolve_media_path_checked(&scope, Some(&anchor), &dir))
+            .await
+        {
+            Ok(Ok(Some((path, _anchor)))) => path,
+            Ok(Ok(None)) => return EventOwnership::NotOwned,
+            Ok(Err(())) | Err(_) => return EventOwnership::Unavailable,
+        };
     event_ownership_resolved(app, w, endpoint, path).await
 }
 
@@ -404,11 +408,13 @@ impl VerifiedPlacement {
     /// Re-verifies live ownership of `directory` against the already-validated checkout
     /// (`owns()` parity without repeating `catalogue()`).
     pub fn owns_now(&self, scope: &std::path::Path, w: &Workspace, directory: &str) -> bool {
-        if w.location["directory"] == directory && dunce::canonicalize(directory).ok().as_ref() == Some(&w.path) {
+        if w.location["directory"] == directory
+            && crate::fs_util::paths::canonicalize(directory).ok().as_ref() == Some(&w.path)
+        {
             return true;
         }
         let Some(tree) = &self.tree else { return false };
-        let Some(path) = crate::fs_util::paths::canonical(scope, directory) else { return false };
+        let Some(path) = crate::fs_util::paths::canonical_for(scope, &w.path, directory) else { return false };
         path.starts_with(scope) && tree.owns_path(&path)
     }
 }
@@ -431,12 +437,13 @@ pub async fn placement_verified(
     }
     // Outside the root stays a possible departure (reference parity); a
     // network or device path is never opened.
-    if !crate::fs_util::paths::local_absolute(directory) {
+    if !crate::fs_util::paths::admits_for(&app.scope, &w.path, directory) {
         return Err(false);
     }
     let dir_owned = directory.to_owned();
     let Ok(path) = tokio::task::spawn_blocking(move || {
-        crate::bench::checked_fixture_path(std::path::Path::new(&dir_owned)).and_then(dunce::canonicalize)
+        crate::bench::checked_fixture_path(std::path::Path::new(&dir_owned))
+            .and_then(crate::fs_util::paths::canonicalize)
     })
     .await
     .map_err(|_| false)?
@@ -621,14 +628,14 @@ impl OwnedProof {
     pub(crate) fn live(&self, app: &App) -> bool {
         match self {
             Self::Root { directory, path, identity } => {
-                dunce::canonicalize(directory).ok().as_ref() == Some(path)
+                crate::fs_util::paths::canonicalize(directory).ok().as_ref() == Some(path)
                     && crate::fs_util::directory_identity(path).ok().as_deref() == Some(identity.as_str())
             }
             Self::Linked { directory, root, tree, root_tree, stamp, project, authority } => {
                 authority.current(app)
                     && app.linked_events.lock().unwrap().valid(*stamp, Some(project))
                     && root_tree.as_ref().is_none_or(|rt| rt.live_for(root))
-                    && dunce::canonicalize(directory).ok().is_some_and(|p| tree.owns_path_live(&p))
+                    && crate::fs_util::paths::canonicalize(directory).ok().is_some_and(|p| tree.owns_path_live(&p))
             }
         }
     }
@@ -636,9 +643,11 @@ impl OwnedProof {
 
 pub(crate) async fn confirmed_non_git_root(root: &std::path::Path) -> bool {
     let root_owned = root.to_path_buf();
-    let live = tokio::task::spawn_blocking(move || dunce::canonicalize(&root_owned).ok().as_ref() == Some(&root_owned))
-        .await
-        .unwrap_or(false);
+    let live = tokio::task::spawn_blocking(move || {
+        crate::fs_util::paths::canonicalize(&root_owned).ok().as_ref() == Some(&root_owned)
+    })
+    .await
+    .unwrap_or(false);
     live && matches!(ownership::strict_common_directory(root).await, Ok(None))
 }
 
@@ -794,13 +803,13 @@ async fn owns_proof_in(
     registered_first: bool,
     prechecked_local: Option<std::sync::Arc<inventory::Physical>>,
 ) -> Result<Option<OwnedProof>, ()> {
-    if !crate::fs_util::paths::local_absolute(directory) {
+    if !crate::fs_util::paths::admits_for(&app.scope, &w.path, directory) {
         return Ok(None);
     }
     if w.location["directory"] == directory {
         let dir_owned = directory.to_owned();
         let expected_path = w.path.clone();
-        let checked = tokio::task::spawn_blocking(move || match dunce::canonicalize(&dir_owned) {
+        let checked = tokio::task::spawn_blocking(move || match crate::fs_util::paths::canonicalize(&dir_owned) {
             Ok(path) if path == expected_path => {
                 crate::fs_util::directory_identity(&path).map(|identity| Some((path, identity))).map_err(|_| ())
             }
@@ -820,11 +829,12 @@ async fn owns_proof_in(
     }
     // Enforce lexical confinement under app.scope BEFORE any filesystem access so out-of-scope
     // paths and aliases cannot be probed or admitted.
-    if !crate::fs_util::paths::under(&app.scope, std::path::Path::new(directory)) {
+    if !crate::fs_util::paths::admits_scoped_for(&app.scope, &w.path, directory) {
         return Ok(None);
     }
     let dir_owned = directory.to_owned();
-    let canon = tokio::task::spawn_blocking(move || dunce::canonicalize(&dir_owned)).await.map_err(|_| ())?;
+    let canon =
+        tokio::task::spawn_blocking(move || crate::fs_util::paths::canonicalize(&dir_owned)).await.map_err(|_| ())?;
     let path = match canon {
         Ok(path) => path,
         Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {

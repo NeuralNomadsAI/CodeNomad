@@ -225,9 +225,9 @@ fn drives(app: &App) -> Value {
         "homePath": home(), "displayPath": "Drives", "pathKind": "drives"}})
 }
 
-/// Only local folders are opened: a UNC share or device path is refused.
+/// Only local drive folders and valid Windows UNC shares are opened: device and verbatim paths are refused.
 fn local(path: &str) -> Result<&str, String> {
-    match paths::local_absolute(path) {
+    match paths::workspace_absolute(path) {
         true => Ok(path),
         false => Err("Path is not a local folder".into()),
     }
@@ -280,7 +280,7 @@ async fn restricted(app: &App, path: Option<PathBuf>, files: bool) -> Result<Jso
                 let entry = entry.map_err(|_| invalid())?;
                 let absolute = entry.path();
                 // A link can name an unauthorized root. Do not publish it or its stats.
-                let Ok(resolved) = dunce::canonicalize(&absolute) else { continue };
+                let Ok(resolved) = paths::canonicalize(&absolute) else { continue };
                 if !resolved.starts_with(&root_dir) {
                     continue;
                 }
@@ -390,8 +390,13 @@ fn create_in_parent(app: &App, parent: &Path, name: &str, path: &str) -> Respons
     if let Err(message) = local(&shown) {
         return text(Status::BAD_REQUEST, &message);
     }
-    let real = match dunce::canonicalize(parent) {
-        Ok(real) if paths::under(&app.scope, &real) => real,
+    let real = match paths::canonicalize(parent) {
+        Ok(real)
+            if (app.scope.as_os_str().is_empty() && real.to_str().is_some_and(paths::workspace_absolute))
+                || paths::under(&app.scope, &real) =>
+        {
+            real
+        }
         Err(e) if app.unrestricted => return text(Status::BAD_REQUEST, &node_error(&e, "stat", &shown)),
         _ => return text(Status::BAD_REQUEST, "Access outside of root is not allowed"),
     };
@@ -442,6 +447,9 @@ mod tests {
         assert_eq!(parent(r"\\server\share\x"), Some(r"\\server\share\".into()));
         assert_eq!(child(r"C:\", "x"), r"C:\x");
         assert_eq!(child(r"C:\a", "x"), r"C:\a\x");
+        assert!(local(r"\\Truenas02\2026\project").is_ok());
+        assert!(local(r"\\.\pipe\probe").is_err());
+        assert!(local(r"\\Truenas02").is_err());
     }
 
     #[test]

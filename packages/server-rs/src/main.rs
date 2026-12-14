@@ -110,11 +110,11 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     if launch.serve {
         config::set_serve();
     }
-    let root = dunce::canonicalize(&launch.root)?;
+    let root = fs_util::paths::canonicalize(&launch.root)?;
     if !root.is_dir() {
         return Err("Workspace root must be a directory".into());
     }
-    if !root.to_str().is_some_and(fs_util::paths::local_absolute) {
+    if !root.to_str().is_some_and(fs_util::paths::workspace_absolute) {
         return Err("Workspace root must be a local absolute path".into());
     }
     bench::attest_fixture_daemon().await?;

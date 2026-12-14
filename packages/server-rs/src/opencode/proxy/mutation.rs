@@ -60,7 +60,8 @@ impl InputRecheck<'_> {
     }
 
     pub(super) fn location_live(&self) -> bool {
-        *self.initial_identity == directory_identity(&self.app.scope, self.native_directory, self.message_list)
+        *self.initial_identity
+            == directory_identity(&self.app.scope, &self.workspace.path, self.native_directory, self.message_list)
             && self
                 .initial_identity
                 .as_ref()
@@ -91,9 +92,9 @@ impl InputRecheck<'_> {
             .await
             .map_err(|e| if e.0 == Status::BAD_GATEWAY { crate::opencode::pre_dispatch_unavailable() } else { e })?;
         let fresh_dir = fresh["location"]["directory"].as_str();
-        let bound_ok = self
-            .bound_directory
-            .is_none_or(|bound| fresh_dir.is_some_and(|native| same_directory(&self.app.scope, native, bound)));
+        let bound_ok = self.bound_directory.is_none_or(|bound| {
+            fresh_dir.is_some_and(|native| same_directory(&self.app.scope, &self.workspace.path, native, bound))
+        });
         if !self.actual.as_ref().is_some_and(|initial| same_target(initial, &fresh))
             || fresh_dir != Some(self.directory)
             || !bound_ok
@@ -429,11 +430,15 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
     }
     let mutation = if !matches!(head.method, Method::GET | Method::HEAD) {
         use crate::worktrees::fence;
-        let physical = match crate::fs_util::paths::canonical(&app.scope, directory) {
+        let physical = match crate::fs_util::paths::canonical_for(&app.scope, &workspace.path, directory) {
             Some(physical) => physical,
             None => {
-                let target = crate::worktrees::ownership::resolve_directory(directory)
-                    .unwrap_or_else(|| std::path::PathBuf::from(directory));
+                let target = if crate::fs_util::paths::admits_for(&app.scope, &workspace.path, directory) {
+                    crate::worktrees::ownership::resolve_directory(directory)
+                        .unwrap_or_else(|| std::path::PathBuf::from(directory))
+                } else {
+                    std::path::PathBuf::from(directory)
+                };
                 if fence::is_blocked(&fence::identity(&target)) {
                     return Err(error(Status::CONFLICT, "Worktree deletion is in progress"));
                 }
@@ -766,7 +771,10 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(carrier_denied());
             }
             let fresh_dir = fresh["location"]["directory"].as_str().ok_or_else(foreign)?;
-            if recheck.bound_directory.is_some_and(|bound| !same_directory(&app.scope, fresh_dir, bound)) {
+            if recheck
+                .bound_directory
+                .is_some_and(|bound| !same_directory(&app.scope, &workspace.path, fresh_dir, bound))
+            {
                 return Err(foreign());
             }
             if let (Some((_, physical, _)), Some(admitted)) = (recheck.initial_identity, recheck.input_checkout) {
@@ -797,7 +805,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(foreign());
             }
             for (raw, physical, initial_id, proof) in extra_mutation_dirs {
-                let current_id = directory_identity(&app.scope, Some(raw.as_str()), false);
+                let current_id = directory_identity(&app.scope, &workspace.path, Some(raw.as_str()), false);
                 if !current_id.as_ref().is_some_and(|(r, p, id)| r == physical && p == physical && id == initial_id)
                     || !proof.live(physical)
                 {

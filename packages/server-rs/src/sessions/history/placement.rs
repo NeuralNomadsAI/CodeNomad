@@ -219,19 +219,21 @@ impl Placement {
             }
             let directory = location["directory"]
                 .as_str()
-                .filter(|d| crate::fs_util::paths::local_absolute(d))
+                .filter(|d| crate::fs_util::paths::workspace_absolute(d))
                 .ok_or_else(unavailable)?;
-            if !crate::fs_util::paths::under(&app.scope, std::path::Path::new(directory)) {
+            if !crate::fs_util::paths::admits_scoped_for(&app.scope, &workspace.path, directory) {
                 return Err(forbidden());
             }
             let scope = app.scope.clone();
+            let ws_anchor = workspace.path.clone();
             let dir_owned = directory.to_owned();
             let (path, anchor, physical) = tokio::task::spawn_blocking(move || -> Result<_, Error> {
                 let unavailable = || error(Status::SERVICE_UNAVAILABLE, "History placement unavailable");
                 let forbidden = || error(Status::FORBIDDEN, "Session does not belong to workspace");
-                let (path, anchor) = crate::worktrees::ownership::resolve_media_path_checked(&scope, &dir_owned)
-                    .map_err(|_| unavailable())?
-                    .ok_or_else(forbidden)?;
+                let (path, anchor) =
+                    crate::worktrees::ownership::resolve_media_path_checked(&scope, Some(&ws_anchor), &dir_owned)
+                        .map_err(|_| unavailable())?
+                        .ok_or_else(forbidden)?;
                 let physical = directory_identity(&anchor).map_err(|_| unavailable())?;
                 Ok((path, anchor, physical))
             })
@@ -337,7 +339,7 @@ impl Placement {
         // final `session.get` (e.g. `workspaceID: null`) reports unavailable (`502`/`404`/
         // `blocked/unavailable`) rather than conflict (`409`/`blocked/conflict`, TS `location.ts:5-11`).
         let newest_loc = &newest["location"];
-        if !newest_loc["directory"].as_str().is_some_and(crate::fs_util::paths::local_absolute)
+        if !newest_loc["directory"].as_str().is_some_and(crate::fs_util::paths::workspace_absolute)
             || newest_loc.get("workspaceID").is_some_and(|w| !w.as_str().is_some_and(|s| !s.is_empty()))
         {
             return Err(crate::opencode::upstream_error());
@@ -400,7 +402,10 @@ impl Placement {
             if !workspace_ok {
                 return Probe::Unavailable;
             }
-            if crate::worktrees::ownership::resolve_media_path(&scope, &raw_dir).map(|(p, _)| p).as_ref() != Some(&path)
+            if crate::worktrees::ownership::resolve_media_path(&scope, Some(&workspace_path), &raw_dir)
+                .map(|(p, _)| p)
+                .as_ref()
+                != Some(&path)
             {
                 return Probe::Conflict;
             }

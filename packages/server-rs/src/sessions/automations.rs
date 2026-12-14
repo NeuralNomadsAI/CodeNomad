@@ -221,7 +221,7 @@ fn session_directory(session: &Value) -> Option<&str> {
     session["location"]["directory"]
         .as_str()
         .or_else(|| session["directory"].as_str())
-        .filter(|dir| fs_util::paths::local_absolute(dir))
+        .filter(|dir| fs_util::paths::workspace_absolute(dir))
 }
 
 fn same_directory(left: &str, right: &str) -> bool {
@@ -243,7 +243,7 @@ fn same_directory_for(style: Style, left: &str, right: &str) -> bool {
 }
 
 async fn owned_location(app: &App, workspace: &Workspace, dir: &str) -> bool {
-    if !fs_util::paths::local_absolute(dir) {
+    if !fs_util::paths::admits_for(&app.scope, &workspace.path, dir) {
         return false;
     }
     ownership::resolve(app, workspace, dir).await.is_some()

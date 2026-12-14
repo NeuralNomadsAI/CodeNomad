@@ -90,13 +90,15 @@ pub(super) async fn run(scope: &Scope<'_>, mut input: Value, token: Option<&str>
     // even if its target remains intact or the target is skipped by a continuation.
     let selected_fences: Vec<Arc<AtomicBool>> = tokio::task::spawn_blocking({
         let app_scope = scope.app.scope.clone();
+        let workspace_path = scope.workspace.path.clone();
         let dirs: Vec<String> = selected.to_vec();
         move || {
             let mut watched = Vec::with_capacity(dirs.len() * 2);
             for dir in dirs {
                 let raw_path = PathBuf::from(&dir);
                 watched.push(display(&raw_path));
-                if let Some((_, anchor)) = worktrees::ownership::resolve_media_path(&app_scope, &dir)
+                if let Some((_, anchor)) =
+                    worktrees::ownership::resolve_media_path(&app_scope, Some(&workspace_path), &dir)
                     && anchor != raw_path
                 {
                     watched.push(display(&anchor));

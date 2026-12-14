@@ -127,7 +127,7 @@ async fn owning_workspaces(app: &App, location: &Value, strict: bool, all: bool)
         .map(|w| async move {
             // A removed workspace cannot supply an open occurrence; other unreadable roots must fail closed.
             if all {
-                match dunce::canonicalize(&w.path) {
+                match crate::fs_util::paths::canonicalize(&w.path) {
                     Ok(_) => {}
                     Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
                     Err(_) => return Err(()),

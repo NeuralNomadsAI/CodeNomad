@@ -171,7 +171,7 @@ impl Owned {
         let expected_id = self.identity.clone();
         let proof = self.proof.clone();
         let ok = tokio::task::spawn_blocking(move || {
-            worktrees::ownership::resolve_media_path(&app_scope, &directory)
+            worktrees::ownership::resolve_media_path(&app_scope, Some(&workspace_path), &directory)
                 .is_some_and(|(path, anchor)| path == expected_path && anchor == expected_anchor)
                 && crate::fs_util::directory_identity(&expected_anchor).ok().as_deref() == Some(expected_id.as_str())
                 && proof.history_live(&workspace_path, &expected_path)
@@ -205,9 +205,11 @@ impl Scope<'_> {
                 return None;
             }
             let app_scope = self.app.scope.clone();
+            let workspace_path = self.workspace.path.clone();
             let dir_owned = directory.to_owned();
             let (path, anchor, identity) = tokio::task::spawn_blocking(move || {
-                let (path, anchor) = worktrees::ownership::resolve_media_path(&app_scope, &dir_owned)?;
+                let (path, anchor) =
+                    worktrees::ownership::resolve_media_path(&app_scope, Some(&workspace_path), &dir_owned)?;
                 let identity = crate::fs_util::directory_identity(&anchor).ok()?;
                 Some((path, anchor, identity))
             })

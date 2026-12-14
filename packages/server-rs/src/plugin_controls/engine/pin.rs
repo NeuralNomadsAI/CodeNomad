@@ -111,7 +111,7 @@ pub(crate) struct PinnedLocation {
 fn nearest_existing_ancestor(path: &Path) -> Option<PathBuf> {
     let mut cur = path.parent();
     while let Some(ancestor) = cur {
-        match dunce::canonicalize(ancestor) {
+        match crate::fs_util::paths::canonicalize(ancestor) {
             Ok(canon) => return (canon == ancestor).then_some(canon),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => cur = ancestor.parent(),
             Err(_) => return None,
@@ -124,13 +124,13 @@ pub(crate) async fn capture_location_pin(workspace: &Workspace, directory: &str)
     let root = workspace.path.clone();
     let dir = directory.to_owned();
     tokio::task::spawn_blocking(move || {
-        let root_canonical = dunce::canonicalize(&root).ok()?;
+        let root_canonical = crate::fs_util::paths::canonicalize(&root).ok()?;
         if root_canonical != root {
             return None;
         }
         let root_identity = crate::fs_util::directory_identity(&root_canonical).ok()?;
         let dir_path = Path::new(&dir);
-        let target = match dunce::canonicalize(dir_path) {
+        let target = match crate::fs_util::paths::canonicalize(dir_path) {
             Ok(canon) => {
                 if canon != dir_path {
                     return None;
@@ -156,7 +156,7 @@ pub(crate) async fn capture_location_pin(workspace: &Workspace, directory: &str)
 }
 
 pub(crate) fn pin_still_live_sync(root: &Path, dir: &str, pin: &LocationPin) -> bool {
-    if dunce::canonicalize(root).ok().as_ref() != Some(&pin.root_canonical) {
+    if crate::fs_util::paths::canonicalize(root).ok().as_ref() != Some(&pin.root_canonical) {
         return false;
     }
     if crate::fs_util::directory_identity(&pin.root_canonical).ok().as_deref() != Some(pin.root_identity.as_str()) {
@@ -165,13 +165,13 @@ pub(crate) fn pin_still_live_sync(root: &Path, dir: &str, pin: &LocationPin) -> 
     let dir_path = Path::new(dir);
     match &pin.target {
         PinnedTarget::Existing { canonical, identity } => {
-            dunce::canonicalize(dir_path).ok().as_ref() == Some(canonical)
+            crate::fs_util::paths::canonicalize(dir_path).ok().as_ref() == Some(canonical)
                 && canonical == dir_path
                 && crate::fs_util::directory_identity(canonical).ok().as_deref() == Some(identity.as_str())
         }
         PinnedTarget::Missing { ancestor, ancestor_identity } => {
             ownership::resolve_directory(dir).as_deref() == Some(dir_path)
-                && dunce::canonicalize(ancestor).ok().as_ref() == Some(ancestor)
+                && crate::fs_util::paths::canonicalize(ancestor).ok().as_ref() == Some(ancestor)
                 && crate::fs_util::directory_identity(ancestor).ok().as_deref() == Some(ancestor_identity.as_str())
         }
     }

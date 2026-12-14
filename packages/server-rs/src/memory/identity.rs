@@ -120,7 +120,7 @@ async fn git(directory: &Path, args: &[&str]) -> Result<GitRead> {
 
 fn local(value: &Path) -> Result<String> {
     let resolved = crate::bench::checked_fixture_path(value)
-        .and_then(dunce::canonicalize)
+        .and_then(crate::fs_util::paths::canonicalize)
         .map_err(|_| fail(Code::Unreadable, "Cannot resolve memory project"))?;
     let text = resolved.to_string_lossy().into_owned();
     if !resolved.is_absolute() || text.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f) {
@@ -140,7 +140,7 @@ pub async fn resolve(directory: &str) -> Result<String> {
     let dir = Path::new(directory);
     let unreadable = || fail(Code::Unreadable, "Cannot resolve memory project");
     let common = match git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await? {
-        GitRead::Ok(v) => v,
+        GitRead::Ok(v) => crate::fs_util::paths::normalize_git_output(&v).into_owned(),
         GitRead::NotRepository => return local(dir),
         GitRead::Failed => return Err(unreadable()),
     };

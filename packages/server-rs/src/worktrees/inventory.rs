@@ -1,12 +1,12 @@
 //! The checkout inventory: `git worktree list` joined to native projects, cached for event routing.
 mod cache;
 pub(crate) mod config;
-mod layout;
+pub(super) mod layout;
 mod scan;
 mod timing;
 mod tree;
 
-use super::linked::{conflict, native_error, physical, silent_native_error};
+use super::linked::{conflict, native_error, physical_git, silent_native_error};
 use crate::{App, Error, Workspace};
 use axum::http::Method;
 pub use cache::{EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking};
@@ -183,8 +183,14 @@ async fn root_from_location(
     let main_raw = here["project"]["canonical"].as_str().map(str::to_owned).ok_or_else(|| native_error())?;
     let here_dir_raw = here["directory"].as_str().map(str::to_owned);
     let project_dir_raw = here["project"]["directory"].as_str().map(str::to_owned);
+    let scope = if scoped { ctx.scope.clone() } else { PathBuf::new() };
+    let anchor = w.path.clone();
     let (main_path, here_dir, project_dir) = inventory_read(move || {
-        (physical(&main_raw), here_dir_raw.as_deref().and_then(physical), project_dir_raw.as_deref().and_then(physical))
+        (
+            physical_git(&scope, &anchor, &main_raw),
+            here_dir_raw.as_deref().and_then(|s| physical_git(&scope, &anchor, s)),
+            project_dir_raw.as_deref().and_then(|s| physical_git(&scope, &anchor, s)),
+        )
     })
     .await
     .map_err(|_| native_error())?;
@@ -653,16 +659,20 @@ fn resolve_worktree_candidates(
     scope: &Path,
     scoped: bool,
 ) -> (Vec<(String, PathBuf, String)>, bool, bool) {
+    let effective_scope = if scoped { scope } else { Path::new("") };
     let snapshot: HashMap<PathBuf, String> = annotations
         .split("\0\0")
-        .filter_map(|s| Some((physical(s.split('\0').next()?.strip_prefix("worktree ")?)?, s.to_owned())))
+        .filter_map(|s| {
+            let entry = s.split('\0').next()?.strip_prefix("worktree ")?;
+            Some((physical_git(effective_scope, local_root, entry)?, s.to_owned()))
+        })
         .collect();
     let mut seen = HashSet::new();
     let mut resolved = Vec::new();
     let mut root_registered = false;
     let mut missing_snapshot = false;
     for service_root in service_roots {
-        let Some(root) = physical(service_root) else { continue };
+        let Some(root) = physical_git(effective_scope, local_root, service_root) else { continue };
         root_registered |= root == local_root;
         if scoped && !root.starts_with(scope) || !seen.insert(root.clone()) {
             continue;
@@ -863,7 +873,7 @@ async fn project_trees(
                     let (tree_path, id, projected_link, nested_missing) = if tail_empty {
                         (projected, Some(check.root_id.clone()), None, false)
                     } else {
-                        match dunce::canonicalize(&projected) {
+                        match crate::fs_util::paths::canonicalize(&projected) {
                             Ok(real) if real == projected && real.is_dir() => {
                                 match crate::fs_util::directory_identity(&projected) {
                                     Ok(value) => (projected, Some(value), None, false),

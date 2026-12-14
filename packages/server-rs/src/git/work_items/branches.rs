@@ -83,12 +83,13 @@ async fn starts_at_creation(checkout: &Path, common: &mut Option<PathBuf>, refer
                 .await?
                 .ok()?
                 .text();
-            common.insert(dunce::canonicalize(paths.trim()).map_err(|_| branch_conflict())?)
+            let normalized = crate::fs_util::paths::normalize_git_output(paths.trim());
+            common.insert(crate::fs_util::paths::canonicalize(normalized.as_ref()).map_err(|_| branch_conflict())?)
         }
     };
     let file = root.join("logs").join(reference);
     tokio::task::spawn_blocking(move || {
-        match dunce::canonicalize(&file) {
+        match crate::fs_util::paths::canonicalize(&file) {
             Ok(actual) if actual == file => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             _ => return Err(branch_conflict()),
@@ -248,7 +249,8 @@ pub(super) async fn ensure<F: Future<Output = Result<(), Error>> + Send>(
 ) -> Result<String, Error> {
     let common =
         git::run(checkout, &["rev-parse", "--path-format=absolute", "--git-common-dir"], 16 * 1024).await?.ok()?.text();
-    let identity = crate::worktrees::fence::identity(Path::new(common.trim()));
+    let common_norm = crate::fs_util::paths::normalize_git_output(common.trim());
+    let identity = crate::worktrees::fence::identity(Path::new(common_norm.as_ref()));
     let _locked = crate::worktrees::fence::serialize(format!("work item branch\n{identity}")).await;
     admit().await?;
     if let Some(revision) = revision(checkout, target).await? {

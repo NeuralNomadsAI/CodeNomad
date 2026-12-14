@@ -1,5 +1,5 @@
 //! Host path resolution and Git common-directory / repository-root discovery.
-use super::reject_network_path;
+use super::reject_network_path_against;
 use std::path::{Path, PathBuf};
 pub(super) fn head_cannot_name_repository(path: &Path) -> bool {
     use std::io::{ErrorKind, Read};
@@ -50,7 +50,7 @@ pub fn resolve_directory(directory: &str) -> Option<PathBuf> {
     }
     let mut missing: Vec<std::ffi::OsString> = Vec::new();
     loop {
-        match dunce::canonicalize(&current) {
+        match crate::fs_util::paths::canonicalize(&current) {
             Ok(real) => return Some(missing.iter().rev().fold(real, |p, c| p.join(c))),
             Err(_) => {
                 if std::fs::symlink_metadata(&current).is_ok()
@@ -89,10 +89,15 @@ pub(super) async fn read_common_directory(dir: &Path) -> Result<Option<PathBuf>,
         return Ok(None);
     }
     let out = out.ok().map_err(|_| ())?;
-    let trimmed = out.text().trim().to_owned();
+    let trimmed = crate::fs_util::paths::normalize_git_output(out.text().trim()).into_owned();
+    let anchor = dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        let path = crate::bench::checked_fixture_path(Path::new(&trimmed)).ok()?;
-        dunce::canonicalize(path).ok()
+        crate::fs_util::paths::admits_for(Path::new(""), &anchor, &trimmed)
+            .then(|| {
+                let path = crate::bench::checked_fixture_path(Path::new(&trimmed)).ok()?;
+                crate::fs_util::paths::canonicalize(path).ok()
+            })
+            .flatten()
     })
     .await
     .map_err(|_| ())?
@@ -188,8 +193,8 @@ fn same_lexical_path(entry: &Path, canonical: &Path) -> bool {
     }
 }
 
-fn is_plain_absolute(entry: &str, path: &Path) -> bool {
-    if !path.is_absolute() || reject_network_path(entry, path).is_err() {
+fn is_plain_absolute(anchor: &Path, entry: &str, path: &Path) -> bool {
+    if !path.is_absolute() || reject_network_path_against(Some(anchor), entry, path).is_err() {
         return false;
     }
     #[cfg(windows)]
@@ -197,7 +202,7 @@ fn is_plain_absolute(entry: &str, path: &Path) -> bool {
         use std::path::{Component, Prefix};
         matches!(
             path.components().next(),
-            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
+            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::UNC(..))
         )
     }
     #[cfg(not(windows))]
@@ -241,13 +246,13 @@ pub(super) fn parse_ceiling_directories(target: &Path) -> Result<Vec<PathBuf>, (
             return Err(());
         }
         let path = Path::new(entry);
-        if !is_plain_absolute(entry, path) {
+        if !is_plain_absolute(target, entry, path) {
             return Err(());
         }
         if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
             return Err(());
         }
-        let canonical = dunce::canonicalize(path).map_err(|_| ())?;
+        let canonical = crate::fs_util::paths::canonicalize(path).map_err(|_| ())?;
         if is_verbatim_path(&canonical) || !same_lexical_path(path, &canonical) {
             return Err(());
         }
@@ -274,7 +279,7 @@ fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
         return Err(());
     }
     let read_small = read_small_text;
-    let mut current = dunce::canonicalize(dir).map_err(|_| ())?;
+    let mut current = crate::fs_util::paths::canonicalize(dir).map_err(|_| ())?;
     let info = std::fs::metadata(&current).map_err(|_| ())?;
     if !info.is_dir() {
         return Err(());
@@ -325,36 +330,29 @@ fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
     let entry_meta = std::fs::symlink_metadata(&entry).map_err(|_| ())?;
     if entry_meta.file_type().is_symlink() {
         let link_target = std::fs::read_link(&entry).map_err(|_| ())?;
-        reject_network_path(&link_target.to_string_lossy(), &link_target)?;
+        reject_network_path_against(Some(&root), &link_target.to_string_lossy(), &link_target)?;
     }
     let git_dir = if std::fs::metadata(&entry).map_err(|_| ())?.is_dir() {
         entry
     } else {
         let text = read_small(&entry)?;
         let target = strip_eol(&text).strip_prefix("gitdir: ").ok_or(())?;
-        let p = Path::new(target);
-        let candidate = if p.is_absolute() { p.to_path_buf() } else { root.join(p) };
-        reject_network_path(target, &candidate)?;
-        candidate
+        crate::worktrees::inventory::layout::resolve_git_pointer(&root, target).ok_or(())?
     };
     let common_rel = match std::fs::symlink_metadata(git_dir.join("commondir")) {
         Err(error) if error.kind() == ErrorKind::NotFound => ".".to_owned(),
         Ok(_) => strip_eol(&read_small(&git_dir.join("commondir"))?).to_owned(),
         Err(_) => return Err(()),
     };
-    let resolved_git = dunce::canonicalize(&git_dir).map_err(|_| ())?;
-    let common_raw =
-        if Path::new(&common_rel).is_absolute() { PathBuf::from(&common_rel) } else { git_dir.join(&common_rel) };
-    reject_network_path(&common_rel, &common_raw)?;
-    let resolved_common = dunce::canonicalize(&common_raw).map_err(|_| ())?;
+    let resolved_git = crate::fs_util::paths::canonicalize(&git_dir).map_err(|_| ())?;
+    let common_raw = crate::worktrees::inventory::layout::resolve_git_pointer(&git_dir, &common_rel).ok_or(())?;
+    let resolved_common = crate::fs_util::paths::canonicalize(&common_raw).map_err(|_| ())?;
     if resolved_git != resolved_common {
         let backlink = read_small(&resolved_git.join("gitdir"))?;
         let backlink = strip_eol(&backlink);
-        let back_path =
-            if Path::new(backlink).is_absolute() { PathBuf::from(backlink) } else { resolved_git.join(backlink) };
-        reject_network_path(backlink, &back_path)?;
+        let back_path = crate::worktrees::inventory::layout::resolve_git_pointer(&resolved_git, backlink).ok_or(())?;
         let back_parent = back_path.parent().ok_or(())?;
-        dunce::canonicalize(back_parent).map_err(|_| ())?;
+        crate::fs_util::paths::canonicalize(back_parent).map_err(|_| ())?;
     }
     if !valid_git_admin(&resolved_git, &resolved_common) {
         return Err(());
@@ -372,7 +370,7 @@ pub(in crate::worktrees) async fn strict_common_directory(dir: &Path) -> Result<
 pub(in crate::worktrees) async fn strict_non_git_canonical(dir: &Path) -> bool {
     let dir = dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        dunce::canonicalize(&dir).ok().as_ref() == Some(&dir)
+        crate::fs_util::paths::canonicalize(&dir).ok().as_ref() == Some(&dir)
             && matches!(strict_discover_common_directory(&dir), Ok(None))
     })
     .await
@@ -393,11 +391,14 @@ pub(super) async fn repository_root(root: &Path) -> PathBuf {
     match crate::git::run_probe(root, &["rev-parse", "--show-toplevel"], 16 * 1024).await.ok().and_then(|o| o.ok().ok())
     {
         Some(o) => {
-            let trimmed = o.text().trim().to_owned();
+            let trimmed = crate::fs_util::paths::normalize_git_output(o.text().trim()).into_owned();
             let fallback = root.to_path_buf();
             tokio::task::spawn_blocking(move || {
+                if !crate::fs_util::paths::admits_for(Path::new(""), &fallback, &trimmed) {
+                    return fallback;
+                }
                 crate::bench::checked_fixture_path(Path::new(&trimmed))
-                    .and_then(dunce::canonicalize)
+                    .and_then(crate::fs_util::paths::canonicalize)
                     .unwrap_or(fallback)
             })
             .await

@@ -164,7 +164,9 @@ pub(super) async fn prepare_relay(
             }
         } else if inbox_or_background {
             let ctx_dir = context["directory"].as_str().ok_or_else(invalid_path)?;
-            let Some((resolved, physical, dir_id)) = directory_identity(&app.scope, Some(ctx_dir), false) else {
+            let Some((resolved, physical, dir_id)) =
+                directory_identity(&app.scope, &workspace.path, Some(ctx_dir), false)
+            else {
                 return Err(foreign());
             };
             if resolved != physical {
@@ -230,7 +232,7 @@ pub(super) async fn prepare_relay(
     for (key, value) in target.query_pairs() {
         match key.as_ref() {
             "directory" | "location[directory]" => {
-                if instruction_entry && !same_directory(&app.scope, &directory, &value) {
+                if instruction_entry && !same_directory(&app.scope, &workspace.path, &directory, &value) {
                     return Err(foreign());
                 }
                 if !message_list

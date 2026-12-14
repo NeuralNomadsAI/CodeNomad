@@ -421,7 +421,7 @@ pub(crate) async fn refresh_coordinator(
     let authority = || {
         current(app, endpoint)
             && workspace_current(app, workspace)
-            && dunce::canonicalize(dir).as_ref().ok() == Some(&workspace.path)
+            && crate::fs_util::paths::canonicalize(dir).as_ref().ok() == Some(&workspace.path)
     };
     let latest = opencode::session_record_at(app, endpoint, id).await?;
     if !authority()

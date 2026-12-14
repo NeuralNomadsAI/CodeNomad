@@ -14,7 +14,7 @@ pub async fn list(
     root(&w)?;
     // Canonicalize once and guard that exact resolved directory so a concurrent
     // link swap between guarding `key` and opening `physical` cannot expose `.git`.
-    let physical = match dunce::canonicalize(links::target(&w.path, &key)) {
+    let physical = match crate::fs_util::paths::canonicalize(links::target(&w.path, &key)) {
         Ok(real) => {
             links::guard_resolved(&w.path, &real)?;
             real

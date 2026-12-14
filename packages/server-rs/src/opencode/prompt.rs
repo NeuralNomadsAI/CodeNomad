@@ -192,14 +192,28 @@ fn file_path(uri: &str) -> Result<Option<String>, Error> {
     }
 }
 
-fn physical(scope: &Path, candidate: &str) -> Option<PathBuf> {
-    // Refuse lexical network/device forms before physical reads.
+fn rejected_raw_network_prefix(candidate: &str) -> bool {
+    candidate.starts_with("//")
+        || candidate.starts_with(r"\/")
+        || candidate.starts_with(r"/\")
+        || candidate.starts_with(r"\??\")
+}
+
+fn physical(scope: &Path, anchor: Option<&Path>, candidate: &str) -> Option<PathBuf> {
+    if rejected_raw_network_prefix(candidate) {
+        return None;
+    }
+    // Refuse lexical network/device/foreign-share forms before physical reads.
     let normalized = crate::fs_util::node_path::Style::host().normalize(candidate);
-    if !crate::fs_util::paths::under(scope, Path::new(&normalized)) {
+    let admitted = match anchor {
+        Some(anchor) => crate::fs_util::paths::admits_scoped_for(scope, anchor, &normalized),
+        None => crate::fs_util::paths::under(scope, Path::new(&normalized)),
+    };
+    if !admitted {
         return None;
     }
     // Resolve exactly the path forwarded to native, including physical symlink/.. semantics.
-    dunce::canonicalize(candidate).ok().filter(|target| target.starts_with(scope))
+    crate::fs_util::paths::canonicalize(candidate).ok().filter(|target| target.starts_with(scope))
 }
 
 async fn owns_physical(app: &App, workspace: &Workspace, target: &Path) -> Result<bool, Error> {
@@ -209,7 +223,7 @@ async fn owns_physical(app: &App, workspace: &Workspace, target: &Path) -> Resul
 async fn owns_physical_inner(app: &App, workspace: &Workspace, target: &Path) -> Result<bool, Error> {
     use crate::worktrees::linked::{ReadMode, http_read};
     if target.starts_with(&workspace.path) {
-        return Ok(dunce::canonicalize(&workspace.path).ok().as_ref() == Some(&workspace.path));
+        return Ok(crate::fs_util::paths::canonicalize(&workspace.path).ok().as_ref() == Some(&workspace.path));
     }
     let read =
         |mode| async move { http_read(app, workspace, mode).await.map_err(|_| super::pre_dispatch_unavailable()) };
@@ -285,8 +299,11 @@ pub(super) async fn observe_directory(
 ) -> Result<(Location, std::sync::Arc<std::sync::atomic::AtomicBool>, tokio::time::Instant), Error> {
     let foreign = || error(Status::FORBIDDEN, "Location does not belong to workspace");
     let candidate = crate::shared::js_trim(candidate);
+    if rejected_raw_network_prefix(candidate) {
+        return Err(foreign());
+    }
     let normalized = crate::fs_util::node_path::Style::host().normalize(candidate);
-    if !crate::fs_util::paths::under(&app.scope, Path::new(&normalized)) {
+    if !crate::fs_util::paths::admits_scoped_for(&app.scope, &workspace.path, &normalized) {
         return Err(foreign());
     }
     let target = crate::worktrees::ownership::resolve_directory(candidate)
@@ -347,7 +364,7 @@ pub async fn validate(
         let mut used_inventory = false;
         let mut owned = true;
         for path in paths.iter().flatten() {
-            let target = physical(&app.scope, path).ok_or_else(foreign)?;
+            let target = physical(&app.scope, Some(&workspace.path), path).ok_or_else(foreign)?;
             used_inventory |= !target.starts_with(&workspace.path);
             if !owns_physical(app, workspace, &target).await? {
                 owned = false;
@@ -378,8 +395,8 @@ mod tests {
         std::fs::write(outside.join("file"), "foreign").unwrap();
         std::os::unix::fs::symlink(outside.join("sub"), root.join("link")).unwrap();
         let raw = root.join("link/../file");
-        assert_eq!(physical(&base, raw.to_str().unwrap()), Some(outside.join("file")));
-        assert!(physical(&root, raw.to_str().unwrap()).is_none());
+        assert_eq!(physical(&base, None, raw.to_str().unwrap()), Some(outside.join("file")));
+        assert!(physical(&root, None, raw.to_str().unwrap()).is_none());
         std::fs::remove_dir_all(base).unwrap();
     }
 

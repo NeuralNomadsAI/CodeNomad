@@ -103,8 +103,13 @@ pub(super) async fn admit_location_and_session(
     let admission_work = Box::pin(async {
         for req_dir in requested_dirs.iter() {
             if message_list {
-                let Some((resolved, anchor)) =
-                    resolve_media_path_async(app.scope.clone(), req_dir.clone(), list_admission_slot.clone()).await
+                let Some((resolved, anchor)) = resolve_media_path_async(
+                    app.scope.clone(),
+                    workspace.path.clone(),
+                    req_dir.clone(),
+                    list_admission_slot.clone(),
+                )
+                .await
                 else {
                     return Err(foreign());
                 };
@@ -121,7 +126,9 @@ pub(super) async fn admit_location_and_session(
                 .ok_or_else(foreign)?;
                 verified_media_dirs.push((req_dir.clone(), resolved, proof.authority));
             } else if send_input || inbox_or_background {
-                let Some((resolved, physical, dir_id)) = directory_identity(&app.scope, Some(req_dir), false) else {
+                let Some((resolved, physical, dir_id)) =
+                    directory_identity(&app.scope, &workspace.path, Some(req_dir), false)
+                else {
                     return Err(foreign());
                 };
                 if resolved != physical {
@@ -147,30 +154,34 @@ pub(super) async fn admit_location_and_session(
             }
         }
         if message_list && let Some(ctx_dir) = parsed_location_context.as_ref().and_then(|v| v["directory"].as_str()) {
-            let ctx_resolved = if let Some((_, resolved, _)) =
-                verified_media_dirs.iter().find(|(raw, _, _)| raw == ctx_dir)
-            {
-                resolved.clone()
-            } else {
-                let Some((resolved, anchor)) =
-                    resolve_media_path_async(app.scope.clone(), ctx_dir.to_owned(), list_admission_slot.clone()).await
-                else {
-                    return Err(foreign());
+            let ctx_resolved =
+                if let Some((_, resolved, _)) = verified_media_dirs.iter().find(|(raw, _, _)| raw == ctx_dir) {
+                    resolved.clone()
+                } else {
+                    let Some((resolved, anchor)) = resolve_media_path_async(
+                        app.scope.clone(),
+                        workspace.path.clone(),
+                        ctx_dir.to_owned(),
+                        list_admission_slot.clone(),
+                    )
+                    .await
+                    else {
+                        return Err(foreign());
+                    };
+                    let proof = Box::pin(crate::worktrees::ownership::media_directory_with_slot(
+                        app,
+                        workspace,
+                        endpoint,
+                        &resolved,
+                        &anchor,
+                        false,
+                        list_admission_slot.clone(),
+                    ))
+                    .await?
+                    .ok_or_else(foreign)?;
+                    verified_media_dirs.push((ctx_dir.to_owned(), resolved.clone(), proof.authority));
+                    resolved
                 };
-                let proof = Box::pin(crate::worktrees::ownership::media_directory_with_slot(
-                    app,
-                    workspace,
-                    endpoint,
-                    &resolved,
-                    &anchor,
-                    false,
-                    list_admission_slot.clone(),
-                ))
-                .await?
-                .ok_or_else(foreign)?;
-                verified_media_dirs.push((ctx_dir.to_owned(), resolved.clone(), proof.authority));
-                resolved
-            };
             if requested_dirs.iter().any(|req_dir| {
                 verified_media_dirs
                     .iter()
@@ -255,7 +266,8 @@ pub(super) async fn admit_location_and_session(
                 .filter(|v| v.len() <= 16_384)
                 .and_then(crate::shared::decode_component)
                 .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid session directory header"))?;
-            let matches_native = native_directory.is_some_and(|native| same_directory(&app.scope, native, &bound));
+            let matches_native =
+                native_directory.is_some_and(|native| same_directory(&app.scope, &workspace.path, native, &bound));
             if !matches_native {
                 return Err(foreign());
             }
@@ -277,7 +289,7 @@ pub(super) async fn admit_location_and_session(
     .to_owned();
     let initial_identity = if message_list {
         if let Some(raw) = native_directory {
-            let (scope, raw) = (app.scope.clone(), raw.to_owned());
+            let (scope, ws_anchor, raw) = (app.scope.clone(), workspace.path.clone(), raw.to_owned());
             let held_slot = list_admission_slot.clone();
             tokio::select! {
                 biased;
@@ -288,7 +300,7 @@ pub(super) async fn admit_location_and_session(
                     list_deadline,
                     tokio::task::spawn_blocking(move || {
                         let _slot = held_slot;
-                        crate::worktrees::ownership::resolve_media_path(&scope, &raw).and_then(
+                        crate::worktrees::ownership::resolve_media_path(&scope, Some(&ws_anchor), &raw).and_then(
                             |(resolved, anchor)| {
                                 let identity = crate::fs_util::directory_identity(&anchor).ok()?;
                                 Some((resolved, anchor, identity))
@@ -301,7 +313,9 @@ pub(super) async fn admit_location_and_session(
             None
         }
     } else {
-        allow_subfolder.then(|| directory_identity(&app.scope, native_directory, message_list)).flatten()
+        allow_subfolder
+            .then(|| directory_identity(&app.scope, &workspace.path, native_directory, message_list))
+            .flatten()
     };
     // Always verify the session's own resolved location freshly after `session.get` so an
     // alias retargeted between query validation and `session.get` cannot reuse a stale proof.

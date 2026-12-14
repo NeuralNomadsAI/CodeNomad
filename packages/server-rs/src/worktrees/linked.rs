@@ -218,13 +218,19 @@ fn row_id(row: &Value) -> Result<&str, Error> {
 pub(super) async fn git(path: &Path, args: &[&str]) -> Result<String, Error> {
     Ok(git::run(path, args, 128 * 1024).await?.ok()?.text())
 }
-pub(super) fn physical(s: &str) -> Option<PathBuf> {
-    // Network and device paths are never opened, whoever names them.
-    if !crate::fs_util::paths::local_absolute(s) {
+pub(super) fn physical(scope: &Path, anchor: &Path, s: &str) -> Option<PathBuf> {
+    if !crate::fs_util::paths::admits_for(scope, anchor, s) {
         return None;
     }
     let path = crate::bench::checked_fixture_path(Path::new(s)).ok()?;
-    dunce::canonicalize(path).ok().filter(|p| p.is_dir())
+    let real = crate::fs_util::paths::canonicalize(path).ok().filter(|p| p.is_dir())?;
+    let real_str = real.to_str()?;
+    crate::fs_util::paths::admits_scoped_for(scope, anchor, real_str).then_some(real)
+}
+/// Like [`physical`], normalizing Git for Windows forward-slash UNC output (`//server/share/…`).
+pub(super) fn physical_git(scope: &Path, anchor: &Path, s: &str) -> Option<PathBuf> {
+    let normalized = crate::fs_util::paths::normalize_git_output(s);
+    physical(scope, anchor, &normalized)
 }
 pub(super) fn host(path: &Path) -> Result<&str, Error> {
     path.to_str().ok_or_else(|| native_error())
@@ -241,8 +247,12 @@ async fn repo_common(path: &Path, non_git: Status) -> Result<PathBuf, Error> {
         return Err(error(non_git, "Workspace is not a Git repository"));
     }
     let text = out.ok()?.text();
-    let path = crate::bench::checked_fixture_path(Path::new(text.trim())).map_err(|_| native_error())?;
-    dunce::canonicalize(path).map_err(|_| native_error())
+    let normalized = crate::fs_util::paths::normalize_git_output(text.trim());
+    if !crate::fs_util::paths::admits_for(Path::new(""), path, &normalized) {
+        return Err(native_error());
+    }
+    let common_path = crate::bench::checked_fixture_path(Path::new(normalized.as_ref())).map_err(|_| native_error())?;
+    crate::fs_util::paths::canonicalize(common_path).map_err(|_| native_error())
 }
 
 /// Coordinate session moves and worktree deletions across occurrences of the same repository.

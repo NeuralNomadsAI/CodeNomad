@@ -61,9 +61,9 @@ fn dispatch_event(
             let mut ignore_file_paths = Vec::new();
             let mut saw_gitignore = false;
             for path in &event.paths {
-                let simplified = dunce::simplified(path);
-                if let Some((scope_dir, affects_gitignore)) = crate::fs_util::ignore::ignore_file_scope(simplified) {
-                    ignore_file_paths.push(simplified.to_path_buf());
+                let simplified = crate::fs_util::paths::simplify(path);
+                if let Some((scope_dir, affects_gitignore)) = crate::fs_util::ignore::ignore_file_scope(&simplified) {
+                    ignore_file_paths.push(simplified.clone().into_owned());
                     if affects_gitignore {
                         saw_gitignore = true;
                         gitignore_dirs.push(scope_dir.to_path_buf());
@@ -80,12 +80,12 @@ fn dispatch_event(
             } else {
                 let mut matched = Vec::new();
                 for path in &event.paths {
-                    let simplified = dunce::simplified(path);
+                    let simplified = crate::fs_util::paths::simplify(path);
                     let parent = simplified.parent();
                     let mut hit = false;
                     // Exact match (events on the watched path itself) and direct child match
                     // (NonRecursive directory watches report `<dir>/<child>` on all platforms).
-                    if let Some(state) = map.get(simplified) {
+                    if let Some(state) = map.get(simplified.as_ref()) {
                         matched.extend(state.signals.iter().cloned());
                         hit = true;
                     }
@@ -113,7 +113,7 @@ fn dispatch_event(
                         // Coalesced directory notifications (e.g. macOS FSEvents) report an
                         // ancestor directory path rather than the individual watched path.
                         for (target, state) in map.iter() {
-                            if target.starts_with(simplified) {
+                            if target.starts_with(&simplified) {
                                 matched.extend(state.signals.iter().cloned());
                             }
                         }
@@ -229,7 +229,7 @@ impl Watches {
 }
 pub fn observe(app: &Shared, w: &Workspace, logical: &str, target: &Path) {
     let Ok(identity) = crate::files::host_identity(target) else { return };
-    let normalized = dunce::simplified(target).to_path_buf();
+    let normalized = crate::fs_util::paths::simplify(target).into_owned();
     let mut registry = app.file_watches.lock().unwrap();
     if let Some(index) = registry.entries.iter().position(|e| e.key.0 == w.id && e.root == w.path && e.key.1 == logical)
     {
@@ -303,7 +303,7 @@ pub async fn run(app: Shared, mut rx: tokio::sync::mpsc::Receiver<Signal>, stop:
                 let Some(i) = registry.entries.iter().position(|e| e.key == key) else { continue };
                 let entry = &registry.entries[i];
                 let current = entry.root.join(&key.1);
-                let stable = dunce::canonicalize(&current).ok().as_ref() == Some(&entry.target)
+                let stable = crate::fs_util::paths::canonicalize(&current).ok().as_ref() == Some(&entry.target)
                     && crate::files::host_identity(&current).ok().as_ref() == Some(&entry.identity);
                 batches.entry(key.0).or_default().push(json!({"directory":entry.root,"path":key.1}));
                 if !stable {
@@ -412,7 +412,7 @@ mod tests {
     #[tokio::test]
     async fn shared_watcher_reports_child_changes_in_listed_directories_and_survives_sibling_unwatch() {
         let dir = crate::shared::test_dir("watch-shared-dirs");
-        let dir_canon = dunce::canonicalize(&dir).unwrap();
+        let dir_canon = crate::fs_util::paths::canonicalize(&dir).unwrap();
         let dir_a = dir_canon.join("nested_a");
         let dir_b = dir_canon.join("nested_b");
         std::fs::create_dir_all(&dir_a).unwrap();
@@ -474,7 +474,7 @@ mod tests {
     #[tokio::test]
     async fn shared_watcher_rearms_when_shared_directory_identity_changes() {
         let dir = crate::shared::test_dir("watch-rearm");
-        let dir_canon = dunce::canonicalize(&dir).unwrap();
+        let dir_canon = crate::fs_util::paths::canonicalize(&dir).unwrap();
         let watched = dir_canon.join("replaceable");
         let displaced = dir_canon.join("replaceable-old");
         std::fs::create_dir_all(&watched).unwrap();
@@ -521,7 +521,7 @@ mod tests {
     #[tokio::test]
     async fn shared_watcher_refcounts_duplicate_targets_and_evicts_at_cap() {
         let dir = crate::shared::test_dir("watch-cap");
-        let dir_canon = dunce::canonicalize(&dir).unwrap();
+        let dir_canon = crate::fs_util::paths::canonicalize(&dir).unwrap();
         let (app, _rx) = test_app(&dir_canon);
         let ws1 = test_workspace(dir_canon.clone());
         let ws2 = test_workspace(dir_canon.clone());

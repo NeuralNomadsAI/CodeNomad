@@ -566,7 +566,7 @@ pub(crate) async fn owns_location(
     directory: &str,
     pin: &LocationPin,
 ) -> bool {
-    if !crate::fs_util::paths::under(&app.scope, std::path::Path::new(directory)) {
+    if !crate::fs_util::paths::admits_scoped_for(&app.scope, &workspace.path, directory) {
         return false;
     }
     let dir = directory.to_owned();

@@ -40,7 +40,7 @@ struct WatchKey(PathBuf);
 
 impl WatchKey {
     fn from_path(path: &Path) -> Self {
-        let simplified = dunce::simplified(path);
+        let simplified = crate::fs_util::paths::simplify(path);
         #[cfg(windows)]
         {
             let raw = simplified.to_string_lossy().replace('/', "\\");
@@ -48,7 +48,7 @@ impl WatchKey {
         }
         #[cfg(not(windows))]
         {
-            Self(simplified.to_path_buf())
+            Self(simplified.into_owned())
         }
     }
 
@@ -222,7 +222,7 @@ fn collect_ids(map: &SubscriptionMap, ids: &[u64], out: &mut Vec<Subscriber>) {
 fn normalize_paths(raw_paths: Vec<PathBuf>) -> Vec<(WatchKey, PathBuf)> {
     let mut out: Vec<(WatchKey, PathBuf)> = Vec::with_capacity(raw_paths.len());
     for path in raw_paths {
-        let os_path = dunce::simplified(&path).to_path_buf();
+        let os_path = crate::fs_util::paths::simplify(&path).into_owned();
         let key = WatchKey::from_path(&os_path);
         if !out.iter().any(|(existing, _)| existing == &key) {
             out.push((key, os_path));
@@ -266,11 +266,11 @@ fn dispatch_event(subscriptions: &Lock<SubscriptionMap>, watcher_epoch: u64, res
                 let mut matched = Vec::new();
                 let mut newly_stale = Vec::new();
                 for raw_path in &event.paths {
-                    let simplified = dunce::simplified(raw_path);
-                    let path_key = WatchKey::from_path(simplified);
+                    let simplified = crate::fs_util::paths::simplify(raw_path);
+                    let path_key = WatchKey::from_path(&simplified);
                     let parent = simplified.parent();
                     let child_triggers =
-                        is_git_or_admin_entry(simplified) || (structural && parent.is_some_and(is_worktrees_dir));
+                        is_git_or_admin_entry(&simplified) || (structural && parent.is_some_and(is_worktrees_dir));
 
                     // Exact match: the watched directory itself changed/was removed/renamed.
                     if directory_revoking && let Some(ids) = map.by_path.get(&path_key) {
@@ -736,7 +736,7 @@ impl ActiveCheckoutGuard {
                 fences.push(crate::worktrees::fence::capture_display(&dir));
             }
             for (path, identity) in proof.watch_targets() {
-                let simplified = dunce::simplified(&path).to_path_buf();
+                let simplified = crate::fs_util::paths::simplify(&path).into_owned();
                 let key = WatchKey::from_path(&simplified);
                 if let Some((_, existing_id)) = watch_targets.iter_mut().find(|(p, _)| WatchKey::from_path(p) == key) {
                     if let Some(new_id) = identity {

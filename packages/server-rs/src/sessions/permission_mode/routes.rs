@@ -200,7 +200,7 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
 }
 
 async fn owned_location(app: &App, workspace: &Workspace, dir: &str) -> Option<ownership::Owned> {
-    if !fs_util::paths::local_absolute(dir) {
+    if !fs_util::paths::admits_for(&app.scope, &workspace.path, dir) {
         return None;
     }
     ownership::resolve(app, workspace, dir).await

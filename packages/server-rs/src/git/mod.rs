@@ -257,9 +257,10 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
     tokio::spawn(async move {
         let _admitted = admitted;
         let root = user_command::run(&w.path, &["rev-parse", "--show-toplevel"]).await?;
+        let root_raw = root.text();
+        let root_text = crate::fs_util::paths::normalize_git_output(root_raw.trim_end_matches(['\r', '\n']));
         if root.code != 0
-            || dunce::canonicalize(root.text().trim_end_matches(['\r', '\n'])).as_deref().ok()
-                != Some(tree.registered())
+            || crate::fs_util::paths::canonicalize(root_text.as_ref()).as_deref().ok() != Some(tree.registered())
             || !tree.contains_live(&w.path)
             || app.workspace(&id).is_err()
         {
@@ -342,7 +343,9 @@ async fn commit_inner(
     tokio::spawn(async move {
         let _admitted = admitted;
         let root = user_command::run(&w.path, &["rev-parse", "--show-toplevel"]).await?.ok()?;
-        if dunce::canonicalize(root.text().trim()).as_deref().ok() != Some(tree.registered())
+        let root_raw = root.text();
+        let root_text = crate::fs_util::paths::normalize_git_output(root_raw.trim());
+        if crate::fs_util::paths::canonicalize(root_text.as_ref()).as_deref().ok() != Some(tree.registered())
             || !tree.contains_live(&w.path)
             || app.workspace(&id).is_err()
         {

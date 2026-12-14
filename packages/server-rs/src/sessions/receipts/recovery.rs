@@ -308,7 +308,7 @@ fn directory(location: &Value) -> Option<&str> {
     if location.get("workspaceID").is_some() {
         return None;
     }
-    location["directory"].as_str().filter(|d| crate::fs_util::paths::local_absolute(d))
+    location["directory"].as_str().filter(|d| crate::fs_util::paths::workspace_absolute(d))
 }
 
 fn current(app: &Shared, endpoint: &Arc<Endpoint>, workspace: &Workspace) -> bool {
