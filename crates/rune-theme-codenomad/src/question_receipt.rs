@@ -117,6 +117,7 @@ pub fn choices<S: 'static>(
         )
         .on_toggle(toggle)
         .build()
+        .tab_always(true)
         .hover_group()
         .cursor(Cursor::Pointer)
         .focus_ring(2.0, 2.0, accent)
