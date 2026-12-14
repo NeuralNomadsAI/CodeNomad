@@ -181,9 +181,7 @@ pub(crate) async fn receipt_location(
                 revision = Some((stamp, inventory.project.clone()));
                 registered_proof(&inventory, &path, external)?
             }
-            None if !external
-                && matches!(crate::automation::diagnostics::suppress(super::root_only(w)).await, Ok(Some(true))) =>
-            {
+            None if !external && matches!(crate::diagnostics::suppress(super::root_only(w)).await, Ok(Some(true))) => {
                 DirectoryProof { external, ..DirectoryProof::root_direct() }
             }
             None => return None,
@@ -233,8 +231,7 @@ pub(crate) async fn capture_event_directory(
     }
     let external = !physical.starts_with(&workspace.path);
     if physical == workspace.path
-        || !external
-            && matches!(crate::automation::diagnostics::suppress(super::root_only(workspace)).await, Ok(Some(true)))
+        || !external && matches!(crate::diagnostics::suppress(super::root_only(workspace)).await, Ok(Some(true)))
     {
         return Some(DirectoryProof { external, ..DirectoryProof::root_direct() });
     }
@@ -259,10 +256,7 @@ pub(crate) async fn capture_event_directory(
 /// Capture the checkout that authorizes an existing folder, for a final
 /// synchronous check alongside the folder's own identity.
 pub(crate) async fn capture_directory(app: &App, workspace: &Workspace, physical: &Path) -> Option<DirectoryProof> {
-    crate::automation::diagnostics::suppress(capture_directory_in(app, workspace, physical, false, false))
-        .await
-        .ok()
-        .flatten()
+    crate::diagnostics::suppress(capture_directory_in(app, workspace, physical, false, false)).await.ok().flatten()
 }
 
 pub(crate) async fn capture_directory_with_refresh(
@@ -399,8 +393,8 @@ impl LoadedOwnership {
     ) -> Self {
         let revision = app.linked_events.lock().unwrap().stamp();
         let inventory = super::inventory::receipt_catalogue(app, w, endpoint).await;
-        let directory_only = inventory.is_none()
-            && matches!(crate::automation::diagnostics::suppress(super::root_only(w)).await, Ok(Some(true)));
+        let directory_only =
+            inventory.is_none() && matches!(crate::diagnostics::suppress(super::root_only(w)).await, Ok(Some(true)));
         Self { inventory, directory_only, revision }
     }
 
@@ -466,9 +460,7 @@ impl HistoryInventory {
         workspace: &Workspace,
         endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
     ) -> Option<Self> {
-        if let Some(allow_subfolders) =
-            crate::automation::diagnostics::suppress(super::root_only(workspace)).await.ok()?
-        {
+        if let Some(allow_subfolders) = crate::diagnostics::suppress(super::root_only(workspace)).await.ok()? {
             return Some(Self { catalogue: None, allow_subfolders });
         }
         Some(Self {
@@ -622,8 +614,7 @@ async fn resolve_checked_in(
     }
     use super::inventory::{HttpSnapshot, ReadMode, http_read};
     if matches!(mode, ResolveMode::RegisteredFirst | ResolveMode::RegisteredOnly) {
-        let registered =
-            crate::automation::diagnostics::suppress(http_read(app, w, ReadMode::Registered)).await.map_err(|_| ())?;
+        let registered = crate::diagnostics::suppress(http_read(app, w, ReadMode::Registered)).await.map_err(|_| ())?;
         let registered_only = registered.registered_only;
         match registered.snapshot {
             HttpSnapshot::Git(catalogue) => {
@@ -646,7 +637,7 @@ async fn resolve_checked_in(
             HttpSnapshot::MissingGit => return Ok(None),
         }
     }
-    let hit = match crate::automation::diagnostics::suppress(http_read(app, w, ReadMode::Validated)).await {
+    let hit = match crate::diagnostics::suppress(http_read(app, w, ReadMode::Validated)).await {
         Ok(hit) => hit,
         Err(_) if strict && matches!(strict_common_directory(root).await, Ok(None)) => return Ok(None),
         Err(_) => return Err(()),
@@ -690,9 +681,7 @@ async fn resolve_checked_in(
             crate::worktrees::linked::ReadMode::Fresh
         };
         let refreshed =
-            match crate::automation::diagnostics::suppress(crate::worktrees::linked::http_read(app, w, retry_mode))
-                .await
-            {
+            match crate::diagnostics::suppress(crate::worktrees::linked::http_read(app, w, retry_mode)).await {
                 Ok(hit) => hit,
                 Err(_) if strict && matches!(strict_common_directory(root).await, Ok(None)) => return Ok(None),
                 Err(_) => return Err(()),

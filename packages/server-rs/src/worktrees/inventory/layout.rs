@@ -261,7 +261,7 @@ pub(super) fn git_layout_gone(root: &Path) -> bool {
 /// (`strict: true`) proves departure (`false` -> `session_located_elsewhere`) for both another
 /// Git checkout and a readable non-Git folder, while throwing on unreadable/I/O errors.
 pub async fn readable_checkout(path: &Path) -> bool {
-    if crate::automation::diagnostics::suppress(checkout(path)).await.is_ok() {
+    if crate::diagnostics::suppress(checkout(path)).await.is_ok() {
         return true;
     }
     crate::git::run_probe(path, &["rev-parse", "--git-common-dir"], 16 * 1024)
@@ -549,14 +549,14 @@ pub(super) async fn checkout(path: &Path) -> Result<Physical, Error> {
 pub(in crate::worktrees) fn inventory_read<T: Send + 'static>(
     read: impl FnOnce() -> T + Send + 'static,
 ) -> tokio::task::JoinHandle<T> {
-    let suppressed = crate::automation::diagnostics::is_suppressed();
+    let suppressed = crate::diagnostics::is_suppressed();
     #[cfg(test)]
-    let capture = crate::automation::diagnostics::test_capture_current();
+    let capture = crate::diagnostics::test_capture_current();
     tokio::task::spawn_blocking(move || {
-        let run = move || if suppressed { crate::automation::diagnostics::suppress_sync(read) } else { read() };
+        let run = move || if suppressed { crate::diagnostics::suppress_sync(read) } else { read() };
         #[cfg(test)]
         {
-            crate::automation::diagnostics::with_test_capture_sync(capture, run)
+            crate::diagnostics::with_test_capture_sync(capture, run)
         }
         #[cfg(not(test))]
         {

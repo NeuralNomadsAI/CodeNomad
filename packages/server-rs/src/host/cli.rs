@@ -294,6 +294,77 @@ fn parse_with_env(
     Ok(if from_config { Command::ServeFromConfig(launch) } else { Command::Serve(launch) })
 }
 
+/// `codenomad-rs <root> <identity.json> <port or 0> <opencode binary or "">` (bench and user
+/// service): password `CNRS_SERVER_PASSWORD`, HTTPS from `CNRS_HTTPS_BIND`, `CNRS_HTTPS_NAME`,
+/// `CNRS_TLS_KEY`/`CERT`/`CA` and `CNRS_TLS_SANS`, data beside the identity file.
+pub fn positional(args: &[String]) -> Result<Launch, Box<dyn std::error::Error>> {
+    let [root, identity, port, binary, tail @ ..] = args else {
+        return Err("usage: codenomad-rs <root> <identity.json> <port or 0> <opencode binary or \"\">".into());
+    };
+    let identity = PathBuf::from(identity);
+    let data = identity.with_extension("data");
+    let root = if crate::bench::fixture_requested() {
+        let private = match tail {
+            [] => root,
+            [private] => private,
+            _ => return Err("Fixture takes at most one explicit private root".into()),
+        };
+        crate::bench::init_fixture_root(root, private, &identity)?
+    } else if !tail.is_empty() {
+        return Err("usage: codenomad-rs <root> <identity.json> <port or 0> <opencode binary or \"\">".into());
+    } else {
+        root.into()
+    };
+    let https = match env::var("CNRS_HTTPS_BIND").ok() {
+        Some(bind) => {
+            let bind: std::net::SocketAddr = bind.parse()?;
+            Some(auth::tls::Settings {
+                bind: Bind { ip: bind.ip(), port: bind.port(), fallback: false },
+                name: env::var("CNRS_HTTPS_NAME")?,
+                dir: data.join("tls"),
+                files: ["CNRS_TLS_KEY", "CNRS_TLS_CERT", "CNRS_TLS_CA"].map(env::var_os),
+                sans: env::var("CNRS_TLS_SANS").unwrap_or_default(),
+            })
+        }
+        None => None,
+    };
+    let auth = auth::Settings {
+        username: auth::DEFAULT_USERNAME.into(),
+        password: Some(env::var("CNRS_SERVER_PASSWORD")?),
+        file: None,
+        cookie: auth::DEFAULT_COOKIE.into(),
+        token: false,
+        managed_local: false,
+        skip: false,
+        idle: Duration::from_secs(86400),
+        absolute: Duration::from_secs(7 * 86400),
+    };
+    // `CLI_CONFIG` and `CLI_UNRESTRICTED_ROOT` as `serve` reads them; settings beside the data otherwise.
+    let settings = Location::resolve(&env::var("CLI_CONFIG").unwrap_or_else(|_| data.to_string_lossy().into_owned()));
+    let log_destination = log_file::resolve_destination(env::var_os("CLI_LOG_DESTINATION").as_deref(), &settings.base);
+    let log_level = log_file::Level::parse(env::var("CLI_LOG_LEVEL").ok().as_deref());
+    Ok(Launch {
+        root,
+        identity: Some(identity),
+        settings,
+        log_destination,
+        log_level,
+        unrestricted: !crate::bench::isolated_opencode() && switch("CLI_UNRESTRICTED_ROOT")?,
+        data,
+        binary: binary.into(),
+        host_locked: false,
+        http: Bind { ip: [127, 0, 0, 1].into(), port: port.parse()?, fallback: false },
+        https,
+        auth,
+        ui: match env::var_os("CNRS_FIXTURE_UI_DIR") {
+            Some(dir) if crate::bench::native_endpoint_set() => ui::Source::Dir(dir.into(), "bundled"),
+            _ => ui::Source::Absent,
+        },
+        serve: false,
+        remote_control: false,
+    })
+}
+
 fn pair_operation(given: &HashMap<&str, Option<String>>) -> Result<Operation, String> {
     let has = |name| given.contains_key(name);
     let value = |name| given.get(name).and_then(Option::as_deref);

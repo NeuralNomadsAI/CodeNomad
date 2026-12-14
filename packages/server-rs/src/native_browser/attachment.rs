@@ -177,7 +177,7 @@ async fn attempt(
 /// report.
 pub(super) async fn directory(app: &App, source: &EventSource, session: &str) -> Option<String> {
     let read = crate::opencode::session_record_at(app, &source.endpoint, session);
-    let record = crate::automation::diagnostics::suppress(read).await.ok()?;
+    let record = crate::diagnostics::suppress(read).await.ok()?;
     let place = record.get("location")?;
     (place.get("workspaceID").is_none()).then_some(())?;
     Some(place["directory"].as_str()?.to_owned())

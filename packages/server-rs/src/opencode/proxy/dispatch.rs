@@ -340,7 +340,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 }
                 let listing = super::without_memory_instruction(listing).ok_or_else(upstream_error)?;
                 let mut out = ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(listing)).into_response();
-                out.extensions_mut().insert(crate::shared::CancelWrite::new(crate::shared::stream_abort(
+                out.extensions_mut().insert(crate::shared::CancelWrite::new(crate::opencode::proxy::stream_abort(
                     app.clone(),
                     id,
                     workspace,
@@ -630,7 +630,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     return Err(not_found());
                 }
                 let mut out = Json(projects).into_response();
-                out.extensions_mut().insert(crate::shared::CancelWrite::new(crate::shared::stream_abort(
+                out.extensions_mut().insert(crate::shared::CancelWrite::new(crate::opencode::proxy::stream_abort(
                     app.clone(),
                     id.clone(),
                     workspace.clone(),
@@ -647,14 +647,14 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             } else if unauthorized {
                 builder.extension(crate::shared::CancelWrite::token(principal.0.clone()))
             } else if message_list {
-                builder.extension(crate::shared::CancelWrite::new(crate::shared::proxy_stream_abort(
+                builder.extension(crate::shared::CancelWrite::new(crate::opencode::proxy::proxy_stream_abort(
                     app.clone(),
                     endpoint.clone(),
                     principal.0.clone(),
                     None,
                 )))
             } else {
-                builder.extension(crate::shared::CancelWrite::new(crate::shared::stream_abort(
+                builder.extension(crate::shared::CancelWrite::new(crate::opencode::proxy::stream_abort(
                     app.clone(),
                     id.clone(),
                     workspace.clone(),

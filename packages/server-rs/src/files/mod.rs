@@ -106,7 +106,7 @@ async fn select(app: &crate::App, id: &str, q: &Input) -> Result<Workspace, Erro
     }
     let slug = q.worktree.as_deref().filter(|s| !s.is_empty());
     if slug.is_some_and(|s| s != "root") || directory(&w, q.directory.as_deref()).is_err() {
-        let hit = crate::automation::diagnostics::suppress(crate::worktrees::linked::http_read(
+        let hit = crate::diagnostics::suppress(crate::worktrees::linked::http_read(
             app,
             &w,
             crate::worktrees::linked::ReadMode::Validated,
@@ -147,10 +147,9 @@ async fn select(app: &crate::App, id: &str, q: &Input) -> Result<Workspace, Erro
             } else {
                 crate::worktrees::linked::ReadMode::Fresh
             };
-            let fresh =
-                crate::automation::diagnostics::suppress(crate::worktrees::linked::http_read(app, &w, retry_mode))
-                    .await
-                    .map_err(|_| not_owned())?;
+            let fresh = crate::diagnostics::suppress(crate::worktrees::linked::http_read(app, &w, retry_mode))
+                .await
+                .map_err(|_| not_owned())?;
             let cat = fresh.snapshot.catalogue().ok_or_else(not_owned)?;
             let cat_clone = std::sync::Arc::clone(&cat);
             let slug_owned = slug.map(str::to_owned);
@@ -174,7 +173,7 @@ async fn select(app: &crate::App, id: &str, q: &Input) -> Result<Workspace, Erro
             match resolved {
                 Some(Ok(tree)) => return Ok(crate::worktrees::linked::scope(w, &tree)),
                 Some(Err(())) => {
-                    let forced = crate::automation::diagnostics::suppress(crate::worktrees::linked::http_read(
+                    let forced = crate::diagnostics::suppress(crate::worktrees::linked::http_read(
                         app,
                         &w,
                         crate::worktrees::linked::ReadMode::Fresh,

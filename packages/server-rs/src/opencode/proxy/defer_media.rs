@@ -626,7 +626,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
     let cancel_write = if unauthorized {
         crate::shared::CancelWrite::token(principal.0.clone())
     } else {
-        crate::shared::CancelWrite::new(crate::shared::proxy_stream_abort(
+        crate::shared::CancelWrite::new(crate::opencode::proxy::proxy_stream_abort(
             app.clone(),
             endpoint.clone(),
             principal.0.clone(),

@@ -891,7 +891,7 @@ async fn refreshed_on_miss_is_atomic_and_passive_refresh_retries_after_invalidat
 
 #[test]
 fn worktree_error_wrappers_report_real_caller_line() {
-    let capture = crate::automation::diagnostics::TestCapture::new();
+    let capture = crate::diagnostics::TestCapture::new();
     let (direct_line, closure_line, probe_line) = capture.scope_sync(|| {
         let direct_line = line!() + 1;
         let _ = crate::worktrees::linked::native_error();
@@ -927,7 +927,7 @@ async fn swallowed_worktree_probes_do_not_pollute_diagnostics() {
     let layout = super::super::layout::checkout(&gone_sibling).await.unwrap();
     assert!(layout.live());
 
-    let capture = crate::automation::diagnostics::TestCapture::new();
+    let capture = crate::diagnostics::TestCapture::new();
     capture
         .scope(async {
             // 1. ROOT_REGISTRATION_MISSING sentinel caught and retried via discovery.
@@ -973,7 +973,7 @@ async fn sse_catalogue_backs_off_after_failure_and_retries_after_invalidation() 
     let _sibling = h.add_linked("sibling").await;
     let endpoint = h.app.native.endpoint().unwrap();
 
-    let capture = crate::automation::diagnostics::TestCapture::new();
+    let capture = crate::diagnostics::TestCapture::new();
     capture
         .scope(async {
             h.native.fail_worktree.store(true, Ordering::SeqCst);

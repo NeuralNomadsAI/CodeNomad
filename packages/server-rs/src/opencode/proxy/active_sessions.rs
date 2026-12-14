@@ -1238,7 +1238,7 @@ pub(super) async fn handle_active_sessions(
     };
 
     let base_abort =
-        crate::shared::stream_abort(app.clone(), id.clone(), workspace.clone(), endpoint.clone(), principal.0.clone());
+        super::stream_abort(app.clone(), id.clone(), workspace.clone(), endpoint.clone(), principal.0.clone());
     let write_abort: crate::shared::AbortFuture = if final_proofs.is_empty() {
         base_abort
     } else {

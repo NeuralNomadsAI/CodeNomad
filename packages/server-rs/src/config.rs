@@ -21,6 +21,35 @@ pub fn remote_control() -> String {
     env::var("CODENOMAD_REMOTE_CONTROL").unwrap_or_default()
 }
 
+pub(crate) fn is_alpha_version(label: &str) -> bool {
+    let Some((_, rest)) = label.split_once('-') else {
+        return false;
+    };
+    let pre = rest.split_once('+').map_or(rest, |(p, _)| p);
+    let first = pre.split(['.', '-']).next().unwrap_or("");
+    first.eq_ignore_ascii_case("alpha")
+}
+
+pub(crate) fn update_feed(server: &serde_json::Map<String, serde_json::Value>) -> &'static str {
+    resolve_update_feed(server.get("updateFeed").and_then(serde_json::Value::as_str), VERSION)
+}
+
+pub(crate) fn resolve_update_feed(saved: Option<&str>, current_version: &str) -> &'static str {
+    match saved {
+        Some("alpha") => "alpha",
+        Some("preview") => "preview",
+        Some("stable") => "stable",
+        _ => {
+            if is_alpha_version(current_version) {
+                "alpha"
+            } else {
+                let label = current_version.to_ascii_lowercase();
+                if label.contains("-dev-") || label.contains("-dev.") { "preview" } else { "stable" }
+            }
+        }
+    }
+}
+
 const INVALID_ALLOWED_ORIGINS: &str = "CODENOMAD_ALLOWED_ORIGINS must contain comma-separated HTTP(S) origins";
 
 pub fn allowed_origins() -> Result<Vec<String>, &'static str> {

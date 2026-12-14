@@ -4,7 +4,7 @@
 pub mod actions;
 pub(crate) mod browser;
 mod developer;
-pub mod diagnostics;
+pub use crate::diagnostics;
 #[cfg(test)]
 mod ownership_tests;
 mod registry;
@@ -228,7 +228,7 @@ async fn session(app: Shared, body: Value) -> Response {
     };
     let ownership = owned(&app, directory, false);
     let ownership = if developer {
-        crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.scope((), ownership).await
+        crate::diagnostics::AUTOMATION_OWNERSHIP_PROBE.scope((), ownership).await
     } else {
         ownership.await
     };

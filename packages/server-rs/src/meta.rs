@@ -145,21 +145,7 @@ pub(crate) fn update_feed(server: &crate::settings::document::Doc) -> &'static s
     resolve_update_feed(server.get("updateFeed").and_then(Value::as_str), config::VERSION)
 }
 
-pub(crate) fn resolve_update_feed(saved: Option<&str>, current_version: &str) -> &'static str {
-    match saved {
-        Some("alpha") => "alpha",
-        Some("preview") => "preview",
-        Some("stable") => "stable",
-        _ => {
-            if releases::is_alpha(current_version) {
-                "alpha"
-            } else {
-                let label = current_version.to_ascii_lowercase();
-                if label.contains("-dev-") || label.contains("-dev.") { "preview" } else { "stable" }
-            }
-        }
-    }
-}
+pub(crate) use crate::config::resolve_update_feed;
 
 #[cfg(test)]
 mod tests {

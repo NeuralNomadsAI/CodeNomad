@@ -53,8 +53,7 @@ async fn resolve_session_location(
         Some(dir) => CachedLocation::Directory(dir),
         None => CachedLocation::ForeignWorkspace,
     };
-    let read =
-        || crate::automation::diagnostics::suppress(crate::opencode::session_location_at(app, endpoint, session));
+    let read = || crate::diagnostics::suppress(crate::opencode::session_location_at(app, endpoint, session));
     match read().await {
         Ok(found) => SessionLocationLookup::Found(to_loc(found)),
         Err((axum::http::StatusCode::NOT_FOUND, _)) => SessionLocationLookup::Missing,

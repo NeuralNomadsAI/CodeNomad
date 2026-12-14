@@ -196,7 +196,7 @@ async fn a_failed_attachment_lookup_misses_without_a_diagnostic() {
         Router::new().route("/api/session/ses_broken", get(|| async { axum::http::StatusCode::INTERNAL_SERVER_ERROR }));
     let daemon = tokio::spawn(async move { axum::serve(listener, daemon).await.unwrap() });
     let source = EventSource { endpoint: app.native.endpoint().unwrap(), ended: CancellationToken::new() };
-    let capture = crate::automation::diagnostics::TestCapture::new();
+    let capture = crate::diagnostics::TestCapture::new();
     assert_eq!(capture.scope(attachment::directory(&app, &source, "ses_broken")).await, None);
     assert_eq!(capture.take(), Vec::<String>::new());
     daemon.abort();

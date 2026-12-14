@@ -44,7 +44,7 @@ pub(super) async fn sibling_checkout(
         None
     } else {
         inventory_read(move || {
-            let result = crate::automation::diagnostics::suppress_sync(|| filesystem_checkout(&local));
+            let result = crate::diagnostics::suppress_sync(|| filesystem_checkout(&local));
             let layout_gone = result.is_err() && git_layout_gone(&local);
             match result {
                 // An absent config.worktree cannot override Git discovery. Its
@@ -67,7 +67,7 @@ pub(super) async fn sibling_checkout(
             if let Some(timing) = fallback {
                 timing.record(wait_started.elapsed());
             }
-            let result = crate::automation::diagnostics::suppress(checkout(root)).await;
+            let result = crate::diagnostics::suppress(checkout(root)).await;
             let layout_gone = result.is_err() && gone().await.unwrap_or(false);
             (result, layout_gone)
         }
@@ -79,7 +79,7 @@ pub(super) async fn sibling_checkout(
             Ok(None)
         }
         Err(error) if root.starts_with(scope) => {
-            crate::automation::diagnostics::record_response_error(&error, std::panic::Location::caller());
+            crate::diagnostics::record_response_error(&error, std::panic::Location::caller());
             Err(error)
         }
         Err(_) => Ok(None),

@@ -313,14 +313,7 @@ fn origin_form(target: &Url) -> String {
     }
 }
 
-pub(crate) fn upgrade_requested(headers: &HeaderMap) -> bool {
-    headers.contains_key(header::UPGRADE)
-        && headers
-            .get_all(header::CONNECTION)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .any(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case("upgrade")))
-}
+pub(crate) use crate::shared::upgrade_requested;
 
 /// JavaScript truthiness of a parsed JSON body (reply-from forwards only a truthy one).
 fn truthy(value: &serde_json::Value) -> bool {
