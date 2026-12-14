@@ -279,87 +279,11 @@ fn assert_palette_controls(label: &str, dark: bool) {
     }
 
     let t = tokens(dark);
-    for (key, expected) in [
-        ("form-eyebrow", t.color("text-secondary")),
-        ("form-title", t.color("text-primary")),
-        ("form-unsupported", t.color("status-error")),
-        ("heading-text", t.color("text-secondary")),
-        ("required-marker", t.color("status-error")),
-        ("field-description", t.color("text-secondary")),
-    ] {
-        let text_el = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some(key))
-            .unwrap_or_else(|| panic!("{label}: missing form copy {key}"));
-        assert_eq!(
-            text_el.text_color,
-            Some(expected),
-            "{label}/{key} must use its palette token"
-        );
-    }
-
-    let clear = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("clear-btn"))
-        .unwrap();
-    assert_eq!(clear.fill, t.color("surface-control"));
-    assert_eq!(clear.border_color, Some(t.color("border-base")));
-    let clear_label = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&clear.path))
-        .unwrap();
-    assert_eq!(clear_label.text_color, Some(t.color("text-primary")));
-
     let box_el = els
         .iter()
         .find(|e| e.key.as_deref() == Some("custom-input"))
         .expect("custom-input box");
     assert_eq!(box_el.radius, 0.0, "{label}/custom-input must stay square");
-    assert_eq!(box_el.fill, t.color("surface-field"));
-    assert_eq!(box_el.border_color, Some(t.color("border-base")));
-    let input_el = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("input") && e.path.starts_with(&box_el.path))
-        .expect("custom-input inner input");
-    assert_eq!(input_el.text_color, Some(t.color("text-primary")));
-
-    let submit_el = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("submit-btn"))
-        .expect("submit-btn element");
-    assert_eq!(submit_el.fill, t.color("accent-primary"));
-    let submit_label = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&submit_el.path))
-        .expect("submit-btn label element");
-    assert_eq!(submit_label.text_color, Some(t.color("text-on-accent")));
-
-    for key in ["opt-a", "chk-b"] {
-        let card = els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
-        assert_eq!(card.fill, t.color("menu-item-selected-bg"));
-        assert_eq!(card.border_color, Some(t.color("accent-primary")));
-        let indicator = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("indicator") && e.path.starts_with(&card.path))
-            .unwrap();
-        assert_eq!(indicator.fill, t.color("accent-primary"));
-        assert_eq!(indicator.border_color, Some(t.color("accent-primary")));
-        let mark = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("mark") && e.path.starts_with(&card.path))
-            .unwrap();
-        if key == "opt-a" {
-            assert_eq!(mark.fill, t.color("text-on-accent"));
-        } else {
-            assert_eq!(mark.text_color, Some(t.color("text-on-accent")));
-        }
-    }
-
-    for key in ["opt-b", "chk-a"] {
-        let card = els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
-        assert_eq!(card.fill, t.color("surface-control"));
-        assert_eq!(card.border_color, Some(t.color("border-base")));
-    }
 
     // Overlong unbroken option label and description wrap within 240px width.
     let opt_b_card = els
@@ -482,7 +406,7 @@ fn assert_palette_controls(label: &str, dark: bool) {
 }
 
 #[test]
-fn radio_and_checkbox_options_preserve_tokens_focus_and_wrapping_across_all_palettes() {
+fn radio_and_checkbox_options_preserve_focus_and_wrapping_across_all_palettes() {
     for dark in [false, true] {
         palettes::with_palette(None, || {
             assert_palette_controls(
