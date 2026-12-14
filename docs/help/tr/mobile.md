@@ -14,7 +14,7 @@ Android veya iPhone/iPad uygulamasıyla ya da mobil tarayıcıyla devam edin. Pr
 
 1. Bir CodeNomad Rune sürümünden imzasız `CodeNomad-Rune-ios-<version>-unsigned.ipa` dosyasını indirin.
 2. Uygulamayı, Apple hesabınızla imzalayan Sideloadly gibi bir yan yükleme aracıyla yükleyin. Ücretsiz bir hesapla her 7 günde bir yeniden imzalayıp yükleyin; daha yeni sürümleri de aynı şekilde yükleyin. iOS 16 ve sonrasında, ilk kez açmadan önce [Geliştirici Modu](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)'nu açın.
-3. Eşleştirmek için ana makinenin bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın.
+3. İlk açılışta ana makinenin eşleştirme bağlantısını **Sunucu adresi veya bağlantısı** alanına yapıştırın ve **Bağlan** düğmesine dokunun.
 
 Dosya eklerken veya bir indirme ya da rapor kaydederken sistem dosya seçicisi açılır. Eşleştirme bağlantılarını **Sunucu adresi veya bağlantısı** alanına yapıştırın, güncellemek için yeni IPA’yı yükleyin ve bildirimleri uygulamada okuyun. Web önizlemeleri veya ses özellikleri için desteklenen bir tarayıcı kullanın.
 
