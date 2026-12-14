@@ -1,5 +1,6 @@
 import type { Goal } from "@opencode/schema/goal"
 import { beforeArming, confirmsCreation, contradictedReadback, goalReadback, matchesArming, matchesDispatch, type GoalArming } from "./goal-observation"
+import { hubSlot } from "./runtime-hub"
 import { MissionStoreError, openingDispatches, requireRevision, type MissionStoreV3 } from "./store"
 import { MISSION_MAX_NODES, MISSION_MAX_REPORTS, isTerminalMissionStatus, type MissionDocV3 } from "./schema"
 
@@ -125,9 +126,7 @@ function createLocks() {
     childInterrupts: new Set<{ projectToken: string; sessionID: string; created: number }>(),
   }
 }
-const locksKey = Symbol.for("codenomad.missions.lifecycle.v2")
-const lockScope = globalThis as typeof globalThis & { [locksKey]?: ReturnType<typeof createLocks> }
-const locks = lockScope[locksKey] ??= createLocks()
+const locks = hubSlot("locks.lifecycle", createLocks)
 const { scheduleTickLock, missionLifecycleLock, treeLock, deleting, controls } = locks
 export const { activeShellRuns, pendingPrompts, idleReads } = locks
 export const openingReads = locks.openingReads ??= new Map()
@@ -703,10 +702,8 @@ export function withScheduleTickLock<T>(
 
 // Plugin instances in this process can reconcile the same native inventory.
 // Retain a generation only while a tick or a removal is in flight.
-const cadenceKey = Symbol.for("codenomad.missions.cadence.v1")
 type Cadence = { users: number; removals: number; generation: number }
-const scope = globalThis as typeof globalThis & { [cadenceKey]?: Map<string, Cadence> }
-const cadences = scope[cadenceKey] ??= new Map<string, Cadence>()
+const cadences = hubSlot("locks.cadences", () => new Map<string, Cadence>())
 
 export async function withScheduleActivity<T>(
   projectToken: string, missionID: string, scheduleID: string, action: "tick" | "remove",

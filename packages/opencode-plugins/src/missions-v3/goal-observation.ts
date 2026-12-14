@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto"
 import type { Goal } from "@opencode/schema/goal"
+import { hubSlot } from "./runtime-hub"
 import { activeRun, passID, stableToken, type MissionDocV3, type MissionRunV3 } from "./schema"
 
 // Queued commands survive a Location reload, but not a daemon restart.
-const queueKey = Symbol.for("codenomad.missions.queue-id.v1")
-const scope = globalThis as typeof globalThis & { [queueKey]?: string }
-export const queueID = scope[queueKey] ??= randomUUID()
+export const queueID = hubSlot("goal.queueID", () => randomUUID())
 export const MISSION_GOAL_RESTART_REASON = "The server restarted while the goal was active"
 
 /** The native pause predates dispatch. Only its exact receipt can identify

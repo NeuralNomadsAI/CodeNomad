@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util"
 import { Effect } from "effect"
 import type { Plugin } from "@opencode/plugin/effect"
 import { firstLaunchStatus, isRunningShellPass, lastPassOutcome, type MissionNativeBridge } from "./runtime-helpers"
+import { hubSlot } from "./runtime-hub"
 import { idleReads, withMissionLifecycleLock } from "./runtime-locks"
 import { MISSION_SUMMARY_MAX, activeRun, trimText, type Autonomy, type MissionDocV3 } from "./schema"
 import { requireRevision, type MissionStoreV3 } from "./store"
@@ -46,9 +47,6 @@ type DeliveryReceipt = TurnIdentity & {
 }
 type Enqueue = (work: () => Promise<void>) => Promise<void>
 type IdleObservation = { busyAt?: number; hook?: boolean }
-const deliveryKey = Symbol.for("codenomad.missions.continuation-receipts.v1")
-const eventKey = Symbol.for("codenomad.missions.pending-execution-events.v1")
-const usageKey = Symbol.for("codenomad.missions.pending-usage.v1")
 type Terminal = Pick<Autonomy, "since" | "turns" | "phase" | "attempts"> & {
   event: ExecutionEvent; message?: string; retryAt?: number
 }
@@ -59,12 +57,9 @@ type PendingEvent = {
   project: string; sessionID: string; created: number; done: Promise<void>
   accounts?: ReadonlyMap<string, string | undefined>
 }
-const scope = globalThis as typeof globalThis & {
-  [deliveryKey]?: Map<string, DeliveryReceipt>; [eventKey]?: Set<PendingEvent>; [usageKey]?: Map<string, Usage>
-}
-const deliveries = scope[deliveryKey] ??= new Map<string, DeliveryReceipt>()
-const pendingEvents = scope[eventKey] ??= new Set<PendingEvent>()
-const pendingUsage = scope[usageKey] ??= new Map<string, Usage>()
+const deliveries = hubSlot("autonomy.deliveries", () => new Map<string, DeliveryReceipt>())
+const pendingEvents = hubSlot("autonomy.pendingEvents", () => new Set<PendingEvent>())
+const pendingUsage = hubSlot("autonomy.pendingUsage", () => new Map<string, Usage>())
 
 // Absolute totals make a lost write acknowledgement safe to confirm. A
 // reporting step can arrive after its coordinator has closed the pass.

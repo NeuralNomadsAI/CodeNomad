@@ -5,6 +5,7 @@ import type { MissionDocV3 } from "./schema"
 import { createMockPluginHarness, harnessStore, tickArgs, waitUntil, type MockHarnessOptions } from "./test-harness"
 import { setImmediate } from "node:timers/promises"
 import { MISSION_GOAL_RESTART_REASON, MissionRuntimeV3 } from "./runtime"
+import { openingDispatches } from "./store"
 const setup = async (options?: MockHarnessOptions) => {
   const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, ...options })
   const create = (parentID?: string) => h.callRpc("create", { title: "Test", objective: "Verify", parentID })
@@ -918,11 +919,7 @@ for (const exhausted of [false, true]) for (const stage of [
 }
 
 function openingDispatch(runID: string) {
-  const scope = globalThis as Record<symbol, Map<string, number | { at?: number }> | undefined>
-  const map = scope[Symbol.for("codenomad.missions.opening-dispatches.v2")]
-    ?? scope[Symbol.for("codenomad.missions.opening-dispatches.v1")]
-  const entry = map?.get(runID)
-  return typeof entry === "number" ? entry : entry?.at
+  return openingDispatches.get(runID)?.at
 }
 
 for (const stage of ["dispose", "cancelled", "settle-abort", "settle-error"]) {
