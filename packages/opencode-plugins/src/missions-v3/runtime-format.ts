@@ -6,9 +6,9 @@ import { Predicate, Schema } from "effect"
 import { formatPlaybookHint, getPlaybook, renderCoordinatorBrief } from "./playbooks"
 import {
   MISSION_V3_VERSION,
-  activeRun,
-  beforeFirstPass,
-  lastAdmittedRun,
+  applyTerminalLink,
+  terminalChildLink,
+  terminalSummaryDrift,
   trimText,
   type MissionDocV3,
   type MissionExecutionV3,
@@ -75,50 +75,42 @@ export function mapMissionStatusToNodeStatus(status: MissionStatus): MissionNode
   return "ready"
 }
 
-/** Terminal conclusion of a child Mission's real pass for its parent link,
- * derived only from the matching terminal run rather than a possibly stale `child.summary`. */
-export function terminalChildLink(child: MissionDocV3): {
-  readonly status: "completed" | "failed"
-  readonly summary: string | undefined
-  readonly endedAt?: number
-} | undefined {
-  if ((child.status !== "completed" && child.status !== "failed") || beforeFirstPass(child) || activeRun(child)) return
-  const last = lastAdmittedRun(child)
-  if (!last || last.status !== child.status) return
-  return { status: child.status, summary: child.autoReport ? last.summary : undefined, endedAt: last.endedAt }
+export { terminalChildLink, terminalSummaryDrift }
+
+/** Pure read projection restoring a settled Mission's own terminal pass summary
+ * when its stored `summary` was polluted by a historical out-of-pass progress report. */
+export function projectMissionSummary(doc: MissionDocV3): MissionDocV3 {
+  const summary = terminalSummaryDrift(doc)
+  return summary !== undefined ? { ...doc, summary } : doc
 }
 
-/** Pure read projection aligning a single parent's `mission` links with its
- * children's real terminal passes using only the documents already in memory. */
+/** Pure read projection aligning a single Mission's own terminal summary and its
+ * direct `mission` links with children's real terminal passes using only in-memory docs. */
 export function projectMissionLinks(
   doc: MissionDocV3, docs: readonly MissionDocV3[], byID?: ReadonlyMap<string, MissionDocV3>,
 ): MissionDocV3 {
-  if (!doc.nodes.some(n => n.kind === "mission")) return doc
+  const base = projectMissionSummary(doc)
+  if (!base.nodes.some(n => n.kind === "mission")) return base
   let changed = false
-  const nodes = doc.nodes.map(node => {
+  const nodes = base.nodes.map(node => {
     if (node.kind !== "mission") return node
     const child = byID ? byID.get(node.childMissionID) : docs.find(d => d.id === node.childMissionID)
-    if (!child || child.parentID !== doc.id) return node
+    if (!child || child.parentID !== base.id) return node
     const terminal = terminalChildLink(child)
-    if (!terminal || (node.status === terminal.status && node.summary === terminal.summary)) return node
+    const next = terminal && applyTerminalLink(node, terminal)
+    if (!next) return node
     changed = true
-    const { summary: _, ...rest } = node
-    return {
-      ...rest,
-      status: terminal.status,
-      ...(terminal.summary !== undefined ? { summary: terminal.summary } : {}),
-      ...(terminal.endedAt !== undefined ? { updatedAt: terminal.endedAt } : {}),
-    }
+    return next
   })
-  return changed ? { ...doc, nodes: recomputeNodeReadiness(nodes) } : doc
+  return changed ? { ...base, nodes: recomputeNodeReadiness(nodes) } : base
 }
 
-/** Pure read projection aligning each parent's `mission` link with a child's
- * real terminal pass using only the documents already in memory. */
+/** Pure read projection aligning every Mission's own terminal summary and each parent's
+ * `mission` link with a child's real terminal pass using only the documents already in memory. */
 export function projectParentLinks(docs: readonly MissionDocV3[]): MissionDocV3[] {
   let byID: Map<string, MissionDocV3> | undefined
   return docs.map(doc => {
-    if (!doc.nodes.some(n => n.kind === "mission")) return doc
+    if (!doc.nodes.some(n => n.kind === "mission")) return projectMissionSummary(doc)
     byID ??= new Map(docs.map(d => [d.id, d]))
     return projectMissionLinks(doc, docs, byID)
   })

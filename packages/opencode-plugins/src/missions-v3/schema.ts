@@ -321,6 +321,52 @@ export function lastAdmittedRun(doc: MissionDocV3): MissionRunV3 | undefined {
   return latest
 }
 
+/** Terminal pass conclusion when a Mission is settled (`completed`/`failed`) and its
+ * latest admitted pass agrees with that status. */
+export function terminalPass(doc: MissionDocV3): {
+  readonly status: "completed" | "failed"
+  readonly summary: string | undefined
+  readonly endedAt?: number
+} | undefined {
+  if ((doc.status !== "completed" && doc.status !== "failed") || beforeFirstPass(doc) || activeRun(doc)) return
+  const last = lastAdmittedRun(doc)
+  if (!last || last.status !== doc.status) return
+  return { status: doc.status, summary: last.summary, endedAt: last.endedAt }
+}
+
+/** Terminal pass summary when a settled Mission's own `summary` diverges from its final pass. */
+export function terminalSummaryDrift(doc: MissionDocV3): string | undefined {
+  const terminal = terminalPass(doc)
+  return terminal && terminal.summary !== undefined && doc.summary !== terminal.summary ? terminal.summary : undefined
+}
+
+/** Terminal conclusion of a child Mission's real pass for its parent link,
+ * derived only from the matching terminal run rather than a possibly stale `child.summary`. */
+export function terminalChildLink(child: MissionDocV3): {
+  readonly status: "completed" | "failed"
+  readonly summary: string | undefined
+  readonly endedAt?: number
+} | undefined {
+  const terminal = terminalPass(child)
+  if (!terminal) return
+  return { status: terminal.status, summary: child.autoReport ? terminal.summary : undefined, endedAt: terminal.endedAt }
+}
+
+/** Aligns a parent sub-Mission link node with a child's terminal pass when it diverges. */
+export function applyTerminalLink(
+  node: MissionSubMissionNodeV3,
+  terminal: { readonly status: "completed" | "failed"; readonly summary: string | undefined; readonly endedAt?: number },
+): MissionSubMissionNodeV3 | undefined {
+  if (node.status === terminal.status && node.summary === terminal.summary) return undefined
+  const { summary: _, ...rest } = node
+  return {
+    ...rest,
+    status: terminal.status,
+    ...(terminal.summary !== undefined ? { summary: terminal.summary } : {}),
+    ...(terminal.endedAt !== undefined ? { updatedAt: terminal.endedAt } : {}),
+  }
+}
+
 export function passID(doc: MissionDocV3) {
   return (activeRun(doc) ?? doc.runs.at(-1))?.id
 }

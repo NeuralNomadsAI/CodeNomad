@@ -17,7 +17,7 @@ import {
 import {
   isRestartResumable, isRunningShellPass, MISSION_SESSION_PERMISSIONS, MissionNativeBridge,
   buildOpeningPrompt, defaultRunShell, executionCreateFields, firstLaunchStatus, lastPassOutcome,
-  mapMissionStatusToNodeStatus, reactivatedSchedules, terminalChildLink, type ArmGoalResult, type DueCaller,
+  mapMissionStatusToNodeStatus, reactivatedSchedules, type ArmGoalResult, type DueCaller,
 } from "./runtime-helpers"
 import { MissionIdleHandler } from "./runtime-idle"
 import {
@@ -123,7 +123,7 @@ export class MissionRuntimeV3 {
       trackChildDelivery: doc => this.trackChildDelivery(doc),
       ensureRootCoordinator: (doc, caller, native) => this.ensureRootCoordinator(doc, caller, native),
       ensureCalendarCoordinator: (doc, status) => this.ensureCalendarCoordinator(doc, status),
-      reconcileCalendarLink: (before, child, checkTerminalLink) => this.reconcileCalendarLink(before, child, checkTerminalLink),
+      reconcileCalendarLink: (before, child) => this.reconcileCalendarLink(before, child),
       syncParentNode: (child, ts, opts) => this.syncParentNode(child, ts, opts),
       recheckInstruction: (doc, trigger) => this.wake.recheckInstruction(doc, trigger),
       recheckDeferredTicks: (doc, opts) => this.wake.recheckDeferredTicks(doc, opts),
@@ -311,7 +311,7 @@ export class MissionRuntimeV3 {
 
   /** A repair can lose or restore the only coordinator registration while a
    * shell keeps the calendar idle. Recheck even after a lost publication. */
-  private async reconcileCalendarLink(before: MissionDocV3, child: MissionDocV3, checkTerminalLink = false) {
+  private async reconcileCalendarLink(before: MissionDocV3, child: MissionDocV3) {
     if (!child.parentID) return child
     // Both compensation and startup own the child's lifecycle lock. Retire
     // missing due receipts before publishing, even if a sibling can launch.
@@ -321,15 +321,6 @@ export class MissionRuntimeV3 {
     }, true)
     if (before.status !== current.status || firstLaunchStatus(current)) {
       await this.syncParentNode(current, this.now(), { committed: true, registered, reconcileResult: true })
-    } else if (checkTerminalLink) {
-      const terminal = terminalChildLink(current)
-      if (terminal && current.parentID) {
-        const parent = await this.store.withReadRetry(2).get(current.parentID, true)
-        const link = parent?.nodes.find(n => n.kind === "mission" && n.childMissionID === current.id)
-        if (link && (link.status !== terminal.status || link.summary !== terminal.summary)) {
-          await this.syncParentNode(current, terminal.endedAt ?? this.now(), { committed: true, reconcileResult: true })
-        }
-      }
     }
     return current
   }
@@ -733,6 +724,10 @@ export class MissionRuntimeV3 {
     accounting?: Promise<void>,
   ): Promise<void> {
     return this.idleHandler.handleSessionIdle(sessionID, backgroundCount, ownedBackground, accounting)
+  }
+
+  readDocument(missionID: string, compact = false): Promise<MissionDocV3 | undefined> {
+    return this.idleHandler.readDocument(missionID, compact)
   }
 
   readTree(missionID?: string, callerSessionID?: string): Promise<{ mission?: MissionDocV3; tree: MissionDocV3[]; rollup?: MissionTreeRollup }> {

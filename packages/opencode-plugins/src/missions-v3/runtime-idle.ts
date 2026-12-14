@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { type MissionAutonomy, activeRun, pendingText } from "./autonomy"
 import { type IdlePublication } from "./idle-publication"
 import {
-  type MissionNativeBridge, projectMissionLinks, projectParentLinks, renderDescendantContext, renderMissionContext,
+  type MissionNativeBridge, projectMissionLinks, projectMissionSummary, projectParentLinks, renderDescendantContext, renderMissionContext,
 } from "./runtime-helpers"
 import {
   idleReads, nextObservation, observeIdle, pendingResume, withGoalControl, withMissionLifecycleLock,
@@ -277,6 +277,23 @@ export class MissionIdleHandler {
       options.finishCheck(outcome === "accepted" || (outcome === "unavailable" && !this.host.isAborted()))
       order.release()
     })
+  }
+
+  async readDocument(missionID: string, compact = false): Promise<MissionDocV3 | undefined> {
+    const doc = await this.host.store.get(missionID)
+    if (!doc) return undefined
+    if (compact) return projectMissionSummary(doc)
+    const childIDs = new Set<string>()
+    for (const node of doc.nodes) {
+      if (node.kind === "mission" && node.childMissionID !== doc.id) childIDs.add(node.childMissionID)
+    }
+    if (!childIDs.size) return projectMissionSummary(doc)
+    const children = new Map<string, MissionDocV3>()
+    for (const childID of childIDs) {
+      const child = await this.host.store.get(childID).catch(() => undefined)
+      if (child) children.set(child.id, child)
+    }
+    return projectMissionLinks(doc, [], children)
   }
 
   async readTree(missionID?: string, callerSessionID?: string): Promise<{ mission?: MissionDocV3; tree: MissionDocV3[]; rollup?: MissionTreeRollup }> {

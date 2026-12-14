@@ -1,9 +1,52 @@
 import { isDeepStrictEqual } from "node:util"
 import type { Schema } from "effect"
-import { missionDocKey, type MissionDocV3 } from "./schema"
+import { applyTerminalLink, missionDocKey, terminalPass, type MissionDocV3, type MissionSubMissionNodeV3 } from "./schema"
 import type { MissionStorageAdapter } from "./store"
 
 export type MissionWrite = { before?: MissionDocV3; after: MissionDocV3 }
+
+/** Under the project lock, repair a terminal Mission's polluted summary and/or
+ * drifted parent link atomically after revalidating revision and pass state. */
+export async function repairTerminalDocs(
+  missionID: string,
+  expectedRevision: number,
+  repairLink: boolean,
+  ops: {
+    readonly get: (id: string) => Promise<MissionDocV3 | undefined>
+    readonly prepare: (current: MissionDocV3, candidate: MissionDocV3, retired: Map<MissionDocV3, MissionDocV3>) => Promise<MissionDocV3>
+    readonly commit: (retired: Map<MissionDocV3, MissionDocV3>, changes: MissionWrite[]) => Promise<void>
+    readonly now: () => number
+  },
+): Promise<{ readonly mission?: MissionDocV3; readonly changed: MissionDocV3[] }> {
+  const current = await ops.get(missionID)
+  const terminal = current && current.revision === expectedRevision ? terminalPass(current) : undefined
+  if (!current || !terminal) return { mission: current, changed: [] }
+  const retired = new Map<MissionDocV3, MissionDocV3>()
+  const changes: MissionWrite[] = []
+  const ts = ops.now()
+  let mission = current
+  if (terminal.summary !== undefined && current.summary !== terminal.summary) {
+    mission = await ops.prepare(current, {
+      ...current, summary: terminal.summary, revision: current.revision + 1, updatedAt: Math.max(ts, current.updatedAt),
+    }, retired)
+    changes.push({ before: current, after: mission })
+  }
+  const parent = repairLink && mission.parentID ? await ops.get(mission.parentID) : undefined
+  const link = parent?.nodes.find((n): n is MissionSubMissionNodeV3 => n.kind === "mission" && n.childMissionID === mission.id)
+  const nextLink = link && applyTerminalLink(link, { ...terminal, summary: mission.autoReport ? terminal.summary : undefined })
+  if (parent && nextLink) {
+    const nextParent = await ops.prepare(parent, {
+      ...parent,
+      nodes: parent.nodes.map(n => (n === link ? nextLink : n)),
+      ...(mission.autoReport && parent.goal?.childWait ? { goal: { ...parent.goal, childResult: mission.id } } : {}),
+      revision: parent.revision + 1,
+      updatedAt: Math.max(ts, parent.updatedAt),
+    }, retired)
+    changes.push({ before: parent, after: nextParent })
+  }
+  if (changes.length) await ops.commit(retired, changes)
+  return { mission, changed: changes.map(c => c.after) }
+}
 
 /** Under the project lock, publish revocations before their successors and
  * the primary document last. Only acknowledged effects may retry a write. */

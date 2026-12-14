@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import type { Schema } from "effect"
 import { hubSlot } from "./runtime-hub"
-import { commitMissionWrites, type MissionWrite } from "./store-commit"
+import { commitMissionWrites, repairTerminalDocs, type MissionWrite } from "./store-commit"
 import {
   MISSION_MAX_REPORTS, MISSION_MAX_RUNS, activeRun, decodeMissionDoc, decodeMissionDocOption, lastAdmittedRun, passID,
   isLiveMissionStatus, isTerminalMissionStatus, missionDocKey, missionProjectPrefix, projectTokenFor, stableToken, stripUndefined, validateMissionDocInvariants,
@@ -662,9 +662,7 @@ export class MissionStoreV3 {
   }
 
   list(): Promise<MissionDocV3[]> { return this.lock(() => this.listUnlocked()) }
-  get(missionID: string, replay = false): Promise<MissionDocV3 | undefined> {
-    return this.lock(() => this.getUnlocked(missionID, replay))
-  }
+  get(missionID: string, replay = false): Promise<MissionDocV3 | undefined> { return this.lock(() => this.getUnlocked(missionID, replay)) }
 
   /** Validate the entire subtree against one complete project snapshot before any native effect. */
   controlTree(missionID: string, expectedRevision?: number) {
@@ -786,9 +784,7 @@ export class MissionStoreV3 {
     } finally { wakePaths.delete(path) }
   }
 
-  private retainedKey(sessionID: string) {
-    return `${missionProjectPrefix(this.projectToken)}_retained/${stableToken(sessionID)}`
-  }
+  private retainedKey(sessionID: string) { return `${missionProjectPrefix(this.projectToken)}_retained/${stableToken(sessionID)}` }
 
   private async prepare(
     current: MissionDocV3, candidate: MissionDocV3, list: () => Promise<MissionDocV3[]>,
@@ -842,10 +838,7 @@ export class MissionStoreV3 {
    * revision were already committed with the report. */
   private async promoteUnlocked(id: string) {
     const deleting = removingMissions.get(missionDocKey(this.projectToken, id))
-    if (deleting) {
-      deleting.add(id)
-      return
-    }
+    if (deleting) { deleting.add(id); return }
     const current = await this.getUnlocked(id, true)
     if (!current || !hasDeferredAssignments(current)) return
     const retired = new Map<MissionDocV3, MissionDocV3>()
@@ -865,6 +858,15 @@ export class MissionStoreV3 {
       }
       return { ids: only ?? docs.map(doc => doc.id), waiting: docs.filter(doc => doc.goal?.childWait || doc.autonomy?.phase === "children"), docs }
     })
+  }
+
+  repairTerminal(missionID: string, expectedRevision: number, repairLink: boolean) {
+    return this.lock(() => repairTerminalDocs(missionID, expectedRevision, repairLink, {
+      get: id => this.getUnlocked(id, true),
+      prepare: (cur, next, retired) => this.prepare(cur, next, () => this.listUnlocked(true, true), retired, { replay: true }),
+      commit: (retired, changes) => this.commit(retired, changes, "retry"),
+      now: this.now,
+    }))
   }
 
   private commit(retired: Map<MissionDocV3, MissionDocV3>, changes: MissionWrite[], policy?: "confirm" | "retry") {
@@ -1223,9 +1225,7 @@ export class MissionStoreV3 {
     return result
   }
 
-  async remove(missionID: string): Promise<boolean> {
-    return !!await this.take(missionID)
-  }
+  async remove(missionID: string): Promise<boolean> { return !!await this.take(missionID) }
 
   /** Drain earlier writes, then refuse all new writes to the subtree while native removal can re-enter. */
   async withDeletionFence<T>(ids: readonly string[], expectedRevision: number | undefined, remove: () => Promise<T>): Promise<T> {

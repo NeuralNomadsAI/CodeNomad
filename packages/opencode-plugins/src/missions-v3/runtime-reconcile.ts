@@ -9,7 +9,7 @@ import { beforeArming, confirmsCreation, contradictedReadback, lostRestartResume
 import { type IdlePublication, type IdleCheck, type IdleResult } from "./idle-publication"
 import {
   driftedTerminalChildIDs, isRestartResumable, isRunningShellPass, issuedGoal,
-  type MissionNativeBridge, goalSnapshot, reactivatedSchedules, type DueCaller,
+  type MissionNativeBridge, goalSnapshot, reactivatedSchedules, terminalChildLink, terminalSummaryDrift, type DueCaller,
 } from "./runtime-helpers"
 import {
   deferCoordinatorSignal, idleReads, lifecycleBusy, markGoalControl, readbackRevoked, replayPendingReports, revokeDuringControl,
@@ -79,7 +79,7 @@ export interface MissionReconcilerHost {
     native?: MissionNativeBridge,
   ): Promise<{ mission: MissionDocV3; moved?: boolean; error?: unknown }>
   ensureCalendarCoordinator(doc: MissionDocV3, status?: MissionDocV3["status"]): Promise<MissionDocV3>
-  reconcileCalendarLink(before: MissionDocV3, child: MissionDocV3, checkTerminalLink?: boolean): Promise<MissionDocV3>
+  reconcileCalendarLink(before: MissionDocV3, child: MissionDocV3): Promise<MissionDocV3>
   syncParentNode(child: MissionDocV3, ts: number, options?: {
     committed?: boolean; store?: MissionStoreV3; summary?: string; registered?: boolean; inline?: boolean; reconcileResult?: boolean
   }): Promise<void>
@@ -623,12 +623,26 @@ export class MissionReconciler {
     const pending = calendar.status === "idle" && calendar.schedules.some(s =>
       s.enabled && s.trigger.type === "at" && s.lastTickAt === undefined)
     const synced = await this.host.native.reconcileAutomations(pending ? calendar : (await this.host.ensureRootCoordinator(calendar)).mission)
-    const current = await this.host.reconcileCalendarLink(doc, synced, checkTerminalLink)
+    let current = await this.host.reconcileCalendarLink(doc, synced)
     if (current.revision !== doc.revision) this.host.emit(current)
     // A peer may have created the receipt after our startup inventory.
     else if (current.goal?.childWait || current.autonomy?.phase === "children") this.host.trackChildDelivery(current)
+    let repairedTerminal = false
+    const repairLink = checkTerminalLink && !!current.parentID && !!terminalChildLink(current)
+    if (repairLink || terminalSummaryDrift(current) !== undefined) {
+      const repaired = await this.host.store.repairTerminal(current.id, current.revision, repairLink)
+        .catch(error => (error instanceof MissionStoreError ? undefined : "unavailable" as const))
+      if (repaired === "unavailable") return { result: "unavailable" }
+      if (repaired?.changed.length) {
+        repairedTerminal = true
+        current = repaired.mission ?? current
+        for (const changed of repaired.changed) this.host.emit(changed)
+        const parent = repaired.changed.find(d => d.id === current.parentID)
+        if (parent?.autonomy) await this.host.recheckAutonomousParent(parent.id)
+      }
+    }
     if (cleanup) return { result: "reconciled", mission: current }
-    if (this.host.isAborted() || isShellPass(current)) return { result: "noop" }
+    if (this.host.isAborted() || isShellPass(current)) return { result: repairedTerminal ? "reconciled" : "noop" }
     if (current.autonomy) {
       if (current.status === "running" && current.pendingInstruction && current.autonomy.phase !== "quota") {
         this.host.autonomy.track(current)
@@ -636,13 +650,13 @@ export class MissionReconciler {
         return { result: "noop", mission: current }
       }
       const result = await this.host.autonomy.reconcile(current)
-      return { result: result === "unavailable" ? result : "noop", mission: current }
+      return { result: result === "unavailable" ? result : repairedTerminal ? "reconciled" : "noop", mission: current }
     }
 
     // The very first read can await a report or idle hook in another Location.
     // Keep the reservation through verification, dispatch and its receipt.
     const { result } = await withGoalControl(this.host.store, current, () => this.reconcileGoalLocked(current))
-    return { result, mission: current }
+    return { result: result === "noop" && repairedTerminal ? "reconciled" : result, mission: current }
   }
 
   async reconcileGoalLocked(current: MissionDocV3, released?: ReleasedPass): Promise<Reconciliation> {
