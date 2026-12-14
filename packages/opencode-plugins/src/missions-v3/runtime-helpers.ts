@@ -394,6 +394,7 @@ export class MissionNativeBridge {
     }
     const ack = this.openings.openingAck(doc)
     const owner = deliveryOwner(doc)
+    if (ack?.inherited !== undefined) owner.inherited = ack.inherited
     const pending = openingDispatches.get(saved.messageID)
     // Keep sampling a joined context while its activity is unresolved.
     // openingMessage retains read.proof even if publication disappears.
@@ -402,6 +403,23 @@ export class MissionNativeBridge {
     if (read && ack?.idle) {
       if (!read.idle || ack.idle.observed > read.idle.observed) read.idle = ack.idle
       ack.idle = undefined
+    }
+    const retainProof = () => {
+      if (!doc.autonomy) return
+      const dispatch = openingDispatches.get(saved.messageID)
+      const currentAck = this.openings.openingAck(doc) ?? ack
+      if (!dispatch?.confirmed && !read?.proof && !currentAck) return
+      const at = dispatch?.at ?? currentAck?.at
+      const created = dispatch?.created ?? read?.proof?.created ?? currentAck?.created
+      const dispatchAt = at !== undefined && created !== undefined && created < at ? undefined : at
+      const idle = read && !read.checks && !read.result && !read.verifying ? read.idle : undefined
+      this.openings.rememberOpening(doc, dispatchAt, created, idle, owner)
+      const savedAck = this.openings.openingAck(doc)
+      if (savedAck && (read?.waitSince !== undefined || read?.recorded)) savedAck.waitSince = read.waitSince
+      if (idle && read?.idle === idle) {
+        idle.discard(false)
+        read.idle = undefined
+      }
     }
     const inspect = async () => {
       const message = await this.openings.openingMessage(doc, saved)
@@ -412,15 +430,17 @@ export class MissionNativeBridge {
       // The final retry can pause the pass. Make the receipt durable on
       // that path even when every check of the idle fails.
       if (ack) this.openings.recognizeOpening(saved.messageID, ack.created, ack.at)
-      const owner = await this.store.assertCoordinator(doc).catch(() => undefined)
-      if (!owner || !this.sameOpeningTurn(doc, owner.current)) return { unavailable: doc }
+      const checked = await this.store.assertCoordinator(doc).catch(() => undefined)
+      if (!checked) { retainProof(); return { unavailable: doc } }
+      if (!this.sameOpeningTurn(doc, checked.current)) return { unavailable: doc }
+      owner.inherited = checked.inherited
       if (proof.created !== undefined) {
         await this.openings.recordOpeningIdles(doc, read)
-        if (pendingIdle()) return { unavailable: doc }
+        if (pendingIdle()) { retainProof(); return { unavailable: doc } }
       }
     }
     let message = proof?.created !== undefined ? { created: proof.created } : await inspect()
-    if (message === "unavailable") return { unavailable: doc }
+    if (message === "unavailable") { retainProof(); return { unavailable: doc } }
     if (!message) {
       if (doc.autonomy?.phase === "children") return { blocked: doc }
       if (mode === "confirm" || pending) {
@@ -465,7 +485,7 @@ export class MissionNativeBridge {
           await setImmediate()
           message = await inspect()
         }
-        if (message === "unavailable" || !message) return { unconfirmed: doc }
+        if (message === "unavailable" || !message) { retainProof(); return { unconfirmed: doc } }
       } else if (delivery !== "queued") return
     }
     let hold = false
@@ -474,19 +494,20 @@ export class MissionNativeBridge {
       // profiles or send again while checking a known message.
       this.openings.recognizeOpening(saved.messageID, message.created, ack?.at)
       const check = await this.autonomousAdmission({ ...doc, profiles: undefined }, { owner })
-      if (check === "unavailable") return { unavailable: doc }
-      if (check === "manual-goal" || (replay && check !== "ready")) return { blocked: doc }
+      if (check === "changed") return replay ? { blocked: doc } : undefined
+      if (check === "unavailable" || (check === "blocked" && this.signal?.aborted)) { retainProof(); return { unavailable: doc } }
+      if (check === "manual-goal" || (replay && check !== "ready")) { retainProof(); return { blocked: doc } }
       // A suspended ancestor defers admission beyond the shared retry.
       // Keep the proof on the exact opening until the next release.
       hold = check !== "ready"
     }
-    if (pendingIdle() || read?.result) return { unavailable: doc }
+    if (pendingIdle() || read?.result) { retainProof(); return { unavailable: doc } }
     // The exact ID may have been delivered before a refused duplicate.
     // Its timestamp identifies that original execution, not the later attempt.
     const { at, created } = openingDispatches.get(saved.messageID) ?? ack ?? {}
     const dispatchAt = at !== undefined && created !== undefined && created < at ? undefined : at
     if (hold && doc.acknowledgedOpeningID === saved.messageID &&
-      (created === undefined || created === doc.autonomy?.openingSince)) return
+      (created === undefined || created === doc.autonomy?.openingSince)) { retainProof(); return }
     // Work can predate the receipt itself or have survived a reload.
     // Recover its native boundary when no in-process reader observed it.
     let waitSince = read?.waitSince ?? this.openings.openingAck(doc)?.waitSince ?? ack?.waitSince
@@ -498,19 +519,19 @@ export class MissionNativeBridge {
       waitSince = read?.waitSince ?? Math.min(target.autonomy.backgroundAt, this.sessions.activity(info).busyAt ?? Infinity)
       return true
     }
-    if (created !== undefined && !await resolveWaitSince(doc)) return { unavailable: doc }
-    if (hold && created !== undefined) this.openings.rememberOpening(doc, dispatchAt, created, undefined, owner)
+    if (created !== undefined && !await resolveWaitSince(doc)) { retainProof(); return { unavailable: doc } }
+    if (hold && created !== undefined) retainProof()
     let delivered = await this.confirmInstruction(doc, saved, emit, hold, dispatchAt, created, waitSince)
     if (delivered && typeof delivered === "object" && "verify" in delivered) {
       doc = delivered.verify
-      if (!await resolveWaitSince(doc)) return { unavailable: doc }
+      if (!await resolveWaitSince(doc)) { retainProof(); return { unavailable: doc } }
       delivered = await this.confirmInstruction(doc, saved, emit, hold, dispatchAt, created, waitSince)
-      if (delivered && typeof delivered === "object" && "verify" in delivered) return { unavailable: doc }
+      if (delivered && typeof delivered === "object" && "verify" in delivered) { retainProof(); return { unavailable: doc } }
     }
     if (delivered === "unavailable") {
       // The exact message was recognized or positively queued. Share its
       // proof before releasing the message lock to a peer or a bounded retry.
-      this.openings.rememberOpening(doc, dispatchAt, created, undefined, owner)
+      retainProof()
       return { unavailable: doc }
     }
     if (delivered) {
