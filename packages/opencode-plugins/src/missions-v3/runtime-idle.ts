@@ -6,7 +6,7 @@ import { type MissionAutonomy, activeRun, pendingText } from "./autonomy"
 import { matchesIdleTarget, type IdlePrior, type IdleTarget } from "./idle-handoff"
 import { type IdlePublication } from "./idle-publication"
 import {
-  type MissionNativeBridge, renderDescendantContext, renderMissionContext,
+  type MissionNativeBridge, projectMissionLinks, projectMissionSummary, projectParentLinks, renderDescendantContext, renderMissionContext,
 } from "./runtime-helpers"
 import {
   idleReads, nextObservation, observeIdle, pendingResume, withGoalControl, withMissionLifecycleLock,
@@ -49,8 +49,9 @@ export class MissionIdleHandler {
     const direct = findOwnerInDocs(docs, sessionID)
     if (direct) {
       this.host.autonomy.bindUsage(sessionID, direct.mission, docs, step)
+      const view = !direct.node ? projectMissionLinks(direct.mission, docs) : direct.mission
       return !direct.node
-        ? { role: "coordinator", missionID: direct.mission.id, snippet: renderMissionContext(direct.mission) }
+        ? { role: "coordinator", missionID: direct.mission.id, snippet: renderMissionContext(view) }
         : { role: "task", missionID: direct.mission.id, taskKey: direct.node.key, taskID: direct.node.id,
           workerOrder: direct.order, snippet: renderMissionContext(direct.mission, direct.node) }
     }
@@ -110,9 +111,24 @@ export class MissionIdleHandler {
       const key = `${this.host.store.projectToken}:${owner.mission.id}`
       const read = idleReads.get(key)
       if (read) {
-        read.renewed = true
-        read.onIdle?.(ownedBackground > 0, at, () => void this.handleSessionIdle(sessionID, backgroundCount, ownedBackground, accounting).catch(() => undefined))
-        return
+        const result = read.onIdle
+          ? read.onIdle(
+            ownedBackground > 0, at,
+            handoff => void this.handleSessionIdle(
+              sessionID,
+              handoff ? (handoff.owned ? Math.max(backgroundCount, 1) : 0) : backgroundCount,
+              handoff ? (handoff.owned ? Math.max(ownedBackground, 1) : 0) : ownedBackground,
+              accounting,
+              handoff ? { observed: handoff.observed, at: handoff.at, target: handoff.target, reconcileBusyAt: handoff.reconcileBusyAt } : undefined,
+            ).catch(() => undefined),
+            { observed, mission: owner.mission, reader: this, alive: () => !this.host.isAborted() },
+          )
+          : true
+        if (result === "stale") return
+        if (result !== false) {
+          read.renewed = true
+          return
+        }
       }
       const { projectToken } = this.host.store
       const owned = ownedBackground > 0
@@ -152,8 +168,20 @@ export class MissionIdleHandler {
           if (start === Infinity || (prior?.target && at < start)) return
           this.host.idlePublication.cancel(sessionID, mission.id)
           if (opening !== "recorded") {
+            if (prior?.reconcileBusyAt !== undefined) {
+              if (!owned) {
+                await this.host.autonomy.reconcile(mission, { busyAt: prior.reconcileBusyAt })
+                return
+              }
+              const live = await this.host.native.sessionActivity(sessionID, mission)
+              if (this.host.isAborted() || live === "unavailable" || live.busyAt !== prior.reconcileBusyAt) return
+              if (pendingText(mission) === undefined && this.host.native.terminalOutcome(mission, live)) {
+                await this.host.autonomy.reconcile(mission, { busyAt: prior.reconcileBusyAt })
+                return
+              }
+            }
             const unavailable = opening === "unavailable" || activity === "unavailable"
-            const result = await this.host.autonomy.idle(mission, owned, unavailable, sharedBusyAt, Boolean(replay))
+            const result = await this.host.autonomy.idle(mission, owned, unavailable, sharedBusyAt, Boolean(replay), observed, this)
             if (result === "unavailable" || result === "clear-unavailable") return result
           }
           if (mission.pendingInstruction) this.host.recheckInstruction(mission, "confirm")
@@ -293,17 +321,37 @@ export class MissionIdleHandler {
     })
   }
 
+  async readDocument(missionID: string, compact = false): Promise<MissionDocV3 | undefined> {
+    const doc = await this.host.store.get(missionID)
+    if (!doc) return undefined
+    if (compact) return projectMissionSummary(doc)
+    const childIDs = new Set<string>()
+    for (const node of doc.nodes) {
+      if (node.kind === "mission" && node.childMissionID !== doc.id
+        && node.status !== "completed" && node.status !== "failed" && node.status !== "cancelled") {
+        childIDs.add(node.childMissionID)
+      }
+    }
+    if (!childIDs.size) return projectMissionSummary(doc)
+    const children = new Map<string, MissionDocV3>()
+    for (const childID of childIDs) {
+      const child = await this.host.store.get(childID).catch(() => undefined)
+      if (child) children.set(child.id, child)
+    }
+    return projectMissionLinks(doc, [], children)
+  }
+
   async readTree(missionID?: string, callerSessionID?: string): Promise<{ mission?: MissionDocV3; tree: MissionDocV3[]; rollup?: MissionTreeRollup }> {
-    const all = await this.host.store.list()
     const targetID = missionID ?? (callerSessionID ? (await this.host.store.findBySessionID(callerSessionID))?.id : undefined)
-    if (!targetID) return { tree: all }
+    if (!targetID) return { tree: projectParentLinks(await this.host.store.list()) }
     const found = await this.host.store.treeOf(targetID)
     if (!found) throw new MissionStoreError("not-found", `Mission ${targetID} not found`)
-    return { mission: found.root, tree: found.docs, rollup: found.rollup }
+    const tree = projectParentLinks(found.docs)
+    return { mission: tree[0], tree, rollup: found.rollup }
   }
 
   async listWithRollups(): Promise<Array<{ mission: MissionDocV3; rollup: MissionTreeRollup }>> {
-    const all = await this.host.store.list()
+    const all = projectParentLinks(await this.host.store.list())
     return all.map(mission => ({ mission, rollup: computeRollup(mission.id, all) }))
   }
 }

@@ -6,7 +6,8 @@ import { Effect } from "effect"
 import type { Plugin } from "@opencode/plugin/effect"
 import { firstLaunchStatus, isRunningShellPass, lastPassOutcome, type MissionNativeBridge } from "./runtime-helpers"
 import { hubSlot } from "./runtime-hub"
-import { calendarCheck, idleReads, withMissionLifecycleLock } from "./runtime-locks"
+import { createIdleCapture } from "./idle-handoff"
+import { calendarCheck, idleReads, nextObservation, withMissionLifecycleLock } from "./runtime-locks"
 import { MISSION_SUMMARY_MAX, activeRun, trimText, type Autonomy, type MissionDocV3 } from "./schema"
 import { requireRevision, type MissionStoreV3 } from "./store"
 
@@ -328,7 +329,10 @@ export class MissionAutonomy {
     return updated
   }
 
-  private async wake(doc: MissionDocV3, text: string, state = doc.autonomy!, sharedBusyAt?: number, priorBackgroundAt?: number) {
+  private async wake(
+    doc: MissionDocV3, text: string, state = doc.autonomy!, sharedBusyAt?: number,
+    priorBackgroundAt?: number, initiatingObserved?: number, initiator?: object,
+  ) {
     const hook = sharedBusyAt === undefined ? undefined : { busyAt: sharedBusyAt, hook: true }
     if (!doc.sessionID || this.signal?.aborted || doc.status !== "running" || this.native.interrupted(doc) || this.deferDecision(doc, hook)) return
     const stalled = state.stalls >= 5
@@ -344,55 +348,47 @@ export class MissionAutonomy {
     const target = stalled ? { ...doc, profiles: undefined } : next ?? doc
     const checkOutcome = stalled || state.phase === "children" ? doc : undefined
     const owner = next ? undefined : deliveryOwner(doc)
-    // Admission reads can synchronously await a peer's idle hook under this lock.
-    // Scope reentrant capture only to admission and its work check, never to
-    // writes, child waits or synthetic prompt delivery.
+    // Scope reentrant capture only to admission and its work check; bound per reader instance.
     const key = `${this.store.projectToken}:${doc.id}`
-    let reentrant: { owned: boolean; at: number; replay: () => void } | undefined
-    const admissionRead = {
-      renewed: false,
-      onIdle: (owned: boolean, at: number, replay: () => void) => { reentrant = { owned, at, replay } },
-    }
+    const capture = createIdleCapture(doc, next, initiatingObserved ?? -Infinity, initiator, nextObservation)
     const ownRead = !idleReads.has(key)
     let admission: Awaited<ReturnType<MissionNativeBridge["autonomousAdmission"]>>
     let renewedWork: number | "unavailable" | "abort" | undefined
-    if (ownRead) idleReads.set(key, admissionRead)
+    if (ownRead) idleReads.set(key, capture.read)
     try {
       admission = await this.native.autonomousAdmission(target, { since: state.since, waiting: checkOutcome, sharedBusyAt, owner })
       if (admission === "ready" && !this.signal?.aborted && !this.native.interrupted(doc) && !this.deferDecision(doc, hook)) {
-        while (reentrant?.owned) {
-          const signal = reentrant
+        while (capture.latest()?.owned) {
+          const signal = capture.latest()!
           const accepted = await this.native.acceptsOpeningSignal(doc, signal.at)
-          if (this.signal?.aborted || this.native.interrupted(doc) || this.deferDecision(doc, hook)) {
-            renewedWork = "abort"
-            break
-          }
-          if (reentrant !== signal) continue
+          if (this.signal?.aborted || this.native.interrupted(doc) || this.deferDecision(doc, hook)) { renewedWork = "abort"; break }
+          if (capture.latest() !== signal) continue
           if (accepted === true) { renewedWork = signal.at; break }
           if (accepted === "unavailable") { renewedWork = "unavailable"; break }
           break
         }
       }
     } finally {
-      if (ownRead && idleReads.get(key) === admissionRead) idleReads.delete(key)
+      if (ownRead && idleReads.get(key) === capture.read) idleReads.delete(key)
     }
-    const replayMissed = () => { if (!this.signal?.aborted) reentrant?.replay() }
     if (this.signal?.aborted || admission === "blocked" || admission === "changed"
       || this.native.interrupted(doc) || this.deferDecision(doc, hook) || renewedWork === "abort") {
       const restored = await restore()
-      replayMissed()
+      capture.replay(restored ?? doc)
       return restored
     }
     if (admission === "ended") {
-      await this.reconcile(await restore() ?? doc, { busyAt: sharedBusyAt })
-      replayMissed()
+      const restored = await restore() ?? doc
+      // Pick one live owner before reconciliation so ended + peer never runs twice or loses owned=true.
+      if (capture.replay(restored, sharedBusyAt)) return
+      await this.reconcile(restored, { busyAt: sharedBusyAt })
       return
     }
     if (admission === "failed" || admission === "interrupted") return this.settleOutcome(doc, admission)
     if (admission === "refused") return this.failOrSuspend(doc, "error", DELIVERY_PASS_SUMMARY)
     if ((admission === "unavailable" || renewedWork === "unavailable") && state.phase === "quota") {
-      await restore()
-      replayMissed()
+      const restored = await restore()
+      capture.replay(restored ?? doc)
       return "unavailable" as const
     }
     if (admission !== "ready" || renewedWork === "unavailable") return this.suspend(await restore() ?? doc, "blocked")
@@ -488,7 +484,7 @@ export class MissionAutonomy {
   }
 
   // Called under the same lifecycle lock as pause, stop and final reports.
-  async idle(doc: MissionDocV3, background = false, unavailable = false, sharedBusyAt?: number, retryClear = false) {
+  async idle(doc: MissionDocV3, background = false, unavailable = false, sharedBusyAt?: number, retryClear = false, observed?: number, initiator?: object) {
     if (unconfirmedUsage(this.store.projectToken, doc)) {
       const current = await this.beforeDecision(doc)
       if (!current) return
@@ -520,17 +516,17 @@ export class MissionAutonomy {
       doc = cleared
     }
     const text = pendingText(doc)
-    if (text !== undefined) return this.wake(doc, text, state, sharedBusyAt, priorWait)
+    if (text !== undefined) return this.wake(doc, text, state, sharedBusyAt, priorWait, observed, initiator)
     if (state.phase === "children") return this.checkChildren(doc)
     if (await this.waitForChildren(doc)) return
-    const result = await this.advance(doc, sharedBusyAt, undefined, priorWait)
+    const result = await this.advance(doc, sharedBusyAt, undefined, priorWait, observed, initiator)
     // A deadline that found a busy session handed admission to this hook.
     // Keep its single delayed verification if the live reads failed here.
     if (result === "unavailable") return this.schedule(doc, "idle")
     return result
   }
 
-  private advance(doc: MissionDocV3, sharedBusyAt?: number, notice?: string, priorBackgroundAt?: number) {
+  private advance(doc: MissionDocV3, sharedBusyAt?: number, notice?: string, priorBackgroundAt?: number, observed?: number, initiator?: object) {
     const state = doc.autonomy!
     const { resolved, started } = progress(doc)
     const advanced = !state.progress || resolved > state.progress.resolved || started > state.progress.started
@@ -541,7 +537,7 @@ export class MissionAutonomy {
     } }
     return this.wake(doc, notice ?? (stalls >= 2
       ? "No task advanced. Change strategy, record concrete results, or report the blocker with tools.mission.report."
-      : "Continue the Mission from its current plan. Record task outcomes and finish with tools.mission.report."), proposed, sharedBusyAt, priorBackgroundAt)
+      : "Continue the Mission from its current plan. Record task outcomes and finish with tools.mission.report."), proposed, sharedBusyAt, priorBackgroundAt, observed, initiator)
   }
 
   async childChanged(parentID: string, failure?: { parentRevision: number; child: MissionDocV3 }) {
@@ -948,7 +944,6 @@ export class MissionAutonomy {
     const state = doc.autonomy!
     const boot = this.now() - process.uptime() * 1000
     if (state.phase === "quota" && state.retryAt) {
-      // A stored deadline can coexist with an unconfirmed opening after a reload.
       if (doc.pendingInstruction) doc = await this.save(doc, state, doc.status, "retry")
       return this.schedule(doc)
     }
@@ -963,8 +958,6 @@ export class MissionAutonomy {
     const since = state.turns || state.sharedBusyAt !== undefined ? state.since : start
     if (activity.busy && (activity.busyAt ?? Infinity) >= boot) {
       if (activity.busyAt !== undefined && activity.busyAt >= start) {
-        // A deferred idle may still enqueue into the same live execution.
-        // A published end instead settles the turn below.
         if (observation?.hook) return this.idle(doc, false, false, activity.busyAt)
         this.watch(doc, activity.busyAt)
       }
@@ -972,10 +965,7 @@ export class MissionAutonomy {
       return
     }
     if (state.phase === "children") return this.settleActivity(doc, activity)
-    // A stored zero-time prompt has yet to be sent. It needs no prior
-    // idle publication, and any previous execution outcome predates it.
     if (pendingText(doc) !== undefined) return this.idle(doc)
-    // The end must follow the latest turn even when its execution is shared.
     if (since >= boot && ((activity.idleAt ?? 0) <= since || (activity.busyAt ?? start) < start)) return
     await this.settleActivity(doc, activity)
   }

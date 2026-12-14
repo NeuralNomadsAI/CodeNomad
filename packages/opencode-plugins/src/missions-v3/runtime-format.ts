@@ -6,6 +6,9 @@ import { Predicate, Schema } from "effect"
 import { formatPlaybookHint, getPlaybook, renderCoordinatorBrief } from "./playbooks"
 import {
   MISSION_V3_VERSION,
+  applyTerminalLink,
+  terminalChildLink,
+  terminalSummaryDrift,
   trimText,
   type MissionDocV3,
   type MissionExecutionV3,
@@ -18,7 +21,7 @@ import {
   type MissionStatus,
   type MissionTemplateId,
 } from "./schema"
-import { MissionStoreError } from "./store"
+import { MissionStoreError, recomputeNodeReadiness } from "./store"
 
 const execFileAsync = promisify(execFile)
 const decodeModelRef = Schema.decodeUnknownSync(Model.Ref)
@@ -70,6 +73,62 @@ export function mapMissionStatusToNodeStatus(status: MissionStatus): MissionNode
   if (status === "stopped") return "cancelled"
   if (status === "paused") return "blocked"
   return "ready"
+}
+
+export { terminalChildLink, terminalSummaryDrift }
+
+/** Pure read projection restoring a settled Mission's own terminal pass summary
+ * when its stored `summary` was polluted by a historical out-of-pass progress report. */
+export function projectMissionSummary(doc: MissionDocV3): MissionDocV3 {
+  const summary = terminalSummaryDrift(doc)
+  return summary !== undefined ? { ...doc, summary } : doc
+}
+
+/** Pure read projection aligning a single Mission's own terminal summary and its
+ * direct `mission` links with children's real terminal passes using only in-memory docs. */
+export function projectMissionLinks(
+  doc: MissionDocV3, docs: readonly MissionDocV3[], byID?: ReadonlyMap<string, MissionDocV3>,
+): MissionDocV3 {
+  const base = projectMissionSummary(doc)
+  if (!base.nodes.some(n => n.kind === "mission")) return base
+  let changed = false
+  const nodes = base.nodes.map(node => {
+    if (node.kind !== "mission") return node
+    const child = byID ? byID.get(node.childMissionID) : docs.find(d => d.id === node.childMissionID)
+    if (!child || child.parentID !== base.id) return node
+    const terminal = terminalChildLink(child)
+    const next = terminal && applyTerminalLink(node, terminal)
+    if (!next) return node
+    changed = true
+    return next
+  })
+  return changed ? { ...base, nodes: recomputeNodeReadiness(nodes) } : base
+}
+
+/** Pure read projection aligning every Mission's own terminal summary and each parent's
+ * `mission` link with a child's real terminal pass using only the documents already in memory. */
+export function projectParentLinks(docs: readonly MissionDocV3[]): MissionDocV3[] {
+  let byID: Map<string, MissionDocV3> | undefined
+  return docs.map(doc => {
+    if (!doc.nodes.some(n => n.kind === "mission")) return projectMissionSummary(doc)
+    byID ??= new Map(docs.map(d => [d.id, d]))
+    return projectMissionLinks(doc, docs, byID)
+  })
+}
+
+/** Identifies settled child Missions whose open parent link currently differs from
+ * the child's terminal pass in an already-loaded startup inventory snapshot. */
+export function driftedTerminalChildIDs(docs: readonly MissionDocV3[]): Set<string> {
+  const ids = new Set<string>()
+  if (!docs.length) return ids
+  const byID = new Map(docs.map(d => [d.id, d]))
+  for (const child of docs) {
+    const terminal = child.parentID ? terminalChildLink(child) : undefined
+    if (!terminal) continue
+    const link = byID.get(child.parentID!)?.nodes.find(n => n.kind === "mission" && n.childMissionID === child.id)
+    if (link && link.kind === "mission" && applyTerminalLink(link, terminal)) ids.add(child.id)
+  }
+  return ids
 }
 
 export const MISSION_SESSION_PERMISSIONS = [

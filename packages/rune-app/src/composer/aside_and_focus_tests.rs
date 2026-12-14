@@ -1,12 +1,10 @@
-use super::{btw, send};
+use super::{btw, mock_http::spawn_mock, send};
 use crate::{Message, Phase, State, strings::t, transport::Command};
 use codenomad_client::{agent_api, prompt_catalogue::Named};
 use rune::{Env, Key, KeyEvent, Mods, Runtime, edit::TextEdit};
 use rune_theme_codenomad::catalogue;
 use serde_json::{Value, json};
 use std::{
-    io::{Read, Write},
-    net::TcpListener,
     thread,
     time::{Duration, Instant},
 };
@@ -75,70 +73,6 @@ fn wait_until(rt: &mut Runtime<State>, mut pred: impl FnMut(&State) -> bool) {
         thread::sleep(Duration::from_millis(10));
     }
     panic!("timed out waiting for state transition");
-}
-
-struct MockServer {
-    base: String,
-    _handle: thread::JoinHandle<()>,
-}
-
-fn spawn_mock(
-    max_requests: usize,
-    handler: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
-) -> MockServer {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let handle = thread::spawn(move || {
-        for _ in 0..max_requests {
-            let Ok((mut stream, _)) = listener.accept() else {
-                break;
-            };
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-            let mut buf = Vec::new();
-            let mut tmp = [0u8; 4096];
-            let head_end = loop {
-                match stream.read(&mut tmp) {
-                    Ok(0) | Err(_) => break buf.len(),
-                    Ok(n) => {
-                        buf.extend_from_slice(&tmp[..n]);
-                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            break p + 4;
-                        }
-                    }
-                }
-            };
-            let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
-            let req_line = head.lines().next().unwrap_or("").to_owned();
-            let len = head
-                .lines()
-                .find_map(|l| {
-                    let (k, v) = l.split_once(':')?;
-                    k.eq_ignore_ascii_case("content-length")
-                        .then(|| v.trim().parse::<usize>().ok())
-                        .flatten()
-                })
-                .unwrap_or(0);
-            while buf.len() < head_end + len {
-                match stream.read(&mut tmp) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => buf.extend_from_slice(&tmp[..n]),
-                }
-            }
-            let body =
-                String::from_utf8_lossy(&buf[head_end..buf.len().min(head_end + len)]).into_owned();
-            let (status, resp_body) = handler(&req_line, &body);
-            let reason = if status < 300 { "OK" } else { "Error" };
-            let resp = format!(
-                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
-                resp_body.len()
-            );
-            let _ = stream.write_all(resp.as_bytes());
-        }
-    });
-    MockServer {
-        base: format!("http://{addr}/"),
-        _handle: handle,
-    }
 }
 
 fn chat_runtime_with_backend(
@@ -215,7 +149,7 @@ fn user_prompt(id: &str, body: &str) -> crate::history::Row {
 
 #[test]
 fn pending_undo_blocks_a_new_prompt_until_settlement() {
-    let mock = spawn_mock(2, |request, _| {
+    let mock = spawn_mock(|request, _| {
         if request.starts_with("GET /workspaces/ws_1/instance/api/session/ses_1 ") {
             return (409, "{}".into());
         }
@@ -255,7 +189,7 @@ fn undo_waits_for_invalidated_history_to_reload() {
 #[test]
 fn undo_uses_session_order_when_the_window_already_excludes_the_boundary() {
     let (staged, target) = std::sync::mpsc::channel();
-    let mock = spawn_mock(3, move |request, body| {
+    let mock = spawn_mock(move |request, body| {
         if request.starts_with("GET /workspaces/ws_1/instance/api/session/ses_1 ") {
             let record = json!({"id":"ses_1","revert":{"messageID":"msg_b"}});
             return (200, json!({"data":record}).to_string());
@@ -287,7 +221,7 @@ fn undo_uses_session_order_when_the_window_already_excludes_the_boundary() {
 #[test]
 fn compact_redirect_is_not_a_success_receipt() {
     let (redirect, seen) = std::sync::mpsc::channel();
-    let mock = spawn_mock(2, move |request, body| {
+    let mock = spawn_mock(move |request, body| {
         if request.starts_with("POST /workspaces/ws_1/instance/api/session/ses_1/compact ") {
             redirect.send(body.to_owned()).unwrap();
             return (302, String::new());
@@ -307,7 +241,7 @@ fn compact_redirect_is_not_a_success_receipt() {
 
 #[test]
 fn btw_floats_as_non_modal_overlay_with_links_code_blocks_description_and_error_states() {
-    let mock = spawn_mock(5, |_, body| {
+    let mock = spawn_mock(|_, body| {
         if body.contains("rate-limit-case") {
             return (
                 429,
@@ -1080,7 +1014,7 @@ fn btw_wrap_after_a_deep_heading_only_toggles_the_second_code_block() {
 #[test]
 fn consumed_input_pasted_compact_uses_custom_command_after_builtin() {
     let (posted, compact) = std::sync::mpsc::channel();
-    let mock = spawn_mock(4, move |request, body| {
+    let mock = spawn_mock(move |request, body| {
         let location = json!({"directory":"/repo"});
         if request.starts_with("GET /workspaces/ws_1/instance/api/session/ses_1 ") {
             let session = json!({"id":"ses_1","location":location});

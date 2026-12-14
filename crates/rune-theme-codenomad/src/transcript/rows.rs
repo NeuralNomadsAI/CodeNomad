@@ -65,6 +65,27 @@ pub fn quantize_row_estimate(average_px: f32) -> Option<f32> {
     (quantized > baseline).then_some(quantized)
 }
 
+/// Minimum valid per-row estimate accepted by Rune's `virtual_row_estimates` (values `<= 0.0`
+/// fall back to the list's uniform estimate). Giving `1.0` pt to completed rows that paint empty
+/// lets sparse filtered or locally collapsed tails resolve without exhausting Rune's retry budget
+/// on compact viewports, while preserving Rune's non-clearing guarantee for measured rows.
+pub const EMPTY_ROW_ESTIMATE_PX: f32 = 1.0;
+
+#[allow(clippy::too_many_arguments)]
+pub fn message_rows_with_estimates<S: 'static, V: std::hash::Hash>(
+    count: usize,
+    estimated_row_height: Option<f32>,
+    instant: bool,
+    key: impl for<'a> Fn(&'a S, usize) -> std::borrow::Cow<'a, str> + 'static,
+    row_estimate: impl Fn(&S, usize) -> Option<f32> + 'static,
+    estimates_version: V,
+    build: impl Fn(&S, usize) -> El + 'static,
+) -> El {
+    message_rows_with_mode(count, estimated_row_height, instant, key, build)
+        .virtual_row_estimates(row_estimate)
+        .virtual_row_estimates_version(estimates_version)
+}
+
 pub fn message_rows<S: 'static>(
     count: usize,
     estimated_row_height: Option<f32>,

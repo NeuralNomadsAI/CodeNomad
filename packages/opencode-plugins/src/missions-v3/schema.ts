@@ -321,6 +321,93 @@ export function lastAdmittedRun(doc: MissionDocV3): MissionRunV3 | undefined {
   return latest
 }
 
+function isCommandRun(doc: MissionDocV3, run: MissionRunV3): boolean {
+  return Boolean(run.shell || (run.trigger === "schedule" && doc.schedules.some(s => s.id === run.scheduleID && s.kind === "shell")))
+}
+
+/** Closing admitted run of a settled Mission (`completed`/`failed`).
+ * Respects `reportedRunID` and completion order (`endedAt`) so an overlapping shell
+ * command never displaces the coordinator pass that actually closed the Mission. */
+function closingTerminalRun(doc: MissionDocV3): MissionRunV3 | undefined {
+  const reported = doc.reportedRunID ? doc.runs.find(r => r.id === doc.reportedRunID && r.status !== "skipped") : undefined
+  let latest: MissionRunV3 | undefined
+  for (const run of doc.runs) {
+    if (run.status === "skipped") continue
+    if (!latest) { latest = run; continue }
+    const runEnd = run.endedAt ?? run.startedAt
+    const latestEnd = latest.endedAt ?? latest.startedAt
+    if (runEnd > latestEnd) { latest = run; continue }
+    if (runEnd < latestEnd) continue
+    if (run.id === doc.reportedRunID) { latest = run; continue }
+    if (latest.id === doc.reportedRunID) continue
+    const runCmd = isCommandRun(doc, run) || (run.trigger === "schedule" && latest.trigger !== "schedule")
+    const latestCmd = isCommandRun(doc, latest) || (latest.trigger === "schedule" && run.trigger !== "schedule")
+    if (runCmd !== latestCmd) { if (!runCmd) latest = run; continue }
+    if (run.startedAt >= latest.startedAt) latest = run
+  }
+  if (reported && latest && latest !== reported && (isCommandRun(doc, latest) || latest.trigger === "schedule")) {
+    const repEnd = reported.endedAt ?? reported.startedAt
+    if (latest.startedAt <= repEnd) return reported
+  }
+  return latest
+}
+
+/** Terminal pass conclusion when a Mission is settled (`completed`/`failed`) and its
+ * closing admitted pass agrees with that status. */
+export function terminalPass(doc: MissionDocV3): {
+  readonly status: "completed" | "failed"
+  readonly summary: string | undefined
+  readonly endedAt?: number
+} | undefined {
+  if ((doc.status !== "completed" && doc.status !== "failed") || beforeFirstPass(doc) || activeRun(doc)) return
+  const closing = closingTerminalRun(doc)
+  if (!closing || closing.status !== doc.status) return
+  return { status: doc.status, summary: closing.summary, endedAt: closing.endedAt }
+}
+
+/** Terminal pass summary when a settled Mission's own `summary` was polluted
+ * by an out-of-pass non-final Mission report after its closing pass. */
+export function terminalSummaryDrift(doc: MissionDocV3): string | undefined {
+  const terminal = terminalPass(doc)
+  if (!terminal || terminal.summary === undefined || terminal.endedAt === undefined
+    || doc.summary === undefined || doc.summary === terminal.summary) return undefined
+  const polluted = doc.reports.some(r =>
+    r.nodeKey === undefined
+    && (r.outcome === "progress" || r.outcome === "blocked")
+    && r.summary === doc.summary
+    && r.createdAt >= terminal.endedAt!,
+  )
+  return polluted ? terminal.summary : undefined
+}
+
+/** Terminal conclusion of a child Mission's real pass for its parent link,
+ * derived only from the matching closing run rather than a possibly stale `child.summary`. */
+export function terminalChildLink(child: MissionDocV3): {
+  readonly status: "completed" | "failed"
+  readonly summary: string | undefined
+  readonly endedAt?: number
+} | undefined {
+  const terminal = terminalPass(child)
+  if (!terminal) return
+  return { status: terminal.status, summary: child.autoReport ? terminal.summary : undefined, endedAt: terminal.endedAt }
+}
+
+/** Aligns an open (non-terminal) parent sub-Mission link with a child's terminal pass.
+ * Already-settled links (`completed`/`failed`/`cancelled`) are preserved untouched. */
+export function applyTerminalLink(
+  node: MissionSubMissionNodeV3,
+  terminal: { readonly status: "completed" | "failed"; readonly summary: string | undefined; readonly endedAt?: number },
+): MissionSubMissionNodeV3 | undefined {
+  if (node.status === "completed" || node.status === "failed" || node.status === "cancelled") return undefined
+  const { summary: _, ...rest } = node
+  return {
+    ...rest,
+    status: terminal.status,
+    ...(terminal.summary !== undefined ? { summary: terminal.summary } : {}),
+    ...(terminal.endedAt !== undefined ? { updatedAt: terminal.endedAt } : {}),
+  }
+}
+
 export function passID(doc: MissionDocV3) {
   return (activeRun(doc) ?? doc.runs.at(-1))?.id
 }

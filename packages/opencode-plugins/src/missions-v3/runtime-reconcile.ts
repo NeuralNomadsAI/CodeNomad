@@ -8,8 +8,8 @@ import {
 import { beforeArming, confirmsCreation, contradictedReadback, lostRestartResume, matchesArming, observedPass, observedPassID, pendingActivation, withoutOwnership } from "./goal-observation"
 import { type IdlePublication, type IdleCheck, type IdleResult } from "./idle-publication"
 import {
-  isRestartResumable, isRunningShellPass, issuedGoal,
-  type MissionNativeBridge, goalSnapshot, reactivatedSchedules, type DueCaller,
+  driftedTerminalChildIDs, isRestartResumable, isRunningShellPass, issuedGoal,
+  type MissionNativeBridge, goalSnapshot, reactivatedSchedules, terminalChildLink, terminalSummaryDrift, type DueCaller,
 } from "./runtime-helpers"
 import {
   deferCoordinatorSignal, idleReads, lifecycleBusy, markGoalControl, readbackRevoked, replayPendingReports, revokeDuringControl,
@@ -85,6 +85,7 @@ export interface MissionReconcilerHost {
   recheckInstruction(doc: MissionDocV3, trigger?: Goal.State | "release" | "confirm"): void
   recheckDeferredTicks(doc: MissionDocV3, options?: ReconcileStartupOptions): void
   recheckReleasedPass(doc: MissionDocV3, restart?: Goal.State): void
+  recheckChildWait(parent: MissionDocV3): void
   recheckAutonomousParent(parentID: string): Promise<void>
   controlMission(
     missionID: string,
@@ -160,6 +161,7 @@ export class MissionReconciler {
     deferCoordinatorSignal(this.host.store.projectToken, observed, goal,
       async ({ idle, binding, change }, command, current, dispatch) => {
         if (this.host.isAborted()) return
+        if (directClear) binding.directClear = true
         // Bind the first authentic activation before an unavailable or newer
         // live observation can consume the signal. Cleanup verifies live state.
         if (binding.event && pendingActivation(observed)) {
@@ -212,6 +214,14 @@ export class MissionReconciler {
         if ((command === "clear" || command === "resume") && isRestartResumable(doc, live)) return
         if (!isScheduledPass(doc)) {
           if (change) await this.applyGoalChangeLocked(doc, live, { activation: binding.event })
+          return
+        }
+        // A direct clear on an independent scheduled root records the cleared
+        // snapshot without probing session.time.idle unless an idle hook merged.
+        if (binding.directClear && !doc.parentID && !idle && !live) {
+          if (!cleared && current("clear") && await this.applyGoalChangeLocked(doc, null, { activation: binding.event }) !== "unavailable") {
+            binding.cleared = true
+          }
           return
         }
         await this.publishGoalSignal(doc, live, {
@@ -551,11 +561,13 @@ export class MissionReconciler {
     const maxUnavailableRetries = options.maxUnavailableRetries ?? DEFAULT_RECONCILE_UNAVAILABLE_RETRIES
 
     let pending: readonly string[] = []
+    let drifted = new Set<string>()
     for (let attempt = 0; attempt <= 1; attempt++) {
       if (this.host.isAborted()) return 0
       try {
-        const { ids, waiting } = await this.host.store.startupInventory(options.missionIDs)
+        const { ids, waiting, docs } = await this.host.store.startupInventory(options.missionIDs)
         pending = ids
+        drifted = driftedTerminalChildIDs(docs)
         for (const doc of waiting) this.host.trackChildDelivery(doc)
         break
       } catch {
@@ -567,7 +579,8 @@ export class MissionReconciler {
     const queued: Promise<void>[] = []
     const reconcile = async (id: string) => {
       try {
-        const { result: outcome, mission } = await withMissionLifecycleLock(this.host.store.projectToken, id, () => this.reconcileMissionLocked(id))
+        const checkTerminalLink = options.missionIDs !== undefined || drifted.has(id)
+        const { result: outcome, mission } = await withMissionLifecycleLock(this.host.store.projectToken, id, () => this.reconcileMissionLocked(id, checkTerminalLink))
         if (mission?.status === "running" && mission.autonomy?.phase === "budget") {
           await this.host.controlMission(id, "pause", { expectedRevision: mission.revision })
         }
@@ -596,7 +609,7 @@ export class MissionReconciler {
     return reconciled
   }
 
-  private async reconcileMissionLocked(missionID: string): Promise<{ result: Reconciliation; mission?: MissionDocV3 }> {
+  private async reconcileMissionLocked(missionID: string, checkTerminalLink = false): Promise<{ result: Reconciliation; mission?: MissionDocV3 }> {
     if (this.host.isAborted()) return { result: "noop" }
     let doc = await this.host.store.get(missionID, true).catch(() => "unavailable" as const)
     if (doc === "unavailable") return { result: "unavailable" }
@@ -619,12 +632,28 @@ export class MissionReconciler {
     const pending = calendar.status === "idle" && calendar.schedules.some(s =>
       s.enabled && s.trigger.type === "at" && s.lastTickAt === undefined)
     const synced = await this.host.native.reconcileAutomations(pending ? calendar : (await this.host.ensureRootCoordinator(calendar)).mission)
-    const current = await this.host.reconcileCalendarLink(doc, synced)
+    let current = await this.host.reconcileCalendarLink(doc, synced)
     if (current.revision !== doc.revision) this.host.emit(current)
     // A peer may have created the receipt after our startup inventory.
     else if (current.goal?.childWait || current.autonomy?.phase === "children") this.host.trackChildDelivery(current)
+    let repairedTerminal = false
+    const repairLink = checkTerminalLink && !!current.parentID && !!terminalChildLink(current)
+    if (repairLink || terminalSummaryDrift(current) !== undefined) {
+      const repaired = await this.host.store.repairTerminal(current.id, current.revision, repairLink)
+        .catch(error => (error instanceof MissionStoreError ? undefined : "unavailable" as const))
+      if (repaired === "unavailable") return { result: "unavailable" }
+      if (repaired?.changed.length) {
+        repairedTerminal = true
+        current = repaired.mission ?? current
+        for (const changed of repaired.changed) this.host.emit(changed)
+        if (repaired.wokeParent) {
+          if (repaired.wokeParent.autonomy) await this.host.recheckAutonomousParent(repaired.wokeParent.id)
+          else this.host.recheckChildWait(repaired.wokeParent)
+        }
+      }
+    }
     if (cleanup) return { result: "reconciled", mission: current }
-    if (this.host.isAborted() || isShellPass(current)) return { result: "noop" }
+    if (this.host.isAborted() || isShellPass(current)) return { result: repairedTerminal ? "reconciled" : "noop" }
     if (current.autonomy) {
       if (current.status === "running" && current.pendingInstruction && current.autonomy.phase !== "quota") {
         this.host.autonomy.track(current)
@@ -632,13 +661,13 @@ export class MissionReconciler {
         return { result: "noop", mission: current }
       }
       const result = await this.host.autonomy.reconcile(current)
-      return { result: result === "unavailable" ? result : "noop", mission: current }
+      return { result: result === "unavailable" ? result : repairedTerminal ? "reconciled" : "noop", mission: current }
     }
 
     // The very first read can await a report or idle hook in another Location.
     // Keep the reservation through verification, dispatch and its receipt.
     const { result } = await withGoalControl(this.host.store, current, () => this.reconcileGoalLocked(current))
-    return { result, mission: current }
+    return { result: result === "noop" && repairedTerminal ? "reconciled" : result, mission: current }
   }
 
   async reconcileGoalLocked(current: MissionDocV3, released?: ReleasedPass): Promise<Reconciliation> {

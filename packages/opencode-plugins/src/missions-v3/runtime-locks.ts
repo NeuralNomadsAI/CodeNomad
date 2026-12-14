@@ -1,4 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
+import type { IdleCapture, IdleHandoff } from "./idle-handoff"
 import { createCalendarChecks } from "./calendar-checks"
 import { beforeArming, confirmsCreation, contradictedReadback, goalReadback, matchesArming, matchesDispatch, observedPassID, type GoalArming } from "./goal-observation"
 import { hubSlot } from "./runtime-hub"
@@ -66,7 +67,7 @@ export type OpeningRead = {
 type CoordinatorObservation = {
   // Shared only by observations of the same activation. An overlapping idle
   // can outlive the write that removes the native ID from the document.
-  binding: { goalID?: string; activation?: Goal.State; event?: Goal.State; cleared?: boolean }
+  binding: { goalID?: string; activation?: Goal.State; event?: Goal.State; cleared?: boolean; directClear?: boolean }
   change?: string
   idle: boolean
 }
@@ -126,7 +127,7 @@ function createLocks() {
     deleting: new Set<string>(), controls: new Map<string, Control>(),
     activeShellRuns: new Map<string, string>(),
     pendingPrompts: new Map<string, Set<AbortController & { hold?: (until: Promise<void>) => void }>>(),
-    idleReads: new Map<string, { renewed: boolean; onIdle?: (owned: boolean, at: number, replay: () => void) => void }>(),
+    idleReads: new Map<string, { renewed: boolean; onIdle?: (owned: boolean, at: number, replay: (handoff?: IdleHandoff) => void, capture?: IdleCapture) => boolean | "stale" | void }>(),
     openingReads: new Map<string, OpeningRead>(),
     idleOrders: new Map<string, IdleOrder>(),
     observation: 0,

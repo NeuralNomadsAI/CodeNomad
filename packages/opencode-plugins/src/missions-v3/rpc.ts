@@ -203,7 +203,7 @@ export function registerMissionsV3Rpc(ctx: Plugin.Context, runtime: MissionRunti
     }),
     document: (input, call) =>
       runWithErrors(async () => {
-        const mission = await runtime.store.get(input.missionID)
+        const mission = await runtime.readDocument(input.missionID, input.compact)
         if (!mission) throw new MissionStoreError("not-found", `Mission ${input.missionID} not found`)
         return documentView(mission, input)
       }, call.error),
