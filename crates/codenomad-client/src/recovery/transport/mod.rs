@@ -36,46 +36,46 @@ use std::{
     time::Duration,
 };
 
-pub(super) enum Step {
+enum Step {
     Proceed,
     Continue,
     Break,
     Return(history::Result<()>),
 }
 
-pub(super) struct TransportLoop<'a> {
-    pub(super) backend: Backend,
-    pub(super) out: Sender<Event>,
-    pub(super) pending_commands: Receiver<Command>,
-    pub(super) wake: crate::Wake,
-    pub(super) reading: Option<&'a ReadingLane>,
-    pub(super) placement: Option<crate::backend::HistoryFence>,
-    pub(super) tx: Sender<Input>,
-    pub(super) rx: Receiver<Input>,
-    pub(super) forward_done: Receiver<()>,
-    pub(super) epoch: u64,
-    pub(super) wire: Arc<stream::State>,
-    pub(super) opened: bool,
-    pub(super) ever_opened: bool,
-    pub(super) stream_gap: bool,
-    pub(super) upstream_gap: bool,
-    pub(super) connection_lost: bool,
-    pub(super) connection_closed: bool,
-    pub(super) retry: Option<Instant>,
-    pub(super) attempts: u32,
-    pub(super) reader: Reader,
-    pub(super) inbox_tx: Sender<InboxReply>,
-    pub(super) inbox_rx: Receiver<InboxReply>,
-    pub(super) rx_burst: u8,
-    pub(super) pending_shells: PendingShells,
-    pub(super) shell_checks: BTreeSet<String>,
-    pub(super) shell_check_running: bool,
-    pub(super) shell_check_owed: bool,
-    pub(super) wake_coalescer: WakeCoalescer,
+struct TransportLoop<'a> {
+    backend: Backend,
+    out: Sender<Event>,
+    pending_commands: Receiver<Command>,
+    wake: crate::Wake,
+    reading: Option<&'a ReadingLane>,
+    placement: Option<crate::backend::HistoryFence>,
+    tx: Sender<Input>,
+    rx: Receiver<Input>,
+    forward_done: Receiver<()>,
+    epoch: u64,
+    wire: Arc<stream::State>,
+    opened: bool,
+    ever_opened: bool,
+    stream_gap: bool,
+    upstream_gap: bool,
+    connection_lost: bool,
+    connection_closed: bool,
+    retry: Option<Instant>,
+    attempts: u32,
+    reader: Reader,
+    inbox_tx: Sender<InboxReply>,
+    inbox_rx: Receiver<InboxReply>,
+    rx_burst: u8,
+    pending_shells: PendingShells,
+    shell_checks: BTreeSet<String>,
+    shell_check_running: bool,
+    shell_check_owed: bool,
+    wake_coalescer: WakeCoalescer,
 }
 
 impl<'a> TransportLoop<'a> {
-    pub(super) fn send_admission(&self) -> impl Fn() -> bool + Send + Sync + 'static {
+    fn send_admission(&self) -> impl Fn() -> bool + Send + Sync + 'static {
         let bound = self.reading.is_some() || !self.reader.historical && self.ever_opened;
         let revoked = self.reading.map(|lane| lane.revoked.clone());
         let client = self.backend.client.clone();

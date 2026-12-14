@@ -4,7 +4,7 @@
 pub mod actions;
 pub(crate) mod browser;
 mod developer;
-pub use crate::diagnostics;
+pub(crate) use crate::diagnostics;
 #[cfg(test)]
 mod ownership_tests;
 mod registry;
