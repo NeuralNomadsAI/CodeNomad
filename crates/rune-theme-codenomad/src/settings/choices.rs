@@ -2,10 +2,10 @@ use super::{SettingsPicker, SettingsSelect, blend, stacked_controls};
 use crate::{
     Space,
     layout::{self, Layout},
+    segmented::{CustomSegment, CustomSegmented, SegmentedActivation, SegmentedAvailability},
     tokens,
 };
 use rune::{El, col, el, row, text};
-use rune_kit::SegmentedControl;
 
 pub fn preset_columns(viewport_width: f32) -> usize {
     // BA79: match Solid `@container chat-settings (min-width: 42rem)` (672 px) where all 5 preset
@@ -125,16 +125,15 @@ pub fn segments<S: 'static>(
     disabled: bool,
     choose: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
-    let mut control = SegmentedControl::new(options, selected)
-        .label(label)
-        .fit()
-        .on_pick(move |s, index, _| choose(s, index));
-    if disabled {
-        for index in 0..options.len() {
-            control = control.segment_state(index, rune_kit::State::Disabled);
-        }
-    }
-    control.build(&crate::kit(layout::dark()))
+    crate::segmented::kit_fit(
+        label,
+        options,
+        selected,
+        disabled,
+        SegmentedActivation::FollowsFocus,
+        None,
+        move |s, index, _| choose(s, index),
+    )
 }
 
 /// Appearance segmented control matching Solid `.theme-scheme-appearance-options` and
@@ -161,7 +160,6 @@ pub fn theme_segments<S: 'static>(
     )
     .lh(16.0);
     let container = row()
-        .aria_disabled(disabled)
         .border(1.0, border)
         .border_layout()
         .gap(1.0)
@@ -189,15 +187,18 @@ pub fn theme_segments<S: 'static>(
         } else {
             segment = segment.hover(hover_fill);
         }
-        let key = format!("{group_key}-segment{index}");
-        crate::selection_controls::Radio::custom(key.clone(), option, active, segment).key(key)
+        CustomSegment::new(format!("{group_key}-segment{index}"), option, segment)
     });
-    crate::selection_controls::RadioGroup::new(group_key, label)
-        .horizontal()
-        .disabled(disabled)
+    CustomSegmented::new(group_key, label)
+        .selected(selected)
+        .availability(if disabled {
+            SegmentedAvailability::Disabled
+        } else {
+            SegmentedAvailability::Enabled
+        })
         .container(container)
         .items(items)
-        .on_select(move |s: &mut S, index, _| choose(s, index))
+        .on_select(choose)
         .build()
 }
 
@@ -219,38 +220,15 @@ pub fn committing_segments<S: 'static>(
     locale: &str,
     choose: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
-    let count = options.len();
-    let rtl = crate::catalogue::direction(locale) == "rtl";
-    segments(label, options, selected, false, choose.clone()).on_key(move |s, event, tx| {
-        if event.mods != rune::Mods::default() {
-            return false;
-        }
-        let Some(index) = tx
-            .focused()
-            .and_then(|key| key.strip_prefix("segment"))
-            .and_then(|index| index.parse::<usize>().ok())
-            .filter(|index| *index < count)
-        else {
-            return false;
-        };
-        let next = match event.key {
-            rune::Key::Left if !rtl => (index + count - 1) % count,
-            rune::Key::Right if rtl => (index + count - 1) % count,
-            rune::Key::Right | rune::Key::Left | rune::Key::Down => (index + 1) % count,
-            rune::Key::Up => (index + count - 1) % count,
-            rune::Key::Home => 0,
-            rune::Key::End => count - 1,
-            rune::Key::Enter => {
-                if !tx.key_repeat() {
-                    choose(s, index);
-                }
-                return true;
-            }
-            _ => return false,
-        };
-        tx.focus(format!("segment{next}"), true);
-        true
-    })
+    crate::segmented::kit_fit(
+        label,
+        options,
+        selected,
+        false,
+        SegmentedActivation::ExplicitCommit,
+        Some(locale),
+        move |s, index, _| choose(s, index),
+    )
 }
 
 fn sized_picker(key: &str, label: &str, options: &[&str], width: f32) -> SettingsSelect {

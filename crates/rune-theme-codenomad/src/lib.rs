@@ -48,6 +48,7 @@ pub mod provider_usage;
 pub mod question_receipt;
 pub mod search_field;
 pub mod section_header;
+pub(crate) mod segmented;
 pub mod select;
 pub mod selection_controls;
 pub mod settings;

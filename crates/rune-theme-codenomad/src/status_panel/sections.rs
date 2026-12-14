@@ -20,7 +20,6 @@ pub fn permissions_toggle<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let k = &*kit(dark);
-    let rtl = crate::catalogue::direction(locale) == "rtl";
     let (active_bg, active_hover) = t.icon_toggle_active_fills();
     let control_bg = t.color("surface-control");
     let inactive_hover = t.color("surface-hover");
@@ -34,15 +33,8 @@ pub fn permissions_toggle<S: 'static>(
         .px();
     let icons = [&ZAP, &SHIELD];
 
-    let mut group = row()
-        .full_width()
-        .role("radiogroup")
-        .focus_group()
-        .label(label)
-        .aria_disabled(disabled)
-        .fill(control_bg);
-
-    for (index, option) in options.iter().enumerate() {
+    let container = row().full_width().fill(control_bg);
+    let items = options.iter().enumerate().map(|(index, &option)| {
         let active = selected == Some(index);
         let fg = if active {
             t.color("text-on-accent")
@@ -59,7 +51,6 @@ pub fn permissions_toggle<S: 'static>(
         } else {
             [1.0, 1.0, 1.0, 0.0]
         };
-        let on_pick = choose.clone();
         let mut segment = row()
             .grow(1.0)
             .min_w(0.0)
@@ -81,7 +72,7 @@ pub fn permissions_toggle<S: 'static>(
                     .a11y_hidden(),
             )
             .child(
-                text(*option)
+                text(option)
                     .text_role(TextRole::Small)
                     .color(fg)
                     .truncate()
@@ -94,52 +85,22 @@ pub fn permissions_toggle<S: 'static>(
         } else {
             segment = segment.opacity(0.65);
         }
-        let key = format!("segment{index}");
-        let radio = crate::selection_controls::Radio::custom(key.clone(), *option, active, segment)
-            .key(key)
-            .position(index + 1, 2)
-            .aria_disabled_focusable(disabled)
-            .on_select(move |s: &mut S| on_pick(s, index))
-            .build();
-        group = group.child(radio);
-    }
+        crate::segmented::CustomSegment::new(format!("segment{index}"), option, segment)
+    });
 
-    let on_commit = choose;
-    group.on_key(move |s, event, tx| {
-        if event.mods != rune::Mods::default() {
-            return false;
-        }
-        let Some(index) = tx
-            .focused()
-            .and_then(|key| key.strip_prefix("segment"))
-            .and_then(|idx| idx.parse::<usize>().ok())
-            .filter(|idx| *idx < 2)
-        else {
-            return false;
-        };
-        let next = match event.key {
-            rune::Key::Left if !rtl => (index + 1) % 2,
-            rune::Key::Right if rtl => (index + 1) % 2,
-            rune::Key::Right | rune::Key::Left | rune::Key::Down | rune::Key::Up => (index + 1) % 2,
-            rune::Key::Home => 0,
-            rune::Key::End => 1,
-            rune::Key::Enter => {
-                if !disabled && !tx.key_repeat() {
-                    on_commit(s, index);
-                }
-                return true;
-            }
-            rune::Key::Text(ref ch) if ch == " " => {
-                if !disabled && !tx.key_repeat() {
-                    on_commit(s, index);
-                }
-                return true;
-            }
-            _ => return false,
-        };
-        tx.focus(format!("segment{next}"), true);
-        true
-    })
+    crate::segmented::CustomSegmented::new("", label)
+        .selected(selected)
+        .activation(crate::segmented::SegmentedActivation::ExplicitCommit)
+        .availability(if disabled {
+            crate::segmented::SegmentedAvailability::AriaDisabledFocusable
+        } else {
+            crate::segmented::SegmentedAvailability::Enabled
+        })
+        .locale(locale)
+        .container(container)
+        .items(items)
+        .on_select(choose)
+        .build()
 }
 
 /// Semantic drag event reported by [`status_section_header`]'s reorder grip.

@@ -11,7 +11,7 @@ use crate::{
 };
 pub use rune::Icon as Glyph;
 use rune::{El, Phase, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use std::rc::Rc;
 
 pub enum ButtonLook {
@@ -146,11 +146,7 @@ pub fn modes<S: 'static>(
     selected: Option<usize>,
     select: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
 ) -> El {
-    SegmentedControl::new(labels, selected)
-        .label(title)
-        .width(None)
-        .on_pick(select)
-        .build(&kit(dark()))
+    crate::segmented::kit_fill(title, labels, selected, false, select)
 }
 
 pub fn fit_modes<S: 'static>(
@@ -196,14 +192,13 @@ pub fn fit_modes<S: 'static>(
         } else {
             kit.interactive(segment)
         };
-        let key = format!("git-mode-segment{i}");
-        crate::selection_controls::Radio::custom(key.clone(), label, active, segment).key(key)
+        crate::segmented::CustomSegment::new(format!("git-mode-segment{i}"), label, segment)
     });
-    crate::selection_controls::RadioGroup::new("git-mode", title)
-        .horizontal()
+    crate::segmented::CustomSegmented::new("git-mode", title)
+        .selected(selected)
         .container(container)
         .items(items)
-        .on_select_tx(move |s: &mut S, i, _, tx| select(s, i, tx))
+        .on_select_tx(select)
         .build()
 }
 

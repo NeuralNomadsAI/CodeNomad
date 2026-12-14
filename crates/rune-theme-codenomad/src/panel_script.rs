@@ -3,13 +3,13 @@
 use std::rc::Rc;
 
 use rune::{Color, El, Tx, col, row, text};
-use rune_kit::SegmentedControl;
 
 use crate::{
     Space, TextRole,
     chip::{Chip, ChipTone},
-    disclosure, kit,
+    disclosure,
     layout::{self, enter_action},
+    segmented::{self, SegmentedActivation},
     tokens,
 };
 
@@ -96,12 +96,15 @@ pub fn choice<S: 'static>(
     selected: Option<usize>,
     choose: impl Fn(&mut S, usize, &mut Tx) + 'static,
 ) -> El {
-    let choose = std::rc::Rc::new(choose);
-    SegmentedControl::new(options, selected)
-        .label(label)
-        .fit()
-        .on_pick(move |s: &mut S, index, tx: &mut Tx| choose(s, index, tx))
-        .build(&kit(layout::dark()))
+    segmented::kit_fit(
+        label,
+        options,
+        selected,
+        false,
+        SegmentedActivation::FollowsFocus,
+        None,
+        choose,
+    )
 }
 
 /// A script's text field (`ui.field`): the shared text area, `rows` lines high and growing up
