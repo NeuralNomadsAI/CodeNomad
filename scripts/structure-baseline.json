@@ -77,7 +77,6 @@
     "packages/rune-app/fixtures/providers-web-fixture.mjs": 1627,
     "packages/rune-app/src/agent/form_view.rs": 974,
     "packages/rune-app/src/agent/form_view_tests.rs": 9409,
-    "packages/rune-app/src/agent/forms.rs": 2437,
     "packages/rune-app/src/agent/forms_sync.rs": 907,
     "packages/rune-app/src/agent/shortcut_tests.rs": 1158,
     "packages/rune-app/src/agent/tests.rs": 4940,
