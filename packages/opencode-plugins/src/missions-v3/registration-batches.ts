@@ -1,3 +1,4 @@
+import { hubSlot } from "./runtime-hub"
 import type { MissionDocV3, MissionScheduleV3 } from "./schema"
 
 export type Registration = Pick<MissionScheduleV3, "automationID" | "oneShotDueAt">
@@ -9,17 +10,13 @@ export interface RegistrationBatch {
 
 // Native calls run outside the store lock. A move takes over any receipts
 // still in flight across plugin copies before registering in the new session.
-const batchesKey = Symbol.for("codenomad.missions.registration-batches.v2")
-const scope = globalThis as typeof globalThis & { [batchesKey]?: Set<RegistrationBatch> }
-const batches = scope[batchesKey] ??= new Set<RegistrationBatch>()
+const batches = hubSlot("registrations.batches", () => new Set<RegistrationBatch>())
 const key = (token: string, doc: MissionDocV3) => JSON.stringify([token, doc.id, doc.sessionID])
 
 // A native delete can itself await the batch's return. Mark the withdrawals
 // without waiting for the move or taking over its other pending creations.
-const movesKey = Symbol.for("codenomad.missions.registration-moves.v1")
 export type Withdrawals = Map<string, { schedule: MissionScheduleV3; automationID: string; fallback?: number }>
-const moveScope = globalThis as typeof globalThis & { [movesKey]?: Map<string, Withdrawals> }
-const moves = moveScope[movesKey] ??= new Map<string, Withdrawals>()
+const moves = hubSlot("registrations.moves", () => new Map<string, Withdrawals>())
 
 export function movingCalendar(token: string, doc: MissionDocV3): boolean {
   return !!moves.get(key(token, doc))?.size

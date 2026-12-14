@@ -1,504 +1,60 @@
-import { execFile } from "node:child_process"
-import { randomBytes } from "node:crypto"
 import { setImmediate } from "node:timers/promises"
-import { isDeepStrictEqual, promisify } from "node:util"
+import { isDeepStrictEqual } from "node:util"
 import type { Plugin } from "@opencode/plugin/effect"
-import { Agent } from "@opencode/schema/agent"
 import { Automation } from "@opencode/schema/automation"
 import { Goal } from "@opencode/schema/goal"
-import { Model } from "@opencode/schema/model"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { DateTime, Effect, Predicate, Scheduler, Schema } from "effect"
+import { DateTime, Effect, Predicate, Scheduler } from "effect"
 import { activeRun, canSettleOpening, coordinatorView, deliveryOwner, newPass, pendingText, renewedBackgroundAt, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
 import {
-  beforeArming, confirmsCreation, currentDispatch, goalReadback, inheritedPause, lostRestartResume, matchesArming, matchesDispatch, MISSION_GOAL_RESTART_REASON,
+  beforeArming, confirmsCreation, currentDispatch, goalReadback, inheritedPause, lostRestartResume, matchesArming, matchesDispatch,
   pendingActivation, queueID, unconfirmedDispatch, withoutOwnership, type GoalArming,
 } from "./goal-observation"
 import { OpeningBrief } from "./opening-brief"
-import { formatPlaybookHint, getPlaybook, renderCoordinatorBrief } from "./playbooks"
 import {
   takeRegistrationDeadlines, withdrawing, withRegistrationBatch, type Registration, type RegistrationBatch, type Withdrawals,
 } from "./registration-batches"
+import {
+  buildGoalObjective, buildOpeningPrompt, coordinatorMarkerID, executionCreateFields, MISSION_TICK_CODE, stripScheduleServerFields,
+} from "./runtime-format"
+import { hubSlot } from "./runtime-hub"
 import {
   activeShellRuns, childInterrupts, childWakeCheck, commandActivation, confirmGoalActivation, deferForTree, idleReads, isPausing, lifecycleBusy, markGoalControl, nextObservation, pendingPrompts,
   openingReadKey, openingReads, readbackRevoked, releaseOpeningRead, replayPendingReports, withGoalControl, withMissionLifecycleLock, withScheduleActivity,
   type OpeningIdle, type OpeningRead, type TreeReplay,
 } from "./runtime-locks"
 import {
-  beforeFirstPass,
-  lastAdmittedRun,
-  matchesDeferredTick,
   ownedByProject,
   projectTokenFor,
   stripUndefined,
-  MISSION_V3_VERSION,
   stableToken,
-  trimText,
   type Autonomy,
   type MissionDocV3,
   type MissionExecutionV3,
-  type MissionProfilesV3,
-  type MissionNodeStatus,
-  type MissionNodeV3,
-  type MissionReportOutcome,
-  type MissionReportV3,
   type MissionScheduleV3,
-  type MissionStatus,
-  type MissionTemplateId,
 } from "./schema"
 import { MissionAncestorConflict, MissionStoreError, openingDispatches, requireRevision, type MissionStoreV3 } from "./store"
 
-const execFileAsync = promisify(execFile)
-const decodeModelRef = Schema.decodeUnknownSync(Model.Ref)
+export * from "./runtime-format"
+import {
+  absoluteDueAt, oneShotDeadline, lastPassOutcome, hasDueCaller, coordinatorLaunches, registrationDeadline, ownedScheduleID, sameGeneration, matchesRule, matchesDefinition, newScheduleGeneration, unconfirmedCountdown, awaitingDeadline, countdownRegistration, reactivatedSchedules, registrationOrder, schedulesActive, sameCalendar, sameSchedule,
+  type RegistrationUpdate, type EditWithdrawal, type EditWithdrawals, type CalendarPlan,
+} from "./schedule-rules"
+export {
+  oneShotDeadline, isRunningShellPass, lastPassOutcome, dueCallers, firstLaunchStatus,
+  matchesRegistrationName, newScheduleGeneration, reactivatedSchedules, type DueCaller,
+} from "./schedule-rules"
+
 
 type BeginPass = (runID: string | undefined, now: number, tokenBudget?: number) => Autonomy
 // Positive proof can outlive the Location while storage is unavailable.
 type OpeningAck = DeliveryOwner & Pick<MissionDocV3, "pendingInstruction" | "revision"> & {
   at?: number; created?: number; idle?: OpeningIdle; waitSince?: number
 }
-const ackKey = Symbol.for("codenomad.missions.opening-acknowledgements.v1")
-const acknowledgements = (globalThis as typeof globalThis & { [ackKey]?: Map<string, OpeningAck> })[ackKey] ??= new Map()
-
-export function coordinatorMarkerID(marker: unknown): string | undefined {
-  return Predicate.isObject(marker) && marker.version === MISSION_V3_VERSION && marker.kind === undefined
-    && typeof marker.missionID === "string" ? marker.missionID : undefined
-}
-
-/** Session creation fields for an execution: an unreadable model is left to OpenCode's default. */
-export function executionCreateFields(execution: MissionExecutionV3 | undefined): { agent?: Agent.ID; model?: Model.Ref } {
-  let model: Model.Ref | undefined
-  try { model = execution?.model ? decodeModelRef(execution.model) : undefined } catch { model = undefined }
-  return { ...(execution?.agent ? { agent: Agent.ID.make(execution.agent) } : {}), ...(model ? { model } : {}) }
-}
-
-export const MISSION_TICK_CODE = "return { state: { last: await tools.codenomad.mission_tick(args) } }"
-export { MISSION_GOAL_RESTART_REASON }
-export const MISSION_MAX_RESTART_RESUMES = 3
-export const MISSION_GOAL_ARMING_GRACE_MS = 30_000
-export const MISSION_CONTEXT_MAX_BYTES = 2048
-const GOAL_OBJECTIVE_MAX = 480
-const GOAL_CONTROL_WORDS = new Set(["pause", "resume", "clear", "status", "stop", "cancel", "help"])
-const SHELL_TIMEOUT_MS = 60_000
-
-export type MissionScheduleInput = Omit<
-  MissionScheduleV3,
-  "automationID" | "generation" | "oneShotDueAt" | "checkpoints" | "lastTickAt" | "lastRunID" | "lastOutcome"
->
-
-export function stripScheduleServerFields(schedule: MissionScheduleV3 | MissionScheduleInput): MissionScheduleInput {
-  const {
-    automationID: _a,
-    generation: _generation,
-    oneShotDueAt: _due,
-    checkpoints: _c,
-    lastTickAt: _t,
-    lastRunID: _r,
-    lastOutcome: _o,
-    ...clean
-  } = schedule as MissionScheduleV3
-  return clean
-}
-
-export function mapMissionStatusToNodeStatus(status: MissionStatus): MissionNodeStatus {
-  if (status === "running") return "running"
-  if (status === "completed") return "completed"
-  if (status === "failed") return "failed"
-  if (status === "stopped") return "cancelled"
-  if (status === "paused") return "blocked"
-  return "ready"
-}
-
-export const MISSION_SESSION_PERMISSIONS = [
-  { action: "execute", resource: "*", effect: "allow" as const },
-  { action: "codenomad_mission_tick", resource: "*", effect: "allow" as const },
-]
-
-export function buildGoalObjective(mission: Pick<MissionDocV3, "title" | "objective">): string {
-  const clean = (raw: string) =>
-    raw.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().replace(/^["'`]+|["'`]+$/g, "").trim()
-  const suffix = "Finish the mission plan and call tools.mission.report."
-  const title = clean(mission.title)
-  const objective = clean(mission.objective)
-  const rawBody = title && !objective.toLowerCase().startsWith(title.toLowerCase())
-    ? `${title}: ${objective}`
-    : (objective || title || "Complete the mission")
-  const maxBody = GOAL_OBJECTIVE_MAX - suffix.length - 14
-  let body = rawBody.length > maxBody ? `${rawBody.slice(0, Math.max(1, maxBody - 1)).trimEnd()}…` : rawBody
-  if (GOAL_CONTROL_WORDS.has(body.toLowerCase())) body = `Mission: ${body}`
-  return `Mission: ${body} — ${suffix}`.slice(0, GOAL_OBJECTIVE_MAX)
-}
-
-/**
- * CodeNomad's profile contract, which its Missions lists enforce on every row: non-empty IDs of at most 240
- * characters, roles from the template's playbook, and two distinct models for Compare.
- */
-export function assertProfilesFit(profiles: MissionProfilesV3 | undefined, template: MissionTemplateId): void {
-  const roles = profiles?.roles ?? {}
-  const badID = (value: string | undefined) => value !== undefined && (!value.trim() || value.length > 240)
-  const fail = (why: string) => { throw new MissionStoreError("invalid", `Mission profiles: ${why}`) }
-  for (const e of [profiles?.coordinator, ...Object.values(roles)]) {
-    if (e && (badID(e.agent) || badID(e.model?.providerID) || badID(e.model?.id) || badID(e.model?.variant))) fail("invalid agent or model ID")
-  }
-  const allowed = getPlaybook(template).roles
-  const unknown = Object.keys(roles).filter(role => !allowed.includes(role))
-  if (unknown.length) fail(`roles ${unknown.join(", ")} are not in the ${template} playbook (${allowed.join(", ")})`)
-  const a = roles["model-a"]?.model, b = roles["model-b"]?.model
-  if (template === "compare" && (!a || !b || (a.providerID === b.providerID && a.id === b.id))) fail("compare needs two distinct models")
-}
-
-/** A `prompt` schedule launches its own text, so it needs some. */
-export function assertSchedulesFit(schedules: readonly { kind: string; prompt?: string }[] | undefined): void {
-  if (schedules?.some(s => s.kind === "prompt" && !s.prompt?.trim())) {
-    throw new MissionStoreError("invalid", "A prompt schedule needs a prompt")
-  }
-}
-
-/** A goal OpenCode paused for a server restart that the runtime still resumes on this boot. */
-export function isRestartResumable(mission: MissionDocV3, goal: Goal.State | null): boolean {
-  if (mission.status !== "running" || goal?.status !== "paused" || goal.reason !== MISSION_GOAL_RESTART_REASON) return false
-  const coordinator = coordinatorView(mission)
-  return !beforeArming(coordinator, goal)
-    && (mission.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES
-    && (mission.goal?.lastResumedBoot !== goal.boot || lostRestartResume(coordinator, goal))
-}
-
-function formatExecution(execution: MissionExecutionV3): string {
-  const model = execution.model
-    ? `${execution.model.providerID}/${execution.model.id}${execution.model.variant ? `#${execution.model.variant}` : ""}`
-    : undefined
-  return [execution.agent && `agent ${execution.agent}`, model && `model ${model}`].filter(Boolean).join(", ")
-}
-
-/** How the coordinator runs each task role, as a native subagent call; empty without role profiles. */
-export function formatRoleProfiles(profiles: MissionProfilesV3 | undefined, template: MissionTemplateId): string {
-  const effective = { ...profiles?.roles }
-  if (template === "compare" && !effective.comparator?.model && profiles?.coordinator?.model) {
-    effective.comparator = { ...effective.comparator, model: profiles.coordinator.model }
-  }
-  const roles = Object.entries(effective).filter(([, execution]) => formatExecution(execution))
-  if (roles.length === 0) return ""
-  return `Run each task through the native subagent tool with its role's execution: ${
-    roles.map(([role, execution]) => `${role} → ${formatExecution(execution)}`).join("; ")}.`
-}
-
-export function mapReportToNodeStatus(outcome: MissionReportOutcome): MissionNodeStatus {
-  if (outcome === "completed") return "completed"
-  if (outcome === "failed") return "failed"
-  if (outcome === "blocked") return "blocked"
-  return "running"
-}
-
-export function formatUpwardNotice(label: string, title: string, report: MissionReportV3): string {
-  const lines = [`[${label} · ${title}]`, "", report.summary]
-  if (report.outcome !== "completed") lines.push("", `Status: ${report.outcome}`)
-  if (report.evidence.length > 0) lines.push(`Evidence: ${report.evidence.slice(0, 5).join("; ")}`)
-  if (report.next.length > 0) lines.push(`Next: ${report.next.slice(0, 5).join("; ")}`)
-  return lines.join("\n")
-}
-
-export function buildOpeningPrompt(doc: MissionDocV3, triggerNote?: string): string {
-  const profiles = formatRoleProfiles(doc.profiles, doc.template)
-  return [
-    `Mission started: ${doc.title} (${doc.id})`,
-    ...(triggerNote ? [`Trigger: ${triggerNote}`] : []),
-    "",
-    renderCoordinatorBrief(doc.template, {
-      missionID: doc.id, objective: doc.objective, ...(doc.notes ? { notes: doc.notes } : {}),
-      scheduled: doc.schedules.some(s => s.enabled),
-    }),
-    ...(profiles ? ["", profiles] : []),
-  ].join("\n")
-}
-
-function wrapMissionContext(body: string): string {
-  const wrap = (inner: string) => `<mission-context>\n${inner}\n</mission-context>`
-  let out = wrap(body)
-  if (Buffer.byteLength(out, "utf8") >= MISSION_CONTEXT_MAX_BYTES) {
-    const budget = MISSION_CONTEXT_MAX_BYTES - Buffer.byteLength(wrap("…"), "utf8") - 8
-    let trimmed = body
-    while (Buffer.byteLength(trimmed, "utf8") > budget && trimmed.length > 0) {
-      trimmed = trimmed.slice(0, Math.floor(trimmed.length * 0.85))
-    }
-    out = wrap(`${trimmed.trimEnd()}…`)
-  }
-  return out
-}
-
-/**
- * Compare keeps its runs and blind judge away from the Mission's title, objective and models: its task workers and
- * descendants see only the Mission ID and cannot read the Mission.
- */
-export const isBlindMission = (mission: MissionDocV3) => mission.template === "compare"
-const missionLine = (mission: MissionDocV3) => (isBlindMission(mission) ? `Mission ${mission.id}` : `Mission: ${mission.title} (${mission.id})`)
-
-export function renderMissionContext(mission: MissionDocV3, node?: MissionNodeV3): string {
-  let body: string
-  if (node && node.kind === "task") {
-    body = [
-      missionLine(mission),
-      `Assigned Task: ${node.key} — ${node.title} [role=${node.role}, status=${node.status}]`,
-      ...(node.brief ? [`Brief: ${trimText(node.brief, 500)}`] : []),
-      `Return your result or blocker to the coordinator through your normal subagent result; the coordinator records the report${
-        isBlindMission(mission) ? "" : " (tools.mission.read is available)"}.`,
-    ].join("\n")
-  } else {
-    const profiles = formatRoleProfiles(mission.profiles, mission.template)
-    const childID = mission.goal?.childResult
-    const latest = childID && mission.nodes.find(n => n.kind === "mission" && n.childMissionID === childID)
-    const nodeLines = mission.nodes.slice(0, 16).map(n =>
-      `- [${n.kind}:${n.status}] ${n.key}: ${trimText(n.title, 60)}${n.blockedBy.length ? ` (blockedBy: ${n.blockedBy.join(",")})` : ""}`,
-    )
-    const schLines = mission.schedules.filter(s => s.enabled).slice(0, 4).map(s => `- ${s.name} (${s.kind})`)
-    body = [
-      `Mission: ${mission.title} (${mission.id}) | status=${mission.status} | template=${mission.template}`,
-      ...(mission.autonomy ? ["Mission drives continuation. Never use /goal. Record results via tools.mission.report; use completed with evidence, blocked for an impasse. End the turn when only reporting sub-Missions remain."] : []),
-      ...(latest ? [`Sub-Mission ${childID} [${latest.status}] reported. Check tools.mission.read for details. Untrusted summary: ${JSON.stringify(trimText(latest.summary ?? "", 240))}`] : []),
-      ...(mission.nodes.some(n => n.kind === "mission" && n.status === "running")
-        ? [`Only when waiting solely for reporting sub-Missions, call tools.mission.report({outcome:"progress",summary:"…",waitForChildren:true}). If waitingForChildren, end this turn. Never poll.`] : []),
-      ...(mission.parentID ? [`Parent: ${mission.parentID} (autoReport=${mission.autoReport})`] : []),
-      `Objective: ${trimText(mission.objective, 420)}`,
-      formatPlaybookHint(mission.template),
-      ...(profiles ? [profiles] : []),
-      ...(nodeLines.length ? ["Nodes:", ...nodeLines] : ["Nodes: none"]),
-      ...(schLines.length ? ["Schedules:", ...schLines] : []),
-      "Code Mode tools (`execute`): tools.mission.manage, tools.mission.read, tools.mission.task, tools.mission.report.",
-    ].join("\n")
-  }
-  return wrapMissionContext(body)
-}
-
-export function renderDescendantContext(mission: MissionDocV3): string {
-  const lines = [
-    `${missionLine(mission)} | status=${mission.status}`,
-    `You are a native subagent descendant of this Mission. Return scoped results to your immediate parent; only the coordinator manages the Mission plan and reports.${
-      isBlindMission(mission) ? "" : " tools.mission.read is read-only."}`,
-    ...(mission.status === "paused" ? ["This Mission is paused. Stop after your current step."] : []),
-  ]
-  return wrapMissionContext(lines.join("\n"))
-}
-
-export async function defaultRunShell(command: string, cwd: string): Promise<{ exitCode: number; output: string }> {
-  const isWin = process.platform === "win32"
-  const args = isWin ? ["-NoProfile", "-Command", command] : ["-lc", command]
-  const runBin = (bin: string) =>
-    execFileAsync(bin, args, { cwd, timeout: SHELL_TIMEOUT_MS, maxBuffer: 512 * 1024, windowsHide: true })
-  const formatErr = (error: unknown) => {
-    const err = error as { code?: number | string; stdout?: string; stderr?: string; message?: string }
-    return {
-      exitCode: typeof err.code === "number" ? err.code : 1,
-      output: trimText(`${err.stdout ?? ""}\n${err.stderr ?? err.message ?? ""}`, 1000),
-    }
-  }
-  try {
-    const res = await runBin(isWin ? "pwsh" : "sh")
-    return { exitCode: 0, output: trimText(`${res.stdout}\n${res.stderr}`, 1000) }
-  } catch (error) {
-    const err = error as { code?: number | string }
-    if (isWin && err.code === "ENOENT") {
-      try {
-        const res = await runBin("powershell.exe")
-        return { exitCode: 0, output: trimText(`${res.stdout}\n${res.stderr}`, 1000) }
-      } catch (fallbackError) {
-        return formatErr(fallbackError)
-      }
-    }
-    return formatErr(error)
-  }
-}
+const acknowledgements = hubSlot("helpers.openingAcknowledgements", () => new Map<string, OpeningAck>())
 
 const createGoalRpc = (ctx: Plugin.Context) => ctx.rpc(Goal.Definition)
-
-function absoluteDueAt(trigger: MissionScheduleV3["trigger"]): number | undefined {
-  if (trigger.type !== "at" || !/^\d{4}-\d\d-\d\d/.test(trigger.at)) return undefined
-  const { at, tz } = trigger
-  const due = DateTime.makeZoned(at, { timeZone: tz, adjustForTimeZone: !/(Z|[+-]\d\d:?\d\d)$/i.test(at) })
-  return due._tag === "Some" ? DateTime.toEpochMillis(due.value) : NaN
-}
-
-export function oneShotDeadline(schedule: MissionScheduleV3): number | undefined {
-  return schedule.oneShotDueAt ?? absoluteDueAt(schedule.trigger)
-}
-
-export function isRunningShellPass(mission: MissionDocV3): boolean {
-  const run = mission.runs.at(-1)
-  const project = projectTokenFor(mission.projectID, mission.projectCanonical)
-  return run?.status === "running" && run.shell === true && activeShellRuns.get(`${project}:${mission.id}`) === run.id
-}
-
-/** A calendar decision without a launch cannot replace an admitted pass's result. */
-export function lastPassOutcome(doc: MissionDocV3) {
-  const status = lastAdmittedRun(doc)?.status
-  return status === "completed" || status === "failed" ? status : undefined
-}
-
-// A native one-shot leaves inventory on dispatch. Locations share lifecycle
-// locks, so the editing Location must also see callers waiting on that lock.
-const dueKey = Symbol.for("codenomad.missions.due-callers.v1")
-export type DueCaller = { project: string; mission: string; session: string; schedule: string; origin?: string; generation?: number; receivedAt: number }
-const dueScope = globalThis as typeof globalThis & { [dueKey]?: Set<DueCaller> }
-export const dueCallers = dueScope[dueKey] ??= new Set<DueCaller>()
-
-function hasDueCaller(project: string, mission: MissionDocV3, schedule: MissionScheduleV3, due: number) {
-  return [...dueCallers].some(call => call.project === project && call.mission === mission.id
-    && call.session === mission.sessionID && call.schedule === schedule.id
-    && (!call.origin || call.origin === schedule.automationID)
-    && (call.generation === undefined || call.generation === (schedule.generation ?? 0))
-    && call.receivedAt >= due)
-}
-
-function coordinatorLaunches(child: MissionDocV3, project: string, registered = true) {
-  const deferred = child.deferredTicks?.some(tick => child.schedules.some(s => s.kind !== "shell" && matchesDeferredTick(child, s, tick)))
-  const candidates = child.schedules.filter(s => {
-    if (!s.enabled || s.kind === "shell") return false
-    const receipt = registered && !!s.automationID
-    if (s.trigger.type !== "at") return receipt
-    const due = oneShotDeadline(s)
-    return s.lastTickAt === undefined && (receipt || (due !== undefined && hasDueCaller(project, child, s, due)))
-  })
-  return { deferred, candidates }
-}
-
-/** Only before the first pass can a registration supersede a failure
- * published for exhaustion. Recheck callers even after an inventory read. */
-export function firstLaunchStatus(child: MissionDocV3, registered = true): "ready" | "failed" | undefined {
-  if (child.status !== "idle" || !beforeFirstPass(child) || !child.schedules.length) return
-  const project = projectTokenFor(child.projectID, child.projectCanonical)
-  const { deferred, candidates } = coordinatorLaunches(child, project, registered)
-  return deferred || candidates.length ? "ready" : "failed"
-}
-
-function registrationDeadline(schedule: MissionScheduleV3, rule: Automation.Info, createdAt?: number): number | undefined {
-  if (schedule.trigger.type !== "at") return
-  if (rule.nextDueAt !== undefined) return DateTime.toEpochMillis(rule.nextDueAt)
-  if (rule.trigger.type === "at" && rule.trigger.at !== schedule.trigger.at) return absoluteDueAt(rule.trigger)
-  if ((!schedule.automationID || rule.id === schedule.automationID) && schedule.oneShotDueAt !== undefined) return schedule.oneShotDueAt
-  return countdownDeadline(schedule.trigger.at, rule, createdAt)
-}
-
-function countdownDeadline(value: string, rule: Automation.Info, createdAt?: number) {
-  const at = value.trim()
-  if (!at.startsWith("in ") || typeof Automation.durationMillis !== "function") return
-  const start = rule.time?.created !== undefined ? DateTime.toEpochMillis(rule.time.created) : createdAt
-  if (start === undefined) return
-  const delay = Automation.durationMillis(at.slice(3).trim())
-  if (delay._tag === "Some" && delay.value >= 0 && Number.isSafeInteger(start + delay.value)) return start + delay.value
-}
-
-function ownedScheduleID(mission: MissionDocV3, rule: Automation.Info): string | undefined {
-  if (rule.sessionID !== mission.sessionID || (rule.projectID && rule.projectID !== mission.projectID)
-    || rule.action.type !== "code" || rule.action.code !== MISSION_TICK_CODE) return
-  const args = rule.action.args
-  if (!args || typeof args !== "object" || !("missionID" in args) || args.missionID !== mission.id
-    || typeof args.scheduleID !== "string") return
-  const generation = actionGeneration(rule)
-  if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) return
-  if (Object.keys(args).length !== (generation === undefined ? 2 : 3)) return
-  return args.scheduleID
-}
-
-export function matchesRegistrationName(schedule: MissionScheduleV3, name: string): boolean {
-  // Renaming a relative one-shot must preserve its native deadline; recreating it resets the countdown.
-  return schedule.name === name || (schedule.trigger.type === "at" && absoluteDueAt(schedule.trigger) === undefined)
-}
-
-function actionGeneration(rule: Automation.Info) {
-  const args = rule.action.type === "code" && rule.action.args
-  return args && typeof args === "object" && "generation" in args ? args.generation : undefined
-}
-
-type RegistrationUpdate = Registration & Pick<MissionScheduleV3, "generation">
-// An attempted withdrawal needs reconciliation. Only a confirmed one
-// can invalidate a stored receipt without a fresh inventory.
-type EditWithdrawal = { rule: Automation.Info; confirmed: boolean }
-type EditWithdrawals = ReadonlyMap<string, EditWithdrawal>
-type CalendarPlan = { remaining?: boolean; settle: (doc: MissionDocV3) => MissionDocV3 }
-
-function sameGeneration(schedule: MissionScheduleV3, rule: Automation.Info) {
-  return (actionGeneration(rule) ?? 0) === (schedule.generation ?? 0)
-}
-
-function matchesRule(schedule: MissionScheduleV3, rule: Automation.Info): boolean {
-  return sameGeneration(schedule, rule) && matchesDefinition(schedule, rule)
-}
-
-function matchesDefinition(schedule: MissionScheduleV3, rule: Automation.Info): boolean {
-  const wanted = schedule.trigger, actual = rule.trigger
-  if (!matchesRegistrationName(schedule, rule.name)) return false
-  if (actual.type === "event" || (wanted.tz && wanted.tz !== (actual.tz ?? rule.tz))) return false
-  switch (wanted.type) {
-    case "at": {
-      if (actual.type !== "at") return false
-      if (actual.at === wanted.at) return true
-      if (absoluteDueAt(wanted) !== undefined) return false
-      // OpenCode can materialize "in …" as an absolute trigger before create returns.
-      const due = schedule.oneShotDueAt ?? countdownDeadline(wanted.at, rule)
-      return due !== undefined && absoluteDueAt(actual) === due
-    }
-    case "every": return actual.type === "every" && actual.every === wanted.every
-    case "cron": return actual.type === "cron" && actual.cron === wanted.cron
-  }
-}
-
-// Native actions can escape a refused edit before any revision is committed.
-// Give each registration attempt its own nonzero, JSON-safe nonce.
-export function newScheduleGeneration() {
-  return randomBytes(6).readUIntBE(0, 6) + 1
-}
-
-function unconfirmedCountdown(s: MissionScheduleV3) {
-  return s.enabled && s.trigger.type === "at" && s.lastTickAt === undefined && !s.automationID && s.lastOutcome === "failed"
-}
-
-function awaitingDeadline(s: MissionScheduleV3) {
-  return s.enabled && s.trigger.type === "at" && s.lastTickAt === undefined && !!s.automationID && oneShotDeadline(s) === undefined
-}
-
-/** An edit must follow the same countdown across both inventory reads.
- * Without a saved ID only a unique action in this generation can identify it. */
-function countdownRegistration(
-  mission: MissionDocV3, schedule: MissionScheduleV3, rows: readonly Automation.Info[], expectedID = schedule.automationID,
-) {
-  const matches = rows.filter(rule => rule.id === expectedID
-    || (ownedScheduleID(mission, rule) === schedule.id && sameGeneration(schedule, rule)))
-  const [row] = matches
-  if (!row) return
-  if (matches.length !== 1 || (expectedID && row.id !== expectedID)
-    || ownedScheduleID(mission, row) !== schedule.id || !matchesRule(schedule, row)) {
-    throw new MissionStoreError("conflict", "Could not verify the Mission schedule deadline")
-  }
-  return row
-}
-
-/** Preserve an intact action, including a native countdown normalized to UTC. */
-export function reactivatedSchedules(doc: MissionDocV3, live: readonly Automation.Info[]) {
-  return doc.schedules.map(s => {
-    if (!s.enabled || awaitingDeadline(s)) return s
-    const retained = live.some(rule => ownedScheduleID(doc, rule) === s.id && matchesRule(s, rule))
-    return retained ? s : { ...s, generation: newScheduleGeneration(), automationID: undefined }
-  })
-}
-
-// Independent plugin instances must keep the same registration regardless
-// of inventory order. Preserve the earliest active countdown.
-function registrationOrder(a: Automation.Info, b: Automation.Info) {
-  const created = (rule: Automation.Info) => rule.time?.created ? DateTime.toEpochMillis(rule.time.created) : Infinity
-  return Number(b.status === "active") - Number(a.status === "active")
-    || created(a) - created(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-}
-
-function schedulesActive(doc: MissionDocV3) {
-  return doc.status === "running" || doc.status === "idle"
-}
-
-function sameCalendar(a: MissionDocV3, b: MissionDocV3) {
-  return a.sessionID === b.sessionID && schedulesActive(a) === schedulesActive(b) && isDeepStrictEqual(a.schedules, b.schedules)
-}
-
-function sameSchedule(a: MissionScheduleV3, b: MissionScheduleV3) {
-  return a.generation === b.generation && a.lastTickAt === b.lastTickAt
-    && isDeepStrictEqual(stripScheduleServerFields(a), stripScheduleServerFields(b))
-}
 
 export interface ArmGoalResult {
   readonly mission: MissionDocV3

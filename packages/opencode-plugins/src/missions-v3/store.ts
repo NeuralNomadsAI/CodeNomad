@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import type { Schema } from "effect"
+import { hubSlot } from "./runtime-hub"
 import { commitMissionWrites, type MissionWrite } from "./store-commit"
 import {
   MISSION_MAX_REPORTS, MISSION_MAX_RUNS, activeRun, decodeMissionDoc, decodeMissionDocOption, lastAdmittedRun, passID,
@@ -47,25 +48,14 @@ export interface MissionStorageAdapter {
 }
 
 // Independently loaded plugin copies write the same project KV documents.
-const locksKey = Symbol.for("codenomad.missions.project-locks.v1")
-const reservationsKey = Symbol.for("codenomad.missions.reservations.v1")
-const pathsKey = Symbol.for("codenomad.missions.wake-paths.v1")
-const openingsKey = Symbol.for("codenomad.missions.opening-paths.v1")
-const dispatchKey = Symbol.for("codenomad.missions.opening-dispatches.v2")
-const scope = globalThis as typeof globalThis & {
-  [locksKey]?: Map<string, Promise<void>>
-  [pathsKey]?: Set<Set<string>>
-  [openingsKey]?: Map<AbortController, string[]>
-  [dispatchKey]?: Map<string, {
-    at?: number; monotonicAt?: number; created?: number; idle?: boolean; refused?: boolean; confirmed?: boolean
-    background?: { busyAt: number; at?: number }
-  }>
-  [reservationsKey]?: { reservedSessions: Map<string, SessionReservation | null>; removingMissions: Map<string, Set<string>> }
+type OpeningDispatch = {
+  at?: number; monotonicAt?: number; created?: number; idle?: boolean; refused?: boolean; confirmed?: boolean
+  background?: { busyAt: number; at?: number }
 }
-const projectLocks = scope[locksKey] ??= new Map<string, Promise<void>>()
-const wakePaths = scope[pathsKey] ??= new Set<Set<string>>()
-const openingPaths = scope[openingsKey] ??= new Map<AbortController, string[]>()
-export const openingDispatches = scope[dispatchKey] ??= new Map()
+const projectLocks = hubSlot("store.projectLocks", () => new Map<string, Promise<void>>())
+const wakePaths = hubSlot("store.wakePaths", () => new Set<Set<string>>())
+const openingPaths = hubSlot("store.openingPaths", () => new Map<AbortController, string[]>())
+export const openingDispatches = hubSlot("store.openingDispatches", () => new Map<string, OpeningDispatch>())
 
 function invalidateWakePaths(project: string, id: string) {
   if (!wakePaths.size) return
@@ -74,9 +64,10 @@ function invalidateWakePaths(project: string, id: string) {
 }
 // A reserved worker can still report to its owner. Deletion reserves without an owner.
 type SessionReservation = { owner: string; promotions: Map<string, () => Promise<void>> }
-const { reservedSessions, removingMissions } = scope[reservationsKey] ??= {
-  reservedSessions: new Map<string, SessionReservation | null>(), removingMissions: new Map<string, Set<string>>(),
-}
+const { reservedSessions, removingMissions } = hubSlot("store.reservations", () => ({
+  reservedSessions: new Map<string, SessionReservation | null>(),
+  removingMissions: new Map<string, Set<string>>(),
+}))
 
 async function withProjectLock<T>(lockKey: string, task: () => Promise<T>): Promise<T> {
   const previous = projectLocks.get(lockKey) ?? Promise.resolve()
