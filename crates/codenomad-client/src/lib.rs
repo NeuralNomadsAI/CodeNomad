@@ -46,6 +46,7 @@ pub mod prompt_shell;
 pub mod provider_usage;
 pub mod recovery;
 pub mod runtime;
+pub mod scoped_op;
 pub mod search;
 mod server_path;
 pub mod session_actions;

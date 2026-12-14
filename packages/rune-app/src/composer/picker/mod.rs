@@ -10,7 +10,10 @@ use super::{
     tokens::{Query, query},
 };
 use crate::{backend::Backend, platform::reads::Reads};
-use codenomad_client::prompt_catalogue::{Named, ProjectMatch};
+use codenomad_client::{
+    prompt_catalogue::{Named, ProjectMatch},
+    scoped_op::{ScopeGate, ScopeTicket},
+};
 use rune::{Key, KeyEvent, Tx, Waker, edit::TextEdit};
 use rune_theme_codenomad::composer::prompt_picker::{LIST_KEY, ManualScroll, ROW_HEADING_KEY};
 use std::{cell::Cell, ops::Range, rc::Rc, time::Duration};
@@ -49,7 +52,7 @@ pub struct Picker {
     reveal: Rc<Cell<Reveal>>,
     attachments_supported: bool,
     skip_initial_command_refresh: bool,
-    pub generation: u64,
+    pub gate: ScopeGate<()>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -114,7 +117,7 @@ impl Picker {
         self.selected = 0;
         self.selection_moved = false;
         self.reveal.set(Reveal::Idle);
-        self.generation = self.generation.wrapping_add(1);
+        self.gate.invalidate();
     }
 
     pub fn bind(&mut self, backend: Backend) {
@@ -215,7 +218,7 @@ impl Picker {
     }
 
     pub fn reset(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
+        self.gate.invalidate();
         self.current = None;
         self.completed = None;
         self.dismissed_mention = None;
@@ -350,7 +353,7 @@ impl Picker {
         let Some((token, text)) = &self.current else {
             return;
         };
-        self.generation = self.generation.wrapping_add(1);
+        self.gate.invalidate();
         self.entries.clear();
         if matches!(token, Query::Command(_)) {
             let builtins = super::slash_builtin::catalogue_items();
@@ -417,8 +420,8 @@ impl Picker {
         }
     }
 
-    pub fn activate(&mut self, index: usize, generation: u64) -> bool {
-        if generation == self.generation && index < self.entries.len() {
+    pub fn activate(&mut self, index: usize, ticket: ScopeTicket<()>) -> bool {
+        if self.gate.accepts(&ticket) && index < self.entries.len() {
             self.selection_moved = true;
             if !matches!(self.reveal.get(), Reveal::Manual) {
                 self.reveal.set(Reveal::Idle);

@@ -76,10 +76,10 @@ pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool
 fn finish_choose<E>(
     s: &mut State,
     scope: &std::rc::Rc<()>,
-    generation: u64,
+    ticket: codenomad_client::scoped_op::ScopeTicket<()>,
     result: Result<Option<Vec<rune::file_dialog::FileHandle>>, E>,
 ) {
-    if s.composer.device.generation != generation {
+    if !s.composer.device.gate.accepts(&ticket) {
         return;
     }
     s.composer.device.choosing = false;
@@ -107,13 +107,13 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let scope = s.input_scope.clone();
-        let generation = s.composer.device.generation;
+        let ticket = s.composer.device.gate.current();
         tx.pick_files(
             rune::file_dialog::FileDialogOptions {
                 title: t("promptInput.attachFiles.ariaLabel").into(),
                 ..Default::default()
             },
-            move |s: &mut State, result, _| finish_choose(s, &scope, generation, result),
+            move |s: &mut State, result, _| finish_choose(s, &scope, ticket, result),
         );
     }
     #[cfg(target_arch = "wasm32")]
@@ -197,7 +197,7 @@ mod tests {
         s.composer.picker.set_attachments_supported(true);
         s.draft = rune::edit::TextEdit::new("ready to send");
         let scope = s.input_scope.clone();
-        let generation = s.composer.device.generation;
+        let ticket = s.composer.device.gate.current();
         s.composer.device.choosing = true;
         assert!(!crate::composer::can_send(&s));
 
@@ -206,7 +206,7 @@ mod tests {
         finish_choose::<()>(
             &mut s,
             &scope,
-            generation,
+            ticket,
             Ok(Some(vec![rune::file_dialog::FileHandle::from_bytes(
                 "note.txt", b"abc",
             )])),

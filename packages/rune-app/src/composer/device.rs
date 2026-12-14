@@ -1,6 +1,6 @@
 use super::draft::{Attachment, MAX_FILE, MAX_FILES, MAX_PARTS, MAX_TOTAL};
 use crate::{Phase, State, platform, strings::t};
-use codenomad_client::{Receiver, bounded};
+use codenomad_client::{Receiver, bounded, scoped_op::ScopeGate};
 use std::{collections::VecDeque, sync::Arc};
 
 #[derive(Clone, Copy, Debug)]
@@ -63,7 +63,7 @@ pub struct Device {
     queued: VecDeque<(Offer, Option<ImageTarget>)>,
     read: Option<(Read, Option<ImageTarget>)>,
     pub(crate) choosing: bool,
-    pub(crate) generation: u64,
+    pub(crate) gate: ScopeGate<()>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) browser: Option<platform::device_picker::Choice>,
     pub notice: Option<String>,
@@ -91,8 +91,10 @@ impl Device {
     }
 
     pub fn cancel(&mut self) {
+        let mut gate = std::mem::take(&mut self.gate);
+        gate.invalidate();
         *self = Self {
-            generation: self.generation.wrapping_add(1),
+            gate,
             ..Self::default()
         };
     }
@@ -421,10 +423,10 @@ mod tests {
         out.try_send((offer, Ok(Arc::from(b"hello".as_slice()))))
             .unwrap();
         drop(out);
-        let gen_before = s.composer.device.generation;
+        let ticket = s.composer.device.gate.current();
         assert!(poll(&mut s, &mut tx));
         assert!(s.composer.device.read.is_none());
-        assert_eq!(s.composer.device.generation, gen_before);
+        assert!(s.composer.device.gate.accepts(&ticket));
         assert_eq!(s.composer.draft.attachments.len(), 1);
 
         // Closed empty channel clears read without calling cancel() (generation unchanged).
@@ -433,7 +435,7 @@ mod tests {
         s.composer.device.read = Some((input, None));
         assert!(poll(&mut s, &mut tx));
         assert!(s.composer.device.read.is_none());
-        assert_eq!(s.composer.device.generation, gen_before);
+        assert!(s.composer.device.gate.accepts(&ticket));
         assert_eq!(s.composer.draft.attachments.len(), 1);
     }
 }
