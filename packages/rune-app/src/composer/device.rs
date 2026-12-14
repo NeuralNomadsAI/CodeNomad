@@ -1,6 +1,6 @@
 use super::draft::{Attachment, MAX_FILE, MAX_FILES, MAX_PARTS, MAX_TOTAL};
 use crate::{Phase, State, platform, strings::t};
-use codenomad_client::{Receiver, bounded, scoped_op::ScopeGate};
+use codenomad_client::{Receiver, bounded};
 use std::{collections::VecDeque, sync::Arc};
 
 #[derive(Clone, Copy, Debug)]
@@ -63,7 +63,8 @@ pub struct Device {
     queued: VecDeque<(Offer, Option<ImageTarget>)>,
     read: Option<(Read, Option<ImageTarget>)>,
     pub(crate) choosing: bool,
-    pub(crate) gate: ScopeGate<()>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) owner: std::rc::Rc<()>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) browser: Option<platform::device_picker::Choice>,
     pub notice: Option<String>,
@@ -91,12 +92,7 @@ impl Device {
     }
 
     pub fn cancel(&mut self) {
-        let mut gate = std::mem::take(&mut self.gate);
-        gate.invalidate();
-        *self = Self {
-            gate,
-            ..Self::default()
-        };
+        *self = Self::default();
     }
 }
 
@@ -152,16 +148,15 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     }
     let mut changed = false;
     #[cfg(target_arch = "wasm32")]
-    if let Some(offers) = s
-        .composer
-        .device
-        .browser
-        .as_ref()
-        .and_then(|choice| choice.result.try_recv().ok())
+    if let Some(choice) = &s.composer.device.browser
+        && let Ok(offers) = choice.result.try_recv()
     {
+        let current = s.current_scope(&choice.scope);
         s.composer.device.browser = None;
         s.composer.device.choosing = false;
-        enqueue(s, offers);
+        if current {
+            enqueue(s, offers);
+        }
         changed = true;
     }
     if let Some((read, target)) = &s.composer.device.read {
@@ -423,19 +418,19 @@ mod tests {
         out.try_send((offer, Ok(Arc::from(b"hello".as_slice()))))
             .unwrap();
         drop(out);
-        let ticket = s.composer.device.gate.current();
+        let owner = s.composer.device.owner.clone();
         assert!(poll(&mut s, &mut tx));
         assert!(s.composer.device.read.is_none());
-        assert!(s.composer.device.gate.accepts(&ticket));
+        assert!(std::rc::Rc::ptr_eq(&s.composer.device.owner, &owner));
         assert_eq!(s.composer.draft.attachments.len(), 1);
 
-        // Closed empty channel clears read without calling cancel() (generation unchanged).
+        // A closed channel must not cancel other work owned by this device.
         let (out, input) = bounded(1);
         drop(out);
         s.composer.device.read = Some((input, None));
         assert!(poll(&mut s, &mut tx));
         assert!(s.composer.device.read.is_none());
-        assert!(s.composer.device.gate.accepts(&ticket));
+        assert!(std::rc::Rc::ptr_eq(&s.composer.device.owner, &owner));
         assert_eq!(s.composer.draft.attachments.len(), 1);
     }
 }
