@@ -364,12 +364,16 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
     const h = await createMockPluginHarness({ skipStartupReconcile: true })
     try {
       const parent: MissionDocV3 = await h.callRpc("create", brief)
-      const child: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, ...brief })
-      await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, child.sessionID!)
       const store = harnessStore(h, parent)
       const parentKey = missionDocKey(store.projectToken, parent.id)
       let scans = 0, parentGets = 0, writes = 0
       const { scan, get, set } = h.ctx.storage
+      const measureStartup = async () => {
+        parentGets = 0
+        writes = 0
+        await new MissionRuntimeV3(h.ctx, store).reconcileStartup({ retryDelayMs: 0, maxUnavailableRetries: 0 })
+        return { parentGets, writes }
+      }
       Object.assign(h.ctx.storage, {
         scan: (input: Parameters<typeof scan>[0]) => {
           scans++
@@ -385,15 +389,23 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
         },
       })
       try {
+        // Baseline: startup with parent alone (startupInventory listUnlocked + parent's own reconcileMissionLocked).
+        const baseline = await measureStartup()
+        assert.equal(baseline.writes, 0)
+
+        const childA: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "A", objective: "Child A" })
+        const childB: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "B", objective: "Child B" })
+        await h.callTool("mission_report", { outcome: "completed", summary: "Done A" }, childA.sessionID!)
+        await h.callTool("mission_report", { outcome: "completed", summary: "Done B" }, childB.sessionID!)
+
+        scans = 0
         await h.callRpc("get", { missionID: parent.id })
         assert.equal(scans, 1)
 
-        parentGets = 0
-        writes = 0
-        await new MissionRuntimeV3(h.ctx, store).reconcileStartup({ retryDelayMs: 0, maxUnavailableRetries: 0 })
-        // Only the parent's own reconcileMissionLocked reads parentKey; coherent child skips parent lookup and writes nothing.
-        assert.equal(parentGets, 1)
-        assert.equal(writes, 0)
+        // Adding coherent terminal children adds zero incremental parentKey reads and zero writes on startup.
+        const withChildren = await measureStartup()
+        assert.equal(withChildren.parentGets, baseline.parentGets)
+        assert.equal(withChildren.writes, 0)
       } finally {
         Object.assign(h.ctx.storage, { scan, get, set })
       }
@@ -624,7 +636,12 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
       assert.equal(resumeCommands(), 0)
 
       // 2. Summary-only repair on already-terminal child A must not wake parent even with no live siblings.
+      // Completing B legitimately wakes the paused parent from phase 1; isolate counters per phase afterwards.
       await h.callTool("mission_report", { outcome: "completed", summary: "B done" }, childB.sessionID!)
+      await waitUntil(() => h.goals.get(parentSid)?.status === "active", 600)
+      await setImmediate()
+      assert.equal(resumeCommands(), 1)
+
       installPausedWait("completed")
       const settledA = structuredClone(h.storageData.get(childAKey)) as MissionDocV3
       const lateAt = (settledA.runs[0]!.endedAt ?? settledA.updatedAt) + 5_000
@@ -637,16 +654,18 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
         }],
       } as any)
       const parentRevBeforeSummaryOnly = (h.storageData.get(parentKey) as unknown as MissionDocV3).revision
+      const resumesBeforeSummaryOnly = resumeCommands()
       assert.equal(await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ missionIDs: [childA.id], retryDelayMs: 0 }), 1)
       await setImmediate()
       await setImmediate()
       assert.equal((h.storageData.get(childAKey) as unknown as MissionDocV3).summary, "A done")
       assert.equal((h.storageData.get(parentKey) as unknown as MissionDocV3).revision, parentRevBeforeSummaryOnly)
       assert.equal(h.goals.get(parentSid)?.status, "paused")
-      assert.equal(resumeCommands(), 0)
+      assert.equal(resumeCommands() - resumesBeforeSummaryOnly, 0)
 
       // 3. Last active child: active->terminal repair wakes parent once via recheckChildWait without duplicating sends.
       installPausedWait("running")
+      const resumesBeforeTargeted = resumeCommands()
       assert.equal(await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ missionIDs: [childA.id], retryDelayMs: 0 }), 1)
       await waitUntil(() => h.goals.get(parentSid)?.status === "active", 600)
       await setImmediate()
@@ -654,22 +673,23 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
       assert.deepEqual([findLink(afterWake, childA.id)?.status, findLink(afterWake, childA.id)?.summary], ["completed", "A done"])
       assert.equal(afterWake.goal?.childResult, undefined)
       assert.equal(afterWake.goal?.childWait, undefined)
-      assert.equal(resumeCommands(), 1)
+      assert.equal(resumeCommands() - resumesBeforeTargeted, 1)
 
       // Full startup reconciliation across both parent and child also sends no duplicate resume command.
       assert.equal(await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ retryDelayMs: 0 }), 0)
       await setImmediate()
-      assert.equal(resumeCommands(), 1)
+      assert.equal(resumeCommands() - resumesBeforeTargeted, 1)
 
       // Re-drift A and run full startup covering both parent and child together: still exactly one new resume command.
       installPausedWait("running")
+      const resumesBeforeFull = resumeCommands()
       assert.ok((await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ retryDelayMs: 0 })) >= 1)
       await waitUntil(() => h.goals.get(parentSid)?.status === "active", 600)
       await setImmediate()
       assert.equal((h.storageData.get(parentKey) as unknown as MissionDocV3).goal?.childResult, undefined)
-      assert.equal(resumeCommands(), 2)
+      assert.equal(resumeCommands() - resumesBeforeFull, 1)
       assert.equal(await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ retryDelayMs: 0 }), 0)
-      assert.equal(resumeCommands(), 2)
+      assert.equal(resumeCommands() - resumesBeforeFull, 1)
     } finally {
       await h.dispose()
     }
