@@ -91,7 +91,7 @@ pub(crate) fn scroll_corner<S: 'static>(
             .dimensions(half, h)
             .custom_glyph(icon(glyph, 9.0).motion(Spring::NONE).a11y_hidden())
             .disabled(disabled)
-            .disabled_opacity(disabled_opacity)
+            .disabled_opacity(if reached { 0.25 } else { disabled_opacity })
             .on_press_rc(action)
             .build()
             .motion(Spring::NONE);
@@ -108,7 +108,7 @@ pub(crate) fn scroll_corner<S: 'static>(
                 }
             }
         };
-        if reached {
+        if reached && !disabled {
             button = button.opacity(0.25);
         }
         button

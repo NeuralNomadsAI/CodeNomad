@@ -53,13 +53,15 @@ fn button<S: 'static>(
     let mut e = builder
         .build()
         .padding(t.metric("fileRowAction", "paddingLeft").px())
-        .opacity(alpha)
         .motion(rune::Spring::NONE)
         .focus_ring(
             t.metric("fileRowActionFocus", "outlineWidth").px(),
             t.metric("fileRowActionFocus", "outlineOffset").px(),
             t.color("accent-primary"),
         );
+    if !disabled {
+        e = e.opacity(alpha);
+    }
     if !disabled {
         let owner = owner.to_owned();
         e = e.on_hover_change(move |s, inside, _| {
