@@ -2,6 +2,7 @@
 //! the global file browser and its watches.
 pub mod browse;
 pub mod content;
+pub(crate) mod ignore;
 mod save;
 pub mod watch;
 
@@ -249,7 +250,19 @@ pub async fn list(
     };
     watch::observe(&app, &w, &key, &physical);
     let workspace_path = w.path.clone();
+    let app_for_list = app.clone();
     let entries = tokio::task::spawn_blocking(move || -> Result<Vec<Value>, Error> {
+        let respect_gitignore = app_for_list.settings.respect_gitignore();
+        let ignore_layer = match ignore::IgnoreLayer::for_directory(
+            &workspace_path,
+            &key,
+            &physical,
+            respect_gitignore,
+            false,
+        ) {
+            ignore::DirectoryMatcher::IgnoredAncestry => return Ok(Vec::new()),
+            ignore::DirectoryMatcher::Active(layer) => layer,
+        };
         let mut entries = Vec::new();
         for entry in std::fs::read_dir(&physical).map_err(io_error)? {
             let entry = entry.map_err(io_error)?;
@@ -297,6 +310,11 @@ pub async fn list(
                 continue;
             };
             if !m.is_dir() && !m.is_file() {
+                continue;
+            }
+            if !direct_dot_git
+                && ignore::IgnoreLayer::check(ignore_layer.as_ref(), &p, m.is_dir()) == ignore::Decision::Ignored
+            {
                 continue;
             }
             let modified = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);

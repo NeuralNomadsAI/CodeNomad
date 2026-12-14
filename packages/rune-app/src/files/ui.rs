@@ -265,6 +265,11 @@ impl Ui {
             } if workspace_id == self.backend.workspace && session_id == self.backend.session => {
                 self.close_reader();
             }
+            WorkspaceEvent::UiPreferencesChanged if !self.stopped => {
+                self.tree.invalidate_all();
+                self.pending = None;
+                self.due = Some(0.0);
+            }
             WorkspaceEvent::NativeFilesystemChanged { workspace_id }
             | WorkspaceEvent::WorktreesChanged { workspace_id }
                 if workspace_id == self.backend.workspace && !self.stopped =>
@@ -282,10 +287,19 @@ impl Ui {
                 let due = self
                     .last_passive
                     .map_or(self.clock + 0.1, |last| (last + 5.0).max(self.clock + 0.1));
+                let gitignore_changed = changes.iter().any(|change| {
+                    change
+                        .path
+                        .rsplit('/')
+                        .next()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(".gitignore"))
+                });
                 let (_, pending) = self
                     .pending
                     .get_or_insert_with(|| (due, Some(BTreeSet::new())));
-                if let Some(paths) = pending {
+                if gitignore_changed {
+                    *pending = None;
+                } else if let Some(paths) = pending {
                     paths.extend(
                         changes
                             .into_iter()

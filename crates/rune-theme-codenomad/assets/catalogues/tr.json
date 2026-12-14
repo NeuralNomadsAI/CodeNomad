@@ -4,6 +4,8 @@
   "advancedSettings.environmentVariables.title": "Ortam Değişkenleri",
   "advancedSettings.hideDiffWhitespace.subtitle": "Yalnızca boşlukları veya satır sonları değişen hazırlanmamış dosyaları gizler ve diff'lerde girintiyi ve satır sonu boşluklarını yok sayar. Hazırlanmış dosyalar görünür kalır.",
   "advancedSettings.hideDiffWhitespace.title": "Yalnızca boşluk değişikliklerini gizle",
+  "advancedSettings.respectGitignore.subtitle": "Git tarafından yok sayılan dosya ve klasörleri Dosyalar panelinden ve @ dosya aramasından gizler. .ignore içindeki olumsuzlama kuralları @ aramasında geçerli olmaya devam eder.",
+  "advancedSettings.respectGitignore.title": ".gitignore dosyalarını dikkate al",
   "advancedSettings.unavailable": "Rune bu ayarı henüz uygulamıyor.",
   "agentSelector.badge.subagent": "alt ajan",
   "agentSelector.none": "Yok",

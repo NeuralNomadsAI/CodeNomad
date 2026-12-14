@@ -125,6 +125,7 @@ Config Files requires a connection to a running OpenCode service. If a save repo
 | Focus existing window on second launch | Native desktop only; changes second-launch window behavior, not tab creation. |
 | Provider credit balance | Shows supplemental balances in Usage; it does not buy credits or switch accounts. |
 | Hide whitespace-only changes | Omits whitespace/line-ending-only unstaged files from Changes and its bulk actions; staged files stay visible. See [Files](files.md). |
+| Respect .gitignore files | Off by default. When enabled, hides gitignored files and folders from the Files panel (Workspace) and `@` file search; `.ignore` rules (including `!` negations) always apply to `@` search. See [Files](files.md). |
 | Hold long assistant replies | Stops automatic following when a streaming reply grows beyond the viewport. |
 | Environment Variables | Applied server-side before each prompt or session command; reads do not update already-running execution. See [OpenCode setup](opencode.md). |
 

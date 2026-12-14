@@ -960,6 +960,10 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
                 crate::git::event(s, event);
                 delivered = true;
             }
+            if active_detached && let Some(files) = &mut s.files {
+                files.event(event.clone());
+                delivered = true;
+            }
             continue;
         }
         let Some(target) = event_workspace_id(event) else {

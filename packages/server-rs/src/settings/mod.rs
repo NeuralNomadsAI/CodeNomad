@@ -236,6 +236,14 @@ impl Settings {
         owner_strict(&document::read(&self.location.config)?, Kind::Config, name)
     }
 
+    /// Whether `ui.settings.respectGitignore` is enabled (defaults to `false`).
+    pub fn respect_gitignore(&self) -> bool {
+        self.raw_config_owner("ui")
+            .ok()
+            .and_then(|ui| ui.get("settings")?.get("respectGitignore")?.as_bool())
+            .unwrap_or(false)
+    }
+
     pub(crate) fn private_state_owner(&self, name: &str) -> Result<Doc, Unreadable> {
         self.private_state_owner_with_order(name).map(|(doc, _)| doc)
     }
@@ -500,6 +508,9 @@ fn publish(app: &App, kind: Kind, name: &str, value: Value) {
 }
 
 pub(crate) fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value, history_order: &[String]) {
+    if kind == Kind::Config && name == "ui" {
+        crate::search::invalidate_all();
+    }
     if kind == Kind::Config
         && name == "server"
         && let Some(map) = value.as_object()

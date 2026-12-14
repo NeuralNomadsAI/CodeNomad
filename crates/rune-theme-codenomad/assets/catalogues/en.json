@@ -4,6 +4,8 @@
   "advancedSettings.environmentVariables.title": "Environment Variables",
   "advancedSettings.hideDiffWhitespace.subtitle": "Hides unstaged files whose only changes are whitespace or line endings, and ignores indentation and trailing spaces in diffs. Staged files stay visible.",
   "advancedSettings.hideDiffWhitespace.title": "Hide whitespace-only changes",
+  "advancedSettings.respectGitignore.subtitle": "Hides gitignored files and folders from the Files panel and @ file search. Negation rules in .ignore still apply to @ search.",
+  "advancedSettings.respectGitignore.title": "Respect .gitignore files",
   "advancedSettings.unavailable": "Rune does not apply this setting yet.",
   "agentSelector.badge.subagent": "subagent",
   "agentSelector.none": "None",

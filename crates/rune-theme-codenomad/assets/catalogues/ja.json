@@ -4,6 +4,8 @@
   "advancedSettings.environmentVariables.title": "環境変数",
   "advancedSettings.hideDiffWhitespace.subtitle": "空白や改行コードだけが変わった未ステージのファイルを隠し、差分ではインデントと行末の空白を無視します。ステージ済みのファイルは表示されたままです。",
   "advancedSettings.hideDiffWhitespace.title": "空白のみの変更を非表示",
+  "advancedSettings.respectGitignore.subtitle": "Git で無視されるファイルやフォルダーをファイルパネルと @ ファイル検索から非表示にします。.ignore の否定ルールは @ 検索に引き続き適用されます。",
+  "advancedSettings.respectGitignore.title": ".gitignore ファイルを適用",
   "advancedSettings.unavailable": "Rune ではまだこの設定は適用されません。",
   "agentSelector.badge.subagent": "サブエージェント",
   "agentSelector.none": "なし",

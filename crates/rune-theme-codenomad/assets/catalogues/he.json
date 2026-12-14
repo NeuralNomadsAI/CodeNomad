@@ -4,6 +4,8 @@
   "advancedSettings.environmentVariables.title": "משתני סביבה",
   "advancedSettings.hideDiffWhitespace.subtitle": "מסתיר קבצים שלא הוכנו לקומיט שהשינוי היחיד בהם הוא רווחים או סיומי שורות, ומתעלם מהזחה ומרווחים בסוף שורה בהשוואות. קבצים שהוכנו לקומיט נשארים גלויים.",
   "advancedSettings.hideDiffWhitespace.title": "הסתר שינויים של רווחים בלבד",
+  "advancedSettings.respectGitignore.subtitle": "מסתיר קבצים ותיקיות ש-Git מתעלם מהם מלוח הקבצים ומחיפוש הקבצים @. כללי שלילה ב-.ignore עדיין חלים על חיפוש @.",
+  "advancedSettings.respectGitignore.title": "כבד קובצי .gitignore",
   "advancedSettings.unavailable": "Rune עדיין לא מחיל הגדרה זו.",
   "agentSelector.badge.subagent": "תת-סוכן",
   "agentSelector.none": "ללא",
