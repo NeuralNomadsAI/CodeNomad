@@ -7,7 +7,7 @@
  *
  * Usage:
  *   bun scripts/check-structure.mjs          # verify against scripts/structure-baseline.json
- *   bun scripts/check-structure.mjs --update # tighten/refresh scripts/structure-baseline.json
+ *   bun scripts/check-structure.mjs --update # tighten scripts/structure-baseline.json after checking
  */
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
@@ -440,26 +440,13 @@ function main() {
   const baselinePath = path.join(scriptDir, "structure-baseline.json")
   const update = process.argv.includes("--update")
 
-  const metrics = collectMetrics(rootDir)
-
-  if (update) {
-    writeFileSync(baselinePath, `${JSON.stringify(metrics, null, 2)}\n`, "utf8")
-    const cycleCount = Object.values(metrics.cycles).reduce((n, arr) => n + arr.length, 0)
-    console.log(
-      `Updated ${path.relative(rootDir, baselinePath)}: ` +
-        `${Object.keys(metrics.oversizedFiles).length} oversized files, ` +
-        `${cycleCount} bidirectional cycles, ` +
-        `${metrics.missionsGlobals.length} missions-v3 globals.`,
-    )
-    return
-  }
-
   if (!existsSync(baselinePath)) {
     console.error(`Missing baseline file: ${baselinePath}`)
     process.exit(1)
   }
 
   const baseline = JSON.parse(readFileSync(baselinePath, "utf8"))
+  const metrics = collectMetrics(rootDir)
   const violations = compareAgainstBaseline(metrics, baseline)
 
   if (violations.length > 0) {
@@ -471,6 +458,11 @@ function main() {
     process.exit(1)
   }
 
+  // Tightening one limit must never approve an unrelated regression in the checkout.
+  if (update) {
+    writeFileSync(baselinePath, `${JSON.stringify(metrics, null, 2)}\n`, "utf8")
+    console.log(`Updated ${path.relative(rootDir, baselinePath)}`)
+  }
   const cycleCount = Object.values(metrics.cycles).reduce((n, arr) => n + arr.length, 0)
   console.log(
     `Structure check OK (${Object.keys(metrics.oversizedFiles).length} oversized tracked, ` +
