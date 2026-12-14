@@ -4,76 +4,14 @@ import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promi
 import { DateTime, Effect, type Schema } from "effect"
 import { deliveryOwner } from "./autonomy"
 import { matchesIdleTarget } from "./idle-handoff"
-import { readOpeningAck, retainOpeningProof, type OpeningAck } from "./opening-ack"
+import { readOpeningAck, retainOpeningProof } from "./opening-ack"
 import { MissionNativeBridge } from "./runtime-helpers"
-import { hubSlot } from "./runtime-hub"
-import { nextObservation, openingReadKey, openingReads, releaseOpeningRead, type OpeningIdle, type OpeningRead } from "./runtime-locks"
+import { nextObservation, openingReads, releaseOpeningRead, type OpeningIdle, type OpeningRead } from "./runtime-locks"
 import { MissionRuntimeV3 } from "./runtime"
-import { missionDocKey, type MissionDocV3 } from "./schema"
+import { type MissionDocV3 } from "./schema"
 import { openingDispatches } from "./store"
-import { createMockPluginHarness, harnessStore, tickArgs, waitUntil, type MockHarness } from "./test-harness"
-
-const brief = { title: "Review", objective: "Verify" }
-const schedules = [{ id: "daily", name: "Daily", kind: "mission", enabled: true, trigger: { type: "every", every: "1 day" } }]
-
-function runtimeFor(h: MockHarness, root: { projectID: string; projectCanonical: string }, now?: () => number, signal?: AbortSignal) {
-  return new MissionRuntimeV3(h.ctx, harnessStore(h, root), { now, signal })
-}
-
-function openingAcks() {
-  return hubSlot("helpers.openingAcknowledgements", () => new Map<string, OpeningAck>())
-}
-
-async function setupPendingOpening(now: () => number, withBackground: boolean) {
-  const setup = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
-  try {
-    const root = await setup.callRpc("create", { ...brief, schedules })
-    const m = await setup.callRpc("create", { ...brief, schedules, parentID: root.id })
-    const sid: string = m.sessionID
-    const autoID: string = m.schedules[0].automationID
-    const store = harnessStore(setup, m)
-    const key = missionDocKey(store.projectToken, m.id)
-    const doc = () => setup.storageData.get(key) as MissionDocV3
-    const { prompt } = setup.ctx.session
-    Object.assign(setup.ctx.session, {
-      prompt: (i: Parameters<typeof prompt>[0]) => prompt(i).pipe(Effect.andThen(Effect.never)),
-    })
-    const tick = setup.callTool("codenomad_mission_tick", tickArgs(setup, autoID), sid, autoID)
-    await waitUntil(() => setup.prompts.length === 1)
-    const created = now()
-    const busy = now()
-    if (withBackground) {
-      setup.sessions.get(sid)!.time = { busy: DateTime.makeUnsafe(busy) }
-      await runtimeFor(setup, m, now).handleSessionIdle(sid, 1)
-      assert.ok(doc().autonomy!.backgroundAt! > busy && busy > created)
-    }
-    await setup.callRpc("update", { missionID: root.id, scheduleEnabled: false })
-    const { runID } = await tick
-    await waitUntil(() => !!doc().pendingInstruction, 800)
-    const saved = doc().pendingInstruction!
-    assert.equal(saved.runID, runID)
-    assert.equal(doc().status, "running")
-    assert.equal(doc().acknowledgedOpeningID, undefined)
-    assert.equal(openingDispatches.has(saved.messageID), false)
-    return {
-      root,
-      m,
-      sid,
-      runID,
-      saved,
-      created,
-      busy,
-      key,
-      projectToken: store.projectToken,
-      readKey: openingReadKey(store.projectToken, m.id, saved),
-      sessions: setup.sessions,
-      storageData: setup.storageData,
-      doc,
-    }
-  } finally {
-    await setup.dispose()
-  }
-}
+import { createMockPluginHarness, harnessStore, waitUntil, type MockHarness } from "./test-harness"
+import { openingAcks, runtimeFor, setupPendingOpening } from "./test-opening-unload"
 
 for (const stage of ["autonomousAdmission", "resolveWaitSince"] as const) {
   it(`preserves dated opening proof when Location A unloads during ${stage} before confirmInstruction`, async () => {
@@ -429,6 +367,7 @@ for (const matchingPin of [true, false] as const) {
     const s = await setupPendingOpening(now, false)
     const ackKey = `${s.projectToken}:${s.m.id}`
     const attempts: Array<string | undefined> = []
+    const a2Controller = new AbortController()
     let a1: MockHarness | undefined, a2: MockHarness | undefined, b: MockHarness | undefined
     try {
       a1 = await createMockPluginHarness({
@@ -468,14 +407,18 @@ for (const matchingPin of [true, false] as const) {
           s.storageData.set(s.key, { ...cur, revision: cur.revision + 1, parentID: null, nativeParentSessionID: targetParent } as unknown as Schema.Json)
         }))),
       })
-      await runtimeFor(a2, s.m, now).reconcileStartup({ missionIDs: [s.m.id] })
+      await runtimeFor(a2, s.m, now, a2Controller.signal).reconcileStartup({ missionIDs: [s.m.id] })
       if (matchingPin) {
         await wait2
+        a2Controller.abort()
         await a2.dispose()
         free2()
       }
       await waitUntil(() => pinned && a2Scans >= 2 && !openingDispatches.has(s.saved.messageID) && !openingReads.has(s.readKey), 1000)
-      if (matchingPin) assert.equal(openingAcks().get(ackKey)?.inherited, s.root.sessionID)
+      if (matchingPin) {
+        assert.ok(s.doc().pendingInstruction)
+        assert.equal(openingAcks().get(ackKey)?.inherited, s.root.sessionID)
+      }
 
       b = await createMockPluginHarness({
         autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
@@ -496,6 +439,7 @@ for (const matchingPin of [true, false] as const) {
         assert.deepEqual(attempts, [s.saved.messageID])
       }
     } finally {
+      a2Controller.abort()
       free1(); free2()
       await a1?.dispose(); await a2?.dispose(); await b?.dispose()
     }

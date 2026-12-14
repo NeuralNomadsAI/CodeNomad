@@ -3,69 +3,17 @@ import { it } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { DateTime, Effect, type Schema } from "effect"
 import { deliveryOwner } from "./autonomy"
-import { readOpeningAck, retainOpeningProof, type OpeningAck } from "./opening-ack"
+import { readOpeningAck, retainOpeningProof } from "./opening-ack"
 import { MissionRuntimeV3 } from "./runtime"
 import { MissionNativeBridge } from "./runtime-helpers"
-import { hubSlot } from "./runtime-hub"
 import {
-  idleReads, nextObservation, openingReadKey, openingReads, releaseOpeningRead,
+  idleReads, nextObservation, openingReads, releaseOpeningRead,
   type OpeningIdle, type OpeningRead,
 } from "./runtime-locks"
-import { missionDocKey, type MissionDocV3 } from "./schema"
+import { type MissionDocV3 } from "./schema"
 import { openingDispatches } from "./store"
-import { createMockPluginHarness, harnessStore, tickArgs, waitUntil, type MockHarness } from "./test-harness"
-
-const brief = { title: "Review", objective: "Verify" }
-const schedules = [{ id: "daily", name: "Daily", kind: "mission", enabled: true, trigger: { type: "every", every: "1 day" } }]
-
-function runtimeFor(h: MockHarness, root: { projectID: string; projectCanonical: string }, now?: () => number, signal?: AbortSignal) {
-  return new MissionRuntimeV3(h.ctx, harnessStore(h, root), { now, signal })
-}
-
-function openingAcks() {
-  return hubSlot("helpers.openingAcknowledgements", () => new Map<string, OpeningAck>())
-}
-
-async function setupPendingOpening(now: () => number, withBackground: boolean, asRoot = false) {
-  const setup = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
-  try {
-    const root = await setup.callRpc("create", { ...brief, schedules })
-    const m = asRoot ? root : await setup.callRpc("create", { ...brief, schedules, parentID: root.id })
-    const sid: string = m.sessionID
-    const autoID: string = m.schedules[0].automationID
-    const store = harnessStore(setup, m)
-    const key = missionDocKey(store.projectToken, m.id)
-    const doc = () => setup.storageData.get(key) as MissionDocV3
-    const { prompt } = setup.ctx.session
-    Object.assign(setup.ctx.session, {
-      prompt: (i: Parameters<typeof prompt>[0]) => prompt(i).pipe(Effect.andThen(Effect.never)),
-    })
-    const tick = setup.callTool("codenomad_mission_tick", tickArgs(setup, autoID), sid, autoID)
-    await waitUntil(() => setup.prompts.length === 1)
-    const created = now()
-    const busy = now()
-    if (withBackground) {
-      setup.sessions.get(sid)!.time = { busy: DateTime.makeUnsafe(busy) }
-      await runtimeFor(setup, m, now).handleSessionIdle(sid, 1)
-      assert.ok(doc().autonomy!.backgroundAt! > busy && busy > created)
-    }
-    await setup.callRpc("update", { missionID: root.id, scheduleEnabled: false })
-    const { runID } = await tick
-    await waitUntil(() => !!doc().pendingInstruction, 800)
-    const saved = doc().pendingInstruction!
-    assert.equal(saved.runID, runID)
-    return {
-      root, m, sid, runID, saved, created, busy, key,
-      projectToken: store.projectToken,
-      readKey: openingReadKey(store.projectToken, m.id, saved),
-      sessions: setup.sessions,
-      storageData: setup.storageData,
-      doc,
-    }
-  } finally {
-    await setup.dispose()
-  }
-}
+import { createMockPluginHarness, harnessStore, waitUntil, type MockHarness } from "./test-harness"
+import { openingAcks, runtimeFor, setupPendingOpening } from "./test-opening-unload"
 
 it("retains poppedIdle on non-abandoned release via read.retainIdle without duplicating or resurrecting cleared ack", async () => {
   let time = Date.now(), takeOvers = 0, discarded = 0, explicitRetains = 0
@@ -264,16 +212,27 @@ for (const kind of ["child-match", "child-mismatch", "root-match", "root-mismatc
     const now = () => ++time
     const asRoot = kind.startsWith("root-")
     const matching = kind.endsWith("-match")
-    const s = await setupPendingOpening(now, true, asRoot)
+    const s = await setupPendingOpening(now, true)
     const ackKey = `${s.projectToken}:${s.m.id}`
     let b: MockHarness | undefined
     try {
       openingAcks().delete(ackKey)
+      if (asRoot) {
+        const cur = s.doc()
+        s.storageData.set(s.key, {
+          ...cur, revision: cur.revision + 1, parentID: null, autoReport: false,
+        } as unknown as Schema.Json)
+        s.sessions.get(s.sid)!.parentID = undefined
+      }
       b = await createMockPluginHarness({
         autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
       })
       const beforePin = s.doc()
       assert.equal(beforePin.nativeParentSessionID, undefined)
+      if (asRoot) {
+        assert.equal(beforePin.parentID, null)
+        assert.equal(s.sessions.get(s.sid)!.parentID, undefined)
+      }
       const targetPin = asRoot ? (matching ? null : "sess_other_parent") : (matching ? s.root.sessionID : "sess_other_parent")
       const bGet = b.ctx.session.get
       Object.assign(b.ctx.session, {
@@ -325,12 +284,15 @@ it("memorizes undated exact message as delivery proof without authorizing activi
   const ackKey = `${s.projectToken}:${s.m.id}`
   let a: MockHarness | undefined
   try {
-    // Advance since past s.busy (as after Resume) so an undated message cannot authorize s.busy.
+    // Remove the independent dispatch boundary (openingSince) and advance since past s.busy
+    // so an undated exact message alone cannot authorize earlier activity.
     const resumed: MissionDocV3 = {
       ...s.doc(), revision: s.doc().revision + 1,
-      autonomy: { ...s.doc().autonomy!, since: s.busy + 50 },
+      autonomy: { ...s.doc().autonomy!, openingSince: undefined, since: s.busy + 50 },
     }
+    assert.equal(resumed.autonomy!.openingSince, undefined)
     s.storageData.set(s.key, resumed as unknown as Schema.Json)
+    openingAcks().delete(ackKey)
     a = await createMockPluginHarness({
       autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
     })
@@ -345,6 +307,7 @@ it("memorizes undated exact message as delivery proof without authorizing activi
     const ack = readOpeningAck(s.projectToken, resumed)
     assert.ok(ack, "undated exact message must be memorized as delivery proof")
     assert.equal(ack.created, undefined)
+    assert.equal(ack.at, undefined)
   } finally {
     openingReads.delete(s.readKey)
     openingDispatches.delete(s.saved.messageID)
