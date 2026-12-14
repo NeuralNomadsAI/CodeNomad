@@ -267,13 +267,6 @@ pub(crate) fn reconcile_bookmark_for_sync(s: &mut State, page: &crate::history::
         reader.resume_pending && reader.user_scrolled_while_resuming(reading)
     });
     if user_scrolled {
-        // ReaderSync can arrive before the timeline consumes the same gesture.
-        if s.reader
-            .as_ref()
-            .is_some_and(|reader| !reader.awaiting_anchor)
-        {
-            crate::timeline::cancel_jump(s);
-        }
         if let Some(reader) = &mut s.reader {
             reader.reconciled_manual_scroll = true;
         }
