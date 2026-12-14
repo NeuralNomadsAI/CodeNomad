@@ -80,7 +80,7 @@ async fn checkout(
     dir: String,
     root_local: Option<Arc<worktrees::Physical>>,
 ) -> (String, Result<Option<OwnedProof>, ()>) {
-    let result = crate::automation::diagnostics::suppress(worktrees::owns_proof_registered_first_with_local(
+    let result = crate::diagnostics::suppress(worktrees::owns_proof_registered_first_with_local(
         app, workspace, &dir, root_local,
     ))
     .await;

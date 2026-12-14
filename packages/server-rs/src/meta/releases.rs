@@ -454,14 +454,7 @@ async fn latest_stable_only(
     }
 }
 
-pub(super) fn is_alpha(label: &str) -> bool {
-    let Some((_, rest)) = label.split_once('-') else {
-        return false;
-    };
-    let pre = rest.split_once('+').map_or(rest, |(p, _)| p);
-    let first = pre.split(['.', '-']).next().unwrap_or("");
-    first.eq_ignore_ascii_case("alpha")
-}
+pub(super) use crate::config::is_alpha_version as is_alpha;
 
 fn has_asset(release: &Value, name: &str) -> bool {
     release["assets"].as_array().is_some_and(|assets| assets.iter().any(|asset| asset["name"] == name))

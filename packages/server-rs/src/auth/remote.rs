@@ -329,7 +329,7 @@ async fn admit_inner(
         && *req.method() == Method::GET
         && h.get_all(header::UPGRADE).iter().count() == 1
         && h.get(header::UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"))
-        && crate::sidecars::proxy::upgrade_requested(h);
+        && crate::shared::upgrade_requested(h);
     if !only(header::ORIGIN)
         || !only(header::REFERER)
         || !only(header::CONTENT_TYPE)

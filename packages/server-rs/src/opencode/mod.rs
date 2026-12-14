@@ -938,7 +938,7 @@ pub(crate) async fn probe_session_record(native: &Native, id: &str) -> Option<Va
     }
     let endpoint = native.endpoint()?;
     let budget = ProofReadBudget::single(Duration::from_secs(4));
-    let record = crate::automation::diagnostics::suppress(session_record_segment_at(
+    let record = crate::diagnostics::suppress(session_record_segment_at(
         native,
         &endpoint,
         id,
@@ -970,7 +970,7 @@ async fn a_failed_session_record_read_is_reported_where_it_failed() {
     );
     let server = tokio::spawn(async { axum::serve(listener, upstream).await.unwrap() });
     let endpoint = native.endpoint().unwrap();
-    let capture = crate::automation::diagnostics::TestCapture::new();
+    let capture = crate::diagnostics::TestCapture::new();
     capture
         .scope(async {
             assert!(probe_session_record(&native, "ses_broken").await.is_none());

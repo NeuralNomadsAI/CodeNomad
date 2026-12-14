@@ -230,65 +230,15 @@ pub fn abortable_service(
     })
 }
 
-pub fn stream_abort(
-    app: crate::Shared,
-    workspace_key: String,
-    workspace: crate::Workspace,
-    endpoint: std::sync::Arc<crate::opencode::Endpoint>,
-    cancel: tokio_util::sync::CancellationToken,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
-    Box::pin(async move {
-        let workspace_closed = async {
-            loop {
-                let notified = app.workspace_closed.notified();
-                if !app
-                    .workspace(&workspace_key)
-                    .is_ok_and(|current| current.id == workspace.id && current.path == workspace.path)
-                {
-                    return;
-                }
-                notified.await;
-            }
-        };
-        tokio::select! {
-            _ = cancel.cancelled() => {}
-            _ = app.native.wait_retired(&endpoint) => {}
-            _ = workspace_closed => {}
-        }
-    })
+pub(crate) fn upgrade_requested(headers: &axum::http::HeaderMap) -> bool {
+    headers.contains_key(axum::http::header::UPGRADE)
+        && headers
+            .get_all(axum::http::header::CONNECTION)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .any(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case("upgrade")))
 }
 
-/// Stream abort bound to principal revocation, daemon retirement, and an optional total lifetime
-/// (without cancelling on workspace close or server shutdown once a proxied request has been
-/// dispatched, matching TS `proxy.ts:37-115` and `http-server.ts:261-273`).
-pub fn proxy_stream_abort(
-    app: crate::Shared,
-    endpoint: std::sync::Arc<crate::opencode::Endpoint>,
-    principal: tokio_util::sync::CancellationToken,
-    max_duration: Option<std::time::Duration>,
-) -> AbortFuture {
-    let deadline = max_duration.map(|d| tokio::time::Instant::now() + d);
-    Box::pin(async move {
-        match deadline {
-            Some(at) => tokio::select! {
-                biased;
-                _ = principal.cancelled() => {}
-                _ = app.native.wait_retired(&endpoint) => {}
-                _ = tokio::time::sleep_until(at) => {}
-            },
-            None => tokio::select! {
-                biased;
-                _ = principal.cancelled() => {}
-                _ = app.native.wait_retired(&endpoint) => {}
-            },
-        }
-    })
-}
-
-/// Abort future for already-materialized and validated response bodies: cancels only on
-/// principal revocation or total stream lifetime cap, so a daemon rotation or workspace close
-/// after final validation does not truncate an already-built response (TS `session-media.ts:83-94`,
-/// `session-navigation.ts:96-115`, `compatibility/proxy.ts:81-94`).
 pub fn materialized_stream_abort(
     principal: tokio_util::sync::CancellationToken,
     max_duration: std::time::Duration,

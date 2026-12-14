@@ -342,7 +342,7 @@ impl App {
 /// Internal failures are also kept, with their call site, for `codenomad.inspect`.
 #[track_caller]
 pub fn error(code: Status, message: &str) -> Error {
-    crate::automation::diagnostics::error(code.as_u16(), message, std::panic::Location::caller());
+    crate::diagnostics::error(code.as_u16(), message, std::panic::Location::caller());
     (code, Json(json!({"error": message})))
 }
 pub fn error_silent(code: Status, message: &str) -> Error {

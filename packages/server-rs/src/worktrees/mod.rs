@@ -209,12 +209,8 @@ pub(crate) async fn native_project_with_git_status(
     if !crate::opencode::valid_id(project) || project == "global" {
         return NativeProjectStatus::FreshForeign;
     }
-    let hit = match crate::automation::diagnostics::suppress(inventory::http_read(
-        app,
-        workspace,
-        inventory::ReadMode::Validated,
-    ))
-    .await
+    let hit = match crate::diagnostics::suppress(inventory::http_read(app, workspace, inventory::ReadMode::Validated))
+        .await
     {
         Ok(hit) => hit,
         Err(_) => return NativeProjectStatus::NeedsHostGitProbe { cached_match: None },
@@ -245,11 +241,7 @@ pub(crate) async fn native_project_with_git_status(
             }
             let retry_mode =
                 if live { inventory::ReadMode::RefreshOnMiss(hit.generation) } else { inventory::ReadMode::Fresh };
-            let refreshed = match crate::automation::diagnostics::suppress(inventory::http_read(
-                app, workspace, retry_mode,
-            ))
-            .await
-            {
+            let refreshed = match crate::diagnostics::suppress(inventory::http_read(app, workspace, retry_mode)).await {
                 Ok(res) => res,
                 Err(_) => return NativeProjectStatus::NeedsHostGitProbe { cached_match: None },
             };
@@ -386,7 +378,7 @@ pub async fn event_ownership_resolved(
     if external && ownership::strict_non_git_canonical(&w.path).await {
         return EventOwnership::NotOwned;
     }
-    match crate::automation::diagnostics::suppress(root_only(w)).await {
+    match crate::diagnostics::suppress(root_only(w)).await {
         Ok(Some(true)) => return if external { EventOwnership::NotOwned } else { EventOwnership::Owned },
         Ok(Some(false)) => return EventOwnership::NotOwned,
         Err(_) => return EventOwnership::Unavailable,
@@ -473,7 +465,7 @@ pub async fn placement_verified(
 }
 
 async fn lookup_owned_tree(app: &App, w: &Workspace, directory: &str) -> Result<Option<linked::Tree>, ()> {
-    let hit = crate::automation::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Validated))
+    let hit = crate::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Validated))
         .await
         .map_err(|_| ())?;
     let Some(cat) = hit.snapshot.catalogue() else {
@@ -498,8 +490,7 @@ async fn lookup_owned_tree(app: &App, w: &Workspace, directory: &str) -> Result<
     if hit.from_cache && (!root_live || !hit.refreshed_on_miss) {
         let retry_mode =
             if root_live { inventory::ReadMode::RefreshOnMiss(hit.generation) } else { inventory::ReadMode::Fresh };
-        let fresh =
-            crate::automation::diagnostics::suppress(inventory::http_read(app, w, retry_mode)).await.map_err(|_| ())?;
+        let fresh = crate::diagnostics::suppress(inventory::http_read(app, w, retry_mode)).await.map_err(|_| ())?;
         let Some(cat) = fresh.snapshot.catalogue() else {
             return Err(());
         };
@@ -661,7 +652,7 @@ async fn lookup_owned_tree_proof(
     if registered_first && !inventory::is_http_inventory_warm(app, w.id) {
         let authority = ownership::DirectoryAuthority::capture(app, w);
         let stamp = app.linked_events.lock().unwrap().stamp();
-        if let Ok(hit) = Box::pin(crate::automation::diagnostics::suppress(inventory::http_read_with_local(
+        if let Ok(hit) = Box::pin(crate::diagnostics::suppress(inventory::http_read_with_local(
             app,
             w,
             inventory::ReadMode::Registered,
@@ -694,13 +685,9 @@ async fn lookup_owned_tree_proof(
     for _ in 0..3 {
         let authority = ownership::DirectoryAuthority::capture(app, w);
         let stamp = app.linked_events.lock().unwrap().stamp();
-        let hit = Box::pin(crate::automation::diagnostics::suppress(inventory::http_read(
-            app,
-            w,
-            inventory::ReadMode::Validated,
-        )))
-        .await
-        .map_err(|_| ())?;
+        let hit = Box::pin(crate::diagnostics::suppress(inventory::http_read(app, w, inventory::ReadMode::Validated)))
+            .await
+            .map_err(|_| ())?;
         if !authority.current(app) {
             continue;
         }
@@ -748,7 +735,7 @@ async fn lookup_owned_tree_proof(
             } else {
                 inventory::ReadMode::Fresh
             };
-            let fresh = Box::pin(crate::automation::diagnostics::suppress(inventory::http_read(app, w, retry_mode)))
+            let fresh = Box::pin(crate::diagnostics::suppress(inventory::http_read(app, w, retry_mode)))
                 .await
                 .map_err(|_| ())?;
             if !retry_authority.current(app) {

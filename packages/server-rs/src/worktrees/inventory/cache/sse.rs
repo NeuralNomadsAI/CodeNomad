@@ -130,7 +130,7 @@ async fn sse_catalogue(
                     Some(SseFlight { id: flight, epoch, sse_gen, endpoint: endpoint.clone(), read: loading.clone() });
                 let (app, w, endpoint) = (app.clone(), w.clone(), endpoint.clone());
                 #[cfg(test)]
-                let capture = crate::automation::diagnostics::test_capture_current();
+                let capture = crate::diagnostics::test_capture_current();
                 let task = async move {
                     let started = Instant::now();
                     let run_attempt = |source: &'static str, budget: Duration| {
@@ -140,7 +140,7 @@ async fn sse_catalogue(
                             let mut phases = ScanPhases::new(source, CatalogueRead::Listed.label(), w.id);
                             let res = crate::git::with_timing(
                                 phases.git.clone(),
-                                crate::automation::diagnostics::suppress(catalogue_in_at_timed(
+                                crate::diagnostics::suppress(catalogue_in_at_timed(
                                     &ctx,
                                     w,
                                     CatalogueRead::Listed,
@@ -226,7 +226,7 @@ async fn sse_catalogue(
                     let _ = done.send(Some(result));
                 };
                 #[cfg(test)]
-                let task = crate::automation::diagnostics::with_test_capture(capture, task);
+                let task = crate::diagnostics::with_test_capture(capture, task);
                 tokio::spawn(task);
                 if background.is_some() { Step::Hit(background) } else { Step::Join(epoch, sse_gen, loading) }
             }

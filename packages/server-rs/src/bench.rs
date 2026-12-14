@@ -4,10 +4,8 @@
 //! tracing, ingress, PATH and registry guards) still take effect when set in the environment.
 use std::{
     env,
-    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{LazyLock, OnceLock},
-    time::Duration,
 };
 
 use axum::{
@@ -16,8 +14,6 @@ use axum::{
     response::Response,
 };
 use tokio_util::sync::CancellationToken;
-
-use crate::{auth, host};
 
 mod fixture_daemon;
 mod fixture_env;
@@ -32,88 +28,22 @@ pub(crate) use fixture_env::{
     allows_fixture_session_override, command, fixture_npm_registry, output, session_environment, spawn, status,
 };
 
-/// `codenomad-rs <root> <identity.json> <port or 0> <opencode binary or "">` (bench and user
-/// service): password `CNRS_SERVER_PASSWORD`, HTTPS from `CNRS_HTTPS_BIND`, `CNRS_HTTPS_NAME`,
-/// `CNRS_TLS_KEY`/`CERT`/`CA` and `CNRS_TLS_SANS`, data beside the identity file.
-pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::Error>> {
-    let [root, identity, port, binary, tail @ ..] = args else {
-        return Err("usage: codenomad-rs <root> <identity.json> <port or 0> <opencode binary or \"\">".into());
-    };
-    let identity = PathBuf::from(identity);
-    let data = identity.with_extension("data");
-    let root = if fixture_requested() {
-        let private = match tail {
-            [] => root,
-            [private] => private,
-            _ => return Err("Fixture takes at most one explicit private root".into()),
-        };
-        let private = crate::fs_util::paths::canonical(Path::new(""), private)
-            .filter(|root| root.is_dir() && root.parent().is_some())
-            .ok_or("The fixture requires an existing absolute local private root")?;
-        fixture_env::require_marker(&private)?;
-        let workspace = fixture_env::confined(&private, Path::new(root))
-            .filter(|path| path.is_dir())
-            .ok_or("Fixture workspace root must resolve inside its private root")?;
-        fixture_env::validate(&private, &identity)?;
-        FIXTURE_ROOT.set(private).map_err(|_| "The fixture root is already set")?;
-        fixture_env::capture_child_environment();
-        workspace
-    } else if !tail.is_empty() {
-        return Err("usage: codenomad-rs <root> <identity.json> <port or 0> <opencode binary or \"\">".into());
-    } else {
-        root.into()
-    };
-    let https = match env::var("CNRS_HTTPS_BIND").ok() {
-        Some(bind) => {
-            let bind: SocketAddr = bind.parse()?;
-            Some(auth::tls::Settings {
-                bind: host::Bind { ip: bind.ip(), port: bind.port(), fallback: false },
-                name: env::var("CNRS_HTTPS_NAME")?,
-                dir: data.join("tls"),
-                files: ["CNRS_TLS_KEY", "CNRS_TLS_CERT", "CNRS_TLS_CA"].map(env::var_os),
-                sans: env::var("CNRS_TLS_SANS").unwrap_or_default(),
-            })
-        }
-        None => None,
-    };
-    let auth = auth::Settings {
-        username: auth::DEFAULT_USERNAME.into(),
-        password: Some(env::var("CNRS_SERVER_PASSWORD")?),
-        file: None,
-        cookie: auth::DEFAULT_COOKIE.into(),
-        token: false,
-        managed_local: false,
-        skip: false,
-        idle: Duration::from_secs(86400),
-        absolute: Duration::from_secs(7 * 86400),
-    };
-    // `CLI_CONFIG` and `CLI_UNRESTRICTED_ROOT` as `serve` reads them; settings beside the data otherwise.
-    let settings = crate::settings::document::Location::resolve(
-        &env::var("CLI_CONFIG").unwrap_or_else(|_| data.to_string_lossy().into_owned()),
-    );
-    let log_destination =
-        host::log_file::resolve_destination(env::var_os("CLI_LOG_DESTINATION").as_deref(), &settings.base);
-    let log_level = host::log_file::Level::parse(env::var("CLI_LOG_LEVEL").ok().as_deref());
-    Ok(host::Launch {
-        root,
-        identity: Some(identity),
-        settings,
-        log_destination,
-        log_level,
-        unrestricted: !isolated_opencode() && host::cli::switch("CLI_UNRESTRICTED_ROOT")?,
-        data,
-        binary: binary.into(),
-        host_locked: false,
-        http: host::Bind { ip: [127, 0, 0, 1].into(), port: port.parse()?, fallback: false },
-        https,
-        auth,
-        ui: match env::var_os("CNRS_FIXTURE_UI_DIR") {
-            Some(dir) if native_endpoint_set() => host::ui::Source::Dir(dir.into(), "bundled"),
-            _ => host::ui::Source::Absent,
-        },
-        serve: false,
-        remote_control: false,
-    })
+pub(crate) fn init_fixture_root(
+    root: &str,
+    private: &str,
+    identity: &Path,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let private = crate::fs_util::paths::canonical(Path::new(""), private)
+        .filter(|root| root.is_dir() && root.parent().is_some())
+        .ok_or("The fixture requires an existing absolute local private root")?;
+    fixture_env::require_marker(&private)?;
+    let workspace = fixture_env::confined(&private, Path::new(root))
+        .filter(|path| path.is_dir())
+        .ok_or("Fixture workspace root must resolve inside its private root")?;
+    fixture_env::validate(&private, identity)?;
+    FIXTURE_ROOT.set(private).map_err(|_| "The fixture root is already set")?;
+    fixture_env::capture_child_environment();
+    Ok(workspace)
 }
 
 /// The fixture daemon (`CNRS_FIXTURE_URL`, `CNRS_FIXTURE_PASSWORD`), in place of the CLI lifecycle.

@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn reentrant_logging_and_panic_while_global_is_held_do_not_deadlock() {
-        crate::automation::diagnostics::install();
+        crate::diagnostics::install();
         let dir = crate::shared::test_dir("log-reentrant");
         let file = dir.join("reentrant.log");
 

@@ -217,3 +217,58 @@ mod tests {
         assert_eq!(err.1.0, serde_json::json!({ "error": "Session move is in progress" }));
     }
 }
+
+pub(crate) fn stream_abort(
+    app: crate::Shared,
+    workspace_key: String,
+    workspace: crate::Workspace,
+    endpoint: std::sync::Arc<crate::opencode::Endpoint>,
+    cancel: tokio_util::sync::CancellationToken,
+) -> crate::shared::AbortFuture {
+    Box::pin(async move {
+        let workspace_closed = async {
+            loop {
+                let notified = app.workspace_closed.notified();
+                if !app
+                    .workspace(&workspace_key)
+                    .is_ok_and(|current| current.id == workspace.id && current.path == workspace.path)
+                {
+                    return;
+                }
+                notified.await;
+            }
+        };
+        tokio::select! {
+            _ = cancel.cancelled() => {}
+            _ = app.native.wait_retired(&endpoint) => {}
+            _ = workspace_closed => {}
+        }
+    })
+}
+
+/// Stream abort bound to principal revocation, daemon retirement, and an optional total lifetime
+/// (without cancelling on workspace close or server shutdown once a proxied request has been
+/// dispatched, matching TS `proxy.ts:37-115` and `http-server.ts:261-273`).
+pub(crate) fn proxy_stream_abort(
+    app: crate::Shared,
+    endpoint: std::sync::Arc<crate::opencode::Endpoint>,
+    principal: tokio_util::sync::CancellationToken,
+    max_duration: Option<std::time::Duration>,
+) -> crate::shared::AbortFuture {
+    let deadline = max_duration.map(|d| tokio::time::Instant::now() + d);
+    Box::pin(async move {
+        match deadline {
+            Some(at) => tokio::select! {
+                biased;
+                _ = principal.cancelled() => {}
+                _ = app.native.wait_retired(&endpoint) => {}
+                _ = tokio::time::sleep_until(at) => {}
+            },
+            None => tokio::select! {
+                biased;
+                _ = principal.cancelled() => {}
+                _ = app.native.wait_retired(&endpoint) => {}
+            },
+        }
+    })
+}

@@ -423,7 +423,7 @@ fn finish_http_scan(
                     cache.http_entries.remove(&key);
                 }
             }
-            let recorded = !crate::automation::diagnostics::is_suppressed();
+            let recorded = !crate::diagnostics::is_suppressed();
             if !valid {
                 (None, false, false)
             } else {
@@ -486,9 +486,9 @@ pub(in crate::worktrees) async fn http_list(
                         }
                         let (shared, w_owned) = (app.clone(), w.clone());
                         #[cfg(test)]
-                        let capture = crate::automation::diagnostics::test_capture_current();
+                        let capture = crate::diagnostics::test_capture_current();
                         let task =
-                            crate::automation::diagnostics::suppress(async move {
+                            crate::diagnostics::suppress(async move {
                                 let mut guard = HttpFlightGuard { app: &shared, key, flight_id, committed: false };
                                 let ctx = ScanContext::from_app(&shared, w_owned.id)
                                     .with_refresh_flight(RefreshFlight { key, id: flight_id, start_epoch: epoch });
@@ -514,7 +514,7 @@ pub(in crate::worktrees) async fn http_list(
                                 }
                             });
                         #[cfg(test)]
-                        let task = crate::automation::diagnostics::with_test_capture(capture, task);
+                        let task = crate::diagnostics::with_test_capture(capture, task);
                         tokio::spawn(task);
                     }
                 }
@@ -861,10 +861,7 @@ async fn http_read_core(
                         let recorded = err.2;
                         let error = to_error(err);
                         if !recorded && error.1.0["reason"] != ROOT_REGISTRATION_MISSING {
-                            crate::automation::diagnostics::record_response_error(
-                                &error,
-                                std::panic::Location::caller(),
-                            );
+                            crate::diagnostics::record_response_error(&error, std::panic::Location::caller());
                         }
                         return Err(error);
                     }
@@ -888,20 +885,20 @@ async fn http_read_core(
                 let w_owned = w.clone();
                 let endpoint_owned = pinned_endpoint.cloned();
                 let prechecked_owned = prechecked_local.cloned();
-                let suppressed = crate::automation::diagnostics::is_suppressed();
+                let suppressed = crate::diagnostics::is_suppressed();
                 #[cfg(test)]
-                let capture = crate::automation::diagnostics::test_capture_current();
+                let capture = crate::diagnostics::test_capture_current();
                 #[cfg(test)]
                 let after_native_list = super::take_after_native_list();
                 #[cfg(test)]
                 let request_trace = crate::worktrees::fence_test_trace::REQUEST.try_with(Clone::clone).ok();
                 let scan = async move {
                     let fut = run_http_scan(&ctx, &w_owned, endpoint_owned.as_ref(), key.1, prechecked_owned.as_ref());
-                    if suppressed { crate::automation::diagnostics::suppress(fut).await } else { fut.await }
+                    if suppressed { crate::diagnostics::suppress(fut).await } else { fut.await }
                 };
                 #[cfg(test)]
                 let scan = async move {
-                    let scan = crate::automation::diagnostics::with_test_capture(capture, scan);
+                    let scan = crate::diagnostics::with_test_capture(capture, scan);
                     let scan = super::with_after_native_list(after_native_list, scan);
                     if let Some(trace) = request_trace {
                         crate::worktrees::fence_test_trace::REQUEST.scope(trace, scan).await
@@ -951,7 +948,7 @@ pub(in crate::worktrees) async fn history_catalogue(
     w: &Workspace,
     endpoint: &Arc<crate::opencode::Endpoint>,
 ) -> Option<Arc<Catalogue>> {
-    crate::automation::diagnostics::suppress(Box::pin(http_read_core(
+    crate::diagnostics::suppress(Box::pin(http_read_core(
         app,
         w,
         ReadMode::Validated,

@@ -336,10 +336,9 @@ pub(crate) async fn root_supported_with(
         return None;
     }
     let ctx = ScanContext::from_app(app, w.id);
-    let root =
-        crate::automation::diagnostics::suppress(root_at(&ctx, w, true, Some(&endpoint), remaining, Some(local), None))
-            .await
-            .ok()?;
+    let root = crate::diagnostics::suppress(root_at(&ctx, w, true, Some(&endpoint), remaining, Some(local), None))
+        .await
+        .ok()?;
     Some((endpoint, root.local, root.main))
 }
 pub(crate) enum ScopeRoot {
@@ -356,7 +355,7 @@ pub(crate) async fn scope_root(
     endpoint: &Arc<crate::opencode::Endpoint>,
     deadline: tokio::time::Instant,
 ) -> Result<ScopeRoot, ()> {
-    let probed = tokio::time::timeout_at(deadline, crate::automation::diagnostics::suppress(probe_root_checkout(w)))
+    let probed = tokio::time::timeout_at(deadline, crate::diagnostics::suppress(probe_root_checkout(w)))
         .await
         .map_err(|_| ())?
         .map_err(|_| ())?;
@@ -369,15 +368,7 @@ pub(crate) async fn scope_root(
             let ctx = ScanContext::from_app(app, w.id);
             let root = tokio::time::timeout_at(
                 deadline,
-                crate::automation::diagnostics::suppress(root_at(
-                    &ctx,
-                    w,
-                    true,
-                    Some(endpoint),
-                    remaining,
-                    Some(*local),
-                    None,
-                )),
+                crate::diagnostics::suppress(root_at(&ctx, w, true, Some(endpoint), remaining, Some(*local), None)),
             )
             .await
             .map_err(|_| ())?

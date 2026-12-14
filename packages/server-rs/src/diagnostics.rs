@@ -40,6 +40,7 @@ impl TestCapture {
 }
 
 tokio::task_local! {
+    pub(crate) static AUTOMATION_OWNERSHIP_PROBE: ();
     static SUPPRESSED: ();
     #[cfg(test)]
     static TEST_CAPTURE: TestCapture;
@@ -82,7 +83,7 @@ pub(crate) async fn with_test_capture<F: std::future::Future>(capture: Option<Te
 }
 
 pub fn is_suppressed() -> bool {
-    SUPPRESSED.try_with(|_| ()).is_ok() || crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.try_with(|_| ()).is_ok()
+    SUPPRESSED.try_with(|_| ()).is_ok() || AUTOMATION_OWNERSHIP_PROBE.try_with(|_| ()).is_ok()
 }
 
 pub fn suppress_sync<R>(f: impl FnOnce() -> R) -> R {
@@ -118,7 +119,7 @@ fn panic_text(info: &PanicHookInfo) -> String {
         let Some((_, symbol)) = line.split_once(": ").filter(|(_, s)| s.starts_with("codenomad_rs::")) else {
             continue;
         };
-        if symbol.starts_with("codenomad_rs::automation::diagnostics") {
+        if symbol.starts_with("codenomad_rs::diagnostics") {
             continue;
         }
         let place = lines.clone().next().and_then(|l| l.strip_prefix("at ")).unwrap_or("?");
@@ -164,7 +165,7 @@ mod tests {
         let _ = panic::catch_unwind(|| panic!("diagnostics fixture panic"));
         let _ = crate::error(axum::http::StatusCode::BAD_GATEWAY, "diagnostics fixture error");
         let _ = crate::error(axum::http::StatusCode::NOT_IMPLEMENTED, "diagnostics fixture skipped");
-        crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.sync_scope((), || {
+        AUTOMATION_OWNERSHIP_PROBE.sync_scope((), || {
             let _ = crate::error(axum::http::StatusCode::SERVICE_UNAVAILABLE, "diagnostics fixture pending");
         });
         let mut inspection = json!({ "diagnostics": [{ "level": "log", "text": "renderer" }] });

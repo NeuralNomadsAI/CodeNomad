@@ -7,6 +7,7 @@ mod auth_types;
 mod automation;
 mod bench;
 mod config;
+mod diagnostics;
 mod events;
 mod extensions;
 mod files;
@@ -50,7 +51,7 @@ use shared::{data_owner, panic_guard};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    automation::diagnostics::install();
+    diagnostics::install();
     bench::panic_on_start();
     let args: Vec<_> = env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "opencode") {
@@ -85,7 +86,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     } else {
-        (bench::positional(&args)?, false)
+        (host::cli::positional(&args)?, false)
     };
     let serve = launch.serve;
     host::log_file::init(&launch);

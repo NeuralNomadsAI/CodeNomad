@@ -504,7 +504,7 @@ pub(crate) fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value
         && name == "server"
         && let Some(map) = value.as_object()
     {
-        app.releases.record_feed(crate::meta::update_feed(map), &app.settings.location.config);
+        app.releases.record_feed(crate::config::update_feed(map), &app.settings.location.config);
         if map.get("memoryEnabled") == Some(&Value::Bool(true)) {
             app.memory_sync.invalidate();
         }
