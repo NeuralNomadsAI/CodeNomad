@@ -29,8 +29,7 @@ pub fn source_folder_action<S: 'static>(
         .build()
 }
 
-/// A device is an action, not a latched selection. Release clears the press fill
-/// even if the pointer stays over the current source.
+/// The current device keeps its accent after the press fill clears.
 #[allow(clippy::too_many_arguments)]
 pub fn source_row<S: 'static>(
     key: &str,
@@ -49,10 +48,14 @@ pub fn source_row<S: 'static>(
     let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
     let gap = t.space(Space::Sm).px();
-    let title_color = if disabled {
-        t.color("text-muted")
+    let muted = t.color("text-muted");
+    let (icon_color, title_color) = if current {
+        let accent = t.color("accent-primary");
+        (accent, accent)
+    } else if disabled {
+        (muted, muted)
     } else {
-        t.color("text-primary")
+        (muted, t.color("text-primary"))
     };
     let has_trailing = trailing.is_some();
     let mut primary = ListRow::button(a11y_label.unwrap_or(label))
@@ -64,11 +67,7 @@ pub fn source_row<S: 'static>(
         })
         .gap(gap)
         .disabled(disabled)
-        .child(
-            icon(glyph, icon_size)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
+        .child(icon(glyph, icon_size).color(icon_color).a11y_hidden())
         .child(row_title(label, t.text(TextRole::Body), title_color))
         .on_press_tx(press);
     if has_trailing {

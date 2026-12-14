@@ -122,7 +122,7 @@ The server editor has a **Skip TLS verification** checkbox. The inline **Server 
 
 In the tab bar, a server icon marks a remote project and a globe marks a SideCar.
 
-The server address and search fields stay above their lists as you scroll. **SideCars** stays at the bottom of **Browse**, below the divider.
+In **Browse**, the selected device’s name and icon use the theme’s accent color. The server address and search fields stay above their lists as you scroll. **SideCars** stays at the bottom, below the divider.
 
 In an empty tab, **Browse** keeps **This computer** and your saved servers visible. Paste a pairing link into **Server address or link** to pair with a new remote server. Select a saved server to switch **Recent tabs** to it; if sign-in or device approval is needed, those controls appear inline in **Recent tabs**. Once connected, click the active server again, choose its **Browse for a folder** button, or press `Ctrl+O` to open **Go to a folder**, then navigate and choose **Open**.
 
