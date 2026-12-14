@@ -57,6 +57,13 @@ fn forbidden(name: &str) -> bool {
             "line_widget_auto",
             "line_widget_with_height",
             "reflow_motion",
+            "reflow_turn",
+            "matched_crop_centered",
+            "launch_fill",
+            "stretch_bottom",
+            "shape_between",
+            "shape_between_morph",
+            "native_view_under",
             "virtual_rows_key_with",
             "virtual_grid_full_rows",
             "virtual_grid_sections",
@@ -94,6 +101,10 @@ fn forbidden(name: &str) -> bool {
             "set_max_w_frac",
             "max_h_frac",
             "set_max_h_frac",
+            "max_w_full",
+            "set_max_w_full",
+            "max_h_full",
+            "set_max_h_full",
             "live_width",
             "live_height",
         ]
@@ -574,6 +585,13 @@ mod tests {
             "fn v(){ el.line_widget_auto(0, child); }",
             "fn v(){ el.line_widget_with_height(0, height, child); }",
             "fn v(){ el.virtual_rows_key_with(count, height, key, build); }",
+            // Macro-generated setters are absent from the explicit impl scan.
+            "fn v(){ el.max_w_full(); }",
+            "fn v(){ el.set_max_w_full(); }",
+            "fn v(){ el.max_h_full(); }",
+            "fn v(){ el.set_max_h_full(); }",
+            "fn v(){ el.matched_crop_centered(); }",
+            "fn v(){ el.launch_fill(ink); }",
         ] {
             assert!(!check(source).unwrap().is_empty(), "accepted {source}");
         }
@@ -821,6 +839,8 @@ mod tests {
             "selection_group",
             "selection_copy",
             "selection_copy_html",
+            "selection_menu",
+            "selection_menu_handler",
             "pill_copy_text",
             "inert",
             "uncopied",

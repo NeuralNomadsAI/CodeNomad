@@ -517,6 +517,7 @@ pub(crate) fn build_from(
         popover_escape: false,
         forced: None,
         metrics: Metrics::default(),
+        extensions: Default::default(),
     });
     fill_control_metrics(&mut kit.metrics, dark, color_of, &kit.radius);
     fill_overlay_metrics(&mut kit.metrics, dark, color_of, &kit.ty, &kit.radius);
