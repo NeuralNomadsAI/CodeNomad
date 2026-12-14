@@ -389,7 +389,7 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
         },
       })
       try {
-        // Baseline: startup with parent alone (startupInventory listUnlocked + parent's own reconcileMissionLocked).
+        // Measure startup of the parent alone before adding children.
         const baseline = await measureStartup()
         assert.equal(baseline.writes, 0)
 
