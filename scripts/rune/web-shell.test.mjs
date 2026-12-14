@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {test} from 'node:test'
-import {pairShell, shell, themeCss} from './web-shell.mjs'
+import {pairShell, shell, themeCss, themeMetric, themeNumbers} from './web-shell.mjs'
 
 test('HTML escapes catalogue values, enables viewport-fit=cover, and preserves browser zoom', () => {
   const html = shell({title: '<title>', failed: '"<error>', loading: '<loading>', retry: '<retry>'}, 'rtl')
@@ -50,4 +50,25 @@ test('web theme CSS stays in exact sync with web-shell.css', async () => {
     Object.keys(theme.strings.dark).map(key => `--${key}`).sort(),
   )
   assert(!defined.has('--font-family-mono'))
+})
+test('themeNumbers and themeMetric resolve shared tokens and honor mode overrides', async () => {
+  const theme = JSON.parse(await readFile(new URL('../../crates/rune-theme-codenomad/assets/theme.json', import.meta.url), 'utf8'))
+  for (const appearance of ['light', 'dark']) {
+    const numbers = themeNumbers(theme, appearance)
+    assert.deepEqual(numbers, theme.numbers.shared)
+    assert.equal(themeMetric(theme, appearance, 'tabActive', 'height'), theme.metrics.shared.tabActive.height)
+  }
+
+  const overridden = structuredClone(theme)
+  overridden.numbers.dark = {'space-md': 0}
+  overridden.metrics.dark = {button: {borderTopWidth: 0}}
+  assert.equal(themeNumbers(overridden, 'dark')['space-md'], 0)
+  assert.equal(themeNumbers(overridden, 'dark')['space-sm'], theme.numbers.shared['space-sm'])
+  assert.equal(themeNumbers(overridden, 'light')['space-md'], theme.numbers.shared['space-md'])
+  assert.equal(themeMetric(overridden, 'dark', 'button', 'borderTopWidth'), 0)
+  assert.equal(themeMetric(overridden, 'dark', 'input', 'outlineWidth'), theme.metrics.shared.input.outlineWidth)
+  assert.equal(themeMetric(overridden, 'light', 'button', 'borderTopWidth'), theme.metrics.shared.button.borderTopWidth)
+
+  assert.throws(() => themeNumbers({numbers: {}}, 'dark'), /Missing generated theme numbers/)
+  assert.throws(() => themeMetric(theme, 'dark', 'button', 'nonexistentProp'), /Missing generated theme metric/)
 })

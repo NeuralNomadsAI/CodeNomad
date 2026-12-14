@@ -13,6 +13,7 @@ import {fileWrapBrowser} from './web-file-wrap.mjs'
 import {mobileDrawersBrowser} from './web-mobile-drawers.mjs'
 import {keyboardViewport} from './web-keyboard-viewport.mjs'
 import {outlineRestore} from './web-outline-restore.mjs'
+import {themeNumbers} from './web-shell.mjs'
 import {privateWebFixture,appendPrivateFile,assertPrivateDirStat,bundleAssetPaths,createPrivateOutputDir,privateChromiumEnv,workspacePolicy,writeExclusivePrivateFile,writePrivateFile} from './web-workspace-policy.mjs'
 
 const root=fileURLToPath(new URL('../../',import.meta.url))
@@ -396,7 +397,7 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
         const {rect,clip}=boxes[key]
         assert(rect[2]>0&&rect[3]>0&&clip[2]>0&&clip[3]>=rect[3]-1&&(key==='composer'||clip[2]>=rect[2]-1),`${key} must fit the actual viewport and ancestor clips: ${JSON.stringify(boxes[key])}`)
       }
-      const {['space-md']:md,['space-sm']:sm}=palette.numbers[spec.colorScheme]
+      const {['space-md']:md,['space-sm']:sm}=themeNumbers(palette,spec.colorScheme)
       const [x,y,w]=boxes.composer.rect
       const editor=[x+md,y+md,w-md*2,boxes.send.rect[1]-sm-y-md],clip=boxes.composer.clip
       assert(editor[0]>=clip[0]&&editor[1]>=clip[1]&&editor[0]+editor[2]<=clip[0]+clip[2]+1&&editor[1]+editor[3]<=clip[1]+clip[3]+1,'Actual editor surface must fit its viewport and ancestor clips')
@@ -431,8 +432,9 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
           await page.setViewportSize({width:spec.width,height:spec.height})
           await page.waitForFunction(height=>document.querySelector('canvas')?.getBoundingClientRect().height===height,spec.height)
         }
-        const headerHeight=palette.numbers[spec.colorScheme]['panel-header-height']
-        const panelPad=palette.numbers[spec.colorScheme]['space-sm']
+        const numbers=themeNumbers(palette,spec.colorScheme)
+        const headerHeight=numbers['panel-header-height']
+        const panelPad=numbers['space-sm']
         await openSessions()
         await press(sessionRow('Existing history'))
         await reading('ses_existing')

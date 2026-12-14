@@ -1,6 +1,30 @@
+import assert from 'node:assert/strict'
 import {mkdir,readFile,writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import sharp from 'sharp'
+
+function readShellGeometry(source) {
+  const text = source.replace(/\r\n/g, '\n')
+  const scalar = name => {
+    const match = text.match(new RegExp(`^pub const ${name}: f32 = (\\d+(?:\\.\\d+)?);$`, 'm'))
+    assert(match, `Missing ${name} constant in crates/rune-theme-codenomad/src/shell.rs`)
+    const value = Number(match[1])
+    assert(Number.isFinite(value), `Invalid ${name} constant: ${match[1]}`)
+    return value
+  }
+  const pair = name => {
+    const match = text.match(new RegExp(`^pub const ${name}: \\[f32; 2\\] = \\[(\\d+(?:\\.\\d+)?),\\s*(\\d+(?:\\.\\d+)?)\\];$`, 'm'))
+    assert(match, `Missing ${name} constant in crates/rune-theme-codenomad/src/shell.rs`)
+    const values = [Number(match[1]), Number(match[2])]
+    assert(values.every(Number.isFinite), `Invalid ${name} constant: ${match[0]}`)
+    return values
+  }
+  return {
+    minimumSessionCenterWidth: scalar('CENTER_MIN'),
+    minimumRightDrawerWidth: pair('PANEL_MIN')[1],
+    rightDrawerWidth: pair('PANEL_DEFAULT')[1],
+  }
+}
 
 // The reference drawer layout: narrowing shrinks the conversation to its minimum, then the right
 // panel to its minimum, where it hides; it docks only beside a wanted left panel at full width.
@@ -34,7 +58,7 @@ const documents=[
   ['reader.rs','fn main() {\n    println!("été 日本語 🦀");\n}\n'],
 ].map(([name,text])=>({name,base64:Buffer.from(text).toString('base64')}))
 const target=path.join(root,'packages/rune-app/tests/fixtures/reader-content.json')
-const geometry=JSON.parse(await readFile(path.join(root,'crates/rune-theme-codenomad/assets/theme.json'),'utf8')).layout
+const geometry=readShellGeometry(await readFile(path.join(root,'crates/rune-theme-codenomad/src/shell.rs'),'utf8'))
 const layouts=[]
 for(const wanted of [false,true])for(const hostWidth of [0,390,589,590,591,620,650,1000,400,1000]){
   const input={hostWidth,minimumCenterWidth:geometry.minimumSessionCenterWidth,leftWidth:0,

@@ -59,7 +59,7 @@ pub use titlebar_menu::{
     titlebar_menu_popover, titlebar_menubar,
 };
 
-// Shell layout breakpoints; `assets/theme.json` (`layout`) copies the right drawer's for fixtures.
+// Shell layout breakpoints; fixtures read these constants directly.
 pub const CENTER_MIN: f32 = 390.0;
 pub const PANEL_MIN: [f32; 2] = [220.0, 200.0];
 pub const PANEL_DEFAULT: [f32; 2] = [340.0, 260.0];

@@ -1,7 +1,7 @@
 //! Map shared CodeNomad surface roles onto rune-kit's generic semantic schema.
 //! Component geometry, glyphs and spring-curve parity remain explicit qualification gaps.
 use crate::{
-    Length, MotionRole, Space, TextRole, document,
+    Length, MotionRole, Space, TextRole,
     palettes::{CustomPalette, ResolvedPalette},
     tokens,
 };
@@ -96,18 +96,7 @@ pub(crate) fn field_metrics(dark: bool) -> FieldMetrics {
 #[inline(never)]
 pub(crate) fn build(dark: bool) -> Box<Kit> {
     let t = tokens(dark);
-    let shadows = if crate::layout::source_palette() {
-        &document()["product"][t.mode()]["shadows"]
-    } else {
-        &document()["shadows"][t.mode()]
-    };
-    let active = crate::palettes::active(dark);
-    build_from(dark, &|name| t.color(name), &|name| {
-        active.as_ref().map_or_else(
-            || shadows[name].as_str().expect("generated CSS shadow"),
-            |p| p.shadow(name),
-        )
-    })
+    build_from(dark, &|name| t.color(name))
 }
 
 #[inline(never)]
@@ -201,11 +190,8 @@ fn build_palette(dark: bool, c: &dyn Fn(&str) -> Color) -> Palette {
 }
 
 #[inline(never)]
-fn build_elevation(
-    c: &dyn Fn(&str) -> Color,
-    shadow_css: &dyn Fn(&str) -> &'static str,
-) -> Elevation {
-    let shadow = |name| css::box_shadows(shadow_css(name), |color| color);
+fn build_elevation(dark: bool, c: &dyn Fn(&str) -> Color) -> Elevation {
+    let shadow = |name| css::box_shadows(tokens(dark).shadow_css(name), |color| color);
     let border = vec![rune::Shadow {
         spread: 1.0,
         color: c("border-base"),
@@ -456,11 +442,7 @@ fn fill_overlay_metrics(
 }
 
 #[inline(never)]
-pub(crate) fn build_from(
-    dark: bool,
-    color_of: &dyn Fn(&str) -> Color,
-    shadow_css: &dyn Fn(&str) -> &'static str,
-) -> Box<Kit> {
+pub(crate) fn build_from(dark: bool, color_of: &dyn Fn(&str) -> Color) -> Box<Kit> {
     let t = tokens(dark);
     let radius = Radius {
         xs: t.number("radius-xs").px(),
@@ -472,7 +454,7 @@ pub(crate) fn build_from(
     let mut kit = Box::new(Kit {
         dark,
         c: build_palette(dark, color_of),
-        elevation: build_elevation(color_of, shadow_css),
+        elevation: build_elevation(dark, color_of),
         glyph: glyphs::DEFAULT,
         // Text roles fall back to the palette (`Kit::c`).
         roles: Default::default(),
