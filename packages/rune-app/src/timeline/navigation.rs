@@ -71,14 +71,13 @@ impl Navigation {
     pub(super) fn has_flight(&self) -> bool {
         self.flight.is_some()
     }
-}
 
-#[cfg(test)]
-impl Navigation {
+    #[cfg(test)]
     pub(super) fn is_browsing(&self) -> bool {
         self.browse
     }
 
+    #[cfg(test)]
     pub(super) fn is_locked(&self) -> bool {
         self.locked
     }
@@ -86,6 +85,9 @@ impl Navigation {
 
 pub(crate) fn cancel_jump(s: &mut State) {
     s.transcript_display.reading_mut().cancel_user_lookup();
+    if let Some(hit) = &mut s.transcript_display.search_highlight {
+        hit.restore_pending = false;
+    }
     if let Some(reader) = &mut s.reader {
         reader.release_pending_anchor();
     }
@@ -195,11 +197,7 @@ impl super::Timeline {
 
 #[cfg(test)]
 pub(super) fn pending_search(s: &mut State) -> bool {
-    owner(s)
-        .jump
-        .flight
-        .as_ref()
-        .is_some_and(|(_, marker)| marker.id.is_empty())
+    matches!(&owner(s).jump.flight, Some((_, marker)) if marker.id.is_empty())
 }
 
 fn start(s: &mut State, target: Marker, tx: &mut Tx) {
@@ -377,10 +375,8 @@ fn settle(s: &mut State, m: &Marker, (align_message, key, steps): (String, Strin
     if steps > 0 {
         anchors::reveal_parts(s, &m.message, steps);
     }
-    let hit = s
-        .transcript_display
-        .search_highlight
-        .as_ref()
+    let highlight = s.transcript_display.search_highlight.as_ref();
+    let hit = highlight
         .filter(|hit| m.id.is_empty() && hit.message == m.message)
         .map(|hit| hit.id);
     if hit.is_some() {
@@ -535,7 +531,7 @@ pub(crate) fn failed(s: &mut State, serial: u64) {
 
 pub(crate) fn restore_locked_marker(s: &mut State) {
     let t = owner(s);
-    if !t.jump.locked || t.jump.align.is_some() {
+    if !t.jump.locked || t.jump.align.is_some() || t.transcript_moved() {
         return;
     }
     let Some(marker) = t
@@ -593,18 +589,18 @@ pub(super) fn hand_scrolled(s: &mut State, rail: bool) {
 }
 
 impl super::Timeline {
+    fn transcript_moved(&self) -> bool {
+        self.scroll.get().transcript != self.jump.last.transcript
+    }
+
     pub(crate) fn resuming_search(&self, id: u64) -> bool {
-        self.jump.resume_hit == Some(id)
-            && self.scroll.get().transcript == self.jump.last.transcript
+        self.jump.resume_hit == Some(id) && !self.transcript_moved()
     }
 
     pub(crate) fn resume_centering(&mut self, id: u64) -> bool {
         // The search jump owns the passage until a gesture, even after its center command
         // has been consumed and before the viewport has reported its new position.
-        if !self.jump.locked
-            || self.jump.requested_active.is_some()
-            || self.scroll.get().transcript != self.jump.last.transcript
-        {
+        if !self.jump.locked || self.jump.requested_active.is_some() || self.transcript_moved() {
             return false;
         }
         self.jump.resume_hit = Some(id);
@@ -613,11 +609,13 @@ impl super::Timeline {
 }
 
 pub(crate) fn restore_search(s: &mut State) {
-    let resume_hit = owner(s).jump.resume_hit.take();
+    let t = owner(s);
+    let moved = t.transcript_moved();
+    let resume_hit = t.jump.resume_hit.take();
     let Some(hit) = s.transcript_display.search_highlight.as_mut() else {
         return;
     };
-    if !std::mem::take(&mut hit.restore_pending) && resume_hit != Some(hit.id) {
+    if (!std::mem::take(&mut hit.restore_pending) && resume_hit != Some(hit.id)) || moved {
         return;
     }
     let hit = hit.clone();

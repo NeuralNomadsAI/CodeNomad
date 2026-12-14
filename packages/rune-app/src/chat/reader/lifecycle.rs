@@ -354,7 +354,8 @@ fn refresh_window_for(s: &mut State, filter_changed: bool) {
     } else {
         reader.restart_resume();
     }
-    if filter_changed && reader.installed {
+    if filter_changed && reader.installed && !reader.resuming_oldest() && !reader.resuming_latest()
+    {
         reader.filter_target = Some(Reader::target(&reader.bookmark));
     }
     cancel_page(s);
