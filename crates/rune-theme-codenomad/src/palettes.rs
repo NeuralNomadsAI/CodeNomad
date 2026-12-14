@@ -33,13 +33,6 @@ pub(super) fn base_tokens(dark: bool) -> &'static serde_json::Map<String, Value>
         .expect("base theme tokens")
 }
 
-fn product_shadow(dark: bool, name: &str) -> &'static str {
-    let mode = if dark { "dark" } else { "light" };
-    crate::document()["product"][mode]["shadows"][name]
-        .as_str()
-        .expect("generated palette shadow")
-}
-
 impl Palette {
     /// The palette's 13 canonical base input colors (before high-contrast stretching).
     pub fn colors(&self) -> ColorSchemeColors {
@@ -68,10 +61,6 @@ impl Palette {
             });
             Theme::from_value(&document, self.dark).expect("derived palette tokens")
         })
-    }
-
-    pub(crate) fn shadow(&self, name: &str) -> &'static str {
-        product_shadow(self.dark, name)
     }
 }
 
@@ -127,11 +116,8 @@ impl CustomPalette {
     }
 
     pub(crate) fn kit(&self) -> &Kit {
-        self.kit.get_or_init(|| {
-            crate::kit::build_from(self.dark, &|name| self.theme.color(name), &|name| {
-                product_shadow(self.dark, name)
-            })
-        })
+        self.kit
+            .get_or_init(|| crate::kit::build_from(self.dark, &|name| self.theme.color(name)))
     }
 
     pub(crate) fn field_kit(&self) -> &Kit {
@@ -147,10 +133,6 @@ impl CustomPalette {
                 self.theme.color("surface-inset"),
             )
         })
-    }
-
-    pub(crate) fn shadow(&self, name: &str) -> &'static str {
-        product_shadow(self.dark, name)
     }
 }
 
@@ -179,13 +161,6 @@ impl ResolvedPalette {
         match self {
             Self::BuiltIn(palette) => PaletteKey::BuiltIn(palette.id, palette.is_high_contrast()),
             Self::Custom(palette) => PaletteKey::Custom(palette.generation),
-        }
-    }
-
-    pub(crate) fn shadow(&self, name: &str) -> &'static str {
-        match self {
-            Self::BuiltIn(palette) => palette.shadow(name),
-            Self::Custom(palette) => palette.shadow(name),
         }
     }
 }

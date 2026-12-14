@@ -145,4 +145,56 @@ mod tests {
             tokens(true).color("surface-field")
         );
     }
+
+    #[test]
+    fn both_appearances_resolve_shared_numbers_metrics_and_shadows() {
+        let doc = document();
+        assert!(doc.get("gaps").is_none(), "unexpected top-level gaps");
+        assert!(doc.get("layout").is_none(), "unexpected top-level layout");
+        for mode in ["light", "dark"] {
+            assert!(
+                doc["product"][mode].get("shadows").is_none(),
+                "unexpected product.{mode}.shadows"
+            );
+        }
+
+        let shared_numbers = doc["numbers"]["shared"]
+            .as_object()
+            .expect("numbers.shared object");
+        assert!(!shared_numbers.is_empty());
+        let shared_metrics = doc["metrics"]["shared"]
+            .as_object()
+            .expect("metrics.shared object");
+        assert!(!shared_metrics.is_empty());
+
+        for dark in [false, true] {
+            let t = tokens(dark);
+            for name in shared_numbers.keys() {
+                assert!(t.number(name).px().is_finite(), "non-finite number {name}");
+            }
+            for (component, group) in shared_metrics {
+                for (property, value) in group.as_object().expect("metric group object") {
+                    if value.is_string() {
+                        assert!(
+                            !t.metric_string(component, property).is_empty(),
+                            "empty metric string {component}.{property}"
+                        );
+                    } else {
+                        assert!(
+                            t.metric(component, property).px().is_finite(),
+                            "non-finite metric {component}.{property}"
+                        );
+                    }
+                }
+            }
+            let shadows = doc["shadows"][t.mode()]
+                .as_object()
+                .expect("mode shadows object");
+            assert!(!shadows.is_empty());
+            for name in shadows.keys() {
+                assert!(!t.shadow_css(name).is_empty(), "empty shadow {name}");
+                assert!(!t.shadows(name).is_empty(), "unparsed shadow {name}");
+            }
+        }
+    }
 }

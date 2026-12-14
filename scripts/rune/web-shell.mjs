@@ -23,6 +23,22 @@ const MODE_WEB_TOKENS = [
   'text-primary',
 ]
 
+export function themeNumbers(theme, appearance) {
+  const shared = theme?.numbers?.shared
+  const scoped = theme?.numbers?.[appearance]
+  assert(
+    (shared && typeof shared === 'object') || (scoped && typeof scoped === 'object'),
+    `Missing generated theme numbers for appearance: ${appearance}`,
+  )
+  return {...shared, ...scoped}
+}
+
+export function themeMetric(theme, appearance, group, prop) {
+  const value = theme?.metrics?.[appearance]?.[group]?.[prop] ?? theme?.metrics?.shared?.[group]?.[prop]
+  assert(value !== undefined && value !== null, `Missing generated theme metric: ${group}.${prop} (${appearance})`)
+  return value
+}
+
 export function themeCss(theme) {
   const pick = (source, keys) => keys.map(key => {
     const value = source?.[key]
@@ -30,9 +46,9 @@ export function themeCss(theme) {
     return [key, value]
   })
   const metrics = appearance => ({
-    'web-button-border-width': `${theme.metrics[appearance].button.borderTopWidth}px`,
-    'web-outline-width': `${theme.metrics[appearance].input.outlineWidth}px`,
-    'web-outline-offset': `${theme.metrics[appearance].input.outlineOffset}px`,
+    'web-button-border-width': `${themeMetric(theme, appearance, 'button', 'borderTopWidth')}px`,
+    'web-outline-width': `${themeMetric(theme, appearance, 'input', 'outlineWidth')}px`,
+    'web-outline-offset': `${themeMetric(theme, appearance, 'input', 'outlineOffset')}px`,
   })
   const format = entries => entries.map(([key, value]) => {
     assert(/^[a-zA-Z0-9_-]+$/.test(key) && !/[{}<>]/.test(value), `Unsafe CSS token: ${key}`)

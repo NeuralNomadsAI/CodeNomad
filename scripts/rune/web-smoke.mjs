@@ -17,6 +17,7 @@ import {historySearch} from './web-history-search.mjs'
 import {markerFilters} from './web-marker-filters.mjs'
 import {recordTouches} from './web-touch-trace.mjs'
 import {checkGitImages, gitImageReadAllowed} from './web-git-images.mjs'
+import {themeMetric, themeNumbers} from './web-shell.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const {values} = parseArgs({options: {url: {type: 'string'}, out: {type: 'string', default: 'target/rune-web-smoke'},
@@ -477,7 +478,7 @@ try {
             const toggle = page.getByRole('button', {name:right, exact:true})
             if (await toggle.getAttribute('aria-expanded') !== 'true') await press(right)
             await drawer.waitFor()
-            const sourceHeight = palette.metrics[colorScheme].tabActive.height
+            const sourceHeight = themeMetric(palette, colorScheme, 'tabActive', 'height')
             const rightTablist = drawer.getByRole('tablist', {name:messages['instanceShell.rightPanel.tabs.ariaLabel'], exact:true})
             await rightTablist.waitFor()
             const tabHeights = []
@@ -919,7 +920,7 @@ try {
          await page.waitForFunction(expected => document.activeElement?.value === expected, text)
          assert.equal(await page.locator('textarea:focus').getAttribute('aria-label'), messages['rune.prompt'])
          if(values['paste-only']) {
-           const {['space-md']: inset} = palette.numbers[colorScheme]
+           const {['space-md']: inset} = themeNumbers(palette, colorScheme)
            const ring = await focusRing(imagePage, [unfocused, focused], group, inset, palette[colorScheme]['focus-ring-color'])
            const paste = await longPaste(page, messages)
            assert.deepEqual(forbiddenRequests, [])
@@ -954,7 +955,7 @@ try {
         if(values.mobile)measured.android=await mobileInteraction(page,{
           prompt:messages['rune.prompt'], send:messages['promptInput.overlay.send'],
           latest:messages['rune.latest'],
-        },imagePage,palette.numbers[colorScheme])
+        },imagePage,themeNumbers(palette, colorScheme))
         if(values.mobile){
           measured.linkedContinuationRecovered=linkedContinuationRecovered
           measured.linkedAcrossSwitch=linkedAcrossSwitch

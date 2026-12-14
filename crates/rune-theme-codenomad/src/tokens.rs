@@ -1,5 +1,6 @@
 use crate::{document, theme};
 use rune::{Color, TextStyle};
+use serde_json::Value;
 
 /// Zero separation for selectors, pickers and titlebar menus that attach flush to their trigger.
 pub(crate) const POPOVER_ATTACHED_GAP: f32 = 0.0;
@@ -98,32 +99,42 @@ impl Tokens {
     pub(crate) fn popover_panel_gap(&self) -> f32 {
         self.space(Space::Xs).px() + self.space(Space::Xxs).px()
     }
+    fn scoped_value(&self, section: &str, name: &str) -> Option<&'static Value> {
+        let section = &document()[section];
+        section[self.mode()]
+            .get(name)
+            .or_else(|| section["shared"].get(name))
+    }
+    fn metric_value(&self, component: &str, property: &str) -> Option<&'static Value> {
+        let metrics = &document()["metrics"];
+        metrics[self.mode()][component]
+            .get(property)
+            .or_else(|| metrics["shared"][component].get(property))
+    }
     pub fn number(&self, name: &str) -> Dimension {
         Dimension(
-            document()["numbers"][self.mode()][name]
-                .as_f64()
+            self.scoped_value("numbers", name)
+                .and_then(Value::as_f64)
                 .unwrap_or_else(|| panic!("No generated numerical token {name}"))
                 as f32,
         )
     }
     pub fn string(&self, name: &str) -> &'static str {
-        let strings = &document()["strings"];
-        strings[self.mode()][name]
-            .as_str()
-            .or_else(|| strings["shared"][name].as_str())
+        self.scoped_value("strings", name)
+            .and_then(Value::as_str)
             .unwrap_or_else(|| panic!("No generated CSS token {name}"))
     }
     pub fn metric(&self, component: &str, property: &str) -> Dimension {
         Dimension(
-            document()["metrics"][self.mode()][component][property]
-                .as_f64()
+            self.metric_value(component, property)
+                .and_then(Value::as_f64)
                 .unwrap_or_else(|| panic!("No numerical CSS metric {component}.{property}"))
                 as f32,
         )
     }
     pub fn metric_string(&self, component: &str, property: &str) -> &'static str {
-        document()["metrics"][self.mode()][component][property]
-            .as_str()
+        self.metric_value(component, property)
+            .and_then(Value::as_str)
             .unwrap_or_else(|| panic!("No CSS metric {component}.{property}"))
     }
     pub fn space(&self, value: Space) -> Dimension {
@@ -197,19 +208,13 @@ impl Tokens {
             style
         }
     }
+    pub(crate) fn shadow_css(&self, name: &str) -> &'static str {
+        self.scoped_value("shadows", name)
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("No generated CSS shadow {name}"))
+    }
     pub fn shadows(&self, name: &str) -> Vec<rune::Shadow> {
-        let css = if let Some(palette) = crate::palettes::active(self.dark) {
-            palette.shadow(name)
-        } else if crate::layout::source_palette() {
-            document()["product"][self.mode()]["shadows"][name]
-                .as_str()
-                .unwrap_or_else(|| panic!("No generated product shadow {name}"))
-        } else {
-            document()["shadows"][self.mode()][name]
-                .as_str()
-                .unwrap_or_else(|| panic!("No generated CSS shadow {name}"))
-        };
-        rune_kit::css::box_shadows(css, |color| color)
+        rune_kit::css::box_shadows(self.shadow_css(name), |color| color)
     }
     pub fn duration_seconds(&self, role: MotionRole) -> f32 {
         let raw = self.metric_string(

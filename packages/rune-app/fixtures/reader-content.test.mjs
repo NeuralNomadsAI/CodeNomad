@@ -10,7 +10,7 @@ test('regenerating reader content preserves the default gallery source', async (
   await mkdir(join(root, 'target'), {recursive: true})
   const scratch = await mkdtemp(join(root, 'target/trial-reader-'))
   try {
-    for (const file of [generator, 'crates/rune-theme-codenomad/assets/theme.json']) {
+    for (const file of [generator, 'crates/rune-theme-codenomad/src/shell.rs']) {
       await mkdir(dirname(join(scratch, file)), {recursive: true})
       await copyFile(join(root, file), join(scratch, file))
     }
