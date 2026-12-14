@@ -114,10 +114,10 @@ fn sibling_collision(scope: &Path, key: &str) -> Option<bool> {
     let leaf = path.file_name()?;
     let name = legacy_name(leaf.to_str()?);
     let parent = path.parent()?;
-    if !crate::files::paths::under(scope, parent) {
+    if !crate::fs_util::paths::under(scope, parent) {
         return None;
     }
-    let parent = crate::files::paths::resolve_under(scope, parent)?;
+    let parent = crate::fs_util::paths::resolve_under(scope, parent)?;
     let mut found = false;
     for (index, entry) in fs::read_dir(parent).ok()?.enumerate() {
         if index >= MAX_ENTRIES {
@@ -237,12 +237,12 @@ async fn instance_file(app: &crate::App, id: &str) -> Result<(PathBuf, String), 
         Err(error) => {
             let workspaces = app.inner.lock().unwrap().workspaces.clone();
             let mut owned = workspaces.iter().any(|w| w.path.to_str() == Some(id));
-            if !owned && let Some(directory) = crate::files::paths::canonical(&app.scope, id) {
+            if !owned && let Some(directory) = crate::fs_util::paths::canonical(&app.scope, id) {
                 for w in &workspaces {
                     if crate::worktrees::ownership::capture_directory(app, w, &directory)
                         .await
                         .is_some_and(|proof| proof.history_live(&w.path, &directory))
-                        && crate::files::paths::canonical(&app.scope, id).as_ref() == Some(&directory)
+                        && crate::fs_util::paths::canonical(&app.scope, id).as_ref() == Some(&directory)
                         && app.workspace(&w.id.to_string()).is_ok()
                     {
                         owned = true;

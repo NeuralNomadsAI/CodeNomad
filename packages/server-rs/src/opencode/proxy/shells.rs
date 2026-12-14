@@ -498,7 +498,7 @@ pub(super) async fn handle(
         mutation_dirs.extend(dirs_to_verify.iter().copied());
         let mut checkouts = Vec::new();
         for dir in mutation_dirs {
-            let physical = match crate::files::paths::canonical(&app.scope, dir) {
+            let physical = match crate::fs_util::paths::canonical(&app.scope, dir) {
                 Some(p) => p,
                 None => {
                     let target = crate::worktrees::ownership::resolve_directory(dir)

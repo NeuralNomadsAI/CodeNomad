@@ -3,7 +3,7 @@ use super::{
     rules, saved, session_lock, unavailable, workspace_current,
 };
 use crate::{
-    App, Error, Shared, Workspace, files,
+    App, Error, Shared, Workspace, fs_util,
     opencode::{self, Endpoint},
     shared::panic_guard::Lock,
     worktrees::{self, fence},
@@ -47,13 +47,13 @@ impl Place {
         if !worktrees::native_project(app, workspace, project).await.ok()? {
             return None;
         }
-        let own = |path: PathBuf| files::host_identity(&path).ok().map(|identity| (path, identity));
+        let own = |path: PathBuf| fs_util::host_identity(&path).ok().map(|identity| (path, identity));
         let checkout = fence::identity(&dir.checkout);
         Some(Self { paths: [own(dir.directory.into())?, own(dir.checkout)?], checkout })
     }
 
     fn current(&self) -> bool {
-        self.paths.iter().all(|(path, id)| files::host_identity(path).ok().as_ref() == Some(id))
+        self.paths.iter().all(|(path, id)| fs_util::host_identity(path).ok().as_ref() == Some(id))
     }
 }
 

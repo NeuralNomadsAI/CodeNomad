@@ -223,7 +223,7 @@ pub(super) async fn git(path: &Path, args: &[&str]) -> Result<String, Error> {
 }
 pub(super) fn physical(s: &str) -> Option<PathBuf> {
     // Network and device paths are never opened, whoever names them.
-    if !crate::files::paths::local_absolute(s) {
+    if !crate::fs_util::paths::local_absolute(s) {
         return None;
     }
     let path = crate::bench::checked_fixture_path(Path::new(s)).ok()?;

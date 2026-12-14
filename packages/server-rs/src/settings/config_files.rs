@@ -53,7 +53,7 @@ async fn config_directory(app: &Shared) -> Result<(PathBuf, Arc<opencode::Endpoi
         match opencode::global_config_directory(app, &endpoint).await {
             Ok(directory)
                 if app.native.current(&endpoint)
-                    && crate::files::paths::local_absolute(&directory)
+                    && crate::fs_util::paths::local_absolute(&directory)
                     && !directory.contains(char::is_control) =>
             {
                 return Ok((PathBuf::from(directory), endpoint));
@@ -174,7 +174,7 @@ async fn save(
 }
 
 fn resolved(target: &HostPath) -> Result<PathBuf, Error> {
-    let path = crate::files::links::write_target(target.to_path_buf(), true, false).or_else(|err| {
+    let path = crate::fs_util::links::write_target(target.to_path_buf(), true, false).or_else(|err| {
         // A missing global directory can be created on Save.
         if target
             .parent()
@@ -333,13 +333,13 @@ fn raw_save_preserves_external_changes_and_can_repair_invalid_utf8() {
     std::fs::write(&path, b"broken \xff").unwrap();
     assert!(matches!(save(&opened, b"stale"), Err((Status::CONFLICT, _))));
     assert_eq!(std::fs::read(&path).unwrap(), b"broken \xff");
-    let identity = crate::files::host_identity(&path).unwrap();
+    let identity = crate::fs_util::host_identity(&path).unwrap();
     let reloaded = read_current(&target).unwrap().unwrap();
     assert_eq!(String::from_utf8_lossy(&reloaded), "broken \u{fffd}");
     let repaired = save(&version(&target, Some(&reloaded)), b"{}").unwrap();
     assert_eq!(repaired, version(&target, Some(b"{}")));
     assert_eq!(std::fs::read(&path).unwrap(), b"{}");
-    assert_eq!(crate::files::host_identity(&path).unwrap(), identity);
+    assert_eq!(crate::fs_util::host_identity(&path).unwrap(), identity);
     std::fs::remove_file(&path).unwrap();
     assert_eq!(save(&missing, b"[]").unwrap(), version(&target, Some(b"[]")));
     assert_eq!(std::fs::read(&path).unwrap(), b"[]");

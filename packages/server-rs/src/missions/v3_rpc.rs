@@ -1,5 +1,5 @@
 //! Thin workspace-fenced RPC client for the headless `codenomad.missions` v3 plugin.
-use crate::{App, Error, Workspace, error, files, opencode, worktrees::fence};
+use crate::{App, Error, Workspace, error, fs_util, opencode, worktrees::fence};
 use axum::http::{Method, StatusCode as Status};
 use serde_json::{Value, json};
 use std::{
@@ -147,7 +147,7 @@ impl OpenedWorkspace {
         if after.path != self.workspace.path
             || after.created_at != self.workspace.created_at
             || after.location != self.workspace.location
-            || files::host_identity(&after.path).ok().as_deref() != Some(self.initial.as_str())
+            || fs_util::host_identity(&after.path).ok().as_deref() != Some(self.initial.as_str())
             || !app.native.endpoint().is_some_and(|p| Arc::ptr_eq(&p, &self.endpoint))
             || !self.display.load(Ordering::Relaxed)
         {
@@ -218,10 +218,10 @@ pub(crate) async fn open_workspace(app: &App, workspace_id: &str) -> Result<Open
     let Some(dir) = workspace.location["directory"].as_str().map(str::to_owned) else {
         return Err(error(Status::FORBIDDEN, "Workspace directory unavailable"));
     };
-    let Ok(initial) = files::host_identity(&workspace.path) else {
+    let Ok(initial) = fs_util::host_identity(&workspace.path) else {
         return Err(error(Status::FORBIDDEN, "Workspace root unavailable"));
     };
-    if files::root(&workspace).is_err() {
+    if fs_util::root(&workspace).is_err() {
         return Err(error(Status::FORBIDDEN, "Workspace root unavailable"));
     }
     let display = fence::capture_display(&fence::identity(&workspace.path));

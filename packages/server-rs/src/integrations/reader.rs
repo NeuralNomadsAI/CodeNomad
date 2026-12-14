@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     App,
-    files::node_path::Style,
+    fs_util::node_path::Style,
     opencode::Endpoint,
     opencode_settings::{assert_current, fail},
     plugin_controls::{

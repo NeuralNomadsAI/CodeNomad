@@ -416,7 +416,7 @@ impl VerifiedPlacement {
             return true;
         }
         let Some(tree) = &self.tree else { return false };
-        let Some(path) = crate::files::paths::canonical(scope, directory) else { return false };
+        let Some(path) = crate::fs_util::paths::canonical(scope, directory) else { return false };
         path.starts_with(scope) && tree.owns_path(&path)
     }
 }
@@ -439,7 +439,7 @@ pub async fn placement_verified(
     }
     // Outside the root stays a possible departure (reference parity); a
     // network or device path is never opened.
-    if !crate::files::paths::local_absolute(directory) {
+    if !crate::fs_util::paths::local_absolute(directory) {
         return Err(false);
     }
     let dir_owned = directory.to_owned();
@@ -631,7 +631,7 @@ impl OwnedProof {
         match self {
             Self::Root { directory, path, identity } => {
                 dunce::canonicalize(directory).ok().as_ref() == Some(path)
-                    && crate::files::directory_identity(path).ok().as_deref() == Some(identity.as_str())
+                    && crate::fs_util::directory_identity(path).ok().as_deref() == Some(identity.as_str())
             }
             Self::Linked { directory, root, tree, root_tree, stamp, project, authority } => {
                 authority.current(app)
@@ -807,7 +807,7 @@ async fn owns_proof_in(
     registered_first: bool,
     prechecked_local: Option<std::sync::Arc<inventory::Physical>>,
 ) -> Result<Option<OwnedProof>, ()> {
-    if !crate::files::paths::local_absolute(directory) {
+    if !crate::fs_util::paths::local_absolute(directory) {
         return Ok(None);
     }
     if w.location["directory"] == directory {
@@ -815,7 +815,7 @@ async fn owns_proof_in(
         let expected_path = w.path.clone();
         let checked = tokio::task::spawn_blocking(move || match dunce::canonicalize(&dir_owned) {
             Ok(path) if path == expected_path => {
-                crate::files::directory_identity(&path).map(|identity| Some((path, identity))).map_err(|_| ())
+                crate::fs_util::directory_identity(&path).map(|identity| Some((path, identity))).map_err(|_| ())
             }
             Ok(_) => Ok(None),
             Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
@@ -833,7 +833,7 @@ async fn owns_proof_in(
     }
     // Enforce lexical confinement under app.scope BEFORE any filesystem access so out-of-scope
     // paths and aliases cannot be probed or admitted.
-    if !crate::files::paths::under(&app.scope, std::path::Path::new(directory)) {
+    if !crate::fs_util::paths::under(&app.scope, std::path::Path::new(directory)) {
         return Ok(None);
     }
     let dir_owned = directory.to_owned();

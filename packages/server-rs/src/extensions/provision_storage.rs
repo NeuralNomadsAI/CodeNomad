@@ -1,7 +1,7 @@
 //! Resolve the existing prefix before comparing paths: a junction can change
 //! the depth of a missing namespace or redirect just its presence directory.
 use super::{FEATURES, artifact};
-use crate::files::paths;
+use crate::fs_util::paths;
 use std::{
     fs, io,
     path::{Path, PathBuf},

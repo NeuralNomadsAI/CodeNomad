@@ -1,6 +1,6 @@
 //! A Git diff identifies each side by mode and object, including non-file entries.
 use super::{TWO_MIB, bad, run, sha};
-use crate::{Error, files};
+use crate::{Error, fs_util};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -67,7 +67,7 @@ pub(super) async fn read_object(dir: &Path, mode: &str, oid: &str, image: bool) 
         return Err(bad("Commit file is unavailable"));
     }
     let special = mode == "120000";
-    let max = if image && !special { files::MAX } else { TWO_MIB };
+    let max = if image && !special { fs_util::MAX } else { TWO_MIB };
     let bytes = run(dir, &["cat-file", "blob", oid], max).await?.ok()?.bytes;
     Ok(Side { bytes, special })
 }

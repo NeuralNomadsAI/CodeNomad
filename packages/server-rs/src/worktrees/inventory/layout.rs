@@ -1,5 +1,5 @@
 use crate::worktrees::linked::{conflict, native_error, physical};
-use crate::{Error, Workspace, files};
+use crate::{Error, Workspace, fs_util};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Hash, PartialEq)]
@@ -66,7 +66,7 @@ fn file_identity_stamp(path: &Path) -> Option<String> {
     }
     #[cfg(not(unix))]
     {
-        files::host_identity(path).ok()
+        fs_util::host_identity(path).ok()
     }
 }
 
@@ -185,7 +185,7 @@ impl Physical {
 
     pub(super) fn live_common(&self) -> bool {
         dunce::canonicalize(&self.common).ok().as_deref() == Some(self.common.as_path())
-            && files::directory_identity(&self.common).ok().as_ref() == Some(&self.common_id)
+            && fs_util::directory_identity(&self.common).ok().as_ref() == Some(&self.common_id)
             && config_stamp(&self.common.join("config")).as_ref() == Some(&self.stamp[0])
             && std::fs::metadata(self.common.join("objects")).is_ok()
             && std::fs::metadata(self.common.join("refs")).is_ok()
@@ -195,8 +195,8 @@ impl Physical {
         let canonical = |path: &Path| dunce::canonicalize(path).ok().as_deref() == Some(path);
         canonical(&self.root)
             && canonical(&self.admin)
-            && files::directory_identity(&self.root).ok().as_ref() == Some(&self.root_id)
-            && files::directory_identity(&self.admin).ok().as_ref() == Some(&self.admin_id)
+            && fs_util::directory_identity(&self.root).ok().as_ref() == Some(&self.root_id)
+            && fs_util::directory_identity(&self.admin).ok().as_ref() == Some(&self.admin_id)
             && crate::worktrees::ownership::valid_git_head(&self.admin)
             && config_stamp(&self.admin.join("config.worktree")).as_ref() == Some(&self.stamp[1])
             && match (&self.marker, &self.backlink, &self.common_marker) {
@@ -358,7 +358,7 @@ pub(crate) fn pre_config_stamps_with_root(
                     if !crate::bench::isolated_opencode() {
                         return dunce::canonicalize(path).ok();
                     }
-                    let normalized = files::node_path::Style::host().normalize(path.to_str()?);
+                    let normalized = fs_util::node_path::Style::host().normalize(path.to_str()?);
                     physical(&normalized)
                 };
                 let admin = checked(&admin_path)?;
@@ -458,9 +458,9 @@ pub(super) fn physical_checkout(
     let ancestors = ancestor_markers(&opened, &root).ok_or_else(|| native_error())?;
     Ok(Physical {
         stamp,
-        root_id: files::directory_identity(&root).map_err(|_| native_error())?,
-        admin_id: files::directory_identity(&admin).map_err(|_| native_error())?,
-        common_id: files::directory_identity(&common).map_err(|_| native_error())?,
+        root_id: fs_util::directory_identity(&root).map_err(|_| native_error())?,
+        admin_id: fs_util::directory_identity(&admin).map_err(|_| native_error())?,
+        common_id: fs_util::directory_identity(&common).map_err(|_| native_error())?,
         root,
         admin,
         common,

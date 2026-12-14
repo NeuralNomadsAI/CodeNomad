@@ -19,7 +19,7 @@ pub(super) async fn stage_input(dir: &Path, paths: &[String]) -> Result<(Vec<u8>
         for path in &paths {
             let deletion = match std::fs::symlink_metadata(dir.join(path)) {
                 Ok(meta) => meta.is_dir() && parents.contains(path.as_str()),
-                Err(e) => crate::files::is_missing_or_not_dir(&e),
+                Err(e) => crate::fs_util::is_missing_or_not_dir(&e),
             };
             let output = if deletion { &mut removed } else { &mut present };
             output.extend_from_slice(path.as_bytes());

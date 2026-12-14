@@ -128,7 +128,7 @@ impl DirectoryProof {
                 None => {
                     self.root.as_ref().is_none_or(|(root, id)| {
                         dunce::canonicalize(root).ok().as_deref() == Some(root.as_path())
-                            && crate::files::directory_identity(root).ok().as_deref() == Some(id.as_str())
+                            && crate::fs_util::directory_identity(root).ok().as_deref() == Some(id.as_str())
                             && physical.starts_with(root)
                     }) && (self.media || history_root.is_none_or(|root| no_nested_git(physical, root)))
                 }
@@ -164,7 +164,7 @@ pub(crate) async fn receipt_location(
     endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
     directory: &str,
 ) -> Option<ReceiptLocation> {
-    if !crate::files::paths::local_absolute(directory) {
+    if !crate::fs_util::paths::local_absolute(directory) {
         return None;
     }
     let path = resolve_directory(directory)?;
@@ -426,7 +426,7 @@ impl LoadedOwnership {
     }
 
     pub(crate) fn owns(&self, app: &App, w: &Workspace, directory: &str) -> bool {
-        if !crate::files::paths::local_absolute(directory) {
+        if !crate::fs_util::paths::local_absolute(directory) {
             return false;
         }
         let Some(path) = resolve_directory(directory) else { return false };
@@ -513,9 +513,9 @@ pub(crate) async fn resolve_session_directory(app: &App, directory: &str) -> Opt
     if workspaces.is_empty() {
         return None;
     }
-    if crate::files::paths::local_absolute(directory)
+    if crate::fs_util::paths::local_absolute(directory)
         && let Ok(path) = crate::bench::checked_fixture_path(Path::new(directory)).and_then(dunce::canonicalize)
-        && crate::files::paths::under(&app.scope, &path)
+        && crate::fs_util::paths::under(&app.scope, &path)
         && workspaces.iter().any(|w| w.path == path && app.workspace(&w.id.to_string()).is_ok())
     {
         return Some(path.to_string_lossy().into_owned());
@@ -584,18 +584,18 @@ async fn resolve_checked_in(
     mode: ResolveMode,
 ) -> Result<Option<Owned>, ()> {
     let root = &w.path;
-    if !crate::files::paths::local_absolute(directory) {
+    if !crate::fs_util::paths::local_absolute(directory) {
         return Ok(None);
     }
     let Ok(path) = crate::bench::checked_fixture_path(Path::new(directory)) else { return Ok(None) };
     let target = match dunce::canonicalize(path) {
         Ok(path) => Some(path),
         Err(error) if strict && error.kind() != std::io::ErrorKind::NotFound => {
-            return if crate::files::paths::under(&app.scope, Path::new(directory)) { Err(()) } else { Ok(None) };
+            return if crate::fs_util::paths::under(&app.scope, Path::new(directory)) { Err(()) } else { Ok(None) };
         }
         Err(_) => None,
     };
-    if target.as_ref().is_some_and(|path| !crate::files::paths::under(&app.scope, path)) {
+    if target.as_ref().is_some_and(|path| !crate::fs_util::paths::under(&app.scope, path)) {
         return Ok(None);
     }
     if target.as_deref() == Some(root.as_path()) {
@@ -617,7 +617,7 @@ async fn resolve_checked_in(
         }
     }
     let resolved = resolve_directory(directory).ok_or(())?;
-    if !crate::files::paths::under(&app.scope, &resolved) {
+    if !crate::fs_util::paths::under(&app.scope, &resolved) {
         return Ok(None);
     }
     use super::inventory::{HttpSnapshot, ReadMode, http_read};

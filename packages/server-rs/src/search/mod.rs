@@ -40,7 +40,7 @@ const IGNORED_DIRECTORIES: [&str; 11] =
 static CACHE: LazyLock<Cache> = LazyLock::new(Cache::default);
 
 pub(crate) fn file_saved(path: &Path, target: &Path) {
-    use crate::files::paths::under;
+    use crate::fs_util::paths::under;
     CACHE.invalidate(|root| under(root, path) || under(root, target));
 }
 
@@ -241,7 +241,7 @@ fn collect(root: &Path, query: &str, filter: &str, links: &LinkedRoots) -> Vec<E
             }
             let meta = if linked && !is_dir {
                 // Only matching file links need a separate target and a post-registration stat.
-                let Ok(real) = crate::files::links::write_target(absolute_dir.join(&os_name), true, false) else {
+                let Ok(real) = crate::fs_util::links::write_target(absolute_dir.join(&os_name), true, false) else {
                     continue;
                 };
                 if !real.starts_with(root) {

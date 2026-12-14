@@ -463,7 +463,8 @@ async fn prove_ownership(
     endpoint: &Arc<Endpoint>,
     directory: &str,
 ) -> Result<Option<OwnedTarget>, ()> {
-    if !crate::files::paths::local_absolute(directory) || !crate::files::paths::under(&app.scope, Path::new(directory))
+    if !crate::fs_util::paths::local_absolute(directory)
+        || !crate::fs_util::paths::under(&app.scope, Path::new(directory))
     {
         return Ok(None);
     }
@@ -473,7 +474,7 @@ async fn prove_ownership(
         let Some((path, anchor)) = ownership::resolve_media_path_checked(&scope, &dir_owned).map_err(|_| ())? else {
             return Ok(None);
         };
-        let anchor_id = crate::files::directory_identity(&anchor).map_err(|_| ())?;
+        let anchor_id = crate::fs_util::directory_identity(&anchor).map_err(|_| ())?;
         Ok(Some((path, anchor, anchor_id)))
     })
     .await

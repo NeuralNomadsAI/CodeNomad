@@ -9,6 +9,7 @@ mod config;
 mod events;
 mod extensions;
 mod files;
+mod fs_util;
 mod git;
 mod host;
 mod integrations;
@@ -111,7 +112,7 @@ async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dy
     if !root.is_dir() {
         return Err("Workspace root must be a directory".into());
     }
-    if !root.to_str().is_some_and(files::paths::local_absolute) {
+    if !root.to_str().is_some_and(fs_util::paths::local_absolute) {
         return Err("Workspace root must be a local absolute path".into());
     }
     bench::attest_fixture_daemon().await?;

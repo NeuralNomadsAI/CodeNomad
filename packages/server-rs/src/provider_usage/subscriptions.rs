@@ -330,7 +330,7 @@ pub async fn claude_host(app: &crate::App) -> Result<Value, ()> {
             return Ok(entry);
         }
     }
-    if !dir.is_absolute() || !dir.to_str().is_some_and(crate::files::paths::local_absolute) {
+    if !dir.is_absolute() || !dir.to_str().is_some_and(crate::fs_util::paths::local_absolute) {
         return Ok(Value::Null);
     }
     let entry = tokio::fs::read(dir.join(".credentials.json")).await.ok().and_then(|data| parse(&data));

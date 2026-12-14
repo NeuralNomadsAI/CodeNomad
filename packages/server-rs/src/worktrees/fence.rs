@@ -91,7 +91,7 @@ pub fn covered(blocked: &std::collections::HashSet<String>, needed: &std::collec
 }
 /// `canonicalWorktreeIdentity` for host paths.
 pub fn identity(directory: &std::path::Path) -> String {
-    let s = crate::files::node_path::Style::host().normalize(&directory.to_string_lossy());
+    let s = crate::fs_util::node_path::Style::host().normalize(&directory.to_string_lossy());
     if cfg!(windows) { s.to_lowercase() } else { s }
 }
 pub(crate) fn session(id: &str) -> String {

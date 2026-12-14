@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     App, Shared, Workspace,
     auth::Principal,
-    files::node_path::Style,
+    fs_util::node_path::Style,
     opencode::Endpoint,
     shared::fastify,
     subagent_depth::{

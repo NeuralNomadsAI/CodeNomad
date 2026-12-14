@@ -219,9 +219,9 @@ impl Placement {
             }
             let directory = location["directory"]
                 .as_str()
-                .filter(|d| crate::files::paths::local_absolute(d))
+                .filter(|d| crate::fs_util::paths::local_absolute(d))
                 .ok_or_else(unavailable)?;
-            if !crate::files::paths::under(&app.scope, std::path::Path::new(directory)) {
+            if !crate::fs_util::paths::under(&app.scope, std::path::Path::new(directory)) {
                 return Err(forbidden());
             }
             let scope = app.scope.clone();
@@ -337,7 +337,7 @@ impl Placement {
         // final `session.get` (e.g. `workspaceID: null`) reports unavailable (`502`/`404`/
         // `blocked/unavailable`) rather than conflict (`409`/`blocked/conflict`, TS `location.ts:5-11`).
         let newest_loc = &newest["location"];
-        if !newest_loc["directory"].as_str().is_some_and(crate::files::paths::local_absolute)
+        if !newest_loc["directory"].as_str().is_some_and(crate::fs_util::paths::local_absolute)
             || newest_loc.get("workspaceID").is_some_and(|w| !w.as_str().is_some_and(|s| !s.is_empty()))
         {
             return Err(crate::opencode::upstream_error());

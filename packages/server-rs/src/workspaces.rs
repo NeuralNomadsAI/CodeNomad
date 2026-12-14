@@ -21,7 +21,7 @@ use crate::{
     App, Error, Shared, Workspace,
     app::Inventory,
     auth,
-    files::paths,
+    fs_util::paths,
     now,
     opencode::{Refusal, admission, daemon},
 };

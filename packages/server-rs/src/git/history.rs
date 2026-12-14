@@ -5,7 +5,7 @@ use super::{
     repo_target, run, run_prefix, run_with_stdin, sha,
     status_read::{changes, mime},
 };
-use crate::{Error, Shared, files, worktrees::linked::Tree};
+use crate::{Error, Shared, fs_util, worktrees::linked::Tree};
 use axum::{
     Json,
     extract::{Path as Route, Query, State},
@@ -250,7 +250,7 @@ pub(super) async fn commit_details_with_cap(
     let (parents, message) = text.split_once('\0').ok_or_else(|| bad("Object is not a commit"))?;
     let parent = parents.split_whitespace().next().filter(|p| sha(p));
     let response = if let Some(input) = path {
-        let p = files::git_relative(&input)?;
+        let p = fs_util::git_relative(&input)?;
         let image = mime(&p);
         let binary = image.is_some();
         let raw_args = diff_tree_args(&["--raw", "--full-index"], parent, &commit);
@@ -264,7 +264,7 @@ pub(super) async fn commit_details_with_cap(
                 .find(|entry| entry.path == input)
                 .ok_or_else(|| bad("File does not belong to this commit"))?;
             if let Some(old) = entry.old_path {
-                files::git_relative(old)?;
+                fs_util::git_relative(old)?;
             }
             entry.pair(&w.path, binary).await?
         } else {
@@ -277,7 +277,7 @@ pub(super) async fn commit_details_with_cap(
                 .find(|(_, path, _)| *path == input)
                 .ok_or_else(|| bad("File does not belong to this commit"))?;
             if let Some(old) = old {
-                files::git_relative(old)?;
+                fs_util::git_relative(old)?;
             }
             let before_fut = async {
                 if let Some(parent) = parent.filter(|_| kind != "A") {
@@ -298,7 +298,7 @@ pub(super) async fn commit_details_with_cap(
         let ns_args = diff_tree_args(&["--name-status"], parent, &commit);
         let changed = git_paths(&w.path, &ns_args).await?;
         let files = changes(&changed)
-            .filter(|(_, p, _)| files::git_relative(p).is_ok())
+            .filter(|(_, p, _)| fs_util::git_relative(p).is_ok())
             .map(|(s, p, old)| {
                 let status = s.chars().next().map(|c| &s[..c.len_utf8()]).unwrap_or("");
                 json!({"path":p,"originalPath":old,"status":status})

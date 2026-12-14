@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    files::node_path::Style,
+    fs_util::node_path::Style,
     opencode_settings::{Scope, fail},
     subagent_depth::Fail,
 };

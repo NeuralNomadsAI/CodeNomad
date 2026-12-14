@@ -47,7 +47,7 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
             [private] => private,
             _ => return Err("Fixture takes at most one explicit private root".into()),
         };
-        let private = crate::files::paths::canonical(Path::new(""), private)
+        let private = crate::fs_util::paths::canonical(Path::new(""), private)
             .filter(|root| root.is_dir() && root.parent().is_some())
             .ok_or("The fixture requires an existing absolute local private root")?;
         fixture_env::require_marker(&private)?;

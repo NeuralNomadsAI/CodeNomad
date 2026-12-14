@@ -429,7 +429,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
     }
     let mutation = if !matches!(head.method, Method::GET | Method::HEAD) {
         use crate::worktrees::fence;
-        let physical = match crate::files::paths::canonical(&app.scope, directory) {
+        let physical = match crate::fs_util::paths::canonical(&app.scope, directory) {
             Some(physical) => physical,
             None => {
                 let target = crate::worktrees::ownership::resolve_directory(directory)

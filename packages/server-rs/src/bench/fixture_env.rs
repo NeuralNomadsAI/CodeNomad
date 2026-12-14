@@ -5,7 +5,7 @@ use std::{
     sync::OnceLock,
 };
 
-use crate::files::paths;
+use crate::fs_util::paths;
 
 const PRIVATE_DIRS: &[&str] = &[
     "HOME",

@@ -155,7 +155,7 @@ fn is_valid_media_ref(uri: &str) -> bool {
 }
 
 fn file_path(uri: &str) -> Result<Option<String>, Error> {
-    use crate::files::node_path::Style;
+    use crate::fs_util::node_path::Style;
     if Style::host().is_absolute(uri) || Style::Win32.is_absolute(uri) {
         return if uri.contains('\0') { Err(invalid_file()) } else { Ok(Some(uri.into())) };
     }
@@ -194,8 +194,8 @@ fn file_path(uri: &str) -> Result<Option<String>, Error> {
 
 fn physical(scope: &Path, candidate: &str) -> Option<PathBuf> {
     // Refuse lexical network/device forms before physical reads.
-    let normalized = crate::files::node_path::Style::host().normalize(candidate);
-    if !crate::files::paths::under(scope, Path::new(&normalized)) {
+    let normalized = crate::fs_util::node_path::Style::host().normalize(candidate);
+    if !crate::fs_util::paths::under(scope, Path::new(&normalized)) {
         return None;
     }
     // Resolve exactly the path forwarded to native, including physical symlink/.. semantics.
@@ -285,8 +285,8 @@ pub(super) async fn observe_directory(
 ) -> Result<(Location, std::sync::Arc<std::sync::atomic::AtomicBool>, tokio::time::Instant), Error> {
     let foreign = || error(Status::FORBIDDEN, "Location does not belong to workspace");
     let candidate = crate::shared::js_trim(candidate);
-    let normalized = crate::files::node_path::Style::host().normalize(candidate);
-    if !crate::files::paths::under(&app.scope, Path::new(&normalized)) {
+    let normalized = crate::fs_util::node_path::Style::host().normalize(candidate);
+    if !crate::fs_util::paths::under(&app.scope, Path::new(&normalized)) {
         return Err(foreign());
     }
     let target = crate::worktrees::ownership::resolve_directory(candidate)

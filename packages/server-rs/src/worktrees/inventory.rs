@@ -874,7 +874,7 @@ async fn project_trees(
                     } else {
                         match dunce::canonicalize(&projected) {
                             Ok(real) if real == projected && real.is_dir() => {
-                                match crate::files::directory_identity(&projected) {
+                                match crate::fs_util::directory_identity(&projected) {
                                     Ok(value) => (projected, Some(value), None, false),
                                     Err(_) if !opened && !root.starts_with(&scope) => (projected, None, None, true),
                                     Err(_) => return Err(native_error()),
@@ -894,7 +894,7 @@ async fn project_trees(
                                         .filter(|layout| real.starts_with(&layout.root))
                                         .max_by_key(|layout| layout.root.as_os_str().len())
                                 {
-                                    match crate::files::directory_identity(&real) {
+                                    match crate::fs_util::directory_identity(&real) {
                                         Ok(value) => (
                                             projected.clone(),
                                             None,

@@ -6,7 +6,7 @@ use super::{
     preview::{RawChange, Side, read_object, sides},
     repo, run, run_prefix,
 };
-use crate::{Error, Shared, files};
+use crate::{Error, Shared, fs_util};
 use axum::{
     Json,
     extract::{Path as Route, Query, State},
@@ -60,7 +60,7 @@ fn entry<'a>(
     max_entries: usize,
     truncated: &mut bool,
 ) -> Option<&'a mut Entry> {
-    let p = files::git_relative(p).ok()?;
+    let p = fs_util::git_relative(p).ok()?;
     if map.contains_key(&p) {
         return map.get_mut(&p);
     }
@@ -163,7 +163,7 @@ fn apply_raw_record(
             row.unstaged_regular = change.old_mode.starts_with("100") && change.new_mode.starts_with("100");
         }
         if let Some(old) = change.old_path {
-            row.original_path = files::git_relative(old).ok();
+            row.original_path = fs_util::git_relative(old).ok();
         }
     }
 }
@@ -185,7 +185,7 @@ fn apply_stat_record(
             e.unstaged_deletions = d;
         }
         if let Some(old) = old {
-            e.original_path = files::git_relative(old).ok();
+            e.original_path = fs_util::git_relative(old).ok();
         }
     }
 }
@@ -356,7 +356,7 @@ const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> Option<Counts> {
     use std::io::Read;
 
-    let rel = files::git_relative(rel).ok()?;
+    let rel = fs_util::git_relative(rel).ok()?;
     let mut cur = base.to_path_buf();
     let mut components = Path::new(&rel).components().peekable();
     let mut has_leaf = false;
@@ -398,7 +398,7 @@ fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> Option<Coun
         return None;
     }
 
-    crate::files::links::guard(base, &rel).ok()?;
+    crate::fs_util::links::guard(base, &rel).ok()?;
     let real = dunce::canonicalize(&cur).ok()?;
     if !real.starts_with(base) || real == base {
         return None;
@@ -567,7 +567,7 @@ pub(super) async fn status_with_limits(
 ) -> Result<Response, Error> {
     let w = repo(&app, &id, &slug).await?;
     let w_root = w.clone();
-    tokio::task::spawn_blocking(move || files::root(&w_root))
+    tokio::task::spawn_blocking(move || fs_util::root(&w_root))
         .await
         .map_err(|_| bad("Selected path is unavailable"))??;
     let p = w.path.as_path();
@@ -650,7 +650,7 @@ async fn blob(dir: &Path, revision: &str, max: usize) -> Result<Option<Side>, Er
 }
 async fn working_tree_side(dir: PathBuf, path: String, max: usize) -> Result<Option<Vec<u8>>, Error> {
     tokio::task::spawn_blocking(move || {
-        let candidate = crate::files::links::target(&dir, &path);
+        let candidate = crate::fs_util::links::target(&dir, &path);
         if let Ok(target) = std::fs::read_link(candidate) {
             let bytes = target.as_os_str().as_encoded_bytes();
             if bytes.len() > max {
@@ -658,7 +658,7 @@ async fn working_tree_side(dir: PathBuf, path: String, max: usize) -> Result<Opt
             }
             return Ok(Some(bytes.to_vec()));
         }
-        crate::files::links::read_lenient(&dir, &path, max)
+        crate::fs_util::links::read_lenient(&dir, &path, max)
     })
     .await
     .map_err(|_| bad("Selected path is unavailable"))?
@@ -676,8 +676,8 @@ pub async fn diff(
     Query(q): Query<DiffQuery>,
 ) -> Result<Json<Value>, Error> {
     let w = repo(&app, &id, &slug).await?;
-    let p = files::git_relative(&q.path)?;
-    let old = q.original_path.as_deref().filter(|p| !p.is_empty()).map(files::git_relative).transpose()?;
+    let p = fs_util::git_relative(&q.path)?;
+    let old = q.original_path.as_deref().filter(|p| !p.is_empty()).map(fs_util::git_relative).transpose()?;
     let stage = match q.scope.as_str() {
         "staged" => true,
         "unstaged" => false,
@@ -686,10 +686,10 @@ pub async fn diff(
     let _slot = app.file_reader.acquire().await.unwrap();
     let (w_guard, p_guard, old_guard) = (w.clone(), p.clone(), old.clone());
     let working_link = tokio::task::spawn_blocking(move || -> Result<bool, Error> {
-        files::root(&w_guard)?;
-        crate::files::links::guard(&w_guard.path, &p_guard)?;
+        fs_util::root(&w_guard)?;
+        crate::fs_util::links::guard(&w_guard.path, &p_guard)?;
         if let Some(old) = &old_guard {
-            crate::files::links::guard(&w_guard.path, old)?;
+            crate::fs_util::links::guard(&w_guard.path, old)?;
         }
         Ok(!stage
             && std::fs::symlink_metadata(w_guard.path.join(p_guard)).is_ok_and(|meta| meta.file_type().is_symlink()))
@@ -724,7 +724,7 @@ pub async fn diff(
     // Drop an unused reader before any further command can queue for a Git slot.
     let batch = batch.filter(|_| binary.is_some() && change.as_ref().is_some_and(batch::regular));
     if binary.is_none() && !stage && !working_link {
-        let target_path = crate::files::links::target(&w.path, &p);
+        let target_path = crate::fs_util::links::target(&w.path, &p);
         let is_file = tokio::task::spawn_blocking(move || target_path.is_file()).await.unwrap_or(false);
         if is_file {
             binary = Some(new_file(&w.path, &filter_flags, &p).await?.2);
@@ -732,7 +732,7 @@ pub async fn diff(
     }
     let mut output = json!({"path":p,"originalPath":old,"scope":q.scope,"before":"","after":"","isBinary":false});
     let image = mime(&p);
-    let regular_bound = if image.is_some() { files::MAX } else { TWO_MIB };
+    let regular_bound = if image.is_some() { fs_util::MAX } else { TWO_MIB };
     if !working_link && image.is_none() && binary == Some(true) {
         output["isBinary"] = json!(true);
         app.workspace(&id)?;

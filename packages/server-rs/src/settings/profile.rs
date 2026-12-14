@@ -3,7 +3,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use crate::files::node_path::Style;
+use crate::fs_util::node_path::Style;
 
 pub struct Scope {
     #[cfg(test)]

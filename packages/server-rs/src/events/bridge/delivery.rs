@@ -404,10 +404,10 @@ pub(super) async fn deliver_with_resolved(
                         let scope = app.scope.clone();
                         let dir = directory.clone().unwrap();
                         tokio::task::spawn_blocking(move || {
-                            let physical = crate::files::paths::canonical(&scope, &*dir)?;
+                            let physical = crate::fs_util::paths::canonical(&scope, &*dir)?;
                             // Use `directory_identity` (stat-only on Unix) so a replaced FIFO
                             // never blocks a worker thread on open().
-                            let identity = crate::files::directory_identity(&physical).ok()?;
+                            let identity = crate::fs_util::directory_identity(&physical).ok()?;
                             Some((physical, identity))
                         })
                         .await
@@ -479,8 +479,8 @@ pub(super) async fn deliver_with_resolved(
                 let scope = app.scope.clone();
                 let Some(dir) = directory.clone() else { break };
                 let still_live = tokio::task::spawn_blocking(move || {
-                    crate::files::paths::canonical(&scope, &*dir).as_ref() == Some(&physical)
-                        && crate::files::directory_identity(&physical).ok().as_ref() == Some(&identity)
+                    crate::fs_util::paths::canonical(&scope, &*dir).as_ref() == Some(&physical)
+                        && crate::fs_util::directory_identity(&physical).ok().as_ref() == Some(&identity)
                         && proof.live(&physical)
                 })
                 .await

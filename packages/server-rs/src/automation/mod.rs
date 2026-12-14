@@ -253,13 +253,13 @@ async fn owned(app: &Shared, directory: &str, strict: bool) -> Option<bool> {
 
     let workspaces = app.inner.lock().unwrap().workspaces.clone();
     if strict {
-        if !crate::files::paths::local_absolute(directory) {
+        if !crate::fs_util::paths::local_absolute(directory) {
             return None;
         }
         // Match memory's exact-root fast path before consulting any checkout inventory.
         let path = crate::bench::checked_fixture_path(std::path::Path::new(directory)).ok()?;
         if let Ok(root) = dunce::canonicalize(path)
-            && crate::files::paths::under(&app.scope, &root)
+            && crate::fs_util::paths::under(&app.scope, &root)
             && workspaces.iter().any(|w| w.path == root && app.workspace(&w.id.to_string()).is_ok())
         {
             return Some(true);

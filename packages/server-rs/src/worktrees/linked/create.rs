@@ -3,7 +3,7 @@ use super::{
     native_error, physical,
 };
 use crate::worktrees::{fence, inventory};
-use crate::{Error, Shared, error, files};
+use crate::{Error, Shared, error, fs_util};
 use axum::{
     Json,
     extract::{Path as Route, State},
@@ -111,9 +111,9 @@ pub(super) async fn create_owned(
         let _exclude = fence::serialize(format!("worktree-exclude\n{}", fence::identity(&catalogue.main))).await;
         let mut main_workspace = w.clone();
         main_workspace.path = catalogue.main.clone();
-        let into = files::root(&main_workspace)?;
+        let into = fs_util::root(&main_workspace)?;
         for dir in [".codenomad", ".codenomad/worktrees"] {
-            files::contained(&into, dir, true)?;
+            fs_util::contained(&into, dir, true)?;
             if !into.is_dir(dir) {
                 into.create_dir(dir).map_err(|_| conflict("Unable to create worktree directory"))?;
             }
@@ -292,7 +292,7 @@ pub(super) async fn create_owned(
     if catalogue.trees.iter().any(|tree| tree.registered() == created_root) {
         return Err(native_error());
     }
-    let created_id = files::directory_identity(&created_root).map_err(|_| native_error())?;
+    let created_id = fs_util::directory_identity(&created_root).map_err(|_| native_error())?;
     let read_catalogue_once_retry = || async {
         match inventory::settlement_catalogue(&app, &w, &endpoint, &catalogue).await {
             Ok(cat) => Ok(cat),
@@ -308,7 +308,7 @@ pub(super) async fn create_owned(
         .filter(|t| {
             t.slug != "root"
                 && t.registered() == created_root
-                && files::directory_identity(&created_root).as_ref().ok() == Some(&created_id)
+                && fs_util::directory_identity(&created_root).as_ref().ok() == Some(&created_id)
                 && t.head.as_deref() == Some(&rev)
         })
         .ok_or_else(|| native_error())?;
