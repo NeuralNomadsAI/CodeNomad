@@ -1,27 +1,44 @@
 import assert from "node:assert/strict"
 import { it } from "node:test"
-import { hubSlot, hubSlotKey } from "./runtime-hub"
+import { hubSlot, hubSlotKey, type MissionHubSlot } from "./runtime-hub"
 
-it("runtime-hub shares each slot across lookups and preserves hot-upgrade symbol compatibility", () => {
+const CANONICAL_LEGACY_SYMBOLS: Record<MissionHubSlot, string> = {
+  "autonomy.deliveries": "codenomad.missions.continuation-receipts.v1",
+  "autonomy.pendingEvents": "codenomad.missions.pending-execution-events.v1",
+  "autonomy.pendingUsage": "codenomad.missions.pending-usage.v1",
+  "goal.queueID": "codenomad.missions.queue-id.v1",
+  "registrations.batches": "codenomad.missions.registration-batches.v2",
+  "registrations.moves": "codenomad.missions.registration-moves.v1",
+  "helpers.openingAcknowledgements": "codenomad.missions.opening-acknowledgements.v1",
+  "helpers.dueCallers": "codenomad.missions.due-callers.v1",
+  "locks.lifecycle": "codenomad.missions.lifecycle.v2",
+  "locks.cadences": "codenomad.missions.cadence.v1",
+  "store.projectLocks": "codenomad.missions.project-locks.v1",
+  "store.reservations": "codenomad.missions.reservations.v1",
+  "store.wakePaths": "codenomad.missions.wake-paths.v1",
+  "store.openingPaths": "codenomad.missions.opening-paths.v1",
+  "store.openingDispatches": "codenomad.missions.opening-dispatches.v2",
+}
+
+it("runtime-hub pins every canonical legacy symbol for hot-upgrade compatibility across plugin copies", () => {
   const scope = globalThis as unknown as Record<symbol, unknown>
-  const key = hubSlotKey("goal.queueID")
-  const previous = scope[key]
-  try {
-    // Simulate a plugin copy already loaded in the same daemon before hot upgrade.
-    scope[key] = "existing-daemon-queue-id"
-    assert.equal(hubSlot("goal.queueID", () => "new-queue-id"), "existing-daemon-queue-id")
+  for (const [slot, legacyName] of Object.entries(CANONICAL_LEGACY_SYMBOLS) as Array<[MissionHubSlot, string]>) {
+    const legacySymbol = Symbol.for(legacyName)
+    assert.equal(hubSlotKey(slot), legacySymbol)
 
-    // Fresh initialization populates the canonical symbol so older copies see the same object.
-    delete scope[key]
-    const created = hubSlot("goal.queueID", () => "fresh-queue-id")
-    assert.equal(created, "fresh-queue-id")
-    assert.equal(scope[key], "fresh-queue-id")
-  } finally {
-    if (previous === undefined) delete scope[key]
-    else scope[key] = previous
+    const previous = scope[legacySymbol]
+    try {
+      const sentinel = { legacy: slot }
+      scope[legacySymbol] = sentinel
+      assert.equal(hubSlot(slot, () => ({ fresh: slot })), sentinel)
+
+      delete scope[legacySymbol]
+      const created = { created: slot }
+      assert.equal(hubSlot(slot, () => created), created)
+      assert.equal(scope[legacySymbol], created)
+    } finally {
+      if (previous === undefined) delete scope[legacySymbol]
+      else scope[legacySymbol] = previous
+    }
   }
-
-  const deliveriesA = hubSlot("autonomy.deliveries", () => new Map<string, unknown>())
-  const deliveriesB = hubSlot("autonomy.deliveries", () => new Map<string, unknown>())
-  assert.equal(deliveriesA, deliveriesB)
 })
