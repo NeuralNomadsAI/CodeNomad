@@ -513,6 +513,7 @@ for (const ownerChanged of [false, true] as const) {
     const ackKey = `${s.projectToken}:${s.m.id}`
     const attempts: Array<string | undefined> = []
     let a: MockHarness | undefined, b: MockHarness | undefined, c: MockHarness | undefined
+    const aController = new AbortController()
     try {
       a = await createMockPluginHarness({
         autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
@@ -521,24 +522,25 @@ for (const ownerChanged of [false, true] as const) {
           entered = true; hit(); await gate
         },
       })
-      const aGet = a.ctx.storage.get
       const aPrompt = a.ctx.session.prompt
       Object.assign(a.ctx.session, {
         context: () => Effect.succeed([]),
         prompt: (i: Parameters<typeof aPrompt>[0]) => { attempts.push(i.id); return aPrompt(i) },
       })
       if (ownerChanged) {
-        Object.assign(a.ctx.storage, {
-          get: (key: string) => {
-            if (key === s.key && ++gets === 2 && !entered) {
-              entered = true; hit()
-              return Effect.promise(() => gate).pipe(Effect.andThen(aGet(key)))
-            }
-            return aGet(key)
-          },
-        })
+        const storeA = harnessStore(a, s.m)
+        const origGet = storeA.get.bind(storeA)
+        storeA.get = async (id, retry) => {
+          if (id === s.m.id && openingReads.has(s.readKey) && ++gets === 2 && !entered) {
+            entered = true; hit()
+            await gate
+          }
+          return origGet(id, retry)
+        }
+        void new MissionRuntimeV3(a.ctx, storeA, { now, signal: aController.signal }).reconcileStartup({ missionIDs: [s.m.id] })
+      } else {
+        await a.callRpc("update", { missionID: s.root.id, scheduleEnabled: true })
       }
-      await a.callRpc("update", { missionID: s.root.id, scheduleEnabled: true })
       await waiting
 
       b = await createMockPluginHarness({
@@ -556,6 +558,7 @@ for (const ownerChanged of [false, true] as const) {
         const cur = s.doc()
         s.storageData.set(s.key, { ...cur, revision: cur.revision + 1, adoptedMarkerID: "marker_other" } as unknown as Schema.Json)
       }
+      aController.abort()
       await a.dispose()
       release()
       await waitUntil(() => !openingDispatches.has(s.saved.messageID) && !openingReads.has(s.readKey), 1000)
@@ -580,6 +583,7 @@ for (const ownerChanged of [false, true] as const) {
       assert.equal(s.doc().autonomy!.turns, 0)
     } finally {
       release()
+      aController.abort()
       await a?.dispose(); await b?.dispose(); await c?.dispose()
     }
   })
@@ -729,21 +733,22 @@ it("memorizes attested dated peer proof during restoreInstruction initial store.
   const ackKey = `${s.projectToken}:${s.m.id}`
   const attempts: Array<string | undefined> = []
   let a: MockHarness | undefined, b: MockHarness | undefined, c: MockHarness | undefined
+  const aController = new AbortController()
   try {
     a = await createMockPluginHarness({
       autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
     })
-    const aGet = a.ctx.storage.get
-    Object.assign(a.ctx.storage, {
-      get: (key: string) => {
-        if (key === s.key && !entered) {
-          entered = true; hit()
-          return Effect.promise(() => gate).pipe(Effect.andThen(Effect.fail(new Error("storage offline"))))
-        }
-        return aGet(key)
-      },
-    })
-    await a.callRpc("update", { missionID: s.root.id, scheduleEnabled: true })
+    const storeA = harnessStore(a, s.m)
+    const origGet = storeA.get.bind(storeA)
+    storeA.get = async (id, retry) => {
+      if (id === s.m.id && openingReads.has(s.readKey) && !entered) {
+        entered = true; hit()
+        await gate
+        throw new Error("storage offline")
+      }
+      return origGet(id, retry)
+    }
+    void new MissionRuntimeV3(a.ctx, storeA, { now, signal: aController.signal }).reconcileStartup({ missionIDs: [s.m.id] })
     await waiting
 
     b = await createMockPluginHarness({
@@ -757,6 +762,7 @@ it("memorizes attested dated peer proof during restoreInstruction initial store.
     assert.equal(openingAcks().get(ackKey)?.created, s.created)
     assert.equal(openingAcks().get(ackKey)?.inherited, s.root.sessionID)
 
+    aController.abort()
     await a.dispose()
     release()
     await waitUntil(() => !openingDispatches.has(s.saved.messageID) && !openingReads.has(s.readKey), 1000)
@@ -776,6 +782,7 @@ it("memorizes attested dated peer proof during restoreInstruction initial store.
     assert.equal(s.doc().autonomy!.turns, 0)
   } finally {
     release()
+    aController.abort()
     await a?.dispose(); await b?.dispose(); await c?.dispose()
   }
 })
