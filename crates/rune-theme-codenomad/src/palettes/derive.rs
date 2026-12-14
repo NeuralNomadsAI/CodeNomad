@@ -495,11 +495,6 @@ pub(super) fn derive_palette_colors(
     } else {
         mix_oklab(surface_secondary, 0.78, text_primary)
     };
-    let icon_toggle_active_ink = mix_oklab(
-        mix_oklab(accent_primary, 0.80, text_on_accent),
-        0.90,
-        surface_base,
-    );
     let tab_active_hover_bg = mix_srgb(text_primary, surface_base, 0.04);
     let tab_inactive_hover_bg = mix_srgb(text_primary, surface_secondary, 0.04);
 
@@ -585,18 +580,6 @@ pub(super) fn derive_palette_colors(
         set("button-primary-text", format_opaque(text_on_accent));
     }
     set("code-block-header-bg", format_opaque(code_block_header_bg));
-    set(
-        "icon-toggle-active-bg",
-        format_rgba(icon_toggle_active_ink, 0.44),
-    );
-    set(
-        "file-row-active-bg",
-        format_rgba(icon_toggle_active_ink, 0.44),
-    );
-    set(
-        "file-row-active-hover-bg",
-        format_rgba(icon_toggle_active_ink, 0.56),
-    );
 
     set(
         "list-item-highlight-bg",
@@ -705,10 +688,11 @@ pub(super) fn derive_palette_colors(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::palettes::{built_in, increased_contrast};
+    use crate::palettes::{base_tokens, built_in};
 
     fn parse_rgba(hex: &str) -> [u8; 4] {
         let hex = hex.strip_prefix('#').unwrap();
+        assert_eq!(hex.len(), 8);
         [
             u8::from_str_radix(&hex[0..2], 16).unwrap(),
             u8::from_str_radix(&hex[2..4], 16).unwrap(),
@@ -718,50 +702,29 @@ mod tests {
     }
 
     #[test]
-    fn runtime_derivation_matches_generated_palettes_json() {
+    fn built_in_palettes_derive_all_tokens_for_both_contrast_modes() {
         for palette in built_in() {
-            let base_colors = palette.colors();
-            let reference_base = built_in()
-                .iter()
-                .find(|candidate| candidate.id == if palette.dark { "classic" } else { "light" })
-                .unwrap();
-            for high_contrast in [false, true] {
-                let expected = if high_contrast {
-                    increased_contrast(Some(palette), palette.dark).unwrap()
-                } else {
-                    palette
-                };
-                let derived = derive_palette_colors(
-                    Some(palette.id),
-                    palette.dark,
-                    high_contrast,
-                    &base_colors,
-                    reference_base.source()["colors"].as_object().unwrap(),
-                );
-                let actual_map = derived.as_object().unwrap();
-                for (key, expected_val) in expected.source()["colors"].as_object().unwrap() {
-                    let expected_rgba = parse_rgba(expected_val.as_str().unwrap());
-                    let actual_rgba = parse_rgba(actual_map[key].as_str().unwrap());
-                    // The stored palettes come from a browser canvas readback that quantizes low-alpha premultiplied RGB.
-                    let tol = if expected_rgba[3] < 0x30 {
-                        18
-                    } else if expected_rgba[3] < 0xFF {
-                        4
-                    } else {
-                        2
-                    };
-                    for channel in 0..4 {
-                        let diff = expected_rgba[channel].abs_diff(actual_rgba[channel]);
-                        assert!(
-                            diff <= tol,
-                            "palette={} hc={high_contrast} token={key} expected={} actual={} (channel {channel} diff={diff} > {tol})",
-                            palette.id,
-                            expected_val,
-                            actual_map[key]
-                        );
-                    }
+            let base = base_tokens(palette.dark);
+            let colors = palette.colors();
+            let normal =
+                derive_palette_colors(Some(palette.id), palette.dark, false, &colors, base);
+            let contrast =
+                derive_palette_colors(Some(palette.id), palette.dark, true, &colors, base);
+            for (hc, derived) in [(false, &normal), (true, &contrast)] {
+                let map = derived.as_object().unwrap();
+                for key in base.keys() {
+                    let raw = map
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .unwrap_or_else(|| panic!("palette={} hc={hc} missing {key}", palette.id));
+                    let _ = parse_rgba(raw);
                 }
             }
+            assert_eq!(
+                normal["text-on-accent"], contrast["text-on-accent"],
+                "palette={} text-on-accent must stay invariant in high contrast",
+                palette.id
+            );
         }
     }
 }

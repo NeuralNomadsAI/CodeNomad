@@ -562,7 +562,7 @@ impl<S: 'static> IconButton<S> {
             && self.template == IconButtonTemplate::Action
             && metrics.get(size).icon == icon_size;
         let (idle, lit) = match self.template {
-            _ if active_toggle => (k.c.icon_base, k.c.icon_base),
+            _ if active_toggle => (k.c.icon_contrast, k.c.icon_contrast),
             IconButtonTemplate::Danger => (k.c.icon_muted, crate::tokens::danger_icon_colors()[2]),
             IconButtonTemplate::Accent(_) => (k.c.icon_muted, k.c.icon_accent),
             IconButtonTemplate::Action => (k.c.icon_muted, k.c.icon_base),

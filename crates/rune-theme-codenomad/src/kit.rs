@@ -308,11 +308,10 @@ fn fill_control_metrics(
             icon: icon_lg,
         },
     });
-    let (active, hover) = crate::Tokens::toggle_fills(c("icon-toggle-active-bg"));
     metrics.icon_button_look = Some(IconButtonLook {
-        active_fill: Some(active),
-        active_hover: Some(hover),
-        active_ink: Some(c("text-primary")),
+        active_fill: Some(c("accent-primary")),
+        active_hover: Some(c("accent-hover")),
+        active_ink: Some(c("text-on-accent")),
     });
     metrics.icon_button = Some(BySize {
         mini: IconButtonMetrics {
