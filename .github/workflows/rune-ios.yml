@@ -1,7 +1,7 @@
 name: Rune iOS
 
-# Builds the Rune app for the iOS simulator and for iPhone: launches it on a simulator with light
-# and dark screenshots, and packs an unsigned .ipa (sideloading signs it with the user's account).
+# Builds the Rune app for the iOS simulator and for iPhone: runs iOS simulator unit tests, verifies
+# unpaired and TLS-pinned HTTPS connected journeys with screenshots, and packs an unsigned .ipa.
 on:
   push:
     branches: ["dev", "rune/ios-**"]
@@ -9,9 +9,12 @@ on:
       - ".github/workflows/rune-ios.yml"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "images/CodeNomad-Icon.png"
       - "packages/rune-app/**"
+      - "packages/server-rs/**"
       - "scripts/rune/bundle-ios.sh"
       - "scripts/rune/ios-frame.swift"
+      - "scripts/rune/ios-sim-e2e.mjs"
       - "crates/**"
   workflow_dispatch:
 
@@ -33,23 +36,30 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
           targets: aarch64-apple-ios-sim,aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
+          workspaces: |
+            .
+            packages/server-rs
           shared-key: rune-ios
           cache-on-failure: true
       - name: Xcode
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-      - name: Build for the simulator and for iPhone
+      - name: Build for the simulator, iPhone and fixture server
         run: |
           set -euo pipefail
           cargo build -p codenomad-rune-app --bin codenomad-rune --target aarch64-apple-ios-sim
           cargo build -p codenomad-rune-app --bin codenomad-rune --target aarch64-apple-ios --release
+          cargo build --manifest-path packages/server-rs/Cargo.toml --bin codenomad-rs
       - name: Bundle
         run: |
           set -euo pipefail
@@ -75,32 +85,36 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl ui "$udid" appearance light
-      - name: Launch and screenshot
+      - name: Run iOS simulator unit tests
+        run: |
+          set -euo pipefail
+          run_sim_tests() {
+            local pkg="$1"
+            shift
+            local bin
+            bin=$(cargo test --no-run --target aarch64-apple-ios-sim -p "$pkg" --lib --message-format=json \
+              | python3 -c 'import json,sys; bins=[m["executable"] for line in sys.stdin if line.startswith("{") for m in [json.loads(line)] if m.get("reason")=="compiler-artifact" and m.get("profile",{}).get("test") and m.get("executable")]; print(bins[-1])')
+            xcrun simctl spawn "$UDID" "$bin" "$@"
+          }
+          run_sim_tests codenomad-desktop-webview ios_backup_impl
+          run_sim_tests codenomad-tls-pin
+          run_sim_tests codenomad-client pairing
+      - name: End-to-end iOS simulator verification
         run: |
           set -euo pipefail
           mkdir -p shots
-          xcrun simctl install "$UDID" sim/CodeNomad.app
-          launch=$(SIMCTL_CHILD_RUST_BACKTRACE=1 xcrun simctl launch \
-            --stdout="$PWD/shots/stdout.txt" --stderr="$PWD/shots/stderr.txt" "$UDID" "$BUNDLE_ID")
-          echo "$launch"
-          pid=${launch##*: }
           swiftc scripts/rune/ios-frame.swift -o "$RUNNER_TEMP/ios-frame"
-          capture() {
-            # Cold simulator rendering can lag behind a successful launch.
-            for delay in 4 8 16 32; do
-              sleep "$delay"
-              ps -p "$pid" > /dev/null || return 1
-              xcrun simctl io "$UDID" screenshot "$1" || return 1
-              "$RUNNER_TEMP/ios-frame" "$1" && return 0
-            done
-            return 1
-          }
           status=0
-          capture shots/light.png || { echo "::error::Missing light app frame"; status=1; }
-          xcrun simctl ui "$UDID" appearance dark
-          capture shots/dark.png || { echo "::error::Missing dark app frame"; status=1; }
-          if ps -p "$pid" > /dev/null; then echo "alive (pid $pid)"; else echo "::error::the app exited"; status=1; fi
-          echo "--- stderr"; cat shots/stderr.txt || true
+          RUNE_SERVER_EXE="$PWD/packages/server-rs/target/debug/codenomad-rs" \
+            IOS_FRAME_BIN="$RUNNER_TEMP/ios-frame" \
+            APP_PATH="$PWD/sim/CodeNomad.app" \
+            SHOTS_DIR="$PWD/shots" \
+            node scripts/rune/ios-sim-e2e.mjs || status=$?
+          for f in shots/*-stderr.txt; do
+            [ -f "$f" ] || continue
+            echo "--- $f"
+            cat "$f" || true
+          done
           cp ~/Library/Logs/DiagnosticReports/*.ips shots/ 2>/dev/null || true
           exit $status
       - uses: actions/upload-artifact@v4
