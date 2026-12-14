@@ -30,7 +30,7 @@ fn invalid_list_response() -> Response {
         .into_response()
 }
 
-pub(super) async fn read_filtered_session_list(
+pub(in crate::opencode::proxy) async fn read_filtered_session_list(
     app: &Shared,
     id: &str,
     workspace: &Workspace,
