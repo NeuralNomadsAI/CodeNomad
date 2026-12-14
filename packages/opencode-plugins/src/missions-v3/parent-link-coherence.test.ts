@@ -286,19 +286,22 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
     }
   })
 
-  it("reads only direct sub-Mission children by key on rpc.document without scan or recursion", async () => {
+  it("reads only open direct sub-Mission children by key on rpc.document without scan, recursion, or terminal re-reads", async () => {
     const h = await createMockPluginHarness({ skipStartupReconcile: true })
     try {
       const parent: MissionDocV3 = await h.callRpc("create", brief)
       const other: MissionDocV3 = await h.callRpc("create", { title: "Other", objective: "Unrelated" })
+      const doneSibling: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "Settled", objective: "Already done" })
       const child: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "Child", objective: "Level 1" })
       const grandchild: MissionDocV3 = await h.callRpc("create", { parentID: child.id, title: "Grandchild", objective: "Level 2" })
       await h.callTool("mission_task", { action: "create", key: "t1", title: "Task 1", status: "completed" }, parent.sessionID!)
+      await h.callTool("mission_report", { outcome: "completed", summary: "Settled done" }, doneSibling.sessionID!)
       await h.callTool("mission_report", { outcome: "completed", summary: "Grandchild done" }, grandchild.sessionID!)
       await h.callTool("mission_report", { outcome: "completed", summary: "Child done" }, child.sessionID!)
 
       const token = projectTokenFor(parent.projectID, parent.projectCanonical)
       const parentKey = missionDocKey(token, parent.id)
+      const siblingKey = missionDocKey(token, doneSibling.id)
       const childKey = missionDocKey(token, child.id)
       const grandchildKey = missionDocKey(token, grandchild.id)
       const otherKey = missionDocKey(token, other.id)
@@ -321,13 +324,31 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
       try {
         const panelDoc: MissionDocV3 = (await h.callRpc("document", { missionID: parent.id, panel: true })).mission
         assert.deepEqual([findLink(panelDoc, child.id)?.status, findLink(panelDoc, child.id)?.summary], ["completed", "Child done"])
+        assert.deepEqual([findLink(panelDoc, doneSibling.id)?.status, findLink(panelDoc, doneSibling.id)?.summary], ["completed", "Settled done"])
         assert.equal(scans, 0)
+        // Reads only the parent and its open (non-terminal) direct sub-Mission; skips already-terminal sibling, grandchild, and unrelated missions.
         assert.deepEqual(readKeys, [parentKey, childKey])
+        assert.equal(readKeys.includes(siblingKey), false)
         assert.equal(readKeys.includes(grandchildKey), false)
         assert.equal(readKeys.includes(otherKey), false)
 
         readKeys.length = 0
         await h.callRpc("document", { missionID: parent.id, compact: true })
+        assert.equal(scans, 0)
+        assert.deepEqual(readKeys, [parentKey])
+      } finally {
+        Object.assign(h.ctx.storage, { scan, get })
+      }
+
+      // After repair settles all links, rpc.document performs zero child reads.
+      await new MissionRuntimeV3(h.ctx, harnessStore(h, parent)).reconcileStartup({ retryDelayMs: 0 })
+      readKeys.length = 0
+      Object.assign(h.ctx.storage, {
+        scan: (input: Parameters<typeof scan>[0]) => { scans++; return scan(input) },
+        get: (key: string) => { readKeys.push(key); return get(key) },
+      })
+      try {
+        await h.callRpc("document", { missionID: parent.id, panel: true })
         assert.equal(scans, 0)
         assert.deepEqual(readKeys, [parentKey])
       } finally {
@@ -396,13 +417,29 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
       const storedParent = structuredClone(h.storageData.get(parentKey)) as MissionDocV3
       const storedChild = structuredClone(h.storageData.get(childKey)) as MissionDocV3
       const storedSibling = structuredClone(h.storageData.get(siblingKey)) as MissionDocV3
-      h.storageData.set(childKey, { ...storedChild, summary: "Stale progress" } as any)
+      const childLateAt = (storedChild.runs[0]!.endedAt ?? storedChild.updatedAt) + 1_000
+      const siblingLateAt = (storedSibling.runs[0]!.endedAt ?? storedSibling.updatedAt) + 1_000
+      h.storageData.set(childKey, {
+        ...storedChild,
+        summary: "Stale progress",
+        reports: [...storedChild.reports, {
+          id: "rpt_stale_child", sessionID: sibling.sessionID!, outcome: "progress",
+          summary: "Stale progress", evidence: [], next: [], createdAt: childLateAt,
+        }],
+      } as any)
       h.storageData.set(parentKey, {
         ...storedParent,
         nodes: storedParent.nodes.map(n =>
           n.kind === "mission" && n.childMissionID === child.id ? { ...n, status: "running", summary: "Stale progress" } : n),
       } as any)
-      h.storageData.set(siblingKey, { ...storedSibling, summary: "Stale root progress" } as any)
+      h.storageData.set(siblingKey, {
+        ...storedSibling,
+        summary: "Stale root progress",
+        reports: [...storedSibling.reports, {
+          id: "rpt_stale_root", sessionID: parent.sessionID!, outcome: "progress",
+          summary: "Stale root progress", evidence: [], next: [], createdAt: siblingLateAt,
+        }],
+      } as any)
 
       const { get } = h.ctx.storage
       // 1. Persistent outage stops after bounded retries without aborting unrelated Missions.
@@ -443,6 +480,165 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
       } finally {
         Object.assign(h.ctx.storage, { get })
       }
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("never fabricates or overwrites goal.childResult when repairing a historical child link", async () => {
+    const h = await createMockPluginHarness({ skipStartupReconcile: true })
+    try {
+      const parent: MissionDocV3 = await h.callRpc("create", brief)
+      const childA: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "A", objective: "Old child" })
+      const childB: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "B", objective: "Current child" })
+      await h.callTool("mission_report", { outcome: "completed", summary: "A done" }, childA.sessionID!)
+
+      const store = harnessStore(h, parent)
+      const parentKey = missionDocKey(store.projectToken, parent.id)
+      for (const existingResult of [undefined, childB.id] as const) {
+        const storedParent = structuredClone(h.storageData.get(parentKey)) as MissionDocV3
+        h.storageData.set(parentKey, {
+          ...storedParent,
+          goal: {
+            goalID: "goal_parent", status: "paused", restartResumes: 0, updatedAt: storedParent.updatedAt,
+            childWait: { sessionID: parent.sessionID!, runID: storedParent.runs[0]!.id, pausedAt: storedParent.updatedAt },
+            ...(existingResult ? { childResult: existingResult } : {}),
+          },
+          nodes: storedParent.nodes.map(n =>
+            n.kind === "mission" && n.childMissionID === childA.id
+              ? { ...n, status: "running", summary: "Late A progress" }
+              : n),
+        } as any)
+
+        const count = await new MissionRuntimeV3(h.ctx, store).reconcileStartup({
+          missionIDs: [childA.id], retryDelayMs: 0,
+        })
+        assert.equal(count, 1)
+        const after = h.storageData.get(parentKey) as unknown as MissionDocV3
+        assert.deepEqual([findLink(after, childA.id)?.status, findLink(after, childA.id)?.summary], ["completed", "A done"])
+        assert.equal(after.goal?.childResult, existingResult)
+      }
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("only wakes an autonomous parent when an active link in its current wait becomes terminal", async () => {
+    const h = await createMockPluginHarness({ skipStartupReconcile: true })
+    try {
+      const parent: MissionDocV3 = await h.callRpc("create", brief)
+      const childA: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "A", objective: "Child A" })
+      const childB: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "B", objective: "Child B" })
+      await h.callTool("mission_report", { outcome: "completed", summary: "A done" }, childA.sessionID!)
+
+      const store = harnessStore(h, parent)
+      const parentKey = missionDocKey(store.projectToken, parent.id)
+      const childAKey = missionDocKey(store.projectToken, childA.id)
+
+      // 1. Parent waiting on B (A not in waiting): repairing A's active link must NOT wake parent.
+      const baseParent = structuredClone(h.storageData.get(parentKey)) as MissionDocV3
+      const setParent = (waiting: string[], linkAStatus: "running" | "completed") => {
+        h.storageData.set(parentKey, {
+          ...baseParent,
+          status: "running",
+          autonomy: { phase: "children", turns: 1, stalls: 0, attempts: 0, since: baseParent.updatedAt, waiting, tokens: 0, cost: 0 },
+          nodes: baseParent.nodes.map(n =>
+            n.kind === "mission" && n.childMissionID === childA.id
+              ? { ...n, status: linkAStatus, summary: linkAStatus === "running" ? "Late A" : "A done" }
+              : n),
+        } as any)
+      }
+
+      setParent([childB.id], "running")
+      const revA1 = (h.storageData.get(childAKey) as unknown as MissionDocV3).revision
+      const offWait = await store.repairTerminal(childA.id, revA1, true)
+      assert.equal(offWait.changed.length, 1)
+      assert.equal(offWait.wokeParentID, undefined)
+
+      // 2. Link already terminal even when A is listed in waiting: no parent repair and no wake.
+      setParent([childA.id], "completed")
+      const alreadyDone = await store.repairTerminal(childA.id, revA1, true)
+      assert.equal(alreadyDone.changed.length, 0)
+      assert.equal(alreadyDone.wokeParentID, undefined)
+
+      // 3. Active link in parent's current waiting set transitions to terminal: reports wokeParentID.
+      setParent([childA.id], "running")
+      const onWait = await store.repairTerminal(childA.id, revA1, true)
+      assert.equal(onWait.changed.length, 1)
+      assert.equal(onWait.wokeParentID, parent.id)
+      const after = h.storageData.get(parentKey) as unknown as MissionDocV3
+      assert.deepEqual([findLink(after, childA.id)?.status, findLink(after, childA.id)?.summary], ["completed", "A done"])
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("preserves a coordinator's terminal conclusion over a concurrent shell command", async () => {
+    let clock = 1_760_000_000_000
+    const now = () => (clock += 100)
+    const h = await createMockPluginHarness({ skipStartupReconcile: true, now })
+    try {
+      const parent: MissionDocV3 = await h.callRpc("create", brief)
+      const child: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "Review", objective: "Verify" })
+      await h.callTool("mission_report", { outcome: "completed", summary: "Verified" }, child.sessionID!)
+
+      const store = harnessStore(h, parent)
+      const parentKey = missionDocKey(store.projectToken, parent.id)
+      const childKey = missionDocKey(store.projectToken, child.id)
+      const storedChild = structuredClone(h.storageData.get(childKey)) as MissionDocV3
+      const coordRun = storedChild.runs[0]!
+      // Mirror autonomy.test.ts:5341-5344: a concurrent shell command with startedAt > coordRun.startedAt
+      // and endedAt <= coordRun.endedAt (even unmarked after schedules are removed).
+      const shellTime = Math.max(coordRun.startedAt + 1, (coordRun.endedAt ?? coordRun.startedAt) - 1)
+      const withShell: MissionDocV3 = {
+        ...storedChild,
+        runs: [
+          coordRun,
+          {
+            id: "run_shell", trigger: "schedule", scheduleID: "sh",
+            status: "completed", startedAt: shellTime, endedAt: shellTime, summary: "Unrelated command output",
+          },
+        ],
+      }
+      h.storageData.set(childKey, withShell as any)
+
+      // 1. Coherent settled Mission + parent link: neither reads nor startup replace "Verified".
+      const docParent: MissionDocV3 = (await h.callRpc("document", { missionID: parent.id, panel: true })).mission
+      const docChild: MissionDocV3 = (await h.callRpc("document", { missionID: child.id, panel: true })).mission
+      assert.equal(docChild.summary, "Verified")
+      assert.deepEqual([findLink(docParent, child.id)?.status, findLink(docParent, child.id)?.summary], ["completed", "Verified"])
+      const revBefore = docParent.revision
+      const childRevBefore = docChild.revision
+      assert.equal(await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ retryDelayMs: 0 }), 0)
+      assert.equal((h.storageData.get(parentKey) as unknown as MissionDocV3).revision, revBefore)
+      assert.equal((h.storageData.get(childKey) as unknown as MissionDocV3).revision, childRevBefore)
+
+      // 2. If a historical late progress polluted child.summary and parent link, both restore "Verified", never the shell output.
+      const lateAt = (coordRun.endedAt ?? coordRun.startedAt) + 5_000
+      h.storageData.set(childKey, {
+        ...withShell,
+        summary: "Late progress",
+        reports: [...withShell.reports, {
+          id: "rpt_late_with_shell", sessionID: parent.sessionID!, outcome: "progress",
+          summary: "Late progress", evidence: [], next: [], createdAt: lateAt,
+        }],
+      } as any)
+      const storedParent = structuredClone(h.storageData.get(parentKey)) as MissionDocV3
+      h.storageData.set(parentKey, {
+        ...storedParent,
+        nodes: storedParent.nodes.map(n =>
+          n.kind === "mission" && n.childMissionID === child.id ? { ...n, status: "running", summary: "Late progress" } : n),
+      } as any)
+
+      const projectedParent: MissionDocV3 = (await h.callRpc("document", { missionID: parent.id, panel: true })).mission
+      const projectedChild: MissionDocV3 = (await h.callRpc("document", { missionID: child.id, panel: true })).mission
+      assert.equal(projectedChild.summary, "Verified")
+      assert.deepEqual([findLink(projectedParent, child.id)?.status, findLink(projectedParent, child.id)?.summary], ["completed", "Verified"])
+
+      assert.equal(await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ retryDelayMs: 0 }), 1)
+      assert.equal((h.storageData.get(childKey) as unknown as MissionDocV3).summary, "Verified")
+      const repairedLink = findLink(h.storageData.get(parentKey) as unknown as MissionDocV3, child.id)!
+      assert.deepEqual([repairedLink.status, repairedLink.summary], ["completed", "Verified"])
     } finally {
       await h.dispose()
     }

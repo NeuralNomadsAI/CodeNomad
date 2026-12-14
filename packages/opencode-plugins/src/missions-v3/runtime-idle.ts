@@ -285,7 +285,10 @@ export class MissionIdleHandler {
     if (compact) return projectMissionSummary(doc)
     const childIDs = new Set<string>()
     for (const node of doc.nodes) {
-      if (node.kind === "mission" && node.childMissionID !== doc.id) childIDs.add(node.childMissionID)
+      if (node.kind === "mission" && node.childMissionID !== doc.id
+        && node.status !== "completed" && node.status !== "failed" && node.status !== "cancelled") {
+        childIDs.add(node.childMissionID)
+      }
     }
     if (!childIDs.size) return projectMissionSummary(doc)
     const children = new Map<string, MissionDocV3>()

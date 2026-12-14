@@ -637,8 +637,7 @@ export class MissionReconciler {
         repairedTerminal = true
         current = repaired.mission ?? current
         for (const changed of repaired.changed) this.host.emit(changed)
-        const parent = repaired.changed.find(d => d.id === current.parentID)
-        if (parent?.autonomy) await this.host.recheckAutonomousParent(parent.id)
+        if (repaired.wokeParentID) await this.host.recheckAutonomousParent(repaired.wokeParentID)
       }
     }
     if (cleanup) return { result: "reconciled", mission: current }

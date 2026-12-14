@@ -116,7 +116,7 @@ export function projectParentLinks(docs: readonly MissionDocV3[]): MissionDocV3[
   })
 }
 
-/** Identifies settled child Missions whose parent link currently differs from
+/** Identifies settled child Missions whose open parent link currently differs from
  * the child's terminal pass in an already-loaded startup inventory snapshot. */
 export function driftedTerminalChildIDs(docs: readonly MissionDocV3[]): Set<string> {
   const ids = new Set<string>()
@@ -126,7 +126,7 @@ export function driftedTerminalChildIDs(docs: readonly MissionDocV3[]): Set<stri
     const terminal = child.parentID ? terminalChildLink(child) : undefined
     if (!terminal) continue
     const link = byID.get(child.parentID!)?.nodes.find(n => n.kind === "mission" && n.childMissionID === child.id)
-    if (link && (link.status !== terminal.status || link.summary !== terminal.summary)) ids.add(child.id)
+    if (link && link.kind === "mission" && applyTerminalLink(link, terminal)) ids.add(child.id)
   }
   return ids
 }
