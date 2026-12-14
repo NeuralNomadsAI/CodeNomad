@@ -23,6 +23,11 @@ on:
         required: false
         default: false
         type: boolean
+      fast_build:
+        description: "Use faster prerelease Cargo profile overrides (no LTO, 16 codegen units, no size-tuned Windows profile)"
+        required: false
+        default: false
+        type: boolean
       windows_signing_policy:
         description: "SignPath signing policy for the Windows artifacts; empty publishes them unsigned"
         required: false
@@ -125,6 +130,7 @@ jobs:
       ref: ${{ needs.prepare-release.outputs.sha }}
       shared_release_tag: ${{ needs.prepare-release.outputs.tag }}
       publish_release: false
+      fast_build: ${{ inputs.prerelease && inputs.fast_build }}
       windows_signing_policy: ${{ inputs.windows_signing_policy }}
     secrets: inherit
 
