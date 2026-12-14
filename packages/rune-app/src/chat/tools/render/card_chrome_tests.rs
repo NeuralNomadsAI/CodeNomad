@@ -347,7 +347,7 @@ fn input_json_header_and_bottom_left_wrap_rail() {
     rt.pointer_up(cx, cy);
     rt.frame(0.01);
     let copied = clipboard.text().expect("copied input JSON");
-    assert!(copied.contains("\"query\": \"sidebar\""), "{copied}");
+    assert!(copied.contains("\"query\": \"sidebar\""), "{copied:?}");
     assert!(
         rt.find(&format!("{key}-tool_input")).is_none(),
         "copying collapsed input must not expand it"
