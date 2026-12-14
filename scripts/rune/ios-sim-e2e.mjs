@@ -109,15 +109,44 @@ print(v.isExcludedFromBackup == true ? "true" : "false")`,
   return out === 'true'
 }
 
+function connectPinnedTls(hostname, port, tlsPin, callback) {
+  let settled = false
+  const finish = (err, sock) => {
+    if (settled) return
+    settled = true
+    callback(err, sock)
+  }
+  const socket = tls.connect({host: hostname, port, rejectUnauthorized: false}, () => {
+    try {
+      const cert = socket.getPeerCertificate(false)
+      assert(cert?.raw, 'Missing peer TLS certificate')
+      const digest = createHash('sha256').update(cert.raw).digest('hex')
+      if (digest !== tlsPin) {
+        const err = new Error(`TLS pin mismatch: got ${digest}, expected ${tlsPin}`)
+        socket.destroy(err)
+        finish(err)
+        return
+      }
+      finish(null, socket)
+    } catch (err) {
+      socket.destroy(err)
+      finish(err)
+    }
+  })
+  socket.once('error', err => finish(err))
+  return undefined
+}
+
 function httpJson(urlStr, {method = 'GET', headers = {}, body, tlsPin} = {}) {
   const url = new URL(urlStr)
   const payload = body === undefined ? undefined : JSON.stringify(body)
   const isHttps = url.protocol === 'https:'
+  const port = Number(url.port)
   return new Promise((resolve, reject) => {
     const req = (isHttps ? httpsRequest : httpRequest)(
       {
         hostname: url.hostname,
-        port: Number(url.port),
+        port,
         path: `${url.pathname}${url.search}`,
         method,
         headers: {
@@ -127,16 +156,14 @@ function httpJson(urlStr, {method = 'GET', headers = {}, body, tlsPin} = {}) {
           connection: 'close',
           ...headers,
         },
-        ...(isHttps
+        ...(isHttps && tlsPin
           ? {
-              rejectUnauthorized: false,
-              checkServerIdentity: (_host, cert) => {
-                if (!tlsPin) return undefined
-                const digest = createHash('sha256').update(cert.raw).digest('hex')
-                return digest === tlsPin ? undefined : new Error(`TLS pin mismatch: ${digest}`)
-              },
+              agent: false,
+              createConnection: (_opts, cb) => connectPinnedTls(url.hostname, port, tlsPin, cb),
             }
-          : {}),
+          : isHttps
+            ? {rejectUnauthorized: true}
+            : {}),
       },
       res => {
         const chunks = []
@@ -186,6 +213,7 @@ async function pollUntil(label, timeoutMs, fn) {
       const value = await fn()
       if (value) return value
     } catch (err) {
+      if (err instanceof assert.AssertionError) throw err
       lastError = err
     }
     await delay(400)
@@ -200,50 +228,54 @@ async function startFixtureServer(profileRoot) {
   const nativePassword = randomUUID()
   const requestsLog = path.join(profileRoot, 'native-requests.log')
   const upstream = await syntheticOpenCode({project, password: nativePassword, requests: requestsLog})
-  const baseEnv = await privateEnvironment(profileRoot)
-  const env = {
-    ...baseEnv,
-    CODENOMAD_REMOTE_CONTROL: '',
-    CNRS_HTTPS_BIND: '127.0.0.1:0',
-    CNRS_HTTPS_NAME: '127.0.0.1',
-    CNRS_FIXTURE_INGRESS: '1',
-    CNRS_SERVER_PASSWORD: password,
-    CNRS_FIXTURE_URL: upstream.origin,
-    CNRS_FIXTURE_PASSWORD: nativePassword,
-    CNRS_FIXTURE_STDIN_STOP: '1',
-  }
-  const launch = prepareRustFixtureLaunch(
-    [path.dirname(project), path.join(profileRoot, 'identity.json'), '0', 'synthetic-only'],
-    env,
-  )
-  const server = spawn(SERVER_BIN, launch.args, {
-    cwd: profileRoot,
-    env: launch.env,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  let stdout = ''
-  let stderr = ''
-  server.stdout.on('data', d => {
-    stdout = (stdout + String(d)).slice(-65536)
-  })
-  server.stderr.on('data', d => {
-    stderr = (stderr + String(d)).slice(-65536)
-  })
-  const closed = new Promise(resolve => server.once('close', resolve))
+  let server
+  let closed = Promise.resolve()
   const stop = async () => {
-    try {
-      server.stdin.end('shutdown\n')
-    } catch {}
-    const exited = await Promise.race([closed.then(() => true), delay(4000, false)])
-    if (!exited && server.exitCode === null) {
+    if (server) {
       try {
-        server.kill('SIGKILL')
+        server.stdin.end('shutdown\n')
       } catch {}
+      const exited = await Promise.race([closed.then(() => true), delay(4000, false, {ref: false})])
+      if (!exited && server.exitCode === null) {
+        try {
+          server.kill('SIGKILL')
+        } catch {}
+      }
     }
     await upstream.close()
   }
 
+  let stdout = ''
+  let stderr = ''
   try {
+    const baseEnv = await privateEnvironment(profileRoot)
+    const env = {
+      ...baseEnv,
+      CODENOMAD_REMOTE_CONTROL: '',
+      CNRS_HTTPS_BIND: '127.0.0.1:0',
+      CNRS_HTTPS_NAME: '127.0.0.1',
+      CNRS_FIXTURE_INGRESS: '1',
+      CNRS_SERVER_PASSWORD: password,
+      CNRS_FIXTURE_URL: upstream.origin,
+      CNRS_FIXTURE_PASSWORD: nativePassword,
+      CNRS_FIXTURE_STDIN_STOP: '1',
+    }
+    const launch = prepareRustFixtureLaunch(
+      [path.dirname(project), path.join(profileRoot, 'identity.json'), '0', 'synthetic-only'],
+      env,
+    )
+    server = spawn(SERVER_BIN, launch.args, {
+      cwd: profileRoot,
+      env: launch.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    server.stdout.on('data', d => {
+      stdout = (stdout + String(d)).slice(-65536)
+    })
+    server.stderr.on('data', d => {
+      stderr = (stderr + String(d)).slice(-65536)
+    })
+    closed = new Promise(resolve => server.once('close', resolve))
     let httpOrigin
     let httpsOrigin
     await pollUntil('codenomad-rs HTTP+HTTPS startup', 25000, () => {

@@ -123,10 +123,15 @@ SWIFT
 xcrun actool "$icon_work/Assets.xcassets" \
   --compile "$app" \
   --platform "$actool_platform" \
+  --target-device iphone \
+  --target-device ipad \
   --minimum-deployment-target "$minimum" \
   --app-icon AppIcon \
   --output-partial-info-plist "$icon_work/icon.plist" \
   --output-format human-readable-text
-/usr/libexec/PlistBuddy -c "Merge $icon_work/icon.plist" "$app/Info.plist"
+plist_abs="$(cd "$app" && pwd)/Info.plist"
+(cd "$icon_work" && /usr/libexec/PlistBuddy -c "Merge icon.plist" "$plist_abs")
 test -f "$app/Assets.car"
-plutil -lint "$app/Info.plist"
+icon_name="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "$plist_abs")"
+test "$icon_name" = "AppIcon"
+plutil -lint "$plist_abs"
