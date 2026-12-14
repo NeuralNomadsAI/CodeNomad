@@ -52,6 +52,16 @@ async function terminateApp(pid) {
   while (Date.now() < deadline && isAlive(pid)) {
     await delay(100)
   }
+  if (isAlive(pid)) {
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {}
+    const killDeadline = Date.now() + 2000
+    while (Date.now() < killDeadline && isAlive(pid)) {
+      await delay(100)
+    }
+    assert(!isAlive(pid), `iOS simulator app (pid ${pid}) did not exit after SIGKILL`)
+  }
 }
 
 function isAlive(pid) {
@@ -128,12 +138,13 @@ function connectPinnedTls(hostname, port, tlsPin, callback) {
   const onClose = () => finish(new Error(`TLS socket closed before handshake for ${hostname}:${port}`))
   const onTimeout = () => {
     const err = new Error(`TLS handshake timed out for ${hostname}:${port}`)
-    socket.destroy(err)
+    socket.destroy()
     finish(err)
   }
   const finish = (err, sock) => {
     if (settled) return
     settled = true
+    if (err) socket.on('error', () => {})
     socket.off('error', onError)
     socket.off('close', onClose)
     socket.off('timeout', onTimeout)
@@ -147,13 +158,13 @@ function connectPinnedTls(hostname, port, tlsPin, callback) {
       const digest = createHash('sha256').update(cert.raw).digest('hex')
       if (digest !== tlsPin) {
         const err = new Error(`TLS pin mismatch: got ${digest}, expected ${tlsPin}`)
-        socket.destroy(err)
+        socket.destroy()
         finish(err)
         return
       }
       finish(null, socket)
     } catch (err) {
-      socket.destroy(err)
+      socket.destroy()
       finish(err)
     }
   })
@@ -168,7 +179,7 @@ function httpJson(urlStr, {method = 'GET', headers = {}, body, tlsPin} = {}) {
   const url = new URL(urlStr)
   const payload = body === undefined ? undefined : JSON.stringify(body)
   const isHttps = url.protocol === 'https:'
-  const port = Number(url.port)
+  const port = Number(url.port) || (isHttps ? 443 : 80)
   return new Promise((resolve, reject) => {
     const req = (isHttps ? httpsRequest : httpRequest)(
       {
@@ -223,6 +234,7 @@ function readLeafTlsPin(port) {
     }
     const socket = tls.connect({host: '127.0.0.1', port, rejectUnauthorized: false}, () => {
       try {
+        socket.setTimeout(0)
         const cert = socket.getPeerCertificate(false)
         assert(cert?.raw, 'Missing peer TLS certificate')
         const pin = createHash('sha256').update(cert.raw).digest('hex')
@@ -237,7 +249,7 @@ function readLeafTlsPin(port) {
     socket.once('close', () => done(new Error('TLS socket closed before reading leaf certificate')))
     socket.setTimeout(10000, () => {
       const err = new Error('TLS pin probe timed out')
-      socket.destroy(err)
+      socket.destroy()
       done(err)
     })
   })
@@ -287,6 +299,10 @@ async function startFixtureServer(profileRoot) {
   let stderr = ''
   try {
     const baseEnv = await privateEnvironment(profileRoot)
+    const programData = path.join(profileRoot, 'ProgramData')
+    const xdgRuntime = path.join(profileRoot, 'xdg', 'runtime')
+    await mkdir(programData, {recursive: true})
+    await mkdir(xdgRuntime, {recursive: true})
     const stubBin = path.join(profileRoot, 'tmp', 'fixture-forge')
     await mkdir(stubBin, {recursive: true})
     const stubScript = "#!/bin/sh\nprintf '%s\\n' 'Forge CLI access is unavailable in private fixtures' >&2\nexit 1\n"
@@ -297,6 +313,8 @@ async function startFixtureServer(profileRoot) {
     const searchDirs = [...new Set([stubBin, '/usr/bin', '/bin', '/usr/sbin', '/sbin', ...toolDirs].map(d => realpathSync.native(d)))]
     const env = {
       ...baseEnv,
+      ProgramData: programData,
+      XDG_RUNTIME_DIR: xdgRuntime,
       PATH: searchDirs.join(path.delimiter),
       CNRS_FIXTURE_TOOL_DIRS: toolDirs.join(path.delimiter),
       CODENOMAD_REMOTE_CONTROL: '',
@@ -359,7 +377,7 @@ async function startFixtureServer(profileRoot) {
 
     const httpsPort = Number(new URL(httpsOrigin).port)
     const tlsPin = await readLeafTlsPin(httpsPort)
-    const issued = await httpJson(`${httpOrigin}/api/remote-control/pairing-links`, {
+    const issued = await httpJson(`${httpOrigin}/api/remote-control/pairings`, {
       method: 'POST',
       headers: {cookie},
     })
