@@ -9,7 +9,10 @@ import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
 import { powershellBin, psSystemBin } from "./native-fixture-process.mjs"
 import { compareEvents, locationKey, observeRetry, sessionLocations, streamWindows } from "./native-scale-events.mjs"
-import { activeRootCoverage, assertCursor, assertWebSearchSettings, assertWorktreeInventory, readPages, shellSucceeded } from "./native-scale-probes.mjs"
+import {
+  activeRootCoverage, activeStageSummary, assertCursor, assertWebSearchSettings, assertWorktreeInventory,
+  distribution, measurement, readPages, shellSucceeded,
+} from "./native-scale-probes.mjs"
 import { now, sseReader } from "./perf/lib.mjs"
 
 const { positionals: [cli, ...extra], values } = parseArgs({
@@ -41,35 +44,6 @@ async function parallel(items, lanes, work) {
       await work(items[index], index)
     }
   }))
-}
-
-function distribution(values) {
-  const sorted = [...values].sort((a, b) => a - b)
-  const at = p => sorted.length ? Math.round(sorted[Math.ceil(sorted.length * p) - 1] * 10) / 10 : null
-  return { count: values.length, p50: at(0.5), p95: at(0.95), max: at(1) }
-}
-
-function measurement(report) {
-  const started = performance.now()
-  const routes = new Map()
-  const elapsed = () => Math.round(performance.now() - started)
-  const fail = (name, detail) => report.failures.push({ atMs: elapsed(), name, ...detail })
-  return {
-    elapsed, fail,
-    record(name, status, ms, phase, inFlight) {
-      report.samples.push({ name, phase, status, ms, inFlight })
-      if (!routes.has(name)) routes.set(name, new Map())
-      const groups = routes.get(name)
-      if (!groups.has(inFlight)) groups.set(inFlight, { statuses: {}, ms: [], okMs: [] })
-      const row = groups.get(inFlight)
-      row.statuses[status] = (row.statuses[status] ?? 0) + 1
-      row.ms.push(ms)
-      if (typeof status === "number" && status >= 200 && status < 300) row.okMs.push(ms)
-    },
-    summary: () => Object.fromEntries([...routes].sort().map(([name, groups]) =>
-      [name, Object.fromEntries([...groups].map(([inFlight, row]) =>
-        [inFlight, { statuses: row.statuses, ms: distribution(row.ms), okMs: distribution(row.okMs) }]))])),
-  }
 }
 
 function httpReader(fetch, metrics, attempts) {
@@ -323,6 +297,7 @@ async function runCase(fixture, report, metrics, attempts, gates) {
   const sampling = new AbortController()
   const pongs = new Set()
   const roots = []
+  const activeWaves = []
   const movers = new Set()
   const placements = new Map(), uncertainMoves = new Set()
   let measuring = true, crashed = false, workloadStart = Infinity
@@ -560,10 +535,12 @@ async function runCase(fixture, report, metrics, attempts, gates) {
         try {
           await runProbes("warmup", [activeProbe])
           await delay(4_000, undefined, { signal })
+          const before = fixture.serverStdout()
           for (let i = 0; i < 4; i++) {
             await runProbes("workload", [activeProbe])
             await delay(300, undefined, { signal })
           }
+          activeWaves.push({ before, after: fixture.serverStdout() })
         } finally {
           gate.resolve()
         }
@@ -704,6 +681,7 @@ async function runCase(fixture, report, metrics, attempts, gates) {
         report.load.promptsCompleted !== report.count * rounds || report.load.movesConfirmed !== Math.ceil(report.count / 10) * (rounds - 1)) {
       metrics.fail("workload", { error: "Some expected operations did not complete; see load counters" })
     }
+    if (activeOnly) report.activeStages = activeStageSummary(activeWaves)
   }
 }
 
@@ -742,11 +720,6 @@ for (const count of counts) {
     }, async fixture => {
       try { await runCase(fixture, report, metrics, attempts, gates) }
       finally {
-        if (activeOnly) {
-          const stdout = fixture.serverStdout()
-          const stages = Map.groupBy([...stdout.matchAll(/active-page step=([\w-]+) elapsed-ms=(\d+)/g)], row => row[1])
-          report.activeStages = Object.fromEntries([...stages].map(([stage, rows]) => [stage, distribution(rows.map(row => Number(row[2])))]))
-        }
         if (report.failures.length) report.serverOutput = fixture.serverOutput().slice(-8000)
         if (process.env.CNRS_SCALE_RELAY_TRACE === "1") {
           report.relayTrace = fixture.serverStdout().split(/\r?\n/).filter(line =>

@@ -54,7 +54,8 @@ after(async () => {
 for (const locale of ["en", "he", "ne", "ja", "zh-Hans"]) for (const colorScheme of ["light", "dark"]) for (const [size, viewport] of [
   ["desktop", { width: 1440, height: 1000 }], ["intermediate", { width: 1024, height: 900 }], ["narrow", { width: 800, height: 900 }], ["mobile", { width: 390, height: 844 }],
 ]) test(`${locale}: ${size} ${colorScheme} chrome, navigation and keyboard access`, async (ctx) => {
-  const page = await browser.newPage({ viewport, colorScheme })
+  // Navigation can abort the tour download. Its playback has a dedicated test below.
+  const page = await browser.newPage({ viewport, colorScheme, reducedMotion: "reduce" })
   const errors = [], failedRequests = [], remoteRequests = []
   page.on("pageerror", (error) => errors.push(error.message))
   page.on("requestfailed", (request) => failedRequests.push(request.url()))
@@ -131,9 +132,9 @@ for (const locale of ["en", "he", "ne", "ja", "zh-Hans"]) for (const colorScheme
     assert.equal(await page.locator(':focus').getAttribute('class'), 'brand')
     assert.equal(await page.locator('.search-results').isVisible(), false)
     await page.keyboard.press('Control+k')
-    await page.locator('#help-query').fill('zzzz-no-result-123')
+    await page.locator('#help-query').fill('zzzz$&')
     assert.equal(await page.locator('#help-results a').count(), 0)
-    assert.ok((await page.locator('.search-status').innerText()).includes('zzzz-no-result-123'))
+    assert.ok((await page.locator('.search-status').innerText()).includes('zzzz$&'))
     await page.screenshot({ path: join(screenshots, `${locale}-${size}-${colorScheme}-no-results.png`), fullPage: true })
     await page.locator('.search-controls button').click()
     assert.equal(await page.locator('#help-query').inputValue(), '')
@@ -324,6 +325,37 @@ test("the home tour plays muted on wide screens, and narrow screens or reduced m
       ctx.diagnostic(path)
     } finally { await context.close() }
   }
+})
+
+test('search counts every match and lets the keyboard reach the last one', async () => {
+  const page = await browser.newPage()
+  try {
+    const entries = Array.from({ length: 31 }, (_, i) => ({
+      title: 'Topic', heading: `Section ${i + 1}`, excerpt: '', href: `index.html#section-${i + 1}`,
+    }))
+    await page.route('**/search-index.json', route => route.fulfill({ json: entries }))
+    await page.goto(`${base}en/`)
+    await page.locator('#help-query').fill('topic')
+    await page.locator('#help-results a').first().waitFor()
+    assert.equal(await page.locator('.search-status').innerText(), '31 results')
+    await page.keyboard.press('ArrowUp')
+    assert.equal(await page.locator('#help-results a[data-selected]').getAttribute('href'), entries.at(-1).href)
+    assert.match(await page.locator('.search-status').innerText(), /^31 results:/)
+  } finally { await page.close() }
+})
+
+test('search restores the original focus after repeated shortcuts', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.goto(`${base}en/`)
+    await page.locator('.brand').focus()
+    await page.keyboard.press('Control+k')
+    await page.keyboard.press('Control+k')
+    assert.equal(await page.locator(':focus').getAttribute('id'), 'help-query')
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('.search-results').isVisible(), false)
+    assert.equal(await page.locator(':focus').getAttribute('class'), 'brand')
+  } finally { await page.close() }
 })
 
 test('search failure is actionable and navigation remains usable', async () => {

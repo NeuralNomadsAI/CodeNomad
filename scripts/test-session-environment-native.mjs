@@ -1,21 +1,16 @@
 import assert from "node:assert/strict"
-import { access, mkdir, readFile, writeFile } from "node:fs/promises"
+import { access, mkdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import { until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { withCodenomadRs } from "./codenomad-rs-native.mjs"
+import { probeCommand, writeProbe } from "./fixtures/session-environment-probe.mjs"
 import { request } from "./fixtures/workspaces-native.mjs"
 
 const variable = "CN_MIGRATION_TEST"
 await withCodenomadRs({ cli: process.argv[2] }, async ({ client, root, env, fetch, openWorkspace, signal }) => {
   const project = path.join(root, "project")
   await mkdir(project)
-  await writeFile(path.join(project, "probe.cjs"), `
-    require("node:fs").writeFileSync(process.argv[2], JSON.stringify({
-      value: process.env.${variable} ?? null,
-      tmpdir: require("node:os").tmpdir(),
-      path: Boolean(process.env.PATH),
-    }))
-  `)
+  await writeProbe(project, variable)
   const workspace = await openWorkspace(project)
   const { pid } = await client.server.info({ signal })
   const update = value => request(fetch, "/api/storage/config/server", {
@@ -29,7 +24,8 @@ await withCodenomadRs({ cli: process.argv[2] }, async ({ client, root, env, fetc
   const a = await create()
   const b = await create()
   const view = session => request(fetch, `${workspace.proxyPath}/api/session/${session.id}`)
-  const probe = async (session, label, expected, proxy, command = `node probe.cjs ${label}.json`) => {
+  const probe = async (session, label, expected, proxy, bash) => {
+    const command = probeCommand(label, bash)
     if (proxy) {
       await request(fetch, `${workspace.proxyPath}/api/session/${session.id}/shell`, {
         method: "POST", body: { command }, status: 204,
@@ -62,7 +58,7 @@ await withCodenomadRs({ cli: process.argv[2] }, async ({ client, root, env, fetc
       const bash = path.resolve(dir, "..", "bin", "bash.exe")
       if (!await access(path.join(dir, "git.exe")).then(() => true, () => false) ||
           !await access(bash).then(() => true, () => false)) continue
-      await probe(a, "bash-a", "changed", true, `& '${bash.replaceAll("'", "''")}' -c 'node probe.cjs bash-a.json'`)
+      await probe(a, "bash-a", "changed", true, bash)
       break
     }
   }

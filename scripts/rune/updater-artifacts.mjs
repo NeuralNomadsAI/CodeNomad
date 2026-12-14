@@ -67,12 +67,22 @@ const ANDROID_APK = {
   assetName: (version) => `CodeNomad-Rune-android-arm64-${version}.apk`,
 }
 
-const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+const MASK64 = 0xffffffffffffffffn
+const SEMVER_RE = /^(\d{1,20}\.\d{1,20}\.\d{1,20})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
+
+function assertVersion(version) {
+  const match = typeof version === "string" && SEMVER_RE.exec(version)
+  // Rust's semver::Version stores only major, minor and patch as u64.
+  if (!match || match[1].split(".").some((id) => /^0\d/.test(id) || BigInt(id) > MASK64) ||
+      match[2]?.split(".").some((id) => /^0\d+$/.test(id))) {
+    throw new Error(`Invalid updater version: ${version}`)
+  }
+}
+
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex")
 const ED25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex")
 
-const MASK64 = 0xffffffffffffffffn
 const BLAKE2B_IV = [
   0x6a09e667f3bcc908n,
   0xbb67ae8584caa73bn,
@@ -336,7 +346,7 @@ function verifyVersion(bytes, signature, key, version) {
  * against `publicKey` (when provided) and the derived public key.
  */
 export function signArtifact({ bytes, fileName, version, privateKey, password = "", publicKey, timestamp }) {
-  if (!SEMVER_RE.test(version)) throw new Error(`Invalid updater version: ${version}`)
+  assertVersion(version)
   const safeFile = basename(fileName).replace(/[\t\r\n]/g, "_")
   const parsed = parseMinisignSecretKey(privateKey, password)
   const prehash = createHash("blake2b512").update(bytes).digest()
@@ -378,7 +388,7 @@ export function stageRuneUpdater({
       ? RUNE_TARGETS[target]
       : Object.hasOwn(SERVER_TARGETS, target) && SERVER_TARGETS[target]
   if (!platform) throw new Error(`Unsupported Rune updater target: ${target}`)
-  if (!SEMVER_RE.test(version)) throw new Error(`Invalid updater version: ${version}`)
+  assertVersion(version)
   if (!REPO_RE.test(repository ?? "") || !tag) {
     throw new Error("Staging requires valid repository (owner/repo) and release tag")
   }
@@ -417,7 +427,8 @@ function mergeLegacyAlpha({ fragmentsDir, assets, repository, tag }) {
     .map((file) => JSON.parse(readFileSync(join(fragmentsDir, file), "utf8")))
   const version = fragments[0]?.version
   const keyHash = fragments[0]?.publicKeyHash
-  if (!REPO_RE.test(repository ?? "") || !SEMVER_RE.test(version ?? "") ||
+  assertVersion(version)
+  if (!REPO_RE.test(repository ?? "") ||
       tag !== `v${version}` || !/-alpha-/.test(version) || !/^[0-9a-f]{64}$/.test(keyHash ?? "")) {
     throw new Error("Legacy merge requires signed alpha fragments for the selected release")
   }
@@ -444,7 +455,8 @@ function releaseAssetUrl(repository, tag, name) {
 }
 
 export function mergeRuneUpdater({ fragmentsDir, payloadsDir, assets, repository, tag, version, publicKey }) {
-  if (!REPO_RE.test(repository ?? "") || !SEMVER_RE.test(version ?? "") ||
+  assertVersion(version)
+  if (!REPO_RE.test(repository ?? "") ||
       ![`v${version}`, `rune-v${version}`].includes(tag)) {
     throw new Error("Merging requires valid repository (owner/repo), release version and matching tag")
   }
@@ -511,6 +523,7 @@ function runCli(argv) {
     if (!artifactPath || !values.version) {
       throw new Error(`Usage: updater-artifacts.mjs ${command} <artifactPath> --version <VERSION> [--out <sigPath>]`)
     }
+    assertVersion(values.version)
     const publicKey = process.env.TAURI_UPDATER_PUBKEY?.trim()
     if (!publicKey) throw new Error("TAURI_UPDATER_PUBKEY is required")
     const bytes = readFileSync(artifactPath)
@@ -547,6 +560,7 @@ function runCli(argv) {
       },
     })
     const target = positionals[0]
+    assertVersion(values.version)
     const fragment = stageRuneUpdater({
       target,
       artifactPath: values.artifact,
@@ -585,6 +599,7 @@ function runCli(argv) {
         (command === "merge-signed" ? " --payloads-dir <dir> --version <VERSION>" : ""),
       )
     }
+    if (command === "merge-signed") assertVersion(values.version)
     const assets = JSON.parse(readFileSync(assetsPath, "utf8"))
     const options = {
       fragmentsDir,

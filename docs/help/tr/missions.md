@@ -74,7 +74,7 @@ Yeni konuşmadaki yeni görevler işler ilerledikçe tur sınırı olmadan süre
 
 ## Zamanlama {#daily-schedules}
 
-Yinelenen bir zamanlaması veya olayı olan görev listede tek satır olarak kalır: her başlatma, aynı koordinatör konuşmasında öncekinin yerini alır ve önceki hâlâ etkinken bekler. Ayrıntısında **Şu durumda başlat**, **İstenen durum**, sonraki uyanma veya denetim, **Başlatılan geçişler** ve **Önceki çalıştırmalar** (en fazla 20 önceki başlatmanın tarihi ve sonucu) görünür. **Otomatik başlat** kapalıyken duraklatılmış olarak oluşturulur. **Seçili görevi düzenle** panel içinde bir düzenleyici açar; sonraki başlatmada kaydedilen değişiklikler kullanılır. **Seçili görevi sil…** önce zamanlamasını kaldırır. Araç çubuğundaki ⏸ onu bütünüyle, çalışan başlatmayı ve zamanlamasını duraklatır; ▶ ikisini de sürdürür. ■ düğmesi, çalıştırma sırasında **Görevi kalıcı olarak durdur**, çalıştırmalar arasında **Zamanlamayı kalıcı olarak durdur** olarak görünür.
+Yinelenen bir zamanlaması veya olayı olan görev listede tek satır olarak kalır: her başlatma, aynı koordinatör konuşmasında öncekinin yerini alır ve önceki hâlâ etkinken bekler. Ayrıntısında **Şu durumda başlat**, **İstenen durum**, sonraki uyanma veya denetim, **Başlatılan geçişler** ve **Önceki çalıştırmalar** (en fazla 20 önceki başlatmanın tarihi ve sonucu) görünür. **Otomatik başlat** kapalıyken duraklatılmış olarak oluşturulur. **Seçili görevi düzenle** panel içinde bir düzenleyici açar; sonraki başlatmada kaydedilen değişiklikler kullanılır. **Seçili görevi sil…** önce zamanlamasını kaldırır. Görevi duraklatmak, sürdürmek veya durdurmak için [araç çubuğundaki düğmeleri](#controls-recovery) kullanın.
 
 ### Ölçütler {#native-scheduling}
 
@@ -168,7 +168,11 @@ Bazı koordinasyon ve kurtarma işlemleri CodeNomad sunucusunu gerektirir.
 
 ## Duraklatma, durdurma ve doğrulanmamış işlemler {#controls-recovery}
 
-Tek seferlik görevde **Duraklat**, yeni iş başlatmadan mevcut adımların bitmesini sağlar. **Şimdi kes** hemen kesme isteği gönderir. **Görevi kalıcı olarak durdur** seçili çalıştırmayı kalıcı olarak durdurur ve onay ister. Etkin bir zamanlanmış çalıştırma sırasında o çalıştırmayı durdurur; zamanlama çalışıyorsa sonraki başlatmalar etkin kalır. Çalıştırmalar arasında **Zamanlamayı kalıcı olarak durdur** ayrı bir onay açar; onaylamak zamanlamayı kaldırır ve görevi listede bırakır. Zamanlamayı duraklatmak sonraki başlatmaları bekletir ve mevcut çalıştırmanın kesilmesini ister. Kesintiden sonra araç etkileri sürebilir; kısmi sonuçları inceleyin.
+⏸ **Duraklat**, etkin konuşmaların mevcut adımlarını tamamlamasına izin verir. Yeni işler ve zamanlanmış başlatmalar, ▶ **Sürdür** seçeneğini belirleyene kadar bekler. **Şimdi kes** hemen kesme isteği gönderir. Kesintiden sonra araç etkileri sürebilir; kısmi sonuçları inceleyin.
+
+■ **Görevi kalıcı olarak durdur**, onayınızdan sonra mevcut çalıştırmayı sonlandırır ve görevin durumunu **Durduruldu** olarak değiştirir. Zamanlanmış bir çalıştırma sırasında etkin zamanlamaları da kaldırır ve sonraki başlatmaları iptal eder.
+
+Çalıştırmalar arasında ■ **Zamanlamayı kalıcı olarak durdur** onay ister, ardından zamanlamayı kaldırır. Görev listede kalır.
 
 Doğrulanmamış asıl isteği koruyun: Yerel program görünümü veya düzenleyici açıkken CodeNomad sonuçlanana kadar isteği otomatik yeniden okur ve yalnızca tam olarak kaydedilmiş kısmi bir hazırlığı kendiliğinden yeniden dener. Sunulduğunda tek seferlik Görev denetimleri için **Durumu denetle**, sıradan tek seferlik oluşturma için **Görev haritasını yenile** seçeneğini kullanın; yerine başka işlem oluşturmayın.
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {workspacePolicy,fulfillWorkspaceCreation} from './web-workspace-policy.mjs'
+import {missionsFixture} from './web-missions.mjs'
 
 const origin='http://127.0.0.1:12345',project='D:/private/projects/synthetic'
 const creation=requestId=>({path:project,requestId})
@@ -45,6 +46,14 @@ test('only the timeline scenario may save the exact reasoning filter',()=>{
   assert(!p.allows('PATCH',route,{settings:{...settings,locale:'en'}}))
   assert(!p.allows('PATCH',route,{settings:{...settings,showThinkingBlocks:true}}))
   assert(!workspacePolicy({origin,project}).allows('PATCH',route,{settings}))
+  const patch={settings:{showThinkingBlocks:false,toolCallExpansionDefaults:{preset:'custom'}}}
+  const conditional={query:new URLSearchParams('conditional=atomic-v1')}
+  assert(p.allows('PATCH',route,patch,conditional))
+  assert(!p.allows('PATCH',route,patch))
+  assert(!p.allows('PATCH',route,patch,{query:new URLSearchParams('conditional=atomic-v1&extra=1')}))
+  assert(!p.allows('PATCH',route,{settings:{...patch.settings,locale:'fr'}},conditional))
+  assert(!p.allows('PATCH',route,{settings:{...patch.settings,toolCallExpansionDefaults:{preset:'custom',tools:{}}}},conditional))
+  assert(!workspacePolicy({origin,project}).allows('PATCH',route,patch,conditional))
 })
 test('only the exact private project and bounded creation claims enter the owned policy',()=>{
   const p=workspacePolicy({origin,project})
@@ -83,6 +92,27 @@ test('mobile launcher folder browse admits only bounded GET /api/filesystem read
   assert(!await smoke.request(req(origin,'private=fixture','GET','?includeFiles=&path=forbidden')))
   assert(!await smoke.request(req(origin,'private=fixture','GET','?includeFiles=&path=synthetic&extra=1')))
   assert(!await workspacePolicy({origin,project}).request(req(origin,'private=fixture')))
+})
+test('typed folder navigation reads only the launcher root and exact fixture project',()=>{
+  const p=workspacePolicy({origin,project,typedFolder:true})
+  const read=(search,method='GET')=>p.allows(method,'/api/filesystem',null,{query:new URLSearchParams(search)})
+  const target=`includeFiles=&path=${encodeURIComponent(project)}`
+  assert(read('includeFiles='))
+  assert(read(target))
+  assert(!read(`${target}/other`))
+  assert(!read(`${target}&path=..`))
+  assert(!read(`${target}&includeFiles=true`))
+  assert(!read(target,'POST'))
+  assert(!p.allows('GET','/api/memory/settings'))
+})
+test('browsing without recents only reads the root and its synthetic child',()=>{
+  const policy=workspacePolicy({origin,project,browseFolder:true})
+  const read=query=>policy.allows('GET','/api/filesystem',null,{query:new URLSearchParams(query)})
+  assert(read('includeFiles='))
+  assert(read('includeFiles=&path=synthetic'))
+  for(const path of ['.','..','linked',project,'synthetic&path=other','synthetic&includeFiles=true'])
+    assert(!read(`includeFiles=&path=${path}`))
+  assert(!policy.allows('GET','/api/memory/settings'))
 })
 test('invalid admissions leave every workspace unowned; release requires its own claim',()=>{
   const p=workspacePolicy({origin,project}),input=creation('first')
@@ -184,7 +214,85 @@ test('Mission control is admitted only to the recorded lifecycle fixture target'
     assert(!p.allows('POST',path,{...intent,expectedRevision:0}))
   }
 })
+test('only the Missions fixture reads the two windows of Gamma task marks',async()=>{
+  const route='/api/workspaces/one/missions/panel-page'
+  const fixture=missionsFixture({project})
+  for(const missions of [false,true]){
+    const p=workspacePolicy({origin,project,missions}),input=creation('own')
+    const read=(window,missionID='gamma')=>p.allows('POST',route,{source:'task-marks',missionID,window})
+    assert(!read({offset:0}))
+    p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)
+    let order
+    for(const offset of [0,50]){
+      const window=offset?{offset,order:order??'a'.repeat(43)}:{offset}
+      assert.equal(read(window),missions)
+      if(!missions)continue
+      const request=()=>({postDataJSON:()=>({source:'task-marks',missionID:'gamma',window})})
+      assert(await fixture.route({request,fulfill:async({json})=>{
+        assert.equal(json.missionID,'gamma')
+        assert.equal(json.window.offset,offset)
+        assert.equal(json.page.total,offset?2:50)
+        order=json.window.order
+      }},route))
+    }
+    assert(!read({offset:0},'other'))
+    assert(!read({offset:100}))
+    assert(!read({offset:50}))
+    assert(!read({offset:0,extra:true}))
+  }
+})
 
+test('only the mobile conversation reads the linked session tail with the fixture page bounds',()=>{
+  const route='/workspaces/one/instance/api/session/ses_linked_next/message'
+  for(const [smoke,mobilePreferences,expected] of [[true,true,true],[true,false,false],[false,true,false]]){
+    const p=workspacePolicy({origin,project,smoke,mobilePreferences}),input=creation('own')
+    const read=(params='limit=12&order=desc',url=route)=>p.allows('GET',url,null,{query:new URLSearchParams(params)})
+    assert(!read())
+    p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)
+    assert.equal(read(),expected)
+    assert(!read('limit=13&order=desc'))
+    assert(!read('limit=12&order=asc'))
+    assert(!read('limit=12&order=desc&directory=other'))
+    assert(!read(undefined,route.replace('/one/','/other/')))
+    assert(!read(undefined,route.replace('ses_linked_next','ses_linked')))
+  }
+})
+test('mobile restart can read forms only on the owned pre-restart workspace',()=>{
+  const p=workspacePolicy({origin,project,smoke:true,mobilePreferences:true}),input=creation('own')
+  const route='/workspaces/one/instance/api/form'
+  p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)
+  assert(!p.allows('GET',route))
+  p.restarting.add('one')
+  assert(p.allows('GET',route))
+  assert(!p.allows('GET',route.replace('/one/','/other/')))
+  assert(!p.allows('GET',route,null,{query:new URLSearchParams({directory:project})}))
+  assert(!p.allows('POST',route))
+  p.restarting.clear()
+  assert(!p.allows('GET',route))
+})
+test('mobile menu instruction sync is scoped to the existing session and exact project',async()=>{
+  const voice='/workspaces/one/instance/api/experimental/session/ses_existing/instructions/entries/codenomad.voice-mode'
+  const placement=voice.replace('voice-mode','session-placement')
+  const query=new URLSearchParams({directory:project})
+  for(const menuPrompt of [undefined,'fixture prompt']){
+    const p=workspacePolicy({origin,project,smoke:true,mobilePreferences:true,menuPrompt}),input=creation('own')
+    const remove=(route=voice,params=query)=>p.allows('DELETE',route,null,{query:params})
+    assert(!remove())
+    p.allows('POST','/api/workspaces',input);p.admit(input,response('one','own'),origin)
+    assert.equal(remove(),!!menuPrompt)
+    assert(!remove(placement))
+    assert(!remove(voice.replace('/one/','/other/')))
+    assert(!remove(voice.replace('ses_existing','ses_another')))
+    assert(!remove(voice,new URLSearchParams({directory:'other'})))
+    assert(!remove(voice,new URLSearchParams({directory:project,extra:'1'})))
+    assert(!p.allows('DELETE',voice,{value:'unexpected'},{query}))
+    assert(!p.allows('PUT',voice,{value:'unexpected'},{query}))
+    assert(!p.allows('PUT',placement,{value:'unexpected'},{query}))
+    const req={url:()=>`${origin}${voice}?${query}`,method:()=> 'DELETE',allHeaders:async()=>({cookie:'fixture'}),
+      postDataBuffer:()=>Buffer.from('null'),postDataJSON:()=>null}
+    assert(!await p.request(req))
+  }
+})
 test('the mobile menu scene admits only its queued prompt, fixture file and history write',()=>{
   const menuPrompt='fixture prompt',p=workspacePolicy({origin,project,menuPrompt}),input=creation('own')
   const route='/workspaces/one/instance/api/session/ses_existing/prompt'

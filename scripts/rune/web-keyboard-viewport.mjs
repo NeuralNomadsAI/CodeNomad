@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {assertRenderedTextContrast, installTextContrast} from './text-contrast.mjs'
 import {installPngReader} from './png-pixels.mjs'
 
-export async function keyboardViewport(page, m, {kind, prefix, heading, headerHeight, panelPad, composerPad, field, workspaceId, imagePage, palette}) {
+export async function keyboardViewport(page, m, {kind, prefix, headerHeight, panelPad, composerPad, field, workspaceId, imagePage, palette, composer, model}) {
   assert(typeof workspaceId === 'string' && workspaceId.length > 0, `${kind}: explicit workspaceId required`)
   assert(imagePage && palette, `${kind}: imagePage and palette required for rendered button verification`)
   const mirror = page.locator('[data-rune-a11y]')
@@ -11,17 +11,17 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
   const landscape = original.width > original.height
   const shrink = landscape ? 145 : Math.min(330, original.height - 420)
   const short = {...original, height: original.height - shrink}
-  const composer = mirror.getByRole('group', {name: m['rune.prompt'], exact: true})
   const controls = button('transcriptFilters.title')
   const historyRegion = mirror.getByRole('region', {name: m['settings.voice.conversation.title'], exact: true})
-  const send = button('promptInput.overlay.send')
+  const send = composer.getByRole('button', {name: m['promptInput.overlay.send'], exact: true})
+  // Both the form and the composer use “Envoyer” in French.
+  const dockButton = key => button(key).and(page.locator(`:not([role=group][aria-label="${m['rune.prompt']}"] *)`))
   const actionKeys = kind === 'permission'
-    ? ['rune.allow_once', 'rune.allow_always', 'rune.reject']
+    ? ['permissionApproval.actions.allowOnce', 'permissionApproval.actions.deny']
     : ['formRequest.submit', 'formRequest.cancel']
-  const primary = button(actionKeys.at(-1))
-  const title = mirror.getByRole('heading', {name: heading, exact: true})
+  const primary = dockButton(actionKeys.at(-1))
   const newTab = button('instanceTabs.new.ariaLabel')
-  const interruptionLabel = kind === 'permission' ? m['rune.reason'] : 'Question field 0'
+  const interruptionLabel = kind === 'permission' ? m['permissionApproval.rejectReason.placeholder'] : 'Question field 0'
   const partialInput = kind === 'permission' ? 'Motif partiel — 日本語' : 'Réponse partielle — 🦀'
   const paint = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   const flushMirror = async () => {
@@ -37,15 +37,9 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
     await flushMirror()
   }
   const paneGeometry = async () => {
-    const head = await title.boundingBox()
     const tabBtn = await newTab.boundingBox()
-    const comp = await composer.boundingBox()
-    assert(head && tabBtn && comp)
-    const headerBottom = Math.max(head.y + head.height, tabBtn.y + tabBtn.height + headerHeight)
-    return {
-      x: comp.x + comp.width / 2,
-      top: headerBottom,
-    }
+    assert(tabBtn)
+    return {top: tabBtn.y + tabBtn.height + headerHeight}
   }
   const clippedBox = async locator => {
     await locator.waitFor({state: 'attached'})
@@ -83,7 +77,7 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
   const stackPoint = async () => {
     const {top} = await paneGeometry()
     const {height} = page.viewportSize()
-    for (const candidate of [button('rune.model'), primary, send, controls]) {
+    for (const candidate of [model, primary, send, controls]) {
       if (await candidate.count() === 0) continue
       const box = await candidate.boundingBox().catch(() => null)
       if (!box) continue
@@ -92,20 +86,26 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
       if (y1 >= y0) return {x: box.x + box.width / 2, y: (y0 + y1) / 2}
     }
     const comp = await composer.boundingBox()
-    const model = await button('rune.model').count() > 0 ? await button('rune.model').boundingBox().catch(() => null) : null
-    if (comp && model) {
-      const agentTop = model.y - panelPad
+    const history = await historyRegion.boundingBox()
+    if (comp && history) {
+      // The dock gutter scrolls the outer stack even when only the interruption body is visible.
+      const agentTop = history.y + history.height
       const y0 = Math.max(top + 2, agentTop + 2)
-      const y1 = height - 2
-      if (y1 >= y0) return {x: comp.x + 4, y: (y0 + y1) / 2}
+      const y1 = Math.min(height, comp.y) - 2
+      if (y1 >= y0) return {x: comp.x + panelPad, y: (y0 + y1) / 2}
     }
     assert.fail(`No non-history chrome handle inside session-stack [${top}, ${height}]`)
   }
   const wheelStack = async deltaY => {
     const pt = await stackPoint()
+    const before = await composer.boundingBox()
     await page.mouse.move(pt.x, pt.y)
     await page.mouse.wheel(0, deltaY)
     await flushMirror()
+    // A scroll can reach the canvas before the deferred accessibility bounds.
+    for (const end = Date.now() + 1000; Date.now() < end && Math.abs((await composer.boundingBox()).y - before.y) < 0.5;) {
+      await page.waitForTimeout(50)
+    }
   }
   const reveal = async locator => {
     const initial = await clippedBox(locator)
@@ -255,10 +255,11 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
       const r = el.getBoundingClientRect()
       return {x: r.x, y: r.y, width: r.width, height: r.height}
     })
-    const modelBox = await button('rune.model').boundingBox().catch(() => null)
-    const editorTop = fieldBox ? fieldBox.y + composerPad : null
+    const modelBox = await model.boundingBox()
+    // The editor fills the slot between the top border and the footer divider.
+    const editorTop = fieldBox ? fieldBox.y + 2 : null
     const footerTop = firstFooterTop ?? sendBox?.y ?? null
-    const editorBottom = footerTop !== null ? footerTop - panelPad : null
+    const editorBottom = footerTop !== null ? footerTop - 2 : null
     return {paneTop, height, fieldBox, sendBox, firstFooterTop, caretBox, modelBox, editorTop, editorBottom}
   }
   const assertComposerVisibleInViewport = async before => {
@@ -369,8 +370,8 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
   }
   const sessionId = kind === 'permission' ? 'ses_existing' : 'ses_another'
   const toggleModelPicker = async () => {
-    const modelOption = mirror.getByRole('button', {name: 'fixture · Fixture', exact: true})
-    const modelBox = await reveal(button('rune.model'))
+    const modelOption = mirror.getByRole('option', {name: 'Fixture', exact: true})
+    const modelBox = await reveal(model)
     const refreshDone = page.waitForResponse(res => res.request().method() === 'GET'
       && new URL(res.url()).pathname === `/workspaces/${workspaceId}/instance/api/session/${sessionId}/form`
       && res.ok())
@@ -378,7 +379,7 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
     await modelOption.waitFor({state: 'attached'})
     await refreshDone
     await flushMirror()
-    const modelBoxClose = await reveal(button('rune.model'))
+    const modelBoxClose = await reveal(model)
     await page.mouse.click(modelBoxClose.center.x, modelBoxClose.center.y)
     await modelOption.waitFor({state: 'detached'})
     await flushMirror()
@@ -401,6 +402,7 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
   }
 
   await primary.waitFor({state: 'attached'})
+  if (kind === 'permission') assert.equal(await button('permissionApproval.actions.alwaysAllow').count(), 0, 'This permission has no save rule')
   assert.equal(await button('interruption.previous').count(), 0, 'Single pending request must hide Previous navigation')
   assert.equal(await button('interruption.next').count(), 0, 'Single pending request must hide Next navigation')
 
@@ -448,9 +450,12 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
     await page.mouse.move(0, 0)
     await paint()
     const png = await page.screenshot()
-    await assertRenderedTextContrast(imagePage, png, [{name, rect: box.rect, surface: 'surface-control', inset: 2}], palette)
+    const isSend = name === 'promptInput.overlay.send'
+    const surface = isSend || name === actionKeys[0] ? 'accent-primary' : 'surface-control'
+    const text = isSend ? 'text-inverted' : name === actionKeys[0] ? 'text-on-accent' : 'text-primary'
+    await assertRenderedTextContrast(imagePage, png, [{name, rect: box.rect, surface, text, inset: 2}], palette)
     await installPngReader(imagePage)
-    const edges = await imagePage.evaluate(async ({source, rect, fillHex, textHex}) => {
+    const edges = await imagePage.evaluate(async ({source, rect, fillHex, textHex, isSend}) => {
       const [image] = await globalThis.__codenomadReadPngs([source])
       const target = [1, 3, 5].map(i => parseInt(fillHex.slice(i, i + 2), 16))
       const {matches: matchesInk} = globalThis.__codenomadTextContrast(fillHex, textHex)
@@ -489,12 +494,15 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
       const leftPad = Number.isFinite(minInkX) ? minInkX - rx : -1
       const rightPad = Number.isFinite(maxInkX) ? (rx + rw) - (maxInkX + 1) : -1
       const inkSpan = Number.isFinite(minInkX) ? (maxInkX - minInkX + 1) : 0
-      const spanOk = leftPad >= 3 && rightPad >= 3 && Math.abs(leftPad - rightPad) <= 8 && inkSpan >= Math.max(8, rw - 32)
+      // Send is a centered 13px play icon; its triangle spans 14/24 of the viewBox.
+      const spanOk = isSend
+        ? inkSpan >= 6 && inkSpan <= 8 && Math.abs(leftPad - rightPad) <= 3
+        : leftPad >= 3 && rightPad >= 3 && Math.abs(leftPad - rightPad) <= 8 && inkSpan >= Math.max(8, rw - 32)
       return {
         ok: top >= 0.8 && bottom >= 0.8 && left >= 0.8 && right >= 0.8 && spanOk,
         top, bottom, left, right, leftPad, rightPad, inkSpan, rect,
       }
-    }, {source: `data:image/png;base64,${png.toString('base64')}`, rect: box.rect, fillHex: palette['surface-control'], textHex: palette['text-primary']})
+    }, {source: `data:image/png;base64,${png.toString('base64')}`, rect: box.rect, fillHex: palette[surface], textHex: palette[text], isSend})
     assert(edges.ok, `${kind}: ${name} rendered canvas edges or label span clipped/mismatched: ${JSON.stringify(edges)}`)
   }
 
@@ -502,7 +510,7 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
   // inside their parent container bounds, AND painted unclipped on the real Rune canvas.
   const actions = {}
   for (const key of actionKeys) {
-    const box = await reveal(button(key))
+    const box = await reveal(dockButton(key))
     const historyBox = await historyRegion.boundingBox()
     const compBox = await composer.boundingBox()
     assert(historyBox && compBox, `${kind}: missing history/composer bounds for ${key}`)
@@ -563,7 +571,7 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
     page.mouse.click(actionBox.center.x, actionBox.center.y),
   ])
   assert.equal(replyResponse.status(), 200)
-  for (const key of actionKeys) await button(key).waitFor({state: 'detached'})
+  for (const key of actionKeys) await dockButton(key).waitFor({state: 'detached'})
   const dockCopy = kind === 'permission' ? 'Approve synthetic edit' : 'Synthetic keyboard question'
   await mirror.getByText(dockCopy, {exact: false}).waitFor({state: 'detached'})
   // Prove the model button is genuinely interactive in the Rune scene after dock dismissal (DOM mirror omits disabled state).

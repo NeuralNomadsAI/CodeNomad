@@ -1,6 +1,45 @@
 import assert from "node:assert/strict"
 import { locationKey } from "./native-scale-events.mjs"
 
+export function distribution(values) {
+  const sorted = [...values].sort((a, b) => a - b)
+  const at = p => sorted.length ? Math.round(sorted[Math.ceil(sorted.length * p) - 1] * 10) / 10 : null
+  return { count: values.length, p50: at(0.5), p95: at(0.95), max: at(1) }
+}
+
+export function activeStageSummary(waves) {
+  const rows = waves.flatMap(({ before, after }) => {
+    assert(after.startsWith(before), "Active stage trace was truncated during measurement")
+    return [...after.slice(before.length).matchAll(/active-page step=([\w-]+) elapsed-ms=(\d+)/g)]
+  })
+  const stages = Map.groupBy(rows, row => row[1])
+  return Object.fromEntries([...stages].map(([stage, rows]) => [stage, distribution(rows.map(row => Number(row[2])))]))
+}
+
+export function measurement(report) {
+  const started = performance.now()
+  const routes = new Map()
+  const elapsed = () => Math.round(performance.now() - started)
+  const fail = (name, detail) => report.failures.push({ atMs: elapsed(), name, ...detail })
+  return {
+    elapsed, fail,
+    record(name, status, ms, phase, inFlight) {
+      report.samples.push({ name, phase, status, ms, inFlight })
+      if (phase === "warmup") return
+      if (!routes.has(name)) routes.set(name, new Map())
+      const groups = routes.get(name)
+      if (!groups.has(inFlight)) groups.set(inFlight, { statuses: {}, ms: [], okMs: [] })
+      const row = groups.get(inFlight)
+      row.statuses[status] = (row.statuses[status] ?? 0) + 1
+      row.ms.push(ms)
+      if (typeof status === "number" && status >= 200 && status < 300) row.okMs.push(ms)
+    },
+    summary: () => Object.fromEntries([...routes].sort().map(([name, groups]) =>
+      [name, Object.fromEntries([...groups].map(([inFlight, row]) =>
+        [inFlight, { statuses: row.statuses, ms: distribution(row.ms), okMs: distribution(row.okMs) }]))])),
+  }
+}
+
 export function assertCursor(cursor) {
   assert(typeof cursor === "string" && cursor.length > 0, "Expected a continuation cursor")
 }

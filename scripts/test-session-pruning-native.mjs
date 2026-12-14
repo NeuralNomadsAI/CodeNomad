@@ -6,6 +6,7 @@ import { createHash } from "node:crypto"
 import { createServer } from "node:http"
 import { mkdir, writeFile } from "node:fs/promises"
 import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
+import { initScenarioRepository } from "./fixtures/scenario-repository.mjs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -15,6 +16,7 @@ import { OpenCode } from "@opencode/client"
 import { createNativeFixtureReporter } from "./native-fixture-diagnostics.mjs"
 import { fixtureEnvironment } from "./native-product-fixture.mjs"
 import { waitNativePruningPlugin } from "./native-pruning-ready.mjs"
+import { openStoppedPruningDatabase, pruningRpcWithdrawn } from "./native-pruning-checks.mjs"
 
 const cli = process.argv[2]
 if (!cli || !path.isAbsolute(cli)) throw new Error("Pass an absolute path to the CLI executable to test in isolation")
@@ -32,6 +34,9 @@ await mkdir(temporaryRoot, { recursive: true })
 // plugin-source filter compares those to its configured roots lexically.
 // Give the isolated daemon one canonical namespace before it starts watching.
 const root = temporaryFixtureRoot(path.join(temporaryRoot, "codenomad-pruning-native-"))
+await initScenarioRepository(root, root)
+// Keep the daemon's own profile, snapshot store and nested history checkout out of project snapshots.
+await writeFile(path.join(root, ".gitignore"), "/*\n!/permission-fixture.txt\n")
 let output = ""
 const diagnostics = createNativeFixtureReporter(root, () => output)
 const env = await fixtureEnvironment(root, {
@@ -127,7 +132,9 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
   experimental: { media_blob: true, part_rows: splitParts, sqlite_fts: searchIndex },
 })
 function start() {
-  const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--log-level", "debug", "--print-logs"], { cwd: root, fixtureRoot: root, env, windowsHide: true })
+  const child = spawn(cli, ["serve", "--hostname", "127.0.0.1", "--port", "0", "--log-level", "debug", "--print-logs"], {
+    cwd: root, fixtureRoot: root, privateGitRoot: true, env, windowsHide: true,
+  })
   const stopped = new Promise(resolve => child.once("close", resolve))
   child.stdout.on("data", data => { output += data })
   child.stderr.on("data", data => { output += data })
@@ -216,7 +223,7 @@ try {
   const { testSessionHistoryNative } = await import("./test-session-history-native.mjs")
   const historyDirectory = path.join(root, "history-project")
   await mkdir(historyDirectory)
-  execFileSync("git", ["init", historyDirectory], { stdio: "pipe", env, windowsHide: true })
+  await initScenarioRepository(root, historyDirectory)
   const historyLocation = { directory: historyDirectory }
   await testSessionHistoryNative({ client, location: historyLocation, locationOptions: locationRequestOptions(historyLocation), template: target, ready })
   const { testSessionNavigationNative } = await import("./test-session-navigation-native.mjs")
@@ -322,7 +329,7 @@ try {
   if (mixed) {
     // An older writer can append an inline tail beside split parts. Only this
     // stopped, fixture-owned DB is edited to reproduce that native storage shape.
-    const stoppedDB = new DatabaseSync(env.OPENCODE_DB)
+    const stoppedDB = await openStoppedPruningDatabase(() => new DatabaseSync(env.OPENCODE_DB))
     try { stoppedDB.prepare("UPDATE session_message SET data=json_set(data,'$.content',json(?)) WHERE session_id=? AND id=?")
       .run(JSON.stringify([mixed.content.at(-1)]), mixed.sessionID, mixed.messageID) } finally { stoppedDB.close() }
     const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT)
@@ -353,26 +360,22 @@ try {
   console.log("PASS: the Images conversation is found again after a daemon restart")
   if (bundled) {
     const preview = () => restarted.rpc.call({ rpcID: "codenomad.session-pruning", method: "preview", location, input: { sessionID: session.id, messageID: target.id } }, locationOptions)
+    const withdrawn = () => pruningRpcWithdrawn(preview)
     await preview()
     const closeSecond = await openPresence()
     await closePresence()
     await delay(2_200)
     await preview() // Another CodeNomad backend keeps RPC registered.
     await closeSecond()
-    await until(async () => {
-      try { await preview(); return false } catch (error) {
-        assert.match(JSON.stringify(error), /rpc|not.found/i)
-        return true
-      }
-    })
+    await until(withdrawn)
     closePresence = await openPresence()
-    await until(async () => { try { await preview(); return true } catch { return false } })
+    await until(async () => !(await withdrawn()))
     await closePresence()
     const { writeFile, rm } = await import("node:fs/promises")
     const crashLease = path.join(root, "codenomad", "codenomad", "presence", "dead.lease")
     await writeFile(crashLease, "") // A crashed backend leaves a lease with no heartbeat.
     await preview()
-    await until(async () => { try { await preview(); return false } catch { return true } })
+    await until(withdrawn)
     await rm(crashLease)
     assert.deepEqual((await restarted.session.message.get({ sessionID: session.id, messageID: target.id })).content, [])
     console.log("PASS: shipped bundle, automatic discovery, multiple backends, final close disposes RPC, reopening restores RPC")

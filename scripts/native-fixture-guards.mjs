@@ -25,10 +25,10 @@ export function spawnFixtureChild(command, args, options) {
   if (options?.shell || options?.windowsVerbatimArguments || options?.stdio?.includes("ipc")) {
     throw new Error("The fixture launcher accepts executable arguments and standard streams only")
   }
-  const { fixtureRoot, noGit, ...childOptions } = options ?? {}
+  const { fixtureRoot, noGit, privateGitRoot, ...childOptions } = options ?? {}
   const isDaemon = args[0] === "serve" && args.some(arg => arg === "--hostname" || arg.startsWith("--hostname="))
   const supplied = isDaemon
-    ? prepareFixtureDaemonEnvironment(command, options?.cwd, options?.env, fixtureRoot, { noGit })
+    ? prepareFixtureDaemonEnvironment(command, options?.cwd, options?.env, fixtureRoot, { noGit, privateGitRoot })
     : options?.env ?? process.env
   const env = { ...supplied, CODENOMAD_FIXTURE_PARENT_PID: String(process.pid) }
   const stripBunBeBun = target => {

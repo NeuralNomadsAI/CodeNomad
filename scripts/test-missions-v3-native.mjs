@@ -7,16 +7,14 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { DatabaseSync } from "node:sqlite"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
-import { OpenCode } from "@opencode/client"
-import { Service } from "@opencode/client/service"
 import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
-import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
+import { assertRevisionConflict, finishMissionProbe, startMissionDaemon } from "./native-mission-probes.mjs"
 
 const cli = process.argv[2]
 assert(cli && path.isAbsolute(cli), "Pass absolute OpenCode CLI path")
@@ -63,36 +61,7 @@ env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
 })
 
 async function startDaemon(label, cwd = projectDir) {
-  let output = "", spawnError
-  const child = spawnFixtureChild(cli, ["serve", "--service", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"], {
-    cwd,
-    env,
-    fixtureRoot: root,
-    windowsHide: true,
-  })
-  const stopped = new Promise(resolve => child.once("close", resolve))
-  child.on("error", err => { spawnError = err })
-  child.stdout.on("data", d => { output += d })
-  child.stderr.on("data", d => { output += d })
-  const deadline = Date.now() + 30_000
-  while (!/http:\/\/127\.0\.0\.1:\d+/.test(output)) {
-    if (spawnError) throw spawnError
-    if (child.exitCode !== null || Date.now() > deadline) throw new Error(`${label} failed:\n${output.slice(-2000)}`)
-    await delay(25)
-  }
-  const file = path.join(env.XDG_STATE_HOME, "opencode/service.json")
-  const pid = await fixtureChildPid(child)
-  assert(Number.isSafeInteger(pid), `${label} did not report its PID`)
-  let endpoint
-  while (!endpoint && Date.now() < deadline) {
-    try {
-      if (JSON.parse(await readFile(file, "utf8")).pid === pid) endpoint = await Service.discover({ file })
-    } catch {}
-    if (!endpoint) await delay(25)
-  }
-  assert(endpoint, `${label} did not register isolated service.json`)
-  const headers = Service.headers(endpoint)
-  const client = OpenCode.make({ baseUrl: endpoint.url, headers })
+  const { endpoint, headers, client, stop } = await startMissionDaemon({ cli, root, env, cwd, label })
   const rpc = async (method, input = {}) => {
     const url = new URL(`/api/rpc/codenomad.missions/${method}`, endpoint.url)
     url.searchParams.set("location[directory]", cwd)
@@ -109,11 +78,11 @@ async function startDaemon(label, cwd = projectDir) {
     assert(response.ok, `OpenAPI response: ${response.status}`)
     return response.json()
   }
-  return { child, stopped, client, rpc, openapi, stop: async () => { await stopFixtureChild(child, stopped) } }
+  return { client, rpc, openapi, stop }
 }
 
 const location = { directory: projectDir }
-let daemon
+let daemon, failure
 try {
   // Boot 1: initialize schema and resolve exact projectID + canonical, then seed legacy v2 kv rows.
   daemon = await startDaemon("boot-1")
@@ -333,7 +302,7 @@ try {
     expectedRevision: childMission.revision,
     notes: "Stale write",
   })
-  assert(staleRes.status >= 400 || staleRes.body?.error, "Stale revision must be rejected")
+  assertRevisionConflict(staleRes)
 
   // 6. Cascading pause -> stop -> delete on root cascades to child sub-Mission.
   const pauseRes = await daemon.rpc("control", { missionID: rootMission.id, action: "pause" })
@@ -349,6 +318,9 @@ try {
   const afterDel = await daemon.rpc("list", {})
   assert(!afterDel.body.output.missions.some(m => m.mission.id === rootMission.id || m.mission.id === childMission.id))
   console.log("PASS: cascading control + delete verified in real OpenCode")
+} catch (error) {
+  failure = error
+  throw error
 } finally {
-  if (daemon) await daemon.stop().catch(() => {})
+  await finishMissionProbe(daemon, failure)
 }

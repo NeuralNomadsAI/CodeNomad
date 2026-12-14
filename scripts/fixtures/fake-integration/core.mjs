@@ -166,6 +166,7 @@ export function createOfferRegistry({ protocol = 1, now = Date.now, hello = endp
       return { outcome: "accepted" }
     },
     withdraw(raw) {
+      sweep()
       if (!isObject(raw) || !hasOnly(raw, ["offer_key", "token"]) || !isText(raw.offer_key, OFFER_KEY, 64) || !isText(raw.token, TOKEN, 64)) return { outcome: "none" }
       const offer = byKey(raw.offer_key)
       if (!offer || !sameSecret(offer.token, raw.token)) return { outcome: "none" }
@@ -194,6 +195,7 @@ export function createOfferRegistry({ protocol = 1, now = Date.now, hello = endp
       return { outcome: "attached" }
     },
     detach(sessionID) {
+      sweep()
       if (!isText(sessionID, SESSION_ID, 128) || !bindings.delete(sessionID)) return { outcome: "none" }
       revision++
       for (const listener of listeners) listener("status")

@@ -8,10 +8,12 @@ import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugi
 const root = fileURLToPath(new URL("..", import.meta.url))
 const source = "packages/opencode-plugins/src/opencode/session-pruning/history-ranked-store.ts"
 const baseline = process.argv[2] ?? "HEAD"
+const rows = Number(process.env.RANKED_BENCHMARK_ROWS ?? 40_000)
+if (!Number.isSafeInteger(rows) || rows < 1) throw new Error("RANKED_BENCHMARK_ROWS must be a positive integer")
 // A revision older than the plugin workspace keeps the file under packages/server.
 const showAt = (revision, file) => { try { return execFileSync("git", ["show", `${revision}:${file}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) } catch { return execFileSync("git", ["show", `${revision}:${file.replace("packages/opencode-plugins/", "packages/server/")}`], { cwd: root, encoding: "utf8" }) } }
 const { rankedBenchmarkDatabase, instrumentRankedScan } = await import("../packages/opencode-plugins/src/opencode/session-pruning/history-ranked-benchmark-fixture.ts")
-const db = rankedBenchmarkDatabase(Number(process.env.RANKED_BENCHMARK_ROWS ?? 40_000))
+const db = rankedBenchmarkDatabase(rows)
 try {
   for (const [name, contents] of [[baseline, showAt(baseline, source)],
     ["working tree", readFileSync(resolve(root, source), "utf8")]]) {

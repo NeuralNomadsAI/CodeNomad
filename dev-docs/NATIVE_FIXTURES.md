@@ -6,6 +6,12 @@ start their own service with `fixtureEnvironment`. `withProductRuntime` provides
 an allowlisted environment (`fixtureEnvironment`) that every fixture-owned child also receives, and enables only
 its loopback synthetic model provider.
 
+The pruning fixture initializes a Git checkout at its private root and a separate nested
+history project. With `privateGitRoot: true`, each daemon launch verifies Git's worktree,
+Git directory and common directory under the standard discovery ceiling before removing
+`GIT_CEILING_DIRECTORIES` for that daemon: ranked search requires unmodified discovery.
+Setup tools and other fixtures keep the ceiling at the private root's parent.
+
 Plugin-dependent native checks establish the named plugin's readiness in each newly
 admitted Location (its active state, or its own status RPC) before their first RPC.
 

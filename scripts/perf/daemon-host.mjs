@@ -10,6 +10,7 @@ import { launchFixture } from "../../packages/rune-app/fixtures/fixture-host.mjs
 import { assertNoSystemOpenCodeConfig, attestNative } from "../../packages/rune-app/fixtures/live-access.mjs"
 import {createAttestedRelay,fixtureFetch,redactSecrets,RELAY_PLACEHOLDER_PASSWORD,resolveLocalExecutable} from "../native-fixture-http.mjs"
 import { privatePath } from "./isolation.mjs"
+import { liveChunk, words } from "./bench-stream.mjs"
 import { json, now, sleep } from "./lib.mjs"
 
 export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnabled = false} = {}) {
@@ -39,7 +40,6 @@ export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnable
 
   const markers = new Map(), liveToolTurns = new Set()
   let batch
-  const words = ["alpha beta gamma delta epsilon", "render store event frame patch", "eta theta iota kappa lambda"]
   let providerError
   const provider = createServer(async (req, res) => {
     try {
@@ -76,11 +76,9 @@ export async function withDaemon(cli, root, chunks, run, {pruning: pruningEnable
         await batch.start
         send({ role: "assistant", content: "" })
         for (let i = 0; i < chunks && !res.destroyed; i++) {
-          let text = (i % 40 === 0 ? `\n\n### Part ${i / 40}\n\n` : " ") + words[i % words.length]
-          if (i % 60 === 30) text += `\n\n\`\`\`ts\nfunction f${i}() { return ${i} }\n\`\`\`\n\n`
-          const marker = i % 8 === 0 ? `MK${code}${pass.padStart(2, "0")}${String(i).padStart(4, "0")}K` : undefined
+          const { marker, content } = liveChunk(i, code, pass)
           if (marker) markers.set(marker, now())
-          send({ content: marker ? `${text} ${marker} ` : text })
+          send({ content })
           await sleep(15)
         }
         send({}, "stop")

@@ -74,7 +74,7 @@ New Missions with a new conversation continue while tasks advance, without a rou
 
 ## Scheduling {#daily-schedules}
 
-A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, and **Launched passages**. **Past runs** shows the date and outcome of up to 20 past launches. With **Start automatically** off, it is created paused. **Edit selected mission** opens an inline editor; the next launch uses the saved changes. **Delete selected mission…** removes its scheduling first. ⏸ in the toolbar pauses it whole, the launch under way and its scheduling, and ▶ resumes both. The ■ button is **Stop mission permanently** during a passage and **Stop scheduling permanently** between passages.
+A Mission with a repeating schedule or an event stays one row in the list: each launch replaces the previous one in the same coordinator conversation, and waits while the previous launch is still active. Its detail shows **Launch when**, **Desired state**, the next wake or check, and **Launched passages**. **Past runs** shows the date and outcome of up to 20 past launches. With **Start automatically** off, it is created paused. **Edit selected mission** opens an inline editor; the next launch uses the saved changes. **Delete selected mission…** removes its scheduling first. Use the [toolbar controls](#controls-recovery) to pause, resume or stop the Mission.
 
 ### Criteria {#native-scheduling}
 
@@ -131,7 +131,7 @@ The flag shows the Mission's state; its chevron carries its tasks' attention sta
 | --- | --- |
 | Red | An open question or permission needs your answer. Select the asking Mission or task to open the interruption dock. |
 | Yellow | Native work was observed running. |
-| Orange pause symbol | Paused: nothing continues or launches until you resume it. |
+| Orange pause symbol | Paused until you resume the Mission. |
 | Orange warning triangle | Interrupted, with an action to continue. |
 | Green | A Mission, task or successful scheduled run awaits review in this window. |
 | Accent hourglass | **Waiting for scheduled run**: the next wake is confirmed. The accent follows your palette. |
@@ -168,7 +168,11 @@ A running one-time Mission keeps assigning its tasks and delivering their report
 
 ## Pause, Stop and unconfirmed actions {#controls-recovery}
 
-One-time **Pause** lets current steps finish without starting new work. **Interrupt now** requests immediate interruption. **Stop mission permanently** is terminal for the selected run and asks for confirmation. During an active scheduled passage, it stops that passage and leaves future launches enabled if the schedule is running. Between passages, **Stop scheduling permanently** opens a separate confirmation; confirming removes the schedule and leaves the Mission in the list. Pausing a schedule holds future launches and requests interruption of its current passage. Tool effects may continue after an interruption; inspect partial results.
+⏸ **Pause** lets active conversations finish their current steps. New work and scheduled launches wait until you choose ▶ **Resume**. **Interrupt now** requests immediate interruption. Tool effects may continue after an interruption; inspect partial results.
+
+■ **Stop mission permanently** ends the current run and marks the Mission as **Stopped** after confirmation. During a scheduled passage, it also removes active schedules, cancelling future launches.
+
+Between passages, ■ **Stop scheduling permanently** asks for confirmation, then removes the schedule and keeps the Mission in the list.
 
 Keep an unconfirmed action's original request: while a native schedule or editor view is open, CodeNomad rereads it automatically until it settles and automatically retries only an exact recorded partial preparation. Use **Check status** for one-time Mission controls, and **Refresh mission map** for ordinary one-time creation when offered; do not create a replacement to bypass uncertainty.
 

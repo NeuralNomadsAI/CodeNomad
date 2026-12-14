@@ -7,7 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { createInterface } from "node:readline"
 import { promisify } from "node:util"
-import { captureFixtureOutput, launchRustFixture, onFixtureSignal, rustOrigin, signInFixture } from "../packages/rune-app/fixtures/fixture-host.mjs"
+import { captureFixtureOutput, launchRustFixture, onFixtureSignal, rustOrigin, signInFixture, until } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createAttestedRelay, fixtureTarget, isLocalAbsolutePath, RELAY_PLACEHOLDER_PASSWORD, resolveLocalExecutable, stripFixtureServerSecrets } from "./native-fixture-http.mjs"
 import { assertFixtureRegistry } from "./native-fixture-environment.mjs"
 import { withProductRuntime, writeFixtureServiceRegistration } from "./native-product-fixture.mjs"
@@ -29,6 +29,17 @@ async function settleCleanup(tasks) {
   const errors = results.filter(result => result.status === "rejected").map(result => result.reason)
   if (errors.length === 1) throw errors[0]
   if (errors.length > 1) throw new AggregateError(errors, "Rust fixture cleanup failed")
+}
+
+export function primaryFixture(fixture, backend) {
+  if (!backend) return fixture
+  // Callers can destructure methods before a restart and read process state afterwards.
+  for (const [key, value] of Object.entries(backend)) {
+    if (typeof value === "function") fixture[key] = (...args) => backend[key](...args)
+    else Object.defineProperty(fixture, key, { enumerable: true, get: () => backend[key] })
+  }
+  fixture.restartServer = async () => { backend = await backend.restart() }
+  return fixture
 }
 
 /** Provisioning uses the Rust server's normal installer against the daemon's private config. */
@@ -286,25 +297,15 @@ export async function withCodenomadRs({
         callback = Promise.resolve().then(() => beforeServer({ client, root, signal }))
         await callback
       }
-      let backend = deferBackend ? undefined : await startBackend()
-      const primary = backend && {
-        ...backend,
-        fetch: (...args) => backend.fetch(...args),
-        openWorkspace: (...args) => backend.openWorkspace(...args),
-        subscribeEvents: (...args) => backend.subscribeEvents(...args),
-        countRouteTrace: label => backend.countRouteTrace(label),
-        stopServer: () => backend.stopServer(),
-        ...(routeTrace ? { serverStdout: () => backend.serverStdout() } : {}),
-        async restartServer() { backend = await backend.restart() },
-      }
+      const backend = deferBackend ? undefined : await startBackend()
       const git = async (directory, ...args) => {
         const { stdout } = await execFileAsync("git", ["-c", "core.hooksPath=", ...args], {
           cwd: fixturePath(root, directory), env, windowsHide: true, timeout: 15_000, signal: lifetime.signal,
         })
         return stdout.trim()
       }
-      callback = Promise.resolve().then(() => run({
-        ...primary, root, fetchNative(route, init = {}) {
+      const fixture = primaryFixture({
+        root, fetchNative(route, init = {}) {
           const target = fixtureTarget(route, connection.endpoint.url)
           assert(target, "Expected a path on the owned OpenCode origin")
           const headers = new Headers(connection.headers)
@@ -319,8 +320,18 @@ export async function withCodenomadRs({
           return { url, password }
         }, env: stripFixtureServerSecrets(env), daemonLog, client, requests, providerRequests, requestKind,
         startBackend, git, signal: lifetime.signal,
+        async waitForFixtureProvider(location) {
+          // The native catalogue can expose built-in defaults before the workspace providers.
+          const timeout = 15_000
+          const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(timeout)])
+          await until(async () => {
+            const { data } = await client.provider.list({ location }, { signal })
+            return data.some(provider => provider.id === "fixture" && provider.settings?.baseURL === `${quotaOrigin}v1`)
+          }, "native fixture provider on loopback", timeout, signal)
+        },
         outputFiles: () => [...daemonOutputFiles, ...backendOutputs.flatMap(output => output.files)],
-      }))
+      }, backend)
+      callback = Promise.resolve().then(() => run(fixture))
       return await Promise.race([eventsFailed, callback])
     } finally {
       lifetime.abort()

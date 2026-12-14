@@ -84,10 +84,14 @@ export async function checkLifecycle(page,messages,calls){
       const anchorY=viewport.height/2
       await page.mouse.move(anchorX,anchorY)
       for(let step=0;step<24&&!visible(box);step++){
-        const delta=box.y+box.height>viewport.height-24?360:-360
+        const delta=box.y+box.height/2-anchorY
         await page.mouse.wheel(0,delta)
-        // Rune throttles scroll-only a11y mirror sync to 150 ms; wait past it before reading rect.
-        await page.waitForTimeout(200)
+        // Wait for the throttled mirror to publish this wheel movement before correcting it.
+        await target.evaluate((el,y)=>new Promise(resolve=>{
+          const end=performance.now()+1000
+          const moved=()=>el.getBoundingClientRect().y!==y||performance.now()>=end?resolve():requestAnimationFrame(moved)
+          moved()
+        }),box.y)
         box=await locate(target)
       }
       await page.waitForTimeout(200)
@@ -119,7 +123,13 @@ export async function checkLifecycle(page,messages,calls){
   const pause='missionsPanel.action.pause'
   const resume='missionsPanel.action.resume'
   const check='missionsPanel.action.checkStatus'
-  const replay='missions.control.refreshResend'
+  const actions=button('messageItem.actions.more',page.getByRole('region',{name:messages['instanceShell.rightPanel.tabs.missions'],exact:true}))
+  const replay=page.getByRole('menuitem',{name:messages['missions.control.refreshResend'],exact:true})
+  const openActions=async()=>{
+    await enabled(button(check))
+    await actions.click({force:true})
+    await page.getByRole('menu').waitFor()
+  }
   const stop='missions.control.run.stop'
   const dialog=page.getByRole('alertdialog',{name:messages['missions.control.run.stopConfirm'],exact:true})
   assert.equal(calls.length,0)
@@ -132,16 +142,20 @@ export async function checkLifecycle(page,messages,calls){
   await button(check).waitFor()
   assert(await button(check).evaluate((node, old)=>node===old,primary),'Primary action keeps its DOM node')
   assert.equal(calls.length,1)
-  assert.equal(await button(replay).count(),0,'No replay without a read')
+  await openActions()
+  assert.equal(await replay.count(),0,'No replay without a read')
+  await page.keyboard.press('Escape')
+  await page.getByRole('menu').waitFor({state:'detached'})
   await act(check)
-  await button(replay).waitFor()
+  await openActions()
+  await replay.waitFor()
   assert.equal(calls.length,1,'Check status is read-only')
-  await act(replay)
+  await replay.click({force:true})
   await button(resume).waitFor()
   await act(resume)
   await button(check).waitFor()
   await enabled(button(check))
-  const receipts=page.getByRole('button',{name:'control.receipts (2)',exact:true})
+  const receipts=page.getByRole('button',{name:messages['missionsPanel.pages.controlReceipts']+' (2)',exact:true})
   await press(receipts)
   const unknown=page.getByRole('button',{name:`ses-unknown · ${messages['missions.control.activity.state.unknown']}`,exact:true})
   await press(unknown)
@@ -150,7 +164,7 @@ export async function checkLifecycle(page,messages,calls){
   await press(recorded)
   await page.getByText(/"id":"inb-recorded"/).waitFor()
   await page.getByText(/"acknowledgementState":"unknown"/).waitFor({state:'detached'})
-  await press(page.getByRole('button',{name:'control.pending (51)',exact:true}))
+  await press(page.getByRole('button',{name:messages['missionsPanel.pages.controlPending']+' (51)',exact:true}))
   await page.getByText('ses-pending-1',{exact:true}).waitFor()
   const fields = page.getByRole('region',{name:messages['missionsPanel.pages.fields'],exact:true})
   await press(fields.getByRole('button',{name:messages['missionsPanel.pages.more'],exact:true}))
@@ -167,9 +181,13 @@ export async function checkLifecycle(page,messages,calls){
   await dialog.waitFor({state:'detached'})
   await page.getByText(messages['missions.control.run.error'],{exact:true}).waitFor()
   await act(check)
-  await button(replay).waitFor()
+  await openActions()
+  await replay.waitFor()
   assert.equal(calls.length,4,'Reconciliation never sends Stop')
-  await act(replay)
+  await Promise.all([
+    page.waitForResponse(r=>r.ok()&&r.url().endsWith('/missions/gamma/control')&&r.request().postDataJSON().action==='stop'),
+    replay.click({force:true}),
+  ])
   await button(check).waitFor({state:'detached'})
   assert.deepEqual(calls.map(input=>input.action),['pause','pause','start','stop','stop'])
 }

@@ -681,8 +681,10 @@ test("the build CLI accepts --release and fails on invalid release data", async 
   const html = await readFile(join(output, "en/install.html"), "utf8")
   assert.ok(html.includes(`href="${releaseFixture.assets["rune-linux-x64"].url}"`))
   const broken = join(await temporary(ctx), "release.json")
-  await writeFile(broken, JSON.stringify({ ...releaseFixture, tag: "v9.9.9" }))
-  await assert.rejects(run(process.execPath, [script, output, "--content", source, "--release", broken]), /release data:/)
+  for (const invalid of [{ ...releaseFixture, tag: "v9.9.9" }, null]) {
+    await writeFile(broken, JSON.stringify(invalid))
+    await assert.rejects(run(process.execPath, [script, output, "--content", source, "--release", broken]), /release data:/)
+  }
 })
 
 // Trimmed recordings of the real GitHub release listing: page 1 holds a Rune alpha prerelease

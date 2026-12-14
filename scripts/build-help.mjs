@@ -433,7 +433,7 @@ export async function buildHelp({ content = chrome, output = resolve(root, "dist
   const strings = await readChromeStrings(site.locales)
   const downloads = await readDownloads()
   const channels = funding === undefined ? await readFunding() : validateFunding(funding)
-  const releaseData = release == null ? null : validateRelease(release, downloads)
+  const releaseData = release === undefined ? null : validateRelease(release, downloads)
   const problems = []
   const media = new Map()
   const rendered = new Map()

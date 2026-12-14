@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Install standalone CodeNomad Rust server (`codenomad-rs` + `public/` + `plugins/`).
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/rust/scripts/install-server.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/main/scripts/install-server.sh | sh
 #   curl -fsSL ... | sh -s -- --channel alpha
 set -eu
 
@@ -55,49 +55,85 @@ for tool in curl tar python3; do
   fi
 done
 
+if [ -e "$INSTALL_DIR/codenomad-rune" ] || [ -e "$INSTALL_DIR/codenomad-rune.exe" ]; then
+  echo "Refusing to overwrite a CodeNomad desktop installation in $INSTALL_DIR." >&2
+  exit 1
+fi
+
 TMP="$(mktemp -d)"
-cleanup() { rm -rf "$TMP"; }
+STAGE=
+cleanup() {
+  rm -rf "$TMP"
+  if [ -n "$STAGE" ]; then rm -rf "$STAGE"; fi
+}
 trap cleanup EXIT
 
 RELEASES_JSON="$TMP/releases.json"
-curl -fsSL -H "Accept: application/vnd.github+json" \
-  "https://api.github.com/repos/${REPO}/releases?per_page=100" -o "$RELEASES_JSON"
-
-TAG="$(python3 - "$RELEASES_JSON" "$CHANNEL" <<'PY'
+PAGE=1
+while :; do
+  curl -fsSL -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/${REPO}/releases?per_page=100&page=$PAGE" -o "$RELEASES_JSON"
+  TAG="$(python3 - "$RELEASES_JSON" "$CHANNEL" "$PAGE" <<'PY'
 import json, re, sys
-releases = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+from pathlib import Path
+
+source = Path(sys.argv[1])
+releases = json.loads(source.read_text(encoding="utf-8"))
 channel = sys.argv[2].lower()
+page = int(sys.argv[3])
+if channel not in ("stable", "preview", "alpha"):
+    sys.exit(f"Unsupported channel: {channel}")
+if not isinstance(releases, list):
+    sys.exit("Invalid GitHub releases response.")
 
-def has_manifest(r):
-    return any(a.get("name") == "latest-rune.json" for a in (r.get("assets") or []))
+best_file = source.with_name("best.json")
+best = json.loads(best_file.read_text()) if best_file.exists() else None
+number = r"(0|[1-9][0-9]{0,19})"
+stable = re.compile(r"\.".join([number] * 3) + r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+for r in releases:
+    if r.get("draft") or not r.get("published_at"):
+        continue
+    if not any(a.get("name") == "latest-rune.json" for a in (r.get("assets") or [])):
+        continue
+    tag = r.get("tag_name", "")
+    version = re.sub(r"^(?:rune-)?[vV]", "", tag)
+    if not re.fullmatch(r"[0-9][0-9A-Za-z.+-]*", version):
+        continue
+    rank = [r["published_at"]]
+    if channel == "stable":
+        match = stable.fullmatch(version)
+        if r.get("prerelease") or not match:
+            continue
+        components = list(map(int, match.groups()))
+        if max(components) >= 2**64:
+            continue
+        rank = components + rank
+    elif channel == "preview" and re.search(r"-alpha(?:[.+-]|$)", version, re.I):
+        continue
+    if not best or rank > best["rank"]:
+        best = {"rank": rank, "tag": tag}
 
-def is_alpha(tag):
-    return bool(re.search(r"-alpha(?:[.-]|$)", tag, re.I))
-
-eligible = [r for r in releases if not r.get("draft") and has_manifest(r)]
-if channel == "stable":
-    eligible = [r for r in eligible if not r.get("prerelease") and not is_alpha(r.get("tag_name", ""))]
-elif channel == "preview":
-    eligible = [r for r in eligible if not is_alpha(r.get("tag_name", ""))]
-elif channel != "alpha":
-    sys.stderr.write(f"Unsupported channel: {channel}\n")
-    sys.exit(1)
-
-eligible.sort(key=lambda r: r.get("published_at") or "", reverse=True)
-if not eligible:
-    sys.stderr.write(f"No matching release with latest-rune.json found for channel '{channel}'.\n")
-    sys.exit(1)
-print(eligible[0]["tag_name"])
+if len(releases) < 100 or page >= 20 or (best and channel != "stable"):
+    if not best:
+        sys.exit(f"No matching release with latest-rune.json found for channel '{channel}'.")
+    print(best["tag"])
+elif best:
+    best_file.write_text(json.dumps(best))
 PY
 )"
+  [ -z "$TAG" ] || break
+  PAGE=$((PAGE + 1))
+done
 
 MANIFEST_JSON="$TMP/latest-rune.json"
 curl -fsSL "https://github.com/${REPO}/releases/download/${TAG}/latest-rune.json" -o "$MANIFEST_JSON"
 
-META="$(python3 - "$MANIFEST_JSON" "$TARGET" <<'PY'
-import json, sys
+META="$(python3 - "$MANIFEST_JSON" "$TARGET" "$TAG" <<'PY'
+import json, re, sys
 m = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 target = sys.argv[2]
+if m.get("version") != re.sub(r"^(?:rune-)?[vV]", "", sys.argv[3]):
+    sys.exit(f"Manifest version does not match release {sys.argv[3]}.")
 entry = (m.get("platforms") or {}).get(target)
 if not entry:
     sys.stderr.write(f"Release {m.get('version')} does not publish standalone target '{target}'.\n")
@@ -132,28 +168,65 @@ if [ -n "$EXPECTED_SHA" ]; then
   fi
 fi
 
-STAGE="$TMP/stage"
-mkdir -p "$STAGE"
-tar -xzf "$ARCHIVE" -C "$STAGE"
-if [ ! -f "$STAGE/codenomad-rs" ] || [ ! -f "$STAGE/public/index.html" ] || [ ! -d "$STAGE/plugins" ]; then
-  echo "Archive is incomplete (missing codenomad-rs, public/index.html, or plugins/)." >&2
-  exit 1
+mkdir -p "$INSTALL_DIR" "$BIN_DIR"
+INSTALL_DIR="$(CDPATH= cd -P "$INSTALL_DIR" && pwd -P)"
+BIN_DIR="$(CDPATH= cd -P "$BIN_DIR" && pwd -P)"
+LINK="$BIN_DIR/codenomad-rs"
+if [ "$INSTALL_DIR" != "$BIN_DIR" ] && [ -e "$LINK" ]; then
+  if [ ! -L "$LINK" ] || [ -d "$LINK" ]; then
+    echo "Refusing to overwrite $LINK." >&2
+    exit 1
+  fi
 fi
-chmod 755 "$STAGE/codenomad-rs"
 
-mkdir -p "$(dirname "$INSTALL_DIR")" "$BIN_DIR"
-OLD_DIR="${INSTALL_DIR}.old.$$"
-if [ -d "$INSTALL_DIR" ]; then
-  mv "$INSTALL_DIR" "$OLD_DIR"
+STAGE="$(mktemp -d "$INSTALL_DIR/.cn-stage.XXXXXXXX")"
+tar -xzf "$ARCHIVE" -C "$STAGE"
+python3 - "$STAGE" <<'PY'
+import shutil, sys, tempfile
+from pathlib import Path
+
+stage = Path(sys.argv[1])
+dest = stage.parent
+required = [Path("codenomad-rs"), Path("public/index.html"), Path("plugins/codenomad/plugin.mjs")]
+entries = [path.parts[0] for path in required]
+
+def validate(root, error):
+    for path in required:
+        if not (root / path).is_file() or any((root / p).is_symlink() for p in (path, *path.parents)):
+            sys.exit(f"{error}: {path}.")
+
+validate(stage, "Archive is incomplete")
+if (stage / "public/boot.js").exists():
+    app = stage / "public/app.js"
+    if app.is_symlink() or not app.is_file() or not app.stat().st_size:
+        sys.exit("Archive is incomplete: public/app.js.")
+if any((dest / name).exists() or (dest / name).is_symlink() for name in entries):
+    validate(dest, f"Refusing to overwrite an unrecognized installation in {dest}")
+(stage / "codenomad-rs").chmod(0o755)
+
+# Only swap the server payload. Keep the backup if rollback itself fails.
+backup = Path(tempfile.mkdtemp(prefix=".cn-backup.", dir=dest))
+moves = []
+try:
+    for name in entries:
+        target = dest / name
+        if target.exists():
+            target.rename(backup / name)
+            moves.append((backup / name, target))
+        (stage / name).rename(target)
+        moves.append((target, stage / name))
+except BaseException:
+    for src, dst in reversed(moves):
+        src.rename(dst)
+    backup.rmdir()
+    raise
+shutil.rmtree(backup)
+PY
+if [ "$INSTALL_DIR" != "$BIN_DIR" ]; then
+  ln -sf "$INSTALL_DIR/codenomad-rs" "$LINK"
 fi
-if ! mv "$STAGE" "$INSTALL_DIR"; then
-  [ -d "$OLD_DIR" ] && mv "$OLD_DIR" "$INSTALL_DIR"
-  exit 1
-fi
-rm -rf "$OLD_DIR"
-ln -sf "$INSTALL_DIR/codenomad-rs" "$BIN_DIR/codenomad-rs"
 
 echo "Installed codenomad-rs ${VERSION} to ${INSTALL_DIR}"
-echo "Symlink: ${BIN_DIR}/codenomad-rs"
+echo "Command: $LINK"
 echo "Start:   codenomad-rs serve --generate-token"
 echo "Upgrade: codenomad-rs --upgrade"

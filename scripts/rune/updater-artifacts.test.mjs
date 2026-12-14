@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { createHash, generateKeyPairSync, randomBytes, scryptSync } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
@@ -92,6 +92,34 @@ test("pickScryptParams maps libsodium interactive and sensitive limits accuratel
   assert.equal(sensitive.r, 8)
   assert.equal(sensitive.p, 1)
   assert.ok(sensitive.maxmem >= 1024 ** 3)
+})
+
+for (const version of [
+  "02.0.0", "2.0.0-01", "2.0.0-alpha..1", "2.0.0+build.",
+  "18446744073709551616.0.0", "0.18446744073709551616.0", "0.0.18446744073709551616",
+]) {
+  test(`updater rejects ${version} before requiring keys`, () => {
+    const options = { version, repository: "owner/repo", tag: `v${version}` }
+    assert.throws(() => signArtifact({ version, fileName: "payload" }), /Invalid updater version/)
+    assert.throws(() => stageRuneUpdater({ ...options, target: "windows-x86_64-rune" }), /Invalid updater version/)
+    assert.throws(() => mergeRuneUpdater(options), /Invalid updater version/)
+  })
+}
+
+test("updater accepts u64::MAX and larger numeric prerelease identifiers", () => {
+  const version = "18446744073709551615.0.0-18446744073709551616+001"
+  const { secretKey } = generateMinisignKeypair({ encrypted: false })
+  const { trustedComment } = signArtifact({ version, fileName: "payload", bytes: Buffer.from("test"), privateKey: secretKey })
+  assert.equal(extractTrustedVersion(trustedComment), version)
+})
+
+test("sign and verify CLI reject malformed versions before requiring a key or reading files", () => {
+  for (const command of ["sign", "verify"]) {
+    const result = spawnSync(process.execPath, [SCRIPT_PATH, command, "payload", "--version", "2.0.0-01"],
+      { env: { ...process.env, TAURI_UPDATER_PUBKEY: "" }, encoding: "utf8", windowsHide: true })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /Invalid updater version: 2\.0\.0-01/)
+  }
 })
 
 test("sign and verify work for both scrypt-encrypted and unencrypted minisign keys", () => {

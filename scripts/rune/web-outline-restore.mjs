@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {inflateSync} from 'node:zlib'
 
 const OUTLINES='codenomad.rune.alpha.outlines.v1'
 const STATE='codenomad.rune.alpha.client-state.v1'
@@ -23,10 +25,13 @@ export async function outlineRestore({page,m,boot,connect,draft,holdNext}){
     return sessionStorage.getItem(outlines)&&!!saved?.session?.tabs?.some(t=>t.drafts?.ses_existing)
   },{outlines:OUTLINES,state:STATE})
   const disk=await page.evaluate(key=>sessionStorage.getItem(key),OUTLINES)
-  assert(!disk.includes('Existing project history')&&!disk.includes('Tool output'),'The outline must omit message bodies')
+  assert(Buffer.byteLength(disk)<=4*1024*1024)
   const [[hash,serialized]]=JSON.parse(disk)
-  assert.match(hash,/^[a-f0-9]{64}$/)
-  const saved=JSON.parse(serialized)
+  assert.match(serialized,/^zlib:/)
+  const raw=inflateSync(Buffer.from(serialized.slice('zlib:'.length),'base64'),{maxOutputLength:24*1024*1024})
+  assert.equal(createHash('sha256').update(raw).digest('hex'),hash)
+  assert(!raw.includes('Existing project history')&&!raw.includes('Tool output'),'The outline must omit message bodies')
+  const saved=JSON.parse(raw.toString('utf8'))
   assert.equal(saved.format,1)
   assert.equal(saved.metadata.identity.session,'ses_existing')
   assert.equal(saved.metadata.checkpoints.length,2)
@@ -35,15 +40,17 @@ export async function outlineRestore({page,m,boot,connect,draft,holdNext}){
     await boot()
     await connect()
   }
+  const firstScan=async()=>{
+    const [request]=await Promise.all([page.waitForRequest(outlineRequest),reload()])
+    return request.postDataJSON()
+  }
   const release=Promise.withResolvers()
   holdNext(release.promise)
-  const revalidating=page.waitForRequest(outlineRequest)
   const fresh=page.waitForResponse(response=>outlineRequest(response.request()))
   void fresh.catch(()=>{})
   let offered
   try{
-    await reload()
-    offered=(await revalidating).postDataJSON()
+    offered=await firstScan()
     assert.deepEqual(offered.known,saved.metadata.checkpoints)
     await scrollToHead()
     await draft()
@@ -82,9 +89,7 @@ export async function outlineRestore({page,m,boot,connect,draft,holdNext}){
     const items=JSON.parse(disk);items[0][0]='0'.repeat(64)
     sessionStorage.setItem(key,JSON.stringify(items))
   },{key:OUTLINES,disk})
-  const cold=page.waitForRequest(outlineRequest)
-  await reload()
-  assert.equal((await cold).postDataJSON().known,undefined,'Reject the corrupt cache and read cold')
+  assert.equal((await firstScan()).known,undefined,'Reject the corrupt cache and read cold')
   await scrollToHead()
   await draft()
   return {cold:true,known:offered.known.length,unchanged:1,retainedOn503:true,deltaPainted:true,

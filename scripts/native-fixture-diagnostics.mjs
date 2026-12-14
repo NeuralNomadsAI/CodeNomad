@@ -126,7 +126,11 @@ export async function runNativeFixture(script, args, { directory = path.join(os.
   const status = await new Promise(resolve => child.on("close", (code, signal) => { for (const flush of flushers) flush(); resolve({ code, signal, error }) }))
   const { readFile } = await import("node:fs/promises")
   let completed = false
-  try { completed = (await readFile(receipt, "utf8")).split("\n").filter(Boolean).some(line => JSON.parse(line).event === "completed") } catch { /* Missing/malformed receipt is incomplete, not success. */ }
+  try {
+    const lines = (await readFile(receipt, "utf8")).split(/\r?\n/)
+    if (lines.at(-1) === "") lines.pop()
+    completed = lines.map(line => JSON.parse(line).event).includes("completed")
+  } catch { /* Missing/malformed receipt is incomplete, not success. */ }
   const result = { ...status, completed, root }
   writeFileSync(path.join(root, "result.json"), sanitize(JSON.stringify(result, null, 2)) + "\n")
   console.log(`Native fixture child result: ${sanitize(JSON.stringify(result))}`)

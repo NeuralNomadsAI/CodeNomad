@@ -15,7 +15,7 @@
 | Windows 10 или новее | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [Установщик, x64](release:rune-windows-x64) | Пользовательский установщик (`setup.exe`); встроенные предпросмотры используют WebView2. |
 | macOS 14 или новее (предпросмотры по профилям) | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [Архив, Apple Silicon](release:rune-macos-arm64) · [Архив, Intel](release:rune-macos-x64) | Распаковывает `CodeNomad Rune.app`; встроенные предпросмотры используют WKWebView. |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Требуются драйверы Vulkan/OpenGL и WebKitGTK 4.1 для встроенных предпросмотров. |
-| Android 8.0 (API 26) или новее | `CodeNomad-Rune-android-arm64-<version>.apk` | [Подписанный APK, arm64](release:rune-android-arm64) | Удалённый клиент для работающего хоста CodeNomad; см. [Мобильный доступ](mobile.md#android-app). |
+| Android 8.0 (API 26) или новее | `CodeNomad-Rune-android-arm64-<version>.apk` или `CodeNomad-Rune-android-arm64-<version>-debug.apk` | [Подписанный APK, arm64](release:rune-android-arm64) | Удалённый клиент для работающего хоста CodeNomad; см. [Мобильный доступ](mobile.md#android-app). |
 | iPhone и iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [Стабильная версия](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | См. [Установка на iPhone и iPad](mobile.md#ios-app). |
 
 Настольные релизы включают нативное приложение, бэкенд `codenomad-rs` и браузерный пакет WebAssembly, поддерживают обновления внутри приложения и не требуют Node.js или npm. Нативная автоматизация браузера агентами поддерживается в Windows, macOS и Linux; macOS и Linux используют предпросмотры WebKit с ограничениями плотности пикселей и ввода, зависящими от движка. В Linux для встроенных предпросмотров нужно окно X11; нативные окна Wayland не поддерживаются. [Подробности по платформам](install.md#desktop-downloads).
@@ -60,5 +60,5 @@ codenomad-rs serve --generate-token
 
 - **Linux**: сделайте AppImage исполняемым (или запустите с `--appimage-extract-and-run`, если FUSE недоступен); см. [Установка в Linux](install.md#linux-install).
 - **macOS**: распакуйте `CodeNomad Rune.app`; если macOS блокирует первый запуск, см. [Карантин macOS](troubleshooting.md#macos-quarantine).
-- **Android**: установите подписанный APK и выполните сопряжение с хостом; см. [Приложение Android](mobile.md#android-app).
+- **Android**: установите APK и выполните сопряжение с хостом. Для предварительных версий с суффиксом `-debug.apk` устанавливайте обновления вручную. См. [Приложение Android](mobile.md#android-app).
 - **Хост сервера**: установите Git и совместимую CLI OpenCode согласно [требованиям](install.md#requirements). В настольном приложении [выберите OpenCode при первом запуске](install.md#first-launch).

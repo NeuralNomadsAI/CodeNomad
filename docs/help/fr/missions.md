@@ -74,7 +74,7 @@ Les nouvelles missions avec une nouvelle conversation continuent tant que les t�
 
 ## Programmation {#daily-schedules}
 
-Une Mission avec un horaire répété ou un événement reste une seule ligne de la liste : chaque lancement remplace le précédent dans la même conversation de coordination, et attend tant que le précédent est encore actif. Son détail affiche **Lancer quand**, **État voulu**, le prochain réveil ou la prochaine vérification, **Passages lancés** et **Exécutions passées** (date et issue de 20 lancements passés au maximum). Si **Démarrer automatiquement** est décoché, elle est créée en pause. **Modifier la mission sélectionnée** ouvre un éditeur dans le panneau ; le prochain lancement utilise les modifications enregistrées. **Supprimer la mission sélectionnée…** retire d’abord sa programmation. ⏸ de la barre d’outils la met en pause tout entière, lancement en cours et programmation, et ▶ fait repartir les deux. Le bouton ■ affiche **Arrêter définitivement la mission** pendant un passage et **Arrêter définitivement la programmation** entre les passages.
+Une Mission avec un horaire répété ou un événement reste une seule ligne de la liste : chaque lancement remplace le précédent dans la même conversation de coordination, et attend tant que le précédent est encore actif. Son détail affiche **Lancer quand**, **État voulu**, le prochain réveil ou la prochaine vérification, **Passages lancés** et **Exécutions passées** (date et issue de 20 lancements passés au maximum). Si **Démarrer automatiquement** est décoché, elle est créée en pause. **Modifier la mission sélectionnée** ouvre un éditeur dans le panneau ; le prochain lancement utilise les modifications enregistrées. **Supprimer la mission sélectionnée…** retire d’abord sa programmation. Utilisez les [commandes de la barre d’outils](#controls-recovery) pour mettre la Mission en pause, la reprendre ou l’arrêter.
 
 ### Critères {#native-scheduling}
 
@@ -131,7 +131,7 @@ Le drapeau indique l’état de la Mission ; son chevron porte l’attention de 
 | --- | --- |
 | Rouge | Une question ou permission attend votre réponse. Sélectionnez la Mission ou la tâche concernée pour ouvrir le panneau d’interruption. |
 | Jaune | Une activité native a été observée. |
-| Symbole pause orange | En pause : rien ne continue ni ne se lance tant que vous ne reprenez pas. |
+| Symbole pause orange | En pause jusqu’à la reprise de la Mission. |
 | Triangle d’avertissement orange | Interrompue, avec une action pour continuer. |
 | Vert | Une Mission, tâche ou exécution programmée réussie attend votre consultation dans cette fenêtre. |
 | Sablier d’accent | **En attente programmée** : le prochain réveil est confirmé. L’accent suit votre palette. |
@@ -168,7 +168,11 @@ Une Mission ponctuelle en cours continue d’attribuer ses tâches et de transme
 
 ## Pause, arrêt et actions non confirmées {#controls-recovery}
 
-Pour une mission ponctuelle, **Pause** laisse les étapes en cours se terminer sans en démarrer de nouvelles. **Interrompre maintenant** demande une interruption immédiate. **Arrêter définitivement la mission** met fin au lancement sélectionné et exige une confirmation. Pendant un passage programmé, cette action arrête ce passage et laisse les prochains lancements actifs si la programmation est en cours. Entre les passages, **Arrêter définitivement la programmation** ouvre une confirmation distincte ; confirmer supprime la programmation et conserve la mission dans la liste. Mettre la programmation en pause suspend les prochains lancements et demande l’interruption du passage en cours. Des effets d’outils peuvent se poursuivre après une interruption ; vérifiez les résultats partiels.
+⏸ **Pause** laisse les conversations actives terminer leurs étapes en cours. Les nouvelles étapes et les lancements programmés attendent que vous choisissiez ▶ **Reprendre**. **Interrompre maintenant** demande une interruption immédiate. Des effets d’outils peuvent se poursuivre après une interruption ; vérifiez les résultats partiels.
+
+Après confirmation, ■ **Arrêter définitivement la mission** met fin à l’exécution en cours et fait passer la Mission à l’état **Arrêtée**. Pendant un passage programmé, cette action retire aussi les programmations actives et annule les prochains lancements.
+
+Entre les passages, ■ **Arrêter définitivement la programmation** demande confirmation, puis supprime la programmation et conserve la Mission dans la liste.
 
 Conservez la requête d’origine d’une action non confirmée : tant que la vue d’un programme natif ou l’éditeur est ouvert, CodeNomad la relit automatiquement jusqu’à ce qu’elle soit tranchée et ne relance de lui-même qu’une préparation partielle exactement enregistrée. Utilisez **Vérifier l’état** pour les commandes de Mission ponctuelle, et **Actualiser la carte de mission** pour une création ponctuelle ordinaire lorsqu’ils sont proposés ; ne créez pas de remplacement pour contourner l’incertitude.
 

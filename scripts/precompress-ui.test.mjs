@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { randomBytes } from "node:crypto"
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -21,6 +22,20 @@ test("precompresses a staged UI without changing original or small files", async
   assert.deepEqual(await readFile(asset), raw)
   assert.deepEqual(brotliDecompressSync(await readFile(`${asset}.br`)), raw)
   assert.deepEqual(gunzipSync(await readFile(`${asset}.gz`)), raw)
+})
+
+test("rebuilding a smaller or incompressible asset removes stale variants", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "precompressed-ui-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = path.join(root, "app.js")
+  for (const replacement of ["x", randomBytes(4096)]) {
+    await writeFile(file, "A".repeat(4096))
+    await precompressUi(root)
+    assert.deepEqual((await readdir(root)).sort(), ["app.js", "app.js.br", "app.js.gz"])
+    await writeFile(file, replacement)
+    await precompressUi(root)
+    assert.deepEqual(await readdir(root), ["app.js"])
+  }
 })
 
 test("a compatibility archive can keep HTML only at its protected original path", async t => {

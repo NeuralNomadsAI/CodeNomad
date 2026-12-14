@@ -15,7 +15,7 @@
 | Windows 10 或更高版本 | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [安装程序，x64](release:rune-windows-x64) | 单用户安装程序（`setup.exe`）；内置预览使用 WebView2。 |
 | macOS 14 或更高版本（按配置隔离预览） | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [归档包，Apple Silicon](release:rune-macos-arm64) · [归档包，Intel](release:rune-macos-x64) | 解压后得到 `CodeNomad Rune.app`；内置预览使用 WKWebView。 |
 | Linux（glibc 2.35+ x64 / 2.39+ arm64） | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage，x64](release:rune-linux-x64) · [AppImage，arm64](release:rune-linux-arm64) | 内置预览需要 Vulkan/OpenGL 驱动和 WebKitGTK 4.1。 |
-| Android 8.0（API 26）或更高版本 | `CodeNomad-Rune-android-arm64-<version>.apk` | [已签名 APK，arm64](release:rune-android-arm64) | 连接到运行中 CodeNomad 主机的远程客户端；参阅[移动访问](mobile.md#android-app)。 |
+| Android 8.0（API 26）或更高版本 | `CodeNomad-Rune-android-arm64-<version>.apk` 或 `CodeNomad-Rune-android-arm64-<version>-debug.apk` | [已签名 APK，arm64](release:rune-android-arm64) | 连接到运行中 CodeNomad 主机的远程客户端；参阅[移动访问](mobile.md#android-app)。 |
 | iPhone 和 iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [稳定版](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | 参阅 [iPhone 和 iPad 安装](mobile.md#ios-app)。 |
 
 桌面版本捆绑了原生应用、`codenomad-rs` 后端和 WebAssembly 浏览器包，支持应用内更新，无需安装 Node.js 或 npm。Windows、macOS 和 Linux 均支持代理原生浏览器自动化；macOS 和 Linux 使用 WebKit 预览，其像素密度和输入受引擎原生限制。在 Linux 上，嵌入式预览需要 X11 窗口；不支持原生 Wayland 窗口。[各平台详情](install.md#desktop-downloads)。
@@ -60,5 +60,5 @@ codenomad-rs serve --generate-token
 
 - **Linux**：为 AppImage 添加可执行权限（如果 FUSE 不可用，请附带 `--appimage-extract-and-run` 运行）；参阅[在 Linux 上安装](install.md#linux-install)。
 - **macOS**：解压 `CodeNomad Rune.app`；如果 macOS 阻止首次启动，请参阅 [macOS 隔离](troubleshooting.md#macos-quarantine)。
-- **Android**：安装已签名 APK 并与主机配对；参阅[Android 应用](mobile.md#android-app)。
+- **Android**：安装 APK 并与主机配对。对于文件名以 `-debug.apk` 结尾的预览版，请手动安装更新。参阅 [Android 应用](mobile.md#android-app)。
 - **后端主机**：按[要求](install.md#requirements)安装 Git 和兼容的 OpenCode CLI。桌面用户可在[首次启动时选择 OpenCode](install.md#first-launch)。

@@ -10,23 +10,30 @@ on:
       - 'packages/server-rs/**'
       - 'packages/opencode-plugins/**'
       - 'crates/**'
-      - 'scripts/rune/**'
-      - 'scripts/native-fixture-*'
-      - 'scripts/native-product-fixture.mjs'
+      - 'docs/panel-scripts/codenomad.d.ts'
+      - 'scripts/*.test.*'
+      - 'scripts/benchmark-ranked-history.mjs'
+      - 'scripts/codenomad-rs-native.mjs'
+      - 'scripts/fixtures/**'
+      - 'scripts/install-server.*'
+      - 'scripts/native-*'
       - 'scripts/perf/**'
+      - 'scripts/precompress-ui.mjs'
+      - 'scripts/profile-outline-responsiveness.mts'
+      - 'scripts/rune/**'
+      - 'scripts/setup-opencode-bun.*'
       - 'scripts/test-runtime-globs.cjs'
-      - 'scripts/vendored-patches.test.mjs'
+      - 'scripts/winget/**'
       - 'vendor/**'
+      - '.github/dependabot.yml'
       - '.github/scripts/**'
-      - '.github/workflows/rune-native.yml'
-      - '.github/workflows/rune-alpha-release.yml'
+      - '.github/workflows/*.yml'
+      - '.signpath/artifact-configurations/*.xml'
       - 'package.json'
-      - 'packages/opencode-plugins/package.json'
       - 'bun.lock'
       - 'bunfig.toml'
       - '.opencode-bun'
       - '.github/actions/setup-opencode-bun/**'
-      - 'scripts/setup-opencode-bun.sh'
   push:
     branches: [dev, 'rune/*']
 
@@ -63,7 +70,7 @@ jobs:
           bun run --cwd packages/opencode-plugins build
       - name: Run OpenCode plugin unit tests and runtime dependency checks
         run: |
-          bun run test:plugins
+          bun run test:plugins --path-ignore-patterns='**/automation/page/native-programs.test.ts'
           bun test --timeout 60000 ./scripts/test-runtime-globs.cjs ./.github/scripts/
 
   headless:
@@ -126,7 +133,16 @@ jobs:
         run: |
           bun test --timeout 60000 ./scripts/rune/
           bun test --timeout 60000 ./scripts/perf/
-          bun test --timeout 60000 ./scripts/vendored-patches.test.mjs
+          bun test --timeout 60000 ./scripts/fixtures/ ./scripts/winget/
+          for suite in ./scripts/*.test.*; do
+            if [[ "$suite" != ./scripts/native-* ]]; then bun test --timeout 60000 "$suite"; fi
+          done
+      - name: Run Chromium preview and automation tests
+        if: ${{ !cancelled() && steps.setup_env.outcome == 'success' }}
+        run: |
+          for suite in ./packages/server-rs/src/previews/runtime.test.mjs ./packages/opencode-plugins/src/automation/page/native-programs.test.ts; do
+            if [[ -f "$suite" ]]; then bun test --timeout 60000 "$suite"; fi
+          done
       - name: Check Rust formatting, lints and style policy
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
         run: |
@@ -145,12 +161,12 @@ jobs:
         run: |
           cargo build --locked -p codenomad-rune-app --bin codenomad-rune
           cargo build --locked -p codenomad-host-process --bin codenomad-fixture-job
-      - name: Run fixture guard and diagnostic tests
+      - name: Run native fixture and probe tests
         if: ${{ !cancelled() && steps.build_native.outcome == 'success' }}
         run: |
-          bun test --timeout 60000 ./scripts/native-fixture-guards.test.mjs
-          bun test --timeout 60000 ./scripts/native-fixture-environment.test.mjs
-          if [[ "$RUNNER_OS" == Windows ]]; then bun test --timeout 60000 ./scripts/native-fixture-windows-attestation.test.mjs; fi
+          for suite in ./scripts/native-*.test.*; do
+            bun test --timeout 60000 "$suite"
+          done
           bun test --timeout 60000 ./packages/rune-app/fixtures/
       - name: Build shared client, state and views for WebAssembly
         id: build_wasm

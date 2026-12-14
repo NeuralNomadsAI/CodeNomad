@@ -33,12 +33,21 @@ on:
         default: true
         type: boolean
     outputs:
+      android_version_code:
+        description: "Android versionCode allocated for this draft"
+        value: ${{ jobs.prepare-release.outputs.android_version_code }}
+      plan_artifact_id:
+        description: "Artifact ID of the admitted release plan"
+        value: ${{ jobs.gate.outputs.plan_artifact_id }}
+      plan_sha256:
+        description: "SHA-256 of the admitted release plan"
+        value: ${{ jobs.gate.outputs.plan_sha256 }}
       release_id:
         description: "GitHub release ID populated with Rune and standalone server assets"
-        value: ${{ jobs.prepare-release.outputs.release_id }}
+        value: ${{ jobs.gate.outputs.published_release_id || jobs.prepare-release.outputs.release_id }}
       win_release_signed:
         description: "Whether the Windows Rune installer was release-signed"
-        value: ${{ jobs.sign-rune-windows.outputs.release_signed }}
+        value: ${{ jobs.gate.outputs.already_published == 'true' && jobs.gate.outputs.published_win_release_signed || jobs.sign-rune-windows.outputs.release_signed }}
 
 permissions: {}
 
@@ -640,13 +649,13 @@ jobs:
               exit 0
             fi
 
-            # A fresh plan is safe only when no earlier attempt ran prepare-release or any build job.
+            # The unified caller prepares its draft before this gate admits any Rune jobs.
             JOBS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=all&per_page=100")
-            if ! jq -e --argjson attempt "$GITHUB_RUN_ATTEMPT" '
-                [.[].jobs[] | select(.run_attempt < $attempt) | select(
-                  ((.name == "prepare-release" or (.name | endswith(" / prepare-release"))) and .conclusion != "skipped")
-                  or ((.name | test("(^| / )build-rune-")) and .conclusion != "skipped")
-                )] | length == 0
+            if ! jq -e --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg shared "$SHARED_RELEASE_TAG" '
+                [.[].jobs[] | select(.run_attempt < $attempt and .conclusion != "skipped")
+                  | select($shared == "" or (.name != "release / prepare-release" and .name != "prerelease / prepare-release"))
+                  | select(.name | test("(^| / )(prepare-release$|build-rune-)"))
+                ] | length == 0
               ' <<< "$JOBS" >/dev/null; then
               echo "The original authenticated Rune release plan is required to resume an admitted run" >&2
               exit 1
@@ -3818,14 +3827,15 @@ jobs:
           echo "Release ${RELEASE_ID} (${TAG}) was already promoted by run ${GITHUB_RUN_ID} with verified assets; skipping mutations."
           echo "already_published=true" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout the pinned OpenCode Bun setup
-        if: ${{ steps.release-state.outputs.already_published != 'true' && env.HAS_UPDATER_KEYS == 'true' }}
+      - name: Checkout trusted release checks and pinned OpenCode Bun setup
+        if: ${{ steps.release-state.outputs.already_published != 'true' }}
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
           sparse-checkout: |
             .opencode-bun
             .github/actions/setup-opencode-bun
+            .github/scripts/rune-release-checks.sh
             scripts/setup-opencode-bun.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -4408,84 +4418,13 @@ jobs:
           release_step_error() { local c=${4//%/%25}; c=${c//$'\r'/%0D}; c=${c//$'\n'/%0A}; printf '::error::exit %s at line %s: %s (pipeline statuses: %s)\n' "$1" "$2" "$c" "$3" >&2; }
           trap 'release_step_error "$?" "$LINENO" "${PIPESTATUS[*]}" "$BASH_COMMAND"' ERR
 
-          check_tag_binding() {
-            if [[ -n "$SHARED_RELEASE_TAG" ]]; then
-              return 0
-            fi
-            local encoded_tag body_file status curl_rc=0 exact obj_type obj_sha hops=0
-            encoded_tag=$(jq -rn --arg tag "$TAG" '$tag | @uri')
-            body_file=$(mktemp)
-            status=$(curl -sSL -o "$body_file" -w '%{http_code}' \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/tags/${encoded_tag}") || curl_rc=$?
-            if (( curl_rc != 0 )); then
-              echo "Failed to query tag ref ${TAG} (curl exit ${curl_rc})" >&2
-              rm -f "$body_file"
-              exit 1
-            fi
-            if [[ "$status" == 404 ]]; then
-              rm -f "$body_file"
-              return 0
-            fi
-            if [[ "$status" != 200 ]]; then
-              echo "GitHub API error (HTTP ${status}) checking tag ref ${TAG}" >&2
-              rm -f "$body_file"
-              exit 1
-            fi
-            exact=$(jq -c --arg ref "refs/tags/${TAG}" '
-              if type == "object" then
-                if .ref == $ref then . else empty end
-              elif type == "array" then
-                ([.[] | select(.ref == $ref)] | if length <= 1 then .[0] // empty else error("Ambiguous tag ref") end)
-              else
-                error("Unexpected tag ref response")
-              end
-            ' "$body_file")
-            rm -f "$body_file"
-            if [[ -z "$exact" ]]; then
-              return 0
-            fi
-            obj_type=$(jq -r '.object.type // empty' <<< "$exact")
-            obj_sha=$(jq -r '.object.sha // empty' <<< "$exact")
-            while [[ "$obj_type" == tag ]]; do
-              hops=$((hops + 1))
-              if (( hops > 5 )); then
-                echo "Annotated tag ${TAG} exceeded dereference depth" >&2
-                exit 1
-              fi
-              if ! [[ "$obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
-                echo "Invalid tag object SHA for ${TAG}" >&2
-                exit 1
-              fi
-              body_file=$(mktemp)
-              curl_rc=0
-              status=$(curl -sSL -o "$body_file" -w '%{http_code}' \
-                -H "Authorization: Bearer ${GH_TOKEN}" \
-                -H "Accept: application/vnd.github+json" \
-                -H "X-GitHub-Api-Version: 2022-11-28" \
-                "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/tags/${obj_sha}") || curl_rc=$?
-              if (( curl_rc != 0 )) || [[ "$status" != 200 ]]; then
-                echo "Failed to dereference annotated tag ${TAG} (${obj_sha}, HTTP ${status}, curl ${curl_rc})" >&2
-                rm -f "$body_file"
-                exit 1
-              fi
-              obj_type=$(jq -r '.object.type // empty' "$body_file")
-              obj_sha=$(jq -r '.object.sha // empty' "$body_file")
-              rm -f "$body_file"
-            done
-            if [[ "$obj_type" != commit || "$obj_sha" != "$SHA" ]]; then
-              echo "Tag ${TAG} points to ${obj_type}:${obj_sha}, expected commit:${SHA}" >&2
-              exit 1
-            fi
-          }
+          source .github/scripts/rune-release-checks.sh
 
           PLAN_MARKER="<!-- rune-release-plan: run_id=${GITHUB_RUN_ID} plan_artifact_id=${PLAN_ARTIFACT_ID} plan_sha256=${PLAN_SHA256} sha=${SHA} tag=${TAG} channel=${CHANNEL} -->"
           check_tag_binding
           RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
-          jq -e --arg tag "$TAG" --arg sha "$SHA" --arg shared "$SHARED_RELEASE_TAG" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
-            .draft == true and .tag_name == $tag and (($shared != "") or .target_commitish == $sha) and .prerelease == $pre
+          jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
+            .draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre
             and (([ (.body // "") | gsub("\r"; "") | split("\n")[] | select(. == $plan_marker) ] | length) == 1)
           ' <<< "$RELEASE" >/dev/null
 
@@ -4504,25 +4443,7 @@ jobs:
           if [[ "$ANDROID_SIGNED" != true ]]; then
             APK_NAME="${APK_NAME%.apk}-debug.apk"
           fi
-          CODES=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | jq -r \
-            --argjson release "$RELEASE_ID" --arg apk "$APK_NAME" '
-              [ .[][] | . as $r | .assets[]
-                | select(.state == "uploaded" and (.name | startswith("CodeNomad-Rune-android-arm64-")))
-                | {draft: $r.draft, id: $r.id, name, code: ([(.label // "") | capture(" \\(versionCode (?<code>[1-9][0-9]{0,9})\\)$").code | tonumber][0] // 0)} ]
-              | (map(select(.draft and .id == $release))) as $draft_all
-              | (map(select(.draft and .id == $release and .name == $apk))) as $matching
-              | [($draft_all | length), ($matching | length), ($matching[0].code // 0), (map(select(.draft == false) | .code) | max // 0)] | @tsv
-            ')
-          read -r DRAFT_ALL_APKS DRAFT_APKS DRAFT_CODE PUBLISHED_CODE <<< "$CODES"
-          if [[ "$ANDROID_ENABLED" == true ]]; then
-            if (( DRAFT_ALL_APKS != 1 || DRAFT_APKS != 1 || DRAFT_CODE != ANDROID_VERSION_CODE || DRAFT_CODE <= PUBLISHED_CODE )); then
-              echo "The draft needs the APK from this run with a newer versionCode. Re-run all jobs." >&2
-              exit 1
-            fi
-          elif (( DRAFT_ALL_APKS > 0 )); then
-            echo "The draft contains an Android APK. Start the release with Android enabled to replace it." >&2
-            exit 1
-          fi
+          check_android_progression
           if [[ "$VERIFIED_MANIFEST" != true ]]; then
             if [[ "$PRERELEASE" == false || "$CHANNEL" == stable || "$HAS_UPDATER_KEYS" == true || "$HAS_UPDATER_PUBKEY" == true ]]; then
               echo "A verified signed manifest is required before publishing" >&2
@@ -4586,24 +4507,20 @@ jobs:
 
           check_tag_binding
           RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
-          jq -e --arg tag "$TAG" --arg sha "$SHA" --arg shared "$SHARED_RELEASE_TAG" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
-            .draft == true and .tag_name == $tag and (($shared != "") or .target_commitish == $sha) and .prerelease == $pre
+          jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$PRERELEASE" --arg plan_marker "$PLAN_MARKER" '
+            .draft == true and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre
             and (([ (.body // "") | gsub("\r"; "") | split("\n")[] | select(. == $plan_marker) ] | length) == 1)
           ' <<< "$RELEASE" >/dev/null
           ASSETS_JSON=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" | jq '[.[][]]')
-          if ! jq -e --argjson expected "$EXPECTED_JSON" --arg shared "$SHARED_RELEASE_TAG" '
+          if ! jq -e --argjson expected "$EXPECTED_JSON" '
             . as $assets
-            | (($shared != "") or ((length == ($expected | length)) and all(.[]; .state == "uploaded")))
+            | (length == ($expected | length)) and all(.[]; .state == "uploaded")
             and all($expected[]; . as $e |
               ([ $assets[] | select(.name == $e.name and .state == "uploaded" and .size == $e.size and .digest == $e.digest and (.label // "") == $e.label) ] | length == 1)
             )
           ' <<< "$ASSETS_JSON" >/dev/null; then
             echo "Draft release asset set, sizes, labels, or digests failed pre-promotion verification" >&2
             exit 1
-          fi
-          if [[ "$PUBLISH_RELEASE" != true ]]; then
-            echo "Verified all Rune and standalone server assets on shared draft ${TAG} (${RELEASE_ID}); leaving final publication to unified caller."
-            exit 0
           fi
           ASSETS_SET_SHA256=$(jq -cj 'sort_by(.name) | map({name, size, digest, label})' <<< "$EXPECTED_JSON" | sha256sum | awk '{print $1}')
           PROMO_MARKER="<!-- rune-release-promotion: run_id=${GITHUB_RUN_ID} sha=${SHA} tag=${TAG} prerelease=${PRERELEASE} win_release_signed=${WIN_RELEASE_SIGNED} assets_sha256=${ASSETS_SET_SHA256} -->"
@@ -4631,6 +4548,11 @@ jobs:
           ' <<< "$ASSETS_JSON" >/dev/null; then
             echo "Draft release asset set changed before final promotion" >&2
             exit 1
+          fi
+          # Both publishers need the verified plan and promotion record for full reruns.
+          if [[ "$PUBLISH_RELEASE" != true ]]; then
+            echo "Verified shared draft ${TAG} (${RELEASE_ID}); leaving publication to unified caller."
+            exit 0
           fi
           # Keep Tauri's repository-wide stable feed independent of Rune releases.
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \

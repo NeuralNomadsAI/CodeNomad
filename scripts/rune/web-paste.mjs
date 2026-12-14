@@ -5,7 +5,7 @@ import {command} from './web-live.mjs'
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aN0AAAAASUVORK5CYII='
 export const menuPrompt = 'Mobile menu queued prompt'
 
-export async function mobileMoreActions(page, messages, press) {
+export async function mobileMoreActions(page, messages, press, project) {
   const name = messages['messageItem.actions.more']
   const composer = page.getByRole('group', {name:messages['rune.prompt'],exact:true})
   const trigger = composer.getByRole('button', {name,exact:true})
@@ -56,14 +56,20 @@ export async function mobileMoreActions(page, messages, press) {
   void chooser.catch(()=>{})
   const attach = messages['promptInput.attachFiles.title'].replace(/[.…]+$/u,'')
   await press(new RegExp(`^${RegExp.escape(attach)}[.…]*$`,'u'),'menuitem')
-  await (await chooser).setFiles({name:'mobile-menu.txt',mimeType:'text/plain',buffer:Buffer.from('menu file')})
+  const file = {name:'mobile-menu.txt',mimeType:'text/plain',buffer:Buffer.from('menu file')}
+  await (await chooser).setFiles(file)
   await queue.waitFor({state:'detached'})
-  await page.getByText('mobile-menu.txt',{exact:true}).waitFor({state:'attached'})
+  const detail = messages['promptInput.attachFiles.deviceDetail']
+    .replace('{name}',file.name).replace('{bytes}',String(file.buffer.length))
+  await composer.getByText(detail,{exact:true}).waitFor({state:'attached'})
   await command('menu-live')
   await page.getByText('Mobile menu live reply',{exact:true}).waitFor({state:'attached'})
   await toggle()
-  const sent=page.waitForResponse(res=>res.ok()&&res.url().endsWith('/session/ses_existing/prompt')&&
-    res.request().postDataJSON()?.delivery==='queue')
+  const sent=page.waitForResponse(res=>{
+    const url=new URL(res.url())
+    return res.ok()&&res.request().method()==='POST'&&url.pathname.endsWith('/session/ses_existing/prompt')&&
+      url.searchParams.size===1&&url.searchParams.get('directory')===project&&res.request().postDataJSON()?.delivery==='queue'
+  })
   void sent.catch(()=>{})
   await press(queueName,'menuitem')
   await sent

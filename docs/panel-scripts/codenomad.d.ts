@@ -163,6 +163,9 @@ declare module "@rune/ui" {
   }
 
   export interface ImageTarget {
+    messageID: string;
+    part: number;
+    index: number;
     digest: string;
   }
 

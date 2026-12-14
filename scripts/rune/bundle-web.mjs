@@ -12,7 +12,7 @@ import path from 'node:path'
 import {constants, createBrotliCompress, createGzip} from 'node:zlib'
 import sharp from 'sharp'
 import {pairShell, shell, themeCss} from './web-shell.mjs'
-import {runeSource} from './source.mjs'
+import {bundleMermaid, runeSource} from './source.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const {values} = parseArgs({options: {wasm: {type: 'string'}, bindgen: {type: 'string'}, out: {type: 'string', default: 'target/rune-web'}, 'brotli-only-wasm': {type: 'boolean'}, 'test-support': {type:'boolean',default:false}}})
@@ -32,9 +32,9 @@ const version = versions[0]
 const bindgen = values.bindgen ?? process.env.RUNE_WASM_BINDGEN ?? 'wasm-bindgen'
 // The server decodes this stream on demand for clients that request identity.
 const wasmBrotliQuality = values['brotli-only-wasm'] ? 9 : undefined
-async function run(binary, args, cwd = root) {
+async function run(binary, args, cwd = root, env = process.env) {
   return await new Promise((resolve, reject) => {
-    const child = spawn(binary, args, {cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']})
+    const child = spawn(binary, args, {cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']})
     let stdout = '', output = ''
     child.stdout.on('data', chunk => {stdout += chunk; output += chunk; if (output.length > 1024 * 1024) child.kill()})
     child.stderr.on('data', chunk => {output += chunk; if (output.length > 1024 * 1024) child.kill()})
@@ -69,14 +69,9 @@ async function compressBuffer(file, transform) {const chunks = []; await pipelin
 try {
   await run(bindgen, ['--target', 'web', '--out-dir', staging, '--out-name', 'app', '--remove-name-section', values.wasm])
   await copyFile(path.resolve(rune, '../rune-highlights/vendor/highlights.wasm'), path.join(staging, 'highlights.wasm'))
-  const runeRoot = path.resolve(rune, '../..')
-  const guest = path.join(runeRoot, 'tools/mermaid-wasm')
-  // The guest uses path dependencies. Sharing their artifacts across Rune checkouts
-  // can link a previous revision's text measurement shim into the new worker.
-  const guestTarget = path.join(target, 'mermaid-wasm', path.basename(runeRoot))
-  await run(process.env.CARGO || 'cargo', ['rustc', '--release', '--locked', '--target', 'wasm32-unknown-unknown',
-    '--target-dir', guestTarget, '--', `--remap-path-prefix=${runeRoot}=/rune`, '-C', 'link-arg=--max-memory=67108864'], guest)
-  await copyFile(path.join(guestTarget, 'wasm32-unknown-unknown/release/mermaid_wasm.wasm'), path.join(staging, 'mermaid.wasm'))
+  // Path dependencies in the guest must not reuse another Rune checkout's intermediates.
+  const checkout = createHash('sha256').update(path.resolve(rune, '../..')).digest('hex').slice(0, 16)
+  await bundleMermaid(run, rune, path.join(target, checkout), staging)
   for (const font of ['Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf']) {
     await copyFile(path.join(rune, 'assets/web', font), path.join(staging, font))
   }

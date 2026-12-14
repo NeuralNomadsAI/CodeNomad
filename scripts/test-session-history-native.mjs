@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { checkPruneBatch, pruningPages } from "./native-pruning-checks.mjs"
 
 // Invoked only inside the pruning fixture's private daemon and synthetic DB.
 export async function testSessionHistoryNative({ client, location, locationOptions, template, ready }) {
@@ -14,18 +15,17 @@ export async function testSessionHistoryNative({ client, location, locationOptio
   const session = await client.session.import({ ...exported, messages, location }, locationOptions)
   const rpc = async (method, input) => (await client.rpc.call({ rpcID: "codenomad.session-pruning", method, input, location }, locationOptions)).output
   const scan = async (purpose, includeTechnical = true, sessionID = session.id) => {
-    let cursor, scanned = 0, tools = 0, reasoning = 0
+    let scanned = 0, tools = 0, reasoning = 0
     const candidates = [], hits = []
-    do {
-      const page = await rpc("history", { ...(sessionID ? { sessionID } : {}), purpose, query: purpose === "search" ? "historicalneedle" : "", includeTechnical, ...(cursor ? { cursor } : {}) })
+    const input = { ...(sessionID ? { sessionID } : {}), purpose, query: purpose === "search" ? "historicalneedle" : "", includeTechnical }
+    for await (const page of pruningPages(rpc, "history", input)) {
       assert.equal(page.status, "page", JSON.stringify(page))
       assert(page.scanned <= (purpose === "search" || (purpose === "stats" && !includeTechnical) ? 1024 : 32))
       assert(page.hits.length <= 32 && page.sessions.length <= 32)
       assert.equal(page.skipped, 0)
       scanned += page.scanned; tools += page.tools; reasoning += page.reasoning
       candidates.push(...page.candidates); hits.push(...page.hits)
-      cursor = page.cursor
-    } while (cursor)
+    }
     return { scanned, tools, reasoning, candidates, hits }
   }
   try {
@@ -76,6 +76,7 @@ export async function testSessionHistoryNative({ client, location, locationOptio
       assert.equal(ranked.status, "ranked", JSON.stringify(ranked))
       assert.equal(ranked.version, 1)
       assert.equal(ranked.capped, false)
+      assert.deepEqual(ranked.exclusions, [])
       assert.equal(ranked.hits.length, 3)
       assert.equal(ranked.matchedSessions, 2)
       assert.equal(ranked.prefilterBypassed, 1)
@@ -103,9 +104,7 @@ export async function testSessionHistoryNative({ client, location, locationOptio
     assert.equal(plan.candidates.length, 241)
     for (let offset = 0; offset < plan.candidates.length; offset += 16) {
       const input = { sessionID: session.id, candidates: plan.candidates.slice(offset, offset + 16) }
-      const result = await rpc("pruneBatch", input)
-      assert(result.results.every(entry => entry.result.status === "pruned"), JSON.stringify(result))
-      assert.deepEqual(await rpc("pruneBatch", input), result, "batch receipts survive identical retries")
+      await checkPruneBatch(rpc, input)
     }
     const after = await scan("stats")
     assert.equal(after.scanned, 241)

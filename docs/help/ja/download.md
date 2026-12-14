@@ -15,7 +15,7 @@
 | Windows 10 以降 | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [インストーラー、x64](release:rune-windows-x64) | ユーザー単位インストーラー（`setup.exe`）。埋め込みプレビューには WebView2 を使用します。 |
 | macOS 14 以降（プロファイル別プレビュー） | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [アーカイブ、Apple Silicon](release:rune-macos-arm64) · [アーカイブ、Intel](release:rune-macos-x64) | `CodeNomad Rune.app` を展開します。埋め込みプレビューには WKWebView を使用します。 |
 | Linux（glibc 2.35+ x64 / 2.39+ arm64） | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage、x64](release:rune-linux-x64) · [AppImage、arm64](release:rune-linux-arm64) | 埋め込みプレビューには Vulkan/OpenGL ドライバーと WebKitGTK 4.1 が必要です。 |
-| Android 8.0（API 26）以降 | `CodeNomad-Rune-android-arm64-<version>.apk` | [署名済み APK、arm64](release:rune-android-arm64) | 実行中の CodeNomad ホストに接続するリモートクライアントです。[モバイルアクセス](mobile.md#android-app)を参照してください。 |
+| Android 8.0（API 26）以降 | `CodeNomad-Rune-android-arm64-<version>.apk` または `CodeNomad-Rune-android-arm64-<version>-debug.apk` | [署名済み APK、arm64](release:rune-android-arm64) | 実行中の CodeNomad ホストに接続するリモートクライアントです。[モバイルアクセス](mobile.md#android-app)を参照してください。 |
 | iPhone と iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [安定版](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | [iPhone と iPad へのインストール](mobile.md#ios-app)を参照。 |
 
 デスクトップリリースには、ネイティブアプリ、`codenomad-rs` バックエンド、WebAssembly ブラウザーバンドルが含まれ、アプリ内更新に対応しており Node.js や npm は不要です。Windows、macOS、Linux でエージェントによるネイティブのブラウザー自動操作をサポートします。macOS と Linux は WebKit プレビューを使用し、密度と入力にはエンジン固有の制限があります。Linux の埋め込みプレビューには X11 ウィンドウが必要です。ネイティブの Wayland ウィンドウには対応していません。[プラットフォーム別の詳細](install.md#desktop-downloads)。
@@ -60,5 +60,5 @@ Windows では 1 コマンドでインストールした後、ユーザーの `P
 
 - **Linux**：AppImage を実行可能にします（FUSE が利用できない場合は `--appimage-extract-and-run` を付けて実行します）。[Linux へのインストール](install.md#linux-install)を参照してください。
 - **macOS**：`CodeNomad Rune.app` を展開します。macOS が初回起動をブロックする場合は、[macOS の隔離属性](troubleshooting.md#macos-quarantine)を参照してください。
-- **Android**：署名済み APK をインストールし、ホストとペアリングします。[Android アプリ](mobile.md#android-app)を参照してください。
+- **Android**：APK をインストールし、ホストとペアリングします。ファイル名が `-debug.apk` で終わるプレビュー版は手動で更新してください。[Android アプリ](mobile.md#android-app)を参照してください。
 - **バックエンドホスト**：[要件](install.md#requirements)に従い Git と互換性のある OpenCode CLI をインストールします。デスクトップでは[初回起動時に OpenCode を選択](install.md#first-launch)できます。

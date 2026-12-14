@@ -74,7 +74,7 @@ Neue Missionen mit neuer Unterhaltung laufen ohne Rundenlimit, solange Aufgaben 
 
 ## Zeitplanung {#daily-schedules}
 
-Eine Mission mit wiederkehrendem Zeitplan oder Ereignis bleibt eine einzige Zeile der Liste: Jeder Start ersetzt den vorherigen in derselben Koordinator-Unterhaltung und wartet, solange der vorherige noch aktiv ist. Ihr Detail zeigt **Starten, wenn**, **Gewünschter Zustand**, die nächste Aktivierung oder Prüfung, **Gestartete Durchläufe** und **Frühere Läufe** (Datum und Ausgang von bis zu 20 früheren Starts). Ist **Automatisch starten** aus, wird sie pausiert erstellt. **Ausgewählte Mission bearbeiten** öffnet einen Editor direkt im Panel; beim nächsten Start gelten die gespeicherten Änderungen. **Ausgewählte Mission löschen…** entfernt zuerst ihre Zeitplanung. ⏸ in der Symbolleiste pausiert sie vollständig, den laufenden Start und ihre Zeitplanung, und ▶ setzt beides fort. Die Schaltfläche ■ heißt während eines Durchlaufs **Mission endgültig stoppen** und zwischen Durchläufen **Zeitplanung endgültig stoppen**.
+Eine Mission mit wiederkehrendem Zeitplan oder Ereignis bleibt eine einzige Zeile der Liste: Jeder Start ersetzt den vorherigen in derselben Koordinator-Unterhaltung und wartet, solange der vorherige noch aktiv ist. Ihr Detail zeigt **Starten, wenn**, **Gewünschter Zustand**, die nächste Aktivierung oder Prüfung, **Gestartete Durchläufe** und **Frühere Läufe** (Datum und Ausgang von bis zu 20 früheren Starts). Ist **Automatisch starten** aus, wird sie pausiert erstellt. **Ausgewählte Mission bearbeiten** öffnet einen Editor direkt im Panel; beim nächsten Start gelten die gespeicherten Änderungen. **Ausgewählte Mission löschen…** entfernt zuerst ihre Zeitplanung. Über die [Symbolleiste](#controls-recovery) können Sie die Mission pausieren, fortsetzen oder stoppen.
 
 ### Kriterien {#native-scheduling}
 
@@ -168,7 +168,11 @@ Eine laufende einmalige Mission weist ihre Aufgaben weiter zu und stellt deren B
 
 ## Pause, Stopp und unbestätigte Aktionen {#controls-recovery}
 
-Bei einer einmaligen Mission beendet **Pausieren** laufende Schritte, ohne neue zu starten. **Jetzt unterbrechen** fordert eine sofortige Unterbrechung an. **Mission endgültig stoppen** beendet den ausgewählten Lauf endgültig und verlangt eine Bestätigung. Während eines geplanten Durchlaufs stoppt es diesen Durchlauf; bei laufendem Zeitplan bleiben weitere Starts aktiviert. Zwischen Durchläufen öffnet **Zeitplanung endgültig stoppen** eine separate Bestätigung. Nach dem Bestätigen wird der Zeitplan entfernt und die Mission bleibt in der Liste. Das Pausieren des Zeitplans hält weitere Starts an und fordert die Unterbrechung des aktuellen Durchlaufs an. Werkzeugwirkungen können nach einer Unterbrechung fortbestehen; prüfen Sie Teilergebnisse.
+⏸ **Pausieren** lässt aktive Unterhaltungen ihre laufenden Schritte abschließen. Neue Schritte und geplante Starts warten, bis Sie ▶ **Fortsetzen** wählen. **Jetzt unterbrechen** fordert eine sofortige Unterbrechung an. Werkzeugwirkungen können nach einer Unterbrechung fortbestehen; prüfen Sie Teilergebnisse.
+
+■ **Mission endgültig stoppen** beendet nach Bestätigung den laufenden Durchlauf und setzt den Status der Mission auf **Gestoppt**. Bei einem geplanten Durchlauf werden auch die aktiven Zeitpläne entfernt und alle weiteren Starts abgesagt.
+
+Zwischen Durchläufen entfernt ■ **Zeitplanung endgültig stoppen** nach Bestätigung den Zeitplan. Die Mission bleibt in der Liste.
 
 Behalten Sie unbestätigte Originalanfragen: Solange die Ansicht eines nativen Zeitplans oder der Editor geöffnet ist, liest CodeNomad sie automatisch erneut bis zur Klärung und wiederholt nur eine exakt aufgezeichnete Teilvorbereitung selbstständig. Nutzen Sie **Status prüfen** für Steuerungen einmaliger Missionen und **Missionskarte aktualisieren** für eine gewöhnliche einmalige Erstellung, wenn angeboten; erstellen Sie keine Ersatzaktion.
 

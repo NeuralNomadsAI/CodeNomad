@@ -15,10 +15,9 @@ export function actorWindow(missionID,revision,order){
   }
 }
 
-export async function assertActorActivity(page,messages){
-  const name=messages['missions.control.activity.title']
-  const activity=page.getByRole('region',{name,exact:true})
-  const actor=activity.getByRole('listitem',{name:'Acteur observé 🦀',exact:true})
-  await actor.getByText(messages['missions.control.activity.state.form'],{exact:true}).waitFor()
-  assert.equal(await activity.getByText('Question privée',{exact:true}).count(),0,'The panel displays a request state, not its prompt')
+export async function assertActorActivity(page,task,messages){
+  const input=JSON.stringify(messages['missionsPanel.task.input'])
+  const answer=JSON.stringify(` · ${messages['missionsPanel.task.answer']}`)
+  await task.and(page.locator(`[aria-description^=${input}][aria-description$=${answer}]`)).waitFor()
+  assert.equal(await page.getByText('Question privée',{exact:true}).count(),0,'The panel displays a request state, not its prompt')
 }

@@ -109,6 +109,8 @@ L'adaptateur `scripts/perf/rune.mjs` pilote la sonde `tests/probes/latency.rs`, 
 
 Un préflight L1 d'un tour qualifie le parcours. L'admission exige des builds optimisés, trois tours L8/L32 et le contrôle des budgets, avec le vrai OpenCode privé et son fournisseur local. Le plugin d'historique utilise l'installateur du produit dans le seul profil du banc.
 
+Pour la latence, même avec `--rune-only`, la référence TUI requiert `@lydell/node-pty` et `@xterm/headless` dans `scripts/perf/tools/node_modules`. La préparation seule se vérifie avec le Bun épinglé sur le `PATH` : `bun test ./scripts/perf/pruning.test.mjs` et `node --test scripts/perf/pruning.test.mjs`.
+
 Le banc atteste via l'OS le propriétaire du socket d'écoute avant l'ouverture et le pair TCP établi après l'ouverture de chaque nouvelle connexion, avant d'envoyer le premier `/api/info` de contrôle d'identité puis toute requête authentifiée. Les requêtes JSON, le flux SSE du pilote (`daemon.send`), le serveur Rust et la TUI passent par ce pool ou relais loopback attesté, sans proxy ni redirection ; la TUI démarre dans un environnement purgé des variables proxy, sous Job Object Windows avec héritage ConPTY (`codenomad-fixture-job --inherit-console`) ou sous le superviseur POSIX dédié en même groupe (`native-fixture-posix-supervisor.mjs --same-group`). Construire `codenomad-fixture-job` ou fournir son chemin absolu dans `CODENOMAD_FIXTURE_JOB_EXE` (requis sous Windows ; un superviseur POSIX prend le relais pour les autres fixtures si le binaire n'est pas construit).
 
 ```powershell

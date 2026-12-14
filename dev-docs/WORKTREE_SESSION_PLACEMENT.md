@@ -15,17 +15,22 @@ selected source worktree and starts a new branch at its committed HEAD; an
 existing unused branch starts at its own commit. The default parent is
 `.codenomad/worktrees` under the local main checkout. External registered
 worktrees also appear in the inventory. Creation of a mirrored nested folder
-requires that folder to exist at the starting commit.
+requires that exact folder at the starting commit. On POSIX, `pkg\app`
+and `pkg/app` are distinct paths.
 
 `packages/server-rs/src/worktrees/linked/create.rs` takes shared deletion
 permits for the registered checkouts and the creation parent. Under those
 permits it rereads the inventory and refuses a changed or unavailable source.
-It calls native creation with the explicit source, commit and parent, then
-attaches the named branch with Git while the permits remain held. It uses the
-repository-local `info/exclude` for the default worktree parent and preserves
-Git's refusal for a branch checked out elsewhere.
-If branch attachment fails, the server requests non-forced native deletion of
-the new checkout. HTTP 204 acknowledges deletion without a body. Any other
+It uses the repository-local `info/exclude` for the default worktree parent
+and calls native creation with the explicit source, commit and parent.
+It verifies the new checkout's identity and starting commit. For detached
+HEAD it runs `git switch`, respecting Git's refusal for a branch checked out
+elsewhere. It accepts the requested branch if already attached and leaves
+any other branch in place with a conflict. If `git switch` fails, it requests
+non-forced native deletion only if the same checkout remains removable and
+detached at the starting commit.
+
+HTTP 204 acknowledges deletion without a body. Any other
 successful status requires parseable JSON within 16 KiB; an oversized or
 invalid body leaves deletion uncertain
 (`packages/server-rs/src/worktrees/linked.rs`).
@@ -62,9 +67,12 @@ and rollback after evacuation.
 ### Local workspace scope
 
 `packages/server-rs/src/worktrees/inventory/` combines native registrations
-with a physical Git checkout proof and branch/HEAD annotations. Slugs are
-directory-derived; branch labels can change independently. WSL keeps host
-and service paths distinct. A registered checkout missing the mirrored project
+with a physical Git checkout proof and branch/HEAD annotations. The opened
+checkout uses `root`. Other slugs bind the paths and filesystem identities
+of the checkout root, Git administrative directory and common directory.
+Replacing a checkout at the same path changes its slug; switching branches
+or advancing HEAD preserves it. WSL keeps host and service paths distinct.
+A registered checkout missing the mirrored project
 subfolder stays in the inventory with `nestedFolderMissing`. Rune excludes it
 as a placement target (`packages/rune-app/src/launcher/placement.rs`). The Rust
 family-move route can forward that row's service directory by slug; the
@@ -194,19 +202,30 @@ Placement and removal share the repository lock through verification and
 rollback. Placement starts from a fresh checkout inventory and takes deletion
 permits for the destination and every source checkout, then blocks conflicting
 requests for each family member. It scans project sessions once per attempt and
-verifies the selected root and its project-scoped children before dispatch and
-after the move. A changed family restarts admission within the retry bound.
-An ordinary move compares live checkout identity; a work-item move also checks
-its pinned branch and revision. The server groups the family into same-Location subtrees
+verifies the selected root and its project-scoped children before dispatch.
+A changed family at admission triggers a bounded retry for placement and
+stops evacuation.
+The server groups the family into same-Location subtrees
 and calls native move once per subtree root that needs relocation, relying
 on the [native descendant cascade](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/session/move.ts#L169-L183).
-It verifies every moved group's members and then the whole family. A member
-left behind fails verification; rollback is guarded against concurrent changes
+Before each subsequent move it rechecks the pending subtree at its source.
+A concurrent change stops dispatch. The server verifies each moved group
+and the whole family. It checks destination identity before dispatch and
+after the final move. Ordinary moves allow HEAD to advance; work-item moves
+also require the pinned branch and revision.
+
+On failure, rollback starts with dispatched groups, including a group whose
+move returned an error. It restores parents first, checking each member's
+expected Location and the live cascade before moving it back. An unsent
+child can join a rollback cascade only from its original Location. The
+server tracks the resulting Location of each affected descendant so it
+can restore that child in turn
 (`packages/server-rs/src/worktrees/linked/placement.rs`).
 
 A disconnected observer cancels admission before dispatch. After dispatch,
-verification and rollback continue against the captured identities. Each
-subsequent forward move still requires a live principal and current workspace.
+verification and rollback can continue after tab closure using the original
+native endpoint, project and physical workspace. Each subsequent forward
+move still requires a live principal and current workspace.
 
 Removal blocks and drains the checkout being deleted, the evacuation
 destination, and the checkouts implicated by the affected families. The

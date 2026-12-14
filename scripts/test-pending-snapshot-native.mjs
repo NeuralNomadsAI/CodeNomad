@@ -4,14 +4,17 @@ import assert from "node:assert/strict"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { createHash } from "node:crypto"
-import { execFileSync } from "node:child_process"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { bundleWithBun } from "../packages/opencode-plugins/scripts/native-plugin-build.mjs"
+import { initScenarioRepository } from "./fixtures/scenario-repository.mjs"
+import { git } from "./fixtures/workspaces-native.mjs"
+import { clearFixtureGitEnvironment } from "./native-fixture-guards.mjs"
+import { createFixtureRoot } from "./native-fixture-root.mjs"
 
 const [study, output] = process.argv.slice(2)
 assert(study && output && path.isAbsolute(study) && path.isAbsolute(output), "Supply absolute private package and fresh output directories")
 assert(globalThis.Bun, "This isolated published Core fixture requires Bun")
-await fs.mkdir(output) // Refuse overwriting an earlier receipt or fixture.
+createFixtureRoot(output) // Refuse overwriting an earlier receipt or fixture.
 const repository = fileURLToPath(new URL("../", import.meta.url))
 const packageRoot = path.join(study, "node_modules")
 const version = JSON.parse(await fs.readFile(path.join(packageRoot, "@opencode/core/package.json"), "utf8")).version
@@ -51,13 +54,15 @@ const bootstrap = path.join(output, "bootstrap")
 const idle = [1, 2, 3].map(n => path.join(output, `idle-${n}`))
 for (const directory of [localPlugin, presence, bootstrap, ...idle]) await fs.mkdir(directory, { recursive: true })
 const coldWorktrees = [1, 2, 3].map(n => path.join(output, `cold-worktree-${n}`))
-execFileSync("git", ["init", "--quiet", bootstrap])
-execFileSync("git", ["-C", bootstrap, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "fixture"])
-for (const directory of coldWorktrees) execFileSync("git", ["-C", bootstrap, "worktree", "add", "--quiet", "--detach", directory])
+const env = await initScenarioRepository(output, bootstrap)
+git(env, bootstrap, "commit", "--quiet", "--allow-empty", "-m", "fixture")
+for (const directory of coldWorktrees) git(env, bootstrap, "worktree", "add", "--quiet", "--detach", directory)
 // Match production discovery of a managed .ts entry, not configured-package
 // directory resolution (which has different host/subpath semantics).
 await fs.writeFile(path.join(localPlugin, "codenomad.ts"), `import {desktopPlugin} from ${JSON.stringify(pathToFileURL(bundle).href)}; export default desktopPlugin(${JSON.stringify(presence)});`)
-for (const key of ["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_DIR"]) process.env[key] = output
+clearFixtureGitEnvironment()
+Object.assign(process.env, env)
+for (const key of ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_DIR"]) process.env[key] = output
 process.env.OPENCODE_DISABLE_AUTOUPDATE = "true"
 process.env.OPENCODE_DB = ":memory:"
 const native = (name, file) => import(pathToFileURL(path.join(packageRoot, "@opencode", name, "dist", `${file}.js`)).href)

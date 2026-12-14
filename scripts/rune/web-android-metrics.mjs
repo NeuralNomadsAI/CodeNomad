@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {movedTowardOlderHistory} from './web-mobile-scroll.mjs'
 
 export async function chromeMemory(run,cdp) {
   const {stdout}=await run('shell','ps','-A','-o','PID,NAME')
@@ -59,7 +60,7 @@ export async function scrollMeasure(page,swipe,selector='[data-rune-a11y] p') {
   })))
   const {started,frames,point}=timing
   assert(started,'The native Android touch must reach the page')
-  assert.notDeepEqual(before,after,`The native Android swipe must move the visible transcript: ${JSON.stringify(point)}`)
+  assert(movedTowardOlderHistory(before,after),`The native Android swipe must move the visible transcript down: ${JSON.stringify(point)}`)
   assert(frames.length>=5,'The swipe must produce a usable frame sample')
   frames.sort((a,b)=>a-b)
   return {before,after,point,frames:frames.length,p50Ms:frames[Math.floor(frames.length*0.5)],

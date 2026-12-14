@@ -7,6 +7,7 @@ import {launchOwnedChromium} from './web-chromium.mjs'
 import {bundleAssetPaths,privateChromiumEnv} from './web-workspace-policy.mjs'
 import {isExpectedWaitError, now, withBudget} from './web-budget.mjs'
 import {navigatePair} from './web-live.mjs'
+import {movedTowardOlderHistory} from './web-mobile-scroll.mjs'
 
 const profile = JSON.parse(await readFile(new URL('../../crates/codenomad-desktop-webview/assets/browser-emulation.json', import.meta.url)))
 
@@ -126,8 +127,8 @@ export async function pairFixture({origin, targetPid, profile: fixtureProfile, p
     // Files outside the runtime asset list reach the remote router's fallback.
     for (const pathname of ['/app.d.ts', '/app_bg.wasm.br']) {
       const response=await get(pathname)
-      assert.equal(response.status,501,pathname)
-      assert.deepEqual(await response.json(),{error:'Route not implemented in this prototype'})
+      assert.equal(response.status,404,pathname)
+      assert.equal((await response.arrayBuffer()).byteLength,0,pathname)
     }
     const wasm = await get('/app_bg.wasm', {headers: {'accept-encoding': 'br'}})
     assert.equal(wasm.status, 200)
@@ -306,25 +307,6 @@ export async function mobileInteraction(page, labels, imagePage, theme, colors) 
     .filter(n => n.textContent.startsWith('Mobile history row '))
     .map(n => [n.textContent,Math.round(n.getBoundingClientRect().top)])
     .filter(([,y]) => y >= 64 && y < innerHeight-130))
-  const hasMovedUp = (prev, rows) => {
-    if (!rows.length) return false
-    const prevByLabel = new Map(prev)
-    let shared = false
-    for (const [label, top] of rows) {
-      const oldTop = prevByLabel.get(label)
-      if (oldTop !== undefined) {
-        shared = true
-        if (top - oldTop >= 20) return true
-      }
-    }
-    if (shared) return false
-    const rowIndex = label => {
-      const match = /^Mobile history row (\d+)$/.exec(label)
-      return match ? Number(match[1]) : null
-    }
-    const beforeTop = rowIndex(prev[0][0]), afterTop = rowIndex(rows[0][0])
-    return beforeTop !== null && afterTop !== null && afterTop < beforeTop
-  }
   const waitValue = async value => {
     try {
       await page.waitForFunction(value =>
@@ -371,7 +353,7 @@ export async function mobileInteraction(page, labels, imagePage, theme, colors) 
           .catch(err => { if (isExpectedWaitError(err)) return null; throw err })
         if (sample) {
           after = sample
-          if (hasMovedUp(before, sample)) {
+          if (movedTowardOlderHistory(before, sample)) {
             moved = true
             break
           }

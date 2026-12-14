@@ -37,9 +37,10 @@ $cacheRoot = if ($env:CODENOMAD_OPENCODE_BUN_CACHE) { $env:CODENOMAD_OPENCODE_BU
   else { Join-Path $HOME '.cache\codenomad\opencode-bun' }
 
 $installDir = Join-Path $cacheRoot "$version\$target"
+$shimDir = Join-Path $installDir 'shims'
 $binPath = Join-Path $installDir 'opencode.exe'
 $stampPath = Join-Path $installDir '.integrity'
-New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
 
 function Write-AtomicFile([string]$dest, [string]$content, [Text.Encoding]$encoding) {
   $tmp = "$dest.tmp.$PID"
@@ -47,7 +48,7 @@ function Write-AtomicFile([string]$dest, [string]$content, [Text.Encoding]$encod
   Move-Item -Force -LiteralPath $tmp -Destination $dest
 }
 
-$valid = (Test-Path -LiteralPath $binPath) -and (Test-Path -LiteralPath $stampPath) -and (([string](Get-Content -LiteralPath $stampPath -Raw)).Trim() -eq $integrity)
+$valid = (Test-Path -LiteralPath $binPath) -and (Test-Path -LiteralPath $stampPath) -and (([string](Get-Content -LiteralPath $stampPath -Raw)).Trim() -ceq $integrity)
 if (-not $valid) {
   $tmpDir = Join-Path $installDir ".tmp.$PID"
   New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
@@ -71,7 +72,7 @@ if (-not $valid) {
       try { $actual = 'sha512-' + [Convert]::ToBase64String($sha.ComputeHash($stream)) }
       finally { $stream.Dispose() }
     } finally { $sha.Dispose() }
-    if ($actual -ne $integrity) {
+    if ($actual -cne $integrity) {
       throw "Integrity mismatch for $tarballUrl (expected $integrity, got $actual)"
     }
     $winTar = Join-Path $env:SystemRoot 'System32\tar.exe'
@@ -85,18 +86,19 @@ if (-not $valid) {
 }
 
 function Ensure-File([string]$dest, [string]$content, [Text.Encoding]$encoding) {
-  if ((Test-Path -LiteralPath $dest) -and ([IO.File]::ReadAllText($dest, $encoding) -eq $content)) { return }
+  if ((Test-Path -LiteralPath $dest) -and ([IO.File]::ReadAllText($dest, $encoding) -ceq $content)) { return }
   Write-AtomicFile $dest $content $encoding
 }
 
 $ascii = [Text.Encoding]::ASCII
-Ensure-File (Join-Path $installDir 'bun.cmd') "@echo off`r`nsetlocal`r`nset `"BUN_BE_BUN=1`"`r`n`"%~dp0opencode.exe`" %*`r`n" $ascii
-Ensure-File (Join-Path $installDir 'bunx.cmd') "@echo off`r`nsetlocal`r`nset `"BUN_BE_BUN=1`"`r`n`"%~dp0opencode.exe`" x %*`r`n" $ascii
-Ensure-File (Join-Path $installDir 'bun') "#!/bin/sh`ndir=`$(CDPATH= cd -- `"`$(dirname -- `"`$0`")`" && pwd)`nexec env BUN_BE_BUN=1 `"`$dir/opencode.exe`" `"`$@`"`n" $ascii
-Ensure-File (Join-Path $installDir 'bunx') "#!/bin/sh`ndir=`$(CDPATH= cd -- `"`$(dirname -- `"`$0`")`" && pwd)`nexec env BUN_BE_BUN=1 `"`$dir/opencode.exe`" x `"`$@`"`n" $ascii
-
-if ($AddToPath) {
-  $env:PATH = "$installDir;$env:PATH"
+foreach ($name in 'bun', 'bunx') {
+  $subcommand = if ($name -eq 'bunx') { 'x ' } else { '' }
+  Ensure-File (Join-Path $shimDir "$name.cmd") "@echo off`r`nsetlocal`r`nset `"BUN_BE_BUN=1`"`r`n`"%~dp0..\opencode.exe`" $subcommand%*`r`n" $ascii
+  Ensure-File (Join-Path $shimDir $name) "#!/bin/sh`ndir=`$(CDPATH= cd -- `"`$(dirname -- `"`$0`")`" && pwd)`nexec env BUN_BE_BUN=1 `"`$dir/../opencode.exe`" $subcommand`"`$@`"`n" $ascii
 }
 
-if ($PrintBin) { Write-Output $binPath } else { Write-Output $installDir }
+if ($AddToPath) {
+  $env:PATH = "$shimDir;$env:PATH"
+}
+
+if ($PrintBin) { Write-Output $binPath } else { Write-Output $shimDir }

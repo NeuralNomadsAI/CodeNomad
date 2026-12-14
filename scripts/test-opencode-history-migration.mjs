@@ -5,6 +5,8 @@ import { execFileSync } from "node:child_process"
 import { randomUUID, createHash } from "node:crypto"
 import { mkdir, readFile, writeFile, copyFile } from "node:fs/promises"
 import { temporaryFixtureRoot } from "./native-fixture-root.mjs"
+import { initScenarioRepository } from "./fixtures/scenario-repository.mjs"
+import { git } from "./fixtures/workspaces-native.mjs"
 import path from "node:path"
 import os from "node:os"
 import { setTimeout as delay } from "node:timers/promises"
@@ -21,15 +23,13 @@ await mkdir(parent, { recursive: true })
 const root = temporaryFixtureRoot(path.join(parent, "codenomad-history-migration-"))
 const repo = path.join(root, "repo"), worktree = path.join(root, "worktree")
 await mkdir(repo)
-const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: "pipe", timeout: 15_000 })
-git("init"); git("config", "user.name", "Synthetic fixture"); git("config", "user.email", "fixture@example.invalid")
+const env = await initScenarioRepository(root, repo)
 await writeFile(path.join(repo, "fixture.txt"), "synthetic")
-git("add", "."); git("commit", "-m", "fixture"); git("worktree", "add", "-b", "fixture-worktree", worktree)
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-  !/^(OPENCODE_|XDG_|BUN_BE_BUN$)/i.test(key) && key.toLowerCase() !== "npm_config_registry"))
-for (const key of ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) env[key] = path.join(root, key)
+git(env, repo, "add", "--", "fixture.txt")
+git(env, repo, "commit", "-m", "fixture")
+git(env, repo, "worktree", "add", "-b", "fixture-worktree", worktree)
 const password = randomUUID()
-Object.assign(env, { HOME: root, USERPROFILE: root, OPENCODE_TEST_HOME: root,
+Object.assign(env, {
   OPENCODE_CONFIG_DIR: path.join(root, "config"), OPENCODE_CONFIG_PROJECT_DISABLE: "1",
   OPENCODE_SERVER_PASSWORD: password, OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_FFF: "1", OPENCODE_CONFIG_CONTENT: "{}" })
 await mkdir(env.OPENCODE_CONFIG_DIR)

@@ -59,9 +59,16 @@ pages. A displaced page republishes when capacity returns. Browser cleanup
 uses Web Locks scoped to a storage partition. Selecting a phone cancels a pending folder
 open while retaining the connection to the phone's host. Selecting a
 saved server lists its own paired phones in Recent tabs and limits reopening to that server.
-A reference records the
-saved profile and server identity for reopening. Restoring a tab preserves
-recency order. Window tabs supply Open badges and
+A reference records the saved profile and server identity for reopening.
+Restoring a tab preserves recency order.
+
+Each window serializes `recentFolders` writes per connection across tab switches. Authoritative
+UI-state reads supply `X-CodeNomad-Recent-Folders-Revision` through direct and
+saved-server connections. A PATCH with that header checks the list under the
+write lock. Only HTTP 412 triggers a fresh read and rebase of the original
+edits, up to three attempts total. A PATCH without the header replaces the list.
+After merging, the 200 most recently accessed entries survive.
+Window tabs supply Open badges and
 temporary-folder exclusions. The saved server's catalogue stream invalidates
 its history on UI state changes and reconnects. Refresh reads run while
 Browse is visible and yield to pending writes on that connection

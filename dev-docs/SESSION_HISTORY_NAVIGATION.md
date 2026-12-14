@@ -23,8 +23,22 @@ The bundled plugin implements these operations in
   (`X`) in native part order. A layout describes at most 1,000 parts, with a
   gap marker and omitted-run counts for larger steps. The scan checks its
   1,048,576-character layout threshold between checkpoint ranges. The last
-  range can cross the threshold while projecting up to 512 rows. The broker
-  falls back to `outline` only on a declared `rpc.method_not_found`.
+  range can cross the threshold while projecting up to 512 rows.
+- A single `X-CodeNomad-Outline-Tools: 1` header selects
+  `outlineLayoutToolsV1`. The saved-server relay forwards this option only
+  for `POST /api/workspaces/:id/session-history/outline`, using the same
+  single-value check. Otherwise the broker starts with `outlineLayout`.
+  The fallback order is `outlineLayoutToolsV1` → `outlineLayout` → `outline`,
+  advancing only on a declared `rpc.method_not_found` (HTTP 400 or 404).
+  In the named projection, assistant steps with multiple tools supply
+  `toolNames` in visible `X` order, including empty names, each bounded to
+  256 UTF-16 units. The gap consumes native tool ordinals but no names:
+  `X-X` with three tools names ordinals 0 and 2. Without `toolNames`,
+  only ordinal 0 can use `toolName`. The client counts the displayed names
+  and their storage in both active and saved index budgets.
+  Named checkpoints use a distinct digest. A page that reaches the 24 MiB
+  or 400,000-node budget splits the range at its last admitted row, with
+  the checkpoint digest and cursor covering exactly that prefix.
 - The scan captures a sequence horizon. Up to 512 supplied checkpoint
   digests cover contiguous ranges of up to 512 rows each. Each digest hashes
   the row IDs, types, sequences, update stamps and stored byte lengths.
@@ -127,7 +141,9 @@ return immediately without interruption or retry
 indexes with independently compressed and checked saved records
 (`crates/codenomad-client/src/timeline/saved.rs`). The reader checks the
 restored server, project, session, placement and undo identity before
-seeding, then revalidates checkpoints. Saving and restoring admit up to 16
+seeding, then revalidates checkpoints. An index with a multi-tool step
+missing `toolNames` requires a fresh scan without saved checkpoints.
+Saving and restoring admit up to 16
 indexes and 200,000 total entries, with a 16 MiB retained-index budget and
 encoded limits of 8 MiB native and 4 MiB web. A bad record falls back to a
 live scan, which waits for the first drawn conversation and uses its own

@@ -6,14 +6,14 @@
 `.github/workflows/reusable-release.yml` and `.github/workflows/reusable-rune-release.yml`.
 `.github/workflows/dev-release.yml` publishes `vX.Y.Z-dev-YYYYMMDD-HHMMSS-SHA8` prereleases
 from `dev` through the same pipeline; the stamp is the commit's UTC committer time, so
-same-day previews sort in `dev` order on the Releases page. The workflow runs nightly at 01:00 UTC
-and proceeds only when the current `dev` SHA differs from the last successful
-`dev-release` run on `dev`, or when there is no prior successful run. Manual
-dispatch bypasses the SHA check. If a release is already published at that tag,
-the workflow appends the run number padded to nine digits. Direct dispatch is
+same-day previews sort in `dev` order on the Releases page. The nightly run at 01:00 UTC
+skips a published preview for that commit and reuses an existing draft. A new manual
+dispatch for a published preview appends the run number padded to nine digits. Direct dispatch is
 also available in
 `.github/workflows/rune-release.yml` and `.github/workflows/rune-alpha-release.yml`.
-The authenticated release plan pins the rerun's commit and tag. Updater artifacts
+The authenticated release plan pins the rerun's commit and tag. The release body
+retains the plan and promotion records so a rerun can verify the published asset
+digests and recover the Windows signing result without republishing. Updater artifacts
 use `scripts/rune/updater-artifacts.mjs`.
 
 `build-rune-web` in `.github/workflows/reusable-rune-release.yml` packages the web bundle and server
