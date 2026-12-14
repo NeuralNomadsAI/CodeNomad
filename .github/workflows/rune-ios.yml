@@ -11,6 +11,7 @@ on:
       - "Cargo.lock"
       - "packages/rune-app/**"
       - "scripts/rune/bundle-ios.sh"
+      - "scripts/rune/ios-frame.swift"
       - "crates/**"
   workflow_dispatch:
 
@@ -76,20 +77,28 @@ jobs:
           xcrun simctl ui "$udid" appearance light
       - name: Launch and screenshot
         run: |
-          set -uo pipefail
+          set -euo pipefail
           mkdir -p shots
           xcrun simctl install "$UDID" sim/CodeNomad.app
           launch=$(SIMCTL_CHILD_RUST_BACKTRACE=1 xcrun simctl launch \
             --stdout="$PWD/shots/stdout.txt" --stderr="$PWD/shots/stderr.txt" "$UDID" "$BUNDLE_ID")
           echo "$launch"
           pid=${launch##*: }
-          # The first frame can take many seconds on a simulator without a GPU.
-          sleep 20
-          xcrun simctl io "$UDID" screenshot shots/light.png
-          xcrun simctl ui "$UDID" appearance dark
-          sleep 4
-          xcrun simctl io "$UDID" screenshot shots/dark.png
+          swiftc scripts/rune/ios-frame.swift -o "$RUNNER_TEMP/ios-frame"
+          capture() {
+            # Cold simulator rendering can lag behind a successful launch.
+            for delay in 4 8 16 32; do
+              sleep "$delay"
+              ps -p "$pid" > /dev/null || return 1
+              xcrun simctl io "$UDID" screenshot "$1" || return 1
+              "$RUNNER_TEMP/ios-frame" "$1" && return 0
+            done
+            return 1
+          }
           status=0
+          capture shots/light.png || { echo "::error::Missing light app frame"; status=1; }
+          xcrun simctl ui "$UDID" appearance dark
+          capture shots/dark.png || { echo "::error::Missing dark app frame"; status=1; }
           if ps -p "$pid" > /dev/null; then echo "alive (pid $pid)"; else echo "::error::the app exited"; status=1; fi
           echo "--- stderr"; cat shots/stderr.txt || true
           cp ~/Library/Logs/DiagnosticReports/*.ips shots/ 2>/dev/null || true

@@ -25,6 +25,20 @@ cat > "$app/Info.plist" <<PLIST
   <key>CFBundleSupportedPlatforms</key><array><string>${platform}</string></array>
   <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
   <key>UILaunchScreen</key><dict/>
+  <key>UIApplicationSceneManifest</key>
+  <dict>
+    <key>UIApplicationSupportsMultipleScenes</key><false/>
+    <key>UISceneConfigurations</key>
+    <dict>
+      <key>UIWindowSceneSessionRoleApplication</key>
+      <array>
+        <dict>
+          <key>UISceneConfigurationName</key><string>Default Configuration</string>
+          <key>UISceneDelegateClassName</key><string>RuneIosSceneDelegate</string>
+        </dict>
+      </array>
+    </dict>
+  </dict>
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
   <key>NSLocalNetworkUsageDescription</key><string>CodeNomad connects to your CodeNomad server on this network.</string>
 </dict></plist>
