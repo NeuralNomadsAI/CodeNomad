@@ -65,6 +65,10 @@ fn gone(reference: &str) -> String {
     format!("{reference} is no longer in the page; inspect again")
 }
 
+fn unconfirmed_target(reference: &str) -> String {
+    format!("Cannot confirm the pointer target for {reference}; inspect again")
+}
+
 fn is_mutation(function: &str) -> Option<&'static str> {
     Some(match function {
         "programmatic-click" => "click",
@@ -254,6 +258,9 @@ impl<R: PageRunner> Session<'_, R> {
             };
             return Ok(Value::String(h.to_owned()));
         }
+        if matches!(function, "receives" | "receives-wheel") && result.get("value").is_none() {
+            return Err(unconfirmed_target(reference));
+        }
         Ok(result["value"].clone())
     }
 
@@ -277,13 +284,16 @@ impl<R: PageRunner> Session<'_, R> {
         let viewport = self.runner.op(PageOp::Viewport).await?;
         let quads = geom["quads"]
             .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+            .ok_or_else(|| unconfirmed_target(reference))?;
         if quads.is_empty() {
             return Ok(Aim::NoBox);
         }
         let Some(quad) = quads.iter().find_map(|q| {
-            let nums: Vec<f64> = q.as_array()?.iter().filter_map(Value::as_f64).collect();
+            let nums: Vec<f64> = q
+                .as_array()?
+                .iter()
+                .map(Value::as_f64)
+                .collect::<Option<_>>()?;
             (nums.len() == 8 && quad_area(&nums).is_finite() && quad_area(&nums) >= 1.0)
                 .then_some(nums)
         }) else {
@@ -310,28 +320,23 @@ impl<R: PageRunner> Session<'_, R> {
         point: (f64, f64),
         wheel: bool,
     ) -> Result<(), String> {
-        let hit = match self
+        let hit = self
             .runner
             .op(PageOp::HitTest {
                 x: point.0.floor() as i64,
                 y: point.1.floor() as i64,
             })
-            .await
-        {
-            Ok(v) => v["node"].as_u64(),
-            Err(err) if err.contains("not supported") || err.contains("changed") => {
-                return Err(err);
-            }
-            Err(_) => None,
-        };
+            .await?;
         self.checkpoint().await?;
-        let Some(hit_node) = hit.filter(|&h| h != node) else {
+        let hit_node = hit["node"]
+            .as_u64()
+            .filter(|&id| id != 0)
+            .ok_or_else(|| unconfirmed_target(reference))?;
+        if hit_node == node {
             return Ok(());
-        };
+        }
         let target = self.resolve_element(reference, node).await?;
-        let Ok(other) = self.resolve_element(reference, hit_node).await else {
-            return Ok(());
-        };
+        let other = self.resolve_element(reference, hit_node).await?;
         let covered = self
             .call_on(
                 reference,
@@ -341,12 +346,13 @@ impl<R: PageRunner> Session<'_, R> {
                 true,
             )
             .await?;
-        if let Some(blocker) = covered.as_str() {
-            return Err(format!(
+        match covered {
+            Value::Null => Ok(()),
+            Value::String(blocker) => Err(format!(
                 "{reference} is covered by {blocker}; close or move it first, then inspect again"
-            ));
+            )),
+            _ => Err(unconfirmed_target(reference)),
         }
-        Ok(())
     }
 
     async fn enable_file_chooser_guard(&mut self) -> Result<(), String> {
@@ -357,6 +363,19 @@ impl<R: PageRunner> Session<'_, R> {
             self.intercepting_files = true;
         }
         Ok(())
+    }
+
+    async fn move_pointer(&mut self, (x, y): (f64, f64)) -> Result<(), String> {
+        self.dispatch_pointer(PointerEvent {
+            kind: "mouseMoved",
+            x,
+            y,
+            button: None,
+            buttons: None,
+            click_count: None,
+            modifiers: 0,
+        })
+        .await
     }
 
     async fn dispatch_pointer(&mut self, event: PointerEvent) -> Result<(), String> {
@@ -485,17 +504,8 @@ impl<R: PageRunner> Session<'_, R> {
                     .await?;
             }
             Aim::Point((x, y)) => {
-                self.dispatch_pointer(PointerEvent {
-                    kind: "mouseMoved",
-                    x,
-                    y,
-                    button: None,
-                    buttons: None,
-                    click_count: None,
-                    modifiers: 0,
-                })
-                .await?;
-                self.checkpoint().await?;
+                self.move_pointer((x, y)).await?;
+                self.assert_receives(reference, node, (x, y), false).await?;
                 self.dispatch_pointer(PointerEvent {
                     kind: "mousePressed",
                     x,
@@ -529,20 +539,10 @@ impl<R: PageRunner> Session<'_, R> {
         let reference = req_ref(command, "ref")?;
         let node = self.runner.resolve_ref(reference).await?;
         self.enable_file_chooser_guard().await?;
-        let Aim::Point((x, y)) = self.aim(reference, node, true, false).await? else {
+        let Aim::Point(point) = self.aim(reference, node, true, false).await? else {
             return Err(format!("{reference} has no visible box to hover"));
         };
-        self.runner
-            .op(PageOp::Pointer(PointerEvent {
-                kind: "mouseMoved",
-                x,
-                y,
-                button: None,
-                buttons: None,
-                click_count: None,
-                modifiers: 0,
-            }))
-            .await?;
+        self.move_pointer(point).await?;
         self.checkpoint().await?;
         Ok(json!({ "url": self.url }))
     }
@@ -559,16 +559,9 @@ impl<R: PageRunner> Session<'_, R> {
         let Aim::Point(to) = self.aim(to_ref, to_node, false, false).await? else {
             return Err(format!("{to_ref} has no visible box to drag to"));
         };
-        self.dispatch_pointer(PointerEvent {
-            kind: "mouseMoved",
-            x: from.0,
-            y: from.1,
-            button: None,
-            buttons: None,
-            click_count: None,
-            modifiers: 0,
-        })
-        .await?;
+        self.move_pointer(from).await?;
+        self.assert_receives(from_ref, from_node, from, false)
+            .await?;
         self.dispatch_pointer(PointerEvent {
             kind: "mousePressed",
             x: from.0,
@@ -788,28 +781,21 @@ impl<R: PageRunner> Session<'_, R> {
         }
         let point = if let Some(reference) = command["ref"].as_str().filter(|r| !r.is_empty()) {
             let node = self.runner.resolve_ref(reference).await?;
-            match self.aim(reference, node, true, true).await? {
-                Aim::Point(pt) => pt,
-                _ => return Err(format!("{reference} has no visible box to scroll")),
-            }
+            let Aim::Point(point) = self.aim(reference, node, true, true).await? else {
+                return Err(format!("{reference} has no visible box to scroll"));
+            };
+            self.move_pointer(point).await?;
+            self.assert_receives(reference, node, point, true).await?;
+            point
         } else {
             let viewport = self.runner.op(PageOp::Viewport).await?;
-            (
+            let point = (
                 viewport["width"].as_f64().unwrap_or(0.0) / 2.0,
                 viewport["height"].as_f64().unwrap_or(0.0) / 2.0,
-            )
+            );
+            self.move_pointer(point).await?;
+            point
         };
-        self.runner
-            .op(PageOp::Pointer(PointerEvent {
-                kind: "mouseMoved",
-                x: point.0,
-                y: point.1,
-                button: None,
-                buttons: None,
-                click_count: None,
-                modifiers: 0,
-            }))
-            .await?;
         self.runner
             .op(PageOp::Wheel(WheelEvent {
                 x: point.0,
@@ -1036,8 +1022,55 @@ mod tests {
     use super::*;
     use std::collections::{HashMap, VecDeque};
 
+    #[derive(Clone, Copy, Debug)]
+    enum ClickScene {
+        Clear,
+        Child,
+        Covered,
+        CoveredOnHover,
+        HitTestFailed,
+        NoHit,
+        MissingVerdict,
+        BlockerGone,
+    }
+
+    impl ClickScene {
+        fn reply(self, op: &PageOp, hovered: bool) -> Result<Value, String> {
+            Ok(match op {
+                PageOp::Resolve { node: 20 } if matches!(self, Self::BlockerGone) => {
+                    return Err("No node with given id".into());
+                }
+                PageOp::Resolve { node } => json!({"handle": format!("h{node}")}),
+                PageOp::Call {
+                    function: "file-input",
+                    ..
+                } => json!({"value": false}),
+                PageOp::Call {
+                    function: "receives",
+                    ..
+                } => match self {
+                    Self::Child => json!({"value": null}),
+                    Self::MissingVerdict => json!({}),
+                    _ => json!({"value": "button B"}),
+                },
+                PageOp::Call { .. } => json!({"value": null}),
+                PageOp::Geometry { .. } => json!({"quads": [[10, 10, 30, 10, 30, 30, 10, 30]]}),
+                PageOp::Viewport => json!({"width": 100, "height": 100}),
+                PageOp::HitTest { .. } => match self {
+                    Self::HitTestFailed => return Err("Browser preview operation failed".into()),
+                    Self::NoHit => json!({}),
+                    Self::Clear => json!({"node": 10}),
+                    Self::CoveredOnHover if !hovered => json!({"node": 10}),
+                    _ => json!({"node": 20}),
+                },
+                _ => json!({}),
+            })
+        }
+    }
+
     struct MockRunner {
         is_cdp: bool,
+        click_scene: Option<ClickScene>,
         url: String,
         refs: HashMap<String, u64>,
         ops: Vec<PageOp>,
@@ -1051,6 +1084,7 @@ mod tests {
         fn new(is_cdp: bool) -> Self {
             Self {
                 is_cdp,
+                click_scene: None,
                 url: "https://example.test/".into(),
                 refs: HashMap::from([("e1".into(), 10), ("e2".into(), 20)]),
                 ops: Vec::new(),
@@ -1093,6 +1127,13 @@ mod tests {
 
         async fn op(&mut self, op: PageOp) -> Result<Value, String> {
             self.ops.push(op);
+            if let Some(scene) = self.click_scene {
+                let hovered = self
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, PageOp::Pointer(event) if event.kind == "mouseMoved"));
+                return scene.reply(self.ops.last().unwrap(), hovered);
+            }
             self.responses.pop_front().unwrap_or_else(|| Ok(json!({})))
         }
 
@@ -1267,6 +1308,7 @@ mod tests {
             mock.push_ok(json!({ "width": 800.0, "height": 600.0 })); // Viewport
             mock.push_ok(json!({ "node": 10 })); // HitTest matches target
             mock.push_ok(json!({})); // mouseMoved
+            mock.push_ok(json!({ "node": 10 })); // still the target after hover
             mock.push_ok(json!({})); // mousePressed -> input_delivered = true
             mock.push_err("Browser preview target changed"); // mouseReleased sees navigation
             let result = execute(
@@ -1282,6 +1324,43 @@ mod tests {
                 mock.ops.last(),
                 Some(PageOp::SetFileChooserIntercept { enabled: false })
             ));
+        });
+    }
+
+    #[test]
+    fn click_only_presses_a_confirmed_target() {
+        crate::platform::block_on(async {
+            for (scene, allowed) in [
+                (ClickScene::Clear, true),
+                (ClickScene::Child, true),
+                (ClickScene::Covered, false),
+                (ClickScene::CoveredOnHover, false),
+                (ClickScene::HitTestFailed, false),
+                (ClickScene::NoHit, false),
+                (ClickScene::MissingVerdict, false),
+                (ClickScene::BlockerGone, false),
+            ] {
+                let mut mock = MockRunner::new(true);
+                mock.click_scene = Some(scene);
+                let result = execute(
+                    &mut mock,
+                    &json!({"action":"click","ref":"e1","noFilePicker":true}),
+                    Instant::now() + Duration::from_secs(5),
+                )
+                .await;
+                let presses = mock
+                    .ops
+                    .iter()
+                    .filter(|op| match op {
+                        PageOp::Pointer(event) => event.kind == "mousePressed",
+                        PageOp::Call { function, .. } => *function == "programmatic-click",
+                        _ => false,
+                    })
+                    .count();
+                assert_eq!(presses, usize::from(allowed), "{scene:?}");
+                assert_eq!(result.is_ok(), allowed, "{scene:?}: {result:?}");
+                assert!(mock.ended);
+            }
         });
     }
 
@@ -1369,6 +1448,7 @@ mod tests {
             drag_mock.push_ok(json!({ "width": 800.0, "height": 600.0 })); // Viewport
             drag_mock.push_ok(json!({ "node": 20 })); // HitTest(e2)
             drag_mock.push_ok(json!({})); // mouseMoved(from)
+            drag_mock.push_ok(json!({ "node": 10 })); // still over the drag source
             drag_mock.push_ok(json!({})); // mousePressed(left)
             drag_mock.push_ok(json!({})); // step 1 mouseMoved
             drag_mock.push_err("Browser preview operation failed"); // step 2 fails

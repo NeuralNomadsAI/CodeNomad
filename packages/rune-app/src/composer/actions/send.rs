@@ -34,12 +34,16 @@ pub(crate) fn command_held(s: &State) -> bool {
     command_held_inner(s, true)
 }
 
-pub fn can_send(s: &State) -> bool {
+fn input_blocked(s: &State) -> bool {
     #[cfg(target_arch = "wasm32")]
     if crate::platform::pairing::required(s) {
-        return false;
+        return true;
     }
-    if s.pending_auto_session.is_some() {
+    s.pending_auto_session.is_some()
+}
+
+pub fn can_send(s: &State) -> bool {
+    if input_blocked(s) {
         return false;
     }
     if s.no_session_composer_active() {
@@ -72,6 +76,15 @@ pub fn can_send(s: &State) -> bool {
                 || !s.composer.draft.requires_attachment_support())
             && s.composer.draft.can_send(&s.draft)
     };
+    payload_ready
+        && !s.composer.picker.blocks_send()
+        && !s.composer.device.busy()
+        && !s.composer.attachments_missing
+        && !command_held_inner(s, false)
+        && session_accepts_input(s)
+}
+
+fn session_accepts_input(s: &State) -> bool {
     let stream_disconnected =
         s.stream_offline && matches!(s.phase, Phase::StreamDisconnected { .. });
     (stream_disconnected || matches!(s.phase, Phase::Ready | Phase::Streaming))
@@ -86,15 +99,11 @@ pub fn can_send(s: &State) -> bool {
             .as_ref()
             .is_none_or(|reader| !reader.blocks_send_while(s.stream_offline))
         && s.composer.sending.is_none()
+        && !s.composer.builtin_slash.pending()
         && !s.transcript_display.messages.pending()
-        && !s.composer.picker.blocks_send()
-        && !s.composer.device.busy()
-        && !s.composer.attachments_missing
         && s.composer.unconfirmed.is_none()
         && !workspace::has_unconfirmed(s)
-        && !command_held_inner(s, false)
         && !workspace::prompt_receipts_full(s)
-        && payload_ready
         && s.commands.as_ref().is_some_and(|tx| !tx.is_closed())
         && s.agent
             .as_ref()
@@ -154,22 +163,22 @@ pub(crate) fn poll_queued_input(s: &mut State, tx: &mut Tx) -> bool {
     let Some((pipe, command, queued_at)) = s.composer.queued_input.take() else {
         return false;
     };
-    if s.commands
+    if queued_at.elapsed() >= QUEUED_INPUT_TIMEOUT {
+        eprintln!(
+            "Composer queued submission timed out after {:?} waiting for command pipe",
+            QUEUED_INPUT_TIMEOUT
+        );
+    } else if s
+        .commands
         .as_ref()
         .is_some_and(|active| active.same_channel(&pipe))
     {
         match pipe.try_send(command) {
             Ok(()) => return true,
             Err(error) if error.is_full() => {
-                if queued_at.elapsed() < QUEUED_INPUT_TIMEOUT {
-                    s.composer.queued_input = Some((pipe, error.into_inner(), queued_at));
-                    tx.wake_after(std::time::Duration::from_millis(16));
-                    return false;
-                }
-                eprintln!(
-                    "Composer queued submission timed out after {:?} waiting for command pipe",
-                    QUEUED_INPUT_TIMEOUT
-                );
+                s.composer.queued_input = Some((pipe, error.into_inner(), queued_at));
+                tx.wake_after(std::time::Duration::from_millis(16));
+                return false;
             }
             Err(_) => {}
         }
@@ -214,15 +223,9 @@ pub(crate) fn send_voice_prompt(
     }
     if s.screen.is_launcher()
         || s.no_session_composer_active()
-        || s.history_detached
         || !matches!(s.phase, Phase::Ready | Phase::Streaming)
-        || s.composer.sending.is_some()
-        || s.composer.unconfirmed.is_some()
-        || workspace::has_unconfirmed(s)
-        || workspace::prompt_receipts_full(s)
-        || s.status_permissions.settling()
-        || crate::git::placement_unconfirmed(s)
-        || s.agent.as_ref().is_some_and(|a| a.blocks_prompt(false))
+        || input_blocked(s)
+        || !session_accepts_input(s)
     {
         return Err("This conversation cannot accept a message now.");
     }
@@ -235,6 +238,7 @@ pub(crate) fn send_voice_prompt(
         id: Some(id.clone()),
         text: trimmed.to_owned(),
         delivery: was_running.then_some(delivery),
+        resume: (delivery == Delivery::Queue).then_some(false),
         instructions: Some(current_session_instructions(s)),
         ..Default::default()
     };
@@ -251,7 +255,7 @@ pub(crate) fn send_voice_prompt(
         id,
         edit: TextEdit::default(),
         draft: Draft::default(),
-        was_running,
+        optimistic_running: None,
         command: None,
         edited: true,
         stashed: false,
@@ -317,6 +321,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             if slash_builtin::execute(s, kind, tx) {
                 let _ = recall::record(s, format!("/{}", kind.name()), true);
                 s.draft.clear();
+                s.composer.picker.restore_command(&s.draft.text, None);
                 s.composer
                     .draft
                     .attachments
@@ -379,7 +384,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 id,
                 edit: s.draft.clone(),
                 draft: s.composer.draft.clone(),
-                was_running: s.phase.running(),
+                optimistic_running: None,
                 command: Some(attempt),
                 edited: s.composer.recall.is_some(),
                 stashed: false,
@@ -440,7 +445,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 id,
                 edit: s.draft.clone(),
                 draft: s.composer.draft.clone(),
-                was_running: true,
+                optimistic_running: None,
                 command: Some(slash),
                 edited: s.composer.recall.is_some(),
                 stashed: false,
@@ -489,7 +494,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         id: id.clone(),
         edit: s.draft.clone(),
         draft: std::mem::take(&mut s.composer.draft),
-        was_running,
+        optimistic_running: (!was_running).then_some(s.composer.running_revision),
         command: None,
         edited: s.composer.recall.is_some(),
         stashed: false,

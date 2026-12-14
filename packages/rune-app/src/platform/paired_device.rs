@@ -246,6 +246,19 @@ pub(crate) fn load_in(dir: &Path) -> Option<SavedPairing> {
     SavedPairing::new(origin, credential, tls_pin)
 }
 
+// Lock a stable sibling: publishing a pairing replaces the data file itself.
+fn mutation_lock(dir: &Path) -> io::Result<File> {
+    let path = dir.join("paired-device.lock");
+    plain(&path, false)?;
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
 pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
     ensure_dir(dir)?;
     // The credential names this device: a backup restored on another iPhone would share it. The
@@ -291,15 +304,20 @@ pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
-    if let Err(err) = fs::rename(&tmp, &dest) {
+    if let Err(err) = mutation_lock(dir).and_then(|_lock| fs::rename(&tmp, &dest)) {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
     Ok(())
 }
 
-pub(crate) fn clear_in(dir: &Path) -> io::Result<()> {
+fn clear_in(dir: &Path, expected: &SavedPairing) -> io::Result<()> {
     if !dir.is_absolute() {
+        return Ok(());
+    }
+    plain(dir, true)?;
+    let _lock = mutation_lock(dir)?;
+    if load_in(dir).as_ref() != Some(expected) {
         return Ok(());
     }
     let path = dir.join(FILE_NAME);
@@ -358,7 +376,7 @@ fn migrate_ios_credential(dir: &Path) {
         Err(_) => false,
     };
     if moved {
-        let _ = clear_in(&legacy);
+        let _ = clear_in(&legacy, &saved);
     }
 }
 
@@ -387,16 +405,16 @@ pub(crate) fn save(override_dir: Option<&Path>, saved: &SavedPairing) -> io::Res
     save_in(&dir, saved)
 }
 
-pub(crate) fn clear(override_dir: Option<&Path>) -> io::Result<()> {
+pub(crate) fn clear(override_dir: Option<&Path>, expected: &SavedPairing) -> io::Result<()> {
     let Some(dir) = resolve_dir(override_dir) else {
         return Ok(());
     };
-    let cleared = clear_in(&dir);
+    let cleared = clear_in(&dir, expected);
     #[cfg(target_os = "ios")]
     if override_dir.is_none()
         && let Some(legacy) = default_store_dir()
     {
-        return cleared.and(clear_in(&legacy));
+        return cleared.and(clear_in(&legacy, expected));
     }
     cleared
 }
@@ -449,7 +467,7 @@ mod tests {
             None
         );
 
-        clear(Some(&temp.0)).unwrap();
+        clear(Some(&temp.0), &saved).unwrap();
         assert_eq!(load(Some(&temp.0)), None);
     }
 

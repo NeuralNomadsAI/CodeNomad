@@ -12,6 +12,7 @@ mod types;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
+pub use crate::agent_permissions::PermissionList;
 pub use decode::{forms, models, models_with_providers, permissions};
 pub use types::{
     Action, Form, FormLocation, FormOwner, FormReplyOutcome, FormsSnapshot, Model, ModelLimit,
@@ -20,3 +21,11 @@ pub use types::{
 
 const CONTROL_READ_BUDGET: Duration = Duration::from_secs(15);
 const GLOBAL_FORMS_BUDGET: Duration = Duration::from_secs(35);
+
+pub(crate) fn confirm_control(response: reqwest::Response) -> crate::history::Result<()> {
+    // Keep typed HTTP errors (including authentication failures); redirects are unconfirmed.
+    if !response.error_for_status()?.status().is_success() {
+        return Err("unconfirmed control response".into());
+    }
+    Ok(())
+}

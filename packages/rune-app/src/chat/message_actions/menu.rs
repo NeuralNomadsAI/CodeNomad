@@ -22,13 +22,12 @@ fn at(s: &mut State) -> Option<&mut action_menu::State<State>> {
     Some(&mut s.transcript_display.messages.menu)
 }
 
-fn lookup<'a>(s: &'a State, id: &str) -> Option<&'a Message> {
+fn lookup<'a>(s: &'a State, id: &str) -> Option<&'a crate::history::Row> {
     s.transcript_display
         .messages
         .visible(&s.messages)
         .iter()
         .find(|message| message.id == id)
-        .map(|row| row.as_ref())
 }
 
 fn raw(message: &Message) -> String {
@@ -49,8 +48,12 @@ fn raw(message: &Message) -> String {
 fn copy(s: &State, id: &str) -> impl Fn(&mut State, &mut Tx) + 'static {
     let id = id.to_owned();
     screen::action_tx(&s.input_scope, move |s, tx| {
-        if let Some(message) = lookup(s, &id) {
-            let source = raw(message);
+        if let Some(message) = lookup(s, &id).cloned() {
+            if let Some(digest) = message.truncated_user_digest() {
+                crate::chat::tools::children::Children::copy_prompt(s, message, digest, tx);
+                return;
+            }
+            let source = raw(&message);
             if !source.trim().is_empty() {
                 s.transcript_display.children.cancel_copy();
                 tx.copy(source);
@@ -71,14 +74,14 @@ enum ActionKind {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Target {
-    Message(String),
+    Message { id: String, segment: String },
     Queued(String),
 }
 
 impl Target {
     fn key(&self) -> String {
         match self {
-            Self::Message(id) => format!("message-actions-{id}"),
+            Self::Message { segment, .. } => format!("message-actions-{segment}"),
             Self::Queued(id) => format!("queued-actions-{id}"),
         }
     }
@@ -89,7 +92,7 @@ impl ReturnFocus {
         let key = match self {
             Self::Control(key) => key,
             Self::Message { segment, .. } if is_narrow(s) => {
-                format!("{}:trigger", Target::Message(segment).key())
+                format!("message-actions-{segment}:trigger")
             }
             Self::Message { action, segment } => format!("{action}-message-{segment}"),
         };
@@ -226,7 +229,12 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
         action,
         segment: scope_id.to_owned(),
     };
-    if !raw(message).trim().is_empty() {
+    let copyable = if user {
+        message.truncated_user_digest().is_some() || !message.body.trim().is_empty()
+    } else {
+        !raw(message).trim().is_empty()
+    };
+    if copyable {
         actions.push(ActionEntry {
             kind: ActionKind::Copy,
             menu_key: "copy",
@@ -237,11 +245,7 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             press: Rc::new(copy(s, id)),
         });
     }
-    if !user
-        && message.completed
-        && !raw(message).trim().is_empty()
-        && crate::composer::speech::tts_available(s)
-    {
+    if !user && message.completed && copyable && crate::composer::speech::tts_available(s) {
         let playback_state = owner.speech.state_for(id);
         let loading = playback_state == crate::chat::speech::MessagePlaybackState::Loading;
         let playing = playback_state == crate::chat::speech::MessagePlaybackState::Playing;
@@ -308,15 +312,9 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
                 if let Some(row) = lookup(s, &id_owned)
                     .filter(|row| row.role == "user")
                     .filter(|_| !s.composer.is_optimistic(&id_owned))
+                    .cloned()
                 {
-                    start(
-                        s,
-                        Intent::Edit {
-                            id: id_owned.clone(),
-                            text: row.body.clone(),
-                        },
-                        Some(return_focus.clone()),
-                    );
+                    start(s, Intent::Edit(row), Some(return_focus.clone()));
                 }
             })),
         });
@@ -562,9 +560,8 @@ fn queue_is_narrow(s: &State) -> bool {
 
 fn open_entries(s: &State, target: &Target) -> Option<Vec<ActionEntry>> {
     match target {
-        Target::Message(id) if is_narrow(s) => {
-            let row = lookup(s, id.split_once("-seg-").map_or(id, |(root, _)| root))?;
-            Some(entries_with_id(s, row, id))
+        Target::Message { id, segment } if is_narrow(s) => {
+            Some(entries_with_id(s, lookup(s, id)?, segment))
         }
         Target::Queued(id) => Some(queued_entries(s, queue::pending_row(s, id)?)),
         _ => None,
@@ -612,7 +609,10 @@ pub(in crate::chat) fn actions_with_id(s: &State, message: &Message, scope_id: &
     if is_narrow(s) {
         if let Some(menu) = controls(
             s,
-            Target::Message(scope_id.to_owned()),
+            Target::Message {
+                id: message.id.clone(),
+                segment: scope_id.to_owned(),
+            },
             entries_with_id(s, message, scope_id),
         ) {
             return vec![parts(s, menu).0];
@@ -744,10 +744,7 @@ pub(in crate::chat) fn restore(s: &State) -> impl Iterator<Item = El> {
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(target) = s.transcript_display.messages.open_menu.clone()
         && match &target {
-            Target::Message(id) => {
-                !is_narrow(s)
-                    || lookup(s, id.split_once("-seg-").map_or(id, |(root, _)| root)).is_none()
-            }
+            Target::Message { id, .. } => !is_narrow(s) || lookup(s, id).is_none(),
             Target::Queued(id) => queue::pending_row(s, id).is_none(),
         }
     {
@@ -763,3 +760,6 @@ pub(super) fn close(owner: &mut Actions) {
     owner.confirmation = None;
     owner.errors.clear();
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod long_prompt;

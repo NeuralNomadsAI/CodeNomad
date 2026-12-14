@@ -147,7 +147,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
     let ready = ui.actions_ready();
     let scope = &s.input_scope;
     let mut items = Vec::new();
-    if !folder {
+    if !folder && !ui.tree.is_protected_git_path(path) {
         let run = screen::action_tx(scope, {
             let (directory, path) = (directory.to_owned(), path.clone());
             move |s, tx| {

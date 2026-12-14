@@ -3,7 +3,8 @@ use super::{
     actions::{apply_deleted_session, apply_renamed_title},
     active_scope, cursor_fingerprint, favorites_retry_delay,
     filters::{
-        archive_changed, close_filter_bar, expand_ancestors_for_active, prune_filtered_selection,
+        archive_changed, close_filter_bar, expand_active_branches, expand_ancestors_for_active,
+        prune_filtered_selection, save_expansion,
     },
     handle_unauthorized, scope_key,
 };
@@ -55,8 +56,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let next_key = current.as_ref().map(|(b, p, g)| scope_key(b, p, *g));
     if s.session_actions.scope_key != next_key {
         s.session_actions.reset_scope(next_key);
+        if s.session_actions.expanded.is_empty()
+            && let Some((_, project, _)) = &current
+            && let Some((_, saved)) = workspace::active_workspace(s)
+            && saved.workspace_id.as_deref() == Some(project.id.as_str())
+        {
+            s.session_actions.expanded = saved.view.expanded_session_ids.iter().cloned().collect();
+        }
+        let mut parked = std::mem::take(&mut s.session_actions.expanded_by_project);
+        parked.retain(|(_, id), _| workspace::contains_project(s, id));
+        s.session_actions.expanded_by_project = parked;
         changed = true;
     }
+    let expansion_version = s.session_actions.expanded_version;
 
     if s.screen.launcher().is_none_or(|l| !l.show_search) {
         changed |= close_filter_bar(s);
@@ -563,6 +575,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
     // Expand ancestor rows when navigating directly to a sub-session.
     changed |= expand_ancestors_for_active(s);
+    changed |= expand_active_branches(s);
+    if s.session_actions.expanded_version != expansion_version {
+        save_expansion(s);
+    }
     if changed {
         prune_filtered_selection(s);
     }

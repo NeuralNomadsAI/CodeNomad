@@ -1,7 +1,7 @@
 use super::{Http, MAX_CHILD_SESSIONS, MAX_TRACKED_TIMESTAMPS};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, Mutex, MutexGuard, atomic::Ordering},
 };
 
 #[derive(Default)]
@@ -145,6 +145,16 @@ pub(super) struct SessionMetaStore {
     total: usize,
 }
 
+// Searches omit interruptions and inventories omit children. Each publication
+// supersedes older observations only for the fields it actually carries.
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+enum SessionField {
+    Archived,
+    Interrupted,
+    Child,
+    Meta,
+}
+
 #[derive(Default)]
 pub(super) struct ArchivedSessions {
     by_project: HashMap<String, HashSet<String>>,
@@ -152,7 +162,8 @@ pub(super) struct ArchivedSessions {
     version: u64,
     readers: BTreeSet<u64>,
     // Keep an observation only while an older read could overwrite it.
-    observed: HashMap<(String, String), u64>,
+    observed: HashMap<(String, String, SessionField), u64>,
+    children_replaced: HashMap<String, u64>,
 }
 
 impl ArchivedSessions {
@@ -171,19 +182,25 @@ impl ArchivedSessions {
         self.version
     }
 
+    fn observe(&mut self, version: u64, project: &str, session: &str, field: SessionField) -> bool {
+        let track = self.readers.first().is_some_and(|&oldest| oldest < version);
+        if !track && self.observed.is_empty() {
+            return true;
+        }
+        let key = (project.to_owned(), session.to_owned(), field);
+        if self.observed.get(&key).is_some_and(|&seen| seen > version) {
+            return false;
+        }
+        if track {
+            self.observed.insert(key, version);
+        }
+        true
+    }
+
     fn update(&mut self, version: u64, project_id: &str, session_id: String, archived: bool) {
         const MAX_ARCHIVED_FLAGS: usize = 65_536;
-        if !self.observed.is_empty()
-            && self
-                .observed
-                .get(&(project_id.to_owned(), session_id.clone()))
-                .is_some_and(|&seen| seen > version)
-        {
+        if !self.observe(version, project_id, &session_id, SessionField::Archived) {
             return;
-        }
-        if self.readers.first().is_some_and(|&oldest| oldest < version) {
-            self.observed
-                .insert((project_id.to_owned(), session_id.clone()), version);
         }
         if archived {
             if let Some(flags) = self.by_project.get_mut(project_id) {
@@ -221,10 +238,11 @@ impl Drop for SessionArchiveRead {
         let oldest = archive.readers.first() == Some(&self.version);
         archive.readers.remove(&self.version);
         if oldest {
-            match archive.readers.first().copied() {
-                Some(next) => archive.observed.retain(|_, version| *version > next),
-                None => archive.observed.clear(),
-            }
+            let next = archive.readers.first().copied().unwrap_or(u64::MAX);
+            archive.observed.retain(|_, version| *version > next);
+            archive
+                .children_replaced
+                .retain(|_, version| *version > next);
         }
     }
 }
@@ -237,6 +255,13 @@ pub(crate) struct PendingScanState {
 }
 
 impl Http {
+    pub(crate) fn session_errors(&self) -> MutexGuard<'_, crate::backend::SessionErrorTable> {
+        self.6
+            .session_errors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     pub(crate) fn record_message_created(&self, session: &str, message_id: &str, created_ms: u64) {
         if let Ok(mut table) = self.6.message_timestamps.lock() {
             table.record(session, message_id, created_ms, true);
@@ -291,16 +316,24 @@ impl Http {
         read: &SessionArchiveRead,
         entries: impl IntoIterator<Item = (String, bool)>,
     ) {
-        if !Arc::ptr_eq(&self.6.archived_sessions, &read.cache) {
+        let Some(mut archive) = self.session_read_guard(read) else {
             return;
-        }
-        let mut archive = self.6.archived_sessions.lock().unwrap();
+        };
         for (session_id, archived) in entries {
             archive.update(read.version, project_id, session_id, archived);
         }
         self.6
             .archived_sessions_version
             .fetch_add(1, Ordering::Relaxed);
+    }
+
+    // Keep this guard through publication, always before the individual table lock.
+    fn session_read_guard(
+        &self,
+        read: &SessionArchiveRead,
+    ) -> Option<MutexGuard<'_, ArchivedSessions>> {
+        (!self.server_identity_mismatch() && Arc::ptr_eq(&self.6.archived_sessions, &read.cache))
+            .then(|| self.6.archived_sessions.lock().unwrap())
     }
 
     pub fn begin_session_archive_read(&self) -> SessionArchiveRead {
@@ -407,13 +440,25 @@ impl Http {
     pub(crate) fn record_interrupted_outcomes(
         &self,
         project_id: &str,
+        read: &SessionArchiveRead,
         entries: impl IntoIterator<Item = (String, Option<u64>)>,
     ) {
         const MAX_INTERRUPTED: usize = 65_536;
+        let Some(mut archive) = self.session_read_guard(read) else {
+            return;
+        };
         let mut store_guard = self.6.interrupted_sessions.lock().unwrap();
         let store = &mut *store_guard;
         let mut changed = false;
         for (session_id, boundary) in entries {
+            if !archive.observe(
+                read.version,
+                project_id,
+                &session_id,
+                SessionField::Interrupted,
+            ) {
+                continue;
+            }
             if let Some(idle_boundary) = boundary {
                 let exists = store
                     .by_project
@@ -476,7 +521,11 @@ impl Http {
         session_id: &str,
         boundary: Option<u64>,
     ) {
-        self.record_interrupted_outcomes(project_id, [(session_id.to_owned(), boundary)]);
+        self.record_interrupted_outcomes(
+            project_id,
+            &self.begin_session_archive_read(),
+            [(session_id.to_owned(), boundary)],
+        );
     }
 
     /// Record child sessions (`parentID != null`) observed while decoding session pages.
@@ -485,16 +534,44 @@ impl Http {
         project_id: &str,
         children: impl IntoIterator<Item = ChildSession>,
     ) {
+        self.record_session_children_at(project_id, &self.begin_session_archive_read(), children);
+    }
+
+    pub(crate) fn record_session_children_at(
+        &self,
+        project_id: &str,
+        read: &SessionArchiveRead,
+        children: impl IntoIterator<Item = ChildSession>,
+    ) {
+        let Some(mut archive) = self.session_read_guard(read) else {
+            return;
+        };
+        if archive
+            .children_replaced
+            .get(project_id)
+            .is_some_and(|&version| version > read.version)
+        {
+            return;
+        }
         let mut all = self.6.session_children.lock().unwrap();
         let mut total: usize = all.values().map(ProjectChildren::len).sum();
         let project = all.entry(project_id.to_owned()).or_default();
         let mut touched = std::collections::HashSet::new();
         for child in children {
+            if !archive.observe(read.version, project_id, &child.id, SessionField::Child) {
+                continue;
+            }
             let parent_id = child.parent_id.clone();
             if let Some(old_parent) = project.parent_of.get(&child.id).cloned()
                 && old_parent != parent_id
             {
                 if let Some(old_siblings) = project.by_parent.get_mut(&old_parent) {
+                    if old_siblings
+                        .iter()
+                        .any(|row| row.id == child.id && row.updated > child.updated)
+                    {
+                        continue;
+                    }
                     old_siblings.retain(|row| row.id != child.id);
                     if old_siblings.is_empty() {
                         project.by_parent.remove(&old_parent);
@@ -506,8 +583,11 @@ impl Http {
             }
             let siblings = project.by_parent.entry(parent_id.clone()).or_default();
             if let Some(existing) = siblings.iter_mut().find(|row| row.id == child.id) {
+                if child.updated < existing.updated {
+                    continue;
+                }
                 existing.title = child.title;
-                existing.updated = existing.updated.max(child.updated);
+                existing.updated = child.updated;
                 project
                     .parent_of
                     .insert(existing.id.clone(), parent_id.clone());
@@ -547,6 +627,11 @@ impl Http {
         project_id: &str,
         children: impl IntoIterator<Item = ChildSession>,
     ) {
+        let mut archive = self.6.archived_sessions.lock().unwrap();
+        if !archive.readers.is_empty() {
+            let version = archive.next_version();
+            archive.children_replaced.insert(project_id.into(), version);
+        }
         let mut all = self.6.session_children.lock().unwrap();
         let other_total: usize = all
             .iter()
@@ -658,6 +743,9 @@ impl Http {
     }
 
     pub fn rename_session_node(&self, project_id: &str, session_id: &str, title: &str) {
+        let mut archive = self.6.archived_sessions.lock().unwrap();
+        let version = archive.next_version();
+        archive.observe(version, project_id, session_id, SessionField::Child);
         let mut changed = false;
         if let Some(project) = self.6.session_children.lock().unwrap().get_mut(project_id)
             && let Some(parent_id) = project.parent_of.get(session_id).cloned()
@@ -678,6 +766,8 @@ impl Http {
     }
 
     pub fn remove_session_node(&self, project_id: &str, session_id: &str) {
+        let mut archive = self.6.archived_sessions.lock().unwrap();
+        let version = archive.next_version();
         let mut removed = std::collections::HashSet::from([session_id.to_owned()]);
         {
             let mut all = self.6.session_children.lock().unwrap();
@@ -711,6 +801,15 @@ impl Http {
                 self.6
                     .session_children_version
                     .fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        for id in &removed {
+            for field in [
+                SessionField::Child,
+                SessionField::Meta,
+                SessionField::Interrupted,
+            ] {
+                archive.observe(version, project_id, id, field);
             }
         }
         let mut meta_changed = false;
@@ -761,28 +860,40 @@ impl Http {
         project_id: &str,
         entries: impl IntoIterator<Item = (String, String, u64)>,
     ) {
+        self.record_session_meta_at(project_id, &self.begin_session_archive_read(), entries);
+    }
+
+    pub(crate) fn record_session_meta_at(
+        &self,
+        project_id: &str,
+        read: &SessionArchiveRead,
+        entries: impl IntoIterator<Item = (String, String, u64)>,
+    ) {
         const MAX_SESSION_META: usize = 65_536;
+        let Some(mut archive) = self.session_read_guard(read) else {
+            return;
+        };
         let mut store = self.6.session_meta.lock().unwrap();
         let mut changed = false;
         for (session_id, directory, updated) in entries {
-            let exists = store
+            if !archive.observe(read.version, project_id, &session_id, SessionField::Meta) {
+                continue;
+            }
+            if let Some(existing) = store
                 .by_project
-                .get(project_id)
-                .is_some_and(|map| map.contains_key(&session_id));
-            if exists {
-                if let Some(existing) = store
-                    .by_project
-                    .get_mut(project_id)
-                    .and_then(|map| map.get_mut(&session_id))
-                {
-                    if !directory.is_empty() && existing.directory != directory {
-                        existing.directory = directory;
-                        changed = true;
-                    }
-                    if updated > existing.updated {
-                        existing.updated = updated;
-                        changed = true;
-                    }
+                .get_mut(project_id)
+                .and_then(|map| map.get_mut(&session_id))
+            {
+                if updated < existing.updated {
+                    continue;
+                }
+                if !directory.is_empty() && existing.directory != directory {
+                    existing.directory = directory;
+                    changed = true;
+                }
+                if updated > existing.updated {
+                    existing.updated = updated;
+                    changed = true;
                 }
             } else if store.total < MAX_SESSION_META {
                 store

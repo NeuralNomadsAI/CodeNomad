@@ -3,12 +3,14 @@ use crate::{
     State,
     backend::Backend,
     catalog::Project,
+    files::test_http::{Http, Request},
     launcher::{self, clone, disconnected, recent},
     platform, settings, shell, strings, workspace,
 };
 use codenomad_client::bounded;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use rune_theme_codenomad::launcher::dialogs;
+use serde_json::json;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -66,6 +68,323 @@ fn base_home_state() -> State {
     let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), Env::new(false, 1.0));
     rt.update(workspace::new_tab);
     rt.state
+}
+
+#[test]
+fn folder_paths_native_open_sends_the_exact_selected_folder() {
+    platform::block_on(async {
+        for path in ["/repo", r"/repo\", "/repo ", "", "   "] {
+            let http = Http::new().await;
+            let mut s = base_home_state();
+            let l = s.screen.launcher_mut().unwrap();
+            l.connection = Some(http.backend.clone());
+            l.folder = rune::TextEdit::new(path);
+            launcher::open(&mut s, &mut rune::Tx::default());
+            if path.trim().is_empty() {
+                assert!(!s.screen.launcher().unwrap().pending);
+                continue;
+            }
+            assert!(s.screen.launcher().unwrap().pending);
+            let request = http.accept().await;
+            assert!(request.header.starts_with("POST /api/workspaces "));
+            assert_eq!(request.body["path"], path);
+        }
+    });
+}
+
+#[test]
+fn selection_retry_repeats_failed_title_search() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(http.backend.clone());
+        l.show_search = true;
+        l.search = rune::TextEdit::new("Alpha");
+        launcher::search::receive_fixture_error(&mut s, true);
+        let mut rt = Runtime::new(s, crate::view, (1280.0, 900.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+        let (x, y) = rt.find("refresh-sessions").expect("Retry");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(launcher::search::poll_fixture(&mut rt.state));
+        let inventory = http.accept().await;
+        assert!(
+            inventory
+                .header
+                .starts_with("GET /api/workspaces/header-windows/worktrees ")
+        );
+        inventory.reply(200, json!({"worktrees": []})).await;
+        let request = http.accept().await;
+        let line = request.header.lines().next().unwrap();
+        assert!(
+            line.contains("search=Alpha"),
+            "Retry lost the title filter: {line}"
+        );
+    });
+}
+
+async fn recent_patch(http: &Http, current: serde_json::Value) -> Request {
+    let mut request = http.accept().await;
+    if request.header.starts_with("GET /api/storage/state/ui") {
+        request.reply(200, current).await;
+        request = http.accept().await;
+    }
+    assert!(request.header.starts_with("PATCH /api/storage/state/ui"));
+    request
+}
+
+#[test]
+fn selection_local_open_preserves_other_windows_recent() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = base_home_state();
+        s.screen.launcher_mut().unwrap().connection = Some(http.backend.clone());
+        settings::fixture_state(&mut s, json!({"recentFolders":[]}));
+        // Another window has already saved /a since this window read its history.
+        let current = json!({"recentFolders":[{"path":"/a","lastAccessed":10}]});
+        launcher::menus::remember_recent(&mut s, "/b", 20);
+        let request = recent_patch(&http, current).await;
+        let rows = request.body["recentFolders"].as_array().unwrap();
+        assert!(rows.iter().any(|r| r["path"] == "/b"));
+        assert!(rows.iter().any(|r| r["path"] == "/a"), "lost /a: {rows:?}");
+    });
+}
+
+async fn recent_snapshot(read: Request, revision: &str, doc: &serde_json::Value) {
+    assert!(
+        read.header
+            .starts_with("GET /api/storage/state/ui?authoritative=1 ")
+    );
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nX-CodeNomad-Recent-Folders-Revision: {revision}\r\nConnection: close\r\n\r\n"
+    );
+    read.send(&header, doc.to_string().as_bytes()).await;
+}
+
+#[test]
+fn concurrent_recent_opens_rebase_only_after_a_refused_replacement() {
+    use launcher::menus::remember_recent;
+
+    platform::block_on(async {
+        let http = Http::new().await;
+        let initial = json!({"recentFolders":[]});
+        let mut a = base_home_state();
+        let mut b = base_home_state();
+        for s in [&mut a, &mut b] {
+            s.screen.launcher_mut().unwrap().connection = Some(http.backend.clone());
+            settings::fixture_state(s, initial.clone());
+        }
+        remember_recent(&mut a, "/a", 10);
+        let one = http.accept().await;
+        remember_recent(&mut b, "/b", 20);
+        let two = http.accept().await;
+        recent_snapshot(one, "initial", &initial).await;
+        let first = http.accept().await;
+        recent_snapshot(two, "initial", &initial).await;
+        let second = http.accept().await;
+        let saved = first.body.clone();
+        assert_eq!(saved["recentFolders"][0]["path"], "/a");
+        first.reply(200, saved.clone()).await;
+        let mut last = second;
+        if last
+            .header
+            .contains("x-codenomad-recent-folders-revision: initial")
+        {
+            last.reply(412, json!({})).await;
+            recent_snapshot(http.accept().await, "after-a", &saved).await;
+            last = http.accept().await;
+            assert!(
+                last.header
+                    .contains("x-codenomad-recent-folders-revision: after-a")
+            );
+        }
+        assert_eq!(
+            last.body["recentFolders"],
+            json!([
+                {"path":"/b","lastAccessed":20}, {"path":"/a","lastAccessed":10}
+            ])
+        );
+        let accepted = last.body.clone();
+        last.reply(200, accepted.clone()).await;
+        settle_recent(&mut b).await;
+        assert_eq!(
+            settings::recent_folders_raw(&b).unwrap(),
+            accepted["recentFolders"].as_array().unwrap().clone()
+        );
+    });
+}
+
+async fn settle_recent(s: &mut State) {
+    crate::files::test_http::wait(async {
+        while !launcher::menus::poll_recent_save(s) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+}
+
+#[test]
+fn recent_conflict_never_falls_back_to_an_unconditional_or_partial_write() {
+    platform::block_on(async {
+        for reply in ["legacy", "partial", "malformed", "uncertain", "conflict"] {
+            let http = Http::new().await;
+            let mut s = base_home_state();
+            s.screen.launcher_mut().unwrap().connection = Some(http.backend.clone());
+            let initial = json!({"recentFolders":[]});
+            settings::fixture_state(&mut s, initial.clone());
+            launcher::menus::remember_recent(&mut s, "/a", 10);
+            recent_snapshot(http.accept().await, "first", &initial).await;
+            let patch = http.accept().await;
+            if reply == "uncertain" {
+                patch.reply(503, json!({})).await;
+            } else {
+                patch.reply(412, json!({})).await;
+                let read = http.accept().await;
+                match reply {
+                    "legacy" => read.reply(200, initial).await,
+                    "partial" => read.send(
+                        "HTTP/1.1 206 Partial Content\r\nX-CodeNomad-Recent-Folders-Revision: new\r\nConnection: close\r\n\r\n",
+                        br#"{"recentFolders":[]}"#,
+                    ).await,
+                    "malformed" => recent_snapshot(read, "new", &json!({"recentFolders":{}})).await,
+                    _ => {
+                        recent_snapshot(read, "second", &initial).await;
+                        http.accept().await.reply(412, json!({})).await;
+                        recent_snapshot(http.accept().await, "third", &initial).await;
+                        http.accept().await.reply(412, json!({})).await;
+                    }
+                }
+            }
+            settle_recent(&mut s).await;
+            http.quiet().await;
+        }
+    });
+}
+
+#[test]
+fn uncertain_recent_write_is_not_replayed_by_a_queued_open() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = base_home_state();
+        s.screen.launcher_mut().unwrap().connection = Some(http.backend.clone());
+        let initial = json!({"recentFolders":[]});
+        settings::fixture_state(&mut s, initial.clone());
+        launcher::menus::remember_recent(&mut s, "/a", 10);
+        let first = recent_patch(&http, initial.clone()).await;
+        launcher::menus::remember_recent(&mut s, "/b", 20);
+        first.reply(503, json!({})).await;
+        settle_recent(&mut s).await;
+        // The server may have applied /a and subsequently removed it.
+        let second = recent_patch(&http, initial).await;
+        assert_eq!(
+            second.body["recentFolders"],
+            json!([{"path":"/b","lastAccessed":20}])
+        );
+    });
+}
+
+#[test]
+fn selection_queued_sidecar_removal_is_sent_or_reports_failure() {
+    let mut s = base_home_state();
+    settings::fixture_state(&mut s, json!({"sidecarRecents":{"docs":1}}));
+    let (out, rx) = bounded(1);
+    let l = s.screen.launcher_mut().unwrap();
+    let host = l.connection.as_ref().unwrap().client_id.clone();
+    l.sidecar_recent_save_job = Some((host, false, rx));
+    launcher::remove_sidecar_recent(&mut s, "docs", &mut rune::Tx::default());
+    assert!(
+        !settings::sidecar_recents_raw(&s)
+            .unwrap()
+            .contains_key("docs")
+    );
+    out.try_send(codenomad_client::settings::PatchOutcome::Uncertain)
+        .unwrap();
+    assert!(launcher::menus::poll_sidecar_recent_save(&mut s));
+    assert!(
+        s.screen
+            .launcher()
+            .unwrap()
+            .sidecar_recent_save_job
+            .is_some()
+            || s.notifications
+                .queued_messages()
+                .iter()
+                .any(|(cat, _)| *cat == shell::notifications::Category::Settings),
+        "the queued removal was dropped without reporting a failure"
+    );
+}
+
+#[test]
+fn review_window_queued_sidecar_removal_failure_reaches_host_after_server_switch() {
+    platform::block_on(async {
+        let host = Http::new().await;
+        let mut s = base_home_state();
+        s.screen.launcher_mut().unwrap().connection = Some(host.backend.clone());
+        settings::notification_fixture_for(&s, host.backend.clone(), json!({"settings":{}}));
+        settings::fixture_state(&mut s, json!({"sidecarRecents":{"docs":1}}));
+        launcher::remember_sidecar_recent(&mut s, "tools", 2);
+        let pending = host.accept().await;
+        assert_eq!(pending.body["sidecarRecents"], json!({"tools":2}));
+        let mut tx = rune::Tx::default();
+        launcher::remove_sidecar_recent(&mut s, "docs", &mut tx);
+
+        let remote = launcher::saved_server::Selection::fixture_connected(
+            serde_json::from_value(json!({
+                "id":"studio", "name":"Studio", "baseUrl":"https://studio.test"
+            }))
+            .unwrap(),
+            Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+            "remote".into(),
+        );
+        assert!(launcher::saved_server::activate(
+            s.screen.launcher_mut().unwrap(),
+            Some(remote),
+        ));
+        pending.reply(500, json!({})).await;
+        crate::files::test_http::wait(async {
+            while !launcher::menus::poll_sidecar_recent_save(&mut s) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        shell::notifications::poll(&mut s, &mut tx);
+        let failure = strings::with_locale(settings::app_locale(&s), || {
+            strings::t("settings.preferenceSaveFailed")
+        });
+        assert!(
+            shell::notifications::test_update_bubbles(&s)
+                .iter()
+                .any(|(body, _)| *body == failure),
+            "no removal failure reached the host notification bubble"
+        );
+    });
+}
+
+#[test]
+fn selection_legacy_recent_can_be_removed_by_exact_path() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = base_home_state();
+        let path = "~/old";
+        s.screen.launcher_mut().unwrap().connection = Some(http.backend.clone());
+        let sibling = json!({"path":"~/Old","lastAccessed":9});
+        let current = json!({"recentFolders":[{"path":path,"lastAccessed":10},sibling]});
+        settings::fixture_state(&mut s, current.clone());
+        let visible = |s: &State| {
+            recent::collect_recent_entries(s)
+                .iter()
+                .any(|e| e.path == path)
+        };
+        assert!(visible(&s));
+        launcher::remove_recent(&mut s, path, &mut rune::Tx::default());
+        assert!(!visible(&s));
+        let request = recent_patch(&http, current).await;
+        assert_eq!(request.body["recentFolders"], json!([sibling]));
+    });
 }
 
 #[test]
@@ -371,12 +690,12 @@ fn clone_a6_top_bar_actions_and_clone_dialog_submit_error_and_capability_gating(
         rt.on_key = Some(|s, event, tx| strings::with_locale("fr", || shell::keys(s, event, tx)));
         settle(&mut rt);
 
-        // Both top actions mount: Temporary (left) and Clone (right).
+        // Both top actions mount: Clone (left) and Temporary (right).
         let temp_pos = rt.find("new-temporary-tab").expect("new-temporary-tab");
         let clone_pos = rt.find(clone::CLONE_BUTTON_KEY).expect("clone-repository");
         assert!(
-            temp_pos.0 < clone_pos.0,
-            "temporary button must sit on left and clone button on right: temp={temp_pos:?} clone={clone_pos:?}"
+            clone_pos.0 < temp_pos.0,
+            "Clone must be left of Temporary: clone={clone_pos:?} temp={temp_pos:?}"
         );
 
         // Open Clone dialog.
@@ -575,7 +894,7 @@ fn disconnected_modal_never_strands_user_when_close_is_busy_or_blocked() {
 }
 
 #[test]
-fn clone_dialog_allows_escape_while_cloning_and_handles_non_ascii_urls() {
+fn clone_dialog_blocks_escape_while_cloning_and_handles_non_ascii_urls() {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::{
@@ -668,39 +987,27 @@ fn clone_dialog_allows_escape_while_cloning_and_handles_non_ascii_urls() {
         });
         settle(&mut rt);
 
-        // Start in-flight clone, then press Escape: dialog hides without locking the window.
         click(&mut rt, dialogs::CLONE_SUBMIT_BUTTON);
         send_key(&mut rt, Key::Escape, Mods::default());
         assert!(
-            !clone::is_open(&rt.state),
-            "Escape must hide the clone dialog while a clone is running"
+            clone::is_open(&rt.state),
+            "Escape must keep the dialog open while cloning"
         );
 
-        // Release server error response while dialog is hidden, then poll and reopen.
         release.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            settle(&mut rt);
-            rt.update(|s, tx| {
-                clone::open(s, tx);
-            });
-            settle(&mut rt);
-            if rt
-                .elements()
-                .iter()
-                .any(|n| n.role == "alert" && n.text.as_deref() == Some("Clone rejected"))
-            {
-                break;
-            }
-            send_key(&mut rt, Key::Escape, Mods::default());
+        while !rt
+            .elements()
+            .iter()
+            .any(|n| n.role == "alert" && n.text.as_deref() == Some("Clone rejected"))
+        {
+            assert!(Instant::now() < deadline, "missing inline clone error");
             thread::sleep(Duration::from_millis(10));
+            settle(&mut rt);
         }
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|n| n.role == "alert" && n.text.as_deref() == Some("Clone rejected")),
-            "background clone error must be preserved when reopening the clone dialog"
-        );
+        assert!(clone::is_open(&rt.state));
+        send_key(&mut rt, Key::Escape, Mods::default());
+        assert!(!clone::is_open(&rt.state));
     });
 
     release.store(true, Ordering::SeqCst);

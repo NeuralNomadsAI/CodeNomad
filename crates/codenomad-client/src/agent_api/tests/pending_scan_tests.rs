@@ -1,4 +1,4 @@
-use super::read_http_head;
+use super::{TestServer, read_http_head, test_backend};
 use crate::backend::Backend;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -8,6 +8,207 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
+
+fn global_form(id: &str) -> Value {
+    json!({"id": id, "sessionID": "global", "title": "Q",
+        "fields": [{"key": "ok", "type": "boolean"}]})
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+fn pending_directory(directory: &str, forms: Value, permissions: Value) -> Value {
+    json!({"directory":directory,"status":"ok","locations":[{
+        "location":{"directory":directory},"forms":forms,"permissions":permissions
+    }]})
+}
+
+#[test]
+fn pending_single_location_with_a_large_patch_fits_the_broker_budget() {
+    let server = TestServer::spawn(|line, _| {
+        if line.contains("/worktrees ") {
+            return json!({"worktrees":[{"directory":"/repo"}]}).to_string();
+        }
+        let permissions = json!([{
+            "id":"p1","sessionID":"ses_other","action":"edit","resources":["a.rs"],
+            "metadata":{"diff":"x".repeat(2 * 1024 * 1024)}
+        }]);
+        let dir = pending_directory("/repo", json!([]), permissions);
+        json!({"supported":true,"directories":[dir]}).to_string()
+    });
+    let backend = test_backend(server.addr, "ses_active");
+    let snapshot = runtime().block_on(backend.global_forms_only_snapshot());
+    assert!(snapshot.external_permissions.iter().any(|p| p.id == "p1"));
+}
+
+#[test]
+fn pending_undecodable_form_does_not_settle_a_known_request() {
+    let rt = runtime();
+    let mut large = global_form("f1");
+    large["fields"] = Value::Array(
+        (0..33)
+            .map(|n| json!({"key": format!("q{n}"), "type": "boolean"}))
+            .collect(),
+    );
+    let server = TestServer::spawn(move |line, _| {
+        if line.contains("/worktrees ") {
+            return json!({"worktrees":[{"directory":"/repo"}]}).to_string();
+        }
+        if line.contains("/session/ses_active/form ") {
+            return json!({"data":[]}).to_string();
+        }
+        let rows = json!([large, global_form("f2")]);
+        if line.contains("/pending-requests?") {
+            let dir = pending_directory("/repo", rows, json!([]));
+            return json!({"supported":true,"directories":[dir]}).to_string();
+        }
+        json!({"location":{"directory":"/repo"},"data":rows}).to_string()
+    });
+    let backend = test_backend(server.addr, "ses_active");
+    let snapshot = rt.block_on(backend.global_forms_only_snapshot());
+    let mut prior = snapshot
+        .forms
+        .iter()
+        .find(|f| f.id == "f2")
+        .unwrap()
+        .clone();
+    prior.id = "f1".into();
+    let retry = rt.block_on(backend.reconcile_form_owner(&prior.owner));
+    let merged = snapshot.merge_prior(&[prior], None);
+    assert_eq!(
+        (
+            merged.iter().any(|f| f.id == "f1"),
+            retry.is_none_or(|s| s.forms.iter().any(|f| f.id == "f1")),
+        ),
+        (true, true),
+        "neither the project scan nor the owner read may report f1 absent"
+    );
+}
+
+#[test]
+fn review_input_active_permissions_do_not_hide_the_only_external_permission() {
+    let server = TestServer::spawn(|line, _| {
+        if line.contains("/worktrees ") {
+            return json!({"worktrees":[{"directory":"/repo"}]}).to_string();
+        }
+        let rows = (0..129)
+            .map(|i| {
+                let session = if i < 128 { "ses_active" } else { "ses_other" };
+                json!({"id":format!("p{i}"),"sessionID":session,"action":"read","resources":["a.rs"]})
+            })
+            .collect();
+        let dir = pending_directory("/repo", json!([]), Value::Array(rows));
+        json!({"supported":true,"directories":[dir]}).to_string()
+    });
+    let backend = test_backend(server.addr, "ses_active");
+    let snapshot = runtime().block_on(backend.global_forms_only_snapshot());
+    let external = &snapshot.external_permissions;
+    assert_eq!(external.len(), 1);
+    assert_eq!(external[0].id, "p128");
+    assert_eq!(external[0].session_id, "ses_other");
+    assert!(snapshot.external_permissions_complete);
+    assert_eq!(snapshot.scanned_global_directories, ["/repo"]);
+
+    let other = test_backend(server.addr, "ses_third");
+    let partial = runtime().block_on(other.global_forms_only_snapshot());
+    assert_eq!(partial.external_permissions.len(), 128);
+    assert!(!partial.external_permissions_complete);
+    assert!(partial.scanned_global_directories.is_empty());
+}
+
+#[test]
+fn pending_large_location_keeps_the_only_external_form() {
+    let server = TestServer::spawn(|line, _| {
+        if line.contains("/worktrees ") {
+            return json!({"worktrees":[{"directory":"/repo"}]}).to_string();
+        }
+        let mut rows = Vec::new();
+        for i in 0..128 {
+            let mut row = global_form(&format!("f{i}"));
+            row["sessionID"] = json!("ses_active");
+            rows.push(row);
+        }
+        rows.push(global_form("external"));
+        let dir = pending_directory("/repo", Value::Array(rows), json!([]));
+        json!({"supported":true,"directories":[dir]}).to_string()
+    });
+    let backend = test_backend(server.addr, "ses_active");
+    let snapshot = runtime().block_on(backend.global_forms_only_snapshot());
+    assert!(snapshot.forms.iter().any(|f| f.id == "external"));
+}
+
+#[test]
+fn pending_full_form_page_does_not_hide_a_permission_in_the_next_worktree() {
+    let server = TestServer::spawn(|line, _| {
+        if line.contains("/worktrees ") {
+            return json!({"worktrees":[{"directory":"/a"},{"directory":"/b"}]}).to_string();
+        }
+        let path = line.split_whitespace().nth(1).unwrap();
+        let url = reqwest::Url::parse(&format!("http://localhost{path}")).unwrap();
+        let entries: Vec<_> = url
+            .query_pairs()
+            .map(|(_, dir)| {
+                if dir == "/a" {
+                    let forms = (0..128).map(|i| global_form(&format!("f{i}"))).collect();
+                    return pending_directory(&dir, Value::Array(forms), json!([]));
+                }
+                let permissions = json!([{
+                    "id":"p1","sessionID":"ses_other","action":"read","resources":["a.rs"]
+                }]);
+                pending_directory(&dir, json!([global_form("later")]), permissions)
+            })
+            .collect();
+        json!({"supported":true,"directories":entries}).to_string()
+    });
+    let backend = test_backend(server.addr, "ses_active");
+    let rt = runtime();
+    let first = rt.block_on(backend.global_forms_only_snapshot());
+    assert_eq!(first.forms.len(), 128);
+    assert!(!first.global_complete);
+    assert_eq!(first.scanned_global_directories, ["/a"]);
+    let next = rt.block_on(backend.global_forms_only_snapshot());
+    assert!(next.forms.iter().any(|f| f.id == "later"));
+    assert!(
+        first
+            .external_permissions
+            .iter()
+            .chain(&next.external_permissions)
+            .any(|p| p.id == "p1"),
+        "a full form page starved /b even on the follow-up scan"
+    );
+}
+
+#[test]
+fn pending_fallback_revisits_the_directory_truncated_at_the_form_limit() {
+    let server = TestServer::spawn(|line, _| {
+        if line.contains("/worktrees ") {
+            return json!({"worktrees":[{"directory":"/a"},{"directory":"/b"}]}).to_string();
+        }
+        if line.contains("/pending-requests?") {
+            return json!({"supported":false}).to_string();
+        }
+        let path = line.split_whitespace().nth(1).unwrap();
+        let url = reqwest::Url::parse(&format!("http://localhost{path}")).unwrap();
+        let (_, dir) = url.query_pairs().next().unwrap();
+        let rows: Vec<_> = if dir == "/a" {
+            (0..127).map(|i| global_form(&format!("f{i}"))).collect()
+        } else {
+            vec![global_form("first"), global_form("last")]
+        };
+        json!({"data":rows}).to_string()
+    });
+    let backend = test_backend(server.addr, "ses_active");
+    let rt = runtime();
+    let first = rt.block_on(backend.global_forms_only_snapshot());
+    assert!(!first.global_complete);
+    assert_eq!(first.forms.len(), 128);
+    let next = rt.block_on(backend.global_forms_only_snapshot());
+    assert!(next.forms.iter().any(|f| f.id == "last"));
+}
 
 #[test]
 fn pending_requests_batches_over_128_worktrees_without_dropping_deep_worktree_forms() {

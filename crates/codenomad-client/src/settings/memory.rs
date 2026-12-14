@@ -7,6 +7,10 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 pub fn timestamp(value: &str) -> Option<i64> {
+    // Fractional seconds can extend up to the memory file's size limit.
+    if value.len() > 16_384 {
+        return None;
+    }
     let time =
         time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()?;
     (time.unix_timestamp_nanos() / 1_000_000).try_into().ok()
@@ -128,7 +132,11 @@ pub async fn list(
 ) -> Result<List> {
     let directory = match project {
         Some((workspace, Some(session))) => {
-            Some(super::session_directory(backend, workspace, session).await?)
+            match super::session_directory(backend, workspace, session).await {
+                Ok(directory) => Some(directory),
+                Err(_) if scope == Scope::Global => return list_at(backend, scope, None).await,
+                Err(error) => return Err(error),
+            }
         }
         _ => None,
     };
@@ -145,10 +153,14 @@ pub async fn list_at(
     scope: Scope,
     context: Option<(&str, Option<&str>)>,
 ) -> Result<List> {
-    decode_list(
+    let mut list = decode_list(
         scope,
         operation(backend, scope, context, json!({"action":"list"})).await?,
-    )
+    )?;
+    if context.is_none() {
+        list.cleanup_directory = None;
+    }
+    Ok(list)
 }
 
 fn valid_scope_key(scope: Scope, key: &str) -> bool {
@@ -164,7 +176,6 @@ fn decode_list(scope: Scope, value: Value) -> Result<List> {
     let list: List = serde_json::from_value(value)?;
     let mut ids = std::collections::HashSet::new();
     if !valid_scope_key(scope, &list.scope_key)
-        || list.observed_at.len() > 40
         || timestamp(&list.observed_at).is_none()
         || list
             .cleanup_directory
@@ -178,9 +189,7 @@ fn decode_list(scope: Scope, value: Value) -> Result<List> {
                 && entry.text.chars().count() <= 2000
                 && entry.revision.len() == 64
                 && entry.revision.bytes().all(|b| b.is_ascii_hexdigit())
-                && entry.created.len() <= 40
                 && timestamp(&entry.created).is_some()
-                && entry.updated.len() <= 40
                 && timestamp(&entry.updated).is_some()
         })
     {
@@ -282,6 +291,24 @@ pub async fn create_cleanup_session(
     created.session = id.into();
     created.fresh_mode = false;
     Ok(created)
+}
+
+#[cfg(test)]
+#[test]
+fn audit_prefs_memory_server_valid_fractional_timestamp_keeps_scope_readable() {
+    let created = "2026-01-01T00:00:00.1234567890123456+00:00";
+    let updated = "2026-01-01T00:00:01Z";
+    let list = decode_list(
+        Scope::Global,
+        json!({
+            "scopeKey":"global","observedAt":updated,"entries":[{
+                "id":"entry","title":"Title","type":"fact","text":"Body",
+                "createdAt":created,"updatedAt":updated,"revision":"a".repeat(64),"flagged":false
+            }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(list.entries[0].created, created);
 }
 
 #[cfg(test)]

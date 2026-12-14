@@ -120,6 +120,9 @@ impl Parser {
     }
 
     fn parse_quantified(&mut self) -> Result<Expr, CompileError> {
+        if self.try_parse_quantifier()?.is_some() {
+            return Err(CompileError::InvalidSyntax);
+        }
         let expr = self.parse_atom()?;
         let Some((min, max)) = self.try_parse_quantifier()? else {
             return Ok(expr);
@@ -136,13 +139,6 @@ impl Parser {
         } else {
             false
         };
-        if self
-            .peek()
-            .is_some_and(|u| u == b'*' as u16 || u == b'+' as u16 || u == b'?' as u16)
-            || self.try_parse_brace_quantifier()?.is_some()
-        {
-            return Err(CompileError::InvalidSyntax);
-        }
         self.charge_node()?;
         if (min == 0 && max == Some(0) && !expr_has_captures_or_backrefs(&expr))
             || matches!(expr, Expr::Empty)
@@ -225,9 +221,6 @@ impl Parser {
             x if x == b'^' as u16 => Ok(Expr::AssertStart),
             x if x == b'$' as u16 => Ok(Expr::AssertEnd),
             x if x == b'.' as u16 => Ok(Expr::Any),
-            x if x == b'*' as u16 || x == b'+' as u16 || x == b'?' as u16 => {
-                Err(CompileError::InvalidSyntax)
-            }
             x if x == b'(' as u16 => {
                 self.depth += 1;
                 if self.depth > MAX_NESTING {

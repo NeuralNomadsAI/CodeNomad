@@ -134,6 +134,7 @@ pub(super) struct Entry {
     /// A saved server's SideCar shown in this tab, with that server's connection. Kept for this
     /// run only: the tab saves as a blank tab.
     remote_sidecar: Option<(codenomad_client::sidecars::SideCar, Backend)>,
+    remote_sidecar_removed: bool,
     server_restore_cancelled: bool,
     key: String,
     saved: Tab,
@@ -197,7 +198,15 @@ impl Entry {
     pub(in crate::workspace) fn binding_ref(&self) -> Option<&Backend> {
         self.binding.as_ref()
     }
+    fn current_owned_directories(&self) -> Option<&HashSet<(bool, String)>> {
+        let project = self.project.as_ref()?;
+        self.owned_directories
+            .as_ref()
+            .filter(|(id, _)| id == &project.id)
+            .map(|(_, dirs)| dirs)
+    }
     pub(super) fn invalidate_owned_directories(&mut self) -> bool {
+        self.catalogue.invalidate_inventory();
         self.idle_markers.invalidate_owned_dirs();
         self.owned_directories.take().is_some()
     }
@@ -693,6 +702,7 @@ fn entry(key: String, mut saved: Tab) -> Entry {
     Entry {
         selected_server: None,
         remote_sidecar: None,
+        remote_sidecar_removed: false,
         server_restore_cancelled: false,
         key,
         saved,

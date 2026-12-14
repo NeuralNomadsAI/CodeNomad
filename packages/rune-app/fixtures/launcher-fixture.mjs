@@ -59,7 +59,7 @@ assert(!webFileWrap||(!webPending&&!webMobile),'File wrap uses the loopback Chro
 assert(!webMobileDrawers||(!webPending&&!webFileWrap&&!webMobile&&!webOutline&&!webTimeline&&!webSearch&&!webKeyboard&&!process.argv.includes('--web-restore')),'Mobile drawers uses its own loopback Chromium fixture mode')
 assert(!webKeyboard||(!webPending&&!webFileWrap&&!webMobile&&!webOutline&&!webTimeline&&!webSearch&&!webMobileDrawers&&!process.argv.includes('--web-restore')),'Keyboard viewport uses its own loopback Chromium fixture mode')
 assert(!webMissions||!webRestore&&!webMobile)
-assert(!webGitImages||!webRestore&&!webMobile&&!webMissions)
+assert(!webGitImages||!webRestore&&!webMobile&&!webMissions&&!webSearch)
 assert(!webSubsessions||!webRestore&&!webMobile&&!webMissions&&!webGitImages)
 if(!web)requireTestSupport()
 const gitPanel=process.argv.includes('--git-panel'),gitOutput=gitPanel?process.env.RUNE_TEST_GIT_OUTPUT:undefined
@@ -224,6 +224,7 @@ seedHistory({stores,webTimeline:webTimeline||webOutline,webMobile,webAndroid,web
 if(gitPanel)for(let i=0;i<50;i++)stores.get('ses_another').append('assistant',`Reading position ${i}\n\nA second paragraph in the fixture.`)
 if(placeWorktree){
   add('ses_child','Child session').parentID='ses_existing'
+  add('ses_other_child','Unrelated child').parentID='ses_another'
   for(const row of records.values())row.projectID='fixture_project'
   for(let i=0;i<32;i++)stores.get('ses_existing').append('assistant',`Placement history ${i}`)
 }
@@ -364,7 +365,7 @@ const upstream=fixtureEndpoint(async(req,res)=>{
     if(gitPanel&&/^\/api\/experimental\/session\/[^/]+\/terminal$/.test(url.pathname))return json({data:[]})
     if(gitPanel&&['/api/pty','/api/shell'].includes(url.pathname))return json({data:[]})
     if(url.pathname==='/api/session/active'){
-      if(gitPanel&&placementAmbiguous&&moves.length>=2&&!failedPlacementActivity){
+      if(gitPanel&&placementAmbiguous&&moves.length>=2&&!failedPlacementActivity&&url.searchParams.has('directory')){
         failedPlacementActivity=true
         res.statusCode=503
         return json({error:'Synthetic activity outage'})
@@ -375,15 +376,16 @@ const upstream=fixtureEndpoint(async(req,res)=>{
     if(url.pathname==='/api/session'&&req.method==='GET') {
       stats.lists++
       const cursor=url.searchParams.get('cursor')
+      const parentID=url.searchParams.get('parentID')
+      const childrenOnly=!cursor&&parentID&&parentID!=='null'
       if(gitPanel&&url.searchParams.get('project')==='fixture_project'){
         assert.equal(url.searchParams.get('directory'),null)
         const order=url.searchParams.get('order')
         if(order==='asc')assert.equal(url.searchParams.get('limit'),'100')
         else assert.equal(order,'desc')
-        return json({data:[...records.values()],cursor:{}})
+        if(!childrenOnly)return json({data:[...records.values()],cursor:{}})
       }
-      const parentID=url.searchParams.get('parentID')
-      if(!cursor&&parentID&&parentID!=='null'){
+      if(childrenOnly){
         return json({data:[...records.values()].filter(row=>row.parentID===parentID),cursor:{}})
       }
       const decodedCursor=cursor?JSON.parse(Buffer.from(cursor,'base64url')):null
@@ -645,7 +647,9 @@ try{
     if(placeWorktree){
       assert(!requests.some(route=>route.endsWith('/prompt')), 'No native prompt request during placement qualification')
       assert.deepEqual(moves,placementAmbiguous?['ses_existing','ses_existing']:['ses_existing'])
+      assert.equal(failedPlacementActivity,placementAmbiguous)
       assert.equal(records.get('ses_another').location.directory,project)
+      assert.equal(records.get('ses_other_child').location.directory,project)
       assert.equal(records.get('ses_child').location.directory,placementAmbiguous?project:review)
       assert(clientLog.includes(`{"type":"worktree-placement-proof","draftRetained":true,"unconfirmed":${placementAmbiguous}}`))
     }

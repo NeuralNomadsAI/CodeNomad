@@ -400,7 +400,7 @@ fn deferred_reader_sync_checks_connection_and_preserves_consumption_frame_gestur
 
     // 3. Zero-inertia touch pan right before the consumption frame (both steady viewport and
     // combined with a viewport shrink) must survive ReaderSync.
-    for shrink in [false, true] {
+    for (distance, shrink) in [(70.0, false), (140.0, false), (140.0, true)] {
         rt.set_viewport((390.0, 420.0), 1.0);
         rt.state.messages = make_rows("Cached", 0..32);
         rt.state.revision += 1;
@@ -434,8 +434,8 @@ fn deferred_reader_sync_checks_connection_and_preserves_consumption_frame_gestur
         assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
         // Hold after Moved > FLING_HOLD (0.2s) so velocity is 0 (no inertia).
         rt.touch(11, rune::TouchPhase::Started, tx_x, tx_y, 5.0);
-        rt.touch(11, rune::TouchPhase::Moved, tx_x, tx_y + 140.0, 5.02);
-        rt.touch(11, rune::TouchPhase::Ended, tx_x, tx_y + 140.0, 5.35);
+        rt.touch(11, rune::TouchPhase::Moved, tx_x, tx_y + distance, 5.02);
+        rt.touch(11, rune::TouchPhase::Ended, tx_x, tx_y + distance, 5.35);
         if shrink {
             rt.set_viewport((390.0, 260.0), 1.0);
         }
@@ -451,7 +451,7 @@ fn deferred_reader_sync_checks_connection_and_preserves_consumption_frame_gestur
         let touch_idx: usize = after_touch.strip_prefix("sync-").unwrap().parse().unwrap();
         assert!(
             touch_idx < 20,
-            "zero-inertia touch pan on consumption frame (shrink={shrink}) must beat jump back to sync-20: got {after_touch}"
+            "zero-inertia touch pan on consumption frame (distance={distance}, shrink={shrink}) must beat jump back to sync-20: got {after_touch}"
         );
     }
 
@@ -697,50 +697,59 @@ fn deferred_reader_sync_checks_connection_and_preserves_consumption_frame_gestur
         top_key(&rt)
     );
 
-    // 6b. FromBottom with overflowing cached page [0..20] + longer ReaderSync [0..36]:
-    // a queued upward wheel_event on the consumption frame must step 120 px above the NEW
-    // bottom rather than jumping to the old page's absolute offset.
-    rt.state.messages = make_rows("Base20", 0..20);
-    rt.state.history_detached = false;
-    rt.state.reader.as_mut().unwrap().gap = false;
-    rt.state.revision += 1;
-    for _ in 0..20 {
+    // 6b. A wheel or a zero-inertia pan from the old bottom must keep its distance
+    // from the new bottom when the deferred window grows from 20 to 36 rows.
+    for touch in [false, true] {
+        rt.state.messages = make_rows("Base20", 0..20);
+        rt.state.history_detached = false;
+        rt.state.reader.as_mut().unwrap().gap = false;
+        rt.state.revision += 1;
+        for _ in 0..20 {
+            rt.frame(0.02);
+        }
+        rt.update(latest);
+        for _ in 0..20 {
+            rt.frame(0.02);
+        }
+        assert_eq!(rt.scroll_at_bottom("history"), Some(true));
+        rt.update(|s, tx| {
+            suspend(s);
+            resume(s, tx);
+        });
+        let g_grow = rt.state.reader.as_ref().unwrap().generation;
+        for _ in 0..10 {
+            rt.frame(0.02);
+        }
+        send_page(&lane, g_grow, conn, make_rows("Grown36", 0..36), None);
         rt.frame(0.02);
+        assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
+        let (_, start, old_max) = rt.state.transcript_display.reading().scroll_snapshot();
+        assert!(old_max > 120.0 && (start - old_max).abs() <= 0.5);
+        if touch {
+            let (x, y) = rt.find("history").unwrap();
+            rt.touch(44, rune::TouchPhase::Started, x, y, 8.0);
+            rt.touch(44, rune::TouchPhase::Moved, x, y + 120.0, 8.02);
+            rt.touch(44, rune::TouchPhase::Ended, x, y + 120.0, 8.35);
+        } else {
+            rt.wheel_event(rune::WheelEvent::new(0.0, 120.0).at(wx, wy));
+        }
+        for _ in 0..30 {
+            rt.frame(0.02);
+        }
+        assert_eq!(rt.state.messages.len(), 36);
+        assert_eq!(rt.scroll_at_bottom("history"), Some(false), "touch={touch}");
+        let (_, offset, max) = rt.state.transcript_display.reading().scroll_snapshot();
+        assert!(
+            max > old_max && (max - offset - 120.0).abs() <= 2.0,
+            "gesture must end 120 px above the new bottom: touch={touch}, offset={offset}, max={max}"
+        );
+        let grown_top = top_key(&rt).expect("visible row after FromBottom gesture");
+        let grown_idx: usize = grown_top.strip_prefix("sync-").unwrap().parse().unwrap();
+        assert!(
+            grown_idx >= 24,
+            "expected a row near the new bottom: {grown_top}"
+        );
     }
-    rt.update(|s, tx| {
-        latest(s, tx);
-    });
-    for _ in 0..20 {
-        rt.frame(0.02);
-    }
-    assert_eq!(rt.scroll_at_bottom("history"), Some(true));
-    rt.update(|s, tx| {
-        suspend(s);
-        resume(s, tx);
-    });
-    let g_grow = rt.state.reader.as_ref().unwrap().generation;
-    for _ in 0..10 {
-        rt.frame(0.02);
-    }
-    send_page(&lane, g_grow, conn, make_rows("Grown36", 0..36), None);
-    rt.frame(0.02);
-    assert!(rt.state.reader.as_ref().unwrap().has_deferred_sync());
-    rt.wheel_event(rune::WheelEvent::new(0.0, 120.0).at(wx, wy));
-    for _ in 0..30 {
-        rt.frame(0.02);
-    }
-    assert_eq!(
-        rt.scroll_at_bottom("history"),
-        Some(false),
-        "6b post-poll upward wheel_event must leave bottom: top={:?}",
-        top_key(&rt)
-    );
-    let grown_top = top_key(&rt).expect("visible row after FromBottom upward wheel");
-    let grown_idx: usize = grown_top.strip_prefix("sync-").unwrap().parse().unwrap();
-    assert!(
-        grown_idx >= 24,
-        "FromBottom upward wheel_event on grown page [0..36] must land near the new bottom (not old absolute offset): got {grown_top}"
-    );
 
     // 7. Detached cached window [10..40] (gap == true) scrolled to its bottom during
     // resume_pending + delayed detached ReaderSync [0..26] (newer: Some) must NOT collapse to

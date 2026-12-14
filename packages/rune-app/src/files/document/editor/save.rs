@@ -69,6 +69,8 @@ impl Editor {
             draft.original = draft.uncertain.take();
         }
         if disk.wire == text.wire {
+            // Publishing the checked baseline supersedes peer reads even without a PUT.
+            let _publication = self.preview.as_mut().map(|preview| preview.begin());
             draft.original = Some(text);
             draft.version = fingerprint(preview.version.as_deref());
             draft.recovered = false;
@@ -112,6 +114,7 @@ impl Editor {
             return;
         };
         lock(&shared).pending = Some(Pending::Write(id));
+        let write = self.preview.as_mut().map(|preview| preview.begin());
         reader.activate(false);
         let (backend, store, wake, writes, saved_key) = (
             self.backend.clone(),
@@ -130,6 +133,7 @@ impl Editor {
                 if draft.pending != Some(Pending::Write(id)) {
                     return;
                 }
+                drop(write);
                 draft.pending = None;
                 match result {
                     Ok(WriteResult::Saved(saved_version)) => {

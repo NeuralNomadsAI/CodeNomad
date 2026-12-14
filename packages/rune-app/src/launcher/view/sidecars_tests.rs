@@ -386,10 +386,15 @@ fn opened_sidecars_record_display_filter_focus_and_remove_in_recent_tabs() {
         assert!(rt.find("recent-sidecar-docs").is_some());
         assert!(rt.find("recent-sidecar-open-docs").is_none());
         let (rx, ry) = rt.find("recent-sidecar-docs").unwrap();
+        let mut updated = settings::sidecars_snapshot(&rt.state);
+        updated.iter_mut().find(|sc| sc.id == "docs").unwrap().port = 4500;
+        settings::seed_sidecars_for_test(&mut rt.state, updated);
         rt.pointer_down(rx, ry);
         rt.pointer_up(rx, ry);
         rt.frame(0.02);
         assert!(workspace::active_sidecar_tab_key(&rt.state).is_some());
+        let active = rt.state.preview.active_sidecar.as_ref().unwrap();
+        assert_eq!(active.sidecar.port, 4500);
 
         // Open a blank tab and remove Proxy from Recent tabs via its overflow menu (no Rename item).
         rt.update(workspace::new_tab);
@@ -689,6 +694,35 @@ impl CrudMockServer {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn returning_home_cancels_remote_recent_rename() {
+    let mut s = connected_home_state();
+    settings::fixture_state(
+        &mut s,
+        serde_json::json!({"recentFolders":[{"path":"/repo"}]}),
+    );
+    let mut tx = rune::Tx::default();
+    let remote = launcher::saved_server::Selection::fixture_connected(
+        serde_json::from_value(serde_json::json!({
+            "id":"studio", "name":"Studio", "baseUrl":"https://studio.test"
+        }))
+        .unwrap(),
+        crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+        "remote".into(),
+    );
+    assert!(launcher::saved_server::activate(
+        s.screen.launcher_mut().unwrap(),
+        Some(remote)
+    ));
+    assert!(crate::shell::tab_rename::open_for_folder(
+        &mut s, "/repo", "Studio", None, &mut tx
+    ));
+    launcher::saved_server::back(&mut s, &mut tx);
+    crate::shell::tab_rename::commit(&mut s, &mut tx);
+    assert!(s.screen.launcher().unwrap().custom_names.is_empty());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
     use codenomad_client::settings::servers::{RemoteServerProfile, admit_profile};
 
@@ -723,6 +757,7 @@ fn remote_open_sidecar_badge_matches_across_blank_tabs_with_fresh_client_id() {
 
     crate::strings::with_locale("en", || {
         let mut s = connected_home_state();
+        settings::fixture_state(&mut s, serde_json::json!({"remoteServers": [profile]}));
         if let Some(l) = s.screen.launcher_mut() {
             l.connection = Some(server.backend.clone());
             l.server_id = Some("srv-host".into());
@@ -888,13 +923,17 @@ fn sidecar_recent_save_job_fences_stale_host_replies_and_clears_on_primary_host_
         rt.frame(0.0);
 
         // Start a SideCar recent PATCH against Host A while response is held.
-        rt.update(|s, _| {
+        rt.update(|s, tx| {
             launcher::remember_sidecar_recent(s, "stale-host-a", 999_999);
+            assert!(crate::shell::tab_rename::open_for_folder(
+                s, "/repo", "Host A", None, tx
+            ));
         });
         // Switch primary host to Host B (clears local_sidecar_recents & drops Host A's job).
         rt.update(|s, tx| {
             settings::fixture_state(s, serde_json::json!({ "sidecarRecents": {} }));
             launcher::apply_connected_for_test(s, host_b.clone(), "srv-host-b".into(), tx);
+            assert!(!crate::shell::tab_rename::is_open(s));
         });
         release.store(true, Ordering::SeqCst);
         std::thread::sleep(std::time::Duration::from_millis(40));

@@ -21,6 +21,30 @@ pub(super) fn pack_deferred_closed_drafts(
     if ui.closed_pending_deleted.is_empty() {
         return;
     }
+    if super::super::snapshot_string_units(snap).is_err() {
+        // Plan against the same receipt and archive caps as saving. Keep the original
+        // archives so encode_for_save can still report any dropped draft.
+        let mut budget = snap.clone();
+        super::super::save_snapshot::prepare_draft_budget(&mut budget);
+        pack_within_budget(ui, refs, &mut budget, resynced_projected);
+        for (tab, packed) in snap.tabs.iter_mut().take(refs.len()).zip(budget.tabs) {
+            if let (Tab::Workspace(saved), Tab::Workspace(packed)) = (tab, packed) {
+                saved.drafts = packed.drafts;
+                saved.attachment_drafts = packed.attachment_drafts;
+                saved.attachment_parts = packed.attachment_parts;
+            }
+        }
+    } else {
+        pack_within_budget(ui, refs, snap, resynced_projected);
+    }
+}
+
+fn pack_within_budget(
+    ui: &Ui,
+    refs: &[&Entry],
+    snap: &mut Snapshot,
+    resynced_projected: &[(ProjectScope, String, usize)],
+) {
     // Optional project names drop before drafts (matching save_snapshot.rs), so exclude
     // them while computing fallback draft budgets and restore as many as still fit in
     // reverse drop order (active tab first).
@@ -43,6 +67,21 @@ pub(super) fn pack_deferred_closed_drafts(
         let local_json = serde_json::to_vec(super::super::NO_SESSION_DRAFT_ID)
             .map(|v| v.len())
             .unwrap_or(usize::MAX);
+        // The budget keeps the newest draft-bearing archives. Track their source
+        // indices, since independent occurrences can have identical text.
+        let kept = snap.tabs[refs.len()..]
+            .iter()
+            .filter(|tab| matches!(tab, Tab::Workspace(w) if w.has_saved_draft()))
+            .count();
+        let archived: std::collections::HashSet<_> = ui
+            .closed
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, w)| w.persist_closed_drafts() && w.has_saved_draft())
+            .take(kept)
+            .map(|(index, _)| index)
+            .collect();
         for (scope, id) in &ui.closed_pending_deleted {
             let clear_authorities =
                 drafts::collect_open_clear_authorities_for(refs.iter().copied(), scope, id);
@@ -63,13 +102,28 @@ pub(super) fn pack_deferred_closed_drafts(
                         })
                         .count()
                 });
-            let no_session_free = !snap.tabs.iter().any(|tab| {
+            // Archives consume budget but only open and stashed tabs can host a draft.
+            let hosts = &snap.tabs[..refs.len()];
+            let no_session_free = !hosts.iter().any(|tab| {
                 matches!(tab, Tab::Workspace(w) if scope.matches(w)
                     && (w.drafts.get(super::super::NO_SESSION_DRAFT_ID).is_some_and(|t| !t.is_empty())
                         || w.attachment_drafts.contains(super::super::NO_SESSION_DRAFT_ID)
                         || w.attachment_parts.contains_key(super::super::NO_SESSION_DRAFT_ID)))
             });
-            let unprojected: Vec<_> = closed_bundles.into_iter().skip(projected_count).collect();
+            let unprojected: Vec<_> = closed_bundles
+                .into_iter()
+                .enumerate()
+                .filter_map(|(slot, bundle)| {
+                    // The open projection is suppressed for archive owners, including
+                    // those later evicted by the archive cap.
+                    let saved = if ui.closed[bundle.closed_idx].persist_closed_drafts() {
+                        archived.contains(&bundle.closed_idx)
+                    } else {
+                        slot < projected_count
+                    };
+                    (!saved).then_some(bundle)
+                })
+                .collect();
             if unprojected.is_empty() {
                 continue;
             }
@@ -85,8 +139,7 @@ pub(super) fn pack_deferred_closed_drafts(
                 costs.iter().map(|c| c.units(local_u16, true)).collect();
             let ses_units: Vec<Option<usize>> =
                 costs.iter().map(|c| c.units(ses_u16, ses_valid)).collect();
-            let tab_containers: Vec<Option<TabContainers>> = snap
-                .tabs
+            let tab_containers: Vec<Option<TabContainers>> = hosts
                 .iter()
                 .map(|tab| match tab {
                     Tab::Workspace(w) => Some(TabContainers {
@@ -99,7 +152,7 @@ pub(super) fn pack_deferred_closed_drafts(
                 .collect();
             let can_host_session = |i: usize, extra_local: bool| -> bool {
                 matches!(
-                    &snap.tabs[i],
+                    &hosts[i],
                     Tab::Workspace(w)
                         if scope.matches(w)
                             && !refs[i].cleared.contains(id)
@@ -120,7 +173,7 @@ pub(super) fn pack_deferred_closed_drafts(
             // v1 `encode`.
             let mut candidates: Vec<(Option<usize>, Option<usize>)> = vec![(None, None)];
             if no_session_free {
-                for (i, tab) in snap.tabs.iter().enumerate() {
+                for (i, tab) in hosts.iter().enumerate() {
                     if let Tab::Workspace(w) = tab
                         && scope.matches(w)
                         && !refs[i].cleared.contains(super::super::NO_SESSION_DRAFT_ID)
@@ -162,7 +215,7 @@ pub(super) fn pack_deferred_closed_drafts(
                 let mut slots: Vec<(usize, bool, TabContainers)> = Vec::new();
                 let mut surviving_slots = 0usize;
                 for prefer_surviving in [true, false] {
-                    for i in 0..snap.tabs.len() {
+                    for i in 0..hosts.len() {
                         if refs[i].closing_deferred == prefer_surviving {
                             continue;
                         }

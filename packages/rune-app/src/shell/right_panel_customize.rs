@@ -1002,13 +1002,17 @@ fn extension_section(s: &State) -> Vec<El> {
     let wanted = host.query.text.trim().to_lowercase();
     let listed: Vec<_> = installed
         .iter()
+        .map(|package| {
+            let entry = offered.iter().find(|entry| entry.id == package.id);
+            (package, entry, true)
+        })
         .chain(
             offered
                 .iter()
-                .filter(|package| !installed.iter().any(|row| row.id == package.id)),
+                .filter(|package| !installed.iter().any(|row| row.id == package.id))
+                .map(|package| (package, Some(package), false)),
         )
-        .filter(|package| {
-            let entry = offered.iter().find(|entry| entry.id == package.id);
+        .filter(|(package, entry, _)| {
             format!(
                 "{} {} {}",
                 package.name,
@@ -1026,9 +1030,7 @@ fn extension_section(s: &State) -> Vec<El> {
             false,
         ));
     }
-    for package in listed {
-        let is_installed = installed.iter().any(|row| row.id == package.id);
-        let entry = offered.iter().find(|entry| entry.id == package.id);
+    for (package, entry, is_installed) in listed {
         let other = entry.filter(|entry| !is_installed || entry.digest != package.digest);
         let install_label = t(if is_installed {
             "panelExtensions.catalog.replace"

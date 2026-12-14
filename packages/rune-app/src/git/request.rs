@@ -52,6 +52,7 @@ pub(super) enum Value {
     InitSessions(Sessions),
     Worktrees(Worktrees),
     Changes(Vec<Status>, Option<u64>, u64),
+    TruncatedChanges(Vec<Status>),
     History(Page, bool),
     Details(Details),
     AmendDetails(Details),
@@ -79,11 +80,14 @@ impl Read {
                 Value::InitSessions(backend.git_init_sessions(&root).await?)
             }
             Self::Worktrees(fresh) => Value::Worktrees(backend.git_worktrees(fresh).await?),
-            Self::Changes(tree, hide, preview_revision, index_revision) => Value::Changes(
-                backend.git_status(&tree, hide).await?,
-                preview_revision,
-                index_revision,
-            ),
+            Self::Changes(tree, hide, preview_revision, index_revision) => {
+                let status = backend.git_status(&tree, hide).await?;
+                if status.truncated {
+                    Value::TruncatedChanges(status.rows)
+                } else {
+                    Value::Changes(status.rows, preview_revision, index_revision)
+                }
+            }
             Self::History(slug, cursor) => Value::History(
                 backend
                     .git_history(

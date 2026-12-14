@@ -1,10 +1,19 @@
 //! The native tool event transitions used before the authoritative page settles.
-use super::{Part, Tool, resident_json};
+use super::{Part, Tool, media, resident_json};
 use crate::Message;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{mem::size_of, sync::Arc};
 
 const LIVE_BYTES: usize = 256 * 1024;
+
+type TrimmedPatch = (usize, [u8; 32]);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct StreamState {
+    input_gapped: bool,
+    trimmed_patches: Vec<TrimmedPatch>,
+}
 
 fn no_progress(metadata: &Value) -> bool {
     metadata.is_null() || metadata.as_object().is_some_and(|fields| fields.is_empty())
@@ -39,11 +48,11 @@ fn has_file_patch(file: &Value) -> bool {
 
 fn merge_execute_files(
     published: Option<&[Value]>,
-    saved: Option<&[Value]>,
+    live: &Tool,
     live_calls_ahead: bool,
     http_calls_ahead: bool,
 ) -> Option<Vec<Value>> {
-    let saved = saved?;
+    let saved = execute_files_array(&live.metadata)?;
     if http_calls_ahead {
         return None;
     }
@@ -61,8 +70,10 @@ fn merge_execute_files(
     let published = published.unwrap_or(&[]);
     let merged = saved
         .iter()
-        .map(|sse| {
-            if has_file_patch(sse) {
+        .enumerate()
+        .map(|(index, sse)| {
+            let trimmed = &live.stream.trimmed_patches;
+            if has_file_patch(sse) || !trimmed.iter().any(|&(i, _)| i == index) {
                 return sse.clone();
             }
             let Some(path) = file_entry_path(sse) else {
@@ -80,8 +91,11 @@ fn merge_execute_files(
             let mut combined = sse.clone();
             if let (Some(dst), Some(src)) = (combined.as_object_mut(), http.as_object()) {
                 for key in ["patch", "diff"] {
-                    if let Some(val) = src.get(key) {
-                        dst.insert(key.into(), val.clone());
+                    // Repeated edits can have the same path and line counts.
+                    if let Some(val) = src.get(key).and_then(Value::as_str)
+                        && trimmed.contains(&(index, Sha256::digest(val).into()))
+                    {
+                        dst.insert(key.into(), val.into());
                     }
                 }
             }
@@ -91,7 +105,8 @@ fn merge_execute_files(
     Some(merged)
 }
 
-fn drop_largest_fields(items: &mut [Value], keys: &[&str], mut over: usize) {
+fn drop_largest_fields(items: &mut [Value], keys: &[&str], mut over: usize) -> Vec<TrimmedPatch> {
+    let mut trimmed = Vec::new();
     let mut by_size: Vec<(usize, &str, usize)> = items
         .iter()
         .enumerate()
@@ -115,10 +130,16 @@ fn drop_largest_fields(items: &mut [Value], keys: &[&str], mut over: usize) {
             break;
         }
         if let Some(fields) = items[idx].as_object_mut() {
-            fields.remove(key);
+            if let Some(Value::String(patch)) = fields.remove(key)
+                && matches!(key, "patch" | "diff")
+            {
+                trimmed.push((idx, Sha256::digest(patch).into()));
+                over = over.saturating_add(size_of::<TrimmedPatch>());
+            }
             over = over.saturating_sub(size);
         }
     }
+    trimmed
 }
 
 fn trim_execute_progress(tool: &mut Tool) {
@@ -149,26 +170,40 @@ fn trim_execute_progress(tool: &mut Tool) {
             .bytes
             .saturating_add(tool.output_bytes)
             .saturating_sub(LIVE_BYTES);
-        drop_largest_fields(files, &["patch", "diff"], over);
+        tool.stream.trimmed_patches = drop_largest_fields(files, &["patch", "diff"], over);
         measure(tool);
     }
 }
 
-pub(super) fn merge(live: &Arc<Tool>, fetched: &mut Arc<Tool>) {
+pub(super) fn merge(live: &Arc<Tool>, fetched: &mut Arc<Tool>, images: &mut usize) {
     let replace = match (live.status.as_str(), fetched.status.as_str()) {
-        ("streaming", "streaming") => live
-            .input
-            .as_str()
-            .zip(fetched.input.as_str())
-            .is_some_and(|(live, fetched)| live.len() > fetched.len() && live.starts_with(fetched)),
-        ("running", "streaming") => true,
-        ("completed" | "error", "streaming" | "running") => true,
+        ("streaming", "streaming" | "pending") => {
+            if let Some(input) = live.input.as_str()
+                && (fetched.input.is_null()
+                    || fetched.input.as_str().is_some_and(|prefix| {
+                        input.starts_with(prefix)
+                            && (input != prefix
+                                || live.stream.input_gapped
+                                || fetched.status == "pending")
+                    }))
+            {
+                let snapshot = Arc::make_mut(fetched);
+                snapshot.input.clone_from(&live.input);
+                snapshot.stream.input_gapped = live.stream.input_gapped;
+                snapshot.status.clone_from(&live.status);
+                measure(snapshot);
+            }
+            false
+        }
+        ("running", "streaming" | "pending") => true,
+        ("completed" | "error", "streaming" | "pending" | "running") => true,
         ("running", "running")
             if no_progress(&fetched.metadata) && !no_progress(&live.metadata) =>
         {
             // Native history can retain the initial {} after SSE-only progress.
             let snapshot = Arc::make_mut(fetched);
             snapshot.metadata = live.metadata.clone();
+            snapshot.stream.clone_from(&live.stream);
             measure(snapshot);
             false
         }
@@ -213,7 +248,7 @@ pub(super) fn merge(live: &Arc<Tool>, fetched: &mut Arc<Tool>) {
                 });
                 let files = merge_execute_files(
                     execute_files_array(&fetched.metadata),
-                    execute_files_array(&live.metadata),
+                    live,
                     live_calls_ahead,
                     http_calls_ahead,
                 );
@@ -225,6 +260,7 @@ pub(super) fn merge(live: &Arc<Tool>, fetched: &mut Arc<Tool>) {
                         }
                         if let Some(files) = files {
                             fields.insert("files".into(), Value::Array(files));
+                            snapshot.stream.clone_from(&live.stream);
                         }
                     }
                     measure(snapshot);
@@ -251,8 +287,9 @@ pub(super) fn merge(live: &Arc<Tool>, fetched: &mut Arc<Tool>) {
         if merged.message_created.is_none() {
             merged.message_created = fetched_message_created;
         }
-    } else if matches!(fetched.status.as_str(), "streaming" | "running") {
-        if live.status == "running" && fetched.started.is_none() && live.started.is_some() {
+        media::fit_images(fetched, images);
+    } else if fetched.is_active() {
+        if live.is_active() && fetched.started.is_none() && live.started.is_some() {
             Arc::make_mut(fetched).started = live.started;
         }
         if fetched.ended.is_none() && live.ended.is_some() {
@@ -383,7 +420,7 @@ fn apply_inner(
         let Some(name) = data["name"].as_str().filter(|name| name.len() <= 256) else {
             return (Fit::Repair, true);
         };
-        if row.parts.len() >= 1000 {
+        if row.display_parts().len() >= 1000 {
             return (Fit::Repair, true);
         }
         let mut tool = Tool {
@@ -400,6 +437,7 @@ fn apply_inner(
             message_created: None,
             ended: None,
             pictures: Vec::new(),
+            stream: StreamState::default(),
             bytes: 0,
             output_bytes: 0,
         };
@@ -413,11 +451,16 @@ fn apply_inner(
             t.resident = next_resident;
         }
         let tool = Arc::new(tool);
-        row.parts.push(Part::Tool(tool.clone()));
+        row.append_fragment(Part::Tool(tool.clone()));
         return (Fit::Applied(tool), true);
     }
     let Some(prior_idx) = prior_idx else {
         return (Fit::Repair, true);
+    };
+    let mut media_budget = if kind == "session.tool.success" {
+        media::remaining_image_bytes(&row.parts, Some(id))
+    } else {
+        0
     };
     let Part::Tool(prior) = &mut row.parts[prior_idx] else {
         unreachable!()
@@ -428,7 +471,11 @@ fn apply_inner(
                 return (Fit::Drop, true);
             }
             let append = kind.ends_with(".delta");
+            if append && prior.stream.input_gapped {
+                return (Fit::Drop, true);
+            }
             let Some(next) = data[if append { "delta" } else { "text" }].as_str() else {
+                Arc::make_mut(prior).stream.input_gapped = true;
                 return (Fit::Repair, true);
             };
             let Value::String(ref old_input) = prior.input else {
@@ -440,14 +487,12 @@ fn apply_inner(
             } else {
                 next.len()
             };
-            if new_input_len > LIVE_BYTES {
-                return (Fit::Repair, true);
-            }
             let new_bytes = prior
                 .bytes
                 .saturating_sub(old_len)
                 .saturating_add(new_input_len);
             if new_bytes.saturating_add(prior.output_bytes) > LIVE_BYTES {
+                Arc::make_mut(prior).stream.input_gapped = true;
                 return (Fit::Repair, true);
             }
             if let Some(t) = totals {
@@ -456,11 +501,13 @@ fn apply_inner(
                     .saturating_sub(prior.bytes)
                     .saturating_add(new_bytes);
                 if next_resident > crate::history::MAX_BYTES {
+                    Arc::make_mut(prior).stream.input_gapped = true;
                     return (Fit::Applied(prior.clone()), false);
                 }
                 t.resident = next_resident;
             }
             let tool = Arc::make_mut(prior);
+            tool.stream.input_gapped = false;
             if let Value::String(ref mut input) = tool.input {
                 if !append {
                     input.clear();
@@ -471,13 +518,14 @@ fn apply_inner(
             return (Fit::Applied(prior.clone()), true);
         }
         "session.tool.called" => {
-            if prior.status != "streaming" || prior.ended.is_some() {
+            if !matches!(prior.status.as_str(), "streaming" | "pending") || prior.ended.is_some() {
                 return (Fit::Drop, true);
             }
             let mut tool = (**prior).clone();
             tool.status = "running".into();
             tool.started = at.or(tool.started);
             tool.input = data["input"].clone();
+            tool.stream.input_gapped = false;
             tool.metadata = Value::Null;
             measure(&mut tool);
             if tool.bytes.saturating_add(tool.output_bytes) > LIVE_BYTES {
@@ -506,6 +554,7 @@ fn apply_inner(
             }
             let mut tool = (**prior).clone();
             tool.metadata = data["metadata"].clone();
+            tool.stream.trimmed_patches = Vec::new();
             measure(&mut tool);
             trim_execute_progress(&mut tool);
             if tool.bytes.saturating_add(tool.output_bytes) > LIVE_BYTES {
@@ -519,7 +568,7 @@ fn apply_inner(
             return (Fit::Applied(tool), true);
         }
         "session.tool.success" | "session.tool.failed" => {
-            if !matches!(prior.status.as_str(), "streaming" | "running") {
+            if !prior.is_active() {
                 return (Fit::Drop, true);
             }
             let Some(ended) = at.or(prior.ended) else {
@@ -529,6 +578,7 @@ fn apply_inner(
                 prior.status != "running" || row.completed || prior.started.is_none();
             let mut tool = (**prior).clone();
             tool.ended = Some(ended);
+            tool.stream = StreamState::default();
             if data.get("truncated").and_then(Value::as_bool) == Some(true)
                 || data
                     .get("omitted")
@@ -549,8 +599,7 @@ fn apply_inner(
                     if let Some(out) = extract_inline_text(items, &mut needs_backfill) {
                         tool.output = out;
                     }
-                    let mut media_budget = LIVE_BYTES;
-                    let live_pictures = super::media::tool_content_pictures(
+                    let live_pictures = media::tool_content_pictures(
                         items,
                         &row.id,
                         tool.part_index.unwrap_or(0),
@@ -669,20 +718,25 @@ fn measure(tool: &mut Tool) {
         + tool.id.len()
         + tool.name.len()
         + tool.status.len()
+        + std::mem::size_of_val(tool.stream.trimmed_patches.as_slice())
         + input_nodes
         + input_text
         + metadata_nodes;
     tool.output_bytes = metadata_text + tool.output.len() + tool.error.len();
 }
 
-pub fn install(row: &mut Message, tool: Arc<Tool>) {
+pub fn install(row: &mut Message, mut tool: Arc<Tool>) {
+    if !tool.pictures.is_empty() {
+        let mut images = media::remaining_image_bytes(&row.parts, Some(&tool.id));
+        media::fit_images(&mut tool, &mut images);
+    }
     if let Some(current) = row.parts.iter_mut().find_map(|part| match part {
         Part::Tool(current) if current.id == tool.id => Some(current),
         _ => None,
     }) {
         *current = tool;
     } else {
-        row.parts.push(Part::Tool(tool));
+        row.append_fragment(Part::Tool(tool));
     }
 }
 

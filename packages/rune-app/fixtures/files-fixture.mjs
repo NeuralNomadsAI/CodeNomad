@@ -6,6 +6,7 @@ import {createServer,request} from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import {privateEnvironment} from './private-profile.mjs'
+import {waitForRustOrigin} from './fixture-origin.mjs'
 import {spawnFixtureChild as spawn,spawnRustFixtureChild,stopFixtureChild} from '../../../scripts/native-fixture-guards.mjs'
 import {fixtureEndpoint} from '../../../scripts/native-fixture-proof.mjs'
 import {createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
@@ -55,14 +56,9 @@ try{
   server=spawnRustFixtureChild(binary,[root,path.join(root,'identity.json'),'0','fixture-only'],{cwd:root,windowsHide:true,stdio:['pipe','pipe','pipe'],
     env:{...env,CNRS_FIXTURE_URL:`http://127.0.0.1:${fake.address().port}/`,CNRS_FIXTURE_PASSWORD:nativePassword,
       CNRS_SERVER_PASSWORD:password,CNRS_FIXTURE_STDIN_STOP:'1'}})
-  let spawnError
-  serverStopped=new Promise(resolve=>{server.once('close',resolve);server.once('error',error=>{spawnError=error;resolve()})})
+  serverStopped=new Promise(resolve=>{server.once('close',resolve);server.once('error',resolve)})
   for(const pipe of [server.stdout,server.stderr])pipe.on('data',bytes=>serverLog=(serverLog+bytes).slice(-1048576))
-  for(const end=Date.now()+20000;!origin;){
-    if(spawnError)throw spawnError
-    assert(server.exitCode===null&&server.signalCode===null&&Date.now()<end,'Owned Rust startup failed')
-    origin=serverLog.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];if(!origin)await sleep(25)
-  }
+  origin=await waitForRustOrigin(server)
   const login=await call('/api/auth/login','POST',{username:'codenomad',password})
   cookie=login.headers.get('set-cookie')?.split(';')[0];assert(cookie)
   workspace=(await(await call('/api/workspaces','POST',{path:directory})).json()).id;assert(workspace)

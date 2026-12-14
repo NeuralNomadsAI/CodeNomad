@@ -1,4 +1,6 @@
 //! Private parent-channel requests for Rune's session-owned native previews.
+mod traversal;
+
 use std::{
     collections::HashMap,
     sync::{
@@ -7,6 +9,7 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use traversal::{Step, Traversal};
 
 use codenomad_client::{Receiver, Sender, Wake, bounded, http::random_uuid_v4, previews};
 use codenomad_desktop_webview::{PageOp, WebViewError};
@@ -395,6 +398,13 @@ enum NavKind {
     Reload,
 }
 
+#[derive(Default)]
+struct HistoryPosition {
+    changes: u64,
+    back: bool,
+    forward: bool,
+}
+
 struct Navigation {
     request: Request,
     kind: NavKind,
@@ -403,6 +413,7 @@ struct Navigation {
     registration: String,
     first_navigation: u64,
     initial_revision: u64,
+    traversal: Option<Traversal>,
     expected_url: Option<String>,
 }
 
@@ -515,8 +526,7 @@ pub(super) struct Document {
     pub(super) visible: bool,
     pub(super) loading: bool,
     pub(super) success: bool,
-    pub(super) can_go_back: bool,
-    pub(super) can_go_forward: bool,
+    history: HistoryPosition,
     // Chromium File objects can read their backing paths lazily, even after navigation.
     // Keep admitted batches until the WebView closes; refuse new batches rather than evict live files.
     uploads: Vec<tempfile::TempDir>,
@@ -553,6 +563,16 @@ impl Document {
         format!("{}:{}", self.registration, self.revision)
     }
 
+    fn observes(&self, native_url: &str) -> bool {
+        match &self.site {
+            Some(site) => {
+                site.serves(native_url)
+                    && site.logical(native_url).as_deref() == Some(self.url.as_str())
+            }
+            None => self.url == native_url,
+        }
+    }
+
     pub(super) fn observe(&mut self, event: &WebViewEvent) {
         match event {
             WebViewEvent::Ready => self.ready = true,
@@ -571,6 +591,12 @@ impl Document {
                         Some(logical) => {
                             self.off_site = !site.serves(url);
                             logical
+                        }
+                        // Ignore a retired page's late notification, but never confirm a
+                        // navigation to an unmapped proxy with the URL we just left.
+                        None if self.loading => {
+                            self.off_site = true;
+                            String::new()
                         }
                         None => return,
                     },
@@ -591,15 +617,19 @@ impl Document {
             } => {
                 self.loading = false;
                 self.success = *success;
-                self.can_go_back = *can_go_back;
-                self.can_go_forward = *can_go_forward;
+                self.history = HistoryPosition {
+                    changes: self.history.changes + 1,
+                    back: *can_go_back,
+                    forward: *can_go_forward,
+                };
             }
             WebViewEvent::HistoryChanged {
                 can_go_back,
                 can_go_forward,
             } => {
-                self.can_go_back = *can_go_back;
-                self.can_go_forward = *can_go_forward;
+                self.history.changes += 1;
+                self.history.back = *can_go_back;
+                self.history.forward = *can_go_forward;
             }
             _ => {}
         }
@@ -623,12 +653,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             flight.view = view;
             work.flight = confirm(s, flight);
             if let Some(pending) = &work.flight {
-                tx.wake_after(
-                    pending
-                        .request
-                        .expires
-                        .saturating_duration_since(Instant::now()),
-                );
+                pending.schedule(tx);
             }
         }
         if let Some(mut lease) = work.lease.take() {
@@ -1147,7 +1172,8 @@ fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
             .answer(Err("Browser preview target changed".into()));
         return None;
     }
-    if awaits_content(s, &flight.session) {
+    let awaiting = awaits_content(s, &flight.session);
+    if awaiting && flight.traversal.is_none() {
         return Some(flight);
     }
     let Some(platform) = platform(s, flight.view, &flight.session) else {
@@ -1157,10 +1183,24 @@ fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
         return None;
     };
     let doc = platform.document();
-    if flight.registration.is_empty() && is_target(s, flight.view, &flight.session) {
+    if flight.registration.is_empty()
+        && matches!(flight.kind, NavKind::Open | NavKind::Navigate)
+        && is_target(s, flight.view, &flight.session)
+    {
         flight.registration.clone_from(&doc.registration);
     }
-    if doc.registration != flight.registration || !is_target(s, flight.view, &flight.session) {
+    let connected = current.as_ref().is_some_and(|(backend, _, _)| {
+        doc.site.is_some() == backend.client.relayed() && preview_connection_matches(s, backend)
+    });
+    if doc.registration != flight.registration
+        || !is_target(s, flight.view, &flight.session)
+        || (flight.traversal.is_some() && (awaiting || !connected || doc.registration.is_empty()))
+        || (flight.traversal.as_ref().is_some_and(Traversal::preparing)
+            && (!doc.ready
+                || doc.off_site
+                || doc.loading
+                || doc.revision != flight.initial_revision))
+    {
         flight
             .request
             .answer(Err("Browser preview target changed".into()));
@@ -1172,22 +1212,27 @@ fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
         flight
             .request
             .answer(Err("Browser preview navigation changed".into()));
-    } else if !doc.loading
-        && doc.ready
-        && (doc.navigation == flight.first_navigation
-            || (matches!(flight.kind, NavKind::Back | NavKind::Forward)
-                && doc.revision > flight.initial_revision)
-            || (matches!(flight.kind, NavKind::Open | NavKind::Navigate)
-                && doc.revision > flight.initial_revision
-                && flight.expected_url.as_deref() == Some(doc.url.as_str())))
-    {
-        let full_load = doc.navigation == flight.first_navigation;
-        let ok = (!full_load || doc.success)
+    } else if !doc.loading && doc.ready {
+        if doc.navigation == flight.first_navigation && (!doc.success || doc.off_site) {
+            flight
+                .request
+                .answer(Err("Browser preview navigation did not complete".into()));
+            return None;
+        }
+        match flight.step(platform, &s.wake) {
+            Step::Wait => return Some(flight),
+            Step::Issue if flight.issue(platform) => return Some(flight),
+            Step::Issue | Step::Invalid => {
+                flight
+                    .request
+                    .answer(Err("Browser preview target changed".into()));
+                return None;
+            }
+            Step::Arrived => {}
+        }
+        let ok = flight.request.live()
             && !doc.off_site
-            && current.is_some_and(|(backend, _, _)| {
-                doc.site.is_some() == backend.client.relayed()
-                    && preview_connection_matches(s, &backend)
-            })
+            && connected
             && previews::is_allowed_url(&doc.url);
         let result = if ok {
             Ok(json!({"url": doc.url, "registration": doc.registration, "target": doc.witness()}))
@@ -1196,6 +1241,11 @@ fn confirm(s: &State, mut flight: Navigation) -> Option<Navigation> {
         };
         flight.request.answer(result);
     } else {
+        if doc.loading
+            && let Some(check) = &mut flight.traversal
+        {
+            check.wait_for_load(flight.request.expires);
+        }
         return Some(flight);
     }
     None
@@ -1235,7 +1285,7 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
                 .collect();
             let url: String = doc.url.chars().take(16_384).collect();
             json!({"owns":true,"hasPreview":true,"activePreview":active,"available":true, "target":doc.witness(), "registration":doc.registration,
-                "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.can_go_back, "canGoForward":doc.can_go_forward,
+                "loading":doc.loading, "url":url, "title":title, "canGoBack":doc.history.back, "canGoForward":doc.history.forward,
                 "fileUpload":cfg!(target_os = "windows"), "proxied":doc.site.is_some()})
         } else {
             json!({"owns":true,"hasPreview":has_preview,"activePreview":active,"available":false})
@@ -1273,11 +1323,11 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
     }
     let old = (doc.registration.clone(), doc.navigation, doc.revision);
     if matches!(nav_kind, NavKind::Back | NavKind::Forward | NavKind::Reload) {
-        if nav_kind == NavKind::Back && !doc.can_go_back {
+        if nav_kind == NavKind::Back && !doc.history.back {
             request.answer(Err("No previous page in browser history".into()));
             return false;
         }
-        if nav_kind == NavKind::Forward && !doc.can_go_forward {
+        if nav_kind == NavKind::Forward && !doc.history.forward {
             request.answer(Err("No next page in browser history".into()));
             return false;
         }
@@ -1286,14 +1336,11 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
             request.answer(Err("Browser preview target changed".into()));
             return false;
         };
-        match nav_kind {
-            NavKind::Back => host.go_back(),
-            NavKind::Forward => host.go_forward(),
-            NavKind::Reload => host.reload(),
-            _ => {}
+        if nav_kind == NavKind::Reload {
+            host.reload();
         }
-        tx.wake_after(request.expires.saturating_duration_since(Instant::now()));
-        work.flight = Some(Navigation {
+        let flight = Navigation {
+            traversal: (nav_kind != NavKind::Reload).then(Traversal::new),
             request,
             kind: nav_kind,
             view,
@@ -1302,7 +1349,11 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
             initial_revision: old.2,
             expected_url: None,
             session: backend.session,
-        });
+        };
+        work.flight = confirm(s, flight);
+        if let Some(pending) = &work.flight {
+            pending.schedule(tx);
+        }
         return true;
     }
 
@@ -1338,9 +1389,6 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
         }
         return false;
     }
-    if !opening {
-        s.preview.native_browser_hold.note_activity(&backend, tx);
-    }
     match view {
         View::Main => {
             super::open_docked_preview(
@@ -1366,6 +1414,7 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
         request.answer(Err("Browser preview is unavailable".into()));
         return true;
     }
+    s.preview.native_browser_hold.note_activity(&backend, tx);
     let first_navigation = if registration.is_empty() || registration != old.0 {
         1
     } else {
@@ -1373,6 +1422,7 @@ fn dispatch(s: &mut State, tx: &mut Tx, work: &mut Work, mut request: Request) -
     };
     tx.wake_after(request.expires.saturating_duration_since(Instant::now()));
     work.flight = Some(Navigation {
+        traversal: None,
         request,
         kind: nav_kind,
         view,
@@ -1428,6 +1478,9 @@ mod tests {
         assert_eq!(preview.page_op_refusal(&PageOp::Tree), None);
         preview.observe(&WebViewEvent::SourceChanged(format!("{content}/a")));
         assert_eq!(preview.url, "http://localhost:3000/a");
+        assert!(preview.observes(&format!("{content}/a")));
+        assert!(!preview.observes(&format!("{content}/a#section")));
+        assert!(!preview.observes("http://old.preview.localhost:4999/previews/old/a"));
         // The page it replaced can no longer name itself.
         let current = preview.witness();
         preview.observe(&WebViewEvent::SourceChanged(
@@ -1702,6 +1755,426 @@ mod tests {
         }
     }
 
+    fn history_fixture() -> (State, Backend) {
+        let (mut s, backend, tab) = connected_project_state();
+        let session = &backend.session;
+        let url = "https://same.test/step";
+        s.preview
+            .native_browser_hold
+            .seed_passive_hold_for_test(&tab, backend.clone());
+        s.preview.sessions.insert(
+            session.clone(),
+            super::super::SessionPreview::new(url.into(), false),
+        );
+        s.preview.platform = PlatformHost::preview_for_test(session);
+        let doc = s.preview.platform.document_mut();
+        doc.observe(&WebViewEvent::Ready);
+        doc.observe(&WebViewEvent::NavigationStarting(url.into()));
+        doc.observe(&WebViewEvent::SourceChanged(url.into()));
+        doc.observe(&WebViewEvent::NavigationCompleted {
+            success: true,
+            can_go_back: true,
+            can_go_forward: true,
+        });
+        (s, backend)
+    }
+
+    fn start_history(
+        s: &mut State,
+        tx: &mut Tx,
+        backend: &Backend,
+        action: &str,
+        mut from: Value,
+    ) -> (Navigation, Receiver<Reply>) {
+        let (reply, result) = bounded(1);
+        let request = Request {
+            method: "browser.execute".into(),
+            params: json!({"sessionID":backend.session, "target":s.preview.platform.document().witness(), "command":{"action":action}}),
+            binding: Some(backend.clone()),
+            expires: Instant::now() + Duration::from_secs(30),
+            cancelled: Arc::new(|| false),
+            reply,
+        };
+        from["url"] = json!(s.preview.platform.document().url);
+        s.preview.platform.history_for_test = Some(from);
+        let mut work = Work::default();
+        assert!(dispatch(s, tx, &mut work, request));
+        let pending = confirm(s, work.flight.unwrap()).expect("wait for the native move");
+        (pending, result)
+    }
+
+    #[test]
+    fn back_is_not_confirmed_by_a_reload_of_the_origin() {
+        history_full_load("back", 7, false, false);
+    }
+
+    #[test]
+    fn forward_is_not_confirmed_by_a_replacement_document() {
+        history_full_load("forward", 9, true, false);
+    }
+
+    #[test]
+    fn history_can_reach_a_different_document() {
+        history_full_load("back", 6, true, true);
+        history_full_load("forward", 7, false, true);
+    }
+
+    fn history_full_load(action: &str, arrived: i64, drain_start: bool, success: bool) {
+        let (s, backend) = history_fixture();
+        let target = s.preview.platform.document().witness();
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.update(|s, tx| {
+            let back = action == "back";
+            let (mut flight, result) = start_history(
+                s,
+                tx,
+                &backend,
+                action,
+                if back {
+                    json!({"back":6,"current":7,"forward":8})
+                } else {
+                    json!({"back":4,"current":6,"forward":7})
+                },
+            );
+            let url = if arrived == 7 && back {
+                "https://same.test/step"
+            } else {
+                "https://same.test/other"
+            };
+            s.preview
+                .platform
+                .document_mut()
+                .observe(&WebViewEvent::NavigationStarting(url.into()));
+            if drain_start {
+                flight = confirm(s, flight).expect("still loading");
+            }
+            let doc = s.preview.platform.document_mut();
+            doc.observe(&WebViewEvent::SourceChanged(url.into()));
+            doc.observe(&WebViewEvent::NavigationCompleted {
+                success: true,
+                can_go_back: true,
+                can_go_forward: true,
+            });
+            s.preview.platform.history_for_test = Some(if back {
+                json!({"current":arrived, "url":url, "forward":if arrived == 7 { 8 } else { 7 }})
+            } else {
+                json!({"back":6, "current":arrived, "url":url})
+            });
+            let pending = confirm(s, flight);
+            if success {
+                assert!(pending.is_none());
+                let response = result.try_recv().unwrap().unwrap();
+                assert_eq!(response["url"], url);
+                assert_ne!(response["target"], target);
+            } else {
+                assert!(pending.is_none());
+                assert!(
+                    result.try_recv().unwrap().is_err(),
+                    "{action} accepted {arrived}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn pending_history_index_cannot_confirm_a_cancelled_back() {
+        let (s, backend) = history_fixture();
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.update(|s, tx| {
+            let origin = json!({"back":6, "current":7, "url":"https://same.test/step"});
+            let (flight, result) = start_history(s, tx, &backend, "back", origin.clone());
+            s.preview.platform.history_for_test = Some(json!({
+                "current":6, "forward":7, "url":"https://same.test/step", "pending":true,
+            }));
+            let pending = confirm(s, flight).expect("pending index");
+            s.preview.platform.history_for_test = Some(origin);
+            let mut pending = confirm(s, pending).expect("cancelled");
+            pending.request.expires = Instant::now();
+            assert!(confirm(s, pending).is_none());
+            assert!(result.try_recv().unwrap().is_err());
+        });
+    }
+
+    #[test]
+    fn history_waits_for_the_rewritten_location_even_if_the_entry_already_matches() {
+        let (s, backend) = history_fixture();
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.update(|s, tx| {
+            let (flight, result) =
+                start_history(s, tx, &backend, "back", json!({"back":6,"current":7}));
+            let url = "https://same.test/step#section";
+            s.preview.platform.history_for_test = Some(json!({"current":6,"forward":7,"url":url}));
+            let pending = confirm(s, flight).expect("old address");
+            s.preview
+                .platform
+                .document_mut()
+                .observe(&WebViewEvent::SourceChanged(
+                    "https://same.test/step#intermediate".into(),
+                ));
+            let pending = confirm(s, pending).expect("intermediate address");
+            s.preview
+                .platform
+                .document_mut()
+                .observe(&WebViewEvent::SourceChanged(url.into()));
+            assert!(confirm(s, pending).is_none());
+            assert_eq!(result.try_recv().unwrap().unwrap()["url"], url);
+        });
+    }
+
+    #[test]
+    fn same_url_history_crosses_the_middle_in_both_directions() {
+        let (s, backend) = history_fixture();
+        let url = "https://same.test/step";
+        let target = s.preview.platform.document().witness();
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        let second = json!({"back":4,"current":6,"forward":7,"url":url});
+        let third = json!({"back":6,"current":7,"forward":8,"url":url});
+        rt.update(|s, tx| {
+            for (action, from, to, wrong) in [
+                ("back", &third, &second, json!({"back":7,"current":8})),
+                ("forward", &second, &third, json!({"current":4,"forward":6})),
+            ] {
+                let (mut pending, result) = start_history(s, tx, &backend, action, from.clone());
+                let mut replaced = to.clone();
+                replaced["current"] = json!(9);
+                for position in [from.clone(), wrong, replaced] {
+                    s.preview.platform.history_for_test = Some(position);
+                    s.preview
+                        .platform
+                        .document_mut()
+                        .observe(&WebViewEvent::HistoryChanged {
+                            can_go_back: true,
+                            can_go_forward: true,
+                        });
+                    pending =
+                        confirm(s, pending).expect("duplicate, opposite or replacement entry");
+                }
+                // WKWebView may have no URL or history-flag change to report.
+                s.preview.platform.history_for_test = Some(to.clone());
+                assert!(
+                    confirm(s, pending).is_none(),
+                    "{action} still pending at its native neighbour"
+                );
+                let response = result.try_recv().unwrap().unwrap();
+                assert_eq!(response["url"], url);
+                assert_eq!(response["target"], target);
+            }
+            let (mut expired, result) = start_history(s, tx, &backend, "back", third.clone());
+            expired.request.expires = Instant::now();
+            s.preview.platform.history_for_test = Some(second.clone());
+            assert!(confirm(s, expired).is_none());
+            assert!(result.try_recv().unwrap().is_err());
+
+            let (retired, result) = start_history(s, tx, &backend, "back", third);
+            s.preview.platform.history_for_test = Some(second);
+            s.preview.platform.document_mut().registration = "other-view".into();
+            assert!(confirm(s, retired).is_none());
+            assert!(result.try_recv().unwrap().is_err());
+        });
+    }
+
+    #[test]
+    fn same_url_history_confirms_back() {
+        check_history_confirmation("back", true, false);
+        check_history_confirmation("back", true, true);
+    }
+
+    #[test]
+    fn same_url_history_confirms_forward() {
+        check_history_confirmation("forward", false, true);
+        check_history_confirmation("forward", true, true);
+    }
+
+    fn check_history_confirmation(action: &str, can_go_back: bool, can_go_forward: bool) {
+        let (mut s, backend) = history_fixture();
+        let back = action == "back";
+        let doc = s.preview.platform.document_mut();
+        let url = doc.url.clone();
+        let initial = WebViewEvent::HistoryChanged {
+            can_go_back,
+            can_go_forward,
+        };
+        doc.observe(&initial);
+        let witness = doc.witness();
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.update(|s, tx| {
+            let from = json!({"back":can_go_back.then_some(1),"current":2,"forward":can_go_forward.then_some(3)});
+            let (pending, result) = start_history(s, tx, &backend, action, from);
+            s.preview.platform.document_mut().observe(&initial);
+            let mut pending = confirm(s, pending).expect("unchanged position");
+            if can_go_back && can_go_forward {
+                let doc = s.preview.platform.document_mut();
+                doc.observe(&WebViewEvent::HistoryChanged {
+                    can_go_back: back,
+                    can_go_forward: !back,
+                });
+                pending = confirm(s, pending).expect("opposite direction");
+                let doc = s.preview.platform.document_mut();
+                doc.observe(&WebViewEvent::NavigationCompleted {
+                    success: true,
+                    can_go_back: !back,
+                    can_go_forward: back,
+                });
+                pending = confirm(s, pending).expect("completion without a navigation start");
+                s.preview.platform.document_mut().observe(&initial);
+                pending = confirm(s, pending).expect("returned to the starting position");
+            }
+            // Two history entries can differ only in their pushState data.
+            let doc = s.preview.platform.document_mut();
+            doc.observe(&WebViewEvent::HistoryChanged {
+                can_go_back: !back,
+                can_go_forward: back,
+            });
+            s.preview.platform.history_for_test = Some(if back {
+                json!({"current":1,"forward":2,"url":url})
+            } else {
+                json!({"back":2,"current":3,"url":url})
+            });
+            assert!(
+                confirm(s, pending).is_none(),
+                "{action} still pending after the history position changed at the same URL"
+            );
+            let response = result.try_recv().unwrap().unwrap();
+            assert_eq!(response["url"], url);
+            assert_eq!(response["target"], witness);
+        });
+    }
+
+    #[test]
+    fn a_completed_back_to_an_unmapped_proxy_must_not_report_the_page_we_left() {
+        let current = "http://current.preview.localhost:4999/previews/current";
+        let old = "http://old.preview.localhost:4999/previews/old/a";
+        let mut doc = Document::new();
+        doc.site = super::super::bridge::Site::new(current, "http://localhost:3000/b", "current");
+        doc.observe(&WebViewEvent::Ready);
+        doc.observe(&WebViewEvent::SourceChanged(format!("{current}/b")));
+        assert_eq!(doc.url, "http://localhost:3000/b");
+        doc.observe(&WebViewEvent::NavigationStarting(old.into()));
+        doc.observe(&WebViewEvent::SourceChanged(old.into()));
+        doc.observe(&WebViewEvent::NavigationCompleted {
+            success: true,
+            can_go_back: false,
+            can_go_forward: true,
+        });
+        assert!(doc.off_site);
+        assert!(doc.url.is_empty());
+        doc.observe(&WebViewEvent::SourceChanged(format!("{current}/b")));
+        assert!(!doc.off_site);
+        assert_eq!(doc.url, "http://localhost:3000/b");
+    }
+
+    #[test]
+    fn background_open_keeps_its_page_for_the_next_probe_under_cache_pressure() {
+        use super::super::native_browser_views::MAX_PARKED_VIEWS;
+        let (mut s, mut backend, tab) = connected_project_state();
+        let mut bridge = isolated_bridge(s.wake.clone());
+        for i in 0..MAX_PARKED_VIEWS {
+            let id = format!("busy_{i}");
+            parked_held_session(
+                &mut s,
+                &mut bridge,
+                &tab,
+                &backend,
+                &id,
+                "https://example.test/",
+            );
+        }
+        backend.session = "background".into();
+        let session = &backend.session;
+        s.preview
+            .native_browser_hold
+            .seed_passive_hold_for_test(&tab, backend.clone());
+        let closes = parked_host_with_close_counter(&mut s, session, "https://example.test/old");
+        let doc = s.preview.parked.get_mut(session).unwrap().document_mut();
+        doc.registration = "background-view".into();
+        doc.ready = true;
+        doc.url = "https://example.test/old".into();
+        let url = "https://example.test/new";
+        let (reply, _rx) = bounded(1);
+        bridge
+            .delivery
+            .0
+            .try_send(Message::Request(Request {
+                method: "browser.execute".into(),
+                params: json!({"sessionID":session, "command":{"action":"open","url":url}}),
+                binding: Some(backend.clone()),
+                expires: Instant::now() + Duration::from_secs(30),
+                cancelled: Arc::new(|| false),
+                reply,
+            }))
+            .unwrap();
+        s.preview.native_browser_bridge = Some(bridge);
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.update(|s, tx| {
+            poll(s, tx);
+            assert_eq!(closes.get(), 0);
+            let doc = s.preview.parked.get_mut(session).unwrap().document_mut();
+            doc.observe(&WebViewEvent::NavigationStarting(url.into()));
+            doc.observe(&WebViewEvent::SourceChanged(url.into()));
+            doc.observe(&WebViewEvent::NavigationCompleted {
+                success: true,
+                can_go_back: true,
+                can_go_forward: false,
+            });
+            // End only the temporary flight protection; this fixture has no native window.
+            let bridge = s.preview.native_browser_bridge.as_mut().unwrap();
+            let work = bridge.sessions.get_mut(session).unwrap();
+            assert!(work.flight.take().is_some());
+            let (reply, probe) = bounded(1);
+            bridge
+                .delivery
+                .0
+                .try_send(Message::Request(Request {
+                    method: "browser.probe".into(),
+                    params: json!({"sessionID":session}),
+                    binding: Some(backend.clone()),
+                    expires: Instant::now() + Duration::from_secs(5),
+                    cancelled: Arc::new(|| false),
+                    reply,
+                }))
+                .unwrap();
+            super::super::native_browser_views::reap(s);
+            poll(s, tx);
+            let result = probe.try_recv().unwrap().unwrap();
+            assert_eq!(
+                result["url"],
+                url,
+                "probe after open: {result}, closes: {}",
+                closes.get()
+            );
+        });
+    }
+
     #[test]
     fn preview_poll_reaps_overflow_in_same_tick_when_bridge_flight_or_lease_ends() {
         let (mut s, backend, tab) = connected_project_state();
@@ -1768,6 +2241,7 @@ mod tests {
                 "ses_flight".into(),
                 Work {
                     flight: Some(Navigation {
+                        traversal: None,
                         request: Request {
                             method: "browser.execute".into(),
                             params: json!({ "sessionID": "ses_flight" }),

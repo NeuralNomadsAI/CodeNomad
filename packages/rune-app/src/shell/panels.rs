@@ -90,7 +90,19 @@ impl Panels {
     }
 
     pub(crate) fn right_panel_width(&self) -> f32 {
-        self.preferred[1]
+        if self.floating == Some(1) {
+            self.floating_width(1)
+        } else {
+            self.docked(self.wanted())[1].unwrap_or(self.preferred[1])
+        }
+    }
+
+    fn floating_width(&self, index: usize) -> f32 {
+        if self.width > 0.0 {
+            self.width
+        } else {
+            PANEL_DEFAULT[index]
+        }
     }
 
     pub(crate) fn touch(&self) -> bool {
@@ -170,7 +182,8 @@ impl Panels {
         if screen_portrait.is_some() {
             self.screen_portrait = screen_portrait;
         }
-        if screen_changed {
+        // Rotation can report portrait before the narrower viewport arrives with the IME open.
+        if screen_changed || (self.portrait && width < prev_w && screen_portrait == Some(true)) {
             return screen_portrait.unwrap_or(width <= height);
         }
         if !self.portrait
@@ -329,7 +342,6 @@ impl Panels {
         if self.resizing.is_some_and(|i| !self.visible(i)) {
             self.resizing = None;
         }
-        self.clear_header_menu_if_wide();
         tx.instant();
         prev_floating.filter(|&index| self.floating != Some(index))
     }
@@ -356,27 +368,6 @@ impl Panels {
         }
         self.dock_floating();
         tx.instant();
-    }
-
-    fn clear_header_menu_if_wide(&mut self) {
-        if self.header_menu_open || self.pending_header_palette {
-            let docked = self.docked(self.wanted());
-            let center =
-                (self.width - docked[0].unwrap_or(0.0) - docked[1].unwrap_or(0.0)).max(0.0);
-            let reserve_left = docked[0].is_none();
-            let reserve_right = docked[1].is_none();
-            if !header_actions_collapsed_budget(
-                center,
-                reserve_left,
-                reserve_right,
-                self.touch,
-                self.portrait,
-                true,
-            ) {
-                self.header_menu_open = false;
-                self.pending_header_palette = false;
-            }
-        }
     }
 
     fn dock_floating(&mut self) {
@@ -452,7 +443,6 @@ impl Panels {
                 if width < max || self.preferred[index] <= max {
                     self.preferred[index] = width.clamp(PANEL_MIN[index], max);
                     self.dock_floating();
-                    self.clear_header_menu_if_wide();
                 }
             }
             shell::Resize::End if self.resizing == Some(index) => self.resizing = None,
@@ -672,12 +662,7 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
     }
     root = root.child(inactive(columns));
     if let Some(index) = floating {
-        let width = if s.shell.width > 0.0 {
-            s.shell.width
-        } else {
-            PANEL_DEFAULT[index]
-        };
-        root = root.child(panel(index, width, true));
+        root = root.child(panel(index, s.shell.floating_width(index), true));
     }
     header_overlays.extend(panel_overlays);
     rune_theme_codenomad::layout::with_overlays(root, header_overlays)
@@ -711,15 +696,14 @@ fn is_compact_mobile_at(s: &State, center_width: f32, touch: bool) -> bool {
     (center_width > 0.0 && center_width < 480.0) || (touch && s.shell.portrait)
 }
 
-fn header_actions_collapsed_budget(
+fn header_actions_collapsed_at(
+    s: &State,
     center_width: f32,
     reserve_left: bool,
     reserve_right: bool,
     touch: bool,
-    portrait: bool,
-    has_status_pill: bool,
 ) -> bool {
-    if (center_width > 0.0 && center_width < 480.0) || (touch && portrait) {
+    if is_compact_mobile_at(s, center_width, touch) {
         return true;
     }
     if center_width <= 0.0 {
@@ -733,25 +717,12 @@ fn header_actions_collapsed_budget(
         }
     };
     let row_budget = (center_width - inset_w(reserve_left) - inset_w(reserve_right)).max(0.0);
-    let threshold = if has_status_pill { 460.0 } else { 380.0 };
+    let threshold = if header_status_pill(s).is_some() {
+        460.0
+    } else {
+        380.0
+    };
     row_budget < threshold
-}
-
-fn header_actions_collapsed_at(
-    s: &State,
-    center_width: f32,
-    reserve_left: bool,
-    reserve_right: bool,
-    touch: bool,
-) -> bool {
-    header_actions_collapsed_budget(
-        center_width,
-        reserve_left,
-        reserve_right,
-        touch,
-        s.shell.portrait,
-        header_status_pill(s).is_some(),
-    )
 }
 
 pub(crate) fn header_mounted(s: &State) -> bool {
@@ -994,7 +965,18 @@ fn header(
     if collapsed_actions {
         actions.push(header_menu::trigger(s, touch));
     } else {
-        actions.push(super::command_palette::trigger(s, touch));
+        // Mounting the inline actions removes the overflow trigger.
+        actions.push(
+            super::command_palette::trigger(s, touch).on_mount(|s: &mut State, tx| {
+                if s.shell.header_menu_open || s.shell.pending_header_palette {
+                    header_menu::close(s);
+                    s.shell.pending_header_palette = false;
+                    tx.instant();
+                } else {
+                    tx.live_only();
+                }
+            }),
+        );
         if let Some(search) = crate::timeline::search::trigger(s) {
             actions.push(search);
         }
@@ -1095,14 +1077,7 @@ fn context_meter(s: &State, density: shell::ContextMeterDensity) -> El {
         ),
         None => ("--".to_owned(), "--".to_owned()),
     };
-    let ratio = avail.map(|limit| {
-        let denom = if limit >= used {
-            limit
-        } else {
-            limit.saturating_add(used)
-        };
-        (used as f32 / denom.max(1) as f32).clamp(0.0, 1.0)
-    });
+    let ratio = avail.map(|limit| (used as f32 / limit.max(1) as f32).min(1.0));
     let tooltip = match ratio {
         Some(value) => format!(
             "{used_label}: {used_exact} / {avail_label}: {avail_exact} ({}%)",

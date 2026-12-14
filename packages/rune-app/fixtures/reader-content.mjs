@@ -31,6 +31,7 @@ const documents=[
   ['valid.mmd','flowchart LR\n A-->B\n'],['unsupported.mmd','unknownDiagram\n A-->B\n'],
   ['unreadable.mmd','flowchart LR\n'],
   ['nul.bin',Buffer.from([0,1,255])],['broken.png',Buffer.from('malformed image')],
+  ['reader.rs','fn main() {\n    println!("été 日本語 🦀");\n}\n'],
 ].map(([name,text])=>({name,base64:Buffer.from(text).toString('base64')}))
 const target=path.join(root,'packages/rune-app/tests/fixtures/reader-content.json')
 const geometry=JSON.parse(await readFile(path.join(root,'crates/rune-theme-codenomad/assets/theme.json'),'utf8')).layout

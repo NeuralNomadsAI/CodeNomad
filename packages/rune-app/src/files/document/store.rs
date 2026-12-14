@@ -6,6 +6,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, Weak},
 };
 
+mod preview;
+pub(super) use preview::PreviewFence;
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct Key {
     pub server: String,
@@ -134,8 +137,18 @@ impl Draft {
                 .as_ref()
                 .is_some_and(|original| original.text != self.text)
     }
-    fn retained(&self) -> bool {
+    pub(super) fn retained(&self) -> bool {
         self.dirty() || self.pending.is_some() || self.uncertain.is_some()
+    }
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.original
+            .iter()
+            .chain(&self.uncertain)
+            .fold(self.text.len(), |bytes, snapshot| {
+                bytes
+                    .saturating_add(snapshot.text.len())
+                    .saturating_add(snapshot.wire.len())
+            })
     }
 }
 pub(super) type Shared = Arc<Mutex<Draft>>;
@@ -145,6 +158,7 @@ struct Stored {
     drafts: HashMap<Key, Shared>,
     sequence: u64,
     writes: HashMap<(String, String), Weak<Mutex<u64>>>,
+    previews: preview::Registry,
     saved: Vec<Saved>,
     live: HashMap<SavedKey, Weak<Mutex<Draft>>>,
     revision: u64,
@@ -204,7 +218,14 @@ impl Store {
     }
 
     pub(crate) fn has_tab_edits(&self, tab_key: &str) -> bool {
-        self.has_matching_edits(|key| key.instance == tab_key)
+        // Never hold the registry lock while waiting for a draft.
+        let drafts: Vec<_> = lock(&self.0)
+            .drafts
+            .iter()
+            .filter(|(key, _)| key.instance == tab_key)
+            .map(|(_, draft)| draft.clone())
+            .collect();
+        drafts.iter().any(|draft| lock(draft).retained())
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
@@ -224,25 +245,11 @@ impl Store {
             if !seen.insert(Arc::as_ptr(&shared)) {
                 continue;
             }
-            let draft = lock(&shared);
-            total = total
-                .saturating_add(draft.text.len())
-                .saturating_add(draft.original.as_ref().map_or(0, |snap| snap.text.len()))
-                .saturating_add(draft.uncertain.as_ref().map_or(0, |snap| snap.text.len()));
+            total = total.saturating_add(lock(&shared).retained_bytes());
         }
         total
     }
 
-    fn has_matching_edits(&self, accepts: impl Fn(&Key) -> bool) -> bool {
-        // Never hold the registry lock while waiting for a draft.
-        let drafts: Vec<_> = lock(&self.0)
-            .drafts
-            .iter()
-            .filter(|(key, _)| accepts(key))
-            .map(|(_, draft)| draft.clone())
-            .collect();
-        drafts.iter().any(|draft| lock(draft).retained())
-    }
     pub(super) fn writes(&self, server: &str, instance: &str) -> Writes {
         let mut store = lock(&self.0);
         store.writes.retain(|_, writes| writes.strong_count() > 0);

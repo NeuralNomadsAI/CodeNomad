@@ -305,32 +305,36 @@ fn named_key(main: &str) -> Option<KeyDef> {
     })
 }
 
-fn char_key(ch: char) -> Option<(String, String, u32)> {
+fn char_key(ch: char, shift: bool) -> Option<(String, String, u32)> {
     if ch.is_ascii_alphabetic() {
         let upper = ch.to_ascii_uppercase();
-        return Some((ch.to_string(), format!("Key{upper}"), upper as u32));
+        let key = if shift { upper } else { ch };
+        return Some((key.to_string(), format!("Key{upper}"), upper as u32));
     }
-    if ch.is_ascii_digit() {
-        return Some((ch.to_string(), format!("Digit{ch}"), ch as u32));
+    if let Some((digit, shifted)) = ('0'..='9')
+        .zip(")!@#$%^&*(".chars())
+        .find(|&(digit, shifted)| ch == digit || ch == shifted)
+    {
+        let key = if shift { shifted } else { ch };
+        return Some((key.to_string(), format!("Digit{digit}"), digit as u32));
     }
-    if let Some(digit) = ")!@#$%^&*(".find(ch) {
-        return Some((ch.to_string(), format!("Digit{digit}"), 48 + digit as u32));
-    }
-    let (code, vk) = match ch {
-        '`' | '~' => ("Backquote", 192),
-        '-' | '_' => ("Minus", 189),
-        '=' | '+' => ("Equal", 187),
-        '[' | '{' => ("BracketLeft", 219),
-        ']' | '}' => ("BracketRight", 221),
-        '\\' | '|' => ("Backslash", 220),
-        ';' | ':' => ("Semicolon", 186),
-        '\'' | '"' => ("Quote", 222),
-        ',' | '<' => ("Comma", 188),
-        '.' | '>' => ("Period", 190),
-        '/' | '?' => ("Slash", 191),
-        _ => return None,
-    };
-    Some((ch.to_string(), code.to_owned(), vk))
+    let (_, shifted, code, vk) = [
+        ('`', '~', "Backquote", 192),
+        ('-', '_', "Minus", 189),
+        ('=', '+', "Equal", 187),
+        ('[', '{', "BracketLeft", 219),
+        (']', '}', "BracketRight", 221),
+        ('\\', '|', "Backslash", 220),
+        (';', ':', "Semicolon", 186),
+        ('\'', '"', "Quote", 222),
+        (',', '<', "Comma", 188),
+        ('.', '>', "Period", 190),
+        ('/', '?', "Slash", 191),
+    ]
+    .into_iter()
+    .find(|&(base, shifted, _, _)| ch == base || ch == shifted)?;
+    let key = if shift { shifted } else { ch };
+    Some((key.to_string(), code.to_owned(), vk))
 }
 
 /// Parses `"Enter"`, `"a"`, `"Shift+Tab"`, `"Control+Shift+K"`, or `"Mod+K"`.
@@ -360,7 +364,7 @@ pub(super) fn key_chord_for(chord: &str, macos: bool) -> Result<Vec<KeyboardEven
         }
     }
 
-    let (mut key, code, key_code, mut text, location) = if let Some(def) = named_key(main) {
+    let (key, code, key_code, text, location) = if let Some(def) = named_key(main) {
         (
             def.key.to_owned(),
             def.code.to_owned(),
@@ -375,23 +379,13 @@ pub(super) fn key_chord_for(chord: &str, macos: bool) -> Result<Vec<KeyboardEven
                 "Unknown key {main:?}; use a character or a key name such as Enter, Escape, Tab or ArrowDown"
             ));
         };
-        let Some((key, code, vk)) = char_key(ch) else {
+        let Some((key, code, vk)) = char_key(ch, modifiers.contains(&"Shift")) else {
             return Err(format!(
                 "Unknown key {main:?}; use a character or a key name such as Enter, Escape, Tab or ArrowDown"
             ));
         };
         (key.clone(), code, vk, Some(key), None)
     };
-
-    if modifiers.contains(&"Shift")
-        && let Some(ref value) = text
-        && value.len() == 1
-        && value.as_bytes()[0].is_ascii_lowercase()
-    {
-        let upper = value.to_ascii_uppercase();
-        key = upper.clone();
-        text = Some(upper);
-    }
 
     let mut events = Vec::with_capacity(modifiers.len() * 2 + 2);
     let mut bits = 0u32;
@@ -451,6 +445,31 @@ pub(super) fn key_chord_for(chord: &str, macos: bool) -> Result<Vec<KeyboardEven
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shifted_us_digits_and_punctuation_keep_the_physical_key_but_type_the_symbol() {
+        let chords = ["Shift+a", "Shift+1", "Shift+/", "Shift+=", "Shift+?"]
+            .map(|key| key_chord_for(key, false).unwrap());
+        let emitted = chords.each_ref().map(|events| {
+            let down = &events[1];
+            assert_eq!(down.modifiers, MOD_SHIFT);
+            assert_eq!(events[2].key, down.key);
+            (down.code.as_str(), down.key.as_str(), down.text.as_deref())
+        });
+        assert_eq!(
+            emitted,
+            [
+                ("KeyA", "A", Some("A")),
+                ("Digit1", "!", Some("!")),
+                ("Slash", "?", Some("?")),
+                ("Equal", "+", Some("+")),
+                ("Slash", "?", Some("?")),
+            ]
+        );
+        let shortcut = key_chord_for("Control+Shift+0", false).unwrap();
+        assert_eq!(shortcut[2].key, ")");
+        assert_eq!(shortcut[2].text, None);
+    }
 
     #[test]
     fn key_chord_parses_plain_shifted_and_modifier_chords() {

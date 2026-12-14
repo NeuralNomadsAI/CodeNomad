@@ -4,6 +4,7 @@ use super::closed::{
     project_has_draft_content, purge_closed_session, take_draft_for_move,
 };
 use super::{ClearAuthority, RecoveryOutcome};
+use crate::workspace::cache::{Cache, has_composer_input};
 use crate::workspace::state::{State, Tab, Ui, same_project};
 use crate::workspace::{
     NO_SESSION_DRAFT_ID, RECOVERED_DRAFT_PREFIX, is_local_draft_id, is_uuid_recovered_draft_id,
@@ -38,10 +39,10 @@ fn reserve_recovery_keys_with(
     ui: &Ui,
     scope: &crate::workspace::Workspace,
     count: usize,
+    mut no_session_free: bool,
     mut next_uuid: impl FnMut() -> Option<String>,
 ) -> Option<Vec<String>> {
     let mut keys = Vec::with_capacity(count);
-    let mut no_session_free = !project_has_draft_content(ui, scope, NO_SESSION_DRAFT_ID);
     for _ in 0..count {
         if no_session_free {
             keys.push(NO_SESSION_DRAFT_ID.into());
@@ -144,7 +145,8 @@ pub(super) fn recover_missing_session_draft_with_uuid_impl(
         };
     }
     let on_launcher = s.screen.is_launcher();
-    let (recovered, deferred, mutated) = {
+    let composing = s.composer.no_session_bound || s.no_session_composer_active();
+    let (recovered, rebind) = {
         let Some(ui) = &mut s.workspace else {
             return RecoveryOutcome {
                 recovered: false,
@@ -254,13 +256,21 @@ pub(super) fn recover_missing_session_draft_with_uuid_impl(
         // mutating any tab so a UUID allocation failure never partially modifies an open tab
         // or drops pending_deleted / clear_authority.
         let total_slots = closed_bundles.len() + open_to_recover.len();
-        let reserved = if total_slots == 0 {
-            Some(Vec::new())
-        } else {
-            reserve_recovery_keys_with(ui, &scope, total_slots, &mut next_uuid)
-        };
-
-        let Some(all_targets) = reserved else {
+        let no_session_free = total_slots != 0
+            && !project_has_draft_content(ui, &scope, NO_SESSION_DRAFT_ID)
+            && !matching_tabs.iter().any(|&idx| {
+                if idx == ui.active {
+                    composing && has_composer_input(&s.draft, &s.composer)
+                } else {
+                    ui.entries[idx]
+                        .cache
+                        .as_ref()
+                        .is_some_and(Cache::has_no_session_input)
+                }
+            });
+        let Some(all_targets) =
+            reserve_recovery_keys_with(ui, &scope, total_slots, no_session_free, &mut next_uuid)
+        else {
             ui.entries[origin].pending_deleted.insert(session_id.into());
             for &idx in &open_to_recover {
                 ui.entries[idx].pending_deleted.insert(session_id.into());
@@ -482,9 +492,25 @@ pub(super) fn recover_missing_session_draft_with_uuid_impl(
             ui.changed();
             ui.stage_with_stashed(s.temporary.stashed_for_snapshot());
         }
-        (recovered, false, mutated)
+        // A cached empty field would clear the recovered bundle on the first capture after activation.
+        let mut rebind = false;
+        if no_session_free && let Some(idx) = matching_tabs.into_iter().find(|&idx| {
+            let entry = &ui.entries[idx];
+            matches!(&entry.saved, Tab::Workspace(w) if has_draft_content(entry, w, NO_SESSION_DRAFT_ID))
+        }) {
+            if idx == ui.active {
+                rebind = s.composer.no_session_bound;
+            } else if let Some(cache) = &mut ui.entries[idx].cache {
+                cache.invalidate_no_session_binding();
+            }
+        }
+        (recovered, rebind)
     };
-    let _ = mutated;
+    if rebind {
+        // Hydrate before the next capture can mistake the old empty field for a clear.
+        s.composer.no_session_bound = false;
+        super::sync_no_session_draft(s);
+    }
     if recovered {
         let message = crate::strings::with_locale(crate::settings::app_locale(s), || {
             crate::strings::t("sessionState.cleanup.draftRecovered")
@@ -498,6 +524,6 @@ pub(super) fn recover_missing_session_draft_with_uuid_impl(
     }
     RecoveryOutcome {
         recovered,
-        deferred,
+        deferred: false,
     }
 }

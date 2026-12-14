@@ -39,6 +39,11 @@ mod browser;
 
 pub(super) type SessionDeletedHook = Arc<(Arc<dyn Fn() + Send + Sync>, AtomicBool)>;
 
+struct PlacementSignal {
+    cancel: Sender<()>,
+    workspace_stopped: AtomicBool,
+}
+
 #[derive(Default)]
 pub(crate) struct FenceWatch(std::sync::Mutex<Vec<Sender<()>>>);
 
@@ -72,7 +77,7 @@ pub struct State {
     pub running: AtomicBool,
     pub upstream: Arc<AtomicBool>,
     pub(crate) disconnect_mark: Arc<AtomicU64>,
-    pub(crate) auth_expired: AtomicBool,
+    pub(crate) auth_expired: Arc<AtomicBool>,
     pub(crate) history_revision: Arc<AtomicU64>,
     pub(crate) interruption_revision: AtomicU64,
     pub(crate) execution_revision: AtomicU64,
@@ -81,7 +86,7 @@ pub struct State {
     preferences: Option<(Sender<crate::transport::Event>, crate::Wake)>,
     preferences_notices: std::sync::OnceLock<Arc<[AtomicU64; 3]>>,
     catalogue: Option<Arc<catalogue::Signals>>,
-    placement: Option<(Sender<()>, crate::Receiver<()>)>,
+    placement: Option<(Arc<PlacementSignal>, crate::Receiver<()>)>,
     closed: (Sender<()>, crate::Receiver<()>),
     cancel_signal: (Sender<()>, crate::Receiver<()>),
     stopped: (Sender<()>, crate::Receiver<()>),
@@ -98,7 +103,7 @@ impl Default for State {
             running: AtomicBool::new(false),
             upstream: Arc::new(AtomicBool::new(false)),
             disconnect_mark: Arc::new(AtomicU64::new(0)),
-            auth_expired: AtomicBool::new(false),
+            auth_expired: Arc::new(AtomicBool::new(false)),
             history_revision: Arc::new(AtomicU64::new(0)),
             interruption_revision: AtomicU64::new(0),
             execution_revision: AtomicU64::new(0),
@@ -182,10 +187,33 @@ impl State {
         out: Sender<crate::transport::Event>,
         wake: crate::Wake,
     ) -> Self {
+        let (cancel, changed) = crate::bounded(1);
+        let placement = Arc::new(PlacementSignal {
+            cancel,
+            workspace_stopped: AtomicBool::new(false),
+        });
         Self {
             inbox: crate::inbox::InboxWire::with_wake(wake.clone()),
             preferences: Some((out, wake)),
-            placement: Some(crate::bounded(1)),
+            placement: Some((placement, changed)),
+            ..Self::default()
+        }
+    }
+
+    // A detached send can outlive its SSE connection. All epochs of this
+    // conversation share terminal revocations, but each has its own read fences.
+    pub(crate) fn reconnect(&self) -> Self {
+        Self {
+            auth_expired: self.auth_expired.clone(),
+            placement: self.placement.clone(),
+            provider_usage: self.provider_usage.clone(),
+            on_session_deleted: self.on_session_deleted.clone(),
+            preferences: self.preferences.clone(),
+            inbox: self
+                .preferences
+                .as_ref()
+                .map(|(_, wake)| crate::inbox::InboxWire::with_wake(wake.clone()))
+                .unwrap_or_default(),
             ..Self::default()
         }
     }
@@ -220,8 +248,8 @@ impl State {
 
     pub(crate) fn close_placement(&self) {
         self.inbox.invalidate_closed();
-        if let Some((cancel, _)) = &self.placement {
-            cancel.close();
+        if let Some((placement, _)) = &self.placement {
+            placement.cancel.close();
         }
         self.fence_watch.notify();
     }
@@ -229,7 +257,13 @@ impl State {
     pub(crate) fn placement_closed(&self) -> bool {
         self.placement
             .as_ref()
-            .is_some_and(|(cancel, _)| cancel.is_closed())
+            .is_some_and(|(placement, _)| placement.cancel.is_closed())
+    }
+
+    pub(crate) fn workspace_stopped(&self) -> bool {
+        self.placement
+            .as_ref()
+            .is_some_and(|(placement, _)| placement.workspace_stopped.load(SeqCst))
     }
 
     pub(crate) fn is_placement_changed(&self) -> bool {
@@ -281,8 +315,8 @@ impl State {
         self.closed.0.clone()
     }
 
-    pub(super) fn placement_signal(&self) -> Option<Sender<()>> {
-        self.placement.as_ref().map(|(cancel, _)| cancel.clone())
+    fn placement_signal(&self) -> Option<Arc<PlacementSignal>> {
+        self.placement.as_ref().map(|(signal, _)| signal.clone())
     }
 
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -365,16 +399,30 @@ impl Drop for RunGuard {
 }
 
 fn terminal_auth_failure(backend: &Backend, error: &crate::history::Error) -> bool {
-    let relayed = error.downcast_ref::<crate::settings::servers::RemoteAdmissionError>()
-        == Some(&crate::settings::servers::RemoteAdmissionError::PinMismatch);
+    terminal_admission_failure(backend, error) || crate::http::authentication_expired(error)
+}
+
+fn terminal_admission_failure(backend: &Backend, error: &crate::history::Error) -> bool {
+    use crate::settings::servers::{RemoteAdmissionError, relay_error};
+
+    // Only direct HTTPS has browser pairing. Native HTTP errors are also checked by authentication_expired.
+    let admission = if backend.client.relayed() || !backend.base.starts_with("https://") {
+        relay_error(error)
+    } else {
+        error.downcast_ref::<RemoteAdmissionError>().copied()
+    };
+    if admission == Some(RemoteAdmissionError::Unauthorized) {
+        return true;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let direct = crate::pairing::is_pin_mismatch(error.as_ref());
     #[cfg(target_arch = "wasm32")]
     let direct = false;
-    if direct || relayed {
+    if direct || admission == Some(RemoteAdmissionError::PinMismatch) {
         backend.client.record_tls_pin_mismatch();
+        return true;
     }
-    direct || relayed || crate::http::authentication_expired(error)
+    false
 }
 
 pub fn start(backend: Backend, epoch: u64, out: Sender<Input>, state: Arc<State>) {

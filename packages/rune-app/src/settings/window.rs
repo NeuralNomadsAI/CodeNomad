@@ -122,6 +122,9 @@ fn open_window(s: &mut State, target_section: Option<Section>) {
             let mut prefs = host.shared.borrow_mut();
             prefs.missions.capture_opener(opener, target.as_ref());
             prefs.provider_target = target;
+            if prefs.memory.visible {
+                prefs.show_memory(true);
+            }
             prefs.open_section = Some(section);
             window.focus();
             if let Some(wake) = &prefs.window_wake {
@@ -140,11 +143,11 @@ fn open_window(s: &mut State, target_section: Option<Section>) {
         }
         return;
     }
-    if host.window.as_ref().is_some_and(|(_, _, request)| {
-        request.reopen.borrow().is_some()
-            || request.config_reopen.borrow().is_some()
-            || request.palette_reopen.borrow().is_some()
-    }) {
+    if host
+        .window
+        .as_ref()
+        .is_some_and(|(_, _, request)| request.has_reopen())
+    {
         return;
     }
     let target = providers::Target::capture(s);
@@ -191,9 +194,13 @@ pub(super) fn launch_preferences(
 }
 
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
-pub(super) fn settle_close(shared: &RefCell<Preferences>, warn: impl FnOnce(&'static str)) {
+pub(super) fn settle_close(
+    shared: &RefCell<Preferences>,
+    unconfirmed: bool,
+    warn: impl FnOnce(&'static str),
+) {
     let mut prefs = shared.borrow_mut();
-    if !prefs.flush() {
+    if !prefs.flush() || unconfirmed {
         let locale = prefs.locale().unwrap_or_else(strings::locale);
         drop(prefs);
         warn(locale);
@@ -247,9 +254,7 @@ pub(super) fn finish_main_exit(_s: &State, exit: view::MainExit, tx: &mut rune::
 fn defer_main_exit(s: &mut State, exit: view::MainExit) -> bool {
     if let Some((window, token, request)) = &s.settings.window {
         let alive = Rc::strong_count(token) > 1;
-        let has_reopen = request.reopen.borrow().is_some()
-            || request.config_reopen.borrow().is_some()
-            || request.palette_reopen.borrow().is_some();
+        let has_reopen = request.has_reopen();
         let must_close = match exit {
             view::MainExit::Close => request.guard_close.get(),
             #[cfg(any(windows, target_os = "linux"))]
@@ -282,7 +287,7 @@ pub(crate) fn close(s: &mut State) {
         crate::platform::preferences_placement::closed();
         s.notifications.preferences_focused.set(false);
         s.settings.shared.borrow_mut().hide_opencode();
-        settle_close(&s.settings.shared, warn_save_failed);
+        settle_close(&s.settings.shared, false, warn_save_failed);
         if let Some((window, token, _)) = s.settings.window.take() {
             token.set(true);
             window.close();

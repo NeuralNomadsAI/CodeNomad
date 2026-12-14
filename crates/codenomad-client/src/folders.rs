@@ -43,18 +43,15 @@ fn under(root: &str, relative: &str) -> String {
     if matches!(relative, "" | "." | "./") {
         return root.into();
     }
-    let separator = if root.contains('\\') { '\\' } else { '/' };
-    let relative: String = relative
-        .trim_start_matches(['/', '\\'])
-        .chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\') {
-                separator
-            } else {
-                c
-            }
-        })
-        .collect();
+    let separators: &[char] = if root.starts_with('/') {
+        &['/']
+    } else {
+        &['/', '\\']
+    };
+    let separator = root.matches(separators).next().unwrap_or("/");
+    let relative = relative
+        .trim_start_matches(separators)
+        .replace(separators, separator);
     if root.ends_with(separator) {
         format!("{root}{relative}")
     } else {
@@ -71,14 +68,14 @@ pub(crate) fn parse(reply: &Value) -> Result<Folders> {
     };
     let metadata = &reply["metadata"];
     let current = text(metadata, "currentPath").ok_or("invalid folder listing")?;
-    let absolute = match metadata["pathKind"].as_str() {
+    let root = metadata["rootPath"].as_str().unwrap_or_default();
+    let kind = metadata["pathKind"].as_str();
+    let absolute = match kind {
         Some("drives") => None,
-        Some("relative") => Some(under(
-            metadata["rootPath"].as_str().unwrap_or_default(),
-            &current,
-        )),
+        Some("relative") => Some(under(root, &current)),
         _ => text(metadata, "displayPath"),
     };
+    let relative_posix = kind == Some("relative") && root.starts_with('/');
     let folders = reply["entries"]
         .as_array()
         .filter(|entries| entries.len() <= 4096)
@@ -86,10 +83,13 @@ pub(crate) fn parse(reply: &Value) -> Result<Folders> {
         .iter()
         .filter(|entry| entry["type"] == "directory")
         .filter_map(|entry| {
-            Some(Folder {
-                name: text(entry, "name")?,
-                path: text(entry, "path")?,
-            })
+            let name = text(entry, "name")?;
+            let path = text(entry, "path")?;
+            // A rewritten POSIX name could navigate to a different, nested folder.
+            if relative_posix && path.rsplit('/').next() != Some(name.as_str()) {
+                return None;
+            }
+            Some(Folder { name, path })
         })
         .collect();
     Ok(Folders {

@@ -3,7 +3,7 @@ use serde_json::Value;
 
 fn entry(id: &str, seq: u64) -> Value {
     json!({"id":id,"seq":seq,"type":"assistant","tools":2,"reasoning":1,"text":1,
-        "toolName":"read","layout":"TR-X","omitted":{"reasoning":0,"text":0,"continues":false}})
+        "toolName":"read","toolNames":["grep"],"layout":"TR-X","omitted":{"reasoning":0,"text":0,"continues":false}})
 }
 
 fn page(after: i64, through: u64, next: Option<u64>, entries: Vec<Value>) -> Value {
@@ -93,6 +93,27 @@ fn outline_preserves_the_brokers_blocked_status() {
 }
 
 #[test]
+fn outline_tools_require_one_bounded_name_per_displayed_tool() {
+    let mut e = entry("z", 1);
+    for names in [
+        json!(null),
+        json!([]),
+        json!(["read", "grep"]),
+        json!(["🧪".repeat(129)]),
+    ] {
+        e["toolNames"] = names;
+        assert!(accept(&mut Scan::default(), page(-1, 1, None, vec![e.clone()])).is_err());
+    }
+    e["toolNames"] = json!(["🧪".repeat(128)]);
+    let mut scan = Scan::default();
+    accept(&mut scan, page(-1, 1, None, vec![e.clone()])).unwrap();
+    assert!(scan.bytes >= std::mem::size_of::<Entry>() + std::mem::size_of::<Box<str>>() + 512);
+    e.as_object_mut().unwrap().remove("omitted");
+    e["layout"] = json!("TRX");
+    assert!(accept(&mut Scan::default(), page(-1, 1, None, vec![e])).is_err());
+}
+
+#[test]
 fn outline_requires_an_explicit_end_and_limits_resident_structure() {
     let mut missing = page(-1, 1, None, vec![entry("z", 1)]);
     missing.as_object_mut().unwrap().remove("cursor");
@@ -136,6 +157,7 @@ pub(crate) fn http_probe<T>(
             reader.read_line(&mut line).unwrap();
             assert_eq!(line.trim_end(), route);
             let mut len = 0;
+            let mut outline_tools = Vec::new();
             loop {
                 line.clear();
                 assert_ne!(reader.read_line(&mut line).unwrap(), 0);
@@ -145,8 +167,15 @@ pub(crate) fn http_probe<T>(
                 if let Some((name, value)) = line.split_once(':') {
                     if name.eq_ignore_ascii_case("content-length") {
                         len = value.trim().parse().unwrap();
+                    } else if name.eq_ignore_ascii_case("x-codenomad-outline-tools") {
+                        outline_tools.push(value.trim().to_owned());
                     }
                 }
+            }
+            if route == OUTLINE {
+                assert_eq!(outline_tools, ["1"]);
+            } else {
+                assert!(outline_tools.is_empty());
             }
             let mut bytes = vec![0; len];
             reader.read_exact(&mut bytes).unwrap();
@@ -305,6 +334,7 @@ fn saved_outline_revalidates_sparse_ranges_and_refuses_a_different_undo_boundary
             let mut legacy = reverted;
             legacy.entries[0].layout = None;
             legacy.entries[0].omitted = None;
+            legacy.entries[0].tool_names = None;
             let current = backend
                 .read_outline_cached(&revision, Some(ROOT), Some(Arc::new(legacy)), |seed| {
                     assert!(seed.unwrap().entries[0].layout.is_none());
@@ -312,6 +342,7 @@ fn saved_outline_revalidates_sparse_ranges_and_refuses_a_different_undo_boundary
                 .await
                 .unwrap();
             assert!(current.entries[0].layout.is_some());
+            assert!(current.entries[0].tool_names.is_some());
         },
     );
 }

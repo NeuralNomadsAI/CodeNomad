@@ -386,7 +386,7 @@ fn paginated_inventory_and_linked_pages_preserve_per_read_epochs() {
                 .expect("paginated inventory + linked task must enqueue decoded result")
                 .unwrap();
             {
-                let (_, _, _, proofs, _, _) = cat_item
+                let (_, _, _, proofs, _) = cat_item
                     .as_ref()
                     .expect("paginated inventory + linked result must be Some");
                 let ep = |target: &str| {
@@ -418,6 +418,16 @@ fn paginated_inventory_and_linked_pages_preserve_per_read_epochs() {
             // 4. Drain both catalogue proofs and all 3 404 probes in ONE single workspace::poll.
             let _ = crate::workspace::poll(&mut s, 2.0, &mut tx);
             let ui_done = s.workspace.as_ref().unwrap();
+            assert_eq!(
+                ui_done.entries[0].owned_directories,
+                Some((
+                    proj.id.clone(),
+                    crate::workspace::state::catalogue::families::owned_directory_keys(
+                        "/fixture",
+                        &[]
+                    )
+                ))
+            );
             assert!(
                 ui_done.restored_draft_in_flight.is_empty()
                     && ui_done.entries[0].catalogue.request.is_none(),

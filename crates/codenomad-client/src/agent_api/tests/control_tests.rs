@@ -176,7 +176,8 @@ fn permissions_and_forms_snapshots_read_only_their_own_endpoint() {
         .build()
         .unwrap();
     let perms = rt.block_on(backend.permissions_snapshot()).unwrap();
-    assert_eq!(perms.len(), 1);
+    assert_eq!(perms.rows.len(), 1);
+    assert!(!perms.truncated);
     assert_eq!(seen.lock().unwrap().len(), 1);
     assert!(seen.lock().unwrap()[0].contains("/session/ses_split/permission"));
     let forms = rt.block_on(backend.forms_snapshot()).unwrap();
@@ -379,6 +380,133 @@ fn apply_agent_posts_native_ids_and_recovers_sessions_saved_with_display_names()
             json!({"agent": "my-Custom_Agent"}),
             json!({"agent": "explore"}),
         ]
+    );
+}
+
+#[test]
+fn review_input_active_snapshot_cannot_confirm_absence_after_truncation() {
+    let server = TestServer::spawn(|_, _| {
+        let rows: Vec<_> = (0..129)
+            .map(|i| {
+                json!({"id":format!("p{i}"),"sessionID":"ses_active","action":"read","resources":["a.rs"]})
+            })
+            .collect();
+        json!({"data":rows}).to_string()
+    });
+    let backend = test_backend(server.addr, "ses_active");
+    let snapshot = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(backend.permissions_snapshot())
+        .expect("the first 128 requests must remain usable");
+    assert!(snapshot.truncated);
+    assert_eq!(snapshot.rows.len(), 128);
+    assert_eq!(snapshot.rows[0].id, "p0");
+    assert_eq!(snapshot.rows[127].id, "p127");
+}
+
+#[test]
+fn pending_owner_read_does_not_confirm_absence_beyond_the_permission_limit() {
+    let server = TestServer::spawn(|line, _| {
+        let full = line.contains("/session/ses_full/");
+        let session = if full { "ses_full" } else { "ses_other" };
+        let mut rows: Vec<_> = (0..129)
+            .map(|i| {
+                json!({
+                    "id":format!("p{i}"),"sessionID":session,
+                    "action":"read","resources":["a.rs"]
+                })
+            })
+            .collect();
+        if full {
+            rows[128] = rows[0].clone();
+        }
+        json!({"data":rows}).to_string()
+    });
+    let backend = test_backend(server.addr, "ses_active");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let owner = rt
+        .block_on(backend.permissions_snapshot_for("ses_other"))
+        .expect("a partial owner read is distinct from failure");
+    assert!(owner.truncated);
+    assert_eq!(owner.rows.len(), 128);
+    assert!(!owner.rows.iter().any(|row| row.id == "p128"));
+    let full = rt
+        .block_on(backend.permissions_snapshot_for("ses_full"))
+        .expect("all 128 distinct requests fit");
+    assert!(!full.truncated);
+    assert_eq!(full.rows.len(), 128);
+    assert!(!full.rows[0].supported && full.rows[1].supported);
+}
+
+#[test]
+fn pending_receipt_page_accepts_multibyte_resources_within_record_limits() {
+    let server = TestServer::spawn(|line, _| {
+        let path = line.split_whitespace().nth(1).unwrap();
+        let url = reqwest::Url::parse(&format!("http://localhost{path}")).unwrap();
+        let limit = url.query_pairs().find(|(k, _)| k == "limit").unwrap().1;
+        let limit = limit.parse::<usize>().unwrap().min(16);
+        let resources = vec!["é".repeat(3072); 64];
+        let receipts: Vec<_> = (0..limit)
+            .map(|i| {
+                json!({
+                    "requestId":format!("p{i}"),"sessionId":"ses_f","resources":resources,
+                    "decision":"once","origin":"native","resolvedAt":1
+                })
+            })
+            .collect();
+        let next = (limit < 16).then(|| format!("{}.json", "a".repeat(64)));
+        json!({"receipts":receipts,"next":next}).to_string()
+    });
+    let backend = test_backend(server.addr, "ses_f");
+    let page = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(backend.permission_receipts(None, None))
+        .unwrap();
+    assert_eq!(page.receipts[0].resources.len(), 64);
+    assert!(page.receipts.len() == 16 || page.next.is_some());
+}
+
+#[test]
+fn pending_redirect_does_not_confirm_permission_form_or_interrupt() {
+    let server = TestServer::spawn_with_status(|line, _| {
+        if line.starts_with("GET ") && line.contains("/session/ses_f/form ") {
+            return (
+                "200 OK",
+                json!({"data":[{"id":"f1","sessionID":"ses_f","title":"Q",
+                    "fields":[{"key":"ok","type":"boolean"}]}]})
+                .to_string(),
+            );
+        }
+        ("307 Temporary Redirect", String::new())
+    });
+    let backend = test_backend(server.addr, "ses_f");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let deny = Action::Permission("p1".into(), "reject".into(), String::new(), None, None);
+    let cancel = Action::Cancel("f1".into(), FormOwner::Session);
+    let answer = Action::Answer(
+        "f1".into(),
+        json!({"ok": true}),
+        vec![json!({"key":"ok","type":"boolean"})],
+        FormOwner::Session,
+    );
+    assert_eq!(
+        (
+            rt.block_on(backend.agent_action(&deny)).is_ok(),
+            rt.block_on(backend.agent_form_action(&cancel)),
+            rt.block_on(backend.agent_action(&answer)).is_ok(),
+            rt.block_on(backend.interrupt()).is_ok(),
+        ),
+        (false, FormReplyOutcome::Failed, false, false)
     );
 }
 
@@ -640,14 +768,16 @@ fn models_decode_limits_and_available_budget() {
 }
 
 #[test]
-fn parse_array_any_keeps_multi_session_permissions_and_rejects_global_or_empty() {
-    let raw = json!([
+fn parse_external_keeps_multi_session_permissions_and_rejects_global_or_empty() {
+    let mut raw = json!([
         {"id": "p-a", "sessionID": "ses-a", "action": "bash", "resources": ["echo hi"]},
         {"id": "p-b", "sessionID": "ses-b", "action": "edit", "resources": ["README.md"]},
         {"id": "p-global", "sessionID": "global", "action": "edit", "resources": ["x"]},
         {"id": "p-empty", "sessionID": "", "action": "edit", "resources": ["y"]}
     ]);
-    let any = crate::agent_permissions::parse_array_any(&raw).unwrap();
+    let any = crate::agent_permissions::parse_external(&mut raw, "ses_active")
+        .unwrap()
+        .rows;
     assert_eq!(any.len(), 2);
     assert_eq!(any[0].id, "p-a");
     assert_eq!(any[0].session_id, "ses-a");

@@ -1,6 +1,6 @@
 //! Thin, bounded adapter for CodeNomad workspace and native session contracts.
 use crate::{
-    backend::{Backend, read_json},
+    backend::Backend,
     history::{Result, valid_id},
 };
 use futures_lite::StreamExt;
@@ -9,6 +9,19 @@ use serde_json::{Value, json};
 mod binding;
 mod inventory;
 pub use inventory::{InventoryPage, InventoryScope, Member};
+
+pub(crate) fn require_success(response: reqwest::Response) -> Result<reqwest::Response> {
+    // Keep typed HTTP errors (notably 401); reqwest also passes redirects through.
+    let response = response.error_for_status()?;
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status().as_u16()).into());
+    }
+    Ok(response)
+}
+
+pub(crate) async fn read_json(response: reqwest::Response) -> Result<Value> {
+    crate::backend::read_json(require_success(response)?).await
+}
 
 #[derive(Clone)]
 pub struct FilterCursor {
@@ -127,7 +140,7 @@ impl std::error::Error for CreateRejected {}
 
 async fn creation_response(response: reqwest::Response) -> Result<Value> {
     if response.status() != reqwest::StatusCode::BAD_REQUEST {
-        return read_json(response.error_for_status()?).await;
+        return read_json(response).await;
     }
     let mut bytes = Vec::new();
     let mut chunks = response.bytes_stream();
@@ -176,18 +189,8 @@ fn sort_root_sessions(sessions: &mut [(u64, Session)]) {
     sessions.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.id.cmp(&a.1.id)));
 }
 
-struct MetaProbe {
-    id: String,
-    capabilities: Vec<String>,
-    meta: Value,
-    same_gen: bool,
-    generation: u64,
-    seq: u64,
-    drop_epoch: u64,
-}
-
 impl Backend {
-    async fn probe_server_meta(&self) -> Result<MetaProbe> {
+    async fn probe_server_meta(&self, attest: bool) -> Result<(String, bool, u64, Value)> {
         let (generation, seq, drop_epoch) = self.client.begin_meta_probe();
         let request = self
             .client
@@ -202,7 +205,7 @@ impl Backend {
         } else {
             response
         };
-        let response = match response.error_for_status() {
+        let response = match require_success(response) {
             Ok(response) => response,
             Err(err) => {
                 if self.client.server_identity().is_some()
@@ -218,10 +221,10 @@ impl Backend {
                 {
                     return Err(Box::new(relay));
                 }
-                return Err(err.into());
+                return Err(err);
             }
         };
-        let meta = match read_json(response).await {
+        let meta = match crate::backend::read_json(response).await {
             Ok(meta) => meta,
             Err(err) => {
                 if self.client.server_identity().is_some() {
@@ -239,22 +242,6 @@ impl Backend {
                 return Err(err);
             }
         };
-        if self
-            .client
-            .server_identity()
-            .is_some_and(|current| current != id)
-        {
-            self.client.record_server_identity_mismatch(generation, seq);
-            return Ok(MetaProbe {
-                id,
-                capabilities: Vec::new(),
-                meta,
-                same_gen: false,
-                generation,
-                seq,
-                drop_epoch,
-            });
-        }
         let capabilities: Vec<String> = meta["capabilities"]
             .as_array()
             .into_iter()
@@ -262,30 +249,19 @@ impl Backend {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
-        let same_gen = self.client.drop_generation() == generation;
-        if same_gen {
-            self.client.observe_capabilities_at(
-                generation,
-                seq,
-                capabilities.iter().any(|cap| cap == "service-usage"),
-                capabilities
-                    .iter()
-                    .any(|cap| cap == "settings-atomic-patches"),
-            );
-        }
-        Ok(MetaProbe {
-            id,
+        let accepted = self.client.observe_server_meta_at(
+            &id,
             capabilities,
-            meta,
-            same_gen,
+            meta["system"]["platform"].as_str(),
             generation,
             seq,
-            drop_epoch,
-        })
+            attest,
+        );
+        Ok((id, accepted, drop_epoch, meta))
     }
 
     pub async fn server_id(&self) -> Result<String> {
-        self.probe_server_meta().await.map(|probe| probe.id)
+        self.probe_server_meta(false).await.map(|(id, ..)| id)
     }
 
     pub async fn attest_server(&self) -> Result<String> {
@@ -295,15 +271,7 @@ impl Backend {
     pub async fn attest_server_meta(&self) -> Result<(String, Value)> {
         self.client.require_attestation();
         for attempt in 0..4 {
-            let MetaProbe {
-                id,
-                capabilities,
-                meta,
-                same_gen,
-                generation,
-                seq,
-                drop_epoch,
-            } = self.probe_server_meta().await?;
+            let (id, accepted, drop_epoch, meta) = self.probe_server_meta(true).await?;
             if self
                 .client
                 .server_identity()
@@ -311,7 +279,7 @@ impl Backend {
             {
                 return Err("Server identity changed".into());
             }
-            if !same_gen {
+            if !accepted {
                 // Re-probe when a concurrent voluntary stream handoff (such as switching sessions)
                 // advances drop_generation without a transport drop or identity mismatch.
                 if attempt < 3
@@ -322,14 +290,8 @@ impl Backend {
                 }
                 return Err("Transport changed during server attestation".into());
             }
-            if self
-                .client
-                .verify_server_identity_at(&id, capabilities, generation, seq)
-            {
-                self.client.mark_drop_epoch_attested(drop_epoch);
-                return Ok((id, meta));
-            }
-            return Err("Server identity changed".into());
+            self.client.mark_drop_epoch_attested(drop_epoch);
+            return Ok((id, meta));
         }
         Err("Transport changed during server attestation".into())
     }
@@ -399,8 +361,7 @@ impl Backend {
             self.client
                 .get(format!("{}api/workspaces", self.base))
                 .send()
-                .await?
-                .error_for_status()?,
+                .await?,
         )
         .await?;
         data.as_array()
@@ -435,8 +396,7 @@ impl Backend {
                     .post(format!("{}api/workspaces", self.base))
                     .json(&json!({"path":path}))
                     .send()
-                    .await?
-                    .error_for_status()?,
+                    .await?,
             )
             .await?,
         )
@@ -502,9 +462,9 @@ impl Backend {
             }
         }
         inventory::record_page_archived(&self.client, &project.id, &page.members, &archive_read);
-        inventory::record_page_interrupted(&self.client, &project.id, &page.members);
-        inventory::record_page_children(&self.client, &project.id, &page.members);
-        inventory::record_page_meta(&self.client, &project.id, &page.members);
+        inventory::record_page_interrupted(&self.client, &project.id, &page.members, &archive_read);
+        inventory::record_page_children(&self.client, &project.id, &page.members, &archive_read);
+        inventory::record_page_meta(&self.client, &project.id, &page.members, &archive_read);
         sort_root_sessions(&mut sessions);
         Ok(Sessions {
             rows: sessions.into_iter().map(|(_, row)| row).collect(),
@@ -556,7 +516,7 @@ impl Backend {
         if response.status() == reqwest::StatusCode::FORBIDDEN {
             return Err(LocationUnavailable.into());
         }
-        let data = read_json(response.error_for_status()?).await?;
+        let data = read_json(response).await?;
         let page = inventory::decode_page(&data)?;
         if page
             .members
@@ -584,7 +544,7 @@ impl Backend {
             format!("{}api/workspaces/{}/worktrees", self.base, project.id)
         };
         let data = crate::backend::read_json_limited(
-            self.client.get(url).send().await?.error_for_status()?,
+            require_success(self.client.get(url).send().await?)?,
             WORKTREE_INVENTORY_BYTES,
         )
         .await?;
@@ -672,21 +632,13 @@ impl Backend {
                     break;
                 }
             };
-            let status = response.status();
-            if !status.is_success() {
+            if response.status() == reqwest::StatusCode::BAD_REQUEST && after.is_some() {
                 if page_idx == 0 {
-                    if status.as_u16() == 400 && initial_after.is_some() {
-                        return Err(Box::new(ActiveCursorRejected));
-                    }
-                    return Err(response.error_for_status().unwrap_err().into());
+                    return Err(Box::new(ActiveCursorRejected));
                 }
-                if status.as_u16() == 400 {
-                    // Server rejected/evicted the cursor: force a fresh pass from page 1.
-                    had_unresolved = true;
-                    resume_cursor = None;
-                } else {
-                    resume_cursor = after.take();
-                }
+                // Server rejected/evicted the cursor: force a fresh pass from page 1.
+                had_unresolved = true;
+                resume_cursor = None;
                 break;
             }
             let body = match read_json(response).await {
@@ -942,8 +894,8 @@ impl Backend {
         archive_read: &crate::http::SessionArchiveRead,
     ) {
         inventory::record_page_archived(&self.client, project_id, rows, archive_read);
-        inventory::record_page_children(&self.client, project_id, rows);
-        inventory::record_page_meta(&self.client, project_id, rows);
+        inventory::record_page_children(&self.client, project_id, rows, archive_read);
+        inventory::record_page_meta(&self.client, project_id, rows, archive_read);
     }
 
     async fn primary_agent_model(
@@ -1029,7 +981,7 @@ impl Backend {
         ) {
             return Err(CreateRejected.into());
         }
-        let data = read_json(response.error_for_status()?).await?;
+        let data = read_json(response).await?;
         session(&data["data"], project)
     }
     pub async fn create_untitled_session(
@@ -1078,7 +1030,7 @@ impl Backend {
         ) {
             return Err(CreateRejected.into());
         }
-        let data = read_json(response.error_for_status()?).await?;
+        let data = read_json(response).await?;
         session_at(&data["data"], location)
     }
 }

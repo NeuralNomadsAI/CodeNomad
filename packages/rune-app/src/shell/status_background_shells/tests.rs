@@ -66,6 +66,63 @@ fn render_shells(s: &State, cx: &mut rune::Cx<State>) -> El {
 }
 
 #[test]
+fn debug_shell_status_s8_exit_refreshes_inventory_before_periodic_deadline() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut b = http.backend.clone();
+        b.session = "ses_bg".into();
+        b.session_directory = Some("/repo".into());
+        let mut s = crate::init();
+        s.status_services.bind(&b);
+        s.status_services.online(true);
+        s.status_services.show(true);
+        let mut tx = Tx::default();
+        let p = &mut s.status_services.background_shells;
+        p.poll(0.0, false, None, &s.reads, &s.wake, &mut tx);
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({
+                    "location":{"directory":"/repo"},
+                    "data":[{"id":"sh_1","command":"npm run dev","status":"running",
+                             "cwd":"/repo","metadata":{"sessionID":"ses_bg"}}]
+                }),
+            )
+            .await;
+        crate::files::test_http::wait(async {
+            while p.loading {
+                p.poll(0.1, false, None, &s.reads, &s.wake, &mut tx);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(p.keeps_awake());
+        assert_eq!(p.items.len(), 1);
+        s.status_services
+            .event(&codenomad_client::transport::WorkspaceEvent::ShellExited {
+                workspace_id: b.workspace.clone(),
+            });
+        let p = &mut s.status_services.background_shells;
+        p.poll(1.0, false, None, &s.reads, &s.wake, &mut tx);
+        assert!(p.loading, "shell exit did not trigger an inventory read");
+        let req = http.accept().await;
+        assert!(req.header.contains("/background-shells?directory=%2Frepo"));
+        req.reply(200, json!({"location":{"directory":"/repo"},"data":[]}))
+            .await;
+        crate::files::test_http::wait(async {
+            while p.loading {
+                p.poll(1.1, false, None, &s.reads, &s.wake, &mut tx);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(p.items.is_empty());
+        assert!(!p.keeps_awake());
+    });
+}
+
+#[test]
 fn bind_preserves_online_visible_expanded_across_session_switches() {
     platform::block_on(async {
         let http = Http::new().await;
@@ -495,11 +552,11 @@ fn st20_multiline_background_shell_command_flattens_to_single_line_row_preservin
                 .all(|text| !text.contains('\n') && !text.contains('\r')),
             "ST20: visible row text must flatten newlines onto 1 line: {row_texts:?}"
         );
-        assert!(
-            btn.help.is_none(),
-            "ST20: status row must not show a command tooltip: {:?}",
-            btn.help
-        );
+        let running = crate::strings::with_locale("fr", || {
+            t("instanceShell.backgroundProcesses.status.running")
+        });
+        let tooltip = format!("{multiline}\n{running}");
+        assert_eq!(btn.help.as_deref(), Some(tooltip.as_str()));
         rt.state
             .status_services
             .background_shells

@@ -3,6 +3,7 @@ use codenomad_client::{
     Sender, bounded,
     files::{Entry, EntryKind},
     history::Result,
+    http::Http,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -10,12 +11,6 @@ use std::{
 };
 
 const MAX_TRACKED_PATHS: usize = 1024;
-
-/// Root `.git` is listed as a collapsed folder in Workspace for Solid parity, while server-rs
-/// blocks listing or reading inside `.git`, so toggle/load stay no-ops for it.
-pub(crate) fn is_protected_git_path(path: &str) -> bool {
-    path == ".git" || cfg!(any(windows, target_os = "macos")) && path.eq_ignore_ascii_case(".git")
-}
 
 #[derive(Default)]
 struct Snapshot {
@@ -68,6 +63,7 @@ pub struct Row<'a> {
 }
 pub struct Tree {
     owner: Arc<()>,
+    client: Option<Http>,
     directory: String,
     state: Snapshot,
     cache: VecDeque<(String, Snapshot)>,
@@ -83,6 +79,7 @@ impl Tree {
     pub fn new(directory: String) -> Self {
         Self {
             owner: Arc::new(()),
+            client: None,
             directory,
             state: Snapshot::empty(),
             cache: VecDeque::new(),
@@ -97,6 +94,20 @@ impl Tree {
     }
     pub fn directory(&self) -> &str {
         &self.directory
+    }
+    pub(super) fn bind(&mut self, client: &Http) {
+        self.client = Some(client.clone());
+    }
+    pub(super) fn is_protected_git_path(&self, path: &str) -> bool {
+        if !path.eq_ignore_ascii_case(".git") {
+            return false;
+        }
+        let platform = self.client.as_ref().and_then(Http::server_platform);
+        match platform.as_deref() {
+            Some("macos" | "darwin" | "win32") => true,
+            Some("linux") => path == ".git",
+            _ => path == ".git" || !self.directory.starts_with('/'),
+        }
     }
     pub(crate) fn retained_bytes(&self) -> usize {
         let cached: usize = self
@@ -268,11 +279,12 @@ impl Tree {
             .collect()
     }
     pub fn toggle(&mut self, path: &str) -> Vec<Read> {
-        if self.closed || is_protected_git_path(path) {
+        if self.closed || self.is_protected_git_path(path) {
             return vec![];
         }
         if !self.state.expanded.insert(path.into()) {
             self.state.expanded.remove(path);
+            self.cancel_where(|key| key == path || descendant(key, path));
             return vec![];
         }
         let paths = self.visible();
@@ -291,7 +303,7 @@ impl Tree {
     pub fn load(&mut self, path: &str, force: bool) -> Option<Read> {
         if !self.active
             || self.closed
-            || is_protected_git_path(path)
+            || self.is_protected_git_path(path)
             || self.requests.contains_key(path)
             || !force && self.state.directories.contains_key(path)
         {
@@ -330,6 +342,9 @@ impl Tree {
             return false;
         }
         self.requests.remove(&read.path);
+        if read.version != self.state.version(&read.path) {
+            return true; // Release the busy row; invalidation already queued a fresh read.
+        }
         let result = result.and_then(|entries| order(entries).map_err(Into::into));
         match result {
             Ok(entries) => {
@@ -363,14 +378,7 @@ impl Tree {
                 self.state.directories.retain(|key, _| !invalid(key));
                 self.state.loaded.retain(|key, _| !invalid(key));
                 self.errors.retain(|key, _| !invalid(key));
-                self.requests.retain(|key, pending| {
-                    if invalid(key) {
-                        pending.cancel.close();
-                        false
-                    } else {
-                        true
-                    }
-                });
+                self.cancel_where(invalid);
                 self.state.directories.insert(read.path.clone(), entries);
                 self.state.loaded.insert(read.path, read.version);
                 self.dirty |= self.visible().iter().any(|path| self.stale(path));
@@ -381,10 +389,18 @@ impl Tree {
         }
         true
     }
+    fn cancel_where(&mut self, invalid: impl Fn(&str) -> bool) {
+        self.requests.retain(|key, pending| {
+            if invalid(key) {
+                pending.cancel.close();
+                false
+            } else {
+                true
+            }
+        });
+    }
     fn cancel(&mut self) {
-        for (_, pending) in std::mem::take(&mut self.requests) {
-            pending.cancel.close();
-        }
+        self.cancel_where(|_| true);
     }
     pub fn close(&mut self) {
         self.cancel();

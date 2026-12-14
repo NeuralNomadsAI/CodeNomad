@@ -58,6 +58,8 @@ pub(super) struct PlatformHost {
     document: Document,
     #[cfg(test)]
     close_count: Option<Rc<std::cell::Cell<usize>>>,
+    #[cfg(test)]
+    pub(super) history_for_test: Option<serde_json::Value>,
 }
 
 fn error_to_i18n_key(err: WebViewError) -> &'static str {
@@ -393,16 +395,14 @@ impl PlatformHost {
             self.has_bounds |= bounds_ok;
             self.document.visible = bounds_ok;
             let profile = (preset, zoom);
-            let profile_applied = if self.profile == Some(profile) {
-                true
-            } else if target.set_preview_profile(preset.mobile(), zoom) {
-                self.profile = Some(profile);
-                true
-            } else {
-                false
-            };
+            if self.profile != Some(profile) {
+                // A failed profile change may already have changed the native zoom.
+                self.profile = target
+                    .set_preview_profile(preset.mobile(), zoom)
+                    .then_some(profile);
+            }
             target.set_visible(bounds_ok);
-            self.last_geometry = (bounds_ok && profile_applied).then_some(key);
+            self.last_geometry = (bounds_ok && self.profile.is_some()).then_some(key);
         } else {
             self.document.visible = false;
             target.set_visible(false);
@@ -592,6 +592,49 @@ fn native_fixed_viewport_preserves_the_css_breakpoint_at_fractional_zoom() {
         assert_eq!(css, [1440.0, 900.0]);
         assert!(fitted.width <= canvas.width && fitted.height <= canvas.height);
     }
+}
+
+#[cfg(test)]
+impl PlatformHost {
+    pub(super) fn preview_for_test(session: &str) -> Self {
+        let mut host = Self::default();
+        host.active_key = Some((ViewKind::WebPreview, session.to_owned()));
+        host.document = Document::new();
+        host
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn desktop_zoom_is_restored_after_a_partially_failed_mobile_profile() {
+    struct Target {
+        zoom: f64,
+    }
+    impl GeometryTarget for Target {
+        fn set_bounds(&mut self, _: Bounds, _: f64) -> Result<(), WebViewError> {
+            Ok(())
+        }
+        fn set_preview_profile(&mut self, mobile: Option<[u32; 2]>, zoom: f64) -> bool {
+            // WebView2 sets the native zoom before requesting mobile emulation.
+            self.zoom = if mobile.is_some() { 1.0 } else { zoom };
+            mobile.is_none()
+        }
+        fn set_visible(&mut self, _: bool) {}
+    }
+
+    let mut host = PlatformHost::default();
+    let mut target = Target { zoom: 1.0 };
+    let rect = Some([0.0, 0.0, 720.0, 450.0]);
+    host.sync_geometry_on(&mut target, rect, 1.0, true, Preset::Desktop);
+    let fitted = target.zoom;
+    assert!(fitted > 0.0 && fitted < 1.0);
+    host.sync_geometry_on(&mut target, rect, 1.0, true, Preset::Mobile);
+    assert_eq!(target.zoom, 1.0);
+    host.sync_geometry_on(&mut target, rect, 1.0, true, Preset::Desktop);
+    assert_eq!(
+        target.zoom, fitted,
+        "desktop retained the failed mobile zoom"
+    );
 }
 
 #[cfg(test)]

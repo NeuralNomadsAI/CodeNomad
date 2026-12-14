@@ -216,6 +216,7 @@ pub(super) fn snapshot(page: crate::history::Page) -> Snapshot {
         .collect();
     reports.reverse();
     Snapshot {
+        file_epoch: (0, 0),
         steps: tools,
         steps_truncated,
         steps_incomplete: steps_truncated || page.older.is_some(),

@@ -753,6 +753,9 @@ fn move_match(s: &mut State, tx: &mut Tx, next: bool) {
         None if next => 0,
         None => count - 1,
     };
+    if let Some(hit) = model.page().and_then(|page| page.hits.get(index)) {
+        tx.scroll_into_view(view::hit_key(hit));
+    }
     select(s, index, tx);
 }
 

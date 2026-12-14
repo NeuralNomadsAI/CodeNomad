@@ -1004,9 +1004,10 @@ fn open_host_sidecars_excludes_remote_sidecars_and_marks_host_sidecar_open() {
             crate::settings::poll(s, tx);
         });
         settle(&mut rt);
-        if settings::sidecars_snapshot(&rt.state)
+        // The list and the host's permission probe can settle in either order.
+        if all_entries(&rt.state)
             .iter()
-            .any(|sc| sc.id == "docs")
+            .any(|entry| entry.kind == RecentKind::SideCar && entry.path == "docs")
         {
             break;
         }

@@ -3,6 +3,7 @@ use crate::{
     State,
     chat::actions::Display,
     screen,
+    settings::{TranscriptRow, transcript_mode},
     strings::{locale, t},
 };
 use rune::{El, col, text};
@@ -367,7 +368,8 @@ pub(super) fn view(
     tool: &Arc<Tool>,
     query: Option<rune_theme_codenomad::timeline::search::Query<'_>>,
 ) -> Option<El> {
-    view_files(s, message, key, tool, query, true)
+    let include_diagnostics = transcript_mode(s, TranscriptRow::Diagnostics) != "hidden";
+    view_files(s, message, key, tool, query, include_diagnostics)
 }
 
 pub(super) fn view_files(

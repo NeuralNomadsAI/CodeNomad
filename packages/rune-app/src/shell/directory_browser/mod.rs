@@ -66,6 +66,10 @@ struct CreateInFlight {
     rx: Receiver<Result<CreatedFolder, String>>,
 }
 
+struct LoadError {
+    requested_path: Option<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct Browser {
     open: bool,
@@ -84,7 +88,7 @@ pub(crate) struct Browser {
     selected: Option<RowSelection>,
     ignore_pointer_hover: bool,
     last_pointer_pos: Option<(f32, f32)>,
-    error: Option<String>,
+    error: Option<LoadError>,
     create_open: bool,
     create_name: TextEdit,
     create_error: Option<String>,
@@ -143,8 +147,8 @@ impl Browser {
     }
 
     pub(super) fn effective_target_path(&self) -> Option<String> {
-        let typed = self.path_input.text.trim();
-        if !typed.is_empty() {
+        let typed = self.path_input.text.as_str();
+        if !typed.trim().is_empty() {
             if self.drives_sentinel.as_deref() == Some(typed) {
                 None
             } else {
@@ -236,10 +240,11 @@ pub(crate) fn open_with_callback(
     }
     let Some((backend, connection_generation, default_seed)) = s.screen.launcher().and_then(|l| {
         let backend = l.connection.clone()?;
-        let seed = l.project.as_ref().map(|p| p.path.clone()).or_else(|| {
-            let typed = l.folder.text.trim();
-            (!typed.is_empty()).then(|| typed.to_owned())
-        });
+        let seed = l
+            .project
+            .as_ref()
+            .map(|p| p.path.clone())
+            .or_else(|| (!l.folder.text.trim().is_empty()).then(|| l.folder.text.clone()));
         Some((backend, l.connection_generation(), seed))
     }) else {
         return false;
@@ -274,8 +279,7 @@ pub(crate) fn open_with_callback(
     Panels::dismiss_outside(s, tx);
     let scope = s.input_scope.clone();
     let seed = initial_path
-        .map(|p| p.trim().to_owned())
-        .filter(|p| !p.is_empty())
+        .filter(|p| !p.trim().is_empty())
         .or(default_seed);
     let browser = &mut s.shell.directory_browser;
     browser.dismiss();
@@ -417,20 +421,17 @@ pub(super) fn submit_path_input(s: &mut State, tx: &mut Tx) {
     if !is_open(s) {
         return;
     }
-    let trimmed = s.shell.directory_browser.path_input.text.trim().to_owned();
-    if trimmed.is_empty() {
-        navigate(s, None, tx);
-    } else {
-        navigate(s, Some(trimmed), tx);
-    }
+    let path = &s.shell.directory_browser.path_input.text;
+    let target = (!path.trim().is_empty()).then(|| path.clone());
+    navigate(s, target, tx);
 }
 
 pub(super) fn retry(s: &mut State, tx: &mut Tx) {
-    if !is_open(s) {
-        return;
+    if is_open(s)
+        && let Some(error) = s.shell.directory_browser.error.take()
+    {
+        navigate(s, error.requested_path, tx);
     }
-    let target = s.shell.directory_browser.effective_target_path();
-    navigate(s, target, tx);
 }
 
 pub(super) fn confirm_current(s: &mut State, tx: &mut Tx) {
@@ -444,11 +445,9 @@ pub(super) fn confirm_current(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn confirm_path(s: &mut State, path: String, tx: &mut Tx) {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.trim().is_empty() {
         return;
     }
-    let path = trimmed.to_owned();
     let callback = s.shell.directory_browser.on_select.take();
     let return_focus = s.shell.directory_browser.return_focus.take();
     s.shell.directory_browser.dismiss();
@@ -474,26 +473,25 @@ pub(crate) fn open_workspace_folder(s: &mut State, path: &str, tx: &mut Tx) -> b
 }
 
 pub(crate) fn normalize_folder_key(path: &str) -> String {
-    let trimmed = path.trim();
-    let stripped = trimmed.trim_end_matches(['/', '\\']);
-    if stripped.is_empty() {
-        return if trimmed.starts_with('/') {
-            "/".to_owned()
-        } else if trimmed.starts_with('\\') {
-            "\\".to_owned()
-        } else {
-            trimmed.to_owned()
-        };
+    if path.trim().is_empty() {
+        return String::new();
     }
-    let bytes = stripped.as_bytes();
+    let bytes = path.as_bytes();
     let is_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-    let is_unc = trimmed.starts_with("\\\\");
-    if is_drive && bytes.len() == 2 {
-        return format!("{stripped}\\").to_ascii_lowercase();
-    }
-    if is_drive || is_unc {
+    if is_drive || path.starts_with("\\\\") {
+        let stripped = path.trim_end_matches(['/', '\\']);
+        if stripped.is_empty() {
+            return "\\".to_owned();
+        }
+        if is_drive && stripped.len() == 2 {
+            return format!("{stripped}\\").to_ascii_lowercase();
+        }
         stripped.replace('/', "\\").to_ascii_lowercase()
     } else {
+        let stripped = path.trim_end_matches('/');
+        if stripped.is_empty() {
+            return "/".to_owned();
+        }
         stripped.to_owned()
     }
 }
@@ -647,8 +645,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             start_load_with_snapshot(s, None, false, finished.input_at_request);
         }
         Err(_) => {
-            s.shell.directory_browser.error =
-                Some(t("directoryBrowser.load.errorFallback").to_owned());
+            s.shell.directory_browser.error = Some(LoadError {
+                requested_path: finished.requested_path,
+            });
         }
     }
     tx.instant();
@@ -787,7 +786,7 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             ) =>
         {
             if !tx.key_repeat() {
-                let typed = s.shell.directory_browser.path_input.text.trim();
+                let typed = s.shell.directory_browser.path_input.text.as_str();
                 let edited = typed != s.shell.directory_browser.current_path.as_str();
                 if edited || s.shell.directory_browser.selected.is_none() {
                     submit_path_input(s, tx);

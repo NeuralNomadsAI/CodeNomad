@@ -272,6 +272,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
             files_mode: Some("workspace"),
             selected_mission: None,
             seen_interruptions: BTreeMap::new(),
+            expanded_session_ids: BTreeSet::new(),
             pending_prompts: BTreeMap::new(),
             pending_commands: BTreeMap::new(),
             shell_drafts: BTreeSet::new(),

@@ -1349,7 +1349,12 @@ fn queued_copy_works_inline_and_in_overflow_with_transient_feedback_without_muta
         let menu_labels: Vec<String> = rt
             .elements()
             .into_iter()
-            .filter(|e| e.role == "menuitem")
+            .filter(|e| {
+                e.role == "menuitem"
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("queued-actions-q1:item:"))
+            })
             .filter_map(|e| e.label)
             .collect();
         assert_eq!(
@@ -1364,7 +1369,8 @@ fn queued_copy_works_inline_and_in_overflow_with_transient_feedback_without_muta
 
         let fresh_clipboard = rune::clipboard::memory();
         rt.use_clipboard(&fresh_clipboard);
-        click(&mut rt, "queued-actions-q1:item:copy");
+        let copy_key = "queued-actions-q1:item:copy";
+        click(&mut rt, copy_key);
         rt.update_if(crate::chat::message_actions::poll);
         assert_eq!(
             fresh_clipboard.text().as_deref().map(String::as_str),
@@ -1375,19 +1381,11 @@ fn queued_copy_works_inline_and_in_overflow_with_transient_feedback_without_muta
 
         // Re-opening the overflow menu within 2s shows "Copied!", then reverts after timeout.
         click(&mut rt, "queued-actions-q1:trigger");
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|e| e.role == "menuitem" && e.label.as_deref() == Some("Copied!"))
-        );
+        assert_eq!(button_label(&rt, copy_key).as_deref(), Some("Copied!"));
         rt.frame(COPY_FEEDBACK_SECONDS + 0.1);
         rt.update_if(poll);
         rt.frame(0.02);
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|e| e.role == "menuitem" && e.label.as_deref() == Some("Copy"))
-        );
+        assert_eq!(button_label(&rt, copy_key).as_deref(), Some("Copy"));
     });
 }
 
@@ -1535,6 +1533,37 @@ fn restore_draft_clears_stale_recall_cursor_and_slash_notice() {
         "restoring a queued edit into the composer must clear stale recall state"
     );
     assert!(rt.state.composer.builtin_slash.notice.is_none());
+}
+
+#[test]
+fn audit_chat_queue_edit_preserves_shell_mode_entered_during_cancellation() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        s.phase = Phase::Streaming;
+        s.transcript_display.queue.fixture_set(
+            Some(http.backend.clone()),
+            vec![queued("q1", Delivery::Queue, "Follow-up")],
+        );
+        let mut rt = runtime(s);
+        click(&mut rt, "queued-edit-q1");
+        let request = http.accept().await;
+        rt.update(|s, tx| {
+            s.draft.insert("!");
+            assert!(crate::composer::view::enter_shell_from_edit(s, tx, true));
+            assert!(s.draft.text.is_empty());
+        });
+        request.reply(204, json!(null)).await;
+        wait_queue(&mut rt, "edit settled", |s| {
+            !s.transcript_display.queue.pending()
+        })
+        .await;
+        assert!(rt.state.composer.shell_mode);
+        assert_eq!(
+            rt.state.transcript_display.queue.saved_edit(),
+            Some("Follow-up")
+        );
+    });
 }
 
 #[test]

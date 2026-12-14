@@ -264,6 +264,10 @@ impl SideCarsSection {
                 .map(|b| b.base.clone())
                 .unwrap_or_default();
             let row_binding = current_binding.clone();
+            let host_revision = prefs.backend.as_ref().map(|b| {
+                b.client
+                    .preferences_revision(codenomad_client::settings::Owner::Server)
+            });
             for sidecar in items {
                 let scheme = if sidecar.insecure { "http" } else { "https" };
                 let endpoint = format!("{scheme}://127.0.0.1:{}", sidecar.port);
@@ -289,9 +293,9 @@ impl SideCarsSection {
                 let open_shared = shared.clone();
                 let open_binding = row_binding.clone();
                 let preview_allowed = sidecars_allowed
-                    || open_binding.as_ref().is_some_and(|(backend, _, _)| {
-                        crate::preview::SideCarPreview::isolated(backend)
-                    });
+                    || open_binding
+                        .as_ref()
+                        .is_some_and(|(backend, _, _)| backend.client.relayed());
                 let open_preview_btn = layout::button(
                     t("sessionPreview.open.confirm"),
                     !preview_allowed || !running || row_busy || open_binding.is_none(),
@@ -338,11 +342,19 @@ impl SideCarsSection {
                         if !sidecars_allowed {
                             return;
                         }
-                        let Some((_, row_owner, row_epoch)) = &open_ext_binding else {
+                        let Some((row_backend, row_owner, row_epoch)) = &open_ext_binding else {
                             return;
                         };
                         let prefs = open_ext_shared.borrow();
-                        if !Self::matches_owner(&prefs, row_owner, *row_epoch) {
+                        if !Self::matches_owner(&prefs, row_owner, *row_epoch)
+                            || prefs.sidecar_destination.is_some()
+                            || !prefs.backend.as_ref().is_some_and(|host| {
+                                host.client.same_connection(&row_backend.client)
+                                    && Some(host.client.preferences_revision(
+                                        codenomad_client::settings::Owner::Server,
+                                    )) == host_revision
+                            })
+                        {
                             return;
                         }
                         let _ = tx.open_url(&external_url);

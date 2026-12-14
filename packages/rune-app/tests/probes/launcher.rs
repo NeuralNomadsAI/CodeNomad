@@ -23,6 +23,23 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.pointer_up(x, y);
     rt.frame(1.0 / 60.0);
 }
+pub(super) fn wait_session(rt: &mut Runtime<State>, id: &str) {
+    wait(rt, "automatic catalogue page", |s| {
+        let l = s.screen.launcher().unwrap();
+        if l.pending || l.project.is_none() {
+            return false;
+        }
+        let found = l.sessions.iter().any(|session| session.id == id);
+        assert!(
+            found || l.sessions.len() < 600,
+            "bounded native catalogue traversal"
+        );
+        found
+    });
+    let l = rt.state.screen.launcher().unwrap();
+    assert_eq!(l.sessions.iter().filter(|row| row.id == id).count(), 1);
+}
+
 pub fn run() {
     let mut state = init();
     crate::setup(&mut state, std::sync::Arc::new(|| {}));
@@ -63,14 +80,10 @@ pub fn run() {
     tap(&mut rt, "browse");
     rt.resolve_file_dialog(Some(folder.into())).unwrap();
     rt.frame(1.0 / 60.0);
-    wait(&mut rt, "folder sessions", |s| {
-        s.screen.launcher().unwrap().project.is_some()
-    });
-    assert_eq!(rt.state.screen.launcher().unwrap().sessions.len(), 1);
-    tap(&mut rt, "more-sessions");
-    wait(&mut rt, "catalog next page", |s| {
-        s.screen.launcher().unwrap().sessions.len() == 2
-    });
+    wait_session(&mut rt, "ses_another");
+    let sessions = &rt.state.screen.launcher().unwrap().sessions;
+    assert_eq!(sessions.len(), 2);
+    assert!(sessions.iter().any(|row| row.id == "ses_existing"));
     tap(&mut rt, "session-ses_existing");
     wait(&mut rt, "existing history", |s| {
         !s.screen.is_launcher() && s.phase == Phase::Ready
@@ -103,13 +116,10 @@ pub fn run() {
             "no repeated creation"
         );
         tap(&mut rt, "refresh-sessions");
-        wait(&mut rt, "reconcile create", |s| {
-            !s.screen.launcher().unwrap().pending
-        });
-        tap(&mut rt, "more-sessions");
-        wait(&mut rt, "find created session", |s| {
-            s.screen.launcher().unwrap().sessions.len() == 3
-        });
+        wait_session(&mut rt, "ses_created_1");
+        let l = rt.state.screen.launcher().unwrap();
+        assert!(!l.creation_uncertain);
+        assert_eq!(l.sessions.len(), 3);
         tap(&mut rt, "session-ses_created_1");
     }
     wait(&mut rt, "fresh session", |s| {

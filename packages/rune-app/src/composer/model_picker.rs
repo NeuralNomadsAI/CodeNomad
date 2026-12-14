@@ -368,6 +368,25 @@ fn flat_choices(all: &[BaseModel], groups: &[(&str, Vec<usize>)]) -> Vec<usize> 
         .collect()
 }
 
+fn highlight_model(s: &mut State, index: usize, model: Option<&BaseModel>) {
+    s.composer.model_picker_active = Some(index);
+    s.composer.model_picker_id = model.map(|m| (m.provider_id.clone(), m.model_id.clone()));
+}
+
+fn highlighted_model(s: &State, all: &[BaseModel], flat: &[usize], default: usize) -> usize {
+    let Some(index) = s.composer.model_picker_active else {
+        return default;
+    };
+    s.composer
+        .model_picker_id
+        .as_ref()
+        .and_then(|(provider, id)| {
+            flat.iter()
+                .position(|&i| all[i].provider_id == *provider && all[i].model_id == *id)
+        })
+        .unwrap_or(index.min(flat.len().saturating_sub(1)))
+}
+
 pub(super) fn can_open(s: &State) -> bool {
     matches!(s.phase, Phase::Ready | Phase::Streaming)
         && s.agent
@@ -457,11 +476,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                 || (current_pair.is_none() && Some(&item.reference) == agent.current.as_ref())
         })
         .unwrap_or(0);
-    let highlighted = (!flat.is_empty()).then(|| {
-        s.composer
-            .model_picker_active
-            .map_or(active_default, |idx| idx.min(flat.len() - 1))
-    });
+    let highlighted = highlighted_model(s, &all, &flat, active_default);
 
     let toggle_scope = scope.clone();
     let search_active = !query.is_empty();
@@ -485,7 +500,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
             }
             let next = !crate::settings::model_favorites_only(s);
             crate::settings::set_model_favorites_only(s, next);
-            s.composer.model_picker_active = Some(0);
+            highlight_model(s, 0, None);
             tx.live_only();
         },
     );
@@ -503,7 +518,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
             let selected = current_pair
                 == Some((item.provider_id.as_str(), item.model_id.as_str()))
                 || (current_pair.is_none() && Some(&item.reference) == agent.current.as_ref());
-            let is_highlighted = !item.unavailable && highlighted == Some(flat_index);
+            let is_highlighted = !item.unavailable && highlighted == flat_index;
             let favorite = is_favorite(&favorites, &item.provider_id, &item.model_id);
             let trailing =
                 (!item.unavailable && !item.provider_id.is_empty() && !item.model_id.is_empty())
@@ -541,6 +556,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                         )
                     });
             let press_models = Rc::clone(&all);
+            let hover_models = Rc::clone(&all);
             let press_scope = scope.clone();
             let hover_scope = scope.clone();
             let idx = flat_index;
@@ -559,8 +575,9 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                     choose_base(s, &press_models[model_idx], false, tx);
                 },
                 move |s: &mut State, inside, tx| {
-                    if inside && s.current_scope(&hover_scope) {
-                        s.composer.model_picker_active = Some(idx);
+                    let model = &hover_models[model_idx];
+                    if inside && !model.unavailable && s.current_scope(&hover_scope) {
+                        highlight_model(s, idx, Some(model));
                         tx.live_only();
                     }
                 },
@@ -607,11 +624,20 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
             && text_mods
             && in_search_input
         {
-            s.composer.model_picker_active = Some(0);
+            highlight_model(s, 0, None);
             return false;
         }
         if event.mods != rune::Mods::default() {
             return false;
+        }
+        let current = highlighted_model(s, &key_models, &key_choices, active_default);
+        if let Some(next) =
+            super::selectors::picker_step(&event.key, current, key_choices.len(), in_search_input)
+        {
+            let model = &key_models[key_choices[next]];
+            highlight_model(s, next, Some(model));
+            tx.scroll_into_view_in("model-list", &model.row_key);
+            return true;
         }
         match event.key {
             Key::Escape => {
@@ -620,59 +646,11 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                 }
                 true
             }
-            Key::Down if !key_choices.is_empty() => {
-                let len = key_choices.len();
-                let current = s
-                    .composer
-                    .model_picker_active
-                    .unwrap_or(active_default)
-                    .min(len - 1);
-                let next = (current + 1) % len;
-                s.composer.model_picker_active = Some(next);
-                if let Some(&model_idx) = key_choices.get(next) {
-                    tx.scroll_into_view_in("model-list", &key_models[model_idx].row_key);
-                }
-                true
-            }
-            Key::Up if !key_choices.is_empty() => {
-                let len = key_choices.len();
-                let current = s
-                    .composer
-                    .model_picker_active
-                    .unwrap_or(active_default)
-                    .min(len - 1);
-                let next = (current + len - 1) % len;
-                s.composer.model_picker_active = Some(next);
-                if let Some(&model_idx) = key_choices.get(next) {
-                    tx.scroll_into_view_in("model-list", &key_models[model_idx].row_key);
-                }
-                true
-            }
-            Key::Home if !key_choices.is_empty() && !in_search_input => {
-                s.composer.model_picker_active = Some(0);
-                if let Some(&model_idx) = key_choices.first() {
-                    tx.scroll_into_view_in("model-list", &key_models[model_idx].row_key);
-                }
-                true
-            }
-            Key::End if !key_choices.is_empty() && !in_search_input => {
-                let next = key_choices.len() - 1;
-                s.composer.model_picker_active = Some(next);
-                if let Some(&model_idx) = key_choices.get(next) {
-                    tx.scroll_into_view_in("model-list", &key_models[model_idx].row_key);
-                }
-                true
-            }
             Key::Enter if in_search_input => {
-                if !tx.key_repeat() && !key_choices.is_empty() {
-                    let idx = s
-                        .composer
-                        .model_picker_active
-                        .unwrap_or(active_default)
-                        .min(key_choices.len() - 1);
-                    if let Some(&model_idx) = key_choices.get(idx) {
-                        choose_base(s, &key_models[model_idx], true, tx);
-                    }
+                if !tx.key_repeat()
+                    && let Some(&model_idx) = key_choices.get(current)
+                {
+                    choose_base(s, &key_models[model_idx], true, tx);
                 }
                 true
             }

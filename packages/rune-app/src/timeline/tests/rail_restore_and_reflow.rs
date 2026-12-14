@@ -143,10 +143,17 @@ fn restore_search_filtered_notice_survives_disabled_timeline_and_reveal_defers_f
     }
     let hist_restored = rt.presented("history").expect("history presented").0;
     let m1_row = rt.presented("m-1").expect("restored m-1 row presented").0;
+    let matched = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("history-search-match") && el.path.contains("/m-1/"))
+        .expect("restored match in m-1")
+        .rect;
+    let center_y = |rect: [f32; 4]| rect[1] + rect[3] / 2.0;
     assert!(
         rt.state.transcript_display.search_highlight.is_some()
-            && (m1_row[1] - hist_restored[1]).abs() <= 2.0,
-        "disabling showMessageTimeline while on the conversation must preserve restored search highlight and apply its alignment: hist={hist_restored:?}, m1={m1_row:?}"
+            && (center_y(matched) - center_y(hist_restored)).abs() <= 2.0,
+        "disabling showMessageTimeline must preserve and center the restored match: hist={hist_restored:?}, m1={m1_row:?}, match={matched:?}"
     );
 
     // Real rail-originated destinationFiltered refusal must be cleared when showMessageTimeline is disabled.

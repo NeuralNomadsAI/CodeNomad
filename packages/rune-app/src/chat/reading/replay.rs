@@ -1,7 +1,8 @@
 use super::{
     Bookmark, FrameRestore, FrameRestoreTarget, PostProbe, Reading, ReplayDelta,
     frame_restore::{
-        fallback_replay_anchor, live_history_offset, replay_anchor_present, replay_deltas_checked,
+        fallback_replay_anchor, layout_compensated, live_history_metrics, replay_anchor_present,
+        replay_deltas_checked,
     },
 };
 use crate::State;
@@ -17,13 +18,25 @@ pub(crate) fn wheel_restore_probe(s: &State, cx: &rune::Cx<State>) -> Option<El>
         Some(Some(target)) => target,
         Some(None) => return None,
         None => {
-            if reading.scroll_state.get().seq != fr.obs_seq {
+            let observed = reading.scroll_state.get();
+            if observed.seq != fr.obs_seq {
                 fr.checked.set(Some(None));
                 return None;
             }
-            let live_offset = live_history_offset(cx)?;
-            let detected = ((live_offset - fr.obs_offset).abs() > 0.5)
-                .then(|| live_offset.clamp(0.0, fr.obs_max));
+            let (live_offset, live_max, _, _) = live_history_metrics(cx)?;
+            // A jump to Latest can shift the virtual rows during layout. A pan away
+            // from an already reached bottom still counts when new rows arrive.
+            let delta = live_offset - fr.obs_offset;
+            let growth = live_max - fr.obs_max;
+            let comparable = match fr.target {
+                FrameRestoreTarget::FromBottom => {
+                    growth.abs() <= 0.5 || (observed.at_bottom() && growth > 0.0 && delta < 0.0)
+                }
+                FrameRestoreTarget::Anchor(..) => !layout_compensated(delta, growth),
+                _ => true,
+            };
+            let detected =
+                (comparable && delta.abs() > 0.5).then(|| live_offset.clamp(0.0, fr.obs_max));
             fr.checked.set(Some(detected));
             detected?
         }

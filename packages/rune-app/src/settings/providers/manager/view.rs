@@ -37,16 +37,10 @@ impl Manager {
                         rune_theme_codenomad::loading::card(t("settings.providers.loading"))
                             .key("providers-loading"),
                     );
-                } else if let Some(err) = &mgr.load_error {
-                    body = body.child(rune_theme_codenomad::feedback::retry_row(
-                        err.as_str(),
-                        chrome::secondary_action(
-                            t("settings.providers.refresh"),
-                            mgr.flight.is_some() || mgr.modal_open(),
-                            move |s: &mut S| access(s).manager.request_refresh(),
-                        )
-                        .key("providers-refresh"),
-                    ));
+                } else if !mgr.modal_open()
+                    && let Some(retry) = mgr.catalog_retry(access)
+                {
+                    body = body.child(retry);
                 }
                 if let Some(snap) = &mgr.snapshot {
                     let configured: Vec<&ListedProvider> = snap
@@ -81,6 +75,22 @@ impl Manager {
             mgr.expanded,
             body,
             move |s: &mut S| access(s).toggle(),
+        ))
+    }
+
+    pub(in crate::settings::providers) fn catalog_retry<S: 'static>(
+        &self,
+        access: fn(&mut S) -> &mut Catalog,
+    ) -> Option<El> {
+        let err = self.load_error.as_ref()?;
+        Some(rune_theme_codenomad::feedback::retry_row(
+            err.as_str(),
+            chrome::secondary_action(
+                t("settings.providers.refresh"),
+                self.flight.is_some(),
+                move |s: &mut S| access(s).manager.request_refresh(),
+            )
+            .key("providers-refresh"),
         ))
     }
 }

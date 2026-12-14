@@ -1,6 +1,76 @@
 use super::*;
 
 #[test]
+fn extensionless_text_named_png_opens_in_the_editor() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = runtime(http.ui(Store::default(), "extensionless"));
+        open(&mut rt, &http, "png", "YQ==").await;
+        assert_eq!(rt.state.files.as_ref().unwrap().document.edit().text, "a");
+        assert!(rt.find("file-editor").is_some());
+    });
+}
+
+#[test]
+fn line_link_reveals_its_target_inside_a_remembered_fold() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use rune_theme_codenomad::markdown::bare_paths::split_line_anchor;
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = runtime(http.ui(Store::default(), "line-fold"));
+        let encoded = STANDARD.encode("fn f() {\n    needle();\n}\n");
+        open(&mut rt, &http, "main.rs", &encoded).await;
+        click(&mut rt, "file-fold-0");
+        click(&mut rt, "file-close");
+        let (path, target) = split_line_anchor("main.rs#L2");
+        rt.update(|s, _| {
+            let ui = s.files.as_mut().unwrap();
+            assert!(ui.open_session_path_at("/private".into(), path.into(), target));
+            ui.poll(20.0);
+        });
+        http.request("GET", "main.rs")
+            .await
+            .preview("main.rs", &encoded, Some("v1"))
+            .await;
+        settle(&mut rt).await;
+        assert!(rt.elements().iter().any(|node| {
+            node.text
+                .as_deref()
+                .is_some_and(|text| text.contains("needle"))
+                && node.visible[3] > 0.0
+        }));
+    });
+}
+
+#[test]
+fn inactive_cache_eviction_preserves_source_selection() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = runtime(http.ui(Store::default(), "selection"));
+        open(&mut rt, &http, "main.rs", "YWJjZA==").await;
+        rt.update(|s, _| {
+            let ui = s.files.as_mut().unwrap();
+            let scope = ui.document.scope();
+            ui.document.input(scope).set_selection(1, 3);
+            assert_eq!(ui.document.edit().selected(), "bc");
+            ui.activate(false);
+            ui.evict_inactive_caches();
+            ui.activate(true);
+            ui.poll(20.0);
+        });
+        http.request("GET", "main.rs")
+            .await
+            .preview("main.rs", "YWJjZA==", Some("v1"))
+            .await;
+        settle(&mut rt).await;
+        assert_eq!(
+            rt.state.files.as_ref().unwrap().document.edit().selected(),
+            "bc"
+        );
+    });
+}
+
+#[test]
 fn bulk_folding_preserves_the_logical_scroll_anchor() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use rune_theme_codenomad::document_reader::editor;

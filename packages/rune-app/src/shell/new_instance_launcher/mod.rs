@@ -215,18 +215,16 @@ pub(crate) fn open_from_strip(s: &mut State, tx: &mut Tx) {
 pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
-    let recent_rows = if s
-        .screen
-        .launcher()
-        .is_some_and(crate::launcher::device_tabs::paired)
-    {
+    let launcher = s.screen.launcher();
+    let host_server = launcher.and_then(crate::launcher::saved_server::host_server_id);
+    let recent_rows = if launcher.is_some_and(crate::launcher::device_tabs::paired) {
         Vec::new()
     } else {
         crate::settings::recent_folders(s)
     };
     if let Some(ui) = &s.workspace {
         for (index, w) in ui.open_recent_workspaces() {
-            if !w.folder.trim().is_empty() {
+            if w.matches_primary_host(host_server) && !w.folder.trim().is_empty() {
                 let key = directory_browser::normalize_folder_key(&w.folder);
                 if seen.insert(key) {
                     let label = w
@@ -256,7 +254,6 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             }
         }
     }
-    let launcher = s.screen.launcher();
     let local_launcher = launcher.filter(|l| l.saved_server.is_none());
     let host_projects = launcher.map_or(&[][..], crate::launcher::saved_server::host_projects);
     for (folder, last_accessed, saved_name) in recent_rows {
@@ -315,8 +312,7 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
                 profile,
                 &settings::remote_servers_snapshot(s),
             );
-            for item in crate::launcher::remote_sidecars::items(l)
-                .iter()
+            for item in crate::launcher::remote_sidecars::display_items(l)
                 .filter(|item| item.status.is_running())
             {
                 let key = crate::launcher::device_tabs::key(&profile.id, server, &item.id, true);
@@ -444,21 +440,25 @@ pub(super) fn select_entry(s: &mut State, entry_key: &str, tx: &mut Tx) {
     s.shell.new_instance_launcher.dismiss();
     match entry.kind {
         RecentKind::Device(target) if !target.profile.is_empty() => {
-            crate::launcher::device_tabs::open(s, target, tx);
+            crate::launcher::remote_sidecars::open_device(s, target, tx);
         }
         RecentKind::Local | RecentKind::Device(_) => {
-            let remote_blank = |s: &State| {
-                s.workspace
+            let remote = |s: &State| {
+                s.screen
+                    .launcher()
+                    .is_some_and(|l| l.saved_server.is_some())
+            };
+            if remote(s) {
+                if s.workspace
                     .as_ref()
                     .is_none_or(workspace::Ui::active_is_blank)
-                    && s.screen
-                        .launcher()
-                        .is_some_and(|l| l.saved_server.is_some() && l.project.is_none())
-            };
-            if remote_blank(s) {
-                crate::launcher::saved_server::back(s, tx);
+                {
+                    crate::launcher::saved_server::back(s, tx);
+                } else {
+                    workspace::new_tab(s, tx);
+                }
             }
-            if (remote_blank(s) || !directory_browser::open_workspace_folder(s, &entry.path, tx))
+            if (remote(s) || !directory_browser::open_workspace_folder(s, &entry.path, tx))
                 && let Some(target) = return_focus
             {
                 tx.return_focus(target, tx.focus_visible());

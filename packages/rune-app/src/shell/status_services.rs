@@ -222,10 +222,18 @@ impl Services {
                 self.plugins.invalidate(None);
                 self.mcp.invalidate();
             }
-            WorkspaceEvent::ShellExited { workspace_id }
-                if self.automations.workspace_id() == Some(workspace_id.as_str()) =>
-            {
-                self.automations.note_shell_exited();
+            WorkspaceEvent::ShellExited { workspace_id } => {
+                if self.automations.workspace_id() == Some(workspace_id.as_str()) {
+                    self.automations.note_shell_exited();
+                }
+                if self
+                    .background_shells
+                    .backend
+                    .as_ref()
+                    .is_some_and(|b| b.workspace == *workspace_id)
+                {
+                    self.background_shells.invalidate();
+                }
             }
             WorkspaceEvent::NativeStreamStatus { connected, .. } => {
                 if *connected {
@@ -323,6 +331,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let panel_visible = super::right_panel_visible(s) && !crate::preview::is_active_sidecar(s);
     let customization_closed = !panel_visible && s.status_services.close_customization();
     let status_visible = panel_visible
+        && !s.panel_scripts.covers_status()
         && super::right_panel::effective_active_tab(s) == crate::workspace::RightPanelTab::Status;
     s.status_services.show(status_visible);
     let fallback_dir = s

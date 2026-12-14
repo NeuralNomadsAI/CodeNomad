@@ -749,6 +749,7 @@ fn shared_outline_in_saved_cache_and_two_inactive_timelines_is_evicted_without_l
             reasoning: 0,
             text: Some(64),
             tool_name: None,
+            tool_names: None,
             layout: Some("plain".into()),
             omitted: None,
         })

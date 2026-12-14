@@ -126,9 +126,9 @@ fn render_body(
     );
     let drawn = bounds.clone();
     let admit = Rc::new(move |s: &mut State, tx: &mut Tx| {
-        let wrap = !s.transcript_display.toggled(&wrap_key);
         let p = &s.tool_diff_preferences;
         let mode = p.effective_mode(s.transcript_display.compact_split(p.layout_epoch, &key));
+        let wrap = Preferences::effective_wrap(s, mode, &wrap_key);
         if intersects(bounds.get(), s.tool_diff_preferences.history_bounds.get())
             && s.current_scope(&scope)
             && s.messages.iter().find(|row| row.id == message).into_iter().flat_map(|row| &row.parts).any(|part|
@@ -219,12 +219,12 @@ fn view(s: &State, key: &str, entry: &Entry, path: Option<&str>, copy_text: Opti
     )
     .key(format!("{key}-mode"));
     let wrap_btn = transcript::wrap_button(
-        t(if wrapped || split {
+        t(if wrapped {
             "toolCall.diff.disableWordWrap"
         } else {
             "toolCall.diff.enableWordWrap"
         }),
-        wrapped || split,
+        wrapped,
         split,
         screen::action(&s.input_scope, move |s| {
             Display::toggle(s, &wrap_key);

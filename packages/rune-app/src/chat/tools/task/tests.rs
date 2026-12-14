@@ -331,3 +331,79 @@ fn delivery_cache_skips_rescan_on_repeated_frames_and_group_neutral_streaming_de
     assert_eq!(d.report.map(|r| r.body.as_str()), Some("all green"));
     assert_eq!(s.transcript_display.task_deliveries.borrow().scans, 2);
 }
+
+#[test]
+fn audit_chat_resident_report_survives_later_messages() {
+    use crate::{content::Part, history};
+    use serde_json::json;
+
+    let mut s = crate::init();
+    s.messages = history::decode(json!({"status":"window","latest":true,"messages":[
+        {"id":"launch","type":"assistant","time":{"created":10,"completed":11},"content":[{
+            "type":"tool","id":"call","name":"subagent","state":{"status":"completed",
+            "metadata":{"sessionID":"child","status":"running"}}
+        }]},
+        {"id":"answer","type":"synthetic","time":{"created":20},
+         "text":"<subagent sessionID=\"child\" state=\"completed\">\nDone\n</subagent>"}
+    ]}))
+    .unwrap()
+    .rows;
+    for i in 0..500 {
+        s.messages.push(
+            history::decode_message(&json!({"id":format!("later_{i}"),"type":"user","text":"ok"}))
+                .unwrap()
+                .into(),
+        );
+    }
+    codenomad_client::history::check(&s.messages).unwrap();
+    let Part::Tool(tool) = &s.messages[0].parts[0] else {
+        panic!("missing launch")
+    };
+    let delivery = super::delivery(&s, "launch", tool, &[]).unwrap();
+    assert_eq!(delivery.report.map(|r| r.body.as_str()), Some("Done"));
+    assert_eq!(delivery.ended, Some(20));
+}
+
+#[test]
+fn audit_chat_truncated_child_skill_can_reveal_its_native_tail() {
+    use crate::{chat::actions::Display, history};
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    let page = history::decode(json!({"status":"window","latest":true,"messages":[
+        {"id":"step","type":"assistant","time":{"completed":1},"content":[{
+            "type":"tool","id":"guide","name":"skill","state":{"status":"completed",
+            "content":[{"type":"text","text":"x".repeat(super::super::children::STEP_BYTES)}]}
+        }]}
+    ]}))
+    .unwrap();
+    let mut s = crate::init();
+    let _lease = s.transcript_display.children.install("child", page);
+    assert!(s.transcript_display.children.poll());
+    assert!(
+        s.transcript_display
+            .children
+            .tool_truncated(None, "child", "step", "guide")
+    );
+    Display::set_expanded(&mut s, "guide", true);
+    let mut rt = Runtime::new(
+        s,
+        |s, _| {
+            let tool = &s.transcript_display.children.steps(None, "child")[0].1;
+            super::super::render::render_nested(
+                s,
+                "child:child:step",
+                tool,
+                "guide",
+                &["child"],
+                &mut 1,
+                false,
+            )
+        },
+        (960.0, 900.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(rt.find("copy-guide-output").is_some());
+    assert!(rt.find("expand-guide-output").is_some());
+}

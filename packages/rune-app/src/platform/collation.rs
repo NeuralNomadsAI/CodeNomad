@@ -59,6 +59,7 @@ mod browser {
 
     pub(crate) struct Collation {
         compare: js_sys::Function,
+        locale: String,
     }
     fn error(_: JsValue) -> String {
         "Browser collation unavailable".into()
@@ -80,11 +81,15 @@ mod browser {
             let options = method(collator.as_ref(), "resolvedOptions")?
                 .call0(collator.as_ref())
                 .map_err(error)?;
-            let _locale = js_sys::Reflect::get(&options, &"locale".into())
+            let locale = js_sys::Reflect::get(&options, &"locale".into())
                 .map_err(error)?
                 .as_string()
                 .ok_or("Browser collation locale unavailable")?;
-            Ok(Self { compare })
+            Ok(Self { compare, locale })
+        }
+        #[allow(dead_code, reason = "Used by the WASM collation probe")]
+        pub(crate) fn locale(&self) -> &str {
+            &self.locale
         }
         pub(crate) fn compare(&self, a: &str, b: &str) -> Result<Ordering, String> {
             let value = self

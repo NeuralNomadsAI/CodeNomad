@@ -2,6 +2,7 @@ use super::*;
 mod mobile_responsive;
 mod palettes_startup;
 mod real_bench_pr1_pr5;
+mod shell;
 use rune::{Env, Runtime};
 use serde_json::Value;
 
@@ -437,30 +438,41 @@ fn settings_opencode_focus_refreshes_without_forcing_a_registry_recheck() {
 
 #[test]
 fn settings_shutdown_failure_warning_requires_visible_acknowledgement() {
-    let mut runtime = Runtime::new("en", save_warning, (460.0, 150.0), Env::new(false, 1.0));
-    runtime.frame(0.0);
-    let tree = runtime.accessibility_json().to_string();
-    assert!(tree.contains("Could not save the preference."));
-    assert!(tree.contains("\"role\":\"alert\""));
-    assert!(tree.contains("\"name\":\"OK\""));
-    assert!(
-        runtime
-            .elements()
-            .iter()
-            .any(|el| el.key.as_deref() == Some("settings-save-warning-ok") && el.focused),
-        "save_warning OK button must receive initial autofocus"
-    );
+    let mut control = Runtime::new((), |_, _| rune::col(), (460.0, 150.0), Env::default());
+    control.update(|_, tx| tx.close_window());
+    let close = control.take_shell_request().expect("close request");
 
-    for key in [rune::Key::Escape, rune::Key::Enter] {
+    for key in [
+        rune::Key::Escape,
+        rune::Key::Enter,
+        rune::Key::Text(" ".into()),
+    ] {
         let mut rt = Runtime::new("en", save_warning, (460.0, 150.0), Env::new(false, 1.0));
         rt.frame(0.0);
-        assert!(!rt.window_closed());
+        rt.frame(0.02);
+        rt.frame(0.02);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("Could not save the preference."));
+        assert!(tree.contains("\"role\":\"alert\""));
+        assert!(tree.contains("\"name\":\"OK\""));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("settings-save-warning-ok") && el.focused),
+            "save_warning OK button must receive initial autofocus"
+        );
+        // A standalone Runtime leaves programmatic close requests for its host to consume.
+        assert_eq!(rt.take_shell_request(), None);
         rt.key(rune::KeyEvent {
             key: key.clone(),
             mods: rune::Mods::default(),
         });
         rt.frame(0.02);
-        assert!(rt.window_closed(), "save_warning must close on {key:?}");
+        assert_eq!(
+            rt.take_shell_request(),
+            Some(close),
+            "save_warning must close on {key:?}"
+        );
     }
 }
 

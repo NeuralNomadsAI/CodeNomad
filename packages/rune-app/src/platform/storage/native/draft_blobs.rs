@@ -166,12 +166,14 @@ impl Files {
             .collect();
         self.sweep_blobs(|digest| previous.contains(digest))?;
         let write = (|| {
-            if let Some(directory) = self.blob_dir(!next.is_empty())? {
+            if self.blob_dir(!next.is_empty())?.is_some() {
                 for (digest, payload) in &next {
-                    let path = directory.join(digest);
-                    plain(&path, false)?;
-                    if !fs::metadata(path).is_ok_and(|stat| stat.len() == payload.len() as u64) {
-                        self.save_file(&blob_name(digest), MAX_FILE, payload)?;
+                    let name = blob_name(digest);
+                    if !self
+                        .load_file(&name, payload.len())
+                        .is_ok_and(|bytes| bytes.as_deref() == Some(payload.as_ref()))
+                    {
+                        self.save_file(&name, MAX_FILE, payload)?;
                     }
                 }
             }

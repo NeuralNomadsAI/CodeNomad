@@ -199,8 +199,9 @@ pub(super) fn build_header(s: &State, spec: HeaderSpec<'_>) -> El {
                 .key(format!("header-input-{key}")),
             );
         } else if tool.name != "question"
-            && tool.name != "todowrite"
-            && !(pending && tool.input.as_str().is_none_or(str::is_empty))
+            && !(pending
+                && tool.name != "todowrite"
+                && tool.input.as_str().is_none_or(str::is_empty))
         {
             let toggle_input = input_key.to_owned();
             let toggle_vis = input_vis_key.to_owned();

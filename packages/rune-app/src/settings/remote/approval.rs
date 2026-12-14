@@ -107,7 +107,10 @@ impl Approval {
                         self.notified = Some(id.clone());
                         notice = true;
                     }
-                    if decision_error.is_some() || self.read_failed {
+                    let previous = self.snapshot.as_ref().and_then(|s| s.pending.as_ref());
+                    if current != previous.map(|p| &p.id) {
+                        self.error = decision_error.filter(|_| current.is_none());
+                    } else if decision_error.is_some() || self.read_failed {
                         self.error = decision_error;
                     }
                     self.snapshot = Some(snapshot);

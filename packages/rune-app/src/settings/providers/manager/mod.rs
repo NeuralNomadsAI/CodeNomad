@@ -24,7 +24,6 @@ use std::{
 pub(super) use view::{unique_labels, unique_labels_stable};
 
 const POLL_INTERVAL_S: f64 = 1.0;
-const MAX_RENAME_LEN: usize = 256;
 #[cfg(test)]
 pub(super) const SEARCH_INPUT_MODE: rune::InputMode = rune::InputMode::Search;
 #[cfg(test)]

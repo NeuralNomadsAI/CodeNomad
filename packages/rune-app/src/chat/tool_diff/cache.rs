@@ -89,20 +89,22 @@ impl Cache {
         preferences: &Preferences,
         (mode, wrap): (DiffMode, bool),
     ) -> bool {
-        let former = self
+        let mut former = self
             .entries
             .iter()
             .position(|entry| entry.key == key)
             .and_then(|index| self.entries.remove(index));
-        if former
-            .as_ref()
-            .is_some_and(|entry| entry.patch == patch && entry.file == path)
+        if let Some(entry) = &mut former
+            && entry.patch == patch
+            && entry.file == path
         {
-            self.entries.extend(former.map(|mut entry| {
-                entry.bounds = Rc::downgrade(bounds);
-                entry
-            }));
-            return false;
+            entry.bounds = Rc::downgrade(bounds);
+            let changed = entry.state.wrap() != wrap;
+            if changed {
+                entry.state.set_wrap(wrap);
+            }
+            self.entries.extend(former);
+            return changed;
         }
         if self.entries.len() >= RETAINED {
             let Some(index) = self.entries.iter().position(|entry| {

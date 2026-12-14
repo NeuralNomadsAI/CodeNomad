@@ -1,5 +1,10 @@
-use crate::{Message, agent_permissions::truncate_utf8};
+use crate::{
+    Message,
+    agent_permissions::truncate_utf8,
+    content::{Part, Text, TextProvenance},
+};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{collections::HashSet, sync::Arc};
 pub type Row = Arc<Message>;
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -109,14 +114,21 @@ pub fn decode_message(v: &Value) -> Result<Message> {
     decode_message_parts(v, parts)
 }
 fn decode_window_message(v: &Value) -> Result<Message> {
-    match decode_message(v) {
-        Ok(message) => Ok(message),
+    let mut row = match decode_message(v) {
+        Ok(message) => message,
         Err(error) if error.is::<ResidentLimit>() => {
             let parts = crate::content::decode_bounded(v, MAX_BYTES)?;
-            decode_message_parts(v, parts)
+            decode_message_parts(v, parts)?
         }
-        Err(error) => Err(error),
+        Err(error) => return Err(error),
+    };
+    if matches!(
+        row.role.as_str(),
+        "system" | "synthetic" | "compaction" | "idle"
+    ) {
+        row.parts.extend(crate::content::notice_gap(v));
     }
+    Ok(row)
 }
 fn cursor_fits(v: &Value) -> bool {
     struct Cap(usize);
@@ -204,7 +216,7 @@ pub(crate) fn decode_target(v: Value, target: &Value) -> Result<Page> {
     let mut running = false;
     for row in native {
         if row["type"] == "assistant" {
-            running = row["time"].get("completed").is_none();
+            running = row["time"]["completed"].is_null();
         }
         if row["type"] == "idle" {
             running = false;
@@ -378,6 +390,20 @@ fn bound_window_rows(rows: &mut [Row]) {
     }
 }
 
+impl Message {
+    /// Session shell commands are user inputs. Assistant tool calls stay in their step.
+    pub fn starts_usage_turn(&self) -> bool {
+        matches!(self.role.as_str(), "user" | "shell")
+    }
+
+    pub fn truncated_user_digest(&self) -> Option<[u8; 32]> {
+        match self.parts.last() {
+            Some(Part::Text(text)) => text.user_digest,
+            _ => None,
+        }
+    }
+}
+
 fn bound_message(row: &Message, budget: usize) -> Message {
     if row_resident_bytes(row) <= budget {
         return row.clone();
@@ -387,15 +413,33 @@ fn bound_message(row: &Message, budget: usize) -> Message {
         out.role.as_str(),
         "user" | "system" | "compaction" | "shell"
     );
-    let max_parts = budget / size_of::<crate::content::Part>();
-    if out.parts.len() > max_parts {
-        out.parts.truncate(max_parts);
+    let max_parts = budget / size_of::<Part>();
+    out.parts.truncate(max_parts);
+    if out.role == "user"
+        && out.body.len() > budget.saturating_sub(std::mem::size_of_val(out.parts.as_slice()))
+    {
+        // Charge the truncation marker to this row's share, just like the attachment slots.
+        out.parts.truncate(max_parts.saturating_sub(1));
+        out.parts.push(Part::Text(Text {
+            user_digest: Some(Sha256::digest(out.body.as_bytes()).into()),
+            bounded: true,
+            ..Text::new(None, String::new(), TextProvenance::Partial)
+        }));
     }
     let parts_overhead = std::mem::size_of_val(out.parts.as_slice());
     let mut remaining = budget.saturating_sub(parts_overhead);
+    if let Some(Part::PriorUsage(p)) = out.parts.last_mut() {
+        if p.gap_bytes() > remaining {
+            p.prior_gap = None;
+        }
+        remaining -= p.gap_bytes();
+    }
     if !derives_body {
         let end = out.body.floor_char_boundary(out.body.len().min(remaining));
         out.body.truncate(end);
+        if out.role == "user" {
+            out.body.shrink_to_fit();
+        }
         remaining = remaining.saturating_sub(out.body.len());
     }
     let mut text_parts = 0usize;
@@ -627,10 +671,89 @@ pub fn join(left: &[Row], right: &[Row]) -> Result<Vec<Row>> {
         return Ok(left.to_vec());
     }
     let overlap = overlap(left, right)?;
-    let mut rows = left[..left.len() - overlap].to_vec();
+    let prefix = left.len() - overlap;
+    let mut rows = left[..prefix].to_vec();
     rows.extend_from_slice(right);
+    // A page-head total includes the retained prefix. Walk that prefix locally
+    // so omissions still apply, keeping only the intervening filtered work.
+    reconcile_usage(left, &mut rows, prefix);
     check(&rows)?;
     Ok(rows)
+}
+
+fn reconcile_usage(left: &[Row], rows: &mut [Row], prefix: usize) {
+    let relevant = |r: &Row| r.role == "assistant" || r.starts_usage_turn();
+    let previous = left[..prefix].iter().rfind(|r| relevant(r));
+    let offset = rows[prefix..].iter().position(relevant);
+    let index = offset.map_or(rows.len() - 1, |i| prefix + i);
+    let row = &mut rows[index];
+    if row.starts_usage_turn() {
+        return;
+    }
+    if let Some(old) = left.get(index) {
+        if row.role == "assistant" && old.role == "assistant" {
+            reconcile_shared_usage(old, row, previous.is_some_and(|r| r.role == "assistant"));
+        }
+        return;
+    }
+    let Some(previous) = previous else {
+        return;
+    };
+    let Some((after, usage)) = row.projection().and_then(|p| p.prior_gap.as_ref()) else {
+        return;
+    };
+    let cursor = left.last().unwrap();
+    let gap = if after.as_ref() == previous.id {
+        *usage
+    } else if after.as_ref() == cursor.id
+        && let Some((start, carry)) = cursor.projection().and_then(|p| p.prior_gap.as_ref())
+        && start.as_ref() == previous.id
+    {
+        carry.plus(*usage)
+    } else {
+        return;
+    };
+    let assistant = row.role == "assistant";
+    if let Some(Part::PriorUsage(p)) = Arc::make_mut(row).parts.last_mut() {
+        if assistant {
+            p.prior = gap;
+            p.has_prior = true;
+            p.prior_turn_complete = false;
+            p.prior_gap = None;
+        } else {
+            // A whole continuation page can consist of notices.
+            p.prior_gap = Some((previous.id.as_str().into(), gap));
+        }
+    }
+}
+
+// Only the first shared assistant can have a different predecessor on the
+// two pages. Preserve the interval, never the older fragments or their markers.
+fn reconcile_shared_usage(old: &Row, row: &mut Row, retained_assistant: bool) {
+    let left = old.projection().filter(|p| p.has_prior);
+    let right = row.projection();
+    let use_left = match right.filter(|p| p.has_prior) {
+        None => left.is_some(),
+        Some(p) => {
+            p.prior_turn_complete
+                && retained_assistant
+                && !left.is_some_and(|p| p.prior_turn_complete)
+        }
+    };
+    if !use_left {
+        return;
+    }
+    let mut metadata = right.cloned().unwrap_or_default();
+    metadata.prior = left.map(|p| p.prior).unwrap_or_default();
+    metadata.has_prior = left.is_some();
+    metadata.prior_turn_complete = left.is_some_and(|p| p.prior_turn_complete);
+    metadata.prior_gap = None;
+    let parts = &mut Arc::make_mut(row).parts;
+    if let Some(Part::PriorUsage(p)) = parts.last_mut() {
+        *p = metadata;
+    } else {
+        parts.push(Part::PriorUsage(metadata));
+    }
 }
 
 fn overlap(left: &[Row], right: &[Row]) -> Result<usize> {

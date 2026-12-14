@@ -240,7 +240,12 @@ fn rows_with_availability(
                 overridden: overrides.is_some(),
                 conflicts: Vec::new(),
                 chords,
-                scope: def["scope"].as_str()?,
+                // Shell dispatch opens the command palette even on Home.
+                scope: if id == "open-command-palette" {
+                    "app"
+                } else {
+                    def["scope"].as_str()?
+                },
             })
         })
         .collect();

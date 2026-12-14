@@ -18,7 +18,7 @@ pub struct Presentation {
     pub details: rune_theme_codenomad::document_reader::DetailsState,
     code_revision: u64,
     pub image: Option<rune::Image>,
-    pub image_zoom: Box<rune_kit::image_zoom::StageZoom>,
+    pub image_zoom: Box<rune_theme_codenomad::attachment::StageZoom>,
     pub kind: Option<Kind>,
     pub search: super::search::FileSearch,
     pub copied_until: Option<f64>,

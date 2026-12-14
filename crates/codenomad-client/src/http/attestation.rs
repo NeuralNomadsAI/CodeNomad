@@ -1,8 +1,18 @@
-use super::{DropTable, Http, Identity, MAX_TRACKED_DROPS};
+use super::{DropTable, Http, MAX_TRACKED_DROPS};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, AtomicUsize, Ordering},
 };
+
+#[derive(Default)]
+pub(super) struct ObservedCapabilities {
+    generation: u64,
+    seq: u64,
+    atomic_settings: bool,
+    names: Vec<String>,
+    // Settings-only observations can advance generation without reading /api/meta.
+    platform: Option<(u64, String)>,
+}
 
 struct GuardState {
     opened: bool,
@@ -243,7 +253,7 @@ impl Http {
     }
     pub(crate) fn observed_capability_stamp(&self) -> (u64, u64) {
         let state = self.6.observed.lock().unwrap();
-        (state.0, state.1)
+        (state.generation, state.seq)
     }
     pub fn stream_drop_epoch(&self) -> u64 {
         self.6.stream_drop_epoch.load(Ordering::SeqCst)
@@ -289,19 +299,24 @@ impl Http {
         &self.2
     }
     pub fn server_identity(&self) -> Option<&str> {
-        self.1.get().map(|identity| identity.server.as_str())
+        self.1.get().map(String::as_str)
+    }
+    pub fn server_platform(&self) -> Option<String> {
+        let state = self.6.observed.lock().unwrap();
+        let (generation, platform) = state.platform.as_ref()?;
+        (*generation == self.drop_generation() && !self.server_identity_mismatch())
+            .then(|| platform.clone())
     }
     pub fn supports(&self, capability: &str) -> bool {
-        self.1
-            .get()
-            .is_some_and(|identity| identity.capabilities.iter().any(|item| item == capability))
+        let state = self.6.observed.lock().unwrap();
+        !self.server_identity_mismatch() && state.names.iter().any(|item| item == capability)
     }
     pub fn require_attestation(&self) {
         self.6.required.store(true, Ordering::SeqCst);
     }
     pub(crate) fn revoke_server_attestation_at(&self, generation: u64, seq: u64) -> bool {
         let state = self.6.observed.lock().unwrap();
-        seq >= state.1
+        seq >= state.seq
             && self
                 .6
                 .drop_generation
@@ -315,24 +330,12 @@ impl Http {
     }
     #[cfg(test)]
     pub(crate) fn attest(&self, id: &str, capabilities: Vec<String>) -> bool {
-        let matched = self
-            .1
-            .get_or_init(|| Identity {
-                server: id.to_owned(),
-                capabilities,
-            })
-            .server
-            == id;
-        if !matched {
-            self.6.identity_mismatch.store(true, Ordering::SeqCst);
-            self.6.drop_generation.fetch_add(1, Ordering::SeqCst);
-            self.7.notify_fence();
-        }
-        matched
+        let (generation, seq, _) = self.begin_meta_probe();
+        self.observe_server_meta_at(id, capabilities, None, generation, seq, true)
     }
     pub(crate) fn record_server_identity_mismatch(&self, generation: u64, seq: u64) -> bool {
         let state = self.6.observed.lock().unwrap();
-        if seq >= state.1
+        if seq >= state.seq
             && self
                 .6
                 .drop_generation
@@ -352,25 +355,44 @@ impl Http {
             false
         }
     }
-    pub(crate) fn verify_server_identity_at(
+    pub(crate) fn observe_server_meta_at(
         &self,
         id: &str,
         capabilities: Vec<String>,
+        platform: Option<&str>,
         generation: u64,
         seq: u64,
+        attest: bool,
     ) -> bool {
-        let matched = self
-            .1
-            .get_or_init(|| Identity {
-                server: id.to_owned(),
-                capabilities,
-            })
-            .server
-            == id;
-        if !matched {
-            self.record_server_identity_mismatch(generation, seq);
+        let mut state = self.6.observed.lock().unwrap();
+        if generation != self.drop_generation() || self.server_identity_mismatch() {
+            return false;
         }
-        matched
+        if seq < state.seq {
+            return self.server_identity() == Some(id);
+        }
+        if self.server_identity().is_some_and(|current| current != id) {
+            drop(state);
+            self.record_server_identity_mismatch(generation, seq);
+            return false;
+        }
+        if attest {
+            self.1.get_or_init(|| id.to_owned());
+        }
+        let supports = |name: &str| capabilities.iter().any(|cap| cap == name);
+        self.3.store(supports("service-usage"), Ordering::Relaxed);
+        state.generation = generation;
+        state.seq = seq;
+        state.atomic_settings = supports("settings-atomic-patches");
+        if self.server_identity().is_some() {
+            state.names = capabilities;
+            state.platform = platform
+                .filter(|os| {
+                    !os.is_empty() && os.len() <= 64 && os.bytes().all(|b| b.is_ascii_graphic())
+                })
+                .map(|os| (generation, os.to_owned()));
+        }
+        true
     }
     pub fn server_identity_mismatch(&self) -> bool {
         self.6.identity_mismatch.load(Ordering::SeqCst)
@@ -390,26 +412,27 @@ impl Http {
     pub fn supports_atomic_settings_patches(&self) -> bool {
         let current = self.6.drop_generation.load(Ordering::SeqCst);
         let state = self.6.observed.lock().unwrap();
-        state.2 && state.0 == current
+        state.atomic_settings && state.generation == current
     }
     pub fn needs_capability_recheck(&self) -> bool {
         let current = self.6.drop_generation.load(Ordering::SeqCst);
         let state = self.6.observed.lock().unwrap();
         let required = self.6.required.load(Ordering::SeqCst);
         (required && self.server_identity().is_none())
-            || ((required || state.3 || self.server_identity().is_some()) && state.0 < current)
+            || ((required || state.seq != 0) && state.generation < current)
     }
     pub fn attestation_revoked(&self) -> bool {
         let current = self.6.drop_generation.load(Ordering::SeqCst);
         let state = self.6.observed.lock().unwrap();
         let required = self.6.required.load(Ordering::SeqCst);
-        (required || state.3 || self.server_identity().is_some()) && state.0 < current
+        (required || state.seq != 0) && state.generation < current
     }
     pub fn tracks_server_attestation(&self) -> bool {
         self.6.required.load(Ordering::SeqCst)
             || self.server_identity().is_some()
-            || self.6.observed.lock().unwrap().3
+            || self.6.observed.lock().unwrap().seq != 0
     }
+    #[cfg(test)]
     pub(crate) fn observe_capabilities_at(
         &self,
         generation: u64,
@@ -418,9 +441,11 @@ impl Http {
         atomic_settings: bool,
     ) -> bool {
         let mut state = self.6.observed.lock().unwrap();
-        if generation == self.6.drop_generation.load(Ordering::SeqCst) && seq >= state.1 {
+        if generation == self.drop_generation() && seq >= state.seq {
             self.3.store(service_usage, Ordering::Relaxed);
-            *state = (generation, seq, atomic_settings, true);
+            state.generation = generation;
+            state.seq = seq;
+            state.atomic_settings = atomic_settings;
             true
         } else {
             false
@@ -430,6 +455,8 @@ impl Http {
         let mut state = self.6.observed.lock().unwrap();
         let current = self.6.drop_generation.load(Ordering::SeqCst);
         let seq = self.6.probe_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        *state = (current, seq, advertised, true);
+        state.generation = current;
+        state.seq = seq;
+        state.atomic_settings = advertised;
     }
 }

@@ -1,18 +1,27 @@
 use super::*;
 
 #[test]
+fn audit_prefs_tool_override_survives_named_preset_round_trip() {
+    let mut saved = patch("balanced");
+    saved["toolCallExpansionDefaults"]["tools"]["read"] = json!("hidden");
+    let minimal = patch_for("minimal", &saved);
+    let restored = patch_for("custom", &minimal);
+    assert_eq!(Row::Tool("read").mode(&restored), "hidden");
+}
+
+#[test]
 fn presets_resolve_like_solid_including_the_effective_custom_label() {
     assert_eq!(selected(&json!({})), "balanced");
     for preset in PRESETS {
         let mut data = patch(preset);
-        assert!(confirmed(preset, &data));
+        assert!(confirmed(&patch(preset), &data));
         assert_eq!(selected(&data), preset);
         for row in Row::all() {
             assert_eq!(row.preset_mode(preset), row.mode(&data));
         }
         data["showUsageMetrics"] = json!(preset != "everything");
         assert_eq!(selected(&data), "custom");
-        assert!(!confirmed(preset, &data));
+        assert!(!confirmed(&patch(preset), &data));
     }
     let balanced = patch("balanced");
     assert_eq!(Row::tool("shell").mode(&balanced), "expanded");
@@ -299,9 +308,9 @@ fn custom_preset_saves_explicit_rows_restores_and_normalizes() {
 
         // Restoring Custom applies every saved tool and detail row verbatim.
         let restore_patch = patch_for("custom", &replaced);
-        let restored = apply(&replaced, restore_patch);
+        let restored = apply(&replaced, restore_patch.clone());
         assert_eq!(selected(&restored), "custom");
-        assert!(confirmed("custom", &restored));
+        assert!(confirmed(&restore_patch, &restored));
         for row in Row::all() {
             assert_eq!(
                 row.mode(&restored),

@@ -91,10 +91,9 @@ impl QuickPreference {
 
 pub(crate) fn set_tool_diff_mode(s: &State, split: bool) -> bool {
     let mut prefs = s.settings.shared.borrow_mut();
-    let owned =
-        prefs.backend.is_some() && prefs.general_toggle(GeneralToggle::DiffViewMode).is_some();
-    if owned && prefs.transcript_ready() {
-        prefs.set_general_toggle(GeneralToggle::DiffViewMode, split);
+    if !prefs.transcript_ready() {
+        return false;
     }
-    owned
+    prefs.set_general_toggle(GeneralToggle::DiffViewMode, split);
+    true
 }

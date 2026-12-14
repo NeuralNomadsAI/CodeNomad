@@ -1,4 +1,4 @@
-use rune_kit::code_editor::{FoldByteMap, FoldMap, FoldRange};
+use rune_theme_codenomad::document_reader::editor::{FoldByteMap, FoldMap, FoldRange};
 use std::rc::Rc;
 
 const MAX_LINES: usize = 50_000;
@@ -81,9 +81,23 @@ impl Folding {
         self.update(text);
     }
 
-    pub fn restore(&mut self, closed: &[bool], text: &str) {
+    pub fn restore(
+        &mut self,
+        closed: &[bool],
+        text: &str,
+        target: Option<rune_theme_codenomad::markdown::bare_paths::FileLineTarget>,
+    ) {
         if self.closed.len() == closed.len() {
             self.closed.copy_from_slice(closed);
+            if let Some(target) = target {
+                let last = target.end_line.unwrap_or(target.start_line);
+                for (line, closed) in self.closed.iter_mut().enumerate() {
+                    // A fold hides one-based lines line + 2 through ends[line].
+                    if line + 2 <= last && self.ends[line] >= target.start_line {
+                        *closed = false;
+                    }
+                }
+            }
             self.update(text);
         }
     }
@@ -112,8 +126,7 @@ impl Folding {
 
 /// One end (exclusive) per logical line. A zero means the line has no foldable body.
 fn regions(path: &str, text: &str) -> Vec<usize> {
-    let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
-    let ext = ext.to_ascii_lowercase();
+    let ext = super::extension(path);
     let lines: Vec<_> = text.split('\n').take(MAX_LINES + 1).collect();
     if lines.len() > MAX_LINES {
         return Vec::new();

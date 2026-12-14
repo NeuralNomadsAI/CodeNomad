@@ -448,6 +448,46 @@ fn voice_button_fits_four_selectors_on_desktop_and_mobile_and_reflects_real_capa
 }
 
 #[test]
+fn review_actions_slash_compact_rejects_303() {
+    use crate::files::test_http::{Http, wait};
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        s.phase = Phase::Ready;
+        s.composer.picker.bind(http.backend.clone());
+        s.draft = TextEdit::new("/compact");
+        let (wake, settled) = codenomad_client::bounded(1);
+        s.wake = Arc::new(move || {
+            let _ = wake.try_send(());
+        });
+        let mut rt = Runtime::new(s, |_, _| rune::el(), (800., 600.), Env::new(false, 1.));
+        rt.update(|s, tx| send(s, tx, false));
+        assert!(rt.state.composer.builtin_slash.pending());
+        let compact = http.accept().await;
+        assert!(
+            compact
+                .header
+                .starts_with("POST /workspaces/owned/instance/api/session/session/compact ")
+        );
+        assert_eq!(compact.body, json!({}));
+        compact
+            .send(
+                "HTTP/1.1 303 See Other\r\nLocation: /redirected\r\nContent-Type: application/json\r\n\
+                 Content-Length: 2\r\nConnection: close\r\n\r\n",
+                b"{}",
+            )
+            .await;
+        wait(settled.recv()).await.unwrap();
+        rt.update_if(slash_builtin::poll);
+        assert!(!rt.state.composer.builtin_slash.pending());
+        assert!(
+            rt.state.composer.builtin_slash.notice.is_some(),
+            "/compact accepted HTTP 303 as success"
+        );
+    });
+}
+
+#[test]
 fn native_slash_commands_autocomplete_and_execute_compact_undo_redo_with_guards() {
     let mock = spawn_mock(8, |req, body| {
         if req.contains("/api/speech/capabilities") {
@@ -1241,12 +1281,12 @@ fn voice_modes_are_mutually_exclusive_and_control_footer_button_visibility() {
     assert!(rt.find("composer-conversation").is_none());
 
     // Live Voice conversation open -> draggable inside window, and switching to Dictation dismisses it.
+    let (_ev_tx, ev_rx) = bounded::<LiveVoiceEvent>(8);
     rt.update(|s, _| {
         s.composer.voice.mode = speech::Mode::Conversation;
         s.composer
             .live_voice
             .fixture_engine(VoiceConversationEngine::OpenAiRealtime);
-        let (_ev_tx, ev_rx) = bounded::<LiveVoiceEvent>(8);
         let (out_tx, _out_rx) = bounded::<String>(8);
         let sock = LiveVoiceSocket::from_test_channels(ev_rx, out_tx);
         let handle = live_audio::start_live_audio(24_000, 24_000, true, Arc::new(|| {}))

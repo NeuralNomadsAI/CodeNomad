@@ -69,7 +69,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if search_changed {
         crate::shell::session_actions::prune_filtered_selection(s);
     }
-    let browser_changed = super::device_tabs::poll(s, tx)
+    let browser_changed = super::remote_sidecars::poll_device_tabs(s, tx)
         | menu_changed
         | dismiss_menu
         | history_changed
@@ -366,16 +366,6 @@ pub(super) fn apply_connected_with_meta(
         l.qr_scan_pending = false;
         l.qr_scan_read = None;
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    if b.client.is_paired_device()
-        && let Some(origin) =
-            crate::platform::paired_device::normalize_https_origin(&l.address.text)
-    {
-        l.saved_pairing_origin = Some(origin);
-        if l.pin_mismatch_origin == l.saved_pairing_origin {
-            l.pin_mismatch_origin = None;
-        }
-    }
     l.connection = Some(b);
     l.server_id = Some(server_id);
     if let Some(meta) = &version_meta {
@@ -405,14 +395,16 @@ pub(super) fn apply_connected_with_meta(
     }
     meta::sync_with_attested(s, version_meta);
     if connection_changed {
-        menus::dismiss_recent_menu(s, tx);
+        s.renew_scope();
     }
     crate::workspace::connected(s);
     if selected_profile && !has_project {
         crate::workspace::resume_saved_server(s);
     }
-    if reauthenticated {
+    if reauthenticated || (selected_profile && !has_project) {
         crate::workspace::renew_connection(s);
+    }
+    if reauthenticated {
         if let Some(live_ids) = &live_ids {
             let live: HashSet<&str> = live_ids.iter().map(String::as_str).collect();
             crate::workspace::stop_unlisted_detached(s, &live);

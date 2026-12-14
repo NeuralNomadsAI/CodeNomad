@@ -83,6 +83,77 @@ fn runtime(rows: Vec<Row>) -> Runtime<State> {
 }
 
 #[test]
+fn audit_chat_hiding_read_keeps_grep_when_the_message_leaves_the_window() {
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({"toolCallExpansionDefaults":{"tools":{"read":"hidden","grep":"expanded"}}}),
+    );
+    owner(&mut s).outline = Some(std::sync::Arc::new(super::Outline {
+        entries: vec![
+            serde_json::from_value(json!({
+                "id":"tools","seq":1,"type":"assistant","tools":2,"reasoning":1,
+                "text":0,"toolName":"read","toolNames":["read","grep"],"layout":"XXR"
+            }))
+            .unwrap(),
+        ],
+        total: 1,
+        ..Default::default()
+    }));
+    let assert_grep = |s: &mut State| {
+        super::reproject(s);
+        let tools: Vec<_> = owner(s)
+            .markers
+            .iter()
+            .filter(|m| m.kind == super::MarkerKind::Tool)
+            .map(|m| (m.tool.as_deref(), m.ordinal))
+            .collect();
+        assert_eq!(tools, [(Some("grep"), 1)]);
+    };
+    s.messages = vec![tool_row()];
+    assert_grep(&mut s);
+    s.messages = vec![row(json!({"id":"next","type":"user","text":"Next"}))];
+    assert_grep(&mut s);
+}
+
+#[test]
+fn outline_tools_keep_spaced_names_in_other_after_eviction() {
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({"toolCallExpansionDefaults":{"tools":{"grep":"hidden","other":"expanded"}}}),
+    );
+    owner(&mut s).outline = Some(std::sync::Arc::new(super::Outline {
+        entries: vec![
+            serde_json::from_value(json!({
+                "id":"tools","seq":1,"type":"assistant","tools":2,"reasoning":0,
+                "text":0,"toolName":"grep","toolNames":["grep"," grep "],"layout":"XX"
+            }))
+            .unwrap(),
+        ],
+        total: 1,
+        ..Default::default()
+    }));
+    let tools = row(
+        json!({"id":"tools","type":"assistant","time":{"completed":1},"content":[
+            {"type":"tool","id":"a","name":"grep","state":{"status":"completed"}},
+            {"type":"tool","id":"b","name":" grep ","state":{"status":"completed"}}
+        ]}),
+    );
+    for message in [tools, row(json!({"id":"next","type":"user","text":"Next"}))] {
+        s.messages = vec![message];
+        super::reproject(&mut s);
+        let visible: Vec<_> = owner(&mut s)
+            .markers
+            .iter()
+            .filter(|m| m.kind == super::MarkerKind::Tool)
+            .map(|m| (m.tool.as_deref(), m.ordinal))
+            .collect();
+        assert_eq!(visible, [(Some(" grep "), 1)]);
+    }
+}
+
+#[test]
 fn filtered_search_refuses_tool_reasoning_and_system_without_a_window_or_reveal() {
     let mut rt = runtime(vec![
         tool_row(),
@@ -287,6 +358,43 @@ fn inferred_websearch_prompt_admits_hidden_websearch_in_timeline_and_search() {
             assert!(owner(s).jump.filtered);
             assert_eq!(s.messages[0].id, "web");
         });
+    });
+}
+
+#[test]
+fn audit_chat_missing_assistant_text_part_keeps_the_current_window() {
+    let mut rt = runtime(vec![row(
+        json!({"id":"old","type":"user","text":"Keep me"}),
+    )]);
+    let (send, requests) = bounded(1);
+    rt.state.commands = Some(send);
+    rt.update(|s, tx| {
+        owner(s).online = true;
+        s.transcript_display.search_highlight = Some(highlight("step", Kind::Text, 2));
+        navigation::seek_message(s, "step", tx);
+    });
+    let crate::transport::Command::Anchor(jump) = requests.try_recv().unwrap() else {
+        panic!("expected anchor")
+    };
+    rt.update(|s, _| {
+        let changed = row(
+            json!({"id":"step","type":"assistant","time":{"completed":1},
+            "content":[{"type":"text","text":"Unrelated prefix"}]}),
+        );
+        navigation::admit_window(
+            s,
+            jump.ticket,
+            Page {
+                rows: vec![changed],
+                older: None,
+                newer: None,
+                running: false,
+                user_file_references: false,
+            },
+            || panic!("the selected text part disappeared before admission"),
+        );
+        assert_eq!(s.messages[0].id, "old");
+        assert!(owner(s).jump.retry.is_some());
     });
 }
 

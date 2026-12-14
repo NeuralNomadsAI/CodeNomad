@@ -40,6 +40,218 @@ impl Drop for Profile {
     }
 }
 
+mod diagnostic_storage {
+    use super::*;
+
+    const SNAPSHOT: &[u8] = br#"{"version":1,"revision":7,"savedAt":42,"layout":{},"session":{"tabs":[{"kind":"blank"}],"activeTabIndex":0}}"#;
+    const DRAFT: &[u8] =
+        br#"[["installation","/project","/project","note.rs",null,"unsaved",null]]"#;
+
+    fn profile() -> Profile {
+        let id = codenomad_client::http::client_id().unwrap();
+        Profile(Path::new(env!("CARGO_MANIFEST_DIR")).join(id))
+    }
+
+    async fn store(window: &Window) -> Store {
+        Store::open_window(
+            window.storage.clone(),
+            window.profile.clone(),
+            window.leads_profile,
+            window.is_main(),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[test]
+    fn repairing_a_malformed_preference_on_cold_start_preserves_drafts() {
+        let p = profile();
+        block_on(async {
+            let first = p.open(Start::Ordinary);
+            let saved = store(&first).await;
+            assert!(crate::workspace::decode(SNAPSHOT).is_ok());
+            saved.save(SNAPSHOT.to_vec()).await.unwrap();
+            assert!(crate::files::document::store::Store::default().hydrate_file_drafts(DRAFT));
+            saved.save_file_drafts(DRAFT).unwrap();
+            drop((saved, first));
+            std::fs::write(p.0.join("restore-enabled.json"), b"{bad").unwrap();
+            let next = p.open(Start::Ordinary);
+            let cold = store(&next).await;
+            assert!(cold.restore_enabled().await.is_err());
+            assert_eq!(cold.load_file_drafts().await.unwrap().unwrap(), DRAFT);
+            cold.begin_startup_mutation();
+            let repair = cold.set_restore_enabled(true).await;
+            let current = policy(&p.0).unwrap();
+            assert!(!cold.needs_profile_policy(&current));
+            assert_eq!(cold.load().await.unwrap().unwrap(), SNAPSHOT);
+            assert_eq!(cold.load_file_drafts().await.unwrap().unwrap(), DRAFT);
+            assert!(repair.unwrap());
+            assert!(cold.restore_enabled().await.unwrap());
+        });
+    }
+
+    #[test]
+    fn audit_host_final_policy_repair_in_another_window_preserves_drafts() {
+        observe_policy_repair(false);
+    }
+
+    #[test]
+    fn audit_host_final_policy_repair_after_clear_retires_drafts() {
+        observe_policy_repair(true);
+    }
+
+    fn observe_policy_repair(clear: bool) {
+        let p = profile();
+        let main = p.open(Start::Ordinary);
+        let second = p.open(Start::New);
+        block_on(async {
+            let owner = store(&main).await;
+            let saved = store(&second).await;
+            saved.save(SNAPSHOT.to_vec()).await.unwrap();
+            saved.save_file_drafts(DRAFT).unwrap();
+            drop(saved);
+
+            std::fs::write(p.0.join("restore-enabled.json"), b"{bad").unwrap();
+            let sibling = store(&second).await;
+            assert!(sibling.restore_enabled().await.is_err());
+            assert_eq!(sibling.load_file_drafts().await.unwrap().unwrap(), DRAFT);
+            owner.begin_startup_mutation();
+            assert!(owner.set_restore_enabled(true).await.unwrap());
+            if clear {
+                assert!(owner.clear_startup_state().await.unwrap().all_ok());
+            }
+
+            let current = policy(&p.0).unwrap();
+            assert_eq!(current.generation != second.generation, clear);
+            if sibling.needs_profile_policy(&current) {
+                sibling.begin_startup_mutation();
+                let outcome = sibling.apply_profile_policy(current).await.unwrap();
+                assert_eq!(outcome.map(|result| result.all_ok()), clear.then_some(true));
+            }
+            let drafts = sibling.load_file_drafts().await.unwrap();
+            let state = sibling.load().await.unwrap();
+            assert_eq!(drafts.as_deref(), (!clear).then_some(DRAFT));
+            assert_eq!(state.as_deref(), (!clear).then_some(SNAPSHOT));
+            let write = sibling.start_save_outlines_with(|| b"[]".to_vec());
+            assert!(write.await.unwrap());
+        });
+    }
+
+    #[test]
+    fn audit_host_final_unknown_preference_preserves_unregistered_main_across_restarts() {
+        let p = profile();
+        block_on(async {
+            let legacy = Store::open(p.0.clone()).await.unwrap();
+            legacy.save(SNAPSHOT.to_vec()).await.unwrap();
+            legacy.save_file_drafts(DRAFT).unwrap();
+            drop(legacy);
+            std::fs::write(p.0.join("restore-enabled.json"), b"{bad").unwrap();
+
+            for repair in [false, true] {
+                let main = p.open(Start::Ordinary);
+                let cold = store(&main).await;
+                assert!(cold.restore_enabled().await.is_err());
+                if repair {
+                    cold.begin_startup_mutation();
+                    assert!(cold.set_restore_enabled(true).await.unwrap());
+                }
+                assert_eq!(cold.load().await.unwrap().unwrap(), SNAPSHOT);
+                assert_eq!(cold.load_file_drafts().await.unwrap().unwrap(), DRAFT);
+            }
+        });
+    }
+
+    #[test]
+    fn audit_host_final_unknown_preference_keeps_cleared_remote_drafts_hidden() {
+        let p = profile();
+        let remote = profile();
+        block_on(async {
+            let main = p.open(Start::Ordinary);
+            let legacy = Store::open(remote.0.clone()).await.unwrap();
+            legacy.save_file_drafts(DRAFT).unwrap();
+            drop(legacy);
+            let owner = store(&main).await;
+            assert!(owner.clear_startup_state().await.unwrap().all_ok());
+            drop((owner, main));
+            std::fs::write(p.0.join("restore-enabled.json"), b"{bad").unwrap();
+
+            let _main = p.open(Start::Ordinary);
+            let cold = Store::open_window(remote.0.clone(), p.0.clone(), true, true)
+                .await
+                .unwrap();
+            assert!(cold.restore_enabled().await.is_err());
+            cold.begin_startup_mutation();
+            assert!(cold.set_restore_enabled(true).await.unwrap());
+            assert_eq!(cold.load_file_drafts().await.unwrap(), None);
+        });
+    }
+
+    #[test]
+    fn late_outline_cannot_reopen_a_closed_secondary() {
+        let p = profile();
+        let _main = p.open(Start::Ordinary);
+        let mut second = p.open(Start::New);
+        block_on(async {
+            let secondary = store(&second).await;
+            let late = secondary.start_save_outlines_with(|| b"[]".to_vec());
+            drop(secondary);
+            second.close(false).unwrap();
+            assert_eq!(p.saved().windows, [MAIN]);
+            assert!(!matches!(late.await, Ok(true)));
+            second
+                .save_frame(None, || panic!("closed window wrote a frame"))
+                .unwrap();
+            assert_eq!(p.saved().windows, [MAIN]);
+        });
+    }
+
+    #[test]
+    fn pre_clear_transcript_write_cannot_publish_in_another_window() {
+        let p = profile();
+        let main = p.open(Start::Ordinary);
+        let second = p.open(Start::New);
+        block_on(async {
+            let owner = store(&main).await;
+            let sibling = store(&second).await;
+            let file = crate::chat::session_cache::FILE;
+            let outline = sibling.start_save_outlines_with(|| b"[]".to_vec());
+            let late = sibling.start_save_startup_cache(file, 128, || b"[]".to_vec());
+            assert!(owner.clear_startup_state().await.unwrap().all_ok());
+            assert!(!matches!(outline.await, Ok(true)));
+            assert!(!matches!(late.await, Ok(true)));
+            assert_eq!(sibling.load_startup_cache(file, 128).await.unwrap(), None);
+        });
+    }
+
+    #[test]
+    fn reconnect_after_local_clear_retires_offline_transcript_cache() {
+        let p = profile();
+        let remote = profile();
+        let main = p.open(Start::Ordinary);
+        block_on(async {
+            let open_remote = || Store::open_window(remote.0.clone(), p.0.clone(), true, true);
+            let connected = open_remote().await.unwrap();
+            let file = crate::chat::session_cache::FILE;
+            connected.save_outlines(b"[]".to_vec()).await.unwrap();
+            assert!(
+                connected
+                    .start_save_startup_cache(file, 128, || b"[]".to_vec())
+                    .await
+                    .unwrap()
+            );
+            drop(connected);
+            let owner = store(&main).await;
+            assert!(owner.clear_startup_state().await.unwrap().all_ok());
+            drop(owner);
+            let restored = open_remote().await.unwrap();
+            assert!(restored.restore_enabled().await.unwrap());
+            let outlines = restored.load_outlines().await.unwrap();
+            let transcripts = restored.load_startup_cache(file, 128).await.unwrap();
+            assert_eq!((outlines, transcripts), (None, None));
+        });
+    }
+}
+
 #[test]
 fn ordinary_start_restores_all_saved_windows_toward_the_last_active() {
     let profile = Profile::new();
@@ -189,7 +401,8 @@ fn a_live_sibling_restarts_saving_only_after_accepting_the_new_profile_policy() 
         assert_eq!(profile.saved().windows, [MAIN]);
         let policy = policy(&profile.0).unwrap();
         store.begin_startup_mutation();
-        assert!(store.apply_profile_policy(policy).await.unwrap().all_ok());
+        let cleared = store.apply_profile_policy(policy).await.unwrap();
+        assert!(cleared.unwrap().all_ok());
         assert!(store.load().await.unwrap().is_none());
         assert_eq!(profile.saved().windows, [MAIN]);
         store.save(b"new workspace".to_vec()).await.unwrap();
@@ -262,6 +475,7 @@ fn connection_namespaces_keep_each_windows_state_separate_even_across_clear() {
             local
                 .apply_profile_policy(policy(&profile.0).unwrap())
                 .await
+                .unwrap()
                 .unwrap()
                 .all_ok()
         );

@@ -28,6 +28,7 @@ pub(super) struct PendingScanAccumulator<'a> {
     pub(super) any_batch_ok: bool,
     pub(super) all_ok: bool,
     pub(super) first_incomplete_pos: Option<usize>,
+    pub(super) truncated_directory: Option<String>,
 }
 
 impl<'a> PendingScanAccumulator<'a> {
@@ -45,6 +46,7 @@ impl<'a> PendingScanAccumulator<'a> {
             any_batch_ok: false,
             all_ok: all_dirs_fit,
             first_incomplete_pos: None,
+            truncated_directory: None,
         }
     }
 
@@ -75,35 +77,30 @@ impl<'a> PendingScanAccumulator<'a> {
                 return;
             }
         };
-        if self.out.len() >= 128 {
-            self.all_ok = false;
-            self.first_incomplete_pos.get_or_insert(batch_start);
-            return;
-        }
         let mut batch_ok = entries.len() <= 64;
         if !batch_ok {
             self.all_ok = false;
         }
-        for entry in entries.iter().take(64) {
+        for mut entry in entries.into_iter().take(64) {
             if entry["status"] != "ok" {
                 self.all_ok = false;
                 batch_ok = false;
                 continue;
             }
+            let Some(Value::Array(locations)) = entry.get_mut("locations").map(Value::take) else {
+                self.all_ok = false;
+                batch_ok = false;
+                continue;
+            };
             let Some(entry_dir) = entry["directory"].as_str().filter(|d| !d.trim().is_empty())
             else {
                 self.all_ok = false;
                 batch_ok = false;
                 continue;
             };
-            let Some(locations) = entry["locations"].as_array() else {
-                self.all_ok = false;
-                batch_ok = false;
-                continue;
-            };
             let mut entry_complete = locations.len() <= 64;
             let mut loc_dirs = Vec::new();
-            for loc_entry in locations.iter().take(64) {
+            for mut loc_entry in locations.into_iter().take(64) {
                 let location = parse_form_location(&loc_entry["location"], Some(entry_dir));
                 let item_dir = location
                     .as_ref()
@@ -111,59 +108,51 @@ impl<'a> PendingScanAccumulator<'a> {
                 if let Some(ref loc) = location {
                     loc_dirs.push(loc.directory.clone());
                 }
-                if let Some(perm_val) = loc_entry.get("permissions") {
-                    if perm_val.as_array().is_some_and(|rows| rows.len() > 128) {
+                if let Some(rows) = loc_entry.get_mut("permissions")
+                    && let Ok(parsed) = crate::agent_permissions::parse_external(rows, self.session)
+                {
+                    if parsed.truncated {
                         self.perms_truncated = true;
                         entry_complete = false;
                     }
-                    if let Ok(parsed) = crate::agent_permissions::parse_array_any(perm_val) {
-                        for perm in parsed {
-                            if perm.session_id == self.session {
-                                continue;
-                            }
-                            if self.ext_perms.len() >= 128 {
-                                self.perms_truncated = true;
-                                entry_complete = false;
-                                break;
-                            }
-                            if self.seen_perms.insert(perm.id.clone()) {
-                                self.external_item_directories
-                                    .push((perm.id.clone(), item_dir.to_owned()));
-                                self.ext_perms.push(perm);
-                            }
+                    for perm in parsed.rows {
+                        if self.ext_perms.len() >= 128 {
+                            self.perms_truncated = true;
+                            entry_complete = false;
+                            self.truncated_directory
+                                .get_or_insert_with(|| entry_dir.to_owned());
+                            break;
                         }
-                    } else {
-                        self.perms_truncated = true;
-                        entry_complete = false;
+                        if self.seen_perms.insert(perm.id.clone()) {
+                            self.external_item_directories
+                                .push((perm.id.clone(), item_dir.to_owned()));
+                            self.ext_perms.push(perm);
+                        }
                     }
                 } else {
                     self.perms_truncated = true;
                     entry_complete = false;
                 }
                 if let Some(form_rows) = loc_entry["forms"].as_array() {
-                    if form_rows.len() > 128 {
+                    let before = self.out.len();
+                    if !decode_workspace_form_rows(
+                        form_rows,
+                        self.session,
+                        true,
+                        &location,
+                        &mut self.seen,
+                        &mut self.out,
+                    ) {
                         entry_complete = false;
-                    } else {
-                        let before = self.out.len();
-                        decode_workspace_form_rows(
-                            form_rows,
-                            self.session,
-                            true,
-                            &location,
-                            &mut self.seen,
-                            &mut self.out,
-                        );
-                        for form in &self.out[before..] {
-                            if matches!(form.owner, FormOwner::OtherSession(_)) {
-                                self.external_item_directories
-                                    .push((form.id.clone(), item_dir.to_owned()));
-                            }
+                        if self.out.len() >= 128 {
+                            self.truncated_directory
+                                .get_or_insert_with(|| entry_dir.to_owned());
                         }
-                        if self.out.len() >= 128 && self.out.len() > before {
-                            entry_complete = false;
-                            self.all_ok = false;
-                            batch_ok = false;
-                            break;
+                    }
+                    for form in &self.out[before..] {
+                        if matches!(form.owner, FormOwner::OtherSession(_)) {
+                            self.external_item_directories
+                                .push((form.id.clone(), item_dir.to_owned()));
                         }
                     }
                 } else {
@@ -178,11 +167,6 @@ impl<'a> PendingScanAccumulator<'a> {
             } else {
                 self.all_ok = false;
                 batch_ok = false;
-            }
-            if self.out.len() >= 128 {
-                self.all_ok = false;
-                batch_ok = false;
-                break;
             }
         }
         if !batch_ok {

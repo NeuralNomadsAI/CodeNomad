@@ -470,6 +470,7 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
 
 #[test]
 fn git_history_and_commit_detail_views_match_solid_in_light_and_dark() {
+    let refs = "HEAD -> feat/git-panel-parity, origin/feat/rust-server";
     for dark in [false, true] {
         let mut s = crate::init();
         let mut owner = sample_ui(Repository::Git);
@@ -484,7 +485,7 @@ fn git_history_and_commit_detail_views_match_solid_in_light_and_dark() {
                         subject: "feat(git): align history panel".into(),
                         author: "Ada Lovelace".into(),
                         date: "2026-11-28T10:00:00Z".into(),
-                        refs: "HEAD -> feat/git-panel-parity, origin/feat/rust-server".into(),
+                        refs: refs.into(),
                     }],
                     has_more: true,
                 },
@@ -515,9 +516,7 @@ fn git_history_and_commit_detail_views_match_solid_in_light_and_dark() {
             .expect("git-filter");
         assert_eq!(filter.fill, field_kit(dark).c.bg_base);
         assert!(
-            elements.iter().any(|el| {
-                el.help.as_deref() == Some("HEAD -> feat/git-panel-parity, origin/feat/rust-server")
-            }),
+            elements.iter().any(|el| el.help.as_deref() == Some(refs)),
             "commit refs must expose full hover tooltip in dark={dark}"
         );
         let more = elements
@@ -534,6 +533,10 @@ fn git_history_and_commit_detail_views_match_solid_in_light_and_dark() {
             "short 7-char hash expected in {row_name}"
         );
         assert!(row_name.contains("Ada Lovelace"));
+        assert!(
+            row_name.contains(refs),
+            "commit refs {refs:?} missing from accessible name {row_name:?} in dark={dark}"
+        );
 
         // Non-matching filter shows a filter-specific empty notice with status role.
         rt.update(|s, _| {
@@ -861,8 +864,10 @@ fn no_session_notice_renders_exactly_once_across_workspace_changes_and_commits()
     s.git.owner = Some(owner);
 
     fn render_with_workspace(s: &State, cx: &mut Cx<State>) -> El {
-        crate::settings::render(s, cx, |_| {
-            super::panel(s, 360.0, crate::files::tree(s, 360.0, false))
+        strings::with_locale("en", || {
+            crate::settings::render(s, cx, |_| {
+                super::panel(s, 360.0, crate::files::tree(s, 360.0, false))
+            })
         })
     }
 

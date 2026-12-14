@@ -33,6 +33,7 @@ enum DownloadSource {
     },
     ToolFile {
         tool_key: String,
+        epochs: Vec<(u64, u64)>,
         index: usize,
         mime: String,
         source: PictureSource,
@@ -229,22 +230,12 @@ fn contains(s: &State, target: &DownloadSource) -> bool {
         }),
         DownloadSource::ToolFile {
             tool_key,
+            epochs,
             index,
             mime,
             source,
-        } => rows.iter().any(|row| {
-            row.parts.iter().any(|part| {
-                let crate::content::Part::Tool(tool) = part else {
-                    return false;
-                };
-                tool.status == "completed"
-                    && super::tools::tool_key(&row.id, &tool.id) == *tool_key
-                    && tool
-                        .pictures
-                        .get(*index)
-                        .is_some_and(|file| file.mime == *mime && file.source == *source)
-            })
-        }),
+        } => super::media::tool_file_owner(s, tool_key, *index, mime, source)
+            .is_some_and(|owner| owner.epochs == *epochs),
     }
 }
 
@@ -335,8 +326,16 @@ pub(super) fn tool_file(
             PictureSource::Inline(_) | PictureSource::Http(_)
         ))
     .then(|| {
+        let epochs = if tool_key.contains("-task-steps-child:") {
+            super::media::tool_file_owner(s, tool_key, index, &file.mime, &file.source)
+                .map(|owner| owner.epochs)
+        } else {
+            Some(Vec::new())
+        };
+        let unavailable = epochs.is_none();
         let source = DownloadSource::ToolFile {
             tool_key: tool_key.to_owned(),
+            epochs: epochs.unwrap_or_default(),
             index,
             mime: file.mime.clone(),
             source: file.source.clone(),
@@ -346,7 +345,7 @@ pub(super) fn tool_file(
         rune_theme_codenomad::attachment::download_icon_button(
             format!("download-{tool_key}-file-{index}"),
             &label,
-            !s.attachments.available_for(&source),
+            unavailable || !s.attachments.available_for(&source),
             crate::screen::action(&s.input_scope, move |s| {
                 Reader::request_source(s, source.clone(), &name)
             }),

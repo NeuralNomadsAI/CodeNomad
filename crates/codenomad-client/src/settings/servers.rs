@@ -18,6 +18,7 @@ pub struct SshConfig {
 #[serde(rename_all = "camelCase")]
 pub struct RemoteServerProfile {
     pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     pub base_url: String,
     #[serde(default)]
@@ -234,15 +235,14 @@ pub async fn admit_profile(
         .for_relay(base.clone(), proof, profile.tls_pin.clone());
     client.require_attestation();
     let (generation, seq, drop_epoch) = client.begin_meta_probe();
-    client.observe_capabilities_at(
+    if !client.observe_server_meta_at(
+        &server_id,
+        capabilities,
+        meta["system"]["platform"].as_str(),
         generation,
         seq,
-        capabilities.iter().any(|cap| cap == "service-usage"),
-        capabilities
-            .iter()
-            .any(|cap| cap == "settings-atomic-patches"),
-    );
-    if !client.verify_server_identity_at(&server_id, capabilities, generation, seq) {
+        true,
+    ) {
         return Err(RemoteAdmissionError::Refused);
     }
     client.mark_drop_epoch_attested(drop_epoch);
@@ -572,19 +572,38 @@ pub fn classify_link(input: &str) -> Option<CodeNomadLink> {
 }
 
 pub fn valid_ssh_host(host: &str) -> bool {
-    let bytes = host.as_bytes();
-    if bytes.is_empty() || bytes.len() > 255 {
+    // Offline saves use the relay's destination grammar (server-rs/src/previews/ssh.rs).
+    fn token(value: &str, extra: &[u8]) -> bool {
+        !value.is_empty()
+            && !value.starts_with('-')
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
+    }
+    if host.len() > 255 {
         return false;
     }
-    let first_ok = |b: u8| {
-        b.is_ascii_alphanumeric()
-            || matches!(
-                b,
-                b'_' | b'.' | b'@' | b':' | b'/' | b'[' | b']' | b'%' | b'+'
-            )
-    };
-    let rest_ok = |b: u8| first_ok(b) || b == b'-';
-    first_ok(bytes[0]) && bytes[1..].iter().copied().all(rest_ok)
+    let uri = host.strip_prefix("ssh://");
+    let mut host = uri.unwrap_or(host);
+    if let Some((user, address)) = host.split_once('@') {
+        if !token(user, b"_.-+") {
+            return false;
+        }
+        host = address;
+    }
+    if uri.is_some()
+        && !host.ends_with(']')
+        && let Some((address, port)) = host.rsplit_once(':')
+    {
+        if !port.bytes().all(|b| b.is_ascii_digit()) || !port.parse::<u16>().is_ok_and(|p| p > 0) {
+            return false;
+        }
+        host = address;
+    }
+    if let Some(ip) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        return ip.parse::<std::net::Ipv6Addr>().is_ok();
+    }
+    token(host, b"_.-") || (uri.is_none() && host.parse::<std::net::Ipv6Addr>().is_ok())
 }
 
 pub fn link_default_name(base_url: &str) -> String {
@@ -800,7 +819,7 @@ pub async fn list_ssh_hosts(backend: &Backend) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1171,9 +1190,11 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn relayed_attest_server_handles_302_redirect_without_panicking() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    pub(crate) fn with_admitted_profile(
+        recheck: Option<&'static str>,
+        check: impl AsyncFnOnce(Backend),
+    ) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         use tokio::net::TcpListener;
 
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -1186,20 +1207,25 @@ mod tests {
             let proof = "a".repeat(43);
 
             let server = tokio::spawn(async move {
-                let meta = r#"{"serverId":"server-a","apiContract":1}"#;
-                let responses = [
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-CodeNomad-Backend-Authority: {proof}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{meta}",
-                        meta.len()
-                    ),
-                    "HTTP/1.1 302 Found\r\nLocation: /login\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                        .to_owned(),
-                ];
-                for reply in responses {
-                    let (mut stream, _) = listener.accept().await.unwrap();
-                    let mut buf = [0u8; 4096];
-                    let _ = stream.read(&mut buf).await.unwrap();
-                    stream.write_all(reply.as_bytes()).await.unwrap();
+                let meta = r#"{"serverId":"server-a","apiContract":1,"system":{"platform":"macos"}}"#;
+                let first = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-CodeNomad-Backend-Authority: {proof}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{meta}",
+                    meta.len()
+                );
+                let next = recheck.map(|status| {
+                    format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                });
+                for reply in std::iter::once(first).chain(next) {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let mut stream = BufReader::new(stream);
+                    let mut line = String::new();
+                    stream.read_line(&mut line).await.unwrap();
+                    assert_eq!(line, "GET /api/backends/a/api/meta HTTP/1.1\r\n");
+                    while line != "\r\n" {
+                        line.clear();
+                        assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                    }
+                    stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
                 }
             });
 
@@ -1216,12 +1242,25 @@ mod tests {
                 extra: Default::default(),
             };
             let remote = admit_profile(&host, &profile).await.unwrap();
+            assert!(remote.client.relayed());
+            assert_eq!(remote.client.server_identity(), Some("server-a"));
+            check(remote).await;
+            tokio::time::timeout(std::time::Duration::from_secs(5), server)
+                .await
+                .unwrap()
+                .unwrap();
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn relayed_attest_server_handles_302_redirect_without_panicking() {
+        with_admitted_profile(Some("302 Found\r\nLocation: /login"), async |remote| {
             let err = remote
                 .attest_server()
                 .await
                 .expect_err("302 redirect on /api/meta must return Err without panicking");
             assert_eq!(relay_error(&err), None);
-            server.await.unwrap();
         });
     }
 }

@@ -186,7 +186,17 @@ async fn read_checked_json(response: reqwest::Response) -> Result<Value> {
     read_json(response).await
 }
 
+pub struct Catalog {
+    pub items: Vec<SideCar>,
+    pub complete: bool,
+}
+
+/// Display and positive lookups only. Use `catalog` to establish absence.
 pub async fn list(backend: &Backend) -> Result<Vec<SideCar>> {
+    Ok(catalog(backend).await?.items)
+}
+
+pub async fn catalog(backend: &Backend) -> Result<Catalog> {
     let request = backend
         .client
         .get(format!("{}api/sidecars", backend.base))
@@ -197,16 +207,21 @@ pub async fn list(backend: &Backend) -> Result<Vec<SideCar>> {
     let items = value["sidecars"]
         .as_array()
         .ok_or("Invalid SideCars response")?;
-    let mut out: Vec<SideCar> = items
-        .iter()
-        .map(|item| parse_sidecar(item).ok_or("Invalid SideCars response"))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut out: Vec<_> = items.iter().filter_map(parse_sidecar).collect();
+    if out.is_empty() && !items.is_empty() {
+        return Err("Invalid SideCars response".into());
+    }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    Ok(out)
+    Ok(Catalog {
+        complete: out.len() == items.len(),
+        items: out,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MutationError {
+    /// The connection was refused before the request could be sent.
+    NotSent(String),
     /// Server returned a definitive 4xx refusal (other than 408 Request Timeout); the write did not commit.
     Refused { status: u16, message: String },
     /// Transport dropped, timed out, returned 5xx/408, or returned an unreadable response; commit state is unknown.
@@ -215,23 +230,42 @@ pub enum MutationError {
 
 impl MutationError {
     pub fn is_definitive_refusal(&self) -> bool {
-        matches!(self, Self::Refused { .. })
+        matches!(self, Self::NotSent(_) | Self::Refused { .. })
+    }
+
+    fn from_send(error: reqwest::Error) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        if error.is_connect() {
+            use std::{error::Error, io};
+
+            if std::iter::successors(error.source(), |&cause| cause.source()).any(|cause| {
+                cause
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::ConnectionRefused)
+            }) {
+                return Self::NotSent(error.to_string());
+            }
+        }
+        Self::Uncertain(error.to_string())
     }
 }
 
 impl std::fmt::Display for MutationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Refused { message, .. } | Self::Uncertain(message) => f.write_str(message),
+            Self::NotSent(message) | Self::Refused { message, .. } | Self::Uncertain(message) => {
+                f.write_str(message)
+            }
         }
     }
 }
 
 impl std::error::Error for MutationError {}
 
-async fn read_mutation_json(
-    response: reqwest::Response,
-) -> std::result::Result<Value, MutationError> {
+async fn send_mutation(
+    request: reqwest::RequestBuilder,
+) -> std::result::Result<reqwest::Response, MutationError> {
+    let response = request.send().await.map_err(MutationError::from_send)?;
     let status = response.status();
     if !status.is_success() {
         let bytes = response.bytes().await.unwrap_or_default();
@@ -245,9 +279,14 @@ async fn read_mutation_json(
             Err(MutationError::Uncertain(message))
         };
     }
-    read_json(response)
+    Ok(response)
+}
+
+async fn save(request: reqwest::RequestBuilder) -> std::result::Result<SideCar, MutationError> {
+    let value = read_json(send_mutation(request).await?)
         .await
-        .map_err(|err| MutationError::Uncertain(err.to_string()))
+        .map_err(|err| MutationError::Uncertain(err.to_string()))?;
+    parse_sidecar(&value).ok_or_else(|| MutationError::Uncertain("Invalid SideCar response".into()))
 }
 
 pub async fn create(
@@ -261,15 +300,11 @@ pub async fn create(
         "insecure": input.insecure,
         "prefixMode": input.prefix_mode.as_str(),
     });
-    let response = backend
+    let request = backend
         .client
         .post(format!("{}api/sidecars", backend.base))
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|err| MutationError::Uncertain(err.to_string()))?;
-    let value = read_mutation_json(response).await?;
-    parse_sidecar(&value).ok_or_else(|| MutationError::Uncertain("Invalid SideCar response".into()))
+        .json(&payload);
+    save(request).await
 }
 
 pub async fn update(
@@ -283,46 +318,24 @@ pub async fn update(
         "insecure": input.insecure,
         "prefixMode": input.prefix_mode.as_str(),
     });
-    let response = backend
+    let request = backend
         .client
         .put(format!(
             "{}api/sidecars/{}",
             backend.base,
             encode_component(id)
         ))
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|err| MutationError::Uncertain(err.to_string()))?;
-    let value = read_mutation_json(response).await?;
-    parse_sidecar(&value).ok_or_else(|| MutationError::Uncertain("Invalid SideCar response".into()))
+        .json(&payload);
+    save(request).await
 }
 
 pub async fn delete(backend: &Backend, id: &str) -> std::result::Result<(), MutationError> {
-    let response = backend
-        .client
-        .delete(format!(
-            "{}api/sidecars/{}",
-            backend.base,
-            encode_component(id)
-        ))
-        .send()
-        .await
-        .map_err(|err| MutationError::Uncertain(err.to_string()))?;
-    let status = response.status();
-    if !status.is_success() {
-        let bytes = response.bytes().await.unwrap_or_default();
-        let message = extract_error(status, &bytes);
-        return if status.is_client_error() && status != reqwest::StatusCode::REQUEST_TIMEOUT {
-            Err(MutationError::Refused {
-                status: status.as_u16(),
-                message,
-            })
-        } else {
-            Err(MutationError::Uncertain(message))
-        };
-    }
-    Ok(())
+    let request = backend.client.delete(format!(
+        "{}api/sidecars/{}",
+        backend.base,
+        encode_component(id)
+    ));
+    send_mutation(request).await.map(|_| ())
 }
 
 #[cfg(test)]
@@ -362,6 +375,67 @@ mod tests {
         assert_eq!(parsed.status, SideCarStatus::Running);
         assert_eq!(parsed.direct_url(), "http://127.0.0.1:4000/");
         assert!(parse_sidecar(&json!({"id": "bad", "name": "Bad", "port": 0})).is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn audit_prefs_sidecar_invalid_port_keeps_valid_registration_visible() {
+        let response = json!({"sidecars": [
+            {"id":"bad","kind":"port","name":"Bad","port":65536,"insecure":true,
+             "prefixMode":"strip","status":"stopped","createdAt":"t","updatedAt":"t"},
+            {"id":"docs","kind":"port","name":"Docs","port":3000,"insecure":true,
+             "prefixMode":"strip","status":"running","createdAt":"t","updatedAt":"t"}
+        ]});
+        let items = crate::timeline::tests::http_probe(
+            vec![("GET /api/sidecars HTTP/1.1", None, response, false)],
+            async |backend, _| list(&backend).await,
+        )
+        .expect("one out-of-range port must not hide valid SideCars");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "docs");
+        assert_eq!(items[0].port, 3000);
+        assert!(items[0].status.is_running());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn refused_connection_allows_another_write_but_a_lost_reply_does_not() {
+        use tokio::{io::AsyncReadExt, net::TcpSocket};
+
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let socket = TcpSocket::new_v4().unwrap();
+                socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+                let addr = socket.local_addr().unwrap();
+                let backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+                let input = SideCarInput {
+                    name: "Docs".into(),
+                    port: 3000,
+                    insecure: false,
+                    prefix_mode: PrefixMode::Strip,
+                };
+                for error in [
+                    create(&backend, &input).await.unwrap_err(),
+                    update(&backend, "docs", &input).await.unwrap_err(),
+                    delete(&backend, "docs").await.unwrap_err(),
+                ] {
+                    assert!(error.is_definitive_refusal(), "{error:?}");
+                }
+
+                let listener = socket.listen(1).unwrap();
+                let peer = tokio::spawn(async move {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut method = [0; 6];
+                    stream.read_exact(&mut method).await.unwrap();
+                    assert_eq!(&method, b"DELETE");
+                });
+                let error = delete(&backend, "docs").await.unwrap_err();
+                peer.await.unwrap();
+                assert!(!error.is_definitive_refusal());
+            });
     }
 
     #[cfg(not(target_arch = "wasm32"))]

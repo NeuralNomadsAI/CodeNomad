@@ -311,12 +311,7 @@ impl Backend {
             return Ok(false);
         }
         let response = self
-            .client
-            .post(format!(
-                "{}api/workspaces/{}/session-cleanup/{session_id}",
-                self.base, project.id
-            ))
-            .send()
+            .send_blank_cleanup(project, session_id)
             .await
             .map_err(|err| BlankCleanupError::Unavailable(err.to_string()))?;
         let status = response.status();

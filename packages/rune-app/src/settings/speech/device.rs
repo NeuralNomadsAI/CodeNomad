@@ -148,7 +148,25 @@ impl DeviceSpeech {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn can_change(&self) -> bool {
-        self.loaded && !self.busy() && !self.read_failed
+        // An unknown engine still has a valid revision for an explicit replacement.
+        self.loaded && !self.busy() && (!self.read_failed || !self.revision.is_empty())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn can_select(&self, engine: DeviceEngine) -> bool {
+        self.can_change()
+            && (self.read_failed || self.engine != engine)
+            && (engine != DeviceEngine::Hex || self.hex_ready)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_preference(&mut self, pref: Option<ChoicePreference>) {
+        let engine = pref.as_ref().and_then(|p| p.engine);
+        self.read_failed = engine.is_none();
+        if let Some(engine) = engine {
+            self.engine = engine;
+        }
+        self.revision = pref.map(|p| p.revision).unwrap_or_default();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -223,7 +241,6 @@ impl DeviceSpeech {
             return false;
         }
         self.reading = true;
-        self.read_failed = false;
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
         let wake = wake.clone();
@@ -266,20 +283,7 @@ impl DeviceSpeech {
                     self.loaded = true;
                     self.hex_ready = matches!(hex, HexCapabilitiesState::Ready);
                     self.hex_state = Some(hex);
-                    match pref {
-                        Ok(pref) => {
-                            if let Some(engine) = pref.engine {
-                                self.read_failed = false;
-                                self.engine = engine;
-                            } else {
-                                self.read_failed = true;
-                            }
-                            self.revision = pref.revision;
-                        }
-                        Err(()) => {
-                            self.read_failed = true;
-                        }
-                    }
+                    self.apply_preference(pref.ok());
                     self.sync_route_cache();
                     changed = true;
                 }
@@ -296,15 +300,11 @@ impl DeviceSpeech {
                         Ok(new_revision) => {
                             self.engine = engine;
                             self.revision = new_revision;
+                            self.read_failed = false;
                             self.save_failed = false;
                         }
                         Err(refreshed) => {
-                            if let Some(pref) = refreshed {
-                                if let Some(current) = pref.engine {
-                                    self.engine = current;
-                                }
-                                self.revision = pref.revision;
-                            }
+                            self.apply_preference(refreshed);
                             self.save_failed = true;
                         }
                     }
@@ -404,10 +404,7 @@ impl DeviceSpeech {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn select(&mut self, engine: DeviceEngine, wake: &Waker) {
-        if self.engine == engine || self.selecting || self.prepare_phase.is_some() {
-            return;
-        }
-        if engine == DeviceEngine::Hex && !self.hex_ready {
+        if !self.can_select(engine) {
             return;
         }
         self.save_failed = false;
@@ -535,48 +532,43 @@ fn reconcile_hex_service(engine: Option<DeviceEngine>) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn user_data_base() -> Option<PathBuf> {
-    if cfg!(windows) {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("USERPROFILE")
-                    .map(PathBuf::from)
-                    .map(|home| home.join("AppData").join("Roaming"))
-            })
-            .map(|dir| dir.join("CodeNomad"))
-    } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|home| home.join("Library/Application Support/CodeNomad"))
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .map(|home| home.join(".config"))
-            })
-            .map(|dir| dir.join("CodeNomad"))
-    }
-}
+use platform::speech::hex::manifest::default_hex_cache_root as hex_cache_root;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use platform::speech::hex::manifest::desktop_user_data_base as user_data_base;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn choice_file_path() -> Option<PathBuf> {
     Some(user_data_base()?.join("device-speech").join("choice.json"))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn hex_cache_root() -> Option<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map(|dir| dir.join("CodeNomad"))
-            .or_else(user_data_base)?
-    } else {
-        user_data_base()?
-    };
-    Some(base.join("device-speech"))
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+#[test]
+fn dictation_paths_require_a_usable_root() {
+    const CHILD: &str = "CODENOMAD_TEST_EMPTY_SPEECH_ROOTS";
+    if std::env::var_os(CHILD).is_some() {
+        assert_eq!((choice_file_path(), hex_cache_root()), (None, None));
+        return;
+    }
+
+    // Isolate the environment from parallel tests.
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut child, 0x0800_0000);
+    let result = child
+        .arg("dictation_paths_require_a_usable_root")
+        .env(CHILD, "1")
+        .env("APPDATA", "")
+        .env("LOCALAPPDATA", "")
+        .env("USERPROFILE", "")
+        .env("HOME", "")
+        .env("XDG_CONFIG_HOME", "relative")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -882,6 +874,66 @@ fn has_ready_receipt(root: &Path) -> bool {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[cfg(not(mobile))]
+    #[test]
+    fn audit_prefs_voice_unknown_saved_engine_can_be_replaced_explicitly() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("choice.json");
+        let choice = serde_json::json!({
+            "version": 1, "engine": "retired", "revision": generate_uuid_v4()
+        });
+        fs::write(&path, choice.to_string()).unwrap();
+        let (tx, rx) = bounded(1);
+        let mut device = DeviceSpeech {
+            reading: true,
+            flight: Some(rx),
+            ..Default::default()
+        };
+        tx.try_send(DeviceReply::Loaded {
+            pref: read_choice_preference(&path).map_err(|_| ()),
+            hex: HexCapabilitiesState::Unavailable,
+        })
+        .unwrap();
+        let wake: Waker = std::sync::Arc::new(|| {});
+        device.poll(&wake, false);
+        assert!(
+            device.can_change(),
+            "the engine picker is disabled even for API"
+        );
+        assert!(device.read_failed);
+        assert!(device.can_select(DeviceEngine::Api));
+        write_choice_preference(&path, DeviceEngine::Api, &device.revision).unwrap();
+        assert_eq!(
+            read_choice_preference(&path).unwrap().engine,
+            Some(DeviceEngine::Api)
+        );
+    }
+
+    #[cfg(not(mobile))]
+    #[test]
+    fn audit_prefs_voice_hex_resume_discloses_bytes_for_a_discarded_full_partial() {
+        use platform::speech::hex::manifest::{HEX_VERSION, SILERO_VAD, current_platform_tag};
+        if current_platform_tag().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let models = dir.path().join(format!("hex-{HEX_VERSION}/models"));
+        fs::create_dir_all(&models).unwrap();
+        File::create(models.join(format!("{}.part", SILERO_VAD.filename)))
+            .unwrap()
+            .set_len(SILERO_VAD.bytes)
+            .unwrap();
+        let HexCapabilitiesState::NeedsPreparation(plan) = inspect_capabilities(dir.path()) else {
+            panic!("expected an activation plan");
+        };
+        let vad = plan
+            .missing
+            .iter()
+            .find(|p| p.component == platform::speech::hex::prepare::HexComponent::Vad)
+            .unwrap();
+        assert_eq!(vad.download_bytes, SILERO_VAD.bytes);
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

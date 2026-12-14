@@ -20,6 +20,90 @@ mod diagnostics;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod update_tests;
 
+#[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
+mod connected_tests {
+    use super::*;
+    use crate::backend::Backend;
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    struct Harness {
+        info: Info,
+        prefs: Rc<RefCell<Preferences>>,
+    }
+
+    fn checked(base: &str, local: Value) -> Harness {
+        let mut prefs = Preferences::default();
+        prefs.backend = Some(Backend::unauthenticated(base).unwrap());
+        let mut info = Info {
+            simulate_install: true,
+            ..Info::default()
+        };
+        info.fixture_meta(
+            &prefs,
+            json!({"localRequest": local, "updateFeed": "stable"}),
+        );
+        let offer = platform::updater::fixture_offer("2.0.0", UpdateFeed::Stable);
+        let (send, reply) = bounded(1);
+        info.updater_checked_feed = Some(offer.feed);
+        info.updater_check = Some(reply);
+        send.try_send(CheckResult::Available(offer)).unwrap();
+        let wake: Waker = std::sync::Arc::new(|| {});
+        assert!(info.poll_desktop_updater(&wake, None::<fn(_) -> _>, prefs.backend.as_ref()));
+        Harness {
+            info,
+            prefs: Rc::new(RefCell::new(prefs)),
+        }
+    }
+
+    #[test]
+    fn connected_remote_info_offers_download_only() {
+        for (base, local, install) in [
+            ("http://127.0.0.1:9/", json!(true), true),
+            ("https://remote.invalid/", json!(true), false),
+            ("http://127.0.0.1:9/", json!(false), false),
+            ("http://127.0.0.1:9/", json!("true"), false),
+        ] {
+            let mut rt = Runtime::new(
+                checked(base, local.clone()),
+                |s: &Harness, _| {
+                    s.info.view(
+                        &s.prefs,
+                        &mut Vec::new(),
+                        |s: &mut Harness| Some(&mut s.info),
+                        None,
+                    )
+                },
+                (1000.0, 1400.0),
+                Env::new(false, 1.0),
+            );
+            rt.frame(0.0);
+            let tree = rt.accessibility_json().to_string();
+            assert!(tree.contains("2.0.0"));
+            assert_eq!(
+                tree.contains(t("settings.info.updates.download")),
+                !install,
+                "{base} localRequest={local}"
+            );
+            assert_eq!(
+                tree.contains(t("releases.desktop.install")),
+                install,
+                "{base} localRequest={local}"
+            );
+        }
+    }
+
+    #[test]
+    fn connected_remote_info_rejects_pending_install() {
+        let Harness { mut info, prefs } = checked("http://127.0.0.1:9/", json!(true));
+        info.install_requested = true;
+        info.value.as_mut().unwrap()["localRequest"] = json!(false);
+        let wake: Waker = std::sync::Arc::new(|| {});
+        info.poll_desktop_updater(&wake, None::<fn(_) -> _>, prefs.borrow().backend.as_ref());
+        assert!(!info.install_requested && info.updater_install.is_none());
+    }
+}
+
 const FEEDS: [&str; 3] = ["stable", "preview", "alpha"];
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -64,6 +148,8 @@ pub(super) struct Info {
     updater_trigger: bool,
     #[cfg(not(target_arch = "wasm32"))]
     install_requested: bool,
+    #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
+    simulate_install: bool,
     #[cfg(mobile)]
     apk_open: Option<(String, Receiver<Result<bool, String>>)>,
     #[cfg(any(target_arch = "wasm32", mobile, test))]
@@ -283,8 +369,10 @@ impl Info {
             && same_feed
             && let Some(DesktopRelease::Available(offer)) = &self.updater_release
             && offer.installable.is_some()
-            && platform::updater::in_place_ready()
+            && self.install_ready(backend, meta)
         {
+            #[cfg(all(test, not(mobile)))]
+            assert!(!self.simulate_install, "attempted a real install in a test");
             self.updater_install = platform::updater::install_and_restart_async(
                 offer.clone(),
                 backend.cloned(),
@@ -324,6 +412,21 @@ impl Info {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn install_ready(&self, backend: Option<&crate::backend::Backend>, meta: &Value) -> bool {
+        let local = meta.get("localRequest").map(|v| v.as_bool() == Some(true));
+        if backend.is_some_and(|b| {
+            !platform::updater::install_source_allowed(&b.base, b.client.relayed(), local)
+        }) {
+            return false;
+        }
+        #[cfg(all(test, not(mobile)))]
+        if self.simulate_install {
+            return true;
+        }
+        platform::updater::in_place_ready()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn can_check_feed(&self, meta: &Value) -> bool {
         meta.is_object() || cfg!(mobile) && self.owner.is_none()
     }
@@ -356,7 +459,7 @@ impl Info {
                     return (
                         Some(&offer.version),
                         Some(offer.download_url().to_owned()),
-                        offer.installable.is_some() && platform::updater::in_place_ready(),
+                        offer.installable.is_some(),
                     );
                 }
                 _ => {}
@@ -489,19 +592,15 @@ impl Info {
         let busy = self.flight.is_some() || prefs.update_feed_pending() || updater_busy;
         let (latest, download_link, can_install) = self.update_release(value);
         #[cfg(not(target_arch = "wasm32"))]
+        let can_install = can_install && self.install_ready(prefs.backend.as_ref(), value);
+        #[cfg(not(target_arch = "wasm32"))]
         let desktop_status = self
             .updater_status
             .as_ref()
             .filter(|_| self.check_matches(value) || self.updater_install.is_some());
         let version =
             value_text(&value["serverVersion"]).or_else(|| value_text(&value["ui"]["version"]));
-        let ui = value_text(&value["ui"]["version"]);
-        #[cfg(not(target_arch = "wasm32"))]
-        let ui = if cfg!(mobile) {
-            Some(platform::updater::current_app_version())
-        } else {
-            ui.or_else(|| Some(platform::updater::current_app_version()))
-        };
+        let ui = ui_version(value);
         let ui_source = value_text(&value["ui"]["source"]).filter(|source| *source != "missing");
         let client = platform::diagnostics::Client::snapshot();
         let mut about_rows = vec![row("settings.info.version.app", version)];
@@ -766,6 +865,15 @@ fn value_text(value: &Value) -> Option<&str> {
     value.as_str().filter(|value| {
         !value.is_empty() && value.len() <= 4096 && !value.contains(char::is_control)
     })
+}
+
+fn ui_version(meta: &Value) -> Option<&str> {
+    let version = value_text(&meta["ui"]["version"]);
+    #[cfg(not(target_arch = "wasm32"))]
+    let version = version
+        .filter(|_| !cfg!(mobile))
+        .or_else(|| Some(platform::updater::current_app_version()));
+    version
 }
 
 fn has_reported_feed(meta: &Value) -> bool {

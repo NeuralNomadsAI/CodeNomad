@@ -1,4 +1,5 @@
 use super::*;
+use codenomad_client::git::Status;
 
 impl Ui {
     pub(crate) fn poll(&mut self, now: f64) -> bool {
@@ -61,10 +62,14 @@ impl Ui {
                 self.worktrees_fresh_inflight = false;
                 let previous = self.tree().cloned();
                 let repository = self.repository();
-                self.inventory = Some(inventory);
+                let first = self.inventory.replace(inventory).is_none();
                 self.inventory_revision = self.inventory_revision.wrapping_add(1);
                 if self.session_checkout_removed() {
                     self.close_preview();
+                }
+                // Resolving the initial checkout keeps the live draft and its edit scope.
+                if first && self.tree().is_some() {
+                    return;
                 }
                 if self.tree().is_none() {
                     // The conversation's placement is not a request to browse the root.
@@ -88,25 +93,24 @@ impl Ui {
                     self.invalidate_checkout_content();
                 }
             }
-            Value::Changes(mut statuses, revision, index_revision) => {
+            Value::TruncatedChanges(statuses) => {
+                self.index_checked = None;
+                self.pending_discard = None;
+                self.display_changes(statuses, true);
+            }
+            Value::Changes(statuses, revision, index_revision) => {
                 // Keep Changes readable while generated files keep arriving. An
                 // older display snapshot grants neither a write nor reader adoption.
                 let fresh = !self.requests.slot(lane).dirty && self.passive_due.is_none();
-                if let Some(collation) = &self.collation {
-                    statuses.sort_by(|a, b| {
-                        collation
-                            .compare(&a.path, &b.path)
-                            .unwrap_or_else(|_| a.path.cmp(&b.path))
-                    });
-                }
-                self.changes.replace(statuses, self.hide_whitespace);
+                self.display_changes(statuses, false);
                 if self.pending_discard.is_some() && !self.pending_discard_matches_current() {
                     self.pending_discard = None;
                 }
-                if index_revision == self.index_revision {
-                    self.index_checked = Some(index_revision);
-                }
-                if fresh && revision.is_none_or(|revision| self.preview_revision == revision) {
+                self.index_checked = Some(index_revision);
+                if fresh
+                    && index_revision == self.index_revision
+                    && revision.is_none_or(|revision| self.preview_revision == revision)
+                {
                     self.reconcile_preview();
                 }
             }
@@ -172,6 +176,18 @@ impl Ui {
                 }
             }
         }
+    }
+
+    fn display_changes(&mut self, mut statuses: Vec<Status>, truncated: bool) {
+        if let Some(collation) = &self.collation {
+            statuses.sort_by(|a, b| {
+                collation
+                    .compare(&a.path, &b.path)
+                    .unwrap_or_else(|_| a.path.cmp(&b.path))
+            });
+        }
+        self.changes.truncated = truncated;
+        self.changes.replace(statuses, self.hide_whitespace);
     }
 
     pub(super) fn settle_mutation(

@@ -1,6 +1,9 @@
 //! Publish a cleanup witness in the shared election directory. Rune's private cohort has
 //! no owner there, so Electron and Tauri never include it in state ownership or recovery.
-use super::{active, selection::nonce};
+use super::{
+    ProfileStatus, active, linked, lock_status, non_linked_dir, parse_scope_dir_name,
+    selection::nonce,
+};
 use serde_json::json;
 use std::{
     fs::{self, OpenOptions},
@@ -31,6 +34,66 @@ pub(super) fn rune_witness(name: &str) -> bool {
 
 pub(super) fn lock_path(root: &Path, leaf: &str) -> PathBuf {
     root.join(format!("{leaf}.profile.lock"))
+}
+
+// The gate must exist before the first registry transaction and survive profile deletion.
+// Keep it separate from the profile.lock marker that identifies local (not remote) state.
+fn gate_path(directory: &Path) -> PathBuf {
+    directory.with_added_extension("windows.lock")
+}
+
+pub(crate) fn opening_window(directory: &Path) -> io::Result<Option<crate::host::AttachHold>> {
+    let name = directory.file_name().and_then(|name| name.to_str());
+    if !directory.is_absolute() || name.and_then(parse_scope_dir_name).is_none() {
+        return Ok(None);
+    }
+    crate::host::hold_attached(&gate_path(directory)).map(Some)
+}
+
+fn deletion_guard(directory: &Path) -> Result<fs::File, ProfileStatus> {
+    use ProfileStatus::{InUse, Unknown};
+    let root = directory.parent().ok_or(Unknown)?;
+    for parent in [root.parent().ok_or(Unknown)?, root] {
+        fs::create_dir_all(parent).map_err(|_| Unknown)?;
+        if !non_linked_dir(parent) {
+            return Err(Unknown);
+        }
+    }
+    let path = gate_path(directory);
+    let create = match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        Ok(meta) if meta.is_file() && !linked(&meta) => false,
+        _ => return Err(Unknown),
+    };
+    let guard = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(create)
+        .open(path)
+        .map_err(|_| Unknown)?;
+    guard.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => InUse,
+        fs::TryLockError::Error(_) => Unknown,
+    })?;
+    Ok(guard)
+}
+
+pub(super) fn idle_windows(
+    directory: &Path,
+    deleting: bool,
+) -> Result<Option<fs::File>, ProfileStatus> {
+    use ProfileStatus::{Available, Unknown};
+    let guard = deleting.then(|| deletion_guard(directory)).transpose()?;
+    match fs::symlink_metadata(directory) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(guard),
+        Ok(meta) if meta.is_dir() && !linked(&meta) => {}
+        _ => return Err(Unknown),
+    }
+    let live = directory.join("windows-live.lock");
+    match lock_status(crate::host::presence_in_use(&live)) {
+        Available => Ok(guard),
+        status => Err(status),
+    }
 }
 
 pub(crate) fn start() {

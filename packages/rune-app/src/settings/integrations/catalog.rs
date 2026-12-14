@@ -88,9 +88,15 @@ pub(crate) fn catalog_body<S: 'static>(
         .filter(|entry| entry.installable())
         .peekable();
     if entries.peek().is_none() {
+        let label = if snapshot.integrations.iter().any(|entry| entry.ambiguous) {
+            "integrations.state.nonConforming"
+        } else {
+            "integrations.catalog.allInstalled"
+        };
         return list.child(
-            text(t("integrations.catalog.allInstalled"))
+            text(t(label))
                 .text_role(TextRole::Small)
+                .wrap()
                 .role("status"),
         );
     }

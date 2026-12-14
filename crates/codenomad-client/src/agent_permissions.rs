@@ -36,21 +36,41 @@ pub(crate) fn truncate_utf8(value: &str, max_bytes: usize) -> (&str, bool) {
     }
 }
 
+#[derive(Default)]
+pub struct PermissionList {
+    pub rows: Vec<Permission>,
+    /// Omitted requests may still be pending; only the returned rows are confirmed.
+    pub truncated: bool,
+}
+
+impl IntoIterator for PermissionList {
+    type Item = Permission;
+    type IntoIter = std::vec::IntoIter<Permission>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.into_iter()
+    }
+}
+
 pub(crate) fn parse_value(value: &Value, session: &str) -> Result<Vec<Permission>> {
     PermissionsSeed {
         session: Some(session),
     }
     .deserialize(value)
+    .map(|list| list.rows)
     .map_err(Into::into)
 }
 
-pub(crate) fn parse_array_any(value: &Value) -> Result<Vec<Permission>> {
+pub(crate) fn parse_external(value: &mut Value, active_session: &str) -> Result<PermissionList> {
+    // The active queue has its own read and must not consume the external row or diff budgets.
+    let rows = value.as_array_mut().ok_or("invalid pending permissions")?;
+    rows.retain(|row| row["sessionID"] != active_session);
     PermissionListSeed { session: None }
-        .deserialize(value)
+        .deserialize(&*value)
         .map_err(Into::into)
 }
 
-pub(crate) fn parse_slice(bytes: &[u8], session: &str) -> Result<Vec<Permission>> {
+fn parse_slice(bytes: &[u8], session: &str) -> Result<PermissionList> {
     let mut de = serde_json::Deserializer::from_slice(bytes);
     let out = PermissionsSeed {
         session: Some(session),
@@ -61,7 +81,7 @@ pub(crate) fn parse_slice(bytes: &[u8], session: &str) -> Result<Vec<Permission>
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn parse_reader<R: std::io::Read>(reader: R, session: &str) -> Result<Vec<Permission>> {
+fn parse_reader<R: std::io::Read>(reader: R, session: &str) -> Result<PermissionList> {
     let mut de =
         serde_json::Deserializer::from_reader(std::io::BufReader::with_capacity(16 * 1024, reader));
     let out = PermissionsSeed {
@@ -72,7 +92,7 @@ fn parse_reader<R: std::io::Read>(reader: R, session: &str) -> Result<Vec<Permis
     Ok(out)
 }
 
-pub(crate) async fn read_permissions(response: Response, session: &str) -> Result<Vec<Permission>> {
+pub(crate) async fn read_permissions(response: Response, session: &str) -> Result<PermissionList> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         read_permissions_with_limits(response, session, INLINE_BYTES, STREAM_MAX_BYTES).await
@@ -88,7 +108,7 @@ async fn read_permissions_buffered(
     response: Response,
     session: &str,
     max_bytes: usize,
-) -> Result<Vec<Permission>> {
+) -> Result<PermissionList> {
     parse_slice(&read_body(response, max_bytes).await?, session)
 }
 
@@ -128,7 +148,7 @@ pub(crate) async fn read_permissions_with_limits(
     session: &str,
     inline_limit: usize,
     max_bytes: usize,
-) -> Result<Vec<Permission>> {
+) -> Result<PermissionList> {
     let mut buf = Vec::new();
     let mut chunks = response.bytes_stream();
     let overflow = loop {
@@ -239,7 +259,7 @@ struct PermissionsSeed<'a> {
 }
 
 impl<'de, 'a> DeserializeSeed<'de> for PermissionsSeed<'a> {
-    type Value = Vec<Permission>;
+    type Value = PermissionList;
 
     fn deserialize<D: Deserializer<'de>>(
         self,
@@ -256,7 +276,7 @@ struct EnvelopeVisitor<'a> {
 }
 
 impl<'de, 'a> Visitor<'de> for EnvelopeVisitor<'a> {
-    type Value = Vec<Permission>;
+    type Value = PermissionList;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("pending permissions envelope")
@@ -266,7 +286,7 @@ impl<'de, 'a> Visitor<'de> for EnvelopeVisitor<'a> {
         self,
         mut map: A,
     ) -> std::result::Result<Self::Value, A::Error> {
-        let mut data: Option<Vec<Permission>> = None;
+        let mut data = None;
         while let Some(key) = map.next_key::<String>()? {
             if key == "data" {
                 data = Some(map.next_value_seed(PermissionListSeed {
@@ -285,7 +305,7 @@ struct PermissionListSeed<'a> {
 }
 
 impl<'de, 'a> DeserializeSeed<'de> for PermissionListSeed<'a> {
-    type Value = Vec<Permission>;
+    type Value = PermissionList;
 
     fn deserialize<D: Deserializer<'de>>(
         self,
@@ -302,7 +322,7 @@ struct PermissionListVisitor<'a> {
 }
 
 impl<'de, 'a> Visitor<'de> for PermissionListVisitor<'a> {
-    type Value = Vec<Permission>;
+    type Value = PermissionList;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("pending permissions array")
@@ -313,6 +333,7 @@ impl<'de, 'a> Visitor<'de> for PermissionListVisitor<'a> {
         mut seq: A,
     ) -> std::result::Result<Self::Value, A::Error> {
         let mut out: Vec<Permission> = Vec::new();
+        let mut truncated = false;
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut diff_budget = MAX_RETAINED_DIFF_BYTES;
         while let Some(outcome) = seq.next_element_seed(PermissionRowSeed {
@@ -325,14 +346,13 @@ impl<'de, 'a> Visitor<'de> for PermissionListVisitor<'a> {
                 RowOutcome::IdOnly(id) => {
                     if let Some(&existing) = seen.get(&id) {
                         out[existing].supported = false;
+                    } else {
+                        truncated = true;
                     }
                 }
                 RowOutcome::Entry(permission) => {
                     if let Some(&existing) = seen.get(&permission.id) {
                         out[existing].supported = false;
-                        continue;
-                    }
-                    if out.len() >= MAX_PERMISSIONS {
                         continue;
                     }
                     if let Some(PermissionDiff::Source { text, .. }) = &permission.diff {
@@ -343,7 +363,10 @@ impl<'de, 'a> Visitor<'de> for PermissionListVisitor<'a> {
                 }
             }
         }
-        Ok(out)
+        Ok(PermissionList {
+            rows: out,
+            truncated,
+        })
     }
 }
 
@@ -969,7 +992,7 @@ fn native_file_patches_keep_single_file_identity_and_all_multi_file_source() {
         {"sessionID":"s","id":"p1","action":"edit","resources":[],"metadata":{"files":[{"file":"a.rs","patch":"+one\n"}]}},
         {"sessionID":"s","id":"p2","action":"edit","resources":[],"metadata":{"files":[{"file":"a.rs","patch":"+one\n"},{"file":"b.rs","patch":"+two\n"}]}}
     ]}"#;
-    let permissions = parse_slice(rows, "s").unwrap();
+    let permissions = parse_slice(rows, "s").unwrap().rows;
     assert_eq!(
         permissions[0].diff,
         Some(PermissionDiff::Source {
@@ -993,7 +1016,7 @@ fn malformed_patch_unicode_keeps_the_request_and_its_siblings_visible() {
         {"sessionID":"s","id":"p2","action":"edit","resources":[],"metadata":{"diff":"+ok","path":"\uDC00"}},
         {"sessionID":"s","id":"p3","action":"edit","resources":[],"metadata":{"diff":"+valid"}}
     ]}"#;
-    let permissions = parse_slice(rows, "s").unwrap();
+    let permissions = parse_slice(rows, "s").unwrap().rows;
     assert_eq!(permissions.len(), 3);
     for row in &permissions[..2] {
         assert_eq!(row.diff, Some(PermissionDiff::Unavailable));

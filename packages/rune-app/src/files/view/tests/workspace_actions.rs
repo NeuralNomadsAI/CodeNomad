@@ -1,5 +1,107 @@
 use super::*;
 
+fn git_file_rows(http: &http::Http, directory: &str, name: &str) -> Runtime<State> {
+    let mut ui = http.ui(Store::default(), "linked-worktree");
+    ui.browse(directory.into());
+    ui.panel = true;
+    ui.tree.activate(true);
+    let read = ui.tree.take_refresh().pop().unwrap();
+    let entries = [name, ".gitignore"].map(|name| Entry {
+        path: name.into(),
+        name: name.into(),
+        kind: EntryKind::File,
+        absolute_path: None,
+        directory_identity: None,
+        size: None,
+        modified_at: None,
+    });
+    assert!(ui.tree.complete(read, Ok(entries.to_vec()), Ok));
+    shell_runtime(ui)
+}
+
+fn preview_enabled(rt: &Runtime<State>, name: &str) -> bool {
+    let key = format!("workspace-actions:{name}:pinned:preview");
+    rt.accessibility_tree()
+        .nodes
+        .into_iter()
+        .any(|(_, node)| node.author_id() == Some(key.as_str()) && !node.is_disabled())
+}
+
+#[test]
+fn linked_worktree_git_file_has_no_enabled_preview() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let rt = git_file_rows(&http, "/private", ".git");
+        assert!(preview_enabled(&rt, ".gitignore"));
+        assert!(!preview_enabled(&rt, ".git"));
+    });
+}
+
+#[test]
+fn app_review_git_file_preview_uses_server_directory_case() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        for (directory, allowed) in [(r"D:\repo", false), ("/private", true)] {
+            let mut rt = git_file_rows(&http, directory, ".GIT");
+            assert!(preview_enabled(&rt, ".gitignore"), "{directory}");
+            assert_eq!(preview_enabled(&rt, ".GIT"), allowed, "{directory}");
+            let ui = rt.state.files.as_mut().unwrap();
+            assert_eq!(ui.toggle_preview(directory, ".git"), None);
+            let result = ui.toggle_preview(directory, ".GIT");
+            assert_eq!(result, allowed.then_some(true));
+            let opened = ui.reader.target().map(|target| target.path.as_str());
+            assert_eq!(opened, allowed.then_some(".GIT"));
+        }
+    });
+}
+
+async fn attest_platform(http: &http::Http, platform: &str) {
+    let backend = http.backend.clone();
+    let attest = tokio::spawn(async move { backend.attest_server().await });
+    let meta = http.accept().await;
+    assert!(meta.header.starts_with("GET /api/meta "));
+    meta.reply(
+        200,
+        serde_json::json!({
+            "apiContract": 1,
+            "serverId": "installation",
+            "capabilities": ["workspace-files"],
+            "system": {"platform": platform}
+        }),
+    )
+    .await;
+    assert_eq!(http::wait(attest).await.unwrap().unwrap(), "installation");
+}
+
+#[test]
+fn app_delta_git_preview_distinguishes_attested_macos_and_linux() {
+    crate::platform::block_on(async {
+        for (platform, allowed) in [("linux", true), ("macos", false)] {
+            let http = http::Http::new().await;
+            attest_platform(&http, platform).await;
+            let mut rt = git_file_rows(&http, "/private", ".GIT");
+            assert!(preview_enabled(&rt, ".gitignore"), "{platform}");
+            assert_eq!(preview_enabled(&rt, ".GIT"), allowed, "{platform}");
+            let ui = rt.state.files.as_mut().unwrap();
+            let opened = ui.toggle_preview("/private", ".GIT");
+            assert_eq!(opened, allowed.then_some(true), "{platform}");
+        }
+    });
+}
+
+#[test]
+fn app_delta_git_preview_rechecks_platform_on_the_existing_tree() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut ui = http.ui(Store::default(), "linked-worktree");
+        attest_platform(&http, "macos").await;
+        assert_eq!(ui.toggle_preview("/private", ".GIT"), None);
+        attest_platform(&http, "linux").await;
+        assert_eq!(ui.toggle_preview("/private", ".GIT"), Some(true));
+        assert_eq!(ui.toggle_preview("/private", ".git"), None);
+    });
+}
+
 #[test]
 fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
     crate::platform::block_on(async {

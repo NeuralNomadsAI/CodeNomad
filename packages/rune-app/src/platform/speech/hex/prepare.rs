@@ -210,8 +210,11 @@ fn inspect_parts(root: &Path) -> Option<(PathBuf, PathBuf, ArtifactSpec, Vec<Par
         };
         let download_bytes = if ready || file_meta.is_some_and(|m| m.len() == spec.bytes) {
             0
+        } else if offset >= spec.bytes {
+            // prepare_existing_parts discards full-size partials before downloading.
+            spec.bytes
         } else {
-            spec.bytes.saturating_sub(offset)
+            spec.bytes - offset
         };
         parts.push(PartInspection {
             component,

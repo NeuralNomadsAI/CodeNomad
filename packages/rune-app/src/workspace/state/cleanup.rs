@@ -26,18 +26,23 @@ pub(super) fn session_protected_in_workspace(s: &State, ui: &Ui, session_id: &st
     {
         return true;
     }
-    for closed in &ui.closed {
-        if closed
+    ui.closed
+        .iter()
+        .any(|saved| saved_protects_session(saved, session_id))
+}
+
+fn saved_protects_session(saved: &super::Workspace, session_id: &str) -> bool {
+    saved
+        .view
+        .pending_commands
+        .values()
+        .any(|command| command.session == session_id)
+        || saved
             .drafts
             .get(session_id)
             .is_some_and(|text| !text.is_empty())
-            || closed.attachment_drafts.contains(session_id)
-            || closed.attachment_parts.contains_key(session_id)
-        {
-            return true;
-        }
-    }
-    false
+        || saved.attachment_drafts.contains(session_id)
+        || saved.attachment_parts.contains_key(session_id)
 }
 
 /// Local safety check for manual blank-session cleanup.
@@ -175,15 +180,7 @@ fn entry_protects_session(ui: &super::Ui, entry: &super::Entry, session_id: &str
         }
         if ui.has_closed_unconfirmed_for(saved, session_id)
             || saved.view.pending_prompts.contains_key(session_id)
-        {
-            return true;
-        }
-        if saved
-            .drafts
-            .get(session_id)
-            .is_some_and(|text| !text.is_empty())
-            || saved.attachment_drafts.contains(session_id)
-            || saved.attachment_parts.contains_key(session_id)
+            || saved_protects_session(saved, session_id)
         {
             return true;
         }

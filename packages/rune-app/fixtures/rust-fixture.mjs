@@ -11,6 +11,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {responseFor,textStream} from './fixture-response.mjs'
 import {privateEnvironment} from './private-profile.mjs'
 import {FixtureStore} from './fixture-store.mjs'
+import {waitForRustOrigin} from './fixture-origin.mjs'
 import {requireTestSupport,clientBinary,serverBinary} from './fixture-binaries.mjs'
 requireTestSupport()
 const here = path.resolve(import.meta.dirname,'..')
@@ -116,19 +117,17 @@ const upstream = fixtureEndpoint(async(req,res)=>{
     res.writeHead(204);res.end();return
   }
   if(url.pathname===`/api/session/${session}/prompt`) {
-    assert.equal(req.method,'POST');assert.equal(typeof JSON.parse(raw).text,'string')
+    const input=JSON.parse(raw)
+    assert.equal(req.method,'POST');assert.equal(typeof input.text,'string')
     assert(upstreamStreams.size>0,'Rust bridge connected')
     const emit=(type,data)=>{for(const stream of upstreamStreams)stream.write(`data: ${JSON.stringify({id:randomUUID(),type,
       created:Date.now(),location:{directory},data:{sessionID:session,...data}})}\n\n`)}
     if(linked) {
-      const input = JSON.parse(raw)
       assert.equal(input.text,historyText)
-      const row = store.append('user',input.text)
-      row.id = input.id
-      return json({data:{id:input.id,sessionID:session,type:'user',payload:{text:input.text}}})
+      const row=store.appendPrompt(input)
+      return json({data:{id:row.id,sessionID:session,type:'user',payload:{text:input.text}}})
     }
     if(attachments) {
-      const input=JSON.parse(raw)
       assert.equal(input.text,'./sample.txt')
       assert.equal(input.files.length,5)
       assert.equal(input.files[0].name,'sample.txt')
@@ -138,22 +137,22 @@ const upstream = fixtureEndpoint(async(req,res)=>{
       })))
       assert.deepEqual(input.files[4],{name:'clipboard.png',uri:`data:image/png;base64,${capture.toString('base64')}`})
       attachmentPrompts++
-      const row=store.append('user',input.text);row.id=input.id
+      const row=store.appendPrompt(input)
       row.files=input.files.map(({name},index)=>({
         name,mime:index===4?'image/png':'text/plain',source:{type:'deferred',sha256:sha(index===4?capture:bytes)}
       }))
-      const receipt={id:input.id,sessionID:session,type:'user',payload:{text:input.text,files:row.files}}
+      const receipt={id:row.id,sessionID:session,type:'user',payload:{text:input.text,files:row.files}}
       emit('session.inbox.enqueued',{item:receipt})
       emit('session.inbox.delivered',{item:receipt})
       return json({data:receipt})
     }
     const currentTurn=++turn
     const replyID=`reply-native-${currentTurn}`
-    const response=responseFor(currentTurn,JSON.parse(raw).text)
-    store.append('user',JSON.parse(raw).text)
-    const stored=store.append('assistant','',false);stored.id=replyID
+    const user=store.appendPrompt(input)
+    const response=responseFor(currentTurn,user.text)
+    const stored=store.append('assistant','',false,replyID)
     emit('session.step.started',{assistantMessageID:replyID,agent:'fixture',model:{providerID:'fixture',id:'fixture'}})
-    json({data:{id:`inbox-synthetic-${currentTurn}`}})
+    json({data:{id:user.id}})
     const text=textStream(stored,emit)
     for(const character of response){text.append(character);await new Promise(r=>setTimeout(r,15))}
     text.close();stored.time.completed=Date.now()
@@ -169,15 +168,11 @@ Object.assign(env,{CNRS_SERVER_PASSWORD:backendPassword,CNRS_FIXTURE_URL:`http:/
 const server=spawnRustFixtureChild(serverBinary,
   [path.dirname(project),path.join(profile,'identity.json'),'0','synthetic-only'],{cwd:profile,env,windowsHide:true,stdio:['pipe','pipe','pipe']})
 const serverClosed=new Promise(r=>server.once('close',r))
-let log='',stdoutLog='';server.stdout.on('data',d=>{stdoutLog+=d;log+=d});server.stderr.on('data',d=>log+=d)
+let log='';server.stdout.on('data',d=>log+=d);server.stderr.on('data',d=>log+=d)
 let child,childClosed,rustFetch,rustRelay
 let result=1
 try {
-  let origin
-  for(const end=Date.now()+20000;!origin;){
-    assert(Date.now()<end && server.exitCode===null,`Rust startup: ${log}`)
-    origin=stdoutLog.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];if(!origin)await new Promise(r=>setTimeout(r,100))
-  }
+  const origin=await waitForRustOrigin(server)
   const serverPid=await fixtureChildPid(server)
   assert(Number.isSafeInteger(serverPid)&&serverPid>0,'Owned fixture server PID unavailable')
   const serverPort=Number(new URL(origin).port)

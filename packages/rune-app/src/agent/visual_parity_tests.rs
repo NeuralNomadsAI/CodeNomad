@@ -1191,12 +1191,13 @@ fn external_drafts_follow_owner_session_and_loaded_diff_survives_forms_refresh()
     // Simulate a fast switch ses_b -> ses_c before ses_b's forms/permissions snapshots load.
     let mut ui_b = Ui::new(Handle::test_for_session("ses_b"));
     ui_b.restore_saved_drafts(drafts_b, reasons_b);
-    ui_b.apply_forms(
+    ui_b.apply_forms_with_authority(
         Some(FormsSnapshot {
             global_complete: false,
             ..FormsSnapshot::complete(vec![])
         }),
         None,
+        false,
     );
     saved.save("http://127.0.0.1:9", "ws1", "ses_b", &ui_b);
     let (drafts, reasons) = saved.take("http://127.0.0.1:9", "ws1", "ses_c").unwrap();

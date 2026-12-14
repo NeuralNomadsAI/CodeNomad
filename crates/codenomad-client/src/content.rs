@@ -103,7 +103,7 @@ pub(crate) fn apply_text_checked_with_totals(
     event: &TextEvent,
 ) -> Result<(TextFit, bool)> {
     enum Undo {
-        Truncate(usize),
+        Remove(usize),
         Delta { index: usize, text_len: usize },
         Replace { index: usize, part: Text },
         None,
@@ -113,7 +113,7 @@ pub(crate) fn apply_text_checked_with_totals(
     let undo = {
         let row = &resident[row_idx];
         match event {
-            TextEvent::Start { .. } => Undo::Truncate(row.parts.len()),
+            TextEvent::Start { .. } => Undo::Remove(row.display_parts().len()),
             TextEvent::Delta { ordinal, .. } | TextEvent::End { ordinal, .. } => {
                 let target = match ordinal {
                     Some(o) => row
@@ -149,7 +149,7 @@ pub(crate) fn apply_text_checked_with_totals(
         let next_resident = {
             let row = &resident[row_idx];
             match &undo {
-                Undo::Truncate(_) => {
+                Undo::Remove(_) => {
                     let added_slots = row
                         .parts
                         .len()
@@ -188,19 +188,9 @@ pub(crate) fn apply_text_checked_with_totals(
         if next_resident > crate::history::MAX_BYTES {
             let row = Arc::make_mut(&mut resident[row_idx]);
             match undo {
-                Undo::Truncate(len) => {
-                    row.parts.truncate(len);
-                    // Mark any preceding text fragment bounded so a later ordinal-None delta drops
-                    // instead of appending onto the previous fragment across the missing Start.
-                    if let Some(Part::Text(prev)) = row
-                        .parts
-                        .iter_mut()
-                        .rev()
-                        .find(|p| matches!(p, Part::Text(_)))
-                    {
-                        prev.provenance = TextProvenance::Partial;
-                        prev.bounded = true;
-                    }
+                Undo::Remove(index) => {
+                    row.parts.remove(index);
+                    mark_missing_start(&mut row.parts);
                 }
                 Undo::Delta { index, text_len } => {
                     if let Some(Part::Text(part)) = row.parts.get_mut(index) {
@@ -252,7 +242,7 @@ pub(crate) fn apply_reasoning_checked_with_totals(
     event: &ReasoningEvent,
 ) -> (TextFit, bool) {
     enum Undo {
-        Truncate(usize),
+        Remove(usize),
         Delta {
             index: usize,
             text_len: usize,
@@ -269,7 +259,7 @@ pub(crate) fn apply_reasoning_checked_with_totals(
     let undo = {
         let row = &resident[row_idx];
         match event {
-            ReasoningEvent::Start { .. } => Undo::Truncate(row.parts.len()),
+            ReasoningEvent::Start { .. } => Undo::Remove(row.display_parts().len()),
             ReasoningEvent::Delta { ordinal, .. } | ReasoningEvent::End { ordinal, .. } => {
                 let target = row
                     .parts
@@ -308,7 +298,7 @@ pub(crate) fn apply_reasoning_checked_with_totals(
         {
             let row = &resident[row_idx];
             match &undo {
-                Undo::Truncate(_) => {
+                Undo::Remove(_) => {
                     let added_slots = row
                         .parts
                         .len()
@@ -345,7 +335,9 @@ pub(crate) fn apply_reasoning_checked_with_totals(
         if next.within_limits().is_err() {
             let row = Arc::make_mut(&mut resident[row_idx]);
             match undo {
-                Undo::Truncate(len) => row.parts.truncate(len),
+                Undo::Remove(index) => {
+                    row.parts.remove(index);
+                }
                 Undo::Delta {
                     index,
                     text_len,
@@ -480,6 +472,7 @@ impl Shell {
             message_created: self.created,
             ended: self.completed,
             pictures: Vec::new(),
+            stream: Default::default(),
             bytes,
             output_bytes,
         }
@@ -496,7 +489,60 @@ pub enum Part {
     Tool(Arc<Tool>),
     Skill(Skill),
     File(File),
-    PriorUsage(Usage),
+    PriorUsage(ProjectionMetadata),
+}
+
+/// Window provenance kept outside the native fragment list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProjectionMetadata {
+    pub prior: Usage,
+    pub(crate) has_prior: bool,
+    pub prior_turn_complete: bool,
+    /// Only filtered work since the preceding visible assistant, for a joined page.
+    pub(crate) prior_gap: Option<(Box<str>, Usage)>,
+    pub hidden_technical_after: Option<usize>,
+    /// Display positions of the first and last named files in this step.
+    pub named_file_bounds: Option<(usize, usize)>,
+    pub separated_answer: bool,
+    pub continuation_part_index: Option<usize>,
+}
+
+impl ProjectionMetadata {
+    pub(crate) fn gap_bytes(&self) -> usize {
+        self.prior_gap.as_ref().map_or(0, |(id, _)| id.len())
+    }
+
+    fn resident_bytes(&self) -> usize {
+        size_of::<Part>() + self.gap_bytes()
+    }
+}
+
+impl crate::Message {
+    /// Usage metadata follows all native fragments, outside display and stream limits.
+    pub fn display_parts(&self) -> &[Part] {
+        match self.parts.split_last() {
+            Some((Part::PriorUsage(_), parts)) => parts,
+            _ => &self.parts,
+        }
+    }
+
+    pub fn projection(&self) -> Option<&ProjectionMetadata> {
+        match self.parts.last() {
+            Some(Part::PriorUsage(metadata)) => Some(metadata),
+            _ => None,
+        }
+    }
+
+    fn append_fragment(&mut self, part: Part) {
+        self.parts.insert(self.display_parts().len(), part);
+    }
+}
+
+impl std::ops::Deref for ProjectionMetadata {
+    type Target = Usage;
+    fn deref(&self) -> &Usage {
+        &self.prior
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextProvenance {
@@ -513,6 +559,10 @@ pub struct Text {
     pub text: String,
     pub provenance: TextProvenance,
     pub(crate) bounded: bool,
+    /// An unnumbered delta or end now belongs to a later, missing fragment.
+    pub(crate) missing_next: bool,
+    /// Only the empty fragment following a truncated user body carries its original digest.
+    pub(crate) user_digest: Option<[u8; 32]>,
 }
 impl Text {
     pub fn new(part_index: Option<usize>, text: String, provenance: TextProvenance) -> Self {
@@ -522,6 +572,8 @@ impl Text {
             text,
             provenance,
             bounded: false,
+            missing_next: false,
+            user_digest: None,
         }
     }
 }
@@ -569,10 +621,19 @@ pub fn text_body(parts: &[Part]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+fn mark_missing_start(parts: &mut [Part]) {
+    if let Some(Part::Text(previous)) = parts.iter_mut().rfind(|p| matches!(p, Part::Text(_))) {
+        previous.missing_next = true;
+    }
+}
+
 /// Apply the native fragment identity, then derive the display body from those same parts.
 pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit> {
     if row.role != "assistant" {
         return Ok(TextFit::Repair);
+    }
+    if row.completed && (!event.is_end() || event.ordinal().is_none()) {
+        return Ok(TextFit::Drop);
     }
     let started = matches!(event, TextEvent::Start { .. });
     let ordinal = event.ordinal();
@@ -604,21 +665,20 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
     }
     let expected_body_len = total_text_bytes.saturating_add(count.saturating_sub(1));
     if started {
-        if row.parts.len() >= 1000 {
-            return Err("message part bound reached".into());
+        if row.display_parts().len() >= 1000 {
+            mark_missing_start(&mut row.parts);
+            return Ok(TextFit::Repair);
         }
         let exhausted = row.body.len().saturating_add(usize::from(count > 0)) > LIVE_TEXT_BUDGET;
-        row.parts.push(Part::Text(Text {
-            part_index: None,
-            text_run_ordinal: None,
-            text: String::new(),
-            provenance: if exhausted {
+        row.append_fragment(Part::Text(Text::new(
+            None,
+            String::new(),
+            if exhausted {
                 TextProvenance::Partial
             } else {
                 TextProvenance::Live
             },
-            bounded: false,
-        }));
+        )));
         if count == 0 && row.body.is_empty() {
             // Empty first part leaves empty body unchanged.
         } else if count > 0 && row.body.len() == expected_body_len {
@@ -641,6 +701,13 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
     };
     let is_last_text = last_text_index == Some(index);
     let old_part_len = match &row.parts[index] {
+        Part::Text(t) if ordinal.is_none() && t.missing_next => {
+            return Ok(if event.is_end() {
+                TextFit::Repair
+            } else {
+                TextFit::Drop
+            });
+        }
         Part::Text(t) => t.text.len(),
         _ => unreachable!(),
     };
@@ -653,16 +720,11 @@ pub fn apply_text(row: &mut crate::Message, event: &TextEvent) -> Result<TextFit
             let Part::Text(prior) = &mut row.parts[index] else {
                 unreachable!()
             };
-            if ordinal.is_some() {
-                if prior.provenance == TextProvenance::Closed {
-                    return Ok(TextFit::Drop);
-                }
-                if prior.provenance == TextProvenance::Partial {
-                    fit = TextFit::Settlement;
-                }
-            }
-            if prior.bounded {
+            if prior.bounded || prior.provenance == TextProvenance::Closed {
                 return Ok(TextFit::Drop);
+            }
+            if ordinal.is_some() && prior.provenance == TextProvenance::Partial {
+                fit = TextFit::Settlement;
             }
             let room = fragment_budget.saturating_sub(old_part_len);
             let added = if text.len() > room {
@@ -727,9 +789,10 @@ pub fn merge_page(live: &[crate::history::Row], page: &mut [crate::history::Row]
     for row in page.iter_mut().filter(|r| r.role == "assistant") {
         if row.completed {
             if let Some(prior) = live.iter().find(|r| r.id == row.id)
-                && row.parts.iter().any(|p| {
-                    matches!(p, Part::Tool(t) if matches!(t.status.as_str(), "streaming" | "running"))
-                })
+                && row
+                    .parts
+                    .iter()
+                    .any(|p| matches!(p, Part::Tool(t) if t.is_active()))
             {
                 let live_tools: std::collections::HashMap<&str, &std::sync::Arc<Tool>> = prior
                     .parts
@@ -740,12 +803,13 @@ pub fn merge_page(live: &[crate::history::Row], page: &mut [crate::history::Row]
                     })
                     .collect();
                 let row = std::sync::Arc::make_mut(row);
+                let mut images = media::remaining_image_bytes(&row.parts, None);
                 for part in &mut row.parts {
                     if let Part::Tool(fetched) = part
-                        && matches!(fetched.status.as_str(), "streaming" | "running")
+                        && fetched.is_active()
                         && let Some(live_tool) = live_tools.get(fetched.id.as_str())
                     {
-                        tool_live::merge(live_tool, fetched);
+                        tool_live::merge(live_tool, fetched, &mut images);
                     }
                 }
             }
@@ -768,32 +832,43 @@ pub fn merge_page(live: &[crate::history::Row], page: &mut [crate::history::Row]
         for part in &mut row.parts {
             let Part::Text(fetched) = part else { continue };
             if let Some(live) = texts.get(ordinal) {
+                fetched.missing_next |= live.missing_next;
                 if fetched.provenance != TextProvenance::Closed
                     && live.text.starts_with(&fetched.text)
-                    && (live.text != fetched.text || live.bounded)
+                    && (live.text != fetched.text
+                        || live.bounded
+                        || live.provenance == TextProvenance::Closed)
                 {
-                    let index = fetched.part_index;
-                    *fetched = (*live).clone();
-                    fetched.part_index = index;
+                    fetched.text.clone_from(&live.text);
+                    fetched.text_run_ordinal = fetched.text_run_ordinal.or(live.text_run_ordinal);
+                    fetched.provenance = live.provenance;
+                    fetched.bounded = live.bounded;
                 }
             }
             ordinal += 1;
         }
         let source_keys = part_keys(&prior.parts);
         let mut keys = part_keys(&row.parts);
+        let mut images = media::remaining_image_bytes(&row.parts, None);
         for (i, part) in prior.parts.iter().enumerate() {
             if let Some(target) = keys.iter().position(|key| key == &source_keys[i]) {
                 match (part, &mut row.parts[target]) {
-                    (Part::Tool(live), Part::Tool(fetched)) => tool_live::merge(live, fetched),
+                    (Part::Tool(live), Part::Tool(fetched)) => {
+                        tool_live::merge(live, fetched, &mut images)
+                    }
                     (Part::Reasoning(live), Part::Reasoning(fetched))
                         if fetched.provenance != TextProvenance::Closed
                             && live.text.starts_with(&fetched.text)
                             && (live.text.len() > fetched.text.len()
-                                || live.units > fetched.units) =>
+                                || live.units > fetched.units
+                                || live.provenance == TextProvenance::Closed) =>
                     {
-                        let index = fetched.part_index;
-                        *fetched = live.clone();
-                        fetched.part_index = index;
+                        *fetched = Reasoning {
+                            part_index: fetched.part_index,
+                            run_ordinal: fetched.run_ordinal.or(live.run_ordinal),
+                            created: fetched.created.or(live.created),
+                            ..live.clone()
+                        };
                     }
                     _ => {}
                 }
@@ -802,8 +877,7 @@ pub fn merge_page(live: &[crate::history::Row], page: &mut [crate::history::Row]
             if matches!(
                 part,
                 Part::Tool(tool)
-                    if !matches!(tool.status.as_str(), "streaming" | "running")
-                        && tool.part_index.is_some()
+                    if !tool.is_active() && tool.part_index.is_some()
             ) {
                 continue;
             }
@@ -814,11 +888,19 @@ pub fn merge_page(live: &[crate::history::Row], page: &mut [crate::history::Row]
             let before = source_keys[i + 1..]
                 .iter()
                 .find_map(|key| keys.iter().position(|k| k == key));
-            let at = after.map(|p| p + 1).or(before).unwrap_or(row.parts.len());
-            if row.parts.len() >= 1000 {
+            let count = row.display_parts().len();
+            let at = if matches!(part, Part::PriorUsage(_)) {
+                count
+            } else if count >= 1000 {
                 return Err("message part bound reached".into());
+            } else {
+                after.map(|p| p + 1).or(before).unwrap_or(count)
+            };
+            let mut inserted = part.clone();
+            if let Part::Tool(tool) = &mut inserted {
+                media::fit_images(tool, &mut images);
             }
-            row.parts.insert(at, part.clone());
+            row.parts.insert(at, inserted);
             keys.insert(at, source_keys[i].clone());
         }
         row.body = text_body(&row.parts);
@@ -861,10 +943,15 @@ pub struct Tool {
     pub message_created: Option<u64>,
     pub ended: Option<u64>,
     pub pictures: Vec<Picture>,
+    stream: tool_live::StreamState,
     bytes: usize,
     output_bytes: usize,
 }
 impl Tool {
+    fn is_active(&self) -> bool {
+        matches!(self.status.as_str(), "pending" | "streaming" | "running")
+    }
+
     pub fn retained_bytes(&self) -> usize {
         self.bytes + self.output_bytes + self.media_bytes()
     }
@@ -905,6 +992,7 @@ impl Tool {
             message_created: self.message_created,
             ended: self.ended,
             pictures: self.pictures.clone(),
+            stream: Default::default(),
             bytes: base_bytes + in_n + in_b + md_n,
         }
     }
@@ -919,7 +1007,8 @@ impl Tool {
             "unknown".into()
         };
         let base_bytes = self.id.len() + self.name.len() + status.len() + size_of::<Tool>();
-        let mut rem = budget.saturating_sub(base_bytes);
+        let null_node = size_of::<Value>();
+        let mut rem = budget.saturating_sub(base_bytes + 2 * null_node);
 
         let take_str = |src: &str, rem: &mut usize| -> String {
             if src.is_empty() || *rem == 0 {
@@ -931,27 +1020,22 @@ impl Tool {
             src[..end].to_owned()
         };
 
-        let (in_n, in_b) = resident_json(&self.input);
-        let input = if in_n.saturating_add(in_b) <= rem {
-            rem -= in_n + in_b;
-            self.input.clone()
-        } else {
-            Value::Null
+        let mut take_json = |value: &Value| {
+            let (nodes, text) = resident_json(value);
+            let extra = nodes - null_node + text;
+            if extra <= rem {
+                rem -= extra;
+                (value.clone(), nodes, text)
+            } else {
+                (Value::Null, null_node, 0)
+            }
         };
-
-        let (md_n, md_b) = resident_json(&self.metadata);
-        let metadata = if md_n.saturating_add(md_b) <= rem {
-            rem -= md_n + md_b;
-            self.metadata.clone()
-        } else {
-            Value::Null
-        };
+        let (input, in_n, in_b) = take_json(&self.input);
+        let (metadata, md_n, md_b) = take_json(&self.metadata);
 
         let error = take_str(&self.error, &mut rem);
         let output = take_str(&self.output, &mut rem);
 
-        let (in_n, in_b) = resident_json(&input);
-        let (md_n, md_b) = resident_json(&metadata);
         Self {
             part_index: self.part_index,
             tool_ordinal: self.tool_ordinal,
@@ -967,6 +1051,7 @@ impl Tool {
             message_created: self.message_created,
             ended: self.ended,
             pictures: Vec::new(),
+            stream: Default::default(),
             bytes: base_bytes + in_n + in_b + md_n,
         }
     }
@@ -983,6 +1068,168 @@ impl Tool {
             .sum()
     }
 }
+fn prior_gap(v: &Value) -> Option<(Box<str>, Usage)> {
+    v["priorGapAfter"]
+        .as_str()
+        .filter(|id| crate::history::valid_id(id))
+        .zip(v.get("priorGapUsage").and_then(Usage::decode))
+        .map(|(id, usage)| (id.into(), usage))
+}
+
+pub(crate) fn notice_gap(v: &Value) -> Option<Part> {
+    Some(Part::PriorUsage(ProjectionMetadata {
+        prior_gap: Some(prior_gap(v)?),
+        ..Default::default()
+    }))
+}
+
+fn projection_metadata(v: &Value, parts: &[Value]) -> Option<ProjectionMetadata> {
+    if v["type"] != "assistant" {
+        return None;
+    }
+    let prior = v.get("priorTurnUsage").and_then(Usage::decode);
+    let prior_turn_complete = prior.is_some() && v["priorTurnComplete"] == true;
+    let prior_gap = prior_gap(v);
+    let completed = !v["time"]["completed"].is_null();
+    let separated_answer = completed && v["separatedAnswer"] == true;
+    let position = |key: &str| {
+        v.get(key)
+            .filter(|_| completed)
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+    };
+    let continuation_part_index = position("continuationPartIndex");
+    // Assistant files bound usage without allocating attachment slots or splitting visual runs.
+    let mut named_file_bounds = None;
+    let mut slots = 0;
+    for part in parts {
+        match part["type"].as_str() {
+            Some("tool" | "reasoning") => slots += 1,
+            Some("text") if part["text"].is_string() => slots += 1,
+            Some("file") if part["name"].as_str().is_some_and(|name| !name.is_empty()) => {
+                named_file_bounds.get_or_insert((slots, slots)).1 = slots;
+            }
+            _ => {}
+        }
+    }
+    let hidden_technical_after = position("hiddenTechnicalAfter").filter(|&n| n <= slots);
+    if prior.is_none()
+        && prior_gap.is_none()
+        && hidden_technical_after.is_none()
+        && named_file_bounds.is_none()
+        && continuation_part_index.is_none()
+        && !separated_answer
+    {
+        return None;
+    }
+    Some(ProjectionMetadata {
+        has_prior: prior.is_some(),
+        prior: prior.unwrap_or_default(),
+        prior_turn_complete,
+        prior_gap,
+        hidden_technical_after,
+        named_file_bounds,
+        separated_answer,
+        continuation_part_index,
+    })
+}
+
+#[test]
+fn projected_usage_keeps_named_file_boundaries_outside_the_display_slots() {
+    use serde_json::json;
+    for (name, boundary) in [("notes.txt", Some((1, 1))), ("", None)] {
+        let row = json!({
+            "type":"assistant","time":{"completed":2},"content":[
+                {"type":"text","text":"a"},{"type":"file","name":name},{"type":"text","text":"b"}
+            ],"priorTurnUsage":{"tokens":{"input":120}}
+        });
+        for parts in [decode(&row).unwrap(), decode_bounded(&row, 4096).unwrap()] {
+            assert!(matches!(parts.as_slice(),
+                [Part::Text(_), Part::Text(t), Part::PriorUsage(p)]
+                if t.part_index == Some(2) && p.named_file_bounds == boundary));
+        }
+    }
+}
+
+#[test]
+fn usage_leaves_the_thousandth_fragment_available_to_each_stream() {
+    use serde_json::json;
+    let row = crate::history::decode_message(&json!({
+        "id":"a","type":"assistant","content":vec![json!({"type":"text","text":"x"});999],
+        "priorTurnUsage":{"tokens":{"input":120}}
+    }))
+    .unwrap();
+    let mut text = row.clone();
+    let mut thought = row.clone();
+    let mut tool = row;
+    let start = TextEvent::Start { ordinal: None };
+    assert_eq!(apply_text(&mut text, &start).unwrap(), TextFit::Applied);
+    assert_eq!(
+        reasoning::apply_with_window_reasoning(
+            &mut thought,
+            0,
+            &ReasoningEvent::Start { ordinal: 0, at: 1 }
+        ),
+        TextFit::Applied
+    );
+    let mut totals = crate::history::RowTotals::of_rows(&[Arc::new(tool.clone())]);
+    tool_live::apply_at_checked(
+        &mut tool,
+        &mut totals,
+        "session.tool.input.started",
+        &json!({"id":"read","name":"read"}),
+        None,
+    );
+    for mut row in [text, thought, tool] {
+        assert_eq!(row.display_parts().len(), 1000);
+        assert!(matches!(row.parts.last(), Some(Part::PriorUsage(p)) if p.input == 120));
+        assert_eq!(apply_text(&mut row, &start).unwrap(), TextFit::Repair);
+    }
+}
+
+#[test]
+fn gap_only_provenance_fits_both_decoders_without_becoming_a_turn_total() {
+    let source = "a".repeat(256);
+    let row = serde_json::json!({
+        "type":"assistant","time":{"completed":1},"content":[{"type":"text","text":"ok"}],
+        "priorGapAfter":source,"priorGapUsage":{"tokens":{"input":7},"cost":0.125}
+    });
+    let budget = 2 * size_of::<Part>() + source.len() + 2;
+    let parts = decode_bounded(&row, budget).unwrap();
+    assert_eq!(parts, decode(&row).unwrap());
+    assert_eq!(bytes(&parts), budget);
+    assert_eq!(part_bytes(&parts).bytes, budget);
+    assert!(matches!(parts.last(), Some(Part::PriorUsage(p))
+        if !p.prior_turn_complete && p.prior == Usage::default()
+        && p.prior_gap.as_ref().is_some_and(|(id, usage)| id.as_ref() == source && usage.input == 7)));
+    assert!(bytes(&decode_bounded(&row, budget - 1).unwrap()) < budget);
+}
+
+#[test]
+fn both_decoders_keep_filtered_usage_within_the_resident_budget() {
+    use serde_json::json;
+    let mut row = json!({
+        "type":"assistant","time":{"completed":2},"content":[{"type":"text","text":"\u{feff}"}],
+        "priorTurnUsage":{"tokens":{"input":120}},"hiddenTechnicalAfter":1
+    });
+    let budget = 2 * size_of::<Part>() + 3;
+    for (hint, expected) in [(json!(1), Some(1)), (json!(2), None), (json!(true), None)] {
+        row["hiddenTechnicalAfter"] = hint;
+        let parts = decode_bounded(&row, budget).unwrap();
+        assert_eq!(parts, decode(&row).unwrap());
+        assert!(bytes(&parts) <= budget);
+        assert!(matches!(parts.last(), Some(Part::PriorUsage(p))
+            if p.input == 120 && p.hidden_technical_after == expected));
+    }
+    row["hiddenTechnicalAfter"] = json!(1);
+    row["time"]["completed"] = Value::Null;
+    assert!(
+        matches!(decode(&row).unwrap().last(), Some(Part::PriorUsage(p))
+        if p.hidden_technical_after.is_none())
+    );
+    assert!(bytes(&decode_bounded(&row, budget - 1).unwrap()) < budget);
+}
+
 pub fn decode(v: &Value) -> Result<Vec<Part>> {
     if v["type"] == "user" {
         return user::decode(v);
@@ -1040,6 +1287,8 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
                     part_index: Some(native_index),
                     text_run_ordinal,
                     text: text.into(),
+                    missing_next: false,
+                    user_digest: None,
                     provenance: if closed {
                         TextProvenance::Closed
                     } else if text.is_empty() {
@@ -1131,13 +1380,15 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
                     .filter(|at| *at > 0),
                 message_created: v["time"]["created"].as_u64().filter(|at| *at > 0),
                 ended: part["time"]["completed"].as_u64().filter(|at| *at > 0),
+                stream: Default::default(),
                 bytes,
                 output_bytes,
             })));
         }
     }
-    if let Some(prior) = v.get("priorTurnUsage").and_then(Usage::decode) {
-        result.push(Part::PriorUsage(prior));
+    if let Some(usage) = projection_metadata(v, parts) {
+        charge(&mut resident, usage.resident_bytes())?;
+        result.push(Part::PriorUsage(usage));
     }
     Ok(result)
 }
@@ -1177,6 +1428,8 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
     let Some(parts) = v["content"].as_array() else {
         return Ok(result);
     };
+    let usage = projection_metadata(v, parts).filter(|p| budget >= p.resident_bytes());
+    let budget = budget - usage.as_ref().map_or(0, ProjectionMetadata::resident_bytes);
     let mut tool_text = 0usize;
     let mut ids = std::collections::HashSet::new();
     let mut reasoning_ordinal = 0;
@@ -1209,6 +1462,8 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
                     part_index: Some(native_index),
                     text_run_ordinal,
                     text: kept.into(),
+                    missing_next: false,
+                    user_digest: None,
                     provenance: if closed {
                         TextProvenance::Closed
                     } else if text.is_empty() {
@@ -1319,14 +1574,13 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
                     .filter(|at| *at > 0),
                 message_created: v["time"]["created"].as_u64().filter(|at| *at > 0),
                 ended: part["time"]["completed"].as_u64().filter(|at| *at > 0),
+                stream: Default::default(),
                 bytes,
                 output_bytes,
             })));
         }
     }
-    if let Some(prior) = v.get("priorTurnUsage").and_then(Usage::decode) {
-        result.push(Part::PriorUsage(prior));
-    }
+    result.extend(usage.map(Part::PriorUsage));
     Ok(result)
 }
 fn charge(resident: &mut usize, added: usize) -> Result<()> {
@@ -1484,7 +1738,7 @@ pub(crate) fn part_bytes(parts: &[Part]) -> PartBytes {
                 totals.bytes += len;
                 totals.attachment += len;
             }
-            Part::PriorUsage(_) => {}
+            Part::PriorUsage(p) => totals.bytes += p.gap_bytes(),
         }
     }
     totals
@@ -1503,7 +1757,7 @@ pub fn bytes(parts: &[Part]) -> usize {
                 Part::Tool(t) => t.bytes,
                 Part::Skill(s) => s.id.len() + s.skill_id.len() + s.name.len(),
                 Part::File(f) => file_bytes(f),
-                Part::PriorUsage(_) => 0,
+                Part::PriorUsage(p) => p.gap_bytes(),
             })
             .sum::<usize>()
 }

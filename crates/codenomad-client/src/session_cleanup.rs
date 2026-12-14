@@ -1,7 +1,7 @@
 //! Blank-session preflight verification, cleanup dispatch, and session parent lookup.
 use crate::{
-    backend::{Backend, read_json},
-    catalog::Project,
+    backend::Backend,
+    catalog::{Project, SessionMissing, read_json},
     history::{Result, valid_id},
 };
 use serde_json::Value;
@@ -34,8 +34,7 @@ impl Backend {
             ))
             .query(&[("limit", "1")])
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
         let page = read_json(response).await?;
         Ok(is_empty_page(&page))
     }
@@ -48,8 +47,7 @@ impl Backend {
                 self.base, project.id
             ))
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
         let body = read_json(response).await?;
         Ok(unwrap_data(&body).clone())
     }
@@ -94,8 +92,7 @@ impl Backend {
                     self.base, project.id
                 ))
                 .send()
-                .await?
-                .error_for_status()?;
+                .await?;
             let body = read_json(resp).await?;
             Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(
                 unwrap_data(&body).as_array().is_some_and(Vec::is_empty),
@@ -123,8 +120,7 @@ impl Backend {
                 ))
                 .query(&children_query)
                 .send()
-                .await?
-                .error_for_status()?;
+                .await?;
             let body = read_json(resp).await?;
             Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(is_empty_page(&body))
         };
@@ -136,8 +132,7 @@ impl Backend {
                     self.base, project.id
                 ))
                 .send()
-                .await?
-                .error_for_status()?;
+                .await?;
             let body = read_json(resp).await?;
             Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(
                 unwrap_data(&body)
@@ -159,20 +154,28 @@ impl Backend {
         self.empty_messages_page(project, session_id).await
     }
 
+    pub(crate) async fn send_blank_cleanup(
+        &self,
+        project: &Project,
+        session_id: &str,
+    ) -> reqwest::Result<reqwest::Response> {
+        self.client
+            .post(format!(
+                "{}api/workspaces/{}/session-cleanup/{session_id}",
+                self.base, project.id
+            ))
+            // Server preflight (10 s) and native deletion (60 s), plus transport.
+            .timeout(std::time::Duration::from_secs(75))
+            .send()
+            .await
+    }
+
     /// Dispatches the server-authoritative blank-session cleanup endpoint.
     pub async fn cleanup_blank_session(&self, project: &Project, session_id: &str) -> Result<bool> {
         if !valid_id(session_id) || session_id.starts_with("ses_cn_schedule_") {
             return Ok(false);
         }
-        let response = self
-            .client
-            .post(format!(
-                "{}api/workspaces/{}/session-cleanup/{session_id}",
-                self.base, project.id
-            ))
-            .send()
-            .await?
-            .error_for_status()?;
+        let response = self.send_blank_cleanup(project, session_id).await?;
         let body = read_json(response).await?;
         Ok(body["deleted"].as_bool() == Some(true))
     }
@@ -194,8 +197,21 @@ impl Backend {
         project: &Project,
         session_id: &str,
     ) -> Result<Option<SessionParentInfo>> {
+        match self.read_session_parent(project, session_id).await {
+            Ok(info) => Ok(Some(info)),
+            Err(error) if error.is::<SessionMissing>() => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `SessionMissing` distinguishes a local placement refusal from a verified deletion.
+    pub async fn read_session_parent(
+        &self,
+        project: &Project,
+        session_id: &str,
+    ) -> Result<SessionParentInfo> {
         if !valid_id(session_id) || session_id.starts_with("ses_cn_schedule_") {
-            return Ok(None);
+            return Err("invalid session".into());
         }
         let response = self
             .client
@@ -206,35 +222,31 @@ impl Backend {
             .send()
             .await?;
         let status = response.status();
-        if status.as_u16() == 404 {
-            return Ok(None);
-        }
-        if status.as_u16() == 403 {
-            // Only a proven departure (`session_located_elsewhere`) confirms absence; an
-            // unqualified 403 can reflect transient placement/worktree unavailability.
-            let body = read_json(response).await.ok();
-            let confirmed_elsewhere = body
-                .as_ref()
-                .and_then(|v| v.get("reason").and_then(Value::as_str))
-                == Some("session_located_elsewhere");
-            if confirmed_elsewhere {
-                return Ok(None);
+        if matches!(status.as_u16(), 403 | 404) {
+            let body = crate::backend::read_json_limited(response, 4096).await?;
+            if status.as_u16() == 404
+                && body["_tag"] == "SessionNotFoundError"
+                && body["sessionID"] == session_id
+            {
+                return Err(SessionMissing::not_found().into());
+            }
+            if status.as_u16() == 403 && body["reason"] == "session_located_elsewhere" {
+                return Err(SessionMissing::located_elsewhere().into());
             }
             return Err("session placement could not be verified".into());
         }
-        let response = response.error_for_status()?;
-        let body = read_json(response).await?;
+        let body = read_json(response.error_for_status()?).await?;
         let info = unwrap_data(&body);
         if info["id"].as_str() != Some(session_id) || info["location"].get("workspaceID").is_some()
         {
-            return Ok(None);
+            return Err("unexpected session in parent lookup".into());
         }
         let Some(directory) = info["location"]["directory"]
             .as_str()
             .filter(|dir| crate::absolute_server_path(dir))
             .map(str::to_owned)
         else {
-            return Ok(None);
+            return Err("invalid session directory in parent lookup".into());
         };
         let parent_id = match &info["parentID"] {
             Value::Null => None,
@@ -243,7 +255,7 @@ impl Backend {
             {
                 Some(id.clone())
             }
-            _ => return Ok(None),
+            _ => return Err("invalid session parent id".into()),
         };
         let title = info["title"]
             .as_str()
@@ -253,12 +265,12 @@ impl Backend {
             .as_u64()
             .or_else(|| info["time"]["created"].as_u64())
             .unwrap_or(0);
-        Ok(Some(SessionParentInfo {
+        Ok(SessionParentInfo {
             parent_id,
             title,
             updated,
             directory,
-        }))
+        })
     }
 
     /// Resolves whether a session in `project` is a root (`Some(None)`) or subagent (`Some(Some(parent_id))`).
@@ -500,8 +512,23 @@ mod tests {
                 let project = project.clone();
                 async move { backend.session_parent(&project, "ses_gone").await }
             });
-            let _ = serve_once(&listener, 404, json!({"error": "not found"})).await;
+            let _ = serve_once(&listener, 404, json!({"_tag":"SessionNotFoundError","sessionID":"ses_gone"})).await;
             assert_eq!(task.await.unwrap().unwrap(), None);
+            for (status,body,deleted) in [
+                (403,json!({"reason":"session_located_elsewhere"}),Some(false)),
+                (404,json!({"error":"Workspace not found"}),None),
+                (404,json!({"_tag":"SessionNotFoundError","sessionID":"other"}),None),
+                (404,json!({"_tag":"SessionNotFoundError","sessionID":"ses_one"}),Some(true)),
+            ] {
+                let task=tokio::spawn({
+                    let backend=backend.clone();
+                    let project=project.clone();
+                    async move {backend.read_session_parent(&project,"ses_one").await}
+                });
+                serve_once(&listener,status,body).await;
+                let error=task.await.unwrap().unwrap_err();
+                assert_eq!(error.downcast_ref::<SessionMissing>().map(|e|e.is_deleted()),deleted);
+            }
         });
     }
 }

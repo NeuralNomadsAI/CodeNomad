@@ -18,7 +18,6 @@ const QUIT_LOCK: &str = "windows-quit.lock";
 pub(crate) struct RestorePolicy {
     pub(crate) generation: String,
     pub(crate) enabled: bool,
-    pub(crate) cleared: bool,
 }
 
 pub(crate) enum Start<'a> {
@@ -161,13 +160,16 @@ pub(crate) fn policy_stamp(profile: &Path) -> [(Option<std::time::SystemTime>, u
     })
 }
 
+pub(crate) fn registry_generation(profile: &Path) -> Result<String> {
+    Ok(Registry::read(&transaction(profile)?)?.generation)
+}
+
 pub(crate) fn policy(profile: &Path) -> Result<RestorePolicy> {
     let files = transaction(profile)?;
     let registry = Registry::read(&files)?;
     Ok(RestorePolicy {
         generation: registry.generation,
         enabled: files.restore_enabled()?,
-        cleared: registry.cleared,
     })
 }
 
@@ -193,8 +195,13 @@ pub(super) fn publish_window(
         return Err("window startup policy changed".into());
     }
     let id = if primary { MAIN } else { secondary_id(window)? };
+    let registered = registry.windows.iter().any(|current| current == id);
+    // A live sibling can rejoin after Clear. A queued write can outlive close().
+    if !registered && !identity_held(profile, id)? {
+        return Err("window closed".into());
+    }
     let published = publish()?;
-    if published && !registry.windows.iter().any(|current| current == id) {
+    if published && !registered {
         registry.windows.push(id.to_owned());
         registry.write(&files)?;
     }
@@ -229,7 +236,12 @@ pub(crate) fn preferences_exit_guard(profile: &Path, quit: bool) -> Result<File>
 
 pub(super) fn main_is_open(profile: &Path) -> Result<bool> {
     let _files = transaction(profile)?;
-    others_open(&Files::lock_file(&profile.join("window-main.lock"))?)
+    identity_held(profile, MAIN)
+}
+
+fn identity_held(profile: &Path, id: &str) -> Result<bool> {
+    let path = profile.join(format!("window-{id}.lock"));
+    others_open(&Files::lock_file(&path)?)
 }
 
 pub(crate) fn profile_quitting(signal: &File) -> Result<bool> {
@@ -274,6 +286,11 @@ pub(crate) struct Window {
 
 impl Window {
     pub(crate) fn open(profile: PathBuf, start: Start<'_>) -> Result<Option<Self>> {
+        let _opening = match crate::platform::data_profiles::presence::opening_window(&profile) {
+            Ok(hold) => hold,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
         let files = transaction(&profile)?;
         if profile_quitting(&quit_signal(&profile)?)? {
             return Ok(None);
@@ -346,6 +363,9 @@ impl Window {
                 registry.windows.push(id.clone());
             }
             registry.write(&files)?;
+        } else if !restore && !already_open && files.load_file(REGISTRY, LIMIT)?.is_none() {
+            // A first repair also needs a stable generation before any window is registered.
+            registry.write(&files)?;
         }
         let load_legacy_frame = restoring && id == MAIN && !registry.cleared;
         Ok(Some(Self {
@@ -404,6 +424,9 @@ impl Window {
         new_generation: Option<&str>,
         save: impl FnOnce() -> bool,
     ) -> Result<()> {
+        if self.live.is_none() {
+            return Ok(());
+        }
         let files = transaction(&self.profile)?;
         let mut registry = Registry::read(&files)?;
         if registry.generation == new_generation.unwrap_or(&self.generation)
@@ -537,22 +560,25 @@ fn remove_frame(path: &Path) -> Result<()> {
     }
 }
 
-pub(crate) fn window_policy(
+// The registry owns invalidation even while the restore preference is unreadable.
+pub(super) fn window_generation(
     profile: &Path,
     window: &Path,
     primary: bool,
-) -> Result<(RestorePolicy, bool)> {
+    saved: Option<&[u8]>,
+) -> Result<(String, bool)> {
     let files = transaction(profile)?;
     let registry = Registry::read(&files)?;
     let id = if primary { MAIN } else { secondary_id(window)? };
-    Ok((
-        RestorePolicy {
-            generation: registry.generation,
-            enabled: files.restore_enabled()?,
-            cleared: registry.cleared,
-        },
-        registry.windows.iter().any(|current| current == id),
-    ))
+    let current = saved == Some(registry.generation.as_bytes());
+    let registered = registry.windows.iter().any(|listed| listed == id);
+    // A first launch with an unreadable preference stamps the store but leaves the registry empty.
+    let compatible_main = primary
+        && !registry.cleared
+        && (saved.is_none()
+            || (current && registry.windows.is_empty() && files.restore_enabled().is_err()));
+    let keep = (current && registered) || compatible_main;
+    Ok((registry.generation, keep))
 }
 
 #[cfg(test)]

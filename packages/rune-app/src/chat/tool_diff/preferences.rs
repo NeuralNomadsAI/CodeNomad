@@ -117,6 +117,10 @@ impl Preferences {
         }
     }
 
+    pub(super) fn effective_wrap(s: &State, mode: DiffMode, wrap_key: &str) -> bool {
+        mode == DiffMode::Split || !s.transcript_display.toggled(wrap_key)
+    }
+
     pub(crate) fn layout(s: &mut State, width: f32) -> bool {
         let compact = width <= 640.0;
         if compact == s.tool_diff_preferences.compact {
@@ -133,6 +137,11 @@ impl Preferences {
         let p = &s.tool_diff_preferences;
         s.transcript_display
             .sync_diff_modes(p.layout_epoch, |split| p.effective_mode(split));
+        for i in 0..s.transcript_display.diffs.entries.len() {
+            let entry = &s.transcript_display.diffs.entries[i];
+            let wrap = Self::effective_wrap(s, entry.state.mode(), &format!("{}-wrap", entry.key));
+            s.transcript_display.diffs.entries[i].state.set_wrap(wrap);
+        }
     }
 
     pub(crate) fn sync_default(s: &mut State, split: Option<bool>) -> bool {

@@ -64,6 +64,10 @@ const WINDOW: &str = "history-search";
 const BODY: &str = "history-search-body";
 const RESULTS: &str = "history-search-results";
 
+pub(super) fn hit_key(hit: &codenomad_client::search::Hit) -> String {
+    format!("history-hit-{}-{}", hit.session, hit.message)
+}
+
 fn drag(s: &mut State, gesture: search::WindowDrag, tx: &mut Tx) {
     let model = state(s);
     if matches!(gesture, search::WindowDrag::Start) {
@@ -290,7 +294,10 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                     s,
                     "history-search-retry",
                     "messageSection.search.retry",
-                    |s, _| state(s).run(),
+                    |s, _| {
+                        super::clear_selection(s);
+                        state(s).run();
+                    },
                 )),
         );
     }
@@ -463,7 +470,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                                 Kind::Tool => "history.tool",
                                 Kind::Reasoning => "history.reasoning",
                             });
-                            let key = format!("history-hit-{}-{}", hit.session, hit.message);
+                            let key = hit_key(hit);
                             let id = hit.clone();
                             let activate = move |s: &mut State, tx: &mut Tx| {
                                 if state(s).page().and_then(|p| p.hits.get(i)) == Some(&id) {
@@ -544,6 +551,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
     Some(
         search::panel()
             .key(WINDOW)
+            .on_background_press(|_: &mut State, tx: &mut Tx| tx.live_only())
             .role("region")
             .label_static(t("messageSection.search.ariaLabel"))
             .drawn_rect_into(&model.frame.0)

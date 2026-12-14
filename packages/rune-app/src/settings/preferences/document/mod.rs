@@ -5,7 +5,7 @@ pub(super) use choice::Choice;
 use choice::{ChoiceValue, Choices, is_transcript};
 pub(in crate::settings) use choice::{
     OpenCodeBinariesOp, OpenCodeBinaryEntry, env_var_is_masked, normalize_opencode_binary,
-    parse_model_list, parse_opencode_binaries,
+    parse_opencode_binaries,
 };
 
 use crate::settings::transcript_preset::{self, Row};
@@ -456,27 +456,27 @@ impl Document {
         self.stage_value(Choice::OpenCodeBinaries, ChoiceValue::OpenCodeBinaries(op));
     }
 
-    pub(super) fn stage_model_list(&mut self, choice: Choice, items: Vec<(String, String)>) {
-        self.stage_value(choice, ChoiceValue::ModelList(items));
+    pub(super) fn stage_model_list(&mut self, choice: Choice, model: (String, String), add: bool) {
+        let mut list = match self.write.requested.remove(&choice) {
+            Some(ChoiceValue::ModelList(list)) if !self.choice_failed(choice) => list,
+            _ => Default::default(),
+        };
+        list.edit(
+            choice,
+            self.snapshot.as_ref().unwrap_or(&Value::Null),
+            model,
+            add,
+        );
+        self.stage_value(choice, ChoiceValue::ModelList(list));
     }
 
-    pub(super) fn requested_model_list(&self, choice: Choice) -> Option<&[(String, String)]> {
+    pub(super) fn model_list(&self, choice: Choice) -> Vec<(String, String)> {
         if !self.choice_failed(choice)
-            && let Some(ChoiceValue::ModelList(items)) = self.write.requested.get(&choice)
+            && let Some(ChoiceValue::ModelList(list)) = self.write.requested.get(&choice)
         {
-            return Some(items.as_slice());
+            return list.items.clone();
         }
-        for flight in [self.flight.as_ref(), self.barrier.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            if let Operation::Write(sent) = &flight.operation
-                && let Some(ChoiceValue::ModelList(items)) = sent.get(&choice)
-            {
-                return Some(items.as_slice());
-            }
-        }
-        None
+        choice.saved_models(self.snapshot.as_ref().unwrap_or(&Value::Null))
     }
 
     pub(super) fn stage_model_favorites_only(&mut self, enabled: bool) {
@@ -622,7 +622,9 @@ impl Document {
                 && !quick_transcript_batch(back)
                 && !quick_transcript_batch(&batch)
             {
-                back.extend(batch);
+                for (choice, value) in batch {
+                    runtime::merge_transcript_row(back, choice, value);
+                }
             } else {
                 self.write.transcript_queue.push_back(batch);
             }
@@ -649,8 +651,9 @@ impl Document {
             && !quick_transcript_batch(front)
             && !quick_transcript_batch(&batch)
         {
-            for (choice, value) in batch {
-                front.entry(choice).or_insert(value);
+            let newer = std::mem::replace(front, batch);
+            for (choice, value) in newer {
+                runtime::merge_transcript_row(front, choice, value);
             }
         } else {
             self.write.transcript_queue.push_front(batch);
@@ -667,28 +670,7 @@ impl Document {
             }
             return;
         }
-        if matches!(
-            choice,
-            Choice::Contrast
-                | Choice::GeneralBehavior(_)
-                | Choice::NewConversationPermissions
-                | Choice::LogLevel
-                | Choice::UpdateFeed
-                | Choice::Advanced(_)
-                | Choice::Environment
-                | Choice::NotificationRoute(..)
-                | Choice::NotificationsFocused
-                | Choice::IconSessionStatus
-                | Choice::Shortcut(_)
-                | Choice::ShortcutReset
-                | Choice::OpenCodeBinary
-                | Choice::OpenCodeBinaries
-                | Choice::PaletteMutation
-                | Choice::ModelFavorites
-                | Choice::ModelFavoritesOnly
-                | Choice::ModelRecents
-                | Choice::LastCloneParent
-        ) {
+        if !matches!(choice, Choice::Locale | Choice::Mode) {
             self.write.failed.remove(&choice);
         }
         if matches!(
@@ -697,7 +679,8 @@ impl Document {
         ) {
             self.read.fresh_for_write = false;
         }
-        if self.confirmed_epoch != self.transport_epoch && !self.refreshing() {
+        if (self.read.failed || self.confirmed_epoch != self.transport_epoch) && !self.refreshing()
+        {
             self.invalidate();
         }
         self.write.requested.insert(choice, value);
@@ -712,9 +695,14 @@ impl Document {
         let mut base = saved_base;
         let mut usage_exp = None;
         let mut apply = |choices: &Choices| {
-            if let Some(ChoiceValue::Text(name)) = choices.get(&Choice::TranscriptPreset) {
-                preset = Some(*name);
-                base = *name;
+            if let Some(value) = choices.get(&Choice::TranscriptPreset) {
+                let name = match value {
+                    ChoiceValue::Text(name) => *name,
+                    ChoiceValue::CustomPreset(_) => "custom",
+                    _ => return,
+                };
+                preset = Some(name);
+                base = name;
                 usage_exp = Some(transcript_preset::usage_default(name));
             }
             if choices
@@ -758,13 +746,10 @@ impl Document {
             .map(|doc| doc["settings"].clone())
             .unwrap_or_else(|| serde_json::json!({}));
         let mut apply = |choices: &Choices| {
-            if let Some(ChoiceValue::Text(preset)) = choices.get(&Choice::TranscriptPreset) {
+            if let Some(value) = choices.get(&Choice::TranscriptPreset) {
                 touched = true;
-                if let Value::Object(fields) = transcript_preset::patch_for(preset, &simulated) {
-                    for (key, value) in fields {
-                        simulated[key] = value;
-                    }
-                }
+                let patch = value.preset_patch(&simulated);
+                merge_json(&mut simulated, patch);
             }
             let row_edits: Vec<_> = choices
                 .iter()
@@ -819,6 +804,7 @@ impl Document {
     pub(super) fn requested(&self, choice: Choice) -> Option<&'static str> {
         match self.write.requested.get(&choice)? {
             ChoiceValue::Text(value) => Some(*value),
+            ChoiceValue::CustomPreset(_) => Some("custom"),
             ChoiceValue::Shortcut(_)
             | ChoiceValue::Palette(_)
             | ChoiceValue::Environment { .. }

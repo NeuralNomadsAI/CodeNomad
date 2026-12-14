@@ -1,7 +1,7 @@
 //! Read-only eligibility check for Electron/Tauri client-state envelopes.
 use super::selection::{Selection, read_bounded};
 use serde_json::{Map, Value};
-use std::{path::Path, time::SystemTime};
+use std::{fs, io, path::Path, time::SystemTime};
 
 pub(super) const STATE_LIMIT: u64 = 32 * 1024 * 1024;
 const SNAPSHOT_LIMIT: usize = 1024 * 1024;
@@ -18,15 +18,7 @@ pub(super) fn detect(selection: &Selection) -> &'static str {
                     .join("client-state/client-state.json"),
             )
         } else {
-            let [current, legacy @ ..] = &selection.default_state_files;
-            if current.exists() {
-                restorable_modified(current)
-            } else {
-                legacy
-                    .iter()
-                    .filter_map(|path| restorable_modified(path))
-                    .max()
-            }
+            default_modified(selection)
         };
         if let Some(modified) = modified
             && newest.is_none_or(|(time, _)| modified > time)
@@ -37,10 +29,45 @@ pub(super) fn detect(selection: &Selection) -> &'static str {
     newest.map_or("stable", |(_, key)| key)
 }
 
-fn restorable_modified(path: &Path) -> Option<SystemTime> {
+fn default_modified(selection: &Selection) -> Option<SystemTime> {
+    // Match workspace::tauri_import: the first shared root overrides both app snapshots.
+    let (shared, apps) = selection.default_state_files.split_at(2);
+    let current = || {
+        shared.iter().find(|path| {
+            !fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        })
+    };
+    if let Some(path) = current() {
+        return restorable_modified(path);
+    }
+    let mut newest = None;
+    for (state, modified) in apps.iter().filter_map(|path| read_state(path)) {
+        let Some(version) = state["version"].as_u64() else {
+            continue;
+        };
+        if version > 1 || (version == 1 && state["restoreEnabled"] == false) {
+            newest = None;
+            break;
+        }
+        if has_workspace(&state) == Some(true) {
+            newest = newest.max(Some(modified));
+        }
+    }
+    match current() {
+        Some(path) => restorable_modified(path),
+        None => newest,
+    }
+}
+
+fn read_state(path: &Path) -> Option<(Value, SystemTime)> {
     let (bytes, metadata) = read_bounded(path, STATE_LIMIT)?;
     let state: Value = serde_json::from_slice(&bytes).ok()?;
-    has_workspace(&state)?.then(|| metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH))
+    Some((state, metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
+}
+
+fn restorable_modified(path: &Path) -> Option<SystemTime> {
+    let (state, modified) = read_state(path)?;
+    has_workspace(&state)?.then_some(modified)
 }
 
 fn only_fields(value: &Value, fields: &[&str]) -> Option<()> {

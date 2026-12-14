@@ -410,6 +410,92 @@ fn inbox_json(id: &str, delivery: &str, text: &str) -> Value {
 }
 
 #[test]
+fn pending_inbox_keeps_a_large_admitted_prompt_and_its_sibling() {
+    let prompt = crate::prompt::Prompt {
+        id: Some("q1".into()),
+        text: "🌊".repeat(64 * 1024 + 1),
+        delivery: Some(Delivery::Queue),
+        ..Default::default()
+    };
+    assert!(crate::prompt::fits_body(&prompt, 0));
+    run(async {
+        let server = LoopbackServer::start(FixtureState::new(
+            vec![user_json("u1", "start")],
+            vec![inbox_json("q2", "queue", "next")],
+        ));
+        let (out, _events) = bounded(64);
+        let (commands, input) = bounded(16);
+        let (demand_tx, demand_rx) = demand::open();
+        demand_tx.publish(Some(demand::Target::Latest));
+        let (events, reader) = bounded(64);
+        let task = tokio::spawn(recovery::run_with_reading(
+            server.backend(),
+            out,
+            input,
+            Arc::new(|| {}),
+            Some(ReadingLane {
+                demand: demand_rx,
+                events,
+                connection: Default::default(),
+                on_session_deleted: None,
+                revoked: Default::default(),
+            }),
+        ));
+        recv_reader(&reader, |_, event| {
+            matches!(event, Event::Inbox { authoritative: true, items, .. } if items.len() == 1)
+        })
+        .await;
+        {
+            let mut state = server.state.lock().unwrap();
+            let item = inbox_json("q1", "queue", &prompt.text);
+            state.inbox.insert(0, item.clone());
+            state.emit_native(json!({
+                "type":"session.inbox.enqueued",
+                "data":{"sessionID":"ses","inboxID":"q1","item":item}
+            }));
+        }
+        recv_reader(&reader, |_, event| match event {
+            Event::InboxDelta(inbox::InboxDelta::Upsert(_)) => {
+                panic!("oversized enqueues must use the authoritative list")
+            }
+            Event::Inbox {
+                authoritative: true,
+                items,
+                ..
+            } if items.len() == 2 => {
+                assert_eq!(items[0].id, "q1");
+                assert!(
+                    items[0].text == prompt.text,
+                    "copy must keep the entire prompt"
+                );
+                assert_eq!(items[1].text, "next");
+                true
+            }
+            _ => false,
+        })
+        .await;
+        let _ = commands.send(Command::Close).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
+    });
+}
+
+#[test]
+fn pending_inbox_redirect_does_not_confirm_delivery_or_cancellation() {
+    run(async {
+        let mut state = FixtureState::new(vec![], vec![inbox_json("q1", "queue", "draft")]);
+        state.patch_status = 307;
+        state.delete_status = 307;
+        let server = LoopbackServer::start(state);
+        let backend = server.backend();
+        let delivery = backend
+            .update_queued_prompt_delivery("q1", Delivery::Steer)
+            .await;
+        let cancellation = backend.cancel_queued_prompt("q1").await;
+        assert_eq!((delivery.is_ok(), cancellation.is_ok()), (false, false));
+    });
+}
+
+#[test]
 fn inbox_http_methods_handle_success_missing_and_unavailable() {
     run(async {
         let server = LoopbackServer::start(FixtureState::new(

@@ -833,6 +833,7 @@ fn palette_undo_prefill_preserves_stashed_recall_and_syncs_draft_was_empty() {
 
     // Second: with no recall stash, palette undo prefills and clears draft_was_empty.
     rt.update(|s, tx| {
+        s.transcript_display.messages.confirm_revert(None);
         s.composer.recall = None;
         s.composer.draft_was_empty.set(true);
         actions::run_undo(s, tx);

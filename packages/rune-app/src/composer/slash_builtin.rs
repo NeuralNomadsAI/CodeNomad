@@ -132,6 +132,7 @@ fn active_session(s: &State) -> Option<(String, String)> {
 pub(crate) fn can_run(s: &State) -> bool {
     active_session(s).is_some()
         && crate::chat::message_actions::has_authoritative_history(s)
+        && s.reader.as_ref().is_none_or(|reader| !reader.blocks_send())
         && s.phase == Phase::Ready
         && !s.stream_offline
         && !s.history_detached
@@ -180,27 +181,28 @@ pub(crate) fn execute(s: &mut State, kind: BuiltinKind, tx: &mut Tx) -> bool {
         set_error(s, tx, kind, None);
         return false;
     };
-    // Every loaded message in session order, with the body of user prompts: the undo boundary
-    // may be any message.
-    let messages: Vec<(String, Option<String>)> = s
-        .messages
-        .iter()
-        .filter(|row| !row.id.is_empty())
-        .map(|row| {
-            (
-                row.id.clone(),
-                (row.role == "user").then(|| row.body.clone()),
-            )
-        })
-        .collect();
-    if kind == BuiltinKind::Undo && messages.iter().all(|(_, body)| body.is_none()) {
+    if kind == BuiltinKind::Undo
+        && !s
+            .messages
+            .iter()
+            .any(|row| row.role == "user" && !row.id.is_empty())
+    {
         set_error(s, tx, kind, None);
         return false;
     }
+    let (cancel, cancelled) = bounded(1);
+    let undo = (kind == BuiltinKind::Undo).then(|| {
+        crate::chat::message_actions::undo_last(s, &backend, (cancel.clone(), cancelled.clone()))
+    });
+    if kind == BuiltinKind::Redo {
+        s.transcript_display
+            .messages
+            .track_revert_read(cancel.clone());
+    }
+    let fence = backend.history_fence();
 
     s.composer.builtin_slash.notice = None;
     s.composer.builtin_slash.bound = Some(session.clone());
-    let (cancel, cancelled) = bounded(1);
     let (done, replies) = bounded(1);
     s.composer.builtin_slash.pending = Some(PendingSlash {
         scope: Rc::downgrade(&s.input_scope),
@@ -210,53 +212,39 @@ pub(crate) fn execute(s: &mut State, kind: BuiltinKind, tx: &mut Tx) -> bool {
     });
     let wake = s.wake.clone();
     platform::spawn(async move {
-        let outcome = platform::reads::cancellable(&cancelled, async move {
-            match kind {
-                BuiltinKind::Compact => match backend.session_compact().await {
-                    Ok(()) => SlashResult::Compacted,
-                    Err(err) => SlashResult::Failed {
-                        kind,
-                        detail: Some(err.to_string()),
+        let outcome = match kind {
+            BuiltinKind::Undo => {
+                let Some(undo) = undo else { return };
+                match undo.await {
+                    Ok(Some((_, text))) => SlashResult::Undone {
+                        restored_text: (!text.is_empty()).then_some(text),
                     },
-                },
-                BuiltinKind::Undo => {
-                    let boundary = match backend.staged_revert().await {
-                        Ok(boundary) => boundary,
-                        Err(_) => {
-                            return SlashResult::Failed { kind, detail: None };
-                        }
-                    };
-                    let end = boundary.as_deref().map_or(messages.len(), |b| {
-                        codenomad_client::history::before_revert(&messages, b, |(id, _)| id)
-                    });
-                    let target = messages[..end]
-                        .iter()
-                        .rev()
-                        .find_map(|(id, body)| Some((id, body.as_ref()?)));
-                    let Some((message_id, body)) = target else {
-                        return SlashResult::Failed { kind, detail: None };
-                    };
-                    match backend.stage_message_revert(message_id).await {
-                        Ok(()) => SlashResult::Undone {
-                            restored_text: (!body.is_empty()).then(|| body.clone()),
-                        },
-                        Err(_) => SlashResult::Failed { kind, detail: None },
-                    }
+                    _ => SlashResult::Failed { kind, detail: None },
                 }
-                BuiltinKind::Redo => match backend.staged_revert().await {
+            }
+            BuiltinKind::Compact if cancelled.is_closed() || !fence.is_current() => {
+                SlashResult::Failed { kind, detail: None }
+            }
+            BuiltinKind::Compact => match backend.compact_session().await {
+                Ok(()) => SlashResult::Compacted,
+                Err(err) => SlashResult::Failed {
+                    kind,
+                    detail: Some(err.to_string()),
+                },
+            },
+            BuiltinKind::Redo => {
+                match crate::chat::message_actions::read_revert(&backend, &fence, &cancelled).await
+                {
                     Ok(Some(_)) => match backend.clear_message_revert().await {
                         Ok(()) => SlashResult::Redone,
                         Err(_) => SlashResult::Failed { kind, detail: None },
                     },
                     Ok(None) | Err(_) => SlashResult::Failed { kind, detail: None },
-                },
+                }
             }
-        })
-        .await;
-        if let Some(result) = outcome {
-            let _ = done.send(result).await;
-            wake();
-        }
+        };
+        let _ = done.send(outcome).await;
+        wake();
     });
     true
 }

@@ -174,6 +174,7 @@ impl Bridge {
                     | "if-range"
                     | "if-none-match"
                     | "if-modified-since"
+                    | "last-event-id"
                     | "access-control-request-method"
                     | "access-control-request-headers"
             ) || ws
@@ -259,6 +260,70 @@ impl Bridge {
         }
         out.body(response.into()).ok()
     }
+}
+
+#[cfg(test)]
+#[test]
+fn bridge_preserves_event_source_resume_cursor() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let source = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = Url::parse(&format!("http://{}", source.local_addr().unwrap())).unwrap();
+            tokio::spawn(async move {
+                let (socket, _) = source.accept().await.unwrap();
+                let echo = service_fn(|request: Request<Incoming>| async move {
+                    let cursor = request
+                        .headers()
+                        .get("last-event-id")
+                        .map(|v| v.as_bytes().to_vec());
+                    Ok::<_, Infallible>(Response::new(Body::from(cursor.unwrap_or_default())))
+                });
+                http1::Builder::new()
+                    .serve_connection(TokioIo::new(socket), echo)
+                    .await
+                    .unwrap();
+            });
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let host = listener.local_addr().unwrap().to_string();
+            let client = Client::builder().no_proxy().build().unwrap();
+            let (_owner, until) = watch::channel(());
+            let bridge = Arc::new(Bridge {
+                client: client.clone(),
+                origin,
+                host: host.clone(),
+                prefix: "/previews/a".into(),
+                until,
+            });
+            tokio::spawn(async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                let forward = service_fn(move |request| {
+                    let bridge = bridge.clone();
+                    async move {
+                        let slot = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
+                        Ok::<_, Infallible>(bridge.forward(request, Arc::new(slot)).await.unwrap())
+                    }
+                });
+                http1::Builder::new()
+                    .serve_connection(TokioIo::new(socket), forward)
+                    .await
+                    .unwrap();
+            });
+            let cursor = client
+                .get(format!("http://{host}/previews/a/events"))
+                .header(header::ACCEPT, "text/event-stream")
+                .header("last-event-id", "7")
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            assert_eq!(cursor, "7");
+        });
 }
 
 #[cfg(test)]

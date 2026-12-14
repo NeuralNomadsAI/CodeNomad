@@ -134,36 +134,30 @@ pub async fn load(backend: &Backend, workspace: &str, session: Option<&str>) -> 
     .await;
     let (providers_json, integrations_json) = (providers_json?, integrations_json?);
 
-    let (directory, catalog_available, providers, integrations) =
-        match (providers_json, integrations_json) {
-            (Some(p_doc), Some(i_doc)) => {
-                let p_dir = p_doc["location"]["directory"]
-                    .as_str()
-                    .filter(|path| crate::absolute_server_path(path))
-                    .ok_or("Invalid web search Location")?;
-                let i_dir = i_doc["location"]["directory"]
-                    .as_str()
-                    .filter(|path| crate::absolute_server_path(path))
-                    .ok_or("Invalid web search Location")?;
-                if !crate::same_server_path(p_dir, i_dir)
-                    || requested
-                        .as_deref()
-                        .is_some_and(|req| !crate::same_server_path(req, p_dir))
-                {
-                    return Err("Web search Location changed".into());
-                }
-                let providers = parse_providers(&p_doc["data"])?;
-                let integrations = parse_integrations(&i_doc["data"], &providers)?;
-                (p_dir.to_owned(), true, providers, integrations)
-            }
-            _ => {
-                let dir = match requested {
-                    Some(dir) => dir,
-                    None => workspace_directory(backend, workspace, None).await?,
-                };
-                (dir, false, Vec::new(), Vec::new())
-            }
-        };
+    let catalog_available = providers_json.is_some() && integrations_json.is_some();
+    let mut directory = match requested {
+        None if !catalog_available => Some(workspace_directory(backend, workspace, None).await?),
+        dir => dir,
+    };
+    for doc in providers_json.iter().chain(&integrations_json) {
+        let received = doc["location"]["directory"]
+            .as_str()
+            .filter(|path| crate::absolute_server_path(path))
+            .ok_or("Invalid web search Location")?;
+        let expected = directory.get_or_insert_with(|| received.to_owned());
+        if !crate::same_server_path(expected, received) {
+            return Err("Web search Location changed".into());
+        }
+    }
+    let directory = directory.ok_or("Invalid web search Location")?;
+    let providers = match providers_json {
+        Some(doc) => parse_providers(&doc["data"])?,
+        None => Vec::new(),
+    };
+    let integrations = match integrations_json {
+        Some(doc) if catalog_available => parse_integrations(&doc["data"], &providers)?,
+        _ => Vec::new(),
+    };
 
     let defaults = read_defaults(backend, workspace, &directory).await?;
     Ok(Snapshot {

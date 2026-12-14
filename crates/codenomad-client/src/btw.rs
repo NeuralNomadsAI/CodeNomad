@@ -160,11 +160,10 @@ impl Backend {
             "{}workspaces/{}/instance/api/session/{}/compact",
             self.base, self.workspace, self.session
         );
-        with_timeout(self.client.post(url).json(&json!({})))
+        let response = with_timeout(self.client.post(url).json(&json!({})))
             .send()
-            .await?
-            .error_for_status()?;
-        Ok(())
+            .await?;
+        crate::agent_api::confirm_control(response)
     }
 }
 

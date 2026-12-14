@@ -119,6 +119,7 @@ impl Editor {
             {
                 match result {
                     Ok(()) => *self = Self::default(),
+                    Err(_) if review.reconciling() => return false,
                     Err(error) => {
                         self.error = Some(error);
                         self.submitted = false;

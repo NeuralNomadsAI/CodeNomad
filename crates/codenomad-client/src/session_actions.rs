@@ -1,7 +1,7 @@
 //! Native session row actions: workspace favorites, rename, archive/restore, and delete.
 use crate::{
-    backend::{Backend, read_json},
-    catalog::Project,
+    backend::Backend,
+    catalog::{Project, read_json, require_success},
     history::{Result, valid_id},
 };
 use serde_json::{Value, json};
@@ -94,7 +94,7 @@ impl Backend {
             .header(reqwest::header::CACHE_CONTROL, "no-store");
         #[cfg(target_arch = "wasm32")]
         let request = request.fetch_cache_no_store();
-        let response = request.send().await?.error_for_status()?;
+        let response = request.send().await?;
         let body = read_json(response).await?;
         parse_favorites_snapshot(&body)
     }
@@ -117,8 +117,7 @@ impl Backend {
             ))
             .json(&json!({ "favorite": favorite }))
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
         let body = read_json(response).await?;
         parse_favorites_snapshot(&body)
     }
@@ -137,15 +136,16 @@ impl Backend {
         if trimmed.is_empty() {
             return Err("session title is required".into());
         }
-        self.client
+        let response = self
+            .client
             .patch(format!(
                 "{}workspaces/{}/instance/api/session/{session_id}",
                 self.base, project.id
             ))
             .json(&json!({ "title": trimmed }))
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        require_success(response)?;
         self.client
             .rename_session_node(&project.id, session_id, trimmed);
         Ok(())
@@ -280,15 +280,16 @@ impl Backend {
         if !valid_id(session_id) {
             return Err("invalid session id".into());
         }
-        self.client
+        let response = self
+            .client
             .patch(format!(
                 "{}workspaces/{}/instance/api/session/{session_id}",
                 self.base, project.id
             ))
             .json(&json!({ "archived": archived }))
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        require_success(response)?;
         self.client
             .set_session_archived_flag(&project.id, session_id, archived);
         Ok(())
@@ -313,8 +314,7 @@ impl Backend {
                 self.base, project.id,
             ))
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
         let data = read_json(response).await?;
         let row = &data["data"];
         if row["id"].as_str() != Some(session_id)
@@ -352,7 +352,7 @@ impl Backend {
             Some(directory) => request.query(&[("directory", directory)]),
             None => request,
         };
-        request.send().await?.error_for_status()?;
+        require_success(request.send().await?)?;
         self.client
             .remove_session_archived_flag(&project.id, session_id);
         self.client.remove_session_node(&project.id, session_id);

@@ -112,13 +112,11 @@ impl State {
                 changed = true;
             }
         }
-        if let Some(status) = status
-            && status.has_installation_source
-            && let Some(version) = &status.current
-            && self.versions.get("opencode2") != Some(version)
+        if let Some((path, version)) = status.and_then(binary_version)
+            && self.versions.get(path).map(String::as_str) != Some(version)
         {
-            self.versions.insert("opencode2".into(), version.clone());
-            self.validated.insert("opencode2".into());
+            self.versions.insert(path.to_owned(), version.to_owned());
+            self.validated.insert(path.to_owned());
             changed = true;
         }
 
@@ -343,10 +341,13 @@ impl State {
         let selected = prefs
             .opencode_binary()
             .unwrap_or_else(|| "opencode2".into());
-        let default_version = status
-            .filter(|s| s.has_installation_source)
-            .and_then(|s| s.current.as_deref())
-            .or_else(|| self.versions.get("opencode2").map(String::as_str));
+        let version = |path: &str| {
+            status
+                .and_then(binary_version)
+                .filter(|(current, _)| *current == path)
+                .map(|(_, version)| version)
+                .or_else(|| self.versions.get(path).map(String::as_str))
+        };
 
         let header = chrome::card_header(
             t("opencodeBinarySelector.title"),
@@ -417,24 +418,26 @@ impl State {
             "opencode2",
             true,
             selected == "opencode2",
-            default_version,
+            version("opencode2"),
             disabled,
             access,
         )];
-        for entry in prefs.opencode_binaries() {
-            let version = self
-                .versions
-                .get(&entry.path)
-                .map(String::as_str)
-                .or(entry.version.as_deref());
-            let name = display_name(&entry.path);
+        let saved = prefs.opencode_binaries();
+        let missing = (selected != "opencode2"
+            && !saved.iter().any(|entry| entry.path == selected))
+        .then_some((selected.as_str(), None));
+        for (path, saved_version) in saved
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry.version.as_deref()))
+            .chain(missing)
+        {
             items.push(self.binary_row::<S>(
                 shared,
-                name,
-                &entry.path,
+                display_name(path),
+                path,
                 false,
-                selected == entry.path,
-                version,
+                selected == path,
+                version(path).or(saved_version),
                 disabled,
                 access,
             ));
@@ -536,6 +539,15 @@ impl State {
             remove,
         )
     }
+}
+
+fn binary_version(status: &OpenCodeStatus) -> Option<(&str, &str)> {
+    let path = if status.has_installation_source {
+        "opencode2"
+    } else {
+        status.binary_path.as_deref()?
+    };
+    Some((path, status.current.as_deref()?))
 }
 
 fn display_name(path: &str) -> &str {

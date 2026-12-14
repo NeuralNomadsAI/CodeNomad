@@ -287,7 +287,7 @@ pub(in crate::chat) fn delivery<'a>(
             .collect();
         return Some(resolve_delivery(tool, &launches, &reports));
     }
-    let rows = &s.messages[s.messages.len().saturating_sub(500)..];
+    let rows = s.messages.as_slice();
     let mut cache = s.transcript_display.task_deliveries.borrow_mut();
     cache.refresh(
         s.transcript_display.groups_revision(s.revision),

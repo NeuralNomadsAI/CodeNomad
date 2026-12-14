@@ -222,8 +222,11 @@ impl NarrowState {
     }
 
     pub(super) fn measure_with_touch(&mut self, width: f32, touch: bool, tx: &mut rune::Tx) {
-        let touch_changed = self.touch != touch;
-        if width <= 0.0 || ((self.width - width).abs() <= 0.5 && !touch_changed) {
+        if width <= 0.0
+            || (self.touch == touch
+                && (self.width - width).abs() <= 0.5
+                && chrome::is_narrow(self.width) == chrome::is_narrow(width))
+        {
             tx.live_only();
             return;
         }

@@ -2,7 +2,7 @@ use super::{
     PendingDeferredSubmission, PendingFieldRejection, PendingJob, Ui, record_dir_coverage,
 };
 use crate::{
-    agent_api::{Form, FormsSnapshot, Permission, PermissionDiff},
+    agent_api::{Form, FormOwner, FormsSnapshot, Permission, PermissionDiff},
     agent_forms,
 };
 
@@ -99,6 +99,25 @@ fn extract_rejected_field_keys(body: &str, valid_keys: &[&str]) -> Vec<String> {
 }
 
 impl Ui {
+    pub(super) fn form_owner_departed(&mut self, session: String) {
+        let stamp = self.forms_lane.observation();
+        let departures = &mut self.forms_lane.local_departures;
+        if departures.len() < 512 || departures.contains_key(&session) {
+            departures.insert(session.clone(), stamp);
+        }
+        self.external_form_ids.remove(&session);
+        self.external_observations
+            .retain(|(form, _), (sid, _, _)| !*form || sid != &session);
+        self.forms
+            .retain(|f| !matches!(&f.owner,FormOwner::OtherSession(sid) if sid==&session));
+        self.external_requests_rev = self.external_requests_rev.wrapping_add(1).max(1);
+        self.reconcile_form_owner = None;
+        self.forms_lane.reconciling = false;
+        self.forms_lane.trailing = true;
+        self.reconcile_selected();
+        self.sync_error();
+    }
+
     pub(super) fn dispatch_forms_read(&mut self, generation: u64) {
         let started = codenomad_client::stream::pending_observation();
         let job = match self
@@ -246,17 +265,16 @@ impl Ui {
             .is_some_and(|s| s.external_permissions_known && s.external_permissions_complete);
         self.sync_pending_known();
         if let Some(mut snapshot) = forms {
+            let rev = self.forms_lane.observation();
+            self.external_requests_rev = self.external_requests_rev.wrapping_add(1).max(1);
             if session_authoritative {
                 self.confirmed_forms_generation = self.forms_lane.generation;
+                self.own_forms_rev = rev;
             }
             let ext_known = snapshot.external_permissions_known;
             let ext_complete = snapshot.external_permissions_complete;
             let global_complete = snapshot.global_complete;
-            let scanned_dirs = if !global_complete || (ext_known && !ext_complete) {
-                snapshot.scanned_global_directories.clone()
-            } else {
-                Vec::new()
-            };
+            let scanned_dirs = snapshot.scanned_global_directories.clone();
             let scanned_other_sessions = snapshot.scanned_other_sessions.clone();
             let attempted_dirs = if global_complete {
                 Vec::new()
@@ -274,44 +292,62 @@ impl Ui {
             snapshot
                 .forms
                 .retain(|f| !self.settled_requests.contains(true, &f.id));
+            // Retire missing drafts by owner before the dock cap can hide a live form.
+            let present: std::collections::HashSet<_> =
+                snapshot.forms.iter().map(|form| &form.id).collect();
+            self.drafts.retain(|(id, _), draft| {
+                present.contains(id)
+                    || match draft.owner.as_ref() {
+                        FormOwner::Session => !session_authoritative,
+                        FormOwner::OtherSession(sid)
+                            if !self.external_request_dirs.contains_key(id) =>
+                        {
+                            !snapshot.scanned_other_sessions.contains(sid)
+                        }
+                        owner => !snapshot.covers_owner(owner, self.external_request_dirs.get(id)),
+                    }
+            });
             // Update the uncapped authoritative external-form ID index BEFORE applying the
             // 128-row dock display limit so badge pruning is independent of dock truncation and
             // of whether SessionForms or GlobalForms finishes first.
-            if global_complete {
-                self.external_form_ids.clear();
-            } else if !scanned_other_sessions.is_empty() || !scanned_dirs.is_empty() {
+            if global_complete || !scanned_other_sessions.is_empty() || !scanned_dirs.is_empty() {
                 let ext_dirs = &self.external_request_dirs;
                 self.external_form_ids.retain(|sid, ids| {
-                    if scanned_other_sessions.iter().any(|scanned| scanned == sid) {
-                        return false;
-                    }
-                    if !scanned_dirs.is_empty() {
-                        ids.retain(|fid| {
-                            !ext_dirs.get(fid).is_some_and(|dir| {
-                                scanned_dirs
-                                    .iter()
-                                    .any(|cov| codenomad_client::same_server_path(cov, dir))
-                            })
-                        });
-                    }
+                    let owner = FormOwner::OtherSession(sid.clone());
+                    ids.retain(|fid| !snapshot.covers_owner(&owner, ext_dirs.get(fid)));
                     !ids.is_empty()
                 });
             }
             let own_session = self.session_id().to_owned();
             for form in &snapshot.forms {
-                if let crate::agent_api::FormOwner::OtherSession(ref sid) = form.owner
-                    && !sid.is_empty()
-                    && sid != own_session.as_str()
-                {
-                    self.external_form_ids
-                        .entry(sid.clone())
-                        .or_default()
-                        .insert(form.id.clone());
-                }
+                let sid = match &form.owner {
+                    FormOwner::OtherSession(sid) if !sid.is_empty() && sid != &own_session => {
+                        sid.as_str()
+                    }
+                    FormOwner::Global(Some(location)) if !location.directory.is_empty() => {
+                        if self.external_request_dirs.len() >= 4096
+                            && !self.external_request_dirs.contains_key(&form.id)
+                        {
+                            continue;
+                        }
+                        self.external_request_dirs
+                            .insert(form.id.clone(), location.directory.clone());
+                        // Session lists skip the empty owner. Only the project uses these IDs.
+                        ""
+                    }
+                    _ => continue,
+                };
+                self.external_form_ids
+                    .entry(sid.into())
+                    .or_default()
+                    .insert(form.id.clone());
+                self.external_observations.insert(
+                    (true, form.id.clone()),
+                    (sid.into(), rev, self.external_requests_rev),
+                );
             }
             self.external_form_ids_known = true;
 
-            let mut dock_truncated = false;
             if !session_authoritative {
                 let mut merged_forms: Vec<Form> = self
                     .forms
@@ -329,7 +365,6 @@ impl Ui {
                         continue;
                     }
                     if merged_forms.len() >= 128 {
-                        dock_truncated = true;
                         break;
                     }
                     if seen.insert(form.id.clone()) {
@@ -337,9 +372,8 @@ impl Ui {
                     }
                 }
                 snapshot.forms = merged_forms;
-            } else if snapshot.forms.len() > 128 {
-                snapshot.forms.drain(128..);
-                dock_truncated = true;
+            } else {
+                snapshot.forms.truncate(128);
             }
             let merged =
                 snapshot.merge_prior_with_dirs(&self.forms, None, &self.external_request_dirs);
@@ -353,40 +387,31 @@ impl Ui {
                     current_requests,
                 );
             }
-            if !global_complete && session_authoritative {
-                self.drafts.retain(|(id, _), _| {
-                    !self.forms.iter().any(|form| {
-                        form.id == *id && matches!(form.owner, crate::agent_api::FormOwner::Session)
-                    }) || merged.iter().any(|form| form.id == *id)
-                });
-            }
             self.forms = merged;
-            agent_forms::seed_with_coverage(
-                &self.forms,
-                &mut self.drafts,
-                global_complete && !dock_truncated,
-            );
-            self.external_requests_rev = self.external_requests_rev.wrapping_add(1).max(1);
-            let rev = if session_authoritative {
-                let r = self.forms_lane.observation();
-                self.own_forms_rev = r;
-                r
-            } else {
-                self.forms_lane.observation()
+            agent_forms::seed_with_coverage(&self.forms, &mut self.drafts, false);
+            // Live events can originate outside the inventory, even after a complete sweep.
+            const MAX_TRACKED_SCANNED_DIRS: usize = 4096;
+            let complete_coverage = || {
+                scanned_dirs
+                    .iter()
+                    .take(MAX_TRACKED_SCANNED_DIRS)
+                    .cloned()
+                    .map(|dir| (dir, rev))
+                    .collect()
             };
             if global_complete {
                 self.forms_complete_rev = rev;
-                self.forms_dir_coverage.clear();
+                self.forms_dir_coverage = complete_coverage();
                 self.forms_session_coverage.clear();
                 self.reset_forms_followup();
             } else {
                 const MAX_GLOBAL_FORMS_FOLLOWUPS: u16 = 256;
                 const MAX_GLOBAL_FORMS_STALLS: u8 = 4;
-                const MAX_TRACKED_SCANNED_DIRS: usize = 4096;
                 for dir in &scanned_dirs {
                     record_dir_coverage(&mut self.forms_dir_coverage, dir, rev);
                 }
                 for sid in &scanned_other_sessions {
+                    self.forms_lane.local_departures.remove(sid);
                     if self.forms_session_coverage.len() < 512
                         || self.forms_session_coverage.contains_key(sid)
                     {
@@ -423,26 +448,24 @@ impl Ui {
             if ext_known {
                 if ext_complete {
                     self.external_permissions_complete_rev = rev;
-                    self.external_perms_dir_coverage.clear();
-                    self.external_permission_ids.clear();
+                    self.external_perms_dir_coverage = complete_coverage();
                 } else {
                     for dir in &scanned_dirs {
                         record_dir_coverage(&mut self.external_perms_dir_coverage, dir, rev);
                     }
-                    if !scanned_dirs.is_empty() {
-                        let ext_dirs = &self.external_request_dirs;
-                        self.external_permission_ids.retain(|_, ids| {
-                            ids.retain(|pid| {
-                                !ext_dirs.get(pid).is_some_and(|dir| {
-                                    scanned_dirs
-                                        .iter()
-                                        .any(|cov| codenomad_client::same_server_path(cov, dir))
-                                })
-                            });
-                            !ids.is_empty()
-                        });
-                    }
                 }
+                let ext_dirs = &self.external_request_dirs;
+                let covered = |id: &String| {
+                    ext_dirs.get(id).map_or(ext_complete, |dir| {
+                        scanned_dirs
+                            .iter()
+                            .any(|d| codenomad_client::same_server_path(d, dir))
+                    })
+                };
+                self.external_permission_ids.retain(|_, ids| {
+                    ids.retain(|id| !covered(id));
+                    !ids.is_empty()
+                });
                 // Update the uncapped authoritative external-permission ID index BEFORE applying
                 // the 128-row dock display limit so badge pruning stays independent of dock
                 // truncation across partial worktree scans.
@@ -456,9 +479,24 @@ impl Ui {
                             .entry(sid.to_owned())
                             .or_default()
                             .insert(perm.id.clone());
+                        self.external_observations.insert(
+                            (false, perm.id.clone()),
+                            (sid.to_owned(), rev, self.external_requests_rev),
+                        );
                     }
                 }
                 self.external_permission_ids_known = true;
+                self.reasons.retain(|id, _| {
+                    self.restored_reason_owners.get(id).is_none_or(|sid| {
+                        sid == &own_session
+                            || !ext_dirs.contains_key(id)
+                            || !covered(id)
+                            || self
+                                .external_permission_ids
+                                .get(sid)
+                                .is_some_and(|ids| ids.contains(id))
+                    })
+                });
                 let loaded_detail = self.permission_detail_loaded.as_deref().and_then(|id| {
                     self.permissions
                         .iter()
@@ -493,34 +531,14 @@ impl Ui {
                         combined.push(perm);
                     }
                 }
-                if !ext_complete {
-                    for existing in &self.permissions {
-                        if combined.len() >= limit {
-                            break;
-                        }
-                        if !self.is_own_permission(existing) && !seen.contains(&existing.id) {
-                            let dir_scanned = self
-                                .external_request_dirs
-                                .get(&existing.id)
-                                .is_some_and(|dir| {
-                                    scanned_dirs.iter().any(|scanned| {
-                                        codenomad_client::same_server_path(scanned, dir)
-                                    })
-                                });
-                            if dir_scanned {
-                                self.reasons.remove(&existing.id);
-                            } else if seen.insert(existing.id.clone()) {
-                                combined.push(existing.clone());
-                            }
-                        }
+                for existing in &self.permissions {
+                    if self.is_own_permission(existing) || seen.contains(&existing.id) {
+                        continue;
                     }
-                } else {
-                    for existing in &self.permissions {
-                        if !self.is_own_permission(existing)
-                            && !combined.iter().any(|p| p.id == existing.id)
-                        {
-                            self.reasons.remove(&existing.id);
-                        }
+                    if covered(&existing.id) {
+                        self.reasons.remove(&existing.id);
+                    } else if combined.len() < limit && seen.insert(existing.id.clone()) {
+                        combined.push(existing.clone());
                     }
                 }
                 if let Some(loaded_id) = &self.permission_detail_loaded
@@ -532,11 +550,22 @@ impl Ui {
                 self.permissions = combined;
                 self.sync_permission_aux_state();
             }
+            self.external_observations
+                .retain(|(form, id), (sid, _, _)| {
+                    let index = if *form {
+                        &self.external_form_ids
+                    } else {
+                        &self.external_permission_ids
+                    };
+                    index.get(sid).is_some_and(|ids| ids.contains(id))
+                });
             if (global_complete && (!ext_known || ext_complete))
                 || self.external_request_dirs.len() > 2048
             {
                 self.external_request_dirs.retain(|id, _| {
                     self.forms.iter().any(|f| f.id == *id)
+                        || self.drafts.keys().any(|(form, _)| form == id)
+                        || self.reasons.contains_key(id)
                         || self.permissions.iter().any(|p| p.id == *id)
                         || self.external_form_ids.values().any(|ids| ids.contains(id))
                         || self
@@ -585,26 +614,7 @@ impl Ui {
         let Some((form_id, owner)) = self.reconcile_form_owner.as_ref() else {
             return true;
         };
-        if snapshot.global_complete {
-            return true;
-        }
-        match owner {
-            crate::agent_api::FormOwner::Session => true,
-            crate::agent_api::FormOwner::OtherSession(sid) => {
-                snapshot.scanned_other_sessions.iter().any(|s| s == sid)
-                    || self.external_request_dirs.get(form_id).is_some_and(|dir| {
-                        snapshot
-                            .scanned_global_directories
-                            .iter()
-                            .any(|d| codenomad_client::same_server_path(d, dir))
-                    })
-            }
-            crate::agent_api::FormOwner::Global(Some(loc)) => snapshot
-                .scanned_global_directories
-                .iter()
-                .any(|d| codenomad_client::same_server_path(d, &loc.directory)),
-            crate::agent_api::FormOwner::Global(None) => snapshot.scanned_unscoped_global,
-        }
+        snapshot.covers_owner(owner, self.external_request_dirs.get(form_id))
     }
 
     pub(super) fn handle_act_form_outcome(
@@ -742,4 +752,156 @@ impl Ui {
             self.forms_lane.trailing = true;
         }
     }
+}
+
+#[test]
+fn edited_answer_survives_a_sweep_that_omits_its_worktree() {
+    let mut agent = Ui::new(super::Handle::test_for_session("own"));
+    let mut live = FormsSnapshot::complete(vec![Form {
+        id: "q".into(),
+        title: "Q".into(),
+        fields: vec![serde_json::json!({"key":"note","type":"string"})],
+        tool: None,
+        infer_websearch: false,
+        owner: FormOwner::Global(Some(crate::agent_api::FormLocation {
+            directory: "/wt/sub".into(),
+            workspace_id: None,
+        })),
+    }]);
+    live.scanned_global_directories.push("/wt/sub".into());
+    agent.apply_forms_with_authority(Some(live.clone()), None, false);
+    let key = ("q".into(), "note".into());
+    agent
+        .drafts
+        .get_mut(&key)
+        .unwrap()
+        .edit
+        .insert("unfinished");
+    let mut other = FormsSnapshot::complete(vec![]);
+    other.scanned_global_directories.push("/repo/sub".into());
+    agent.apply_forms_with_authority(Some(other), None, false);
+    assert!(agent.navigation_blocked());
+    agent.apply_forms_with_authority(Some(live.clone()), None, false);
+    assert_eq!(agent.drafts[&key].edit.text, "unfinished");
+    live.forms.clear();
+    agent.apply_forms_with_authority(Some(live), None, false);
+    assert!(!agent.navigation_blocked());
+}
+
+#[test]
+fn older_first_project_read_retries_once_for_all_unverified_rows() {
+    let mut handle = super::Handle::test_for_session("own");
+    let (tx, requests) = codenomad_client::bounded(4);
+    let (out, results) = codenomad_client::bounded(4);
+    handle.forms = tx;
+    handle.results = results;
+    let mut agent = Ui::new(handle);
+    agent.online = true;
+    let mut tracker = crate::workspace::Tracker::default();
+    let mut other = Ui::new(super::Handle::test_for_session("other"));
+    let mut scan = FormsSnapshot::complete(vec![]);
+    scan.scanned_global_directories.push("/other".into());
+    scan.external_permissions_known = true;
+    scan.external_permissions_complete = true;
+    for _ in 0..16 {
+        other.apply_forms_with_authority(Some(scan.clone()), None, false);
+        tracker.reconcile_agent_pending(&other, 1., false);
+    }
+    scan.scanned_global_directories = vec!["/repo".into()];
+    for id in ["q", "r"] {
+        scan.forms.push(Form {
+            id: id.into(),
+            owner: FormOwner::OtherSession("child".into()),
+            title: id.into(),
+            fields: vec![],
+            tool: None,
+            infer_websearch: false,
+        });
+        scan.external_item_directories
+            .push((id.into(), "/repo".into()));
+    }
+    for tick in [2., 3.] {
+        let PendingJob::Read(generation) = requests.try_recv().unwrap() else {
+            panic!("expected project read")
+        };
+        assert!(
+            out.try_send(super::Result::GlobalForms(scan.clone(), generation))
+                .is_ok()
+        );
+        agent.poll();
+        tracker.reconcile_agent_pending(&agent, tick, false);
+        agent.poll();
+    }
+    assert!(tracker.row_status("child", 3., false).is_some());
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn partial_read_dates_new_rows_without_renewing_retained_ones() {
+    use crate::workspace::{SessionRowStatus, Tracker};
+    let mut agent = Ui::new(super::Handle::test_for_session("own"));
+    let mut tracker = Tracker::default();
+    let mut empty = FormsSnapshot::complete(vec![]);
+    empty.scanned_global_directories.push("/repo".into());
+    agent.apply_forms_with_authority(Some(empty.clone()), None, false);
+    tracker.reconcile_agent_pending(&agent, 1.0, false);
+    let mut partial = FormsSnapshot::complete(vec![Form {
+        id: "q".into(),
+        owner: FormOwner::OtherSession("s".into()),
+        title: "Q".into(),
+        fields: vec![],
+        tool: None,
+        infer_websearch: false,
+    }]);
+    partial.global_complete = false;
+    partial
+        .external_item_directories
+        .push(("q".into(), "/repo".into()));
+    agent.apply_forms_with_authority(Some(partial), None, false);
+    tracker.reconcile_agent_pending(&agent, 2.0, false);
+    assert_eq!(
+        tracker.row_status("s", 2.0, false),
+        Some(SessionRowStatus::NeedsInput)
+    );
+    let mut fresh = Ui::new(super::Handle::test_for_session("own"));
+    fresh.apply_forms_with_authority(Some(empty.clone()), None, false);
+    tracker.reconcile_agent_pending(&fresh, 3.0, false);
+    empty.global_complete = false;
+    empty.scanned_global_directories = vec!["/other".into()];
+    agent.apply_forms_with_authority(Some(empty), None, false);
+    tracker.reconcile_agent_pending(&agent, 4.0, false);
+    assert_eq!(tracker.row_status("s", 4.0, false), None);
+}
+
+#[test]
+fn complete_scan_and_confirmed_answers_retire_only_their_own_requests() {
+    use crate::workspace::{SessionRowStatus, Tracker};
+    let mut tracker = Tracker::default();
+    for (id, dir) in [("root", "/parent"), ("sub", "/parent/sub")] {
+        tracker.observe_permission_asked(id, format!("p{id}"), None, 1.0, false);
+        tracker.observe_form_created(id, format!("q{id}"), None, 1.0, false);
+        tracker.record_request_dir(false, &format!("p{id}"), dir);
+        tracker.record_request_dir(true, &format!("q{id}"), dir);
+    }
+    let mut agent = Ui::new(super::Handle::test_for_session("own"));
+    let mut scan = FormsSnapshot::complete(vec![]);
+    scan.scanned_global_directories.push("/parent".into());
+    scan.external_permissions_known = true;
+    scan.external_permissions_complete = true;
+    agent.apply_forms_with_authority(Some(scan), None, false);
+    tracker.reconcile_agent_pending(&agent, 2.0, false);
+    assert_eq!(tracker.row_status("root", 2.0, false), None);
+    assert_eq!(
+        tracker.row_status("sub", 2.0, false),
+        Some(SessionRowStatus::NeedsPermission)
+    );
+    agent.resolve_external_request(false, "psub");
+    tracker.reconcile_agent_pending(&agent, 3.0, false);
+    assert_eq!(
+        tracker.row_status("sub", 3.0, false),
+        Some(SessionRowStatus::NeedsInput)
+    );
+    agent.resolve_external_request(true, "qsub");
+    tracker.reconcile_agent_pending(&agent, 4.0, false);
+    assert_eq!(tracker.row_status("sub", 4.0, false), None);
 }

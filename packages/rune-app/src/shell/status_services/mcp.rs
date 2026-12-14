@@ -504,7 +504,7 @@ pub(super) fn view(s: &State) -> Option<El> {
     panel.backend.as_ref()?;
     let has_error = panel.failed || panel.action_error.is_some();
     let servers = panel.snapshot.as_ref().map(|snap| snap.servers.as_slice());
-    if !has_error && (panel.unsupported || servers.is_none_or(|list| list.is_empty())) {
+    if !has_error && (panel.unsupported || servers.map_or(panel.expanded, |list| list.is_empty())) {
         return None;
     }
 

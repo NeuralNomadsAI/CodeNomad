@@ -180,6 +180,9 @@ pub(super) fn handle_agent_hint(s: &mut State, catalog: bool) {
 }
 
 pub(super) fn handle_observed_running(s: &mut State, running: bool, version: u64) {
+    if running {
+        s.composer.running_revision = s.composer.running_revision.wrapping_add(1);
+    }
     if let Some(reader) = &mut s.reader {
         reader.observed_running(running, version, s.phase.running());
     }

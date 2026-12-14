@@ -145,9 +145,15 @@ impl Mentions {
                 kind: EntryKind::Directory,
             }));
         }
-        out.extend(self.files.iter().cloned());
+        if self.file_read.is_none() {
+            out.extend(self.files.iter().cloned());
+        }
         if !root {
             matching(&self.catalog, text, out);
+        }
+        // Until the new search settles, only show matching cached paths behind current mentions.
+        if self.file_read.is_some() {
+            matching(&self.files, text.trim().trim_start_matches("./"), out);
         }
     }
 

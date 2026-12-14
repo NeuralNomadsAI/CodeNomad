@@ -1,7 +1,32 @@
 use super::{Snapshot, StashedTemporary, Tab, Ui, drafts, entry, same_project, tabs};
-use crate::platform;
+use crate::{
+    platform,
+    workspace::{MAX_EXPANDED_SESSIONS, valid_expansion_id},
+};
+use std::collections::{BTreeSet, HashSet};
 
 impl Ui {
+    pub(crate) fn save_expanded_sessions(&mut self, project: &str, expanded: &HashSet<String>) {
+        let Tab::Workspace(saved) = &mut self.entries[self.active].saved else {
+            return;
+        };
+        if saved.workspace_id.as_deref() != Some(project) {
+            return;
+        }
+        let mut bounded = BTreeSet::new();
+        for id in expanded.iter().filter(|id| valid_expansion_id(id)) {
+            bounded.insert(id);
+            if bounded.len() > MAX_EXPANDED_SESSIONS {
+                bounded.pop_last();
+            }
+        }
+        let ids = bounded.into_iter().cloned().collect();
+        if saved.view.expanded_session_ids != ids {
+            saved.view.expanded_session_ids = ids;
+            self.changed();
+        }
+    }
+
     pub(super) fn hydrate(&mut self, saved: Snapshot) {
         if self.touched {
             self.persistence.read_error = true;
@@ -142,15 +167,10 @@ impl Ui {
             let mut records: Vec<_> = self
                 .entries
                 .iter()
-                .filter_map(|e| {
-                    Some((
-                        e.binding.as_ref()?.base.clone(),
-                        e.project.as_ref()?.id.clone(),
-                    ))
-                })
+                .filter_map(|e| Some((e.binding.clone()?, e.project.as_ref()?.id.clone())))
                 .collect();
             if let Some(stashed) = stashed {
-                records.push((stashed.backend.base.clone(), stashed.project.id.clone()));
+                records.push((stashed.backend.clone(), stashed.project.id.clone()));
             }
             if self.persistence.suppresses_snapshot(self.revision) {
                 store.stage(&[], &records);

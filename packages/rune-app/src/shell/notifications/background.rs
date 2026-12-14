@@ -172,13 +172,7 @@ pub(super) fn poll(s: &mut State) {
                 _ => Delivery::Suppressed,
             };
         }
-        crate::settings::system_notification(
-            s,
-            &cue.target,
-            cue.category,
-            s.notifications.focused(),
-            "",
-        )
+        super::delivery(s, &cue.target, cue.category, "")
     };
     for (cue, reply) in std::mem::take(&mut pending.reading) {
         if !cue.current(s)

@@ -1,5 +1,83 @@
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn audit_chat_verified_child_prose_loads_its_deferred_image() {
+    use crate::{
+        chat::document,
+        files::test_http::{Http, wait},
+    };
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde_json::json;
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        s.transcript_display.pictures.bind(http.backend.clone());
+        let uri = format!(
+            "/api/workspaces/owned/session-media/child/msg/0/0/{}",
+            "a".repeat(64)
+        );
+        let page = crate::history::decode(json!({
+            "status":"window","latest":true,"messages":[{
+                "id":"msg","type":"assistant","time":{"completed":1},"content":[{
+                    "type":"tool","id":"read","name":"read","state":{
+                        "status":"completed","input":{"filePath":"/tmp/plot.png"},
+                        "content":[{"type":"file","mime":"image/png","uri":uri}]
+                    }
+                }]
+            }]
+        }))
+        .unwrap();
+        let _lease = s.transcript_display.children.install("child", page);
+        assert!(s.transcript_display.children.poll());
+        let mut rt = rune::Runtime::new(
+            s,
+            |s, _| {
+                document::prose_search(
+                    s,
+                    "parent",
+                    "task",
+                    "report".into(),
+                    "![Plot](/tmp/plot.png)",
+                    document::Conversation::Child {
+                        parent: None,
+                        id: "child",
+                    },
+                    None,
+                )
+            },
+            (640.0, 360.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let server = tokio::spawn(async move {
+            let request = http.accept().await;
+            assert!(request.header.starts_with(&format!("GET {uri} ")));
+            let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNQSFjwHx9moL0CAFNzQ+EMxFw9AAAAAElFTkSuQmCC").unwrap();
+            request.send(&format!("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len()), &png).await;
+        });
+        wait(async {
+            loop {
+                rt.update_if(|s, _| crate::chat::events::poll_chat(s, 4));
+                rt.frame(1.0 / 60.0);
+                let pictures = &rt.state.transcript_display.pictures;
+                if pictures.images.values().any(|e| e.settled) {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        if !rt.elements().iter().any(|el| el.role == "image") {
+            server.abort();
+            panic!("verified child image stayed on its label");
+        }
+        server.await.unwrap();
+    });
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
 fn inline_user_and_tool_images_render_while_active_content_stays_a_label() {
@@ -69,7 +147,7 @@ fn inline_user_and_tool_images_render_while_active_content_stays_a_label() {
     for _ in 0..8 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(rt.find(rune_kit::image_zoom::CLOSE_KEY).is_some());
+    assert!(rt.find(attachment::PREVIEW_CLOSE_KEY).is_some());
     assert!(rt.find("attachment-image-hover").is_none());
     rt.key(rune::KeyEvent {
         key: rune::Key::Escape,
@@ -78,7 +156,7 @@ fn inline_user_and_tool_images_render_while_active_content_stays_a_label() {
     for _ in 0..8 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(rt.find(rune_kit::image_zoom::CLOSE_KEY).is_none());
+    assert!(rt.find(attachment::PREVIEW_CLOSE_KEY).is_none());
     assert!(
         rt.elements()
             .iter()
@@ -96,7 +174,7 @@ fn queue_drains_and_leaving_the_viewport_keeps_the_acquired_image() {
         .map(|index| (index.to_string(), Rc::new(())))
         .collect();
     for (key, lease) in &slots {
-        photos.visibility(key, &origin, "image/png", lease, true);
+        photos.visibility(key, &origin, "image/png", None, lease, true);
     }
     let reads = crate::platform::reads::Reads::default();
     let wake: rune::Waker = Arc::new(|| {});
@@ -111,9 +189,9 @@ fn queue_drains_and_leaving_the_viewport_keeps_the_acquired_image() {
     assert!(photos.waiting.is_empty());
     for (key, lease) in slots {
         let before = photos.images[&key].image.as_ref().unwrap().id();
-        photos.visibility(&key, &origin, "image/png", &lease, false);
+        photos.visibility(&key, &origin, "image/png", None, &lease, false);
         photos.poll(&reads, &wake);
-        photos.visibility(&key, &origin, "image/png", &lease, true);
+        photos.visibility(&key, &origin, "image/png", None, &lease, true);
         assert_eq!(photos.images[&key].image.as_ref().unwrap().id(), before);
     }
 }
@@ -124,8 +202,8 @@ fn reconnect_requeues_network_failures_and_only_web_links_to_unavailable_http() 
     let lease = Rc::new(());
     let http = PictureSource::Http("https://example.invalid/sample.png".into());
     let inline = PictureSource::Inline("data".into());
-    photos.visibility("remote", &http, "image/png", &lease, true);
-    photos.visibility("inline", &inline, "image/png", &lease, true);
+    photos.visibility("remote", &http, "image/png", None, &lease, true);
+    photos.visibility("inline", &inline, "image/png", None, &lease, true);
     photos.waiting.clear();
     photos
         .images
@@ -155,7 +233,7 @@ fn web_fallback_is_a_link_and_opens_only_the_qualified_image_url() {
     state
         .transcript_display
         .pictures
-        .visibility(&key, &source, "image/png", &lease, true);
+        .visibility(&key, &source, "image/png", None, &lease, true);
     state
         .transcript_display
         .pictures
@@ -173,6 +251,7 @@ fn web_fallback_is_a_link_and_opens_only_the_qualified_image_url() {
                     &PictureSource::Http(URL.into()),
                     "Remote image",
                     "image/png",
+                    None,
                     false,
                     true,
                 )
@@ -309,6 +388,7 @@ fn offscreen_decoded_images_evict_lru_past_budget_while_keeping_visible_images()
             key.into(),
             Entry {
                 lease: Rc::downgrade(&leases[idx]),
+                child: None,
                 media: PictureSource::Inline(key.into()),
                 mime: "image/png".into(),
                 visible,
@@ -346,6 +426,7 @@ fn offscreen_decoded_images_evict_lru_past_budget_while_keeping_visible_images()
         "off-gif".into(),
         Entry {
             lease: Rc::downgrade(&anim_lease),
+            child: None,
             media: PictureSource::Inline("gif".into()),
             mime: "image/gif".into(),
             visible: false,
@@ -370,6 +451,7 @@ fn offscreen_decoded_images_evict_lru_past_budget_while_keeping_visible_images()
         "off-req".into(),
         Entry {
             lease: Rc::downgrade(&req_lease),
+            child: None,
             media: PictureSource::Http("https://example.test/slow.png".into()),
             mime: "image/png".into(),
             visible: true,
@@ -386,6 +468,7 @@ fn offscreen_decoded_images_evict_lru_past_budget_while_keeping_visible_images()
         "off-req",
         &PictureSource::Http("https://example.test/slow.png".into()),
         "image/png",
+        None,
         &req_lease,
         false,
     );
@@ -409,6 +492,7 @@ fn evicted_tool_picture_keeps_placeholder_height_while_redecoding() {
         key.clone(),
         Entry {
             lease: Rc::downgrade(&lease),
+            child: None,
             media: source,
             mime: "image/png".into(),
             visible: true,
@@ -431,6 +515,7 @@ fn evicted_tool_picture_keeps_placeholder_height_while_redecoding() {
                     &PictureSource::Http(URL.into()),
                     "Re-decoding chart",
                     "image/png",
+                    None,
                     false,
                     false,
                 )
@@ -538,6 +623,7 @@ fn shared_decoded_image_deduplicates_accounting_and_eviction() {
     let lease_unique_b = Rc::new(());
     let make_entry = |lease: &Rc<()>, visible: bool, image: Image, last_seen: u64| Entry {
         lease: Rc::downgrade(lease),
+        child: None,
         media: PictureSource::Unavailable,
         mime: String::new(),
         visible,

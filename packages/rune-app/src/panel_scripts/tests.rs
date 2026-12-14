@@ -5,6 +5,9 @@ use codenomad_client::transport::{Event, WorkspaceEvent};
 use rune::Tx;
 use serde_json::{Value, json};
 
+mod catalogue;
+mod session_calls;
+
 fn frame(s: &mut State) {
     let mut tx = Tx::default();
     crate::chat::events::poll_chat(s, 64);

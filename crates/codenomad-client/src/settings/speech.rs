@@ -89,6 +89,7 @@ pub struct SpeechDirectionConfig {
     pub has_api_key: bool,
     pub base_url: Option<String>,
     pub model: String,
+    pub model_inherited: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,11 +123,13 @@ impl Default for SpeechSettings {
                 has_api_key: false,
                 base_url: None,
                 model: DEFAULT_STT_MODEL.to_owned(),
+                model_inherited: true,
             },
             tts: SpeechDirectionConfig {
                 has_api_key: false,
                 base_url: None,
                 model: DEFAULT_TTS_MODEL.to_owned(),
+                model_inherited: true,
             },
         }
     }
@@ -398,12 +401,12 @@ pub fn normalize_speech_settings(server_doc: Option<&Value>) -> SpeechSettings {
     };
     let direction = |key: &str, fallback_model: &str| -> SpeechDirectionConfig {
         let map = speech.get(key).and_then(Value::as_object);
+        let model = map.and_then(|m| non_empty_trimmed(m.get("model")));
         SpeechDirectionConfig {
             has_api_key: map.is_some_and(has_stored_key),
             base_url: map.and_then(|m| non_empty_trimmed(m.get("baseUrl"))),
-            model: map
-                .and_then(|m| non_empty_trimmed(m.get("model")))
-                .unwrap_or_else(|| fallback_model.to_owned()),
+            model_inherited: model.is_none(),
+            model: model.unwrap_or_else(|| fallback_model.to_owned()),
         }
     };
     let stt = direction("stt", &stt_model);
@@ -428,7 +431,7 @@ pub fn normalize_speech_settings(server_doc: Option<&Value>) -> SpeechSettings {
     }
 }
 
-/// Exact port of `packages/ui/src/lib/speech-dir-save.ts` + explicit endpoint pairing on key write.
+/// Pair the endpoint with a key change, independently of the model override.
 pub fn build_dir_save(
     clear_key: bool,
     draft_api_key: &str,
@@ -438,15 +441,6 @@ pub fn build_dir_save(
     shared_model: &str,
 ) -> Map<String, Value> {
     let mut out = Map::new();
-    if clear_key {
-        out.insert("apiKey".into(), Value::Null);
-        out.insert("baseUrl".into(), Value::Null);
-        out.insert("model".into(), Value::Null);
-        return out;
-    }
-    let new_key = js_trim(draft_api_key);
-    let trimmed_url = js_trim(draft_base_url);
-    let base_url_changed = trimmed_url != stored_base_url.unwrap_or("");
     let trimmed_model = js_trim(draft_model);
     let model_matches_shared = trimmed_model == js_trim(shared_model);
     let model_value = if model_matches_shared || trimmed_model.is_empty() {
@@ -454,12 +448,15 @@ pub fn build_dir_save(
     } else {
         json!(trimmed_model)
     };
-    let url_value = if trimmed_url.is_empty() {
-        Value::Null
-    } else {
-        json!(trimmed_url)
-    };
-    if base_url_changed {
+    out.insert("model".into(), model_value);
+    if clear_key {
+        out.insert("apiKey".into(), Value::Null);
+        out.insert("baseUrl".into(), Value::Null);
+        return out;
+    }
+    let new_key = js_trim(draft_api_key);
+    let trimmed_url = js_trim(draft_base_url);
+    if !new_key.is_empty() || trimmed_url != stored_base_url.unwrap_or("") {
         out.insert(
             "apiKey".into(),
             if new_key.is_empty() {
@@ -468,15 +465,14 @@ pub fn build_dir_save(
                 json!(new_key)
             },
         );
-        out.insert("baseUrl".into(), url_value);
-        out.insert("model".into(), model_value);
-    } else {
-        if !new_key.is_empty() {
-            out.insert("apiKey".into(), json!(new_key));
-            // An explicit credential write always carries the endpoint shown beside it.
-            out.insert("baseUrl".into(), url_value);
-        }
-        out.insert("model".into(), model_value);
+        out.insert(
+            "baseUrl".into(),
+            if trimmed_url.is_empty() {
+                Value::Null
+            } else {
+                json!(trimmed_url)
+            },
+        );
     }
     out
 }
@@ -607,20 +603,20 @@ pub fn build_speech_patch(
                     .or_else(|| dir_key_write.map(|kw| kw.base_url.as_str()))
                     .unwrap_or(dir_saved.base_url.as_deref().unwrap_or("")),
             );
-            let model = js_trim(
-                dir_draft
-                    .model
-                    .as_deref()
-                    .unwrap_or(dir_saved.model.as_str()),
-            );
+            let model = dir_draft.model.as_deref().map(js_trim);
             let url_changed = url != dir_saved.base_url.as_deref().unwrap_or("");
-            let model_changed = model != dir_saved.model;
+            let model_changed = model.is_some_and(|m| m != dir_saved.model);
             if dir_draft.clear_key || !new_key.is_empty() || url_changed || model_changed {
+                let fallback = if dir_draft.clear_key || dir_saved.model_inherited {
+                    ""
+                } else {
+                    &dir_saved.model
+                };
                 let dir_patch = build_dir_save(
                     dir_draft.clear_key,
                     new_key,
                     url,
-                    model,
+                    model.unwrap_or(fallback),
                     dir_saved.base_url.as_deref(),
                     shared_model,
                 );
@@ -1029,6 +1025,69 @@ pub async fn read_speech_capabilities(backend: &Backend) -> SpeechCapabilitiesOu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audit_prefs_voice_pairing_an_endpoint_keeps_the_input_model_inherited() {
+        let saved = normalize_speech_settings(Some(&json!({
+            "speech": {"separateProviders": true, "sttModel": "old"}
+        })));
+        let draft = SpeechDraft {
+            stt_model: Some("new".into()),
+            stt: SpeechDirectionDraft {
+                key_write: Some(SpeechKeyWrite {
+                    api_key: "fixture".into(),
+                    base_url: "https://input.test/v1".into(),
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let patch = build_speech_patch(&saved, &draft, true, None).unwrap();
+        assert_eq!(patch["speech"]["sttModel"], "new");
+        assert_eq!(
+            patch["speech"]["stt"],
+            json!({"apiKey":"fixture", "baseUrl":"https://input.test/v1", "model":null})
+        );
+    }
+
+    #[test]
+    fn audit_prefs_voice_pairing_keeps_an_explicit_input_model_equal_to_the_old_shared_model() {
+        let saved = normalize_speech_settings(Some(&json!({
+            "speech": {"separateProviders": true, "sttModel": "A", "stt": {"model": "A"}}
+        })));
+        let mut draft = SpeechDraft::default();
+        draft.stt_model = Some("B".into());
+        draft.stt.key_write = Some(SpeechKeyWrite {
+            api_key: "fixture".into(),
+            base_url: "https://input.test/v1".into(),
+        });
+        let patch = build_speech_patch(&saved, &draft, true, None).unwrap();
+        assert_eq!(patch["speech"]["sttModel"], "B");
+        assert_eq!(patch["speech"]["stt"]["apiKey"], "fixture");
+        let model = patch["speech"]["stt"].get("model");
+        assert!(model.is_none() || model == Some(&json!("A")), "{patch}");
+    }
+
+    #[test]
+    fn audit_prefs_voice_clearing_output_key_preserves_subsequent_model_edit() {
+        let saved = normalize_speech_settings(Some(&json!({
+            "speech": {"separateProviders": true, "tts": {"hasApiKey": true, "model": "old"}}
+        })));
+        let mut draft = SpeechDraft::default();
+        draft.tts.clear_key = true;
+        let clear = build_speech_patch(&saved, &draft, true, None).unwrap();
+        assert_eq!(
+            clear["speech"]["tts"],
+            json!({"apiKey":null, "baseUrl":null, "model":null})
+        );
+
+        draft.tts.model = Some("new".into());
+        let patch = build_speech_patch(&saved, &draft, true, None).unwrap();
+        assert_eq!(
+            patch["speech"]["tts"],
+            json!({"apiKey":null, "baseUrl":null, "model":"new"})
+        );
+    }
 
     #[test]
     fn normalize_uses_solid_defaults_and_derives_has_api_key_without_storing_secret() {

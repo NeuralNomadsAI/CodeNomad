@@ -3,7 +3,7 @@ use codenomad_client::{
     Receiver,
     backend::Backend,
     bounded,
-    prompt::{Prompt, message_id},
+    prompt::{Prompt, PromptError, message_id},
     settings::memory::{self, Scope},
 };
 use rune::Tx;
@@ -23,6 +23,7 @@ pub(in crate::settings) struct Intent {
     pub session: Option<String>,
     pub directory: String,
     pub scope: Scope,
+    pub namespace: String,
     pub authority: Arc<AtomicU64>,
     pub authority_gen: u64,
     pub cleanup_token: Arc<AtomicU64>,
@@ -39,6 +40,7 @@ impl PartialEq for Intent {
             && self.session == other.session
             && self.directory == other.directory
             && self.scope == other.scope
+            && self.namespace == other.namespace
             && Arc::ptr_eq(&self.authority, &other.authority)
             && self.authority_gen == other.authority_gen
             && Arc::ptr_eq(&self.cleanup_token, &other.cleanup_token)
@@ -51,13 +53,9 @@ impl PartialEq for Intent {
 impl Eq for Intent {}
 
 impl Intent {
-    pub fn authority_valid(&self) -> bool {
+    pub fn token_valid(&self) -> bool {
         self.authority.load(Ordering::SeqCst) == self.authority_gen
             && self.enabled_token.load(Ordering::SeqCst) == self.enabled_token_gen
-    }
-
-    pub fn token_valid(&self) -> bool {
-        self.authority_valid()
             && self.cleanup_token.load(Ordering::SeqCst) == self.cleanup_token_gen
     }
 }
@@ -67,14 +65,15 @@ pub(in crate::settings) struct Run {
     owner: Rc<()>,
     expected_server: Option<String>,
     expected_drop_gen: (u64, u64),
-    prompt_guard: Option<(String, Arc<AtomicBool>)>,
+    navigation: u64,
+    prompt_guard: Option<Arc<AtomicBool>>,
     receiver: Receiver<Reply>,
 }
 
 enum Reply {
     Checked(Backend),
     Created(Backend),
-    Sent,
+    Prompted { session: String, confirmed: bool },
     Failed,
 }
 
@@ -90,14 +89,8 @@ fn authorized(
     intent: &Intent,
     expected_server: Option<&str>,
     expected_drop_gen: (u64, u64),
-    require_token: bool,
 ) -> bool {
-    let valid = if require_token {
-        intent.token_valid()
-    } else {
-        intent.authority_valid()
-    };
-    valid
+    intent.token_valid()
         && drop_stamp(backend) == expected_drop_gen
         && ServerOwner::backend_verified(backend)
         && expected_server.is_none_or(|id| backend.client.server_identity() == Some(id))
@@ -108,27 +101,14 @@ async fn attest_and_authorize(
     intent: &Intent,
     expected_server: Option<&str>,
     expected_drop_gen: (u64, u64),
-    require_token: bool,
 ) -> bool {
-    if !authorized(
-        backend,
-        intent,
-        expected_server,
-        expected_drop_gen,
-        require_token,
-    ) {
+    if !authorized(backend, intent, expected_server, expected_drop_gen) {
         return false;
     }
     if backend.client.tracks_server_attestation() && backend.attest_server().await.is_err() {
         return false;
     }
-    authorized(
-        backend,
-        intent,
-        expected_server,
-        expected_drop_gen,
-        require_token,
-    )
+    authorized(backend, intent, expected_server, expected_drop_gen)
 }
 
 fn owner(s: &State, intent: &Intent) -> Option<Backend> {
@@ -137,6 +117,8 @@ fn owner(s: &State, intent: &Intent) -> Option<Backend> {
     let project = launcher.project.as_ref()?;
     let prefs = s.settings.shared.borrow();
     (intent.token_valid()
+        && prefs.memory.visible
+        && prefs.memory.active_scope(prefs.provider_target.as_ref()) == intent.scope
         && backend.client_id == intent.connection
         && project.id == intent.workspace
         && crate::workspace::active_session(s) == intent.session.as_deref()
@@ -148,45 +130,24 @@ fn owner(s: &State, intent: &Intent) -> Option<Backend> {
     .then(|| backend.clone())
 }
 
-fn prompt_owner_current(
-    s: &State,
-    intent: &Intent,
-    created_session: &str,
-    expected_drop_gen: (u64, u64),
-) -> bool {
-    let Some(launcher) = s.screen.launcher() else {
-        return false;
-    };
-    let Some(backend) = launcher.connection.as_ref() else {
-        return false;
-    };
-    let Some(project) = launcher.project.as_ref() else {
-        return false;
-    };
-    let prefs = s.settings.shared.borrow();
-    let active = crate::workspace::active_session(s);
-    intent.authority_valid()
-        && prefs.memory.visible
-        && prefs.memory.active_scope(prefs.provider_target.as_ref()) == intent.scope
-        && backend.client_id == intent.connection
-        && drop_stamp(backend) == expected_drop_gen
-        && project.id == intent.workspace
-        && !launcher.authentication_required
-        && !prefs.transport_lost()
-        && ServerOwner::backend_verified(backend)
-        && (launcher.pending
-            || active == Some(created_session)
-            || active == intent.session.as_deref())
-}
-
 pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    if let Some(run) = s.settings.memory_cleanup.take() {
+    if let Some(mut run) = s.settings.memory_cleanup.take() {
+        let intent = &run.intent;
+        let current = s.current_scope(&run.owner)
+            && owner(s, intent).is_some_and(|b| {
+                authorized(
+                    &b,
+                    intent,
+                    run.expected_server.as_deref(),
+                    run.expected_drop_gen,
+                )
+            });
         let reply = match run.receiver.try_recv() {
             Ok(reply) => reply,
             Err(_) if run.receiver.is_closed() => Reply::Failed,
             Err(_) => {
-                if let Some((created_session, guard)) = &run.prompt_guard
-                    && !prompt_owner_current(s, &run.intent, created_session, run.expected_drop_gen)
+                if let Some(guard) = &run.prompt_guard
+                    && !current
                 {
                     guard.store(false, Ordering::SeqCst);
                 }
@@ -194,9 +155,6 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 return false;
             }
         };
-        let intent = &run.intent;
-        let current = s.current_scope(&run.owner)
-            && owner(s, intent).is_some_and(|b| drop_stamp(&b) == run.expected_drop_gen);
         match reply {
             Reply::Checked(backend)
                 if current && s.settings.shared.borrow().memory.cleanup_current(intent) =>
@@ -208,45 +166,30 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     run.expected_server.clone(),
                     run.expected_drop_gen,
                 );
-                s.settings.memory_cleanup = Some(advance(
-                    s,
-                    run.intent,
-                    run.owner,
-                    run.expected_server,
-                    drop_gen,
-                    async move {
-                        if !attest_and_authorize(
-                            &backend,
-                            &check_intent,
-                            expected.as_deref(),
-                            drop_gen,
-                            true,
-                        )
+                run.receiver = advance(s, async move {
+                    if !attest_and_authorize(&backend, &check_intent, expected.as_deref(), drop_gen)
                         .await
-                        {
-                            return Reply::Failed;
-                        }
-                        match memory::create_cleanup_session(
-                            &backend, &workspace, &directory, title,
-                        )
+                    {
+                        return Reply::Failed;
+                    }
+                    match memory::create_cleanup_session(&backend, &workspace, &directory, title)
                         .await
+                    {
+                        Ok(created)
+                            if attest_and_authorize(
+                                &created,
+                                &check_intent,
+                                expected.as_deref(),
+                                drop_gen,
+                            )
+                            .await =>
                         {
-                            Ok(created)
-                                if attest_and_authorize(
-                                    &created,
-                                    &check_intent,
-                                    expected.as_deref(),
-                                    drop_gen,
-                                    true,
-                                )
-                                .await =>
-                            {
-                                Reply::Created(created)
-                            }
-                            _ => Reply::Failed,
+                            Reply::Created(created)
                         }
-                    },
-                ));
+                        _ => Reply::Failed,
+                    }
+                });
+                s.settings.memory_cleanup = Some(run);
             }
             Reply::Created(backend)
                 if current
@@ -254,89 +197,93 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     && s.settings.shared.borrow().memory.cleanup_current(intent) =>
             {
                 let scope = intent.scope;
-                let id = backend.session.clone();
                 s.settings
                     .shared
                     .borrow_mut()
                     .memory
                     .cleanup_prompting(intent);
-                crate::launcher::choose(s, id.clone(), tx);
                 let (prompt_token, prompt_token_gen) =
                     s.settings.shared.borrow().memory.prompt_token();
                 let prompt_valid = Arc::new(AtomicBool::new(true));
-                let prompt_valid_task = prompt_valid.clone();
+                run.prompt_guard = Some(prompt_valid.clone());
                 let (check_intent, expected, drop_gen) = (
                     run.intent.clone(),
                     run.expected_server.clone(),
                     run.expected_drop_gen,
                 );
-                s.settings.memory_cleanup = Some(advance_with_guard(
-                    s,
-                    run.intent,
-                    run.owner,
-                    run.expected_server,
-                    drop_gen,
-                    Some((id, prompt_valid)),
-                    async move {
-                        let prompt_ok = || {
-                            prompt_valid_task.load(Ordering::SeqCst)
-                                && prompt_token.load(Ordering::SeqCst) == prompt_token_gen
-                        };
-                        if !prompt_ok()
-                            || !attest_and_authorize(
-                                &backend,
-                                &check_intent,
-                                expected.as_deref(),
-                                drop_gen,
-                                false,
-                            )
-                            .await
-                            || !prompt_ok()
+                run.receiver = advance(s, async move {
+                    let prompt_ok = || {
+                        prompt_valid.load(Ordering::SeqCst)
+                            && prompt_token.load(Ordering::SeqCst) == prompt_token_gen
+                    };
+                    if !prompt_ok()
+                        || !attest_and_authorize(
+                            &backend,
+                            &check_intent,
+                            expected.as_deref(),
+                            drop_gen,
+                        )
+                        .await
+                        || !prompt_ok()
+                    {
+                        return Reply::Failed;
+                    }
+                    let Ok(id) = message_id() else {
+                        return Reply::Failed;
+                    };
+                    let confirmed = match backend
+                        .prompt(&Prompt {
+                            id: Some(id.clone()),
+                            text: prompt(scope),
+                            ..Prompt::default()
+                        })
+                        .await
+                    {
+                        Ok(ack) => ack.id == id,
+                        Err(error)
+                            if error.downcast_ref::<PromptError>()
+                                == Some(&PromptError::Unconfirmed) =>
                         {
-                            return Reply::Failed;
+                            false
                         }
-                        let Ok(id) = message_id() else {
-                            return Reply::Failed;
-                        };
-                        match backend
-                            .prompt(&Prompt {
-                                id: Some(id),
-                                text: prompt(scope),
-                                ..Prompt::default()
-                            })
-                            .await
-                        {
-                            Ok(_)
-                                if prompt_ok()
-                                    && attest_and_authorize(
-                                        &backend,
-                                        &check_intent,
-                                        expected.as_deref(),
-                                        drop_gen,
-                                        false,
-                                    )
-                                    .await
-                                    && prompt_ok() =>
-                            {
-                                Reply::Sent
-                            }
-                            _ => Reply::Failed,
-                        }
-                    },
-                ));
+                        Err(_) => return Reply::Failed,
+                    };
+                    if !prompt_ok()
+                        || !attest_and_authorize(
+                            &backend,
+                            &check_intent,
+                            expected.as_deref(),
+                            drop_gen,
+                        )
+                        .await
+                        || !prompt_ok()
+                    {
+                        return Reply::Failed;
+                    }
+                    Reply::Prompted {
+                        session: backend.session,
+                        confirmed,
+                    }
+                });
+                s.settings.memory_cleanup = Some(run);
             }
-            Reply::Sent
-                if s.current_scope(&run.owner)
-                    && run.prompt_guard.as_ref().is_some_and(|(session, guard)| {
-                        guard.load(Ordering::SeqCst)
-                            && prompt_owner_current(s, intent, session, run.expected_drop_gen)
-                    }) =>
+            Reply::Prompted { session, confirmed }
+                if current
+                    && run
+                        .prompt_guard
+                        .is_some_and(|guard| guard.load(Ordering::SeqCst)) =>
             {
-                s.settings
-                    .shared
-                    .borrow_mut()
-                    .memory
-                    .cleanup_succeeded(intent);
+                if confirmed {
+                    s.settings
+                        .shared
+                        .borrow_mut()
+                        .memory
+                        .cleanup_succeeded(intent);
+                } else {
+                    s.settings.shared.borrow_mut().memory.cleanup_failed(intent);
+                }
+                // Binding the conversation can revoke the Preferences transport and input scope.
+                crate::launcher::choose_after(s, session, run.navigation, tx);
             }
             _ => s.settings.shared.borrow_mut().memory.cleanup_failed(intent),
         }
@@ -363,22 +310,21 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let expected = expected_server.clone();
     let drop_gen = drop_stamp(&backend);
     let request = intent.clone();
-    s.settings.memory_cleanup = Some(advance(
-        s,
+    s.settings.memory_cleanup = Some(Run {
         intent,
-        s.input_scope.clone(),
+        owner: s.input_scope.clone(),
+        navigation: s.notifications.navigation_ticket(),
         expected_server,
-        drop_gen,
-        async move {
-            if !attest_and_authorize(&backend, &request, expected.as_deref(), drop_gen, true).await
-            {
+        expected_drop_gen: drop_gen,
+        prompt_guard: None,
+        receiver: advance(s, async move {
+            if !attest_and_authorize(&backend, &request, expected.as_deref(), drop_gen).await {
                 return Reply::Failed;
             }
             if !matches!(memory::enabled(&backend).await, Ok(true)) {
                 return Reply::Failed;
             }
-            if !attest_and_authorize(&backend, &request, expected.as_deref(), drop_gen, true).await
-            {
+            if !attest_and_authorize(&backend, &request, expected.as_deref(), drop_gen).await {
                 return Reply::Failed;
             }
             let list = memory::list_at(
@@ -387,11 +333,12 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 Some((&request.workspace, Some(&request.directory))),
             )
             .await;
-            if !authorized(&backend, &request, expected.as_deref(), drop_gen, true) {
+            if !authorized(&backend, &request, expected.as_deref(), drop_gen) {
                 return Reply::Failed;
             }
             if list.is_ok_and(|list| {
-                list.cleanup_writable
+                list.scope_key == request.namespace
+                    && list.cleanup_writable
                     && list.cleanup_directory.as_deref() == Some(&request.directory)
                     && list.entries.iter().any(|entry| !entry.flagged)
             }) {
@@ -399,53 +346,22 @@ pub(in crate::settings) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             } else {
                 Reply::Failed
             }
-        },
-    ));
+        }),
+    });
     true
 }
 
 fn advance(
     s: &State,
-    intent: Intent,
-    owner: Rc<()>,
-    expected_server: Option<String>,
-    expected_drop_gen: (u64, u64),
     task: impl std::future::Future<Output = Reply> + platform::TaskBound + 'static,
-) -> Run {
-    advance_with_guard(
-        s,
-        intent,
-        owner,
-        expected_server,
-        expected_drop_gen,
-        None,
-        task,
-    )
-}
-
-fn advance_with_guard(
-    s: &State,
-    intent: Intent,
-    owner: Rc<()>,
-    expected_server: Option<String>,
-    expected_drop_gen: (u64, u64),
-    prompt_guard: Option<(String, Arc<AtomicBool>)>,
-    task: impl std::future::Future<Output = Reply> + platform::TaskBound + 'static,
-) -> Run {
+) -> Receiver<Reply> {
     let (send, receiver) = bounded(1);
     let wake = s.wake.clone();
     platform::spawn(async move {
         let _ = send.send(task.await).await;
         wake();
     });
-    Run {
-        intent,
-        owner,
-        expected_server,
-        expected_drop_gen,
-        prompt_guard,
-        receiver,
-    }
+    receiver
 }
 
 fn prompt(scope: Scope) -> String {

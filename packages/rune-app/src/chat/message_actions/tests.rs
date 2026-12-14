@@ -63,6 +63,419 @@ async fn received(rt: &mut Runtime<State>, name: &str, stop: impl Fn(&State) -> 
 }
 
 #[test]
+fn audit_chat_narrow_copy_preserves_native_id_containing_segment_delimiter() {
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let mut s = state(&backend);
+    s.messages[1] = crate::history::decode_message(&json!({
+        "id":"prompt-seg-retry","type":"user","text":"Retry this prompt"
+    }))
+    .unwrap()
+    .into();
+    let mut rt = runtime(s);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.set_viewport((260.0, 900.0), 1.0);
+    settle(&mut rt);
+    activate_inline(&mut rt, "message-actions-prompt-seg-retry:trigger");
+    activate_inline(&mut rt, "message-actions-prompt-seg-retry:item:copy");
+    rt.update_if(poll);
+    assert_eq!(clipboard.text().unwrap().as_str(), "Retry this prompt");
+}
+
+#[test]
+fn audit_chat_cold_reader_keeps_random_ids_before_an_unseen_undo_boundary() {
+    use crate::transport::Event;
+
+    let earlier = "msg_f0000000000000000000000000000001";
+    let boundary = "msg_23b000000001aaaaaaaaaaaaaa";
+    let confirm = |s: &mut State| {
+        s.transcript_display
+            .messages
+            .confirm_revert(Some(boundary.into()));
+    };
+    for boundary_first in [true, false] {
+        let mut s = crate::init();
+        s.show_chat();
+        s.phase = Phase::Loading;
+        let (mut reader, lane) = crate::chat::reader::Reader::fixture_open();
+        reader.cold_start();
+        s.reader = Some(reader);
+        if boundary_first {
+            confirm(&mut s);
+        }
+        let page = crate::history::decode(json!({
+            "status":"window","latest":true,
+            "messages":[{"id":earlier,"type":"user","text":"Keep"}]
+        }))
+        .unwrap();
+        lane.events
+            .try_send((0, 0, Event::ReaderSync { page, version: 1 }))
+            .unwrap();
+        crate::poll_chat(&mut s, 8);
+        assert_eq!(s.messages[0].id, earlier);
+        if !boundary_first {
+            confirm(&mut s);
+        }
+        assert_eq!(
+            s.transcript_display.messages.confirmed_revert(),
+            Some(boundary)
+        );
+        assert_eq!(
+            crate::chat::anchors::visible_rows(&s),
+            s.messages.as_slice()
+        );
+    }
+}
+
+#[test]
+fn audit_chat_no_undo_keeps_the_last_answer_during_disconnect_and_failed_refresh() {
+    use crate::chat::{anchors, reader};
+    use crate::transport::Event;
+
+    platform::block_on(async {
+        let http = Http::new().await;
+        let page = crate::history::decode(json!({
+            "status":"window","latest":true,"messages":[
+                {"id":"prompt","type":"user","text":"Question"},
+                {"id":"answer","type":"assistant","time":{"completed":1},
+                 "content":[{"type":"text","text":"Keep this answer"}]}
+            ]
+        }))
+        .unwrap();
+        let displayed = page.rows.clone();
+        for confirmed in [true, false] {
+            let mut s = state(&http.backend);
+            let (reader, _lane) = reader::Reader::fixture_open();
+            s.reader = Some(reader);
+            let (out, incoming) = bounded(2);
+            s.incoming = Some(incoming);
+            if confirmed {
+                s.transcript_display.messages.fixture_set_boundary(None);
+            }
+            reader::install_page(&mut s, page.clone(), None);
+            let mut rt = runtime(s);
+            assert_eq!(anchors::visible_rows(&rt.state), displayed.as_slice());
+
+            out.try_send(Event::ConnectionLost).unwrap();
+            crate::poll_chat(&mut rt.state, 8);
+            assert!(rt.state.stream_offline);
+            assert_eq!(anchors::visible_rows(&rt.state), displayed.as_slice());
+
+            out.try_send(Event::AgentHint(true)).unwrap();
+            crate::poll_chat(&mut rt.state, 8);
+            rt.update_if(poll);
+            let request = http.accept().await;
+            assert_eq!(anchors::visible_rows(&rt.state), displayed.as_slice());
+            request.reply(503, json!({})).await;
+            received(&mut rt, "failed passive refresh", |s| {
+                s.transcript_display.messages.read.is_none()
+            })
+            .await;
+            assert_eq!(anchors::visible_rows(&rt.state), displayed.as_slice());
+        }
+    });
+}
+
+#[test]
+fn audit_chat_detached_window_survives_reconnect_only_for_the_same_undo_boundary() {
+    use crate::chat::{anchors, reader};
+    use crate::transport::Event;
+
+    let earlier = "msg_f0000000000000000000000000000001";
+    let boundary = "msg_23b000000001aaaaaaaaaaaaaa";
+    let mut s = crate::init();
+    s.phase = Phase::Ready;
+    let (reader, _lane) = reader::Reader::fixture_open();
+    s.reader = Some(reader);
+    let (out, incoming) = bounded(2);
+    s.incoming = Some(incoming);
+    s.transcript_display
+        .messages
+        .confirm_revert(Some(boundary.into()));
+    let page = crate::history::decode(json!({
+        "status":"window","latest":false,"newer":{"kind":"after","messageID":earlier},
+        "messages":[{"id":earlier,"type":"user","text":"Keep"}]
+    }))
+    .unwrap();
+    reader::install_page(&mut s, page, None);
+    assert_eq!(anchors::visible_rows(&s)[0].id, earlier);
+    for next in [boundary, "msg_23b000000000aaaaaaaaaaaaaa"] {
+        out.try_send(Event::ConnectionLost).unwrap();
+        crate::poll_chat(&mut s, 8);
+        assert!(!s.transcript_display.messages.can_restore());
+        out.try_send(Event::AgentHint(true)).unwrap();
+        crate::poll_chat(&mut s, 8);
+        assert!(anchors::visible_rows(&s).is_empty());
+        s.transcript_display
+            .messages
+            .confirm_revert(Some(next.into()));
+        assert!(s.history_detached);
+        assert_eq!(s.messages[0].id, earlier);
+        assert_eq!(
+            anchors::visible_rows(&s).len(),
+            usize::from(next == boundary)
+        );
+    }
+}
+
+#[test]
+fn audit_chat_failed_palette_redo_recovers_the_latest_window_after_same_boundary_read() {
+    use crate::chat::{anchors, reader};
+    use crate::shell::command_palette;
+    use crate::transport::Event;
+
+    platform::block_on(async {
+        for page_first in [false, true] {
+            let http = Http::new().await;
+            let mut s = state(&http.backend);
+            crate::gallery::shell::fixture(&mut s);
+            s.composer.picker.bind(http.backend.clone());
+            let (reader, lane) = reader::Reader::fixture_open();
+            s.reader = Some(reader);
+            let boundary = "msg_23b000000001aaaaaaaaaaaaaa";
+            s.transcript_display
+                .messages
+                .fixture_set_boundary(Some(boundary));
+            let page = crate::history::decode(json!({
+                "status":"window","latest":true,
+                "messages":[{"id":"msg_f0000000000000000000000000000001","type":"user","text":"Keep"}]
+            }))
+            .unwrap();
+            reader::install_page(&mut s, page.clone(), None);
+            assert!(!s.history_detached);
+            assert_eq!(anchors::visible_rows(&s), page.rows.as_slice());
+            let before = lane.demand.current().generation;
+            let mut tx = Tx::default();
+            command_palette::run_redo(&mut s, &mut tx);
+            let request = http.accept().await;
+            assert!(
+                request
+                    .header
+                    .starts_with("GET /workspaces/owned/instance/api/session/session ")
+            );
+            request.reply(503, json!({})).await;
+            crate::files::test_http::wait(async {
+                while s.transcript_display.messages.can_restore() {
+                    command_palette::poll(&mut s, &mut tx);
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            poll(&mut s, &mut tx);
+            let refresh = http.accept().await;
+            assert!(
+                refresh
+                    .header
+                    .starts_with("GET /workspaces/owned/instance/api/session/session ")
+            );
+            let generation = lane.demand.current().generation;
+            assert_ne!(generation, before);
+            let install = |s: &mut State| {
+                lane.events
+                    .try_send((
+                        generation,
+                        0,
+                        Event::ReaderSync {
+                            page: page.clone(),
+                            version: 2,
+                        },
+                    ))
+                    .unwrap();
+                crate::poll_chat(s, 8);
+            };
+            if page_first {
+                install(&mut s);
+                poll(&mut s, &mut tx);
+                assert_eq!(anchors::visible_rows(&s), page.rows.as_slice());
+                assert!(!s.transcript_display.messages.can_restore());
+            }
+            refresh
+                .reply(
+                    200,
+                    json!({"data":{"id":"session","revert":{"messageID":boundary}}}),
+                )
+                .await;
+            crate::files::test_http::wait(async {
+                while !s.transcript_display.messages.can_restore() {
+                    poll(&mut s, &mut tx);
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert_eq!(
+                s.transcript_display.messages.confirmed_revert(),
+                Some(boundary)
+            );
+            if !page_first {
+                install(&mut s);
+            }
+            poll(&mut s, &mut tx);
+            assert_eq!(lane.demand.current().generation, generation);
+            assert_eq!(anchors::visible_rows(&s), page.rows.as_slice());
+        }
+    });
+}
+
+#[test]
+fn audit_chat_changed_undo_boundary_rechecks_a_detached_window_with_lower_random_ids() {
+    use crate::chat::{anchors, reader};
+    use crate::transport::Event;
+
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = state(&http.backend);
+        let (reader, lane) = reader::Reader::fixture_open();
+        s.reader = Some(reader);
+        let (out, incoming) = bounded(2);
+        s.incoming = Some(incoming);
+        let old = "msg_23b000000002aaaaaaaaaaaaaa";
+        let new = "msg_23b000000001aaaaaaaaaaaaaa";
+        let stale = "msg_00000000000000000000000000000001";
+        s.transcript_display
+            .messages
+            .fixture_set_boundary(Some(old));
+        let page = crate::history::decode(json!({
+            "status":"window","latest":false,
+            "older":{"kind":"before","messageID":stale},
+            "newer":{"kind":"after","messageID":stale},
+            "messages":[{"id":stale,"type":"user","text":"After the new boundary"}]
+        }))
+        .unwrap();
+        reader::install_page(&mut s, page, None);
+        assert!(s.history_detached && s.can_older);
+        assert_eq!(anchors::visible_rows(&s)[0].id, stale);
+        let generation = lane.demand.current().generation;
+        let mut rt = runtime(s);
+        out.try_send(Event::ConnectionLost).unwrap();
+        crate::poll_chat(&mut rt.state, 8);
+        out.try_send(Event::AgentHint(true)).unwrap();
+        crate::poll_chat(&mut rt.state, 8);
+        assert!(!rt.state.transcript_display.messages.can_restore());
+        assert!(anchors::visible_rows(&rt.state).is_empty());
+        rt.update_if(poll);
+        let request = http.accept().await;
+        assert!(
+            request
+                .header
+                .starts_with("GET /workspaces/owned/instance/api/session/session ")
+        );
+        request
+            .reply(
+                200,
+                json!({"data":{"id":"session","revert":{"messageID":new}}}),
+            )
+            .await;
+        received(&mut rt, "new boundary", |s| {
+            s.transcript_display.messages.confirmed_revert() == Some(new)
+        })
+        .await;
+        assert!(anchors::visible_rows(&rt.state).is_empty());
+
+        let next = lane.demand.current().generation;
+        assert_ne!(
+            next, generation,
+            "detached history needs a fresh broker window"
+        );
+        rt.update_if(poll);
+        assert_eq!(lane.demand.current().generation, next);
+        let page = crate::history::decode(json!({
+            "status":"window","latest":true,
+            "messages":[{"id":"msg_f0000000000000000000000000000001","type":"user","text":"Keep"}]
+        }))
+        .unwrap();
+        lane.events
+            .try_send((next, 0, Event::ReaderSync { page, version: 2 }))
+            .unwrap();
+        crate::poll_chat(&mut rt.state, 8);
+        assert_eq!(anchors::visible_rows(&rt.state)[0].body, "Keep");
+    });
+}
+
+#[test]
+fn audit_chat_explicit_revert_keeps_a_failed_detached_page_hidden_without_a_backend() {
+    use crate::chat::{anchors, reader};
+    use crate::transport::Event;
+
+    let mut s = crate::init();
+    s.phase = Phase::Ready;
+    let (reader, lane) = reader::Reader::fixture_open();
+    s.reader = Some(reader);
+    let (out, incoming) = bounded(1);
+    s.incoming = Some(incoming);
+    let id = "msg_00000000000000000000000000000001";
+    let page = crate::history::decode(json!({
+        "status":"window","latest":false,"newer":{"kind":"after","messageID":id},
+        "messages":[{"id":id,"type":"user","text":"Stale"}]
+    }))
+    .unwrap();
+    reader::install_page(&mut s, page, None);
+    assert_eq!(anchors::visible_rows(&s).len(), 1);
+    let before = lane.demand.current().generation;
+    out.try_send(Event::RevertChanged).unwrap();
+    crate::poll_chat(&mut s, 8);
+    let refresh = lane.demand.current().generation;
+    assert_ne!(refresh, before);
+    assert!(anchors::visible_rows(&s).is_empty());
+
+    lane.events.try_send((refresh, 0, Event::Failed)).unwrap();
+    crate::poll_chat(&mut s, 8);
+    assert!(s.history_error);
+    poll(&mut s, &mut Tx::default());
+    assert_eq!(lane.demand.current().generation, refresh);
+    assert!(anchors::visible_rows(&s).is_empty());
+}
+
+#[test]
+fn audit_chat_undo_keeps_earlier_random_ids_after_authoritative_reload() {
+    use crate::chat::{anchors, reader};
+
+    let earlier = json!({"id":"msg_f0000000000000000000000000000001","type":"user","text":"Keep"});
+    let undone = json!({"id":"msg_23b000000001aaaaaaaaaaaaaa","type":"user","text":"Undo"});
+    let mut s = crate::init();
+    let (reader, _lane) = reader::Reader::fixture_open();
+    s.reader = Some(reader);
+    s.messages = [&earlier, &undone]
+        .into_iter()
+        .map(|row| crate::history::decode_message(row).unwrap().into())
+        .collect();
+    s.transcript_display
+        .messages
+        .fixture_set_boundary(undone["id"].as_str());
+    assert_eq!(anchors::visible_rows(&s).len(), 1);
+    // The broker already excludes the staged boundary and later rows in sequence order.
+    let page = crate::history::decode(json!({
+        "status":"window","latest":true,"messages":[earlier]
+    }))
+    .unwrap();
+    assert_eq!(anchors::visible_slice(&s, &page.rows).len(), 1);
+    reader::install_page(&mut s, page, None);
+    assert_eq!(anchors::visible_rows(&s).len(), 1);
+    let later = crate::history::decode_message(&json!({
+        "id":"msg_23b000000002aaaaaaaaaaaaaa","type":"user","text":"Also undone"
+    }))
+    .unwrap();
+    s.messages.push(later.into());
+    assert_eq!(anchors::visible_rows(&s).len(), 1);
+    s.transcript_display
+        .messages
+        .fixture_set_boundary(Some("msg_23b000000000aaaaaaaaaaaaaa"));
+    assert!(anchors::visible_rows(&s).is_empty());
+
+    let disjoint = crate::history::decode(json!({
+        "status":"window","latest":true,
+        "messages":[{"id":"msg_e0000000000000000000000000000002","type":"user","text":"Older"}]
+    }))
+    .unwrap();
+    assert_eq!(anchors::visible_slice(&s, &disjoint.rows).len(), 1);
+    assert!(anchors::visible_rows(&s).is_empty());
+    reader::install_anchor(&mut s, disjoint);
+    assert_eq!(anchors::visible_rows(&s)[0].body, "Older");
+    reader::suspend(&mut s);
+    reader::resume(&mut s, &mut Tx::default());
+    assert_eq!(anchors::visible_rows(&s)[0].body, "Older");
+}
+
+#[test]
 fn copy_omits_technical_parts_and_prune_reports_missing_route() {
     platform::block_on(async {
         let http = Http::new().await;
@@ -296,6 +709,222 @@ fn while_the_session_runs_fork_and_revert_stay_enabled_and_prune_hides() {
 }
 
 #[test]
+fn review_actions_palette_undo_targets_last_visible_prompt() {
+    platform::block_on(filtered_undo(false, UndoCase::Confirmed));
+}
+
+#[test]
+fn review_actions_slash_undo_targets_last_visible_prompt() {
+    platform::block_on(filtered_undo(true, UndoCase::Confirmed));
+}
+
+#[test]
+fn review_actions_scope_change_during_boundary_read_stops_both_undo_paths() {
+    for slash in [false, true] {
+        platform::block_on(filtered_undo(slash, UndoCase::Revoked));
+    }
+}
+
+#[test]
+fn review_actions_undo_refuses_changed_or_unknown_off_page_boundary() {
+    for case in [UndoCase::Changed, UndoCase::Unknown] {
+        platform::block_on(filtered_undo(false, case));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum UndoCase {
+    Confirmed,
+    Revoked,
+    Changed,
+    Unknown,
+}
+
+async fn filtered_undo(slash: bool, case: UndoCase) {
+    use crate::{composer, files::test_http::wait, shell::command_palette};
+    let http = Http::new().await;
+    let mut s = crate::init();
+    crate::gallery::shell::fixture(&mut s);
+    s.composer.picker.bind(http.backend.clone());
+    let owner = &mut s.transcript_display.messages;
+    owner.backend = Some(http.backend.clone());
+    owner.boundary = Some("msg_b".into());
+    owner.boundary_confirmed = case != UndoCase::Unknown;
+    // The broker already excluded msg_b and later rows in native sequence order.
+    s.messages = crate::history::decode(json!({
+        "status":"window","latest":true,"older":null,"newer":null,
+        "messages":[
+            {"id":"msg_a","type":"user","text":"Earlier","time":{"created":1}},
+            {"id":"msg_z","type":"user","text":"Last visible","time":{"created":2}}
+        ]
+    }))
+    .unwrap()
+    .rows;
+    let (wake, settled) = bounded(1);
+    s.wake = std::sync::Arc::new(move || {
+        let _ = wake.try_send(());
+    });
+    let mut rt = Runtime::new(s, |_, _| rune::el(), (800., 600.), Env::new(false, 1.));
+    rt.update(|s, tx| {
+        if slash {
+            s.draft.replace_text("/undo");
+            composer::send(s, tx, false);
+            assert!(s.composer.builtin_slash.pending());
+        } else {
+            command_palette::run_undo(s, tx);
+        }
+    });
+    let session = http.accept().await;
+    assert!(
+        session
+            .header
+            .starts_with("GET /workspaces/owned/instance/api/session/session ")
+    );
+    if case == UndoCase::Revoked {
+        rt.update(|s, _| {
+            s.renew_scope();
+            s.draft.replace_text("another session");
+        });
+        session.disconnected().await;
+    } else {
+        let boundary = if case == UndoCase::Changed {
+            json!(null)
+        } else {
+            json!({"messageID":"msg_b"})
+        };
+        session
+            .reply(200, json!({"data":{"id":"session","revert":boundary}}))
+            .await;
+    }
+    let next = platform::reads::cancellable(&settled, http.accept()).await;
+    if case != UndoCase::Confirmed {
+        assert!(
+            next.is_none(),
+            "undo dispatched without authority (slash={slash})"
+        );
+    } else {
+        let stage = next.expect("undo skipped the last visible prompt");
+        assert!(
+            stage
+                .header
+                .starts_with("POST /workspaces/owned/instance/api/session/session/revert/stage ")
+        );
+        assert_eq!(stage.body, json!({"messageID":"msg_z"}));
+        stage
+            .reply(200, json!({"data":{"messageID":"msg_z"}}))
+            .await;
+        wait(settled.recv()).await.unwrap();
+    }
+    if slash {
+        rt.update_if(composer::slash_builtin::poll);
+    } else {
+        rt.update_if(command_palette::poll);
+    }
+    let expected = match case {
+        UndoCase::Revoked => "another session",
+        UndoCase::Confirmed => "Last visible",
+        UndoCase::Changed | UndoCase::Unknown => "",
+    };
+    assert_eq!(rt.state.draft.text, expected, "slash={slash}");
+}
+
+#[test]
+fn review_actions_revoked_edit_does_not_interrupt_after_busy_stage() {
+    platform::block_on(async {
+        for last in ["stage", "interrupt", "wait"] {
+            let http = Http::new().await;
+            let mut s = state(&http.backend);
+            let (wake, settled) = bounded(1);
+            s.wake = std::sync::Arc::new(move || {
+                let _ = wake.try_send(());
+            });
+            let prompt = s.messages[0].clone();
+            start(&mut s, Intent::Edit(prompt), None);
+            let stage = http.accept().await;
+            assert!(
+                stage.header.starts_with(
+                    "POST /workspaces/owned/instance/api/session/session/revert/stage "
+                )
+            );
+            assert_eq!(stage.body, json!({"messageID":"prompt"}));
+            if last == "stage" {
+                s.renew_scope();
+            }
+            assert!(settled.is_empty());
+            stage
+                .reply(
+                    409,
+                    json!({"_tag":"SessionBusyError","sessionID":"session","message":"busy"}),
+                )
+                .await;
+            if last != "stage" {
+                for step in ["interrupt", "wait"] {
+                    let request = http.accept().await;
+                    assert!(
+                        request
+                            .header
+                            .contains(&format!("/session/session/{step} "))
+                    );
+                    if last == step {
+                        s.renew_scope();
+                    }
+                    assert!(settled.is_empty());
+                    request.reply(204, json!(null)).await;
+                    if last == step {
+                        break;
+                    }
+                }
+            }
+            // Race settlement against the next request, before UI polling can refresh the boundary.
+            if let Some(next) = platform::reads::cancellable(&settled, http.accept()).await {
+                let route = next.header.lines().next().unwrap();
+                panic!("revoked edit dispatched {route} after a late {last} response");
+            }
+        }
+    });
+}
+
+#[test]
+fn review_actions_redirected_stage_cannot_replace_the_draft() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = state(&http.backend);
+        s.draft.replace_text("unsent");
+        let mut rt = runtime(s);
+        activate_inline(&mut rt, "revert-message-prompt");
+        let stage = http.accept().await;
+        assert!(
+            stage
+                .header
+                .starts_with("POST /workspaces/owned/instance/api/session/session/revert/stage ")
+        );
+        assert_eq!(stage.body, json!({"messageID":"prompt"}));
+        let receipt = br#"{"data":{"messageID":"prompt"}}"#;
+        stage
+            .send(
+                &format!(
+                    "HTTP/1.1 302 Found\r\nLocation: /redirected\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    receipt.len()
+                ),
+                receipt,
+            )
+            .await;
+        received(&mut rt, "stage settled", |s| {
+            !s.transcript_display.messages.pending()
+        })
+        .await;
+        assert_eq!(
+            rt.state.draft.text, "unsent",
+            "HTTP 302 accepted as a stage receipt"
+        );
+        let actions = &rt.state.transcript_display.messages;
+        assert!(actions.boundary.is_none());
+        assert!(actions.error_dialog_open(&rt.state.input_scope));
+    });
+}
+
+#[test]
 fn non_busy_conflict_on_revert_does_not_interrupt_session() {
     platform::block_on(async {
         let http = Http::new().await;
@@ -320,6 +949,13 @@ fn non_busy_conflict_on_revert_does_not_interrupt_session() {
                 .error_dialog_open(&s.input_scope)
         })
         .await;
+        assert_eq!(
+            crate::chat::anchors::visible_rows(&rt.state)
+                .last()
+                .unwrap()
+                .id,
+            "answer"
+        );
         let revert_read = http.accept().await;
         assert!(
             revert_read
@@ -510,6 +1146,13 @@ fn part_delete_shows_wait_indicator_on_part_button_only_and_speech_error_opens_d
                 .error_dialog_open(&s.input_scope)
         })
         .await;
+        assert_eq!(
+            crate::chat::anchors::visible_rows(&rt.state)
+                .last()
+                .unwrap()
+                .id,
+            "answer"
+        );
         // Drain the post-prune staged_revert boundary refresh GET.
         let revert_read = http.accept().await;
         assert!(
@@ -610,7 +1253,7 @@ fn failed_revert_revalidation_does_not_restore_mutation_authority() {
         rt.state
             .transcript_display
             .messages
-            .fixture_set_boundary(Some("prompt"));
+            .fixture_set_boundary(Some("zz-unseen"));
         assert!(rt.state.transcript_display.messages.can_restore());
         rt.state.transcript_display.messages.invalidate_boundary();
         rt.update_if(poll);
@@ -621,6 +1264,9 @@ fn failed_revert_revalidation_does_not_restore_mutation_authority() {
         .await;
         assert!(rt.state.transcript_display.messages.has_restore());
         assert!(!rt.state.transcript_display.messages.can_restore());
+        assert!(crate::chat::anchors::visible_rows(&rt.state).is_empty());
+        rt.update_if(poll);
+        http.quiet().await;
     });
 }
 
@@ -780,14 +1426,8 @@ fn late_edit_receipt_preserves_new_draft_and_ignores_a_rotated_input_scope() {
         for switch in [false, true] {
             let mut rt = runtime(state(&http.backend));
             rt.update(|s, _| {
-                start(
-                    s,
-                    Intent::Edit {
-                        id: "prompt".into(),
-                        text: "Original".into(),
-                    },
-                    None,
-                );
+                let prompt = s.messages[0].clone();
+                start(s, Intent::Edit(prompt), None);
             });
             let stage = http.accept().await;
             rt.update(|s, _| {
@@ -1465,14 +2105,8 @@ fn edit_outcome_clears_stale_recall_cursor_and_slash_notice() {
             assert!(crate::composer::recall::step(s, true, true, tx));
             assert!(s.composer.recall.is_some());
             s.composer.builtin_slash.notice = Some("old slash error".into());
-            start(
-                s,
-                Intent::Edit {
-                    id: "prompt".into(),
-                    text: "Edited transcript prompt".into(),
-                },
-                None,
-            );
+            let prompt = s.messages[0].clone();
+            start(s, Intent::Edit(prompt), None);
         });
         let stage = http.accept().await;
         stage
@@ -1482,7 +2116,7 @@ fn edit_outcome_clears_stale_recall_cursor_and_slash_notice() {
             !s.transcript_display.messages.pending()
         })
         .await;
-        assert_eq!(rt.state.draft.text, "Edited transcript prompt");
+        assert_eq!(rt.state.draft.text, "Original **prompt**");
         assert!(
             rt.state.composer.recall.is_none(),
             "loading a reverted message for editing must clear stale recall state"

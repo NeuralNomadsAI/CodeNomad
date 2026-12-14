@@ -3,6 +3,179 @@ use crate::settings::palettes::MAX_PRESETS;
 use rune_theme_codenomad::palettes::{ColorField, ColorSchemeColors};
 
 #[test]
+fn audit_prefs_preset_switch_preserves_the_active_custom_slot_over_legacy_colors() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture().await;
+        let legacy = ColorSchemeColors::default_custom();
+        let current = legacy.with(ColorField::AccentPrimary, "#12AB34").unwrap();
+        let state = json!({
+            "colorScheme": {"id":"custom", "appearance":"dark", "colors":legacy.to_json()},
+            "appearancePreferences": {"mode":"dark", "dark":{"scheme":{
+                "id":"custom", "appearance":"dark", "colors":current.to_json()
+            }}},
+            "colorSchemePresets":{"p":{"name":"Night","appearance":"dark","colors":legacy.to_json()}}
+        });
+        prefs.fixture_state(state.clone());
+        assert_eq!(
+            prefs.palette_slot(true).unwrap().colors,
+            Some(current.clone())
+        );
+        let preset = prefs
+            .palette_options(true)
+            .into_iter()
+            .find(|option| option.key == "preset:p")
+            .unwrap();
+        assert!(prefs.select_palette_option(&preset, false));
+        let read = poll_next_request(&mut prefs, &listener).await;
+        assert!(read.first.starts_with("GET "));
+        read.reply(200, state).await;
+        let write = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(write.body["customColorScheme"]["colors"], current.to_json());
+    });
+}
+
+#[cfg(not(mobile))]
+#[test]
+fn audit_prefs_builtin_accent_edit_preserves_a_newer_border() {
+    check_builtin_accent_edit(BorderUpdate::BeforeClick);
+}
+
+#[cfg(not(mobile))]
+#[test]
+fn audit_prefs_builtin_accent_edit_preserves_border_first_seen_on_save_read() {
+    check_builtin_accent_edit(BorderUpdate::MissingMode);
+}
+
+#[cfg(not(mobile))]
+#[test]
+fn audit_prefs_active_builtin_accent_edit_rereads_after_state_invalidation() {
+    check_builtin_accent_edit(BorderUpdate::Invalidated);
+}
+
+#[cfg(not(mobile))]
+enum BorderUpdate {
+    BeforeClick,
+    MissingMode,
+    Invalidated,
+}
+
+#[cfg(not(mobile))]
+fn check_builtin_accent_edit(update: BorderUpdate) {
+    use crate::settings::view;
+    use std::{cell::RefCell, rc::Rc};
+
+    let (listener, prefs) = platform::block_on(fixture());
+    let shared = Rc::new(RefCell::new(prefs));
+    let window = view::Window::new(shared.clone(), Default::default());
+    let mut rt = rune::Runtime::new(
+        window,
+        view::view,
+        rune_theme_codenomad::settings::WINDOW_SIZE,
+        rune::Env::new(true, 1.0),
+    );
+    let click = |rt: &mut rune::Runtime<view::Window>, key: &str| {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+    };
+    let press = |rt: &mut rune::Runtime<view::Window>, key| {
+        rt.key(rune::KeyEvent {
+            key,
+            mods: Default::default(),
+        });
+        rt.frame(0.02);
+    };
+    rt.frame(0.0);
+    click(&mut rt, "palette-swatch-accentPrimary");
+    click(&mut rt, "palette-color-hex");
+    press(&mut rt, rune::Key::End);
+    for _ in 0..7 {
+        press(&mut rt, rune::Key::Backspace);
+    }
+    rt.paste("#FF00AA");
+    rt.frame(0.02);
+    press(&mut rt, rune::Key::Escape);
+
+    let base = built_in()
+        .iter()
+        .find(|p| p.id == "classic")
+        .unwrap()
+        .colors();
+    let classic = |colors: &ColorSchemeColors| {
+        json!({
+            "appearancePreferences": {"mode":"dark","dark":{"scheme":{
+                "id":"classic","appearance":"dark","colors":colors.to_json()
+            }}},
+            "colorSchemeOverrides": {"classic":colors.to_json()}
+        })
+    };
+    let state = classic(&base.with(ColorField::BorderBase, "#33AA99").unwrap());
+    match update {
+        BorderUpdate::BeforeClick => shared.borrow_mut().fixture_state(state.clone()),
+        BorderUpdate::MissingMode => shared.borrow_mut().fixture_state(json!({
+            "appearancePreferences":{"dark":{"scheme":{"id":"classic"}}}
+        })),
+        BorderUpdate::Invalidated => shared.borrow_mut().fixture_state(classic(&base)),
+    }
+    rt.frame(0.02);
+    click(&mut rt, "palette-save");
+    let mut prefs = std::mem::take(&mut *shared.borrow_mut());
+    if matches!(update, BorderUpdate::Invalidated) {
+        prefs.invalidate_from_sse(Owner::State);
+    }
+    platform::block_on(async {
+        let mut write = poll_next_request(&mut prefs, &listener).await;
+        if !matches!(update, BorderUpdate::BeforeClick) {
+            assert!(
+                write
+                    .first
+                    .starts_with("GET /api/storage/state/ui?authoritative=1 "),
+                "expected fresh state before saving, got {}",
+                write.first
+            );
+        }
+        if write.first.starts_with("GET ") {
+            write.reply(200, state.clone()).await;
+            write = poll_next_request(&mut prefs, &listener).await;
+        }
+        assert!(write.first.starts_with("PATCH "));
+        let saved = merge_patch(&state, &write.body);
+        for colors in [
+            &saved["colorSchemeOverrides"]["classic"],
+            &saved["appearancePreferences"]["dark"]["scheme"]["colors"],
+            &saved["colorScheme"]["colors"],
+        ] {
+            assert_eq!(colors["accentPrimary"], "#FF00AA");
+            assert_eq!(colors["borderBase"], "#33AA99");
+        }
+        write.reply(200, saved).await;
+        wait_until(|| {
+            prefs.poll();
+            !prefs.palette_saving()
+        })
+        .await;
+        assert!(!prefs.palette_save_failed());
+    });
+}
+
+fn merge_patch(target: &Value, patch: &Value) -> Value {
+    let Some(patch_obj) = patch.as_object() else {
+        return patch.clone();
+    };
+    let mut out = target.as_object().cloned().unwrap_or_default();
+    for (key, value) in patch_obj {
+        if value.is_null() {
+            out.remove(key);
+        } else {
+            let base = out.get(key).cloned().unwrap_or(Value::Null);
+            out.insert(key.clone(), merge_patch(&base, value));
+        }
+    }
+    Value::Object(out)
+}
+
+#[test]
 fn builtin_override_save_resolves_custom_tokens_and_reset_restores_default() {
     platform::block_on(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1096,21 +1269,6 @@ fn preset_edit_merges_only_locally_edited_fields_onto_live_preset() {
             "active preset slot delta must omit unedited keys: {}",
             patch.body
         );
-        fn merge_patch(target: &Value, patch: &Value) -> Value {
-            let Some(patch_obj) = patch.as_object() else {
-                return patch.clone();
-            };
-            let mut out = target.as_object().cloned().unwrap_or_default();
-            for (key, value) in patch_obj {
-                if value.is_null() {
-                    out.remove(key);
-                } else {
-                    let base = out.get(key).cloned().unwrap_or(Value::Null);
-                    out.insert(key.clone(), merge_patch(&base, value));
-                }
-            }
-            Value::Object(out)
-        }
         let reply = merge_patch(&pre_get_state, &patch.body);
         assert_eq!(
             reply["colorSchemePresets"]["p1"]["name"],

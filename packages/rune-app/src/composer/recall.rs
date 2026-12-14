@@ -1,4 +1,7 @@
-use super::draft::{Attachment, Draft};
+use super::{
+    draft::{Attachment, Draft},
+    picker::CommandOrigin,
+};
 use crate::{State, settings, workspace};
 use rune::{Tx, edit::TextEdit};
 use std::collections::VecDeque;
@@ -75,13 +78,31 @@ pub(super) fn command_target(s: &State) -> Option<super::command_receipts::Targe
     scope(s).map(|(project, _, session)| (project, session))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputKind {
+    StoredText,
+    Prompt,
+    Shell,
+    Slash(CommandOrigin),
+}
+
+impl InputKind {
+    fn local(slash: bool) -> Self {
+        if slash {
+            Self::Slash(CommandOrigin::Builtin)
+        } else {
+            Self::Prompt
+        }
+    }
+}
+
 struct Entry {
     project: Project,
     origin: Option<(String, String)>,
     edit: TextEdit,
     draft: Draft,
     resolved: String,
-    slash: Option<bool>,
+    kind: InputKind,
     bytes: usize,
     id: i64,
 }
@@ -203,7 +224,7 @@ impl History {
             edit: TextEdit::new(&text),
             draft,
             resolved: text,
-            slash: Some(false),
+            kind: InputKind::Prompt,
             bytes,
             id,
         });
@@ -259,6 +280,7 @@ impl History {
 pub(crate) struct Recall {
     id: i64,
     edit: TextEdit,
+    command: Option<CommandOrigin>,
     draft: Draft,
     missing: bool,
     preserve_attachments: bool,
@@ -276,12 +298,14 @@ impl Recall {
 
     pub(crate) fn clear_draft(&mut self) {
         self.edit.clear();
+        self.command = None;
         self.draft = Draft::default();
         self.missing = false;
     }
 
     pub(super) fn clear_shell_draft(&mut self) {
         self.edit.clear();
+        self.command = None;
         self.draft
             .attachments
             .retain(|part| !matches!(part, Attachment::Pasted { .. }));
@@ -319,7 +343,7 @@ pub(super) fn record(s: &mut State, resolved: String, slash: bool) -> bool {
     record_with_limits(
         s,
         resolved,
-        slash,
+        InputKind::local(slash),
         true,
         crate::workspace::memory_budget::Limits::DEFAULT,
     )
@@ -333,7 +357,7 @@ pub(super) fn record_prompt_attempt(s: &mut State, id: &str, resolved: String) -
     record_with_limits(
         s,
         resolved,
-        false,
+        InputKind::Prompt,
         recoverable,
         crate::workspace::memory_budget::Limits::DEFAULT,
     )
@@ -341,10 +365,15 @@ pub(super) fn record_prompt_attempt(s: &mut State, id: &str, resolved: String) -
 
 pub(super) fn record_command_attempt(s: &mut State, id: &str, resolved: String) -> bool {
     persistence::defer_until_receipt(s, id, &resolved);
+    let kind = if s.composer.shell_mode {
+        InputKind::Shell
+    } else {
+        InputKind::Slash(CommandOrigin::Custom)
+    };
     record_with_limits(
         s,
         resolved,
-        true,
+        kind,
         false,
         crate::workspace::memory_budget::Limits::DEFAULT,
     )
@@ -361,13 +390,13 @@ pub(crate) fn fixture_record(
     slash: bool,
     limits: crate::workspace::memory_budget::Limits,
 ) -> bool {
-    record_with_limits(s, resolved, slash, true, limits)
+    record_with_limits(s, resolved, InputKind::local(slash), true, limits)
 }
 
 fn record_with_limits(
     s: &mut State,
     resolved: String,
-    slash: bool,
+    kind: InputKind,
     durable: bool,
     limits: crate::workspace::memory_budget::Limits,
 ) -> bool {
@@ -376,7 +405,7 @@ fn record_with_limits(
     };
     let mut edit = TextEdit::default();
     let mut draft = Draft::default();
-    if slash {
+    if kind != InputKind::Prompt {
         super::literal::paste(&mut edit, &resolved);
     } else {
         edit.replace_text(&s.draft.text);
@@ -462,7 +491,7 @@ fn record_with_limits(
         edit,
         draft,
         resolved,
-        slash: Some(slash),
+        kind,
         bytes,
         id: recorded_id,
     });
@@ -505,6 +534,9 @@ pub(crate) fn fresh(s: &State) -> (&TextEdit, &Draft, bool) {
 
 pub(crate) fn restore(s: &mut State) {
     if let Some(recall) = s.composer.recall.take() {
+        s.composer
+            .picker
+            .restore_command(&recall.edit.text, recall.command);
         replace_edit(s, recall.edit);
         s.composer.draft = recall.draft;
         s.composer.attachments_missing = recall.missing;
@@ -559,7 +591,7 @@ pub(super) fn can_browse(s: &State, older: bool) -> bool {
 }
 
 pub(crate) fn step(s: &mut State, older: bool, forced: bool, tx: &mut Tx) -> bool {
-    if s.composer.editing_locked()
+    if s.composer_editing_locked()
         || s.composer.device.busy()
         || !forced && s.composer.picker.open()
     {
@@ -571,7 +603,7 @@ pub(crate) fn step(s: &mut State, older: bool, forced: bool, tx: &mut Tx) -> boo
             || !forced
                 && (!s.draft.text.trim().is_empty()
                     || s.draft.range() != (0, 0)
-                    || (!s.composer.shell_mode && !s.composer.draft.attachments.is_empty())
+                    || (!s.composer.shell_mode && s.composer.draft.active_count(&s.draft) > 0)
                     || s.composer.attachments_missing))
     {
         return false;
@@ -593,15 +625,17 @@ pub(crate) fn step(s: &mut State, older: bool, forced: bool, tx: &mut Tx) -> boo
     if let Some(entry) = next {
         let (mut edit, draft) = if !s.composer.shell_mode && entry.originates_in(&tab, &session) {
             (entry.edit.clone(), entry.draft.clone())
-        } else if let Some(slash) = entry.slash
-            && entry.resolved.len() > super::long_paste::MAX_INLINE_FALLBACK_BYTES
+        } else if entry.kind != InputKind::StoredText
+            && (entry.resolved.len() > super::long_paste::MAX_INLINE_FALLBACK_BYTES
+                || entry.kind == InputKind::Prompt
+                    && super::picker::command_parts(&entry.resolved).is_some())
             && entry.resolved.len() <= super::long_paste::MAX_BYTES
         {
             let mut draft = Draft::default();
             let resolved = entry.resolved.as_str();
             // Keep a slash command's name and separator in the editor so dispatch
             // still recognizes it; the large argument stays literal inside the attachment.
-            let prefix = if slash {
+            let prefix = if entry.kind != InputKind::Prompt {
                 resolved
                     .char_indices()
                     .find(|&(_, c)| super::tokens::whitespace(c))
@@ -627,12 +661,18 @@ pub(crate) fn step(s: &mut State, older: bool, forced: bool, tx: &mut Tx) -> boo
             s.composer.recall = Some(Recall {
                 id: entry.id,
                 edit: s.draft.clone(),
+                command: s.composer.picker.command_origin(&s.draft.text),
                 draft: s.composer.draft.clone(),
                 missing: s.composer.attachments_missing,
                 preserve_attachments: s.composer.shell_mode,
                 fresh_shell_cleared: false,
             });
         }
+        let command = match entry.kind {
+            InputKind::Slash(origin) => Some(origin),
+            _ => None,
+        };
+        s.composer.picker.restore_command(&edit.text, command);
         edit.set_caret(edit.text.len());
         replace_edit(s, edit);
         let had_inline = draft.inline_usage().0 > 0;
@@ -668,7 +708,8 @@ mod tests {
         let long = "x".repeat(40 * 1024);
         s.prompt_history
             .fixture_push("other-tab", "other-session", format!("/inspect {long}"));
-        s.prompt_history.entries.front_mut().unwrap().slash = Some(true);
+        s.prompt_history.entries.front_mut().unwrap().kind =
+            InputKind::Slash(CommandOrigin::Custom);
         assert!(step(&mut s, true, true, &mut Tx::default()));
         assert_eq!(s.draft.text, "/inspect [pasted #1]");
         let args = s.draft.text.strip_prefix("/inspect ").unwrap();
@@ -746,5 +787,41 @@ mod tests {
         assert_eq!(recalled.text, "attempt");
         assert_eq!(recalled.files.len(), 1);
         assert_eq!(rt.state.draft.text, "next draft");
+    }
+
+    #[test]
+    fn draft_review_removed_paste_does_not_block_keyboard_history() {
+        let mut s = crate::init();
+        let mut tx = Tx::default();
+        s.prompt_history.fixture_push("", "", "previous".into());
+        assert!(crate::composer::long_paste::paste(
+            &mut s,
+            "a\nb\nc\nd",
+            &mut tx
+        ));
+        s.composer.draft.remove(&mut s.draft, 0);
+        assert!(s.draft.text.is_empty());
+        assert!(step(&mut s, true, false, &mut tx));
+        assert_eq!(s.draft.text, "previous");
+        assert!(step(&mut s, false, false, &mut tx));
+        s.draft.undo();
+        assert_eq!(
+            s.composer.draft.resolve_text(&s.draft.text).as_deref(),
+            Some("a\nb\nc\nd")
+        );
+    }
+
+    #[test]
+    fn draft_review_short_cross_session_paste_stays_an_ordinary_prompt() {
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        let (out, commands) = codenomad_client::bounded(1);
+        s.commands = Some(out);
+        let text = "/btw one\ntwo\nthree\nfour";
+        s.prompt_history.fixture_push("other", "other", text.into());
+        let mut tx = Tx::default();
+        assert!(step(&mut s, true, true, &mut tx));
+        crate::composer::send(&mut s, &mut tx, false);
+        assert!(matches!(commands.try_recv(), Ok(Command::Prompt(prompt)) if prompt.text == text));
     }
 }

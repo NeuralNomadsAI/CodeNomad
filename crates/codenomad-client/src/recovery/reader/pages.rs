@@ -2,6 +2,12 @@
 use super::*;
 
 impl Reader {
+    fn needs_settlement(&self) -> bool {
+        self.execution_settlement > 0
+            || !self.owed_tools.is_empty()
+            || !self.owed_synthetics.is_empty()
+    }
+
     pub(in crate::recovery) async fn page(
         &mut self,
         lane: &Lane<'_>,
@@ -127,7 +133,7 @@ impl Reader {
                                 self.dirty = true;
                                 self.quiet = Instant::now();
                             } else if !self.historical
-                                && (reordered || !self.owed_tools.is_empty())
+                                && (reordered || self.needs_settlement())
                                 && !self.dirty
                             {
                                 self.dirty = true;
@@ -243,11 +249,7 @@ impl Reader {
                 if !self.historical && !wire.valid(stamp) {
                     self.dirty = true;
                     self.quiet = crate::runtime::Instant::now();
-                } else if !self.historical
-                    && (self.execution_settlement > 0
-                        || !self.owed_tools.is_empty()
-                        || !self.owed_synthetics.is_empty())
-                {
+                } else if !self.historical && self.needs_settlement() {
                     self.dirty = true;
                     self.quiet =
                         crate::runtime::Instant::now() + std::time::Duration::from_millis(100);

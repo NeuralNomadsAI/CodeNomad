@@ -13,6 +13,7 @@ pub const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 4096;
 const MAX_CONTENTS: usize = MAX_FILE_BYTES.div_ceil(3) * 4;
 const MAX_PREVIEW_JSON: usize = MAX_CONTENTS + 64 * 1024;
+const MAX_WRITE_JSON: usize = 32 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct ListingTooLarge;
@@ -116,14 +117,14 @@ impl Backend {
         if contents.len() > MAX_FILE_BYTES {
             return Err(FileError::TooLarge.into());
         }
-        if expected_version.is_empty() {
+        if expected_version.is_empty() || contents.contains('\0') {
             return Err(FileError::InvalidRequest.into());
         }
         let body = serde_json::to_vec(&serde_json::json!({
             "contents":contents,"expectedVersion":expected_version
         }))
         .map_err(|_| FileError::InvalidRequest)?;
-        if body.len() > 8 * 1024 * 1024 {
+        if body.len() > MAX_WRITE_JSON {
             return Err(FileError::TooLarge.into());
         }
         let response = self
@@ -186,7 +187,10 @@ impl Backend {
             return Err(ListingTooLarge.into());
         }
         let mut seen = HashSet::new();
+        let posix = directory.starts_with('/');
         rows.iter()
+            // Older servers interpret a literal backslash as a separator on preview and save.
+            .filter(|row| !posix || !row["name"].as_str().is_some_and(|name| name.contains('\\')))
             .map(|row| {
                 let name = string(row, "name")?;
                 let key = string(row, "path")?;

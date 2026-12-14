@@ -36,6 +36,7 @@ impl Manager {
         }
         match outcome {
             AuthFlightOutcome::Done => {
+                flow.oauth = None;
                 self.close_connect_modal(tx);
                 self.request_refresh();
             }

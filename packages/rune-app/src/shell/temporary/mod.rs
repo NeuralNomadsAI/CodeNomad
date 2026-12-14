@@ -115,6 +115,16 @@ impl Host {
             .or(self.pending_restore.as_deref_mut())
     }
 
+    pub(crate) fn take_stopped(&mut self, workspace_id: &str) -> Option<Box<StashedTemporary>> {
+        if self.stashed_for_snapshot()?.project.id != workspace_id {
+            return None;
+        }
+        self.discarding
+            .take()
+            .map(|pending| pending.stashed)
+            .or_else(|| self.pending_restore.take())
+    }
+
     #[cfg(test)]
     pub(crate) fn fixture_stash(&mut self, stashed: StashedTemporary) {
         self.pending_restore = Some(Box::new(stashed));

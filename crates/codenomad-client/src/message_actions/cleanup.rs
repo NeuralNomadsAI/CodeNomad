@@ -251,12 +251,8 @@ impl Backend {
         if deferred_scan {
             outcome.skipped = technical.skipped;
         }
-        outcome.failed = self
-            .execute_session_prune(&technical.candidates, only)
-            .await?
-            .len();
-        outcome.pruned = technical.candidates.len() - outcome.failed;
-        Ok(())
+        self.execute_session_prune(&technical.candidates, only, outcome)
+            .await
     }
 }
 

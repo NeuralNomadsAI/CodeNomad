@@ -1,6 +1,7 @@
 use crate::{
     Receiver,
-    backend::{Backend, read_bytes_limited, read_json_limited},
+    backend::{Backend, HistoryFence, read_bytes_limited, read_json_limited},
+    catalog::require_success,
     history::{Result, valid_id},
 };
 use serde_json::{Value, json};
@@ -142,6 +143,29 @@ impl PrunePreview {
     }
 }
 
+fn verified_user_text(
+    mut wire: Value,
+    session: &str,
+    message: &str,
+    expected: [u8; 32],
+) -> Result<String> {
+    let foreign = |record: &Value| record.get("sessionID").is_some_and(|id| id != session);
+    if foreign(&wire) {
+        return Err("unexpected user message session".into());
+    }
+    let mut row = wire.get_mut("data").map(Value::take).unwrap_or(wire);
+    if !row.is_object() || row["id"] != message || row["type"] != "user" || foreign(&row) {
+        return Err("unexpected user message".into());
+    }
+    let Value::String(text) = row["text"].take() else {
+        return Err("missing user message text".into());
+    };
+    if Sha256::digest(text.as_bytes())[..] != expected {
+        return Err("user message changed".into());
+    }
+    Ok(text)
+}
+
 impl Backend {
     fn action_session(&self) -> Result<String> {
         if !valid_id(&self.workspace) || !valid_id(&self.session) {
@@ -153,6 +177,36 @@ impl Backend {
         ))
     }
 
+    pub async fn user_message_text(&self, message: &crate::Message) -> Result<String> {
+        if message.role != "user" || !valid_id(&message.id) {
+            return Err("invalid user message target".into());
+        }
+        let Some(expected) = message.truncated_user_digest() else {
+            return Ok(message.body.clone());
+        };
+        let fence = self.history_fence();
+        if !fence.is_current() {
+            return Err("user message scope expired".into());
+        }
+        let response = self
+            .client
+            .get(format!("{}/message/{}", self.action_session()?, message.id))
+            .timeout(DEADLINE)
+            .send()
+            .await?;
+        let response = require_success(response)?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err("user message unavailable".into());
+        }
+        // The exact route can include the original attachments inline.
+        let wire = read_json_limited(response, 2 * crate::prompt::MAX_BODY_BYTES).await?;
+        let text = verified_user_text(wire, &self.session, &message.id, expected)?;
+        if !fence.is_current() {
+            return Err("user message scope expired".into());
+        }
+        Ok(text)
+    }
+
     pub async fn staged_revert(&self) -> Result<Option<String>> {
         let response = self
             .client
@@ -160,7 +214,7 @@ impl Backend {
             .timeout(DEADLINE)
             .send()
             .await?;
-        let record = read_json_limited(response.error_for_status()?, RECORD_LIMIT).await?;
+        let record = read_json_limited(require_success(response)?, RECORD_LIMIT).await?;
         let record = record.get("data").unwrap_or(&record);
         if record["id"] != self.session {
             return Err("unexpected session in revert read".into());
@@ -200,14 +254,23 @@ impl Backend {
             .await?)
     }
 
-    pub async fn stage_message_revert(&self, message: &str) -> Result<()> {
+    pub async fn stage_message_revert(
+        &self,
+        message: &str,
+        fence: &HistoryFence,
+        cancelled: &Receiver<()>,
+    ) -> Result<()> {
         if !valid_id(message) {
             return Err("invalid message action target".into());
         }
         let session_url = self.action_session()?;
         let stage_url = format!("{session_url}/revert/stage");
         let deadline = crate::runtime::Instant::now() + DEADLINE;
-        let remaining = || -> Result<Duration> {
+        // Check before every dispatch; a receipt already in flight must settle.
+        let authorize = || -> Result<Duration> {
+            if cancelled.is_closed() || !fence.is_current() {
+                return Err("message action scope expired".into());
+            }
             let left = deadline.saturating_duration_since(crate::runtime::Instant::now());
             if left.is_zero() {
                 Err("message revert timed out".into())
@@ -216,7 +279,7 @@ impl Backend {
             }
         };
         let response = self
-            .post_stage_message_revert(&stage_url, message, remaining()?)
+            .post_stage_message_revert(&stage_url, message, authorize()?)
             .await?;
         let response = if response.status() == reqwest::StatusCode::CONFLICT {
             let status = response.status();
@@ -235,25 +298,27 @@ impl Backend {
             }
             // Match Solid `stageSessionRevert`: only interrupt when the server reports
             // `SessionBusyError`, wait for execution cleanup to settle, then retry once.
-            self.client
+            let interrupt = self
+                .client
                 .post(format!("{session_url}/interrupt"))
-                .timeout(remaining()?)
+                .timeout(authorize()?)
                 .json(&json!({"resume": false}))
                 .send()
-                .await?
-                .error_for_status()?;
-            self.client
+                .await?;
+            require_success(interrupt)?;
+            let wait = self
+                .client
                 .post(format!("{}/wait", self.action_experimental_session()?))
-                .timeout(remaining()?)
+                .timeout(authorize()?)
                 .send()
-                .await?
-                .error_for_status()?;
-            self.post_stage_message_revert(&stage_url, message, remaining()?)
+                .await?;
+            require_success(wait)?;
+            self.post_stage_message_revert(&stage_url, message, authorize()?)
                 .await?
         } else {
             response
         };
-        let record = read_json_limited(response.error_for_status()?, RECORD_LIMIT).await?;
+        let record = read_json_limited(require_success(response)?, RECORD_LIMIT).await?;
         if record["data"]["messageID"] != message {
             return Err("unexpected staged revert receipt".into());
         }
@@ -266,22 +331,22 @@ impl Backend {
             .delete(format!("{}/revert", self.action_session()?))
             .timeout(DEADLINE)
             .send()
-            .await?
-            .error_for_status()?;
-        if response.status().as_u16() != 204 {
+            .await?;
+        if require_success(response)?.status().as_u16() != 204 {
             return Err("unexpected clear revert receipt".into());
         }
         Ok(())
     }
 
     pub async fn compact_session(&self) -> Result<()> {
-        self.client
+        let response = self
+            .client
             .post(format!("{}/compact", self.action_session()?))
             .timeout(COMPACT_DEADLINE)
             .json(&json!({}))
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        crate::catalog::require_success(response)?;
         Ok(())
     }
 
@@ -713,18 +778,18 @@ impl Backend {
 
     /// Execute `POST /api/workspaces/:id/session-history/prune` in bounded batches of up to 512
     /// candidates (falling back to 16-candidate chunks if an older server rejects the larger batch),
-    /// returning blocked reason codes for any messages that could not be pruned.
+    /// recording each verified batch even if a later request fails.
     async fn execute_session_prune(
         &self,
         candidates: &[SessionPruneCandidate],
         only: Option<&str>,
-    ) -> Result<Vec<String>> {
+        outcome: &mut CleanupOutcome,
+    ) -> Result<()> {
         self.action_session()?;
         let url = format!(
             "{}api/workspaces/{}/session-history/prune",
             self.base, self.workspace
         );
-        let mut blocked_reasons = Vec::new();
         let mut batch_size = PRUNE_BATCH_SIZE;
         let mut offset = 0usize;
         while offset < candidates.len() {
@@ -768,24 +833,23 @@ impl Backend {
             if results.len() != chunk.len() {
                 return Err("incomplete batch prune response".into());
             }
+            let mut failed = 0;
             for (entry, candidate) in results.iter().zip(chunk) {
                 if entry["messageID"] != candidate.message_id {
                     return Err("unexpected batch prune receipt".into());
                 }
                 let res = &entry["result"];
                 if res["status"].as_str() == Some("blocked") {
-                    let reason = res["reason"]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("unavailable");
-                    blocked_reasons.push(reason.to_owned());
+                    failed += 1;
                 } else if res["status"] != "pruned" || res["messageID"] != candidate.message_id {
                     return Err("unexpected batch prune result".into());
                 }
             }
+            outcome.failed += failed;
+            outcome.pruned += chunk.len() - failed;
             offset = end;
         }
-        Ok(blocked_reasons)
+        Ok(())
     }
 }
 
@@ -805,6 +869,33 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[test]
+    fn user_text_refuses_another_prompt_or_a_changed_suffix() {
+        let expected = Sha256::digest(b"prefix:original").into();
+        let row = json!({"id":"m","type":"user","sessionID":"s","text":"prefix:original"});
+        let read = |value| verified_user_text(value, "s", "m", expected);
+        assert_eq!(read(row.clone()).unwrap(), "prefix:original");
+        for invalid in [
+            Value::Null,
+            json!({"data":null}),
+            json!({"data":[]}),
+            json!({"data":1}),
+        ] {
+            assert!(read(invalid).is_err());
+        }
+        for (key, value) in [
+            ("id", "other"),
+            ("sessionID", "other"),
+            ("type", "assistant"),
+            ("text", "prefix:"),
+            ("text", "prefix:modified"),
+        ] {
+            let mut changed = row.clone();
+            changed[key] = json!(value);
+            assert!(read(json!({"data":changed})).is_err());
+        }
+    }
 
     fn candidates(count: usize) -> Vec<SessionPruneCandidate> {
         let rev = "a".repeat(64);
@@ -884,6 +975,68 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_keeps_confirmed_prunes_when_the_next_batch_is_unauthorized() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                assert_eq!(read_request_json(&mut stream).await["scope"], "older");
+                write_json(&mut stream, 404, &Value::Null).await;
+
+                let (mut stream, _) = listener.accept().await.unwrap();
+                assert_eq!(read_request_json(&mut stream).await["purpose"], "prune");
+                let rows: Vec<_> = (0..513)
+                    .map(|i| {
+                        json!({"messageID":format!("m-{i}"), "revision":"a".repeat(64),
+                        "toolCount":1, "reasoningCount":0})
+                    })
+                    .collect();
+                let page = json!({"status":"page","cursor":null,"candidates":rows});
+                write_json(&mut stream, 200, &page).await;
+
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let first = read_request_json(&mut stream).await;
+                assert_eq!(first["only"], "tool");
+                assert_eq!(first["candidates"], json!(&rows[..512]));
+                let results: Vec<_> = rows[..512]
+                    .iter()
+                    .map(|row| {
+                        let id = &row["messageID"];
+                        json!({"messageID":id,"result":{"status":"pruned","messageID":id,
+                        "removedCount":1,"revision":"b".repeat(64)}})
+                    })
+                    .collect();
+                write_json(&mut stream, 200, &json!({"results":results})).await;
+
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let last = read_request_json(&mut stream).await;
+                assert_eq!(last["only"], "tool");
+                assert_eq!(last["candidates"], json!(&rows[512..]));
+                write_json(&mut stream, 401, &Value::Null).await;
+            });
+            let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+            backend.workspace = "workspace".into();
+            backend.session = "session".into();
+            let plan = backend.preview_cleanup().await.unwrap();
+            let choice = CleanupSelection {
+                reasoning: false,
+                ..Default::default()
+            };
+            let outcome = backend.apply_cleanup(plan, choice).await;
+            server.await.unwrap();
+            assert!(crate::http::is_unauthorized(
+                outcome.error.as_ref().unwrap()
+            ));
+            assert_eq!((outcome.pruned, outcome.failed), (512, 0));
+        });
+    }
+
+    #[test]
     fn execute_session_prune_sends_single_batch_and_falls_back_on_legacy_cap() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -914,8 +1067,9 @@ mod tests {
             let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
             backend.workspace = "ws_1".into();
             backend.session = "ses_1".into();
-            let blocked = backend.execute_session_prune(&candidates(25), None).await.unwrap();
-            assert_eq!(blocked, vec!["conflict".to_owned()]);
+            let mut outcome = CleanupOutcome::default();
+            backend.execute_session_prune(&candidates(25), None, &mut outcome).await.unwrap();
+            assert_eq!((outcome.pruned, outcome.failed), (24, 1));
             server.await.unwrap();
 
             // 2. Legacy server rejecting >16 candidates with 413 falls back to 16-candidate chunks.
@@ -945,8 +1099,9 @@ mod tests {
             let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
             backend.workspace = "ws_1".into();
             backend.session = "ses_1".into();
-            let blocked = backend.execute_session_prune(&candidates(25), None).await.unwrap();
-            assert!(blocked.is_empty());
+            let mut outcome = CleanupOutcome::default();
+            backend.execute_session_prune(&candidates(25), None, &mut outcome).await.unwrap();
+            assert_eq!((outcome.pruned, outcome.failed), (25, 0));
             assert_eq!(server.await.unwrap(), vec![25, 16, 9]);
         });
     }

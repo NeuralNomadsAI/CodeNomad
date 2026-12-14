@@ -257,15 +257,6 @@ impl Host {
         }
     }
 
-    /// Viewing a conversation reads its notifications, so the badge count drops without the bell.
-    pub(crate) fn read_session(&mut self, session: &str) -> bool {
-        let changed = self.in_app.read_session(session);
-        if changed {
-            self.sync_badge();
-        }
-        changed
-    }
-
     pub(crate) fn clear_badge(&mut self) {
         let cleared_status = self.session_status.take().is_some();
         if self.badge.update(0) || cleared_status {
@@ -323,6 +314,7 @@ impl Host {
     }
     pub(crate) fn forget_tab(&mut self, tab: &str) {
         self.in_app.forget_tab(tab);
+        self.sync_badge();
         let keeps = |target: &Target| target.tab.as_deref() != Some(tab);
         self.routes.retain(|(_, target, _)| keeps(target));
         self.deferred.retain(|notice| keeps(&notice.target));
@@ -487,6 +479,43 @@ pub(crate) fn focus_changed(s: &mut State, focused: bool, _: &mut Tx) {
     }
 }
 
+fn relay_host<'a>(s: &'a State, target: &Target) -> Option<&'a crate::backend::Backend> {
+    s.screen
+        .launcher()
+        .and_then(crate::launcher::saved_server::host)
+        .filter(|host| target.tab.is_some() && host.base != target.backend_url)
+}
+
+fn delivery(
+    s: &State,
+    target: &Target,
+    category: Category,
+    label: &str,
+) -> crate::settings::Delivery {
+    use crate::settings::{Delivery, system_notification};
+    let focused = s.notifications.focused();
+    let Some(host) = relay_host(s, target) else {
+        return system_notification(s, target, category, focused, label);
+    };
+    // Cached observers run while the workspace is taken. Recheck ownership once it is back.
+    let Some(ui) = &s.workspace else {
+        return Delivery::WaitingForSettings;
+    };
+    let Some(name) = ui.notification_relay_name(s, target, host) else {
+        return Delivery::Suppressed;
+    };
+    if !crate::settings::bound_backend(s).is_some_and(|b| b.client.same_connection(&host.client)) {
+        return Delivery::Suppressed;
+    }
+    // Only the route belongs to the host. Dedupe and activation keep the remote target.
+    let owner = Target {
+        backend_url: host.base.clone(),
+        server: host.client.server_identity().map(str::to_owned),
+        ..target.clone()
+    };
+    system_notification(s, &owner, category, focused, &format!("{name} · {label}"))
+}
+
 fn deliver(s: &mut State, notice: Notice) {
     use crate::settings::Delivery;
     let Notice {
@@ -500,23 +529,22 @@ fn deliver(s: &mut State, notice: Notice) {
     if shelf.already_delivered(target, *category, id) {
         return;
     }
-    let (body, mut route, allow_focused) =
-        match crate::settings::system_notification(s, target, *category, shelf.focused(), label) {
-            Delivery::Body(body, route, allow_focused) => (body, route, allow_focused),
-            Delivery::Suppressed => return,
-            Delivery::WaitingForSettings => {
-                let queue = &mut s.notifications.deferred;
-                if !queue.iter().any(|entry| {
-                    entry.target == *target && entry.category == *category && entry.id == *id
-                }) {
-                    if queue.len() >= RETAINED {
-                        queue.pop_front();
-                    }
-                    queue.push_back(notice);
+    let (body, mut route, allow_focused) = match delivery(s, target, *category, label) {
+        Delivery::Body(body, route, allow_focused) => (body, route, allow_focused),
+        Delivery::Suppressed => return,
+        Delivery::WaitingForSettings => {
+            let queue = &mut s.notifications.deferred;
+            if !queue.iter().any(|entry| {
+                entry.target == *target && entry.category == *category && entry.id == *id
+            }) {
+                if queue.len() >= RETAINED {
+                    queue.pop_front();
                 }
-                return;
+                queue.push_back(notice);
             }
-        };
+            return;
+        }
+    };
     messages::claim_routes(
         &mut s.notifications,
         target,
@@ -551,8 +579,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     // Notifications about the conversation on screen are read on arrival, from live state.
-    let read = crate::workspace::viewed_session(s)
-        .is_some_and(|session| s.notifications.in_app.read_session(&session));
+    let read = s.notifications.in_app.unread() > 0
+        && crate::workspace::viewed_session(s).is_some()
+        && crate::workspace::notification_target(s)
+            .is_some_and(|(target, _)| s.notifications.in_app.read_session(&target));
     let mut app_changed = s.notifications.in_app.take_change() || read;
     s.notifications.sync_badge();
     if s.notifications.routes.is_empty()

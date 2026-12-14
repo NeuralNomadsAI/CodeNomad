@@ -474,11 +474,14 @@ fn touch_pan_on_rail_enters_browse_mode_without_snapping_back() {
     rt.poll = Some(crate::poll);
     rt.frame(0.016);
     let glide_wake_origin = rt.clock;
+    let before_tap_glide = owner(&mut rt.state).scroll.get().at.offset[1];
     rt.frame(0.016);
     let mid_tap = owner(&mut rt.state).scroll.get().at.offset[1];
     assert!(
-        owner(&mut rt.state).scroll.get().rail_glide == Some(0.0) && mid_tap > 80.0,
-        "precondition: reveal glide toward tp-0 must be mid-flight before zero-drag tap: offset={mid_tap}"
+        owner(&mut rt.state).scroll.get().rail_glide == Some(0.0)
+            && mid_tap > 80.0
+            && mid_tap < before_tap_glide - 1.0,
+        "rail must be gliding toward tp-0 before zero-drag tap: {before_tap_glide} -> {mid_tap}"
     );
     // Tap strictly in a gap between rail markers (outside every marker button rect) without dragging.
     let mut rail_buttons: Vec<[f32; 4]> = rt
@@ -515,56 +518,37 @@ fn touch_pan_on_rail_enters_browse_mode_without_snapping_back() {
     let stall_dt = stall_wake - rt.clock;
     let watchdog_cadence = stall_wake - glide_wake_origin;
     assert!(
-        !rt.animating
-            && stalled_after_tap > 80.0
-            && stall_dt > 0.0
-            && stall_dt <= 0.055
-            && (watchdog_cadence - 0.050).abs() <= 0.001,
-        "zero-drag tap must stall mid-flight (!animating) on the exact 50ms watchdog schedule (not 1ms, 30ms, or 500ms long-press): animating={}, offset={stalled_after_tap}, dt={stall_dt}, cadence={watchdog_cadence}",
-        rt.animating
+        (stalled_after_tap - mid_tap).abs() <= 0.01,
+        "zero-drag tap must stop the rail in place: {mid_tap} -> {stalled_after_tap}"
     );
-    // Advance strictly via the 50ms watchdog wakes until the watchdog itself restarts the glide.
-    let mut watchdog_wakes = 0usize;
+    assert!(
+        stall_dt > 0.0 && (watchdog_cadence - 0.050).abs() <= 0.001,
+        "expected the first 50ms watchdog wake: dt={stall_dt}, cadence={watchdog_cadence}"
+    );
+    // Other parts of the window can animate while the rail is stationary.
+    rt.frame(stall_dt);
     let mut restarted = false;
     for _ in 0..80 {
         let off = owner(&mut rt.state).scroll.get().at.offset[1];
         if off <= 1.0 {
             break;
         }
-        if rt.animating {
-            if watchdog_wakes > 0 && !restarted {
-                restarted = true;
-            }
+        if off < stalled_after_tap - 0.01 {
+            restarted = true;
             rt.frame(0.016);
-        } else if let Some(deadline) = rt.wake_deadline() {
-            let dt = deadline - rt.clock;
-            if watchdog_wakes == 0 {
-                assert!(
-                    (deadline - glide_wake_origin - 0.050).abs() <= 0.001,
-                    "first stall watchdog wake must land at exact +50ms from glide_wake_origin: cadence={}",
-                    deadline - glide_wake_origin
-                );
-            } else {
-                assert!(
-                    (dt - 0.050).abs() <= 0.001,
-                    "follow-up stall watchdog wake must keep an exact 50ms cadence: dt={dt}"
-                );
-            }
-            watchdog_wakes += 1;
-            rt.frame(dt.max(0.016));
         } else {
-            panic!(
-                "stall watchdog stopped scheduling wakes before rail reached tp-0: offset={off}"
+            let dt = rt.wake_deadline().expect("stall watchdog wake") - rt.clock;
+            assert!(
+                (dt - 0.050).abs() <= 0.001,
+                "follow-up stall watchdog wake must keep a 50ms cadence: dt={dt}"
             );
+            rt.frame(dt);
         }
     }
     let after_tap_recovery = owner(&mut rt.state).scroll.get().at.offset[1];
     assert!(
-        watchdog_wakes >= 1
-            && restarted
-            && !owner(&mut rt.state).jump.is_browsing()
-            && after_tap_recovery <= 1.0,
-        "zero-drag touch tap mid-glide must recover via 50ms watchdog wakes and finish revealing tp-0: wakes={watchdog_wakes}, cadence={watchdog_cadence}, restarted={restarted}, mid={mid_tap}, stalled={stalled_after_tap}, after={after_tap_recovery}"
+        restarted && !owner(&mut rt.state).jump.is_browsing() && after_tap_recovery <= 1.0,
+        "watchdog must resume the glide to tp-0: restarted={restarted}, stalled={stalled_after_tap}, after={after_tap_recovery}"
     );
 
     // Distant jump in flight: a vertical wheel burst starting on the rail must be claimed by

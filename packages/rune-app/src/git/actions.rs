@@ -30,6 +30,17 @@ impl Ui {
             && self.mode == Mode::Changes
             && self.repository() == Repository::Git
             && self.changes.ready()
+            && !self.changes.truncated
+    }
+
+    pub(super) fn can_use_checked_index(&self) -> bool {
+        let changes = self.requests.slot(Lane::Changes);
+        self.can_change_index()
+            && self.index_checked == Some(self.index_revision)
+            && self.passive_due.is_none()
+            && !changes.dirty
+            && !changes.busy()
+            && changes.error.is_none()
     }
 
     pub(super) fn head_commit_id(&self) -> Option<&str> {
@@ -79,19 +90,18 @@ impl Ui {
         }
     }
 
-    pub(super) fn amend_details_matches_head(&self) -> bool {
-        let Some(head) = self.head_commit_id() else {
-            return false;
-        };
-        self.changes
-            .amend_head_message
+    pub(super) fn amend_details_message(&self) -> Option<&str> {
+        let head = self.head_commit_id()?;
+        if let Some((id, message)) = &self.changes.amend_head_message
+            && id == head
+        {
+            return Some(message.trim());
+        }
+        self.history
+            .details
             .as_ref()
-            .is_some_and(|(id, message)| id == head && !message.trim().is_empty())
-            || self
-                .history
-                .details
-                .as_ref()
-                .is_some_and(|details| details.id == head && !details.message.trim().is_empty())
+            .filter(|details| details.id == head)
+            .map(|details| details.message.trim())
     }
 
     pub(super) fn amend_draft_can_prefill(&self) -> bool {
@@ -102,19 +112,10 @@ impl Ui {
     }
 
     pub(super) fn latest_commit_message(&self) -> Option<&str> {
+        if let Some(message) = self.amend_details_message() {
+            return Some(message);
+        }
         let head = self.head_commit_id()?;
-        if let Some((id, message)) = &self.changes.amend_head_message
-            && id == head
-            && !message.trim().is_empty()
-        {
-            return Some(message.trim());
-        }
-        if let Some(details) = &self.history.details
-            && details.id == head
-            && !details.message.trim().is_empty()
-        {
-            return Some(details.message.trim());
-        }
         if self.history_matches_head()
             && let Some(commit) = self
                 .history
@@ -157,7 +158,7 @@ impl Ui {
         self.mutation_message = None;
         if self.changes.draft.text.trim().is_empty() {
             self.prefill_amend_draft();
-            if !self.amend_details_matches_head() {
+            if self.amend_details_message().is_none() {
                 self.dirty(&[Lane::AmendDetails]);
                 self.demand();
             }
@@ -226,7 +227,7 @@ impl Ui {
     }
 
     pub(super) fn request_discard(&mut self, id: &Id, focus: Option<&str>) {
-        if !self.can_change_index() {
+        if !self.can_use_checked_index() {
             return;
         }
         let target_rows = self.changes.target_rows(id);
@@ -285,8 +286,7 @@ impl Ui {
             return false;
         };
         pending.epoch == self.tree_epoch
-            && self.can_change_index()
-            && self.index_checked == Some(self.index_revision)
+            && self.can_use_checked_index()
             && self.pending_discard_matches_current()
     }
 
@@ -311,7 +311,6 @@ impl Ui {
     }
 
     pub(crate) fn can_commit(&self) -> bool {
-        let changes = self.requests.slot(Lane::Changes);
         let preference = self.requests.slot(Lane::Preferences);
         let ready_target = if self.changes.amend {
             self.amend_target().is_some()
@@ -319,15 +318,10 @@ impl Ui {
             self.changes.section(Section::Staged).next().is_some()
         };
         self.can_mutate()
-            && self.can_change_index()
-            && self.index_checked == Some(self.index_revision)
-            && changes.error.is_none()
+            && self.can_use_checked_index()
             && !preference.busy()
             && !preference.dirty
             && preference.error.is_none()
-            && self.passive_due.is_none()
-            && !changes.dirty
-            && !changes.busy()
             && ready_target
             && !self.changes.draft.text.trim().is_empty()
     }

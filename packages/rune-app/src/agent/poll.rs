@@ -1,4 +1,4 @@
-use super::{Job, Result, Ui, view};
+use super::{Job, PermissionRecovery, Result, Ui, view};
 #[cfg(test)]
 use crate::agent_api::{FormsSnapshot, Snapshot};
 use crate::agent_forms;
@@ -41,6 +41,16 @@ impl Ui {
 
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
+        if self.marker_refresh_pending() {
+            let external = self.forms_lane.marker_refresh.take();
+            let own = self.session_marker_refresh.take();
+            let permissions = self.permissions_lane.marker_refresh.take();
+            if self.online && !self.scope_missing {
+                self.forms_lane.trailing |= external && !self.forms_lane.reading;
+                self.session_forms_trailing |= own && !self.session_forms_reading;
+                self.permissions_lane.trailing |= permissions && !self.permissions_lane.reading;
+            }
+        }
         loop {
             let result = self.handle.results.try_recv().ok().or_else(|| {
                 let catalog = self.reused_catalog_results.as_ref()?;
@@ -82,7 +92,7 @@ impl Ui {
                         self.sync_catalog_scope(session_known, catalog_dir, catalog);
                     }
                 }
-                Result::Permissions(permissions, generation) => {
+                Result::PermissionRead(permissions, generation) => {
                     self.permissions_lane.reading = false;
                     if !self.scope_missing && generation == self.permissions_lane.generation {
                         if permissions.is_some() && self.reconcile_permission_session.is_none() {
@@ -90,10 +100,10 @@ impl Ui {
                         }
                         self.permissions_lane.settle_read(permissions.is_some());
                         self.sync_error();
-                        self.apply_permissions(permissions);
+                        self.apply_permissions_with_settled(permissions, None);
                     }
                 }
-                Result::ExternalSessionPermissions(
+                Result::PermissionOwnerRead(
                     target_session,
                     own_permissions,
                     target_permissions,
@@ -103,19 +113,15 @@ impl Ui {
                     if !self.scope_missing && generation == self.permissions_lane.generation {
                         let own_ok = own_permissions.is_some();
                         self.permissions_lane.settle_read(own_ok);
-                        self.apply_permissions(own_permissions);
-                        if let Some(target_perms) = target_permissions {
-                            self.reconcile_permission_session = None;
-                            self.permissions_lane.reconciling = false;
-                            self.permissions_lane.error = !own_ok;
-                            self.apply_external_session_permissions(
-                                &target_session,
-                                target_perms,
-                                None,
-                            );
-                        } else {
-                            self.permissions_lane.error = true;
-                        }
+                        self.apply_permissions_with_settled(own_permissions, None);
+                        let confirmed =
+                            self.reconcile_permission_session
+                                .as_ref()
+                                .is_some_and(|owner| {
+                                    owner.session == target_session && owner.confirmed
+                                });
+                        self.reconcile_owner_read(target_session, target_permissions, confirmed);
+                        self.permissions_lane.error = !own_ok || self.permissions_lane.reconciling;
                         self.sync_error();
                     }
                 }
@@ -139,6 +145,12 @@ impl Ui {
                             fresh_session.retain(|f| !self.settled_requests.contains(true, &f.id));
                             let mut seen: std::collections::HashSet<String> =
                                 fresh_session.iter().map(|f| f.id.clone()).collect();
+                            self.drafts.retain(|(id, _), draft| {
+                                !matches!(
+                                    draft.owner.as_ref(),
+                                    crate::agent_api::FormOwner::Session
+                                ) || seen.contains(id)
+                            });
                             for existing in &self.forms {
                                 if fresh_session.len() >= 128 {
                                     break;
@@ -162,15 +174,6 @@ impl Ui {
                                     current_requests,
                                 );
                             }
-                            self.drafts.retain(|(id, _), _| {
-                                !self.forms.iter().any(|form| {
-                                    form.id == *id
-                                        && matches!(
-                                            form.owner,
-                                            crate::agent_api::FormOwner::Session
-                                        )
-                                }) || fresh_session.iter().any(|form| form.id == *id)
-                            });
                             self.forms = fresh_session;
                             agent_forms::seed_with_coverage(&self.forms, &mut self.drafts, false);
                             self.own_forms_rev = if self.session_forms_started == 0 {
@@ -186,9 +189,19 @@ impl Ui {
                         }
                     }
                 }
-                Result::GlobalForms(snapshot, generation) => {
+                Result::GlobalForms(mut snapshot, generation) => {
                     self.forms_lane.reading = false;
                     if !self.scope_missing && generation == self.forms_lane.generation {
+                        if snapshot.external_permissions_known
+                            && self.forms_lane.started < self.permission_owner_rev
+                        {
+                            // A newer owner read superseded only the scan's permissions.
+                            snapshot.external_permissions_known = false;
+                            snapshot
+                                .external_item_directories
+                                .retain(|(id, _)| snapshot.forms.iter().any(|form| form.id == *id));
+                            self.forms_lane.trailing = true;
+                        }
                         if self.reconcile_form_owner.is_some()
                             && self.snapshot_covers_reconcile_form(&snapshot)
                         {
@@ -200,6 +213,20 @@ impl Ui {
                             self.sync_error();
                         }
                         self.apply_forms_with_authority(Some(snapshot), None, false);
+                    }
+                }
+                Result::FormOwnerDeparture {
+                    session,
+                    generation,
+                    mutation,
+                } => {
+                    if mutation {
+                        self.forms_mutation_reading = false;
+                    } else {
+                        self.forms_lane.reading = false;
+                    }
+                    if !self.scope_missing && generation == self.forms_lane.generation {
+                        self.form_owner_departed(session);
                     }
                 }
                 Result::FormOwnerReconcile(forms, generation) => {
@@ -298,7 +325,7 @@ impl Ui {
                         self.sync_catalog_scope(session_known, catalog_dir, false);
                     }
                 }
-                Result::ActPermission(ok, external, own_permissions, generation) => {
+                Result::PermissionReply(ok, external, own_permissions, generation) => {
                     self.permissions_lane.busy = false;
                     let acted_id = self.pending_permission_mutation_id.take();
                     if self.scope_missing {
@@ -320,32 +347,33 @@ impl Ui {
                             self.permissions_lane.error = !ok || (fresh && !target_ok);
                             if fresh {
                                 self.permissions_lane.settle_read(own_ok);
-                                self.permissions_lane.reconciling = !target_ok;
                                 self.apply_permissions_with_settled(
                                     own_permissions,
                                     settled_external,
                                 );
-                                if let Some(target_perms) = target_permissions {
-                                    self.reconcile_permission_session = None;
-                                    self.apply_external_session_permissions(
-                                        &target_session,
-                                        target_perms,
-                                        None,
-                                    );
-                                } else {
-                                    self.reconcile_permission_session = Some(target_session);
-                                }
+                                self.reconcile_owner_read(target_session, target_permissions, ok);
                             } else {
                                 if let Some(id) = settled_external {
                                     self.forget_pending_request(false, id);
                                 }
                                 self.permissions_lane.reconciling = true;
                                 self.permissions_lane.trailing = true;
-                                self.reconcile_permission_session = Some(target_session);
+                                self.reconcile_permission_session = Some(PermissionRecovery {
+                                    session: target_session,
+                                    confirmed: ok,
+                                });
                             }
                             self.sync_error();
                             self.refresh_forms();
                         } else {
+                            // A stream settlement during the mutation owns the locked
+                            // dock row until its trailing read. Otherwise settle it now.
+                            if ok
+                                && let Some(id) = acted_id.as_deref()
+                                && !self.settled_requests.contains(false, id)
+                            {
+                                self.forget_pending_request(false, id);
+                            }
                             self.permissions_lane.error =
                                 !ok || (fresh && own_permissions.is_none());
                             if fresh && own_permissions.is_some() {

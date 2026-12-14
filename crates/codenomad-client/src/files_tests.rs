@@ -157,6 +157,19 @@ fn files_wire_encodes_server_paths_and_retains_metadata() {
 }
 
 #[test]
+fn posix_literal_backslash_does_not_hide_normal_siblings_or_alias_a_nested_path() {
+    run(async {
+        let server = Server::json(vec![json!([
+            {"name":r"src\note.txt","path":r"src\note.txt","absolutePath":r"/trial/src\note.txt","type":"file"},
+            {"name":"normal.txt","path":"normal.txt","absolutePath":"/trial/normal.txt","type":"file"}
+        ])]);
+        let rows = server.backend.files("/trial", ".").await.unwrap();
+        assert!(rows.iter().any(|row| row.path == "normal.txt"));
+        assert!(rows.iter().all(|row| row.path != "src/note.txt"));
+    });
+}
+
+#[test]
 fn posix_drive_like_names_remain_relative_through_listing_and_preview() {
     run(async {
         let mut body = preview(b"POSIX bytes");

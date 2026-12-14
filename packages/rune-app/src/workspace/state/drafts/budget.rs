@@ -135,9 +135,10 @@ fn draft_admissible(s: &State, paste: bool) -> bool {
         return false;
     }
     let Some(ui) = &s.workspace else { return true };
-    let Some(id) = crate::workspace::state::active_session(s)
-        .or_else(|| (paste && s.no_session_composer_active()).then_some(NO_SESSION_DRAFT_ID))
-    else {
+    let Some(id) = crate::workspace::state::active_session(s).or_else(|| {
+        s.no_session_composer_active()
+            .then_some(NO_SESSION_DRAFT_ID)
+    }) else {
         return false;
     };
     let Some(Tab::Workspace(active)) = ui.entries.get(ui.active).map(|entry| &entry.saved) else {
@@ -180,7 +181,7 @@ fn draft_admissible(s: &State, paste: bool) -> bool {
     if !s.draft.text.is_empty() && !oversized(&s.draft.text) {
         saved.drafts.insert(id.into(), s.draft.text.clone());
     }
-    crate::workspace::save_snapshot::trim_archives(&mut snapshot);
+    crate::workspace::save_snapshot::prepare_draft_budget(&mut snapshot);
     if crate::workspace::encode(&snapshot).is_ok() {
         return true;
     }

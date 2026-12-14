@@ -35,6 +35,9 @@ pub(super) fn view<S: 'static>(
     let mut modal_pickers = Vec::new();
     let mut body = col().full_width().separate(Space::Sm);
 
+    if let Some(retry) = mgr.catalog_retry(access) {
+        body = body.child(retry);
+    }
     if let Some(err) = &flow.error {
         body = body.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
     }
@@ -252,7 +255,7 @@ pub(super) fn view<S: 'static>(
             .key("provider-auth-cancel-wait"),
             chrome::primary_action(
                 t("settings.providers.oauth.submitCode"),
-                flow.oauth_code.text.trim().is_empty(),
+                mgr.location_stale() || flow.oauth_code.text.trim().is_empty(),
                 move |s: &mut S| access(s).manager.request_submit_oauth_code(),
             )
             .key("provider-auth-submit-code"),

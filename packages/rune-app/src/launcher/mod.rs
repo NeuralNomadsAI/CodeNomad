@@ -78,9 +78,9 @@ pub(crate) use connection::{
 };
 pub(super) use menus::current_recent_rows;
 pub(crate) use menus::{
-    dismiss_recent_menu, persist_recent_name, poll_session_menu, recent_menu_open,
-    recent_menu_state, remember_kept_recent, remember_sidecar_recent, remove_recent,
-    remove_sidecar_recent, rename_recent,
+    dismiss_recent_menu, persist_tab_name, poll_session_menu, recent_menu_open, recent_menu_state,
+    remember_kept_recent, remember_sidecar_recent, remove_recent, remove_sidecar_recent,
+    rename_recent,
 };
 pub(crate) use placement::place;
 #[cfg(test)]
@@ -182,6 +182,8 @@ pub struct Launcher {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) saved_pairing_origin: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
+    saved_pairing: Option<crate::platform::paired_device::SavedPairing>,
+    #[cfg(not(target_arch = "wasm32"))]
     pin_mismatch_origin: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) qr_scan_pending: bool,
@@ -273,6 +275,14 @@ pub struct Launcher {
 }
 enum Reply {
     Connected(Backend, Vec<Project>, String, Option<VersionMeta>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Paired(
+        Backend,
+        Vec<Project>,
+        String,
+        crate::platform::paired_device::SavedPairing,
+        Option<VersionMeta>,
+    ),
     SavedServerConnected(
         Backend,
         Vec<Project>,
@@ -308,7 +318,7 @@ enum Reply {
     #[cfg(target_arch = "wasm32")]
     Reopened(crate::workspace::opening::Opening, Backend, String, String),
     Placed(Backend, String, String, bool, bool),
-    PlacementUnconfirmed(crate::git::PlacementHold),
+    PlacementUnconfirmed(placement::PlacementServer, crate::git::PlacementHold),
     PlacementReconciled(Backend, String, String, crate::git::PlacementHold),
 }
 type Selection = (Backend, String, Option<usize>, Instant, String);
@@ -443,13 +453,30 @@ impl Launcher {
             .is_some_and(|backend| backend.client.is_paired_device())
     }
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn remember_pairing(&mut self, saved: crate::platform::paired_device::SavedPairing) {
+        self.saved_pairing_origin = Some(saved.server_origin.clone());
+        self.saved_pairing = Some(saved);
+        if self.pin_mismatch_origin == self.saved_pairing_origin {
+            self.pin_mismatch_origin = None;
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn paired_authentication_error(&mut self, pin_mismatch: bool) -> &'static str {
+        let store_dir = self.pairing_store_dir();
         if pin_mismatch {
             self.pin_mismatch_origin = self.saved_pairing_origin.clone();
+            if self.saved_pairing.is_none()
+                && saved_server::host(self).is_none()
+                && let Some(origin) = &self.saved_pairing_origin
+            {
+                self.saved_pairing =
+                    crate::platform::paired_device::load_for_origin(store_dir.as_deref(), origin);
+            }
             return "remoteBrowse.tlsPinMismatch";
         }
-        let store_dir = self.pairing_store_dir();
-        let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+        if let Some(saved) = self.saved_pairing.take() {
+            let _ = crate::platform::paired_device::clear(store_dir.as_deref(), &saved);
+        }
         self.saved_pairing_origin = None;
         "remoteBrowse.pairingExpired"
     }
@@ -515,6 +542,8 @@ impl Launcher {
             access_request: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             saved_pairing_origin: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            saved_pairing: None,
             #[cfg(not(target_arch = "wasm32"))]
             pin_mismatch_origin: None,
             #[cfg(not(target_arch = "wasm32"))]

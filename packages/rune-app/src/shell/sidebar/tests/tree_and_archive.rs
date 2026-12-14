@@ -2,6 +2,196 @@ use super::{click, english, find_node, ready_project_state, settle, test_backend
 use crate::{State, backend::Backend, catalog::Session, strings, workspace};
 use rune::{Cx, El, Env, Runtime};
 
+fn deep_branch(status: workspace::SessionRowStatus) -> State {
+    let mut s = ready_project_state();
+    let l = s.screen.launcher_mut().unwrap();
+    let project = l.project.as_ref().unwrap();
+    let backend = test_backend(&project.id, "session");
+    backend.replace_session_children(
+        project,
+        (1..=9).map(|depth| codenomad_client::http::ChildSession {
+            id: format!("deep-{depth}"),
+            title: format!("Level {depth}"),
+            parent_id: if depth == 1 {
+                "second".into()
+            } else {
+                format!("deep-{}", depth - 1)
+            },
+            updated: 1,
+        }),
+    );
+    l.connection = Some(backend);
+    workspace::fixture_session_marker(&mut s, "deep-9", Some("deep-8"), status);
+    s
+}
+
+#[test]
+fn nav_deep_pending_descendant_keeps_archived_branch_reachable() {
+    let s = deep_branch(workspace::SessionRowStatus::NeedsInput);
+    let l = s.screen.launcher().unwrap();
+    l.connection
+        .as_ref()
+        .unwrap()
+        .client
+        .set_session_archived_flag(&l.project.as_ref().unwrap().id, "second", true);
+    assert_eq!(
+        crate::shell::sidebar::visible_session_ids(&s),
+        ["second", "session"]
+    );
+}
+
+#[test]
+fn nav_mark_read_reaches_the_only_unread_deep_descendant() {
+    let s = deep_branch(workspace::SessionRowStatus::Idle);
+    let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    assert_eq!(
+        workspace::session_badge_state(&rt.state, "deep-9"),
+        Some(workspace::SessionRowStatus::Idle)
+    );
+    let (x, y) = rt.find("session-expand-second").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt);
+    rt.resolve_popup(Some("mark-read")).unwrap();
+    settle(&mut rt);
+    assert_eq!(workspace::session_badge_state(&rt.state, "deep-9"), None);
+}
+
+mod expansion {
+    use super::*;
+    use crate::{shell::session_actions, workspace::SessionRowStatus::*};
+    use rune::Tx;
+    use serde_json::json;
+
+    fn tree(enabled: Option<bool>, saved: Option<workspace::Snapshot>) -> State {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let l = s.screen.launcher_mut().unwrap();
+        let project = l.project.clone().unwrap();
+        let backend = test_backend(&project.id, "session");
+        let child = |id: &str, parent: &str| codenomad_client::http::ChildSession {
+            id: id.into(),
+            parent_id: parent.into(),
+            title: id.into(),
+            updated: 1,
+        };
+        backend.replace_session_children(
+            &project,
+            [child("worker", "session"), child("other", "second")],
+        );
+        l.sessions.push(Session {
+            id: "second".into(),
+            title: "Second".into(),
+        });
+        l.connection = Some(backend.clone());
+        l.server_id = Some("fixture".into());
+        crate::settings::fixture_backend(&mut s, backend.clone());
+        crate::settings::fixture_settings(
+            &s,
+            enabled.map_or_else(|| json!({}), |v| json!({"autoExpandActiveSubsessions":v})),
+        );
+        let mut ui = workspace::Ui::new();
+        if let Some(snapshot) = saved {
+            ui.fixture_hydrate(snapshot);
+        }
+        ui.mark_ready();
+        s.workspace = Some(ui);
+        workspace::opened(&mut s, &project);
+        workspace::bound(&mut s, &backend);
+        let mut tx = Tx::default();
+        session_actions::poll(&mut s, &mut tx);
+        session_actions::fixture_favorites(&mut s, &[]);
+        s.shell.measure(1400.0, 880.0, false, false, &mut tx);
+        session_actions::poll(&mut s, &mut tx);
+        assert!(s.shell.visible(0));
+        assert_eq!(workspace::active_session(&s), Some("session"));
+        assert!(crate::shell::sidebar_row_visible(&s, "session"));
+        s
+    }
+
+    fn activity(enabled: Option<bool>, status: workspace::SessionRowStatus) -> State {
+        let mut s = tree(enabled, None);
+        assert!(!crate::shell::sidebar_row_visible(&s, "worker"));
+        workspace::fixture_session_marker(&mut s, "worker", Some("session"), status.clone());
+        assert_eq!(workspace::session_badge_state(&s, "worker"), Some(status));
+        session_actions::poll(&mut s, &mut Tx::default());
+        assert_eq!(
+            crate::shell::sidebar_row_visible(&s, "worker"),
+            enabled.unwrap_or(true)
+        );
+        s
+    }
+
+    #[test]
+    fn expansion_working_child_opens_by_default_and_respects_manual_collapse() {
+        let mut s = activity(None, Working);
+        session_actions::toggle_expanded(&mut s, "session".into());
+        session_actions::poll(&mut s, &mut Tx::default());
+        assert!(!crate::shell::sidebar_row_visible(&s, "worker"));
+    }
+
+    #[test]
+    fn expansion_enabled_working_child_opens_only_the_selected_branch() {
+        let mut s = activity(Some(true), Working);
+        workspace::fixture_session_marker(&mut s, "other", Some("second"), Working);
+        session_actions::poll(&mut s, &mut Tx::default());
+        assert!(!crate::shell::sidebar_row_visible(&s, "other"));
+    }
+
+    #[test]
+    fn expansion_compacting_child_opens_parent() {
+        activity(None, Compacting);
+    }
+
+    #[test]
+    fn expansion_child_question_opens_parent() {
+        activity(None, NeedsInput);
+    }
+
+    #[test]
+    fn expansion_child_permission_opens_parent() {
+        activity(None, NeedsPermission);
+    }
+
+    #[test]
+    fn expansion_disabled_keeps_manual_and_explicit_navigation() {
+        for status in [Working, Compacting, NeedsInput, NeedsPermission] {
+            let mut s = activity(Some(false), status);
+            session_actions::toggle_expanded(&mut s, "session".into());
+            assert!(crate::shell::sidebar_row_visible(&s, "worker"));
+            session_actions::toggle_expanded(&mut s, "session".into());
+            let mut backend = s.screen.launcher().unwrap().connection.clone().unwrap();
+            backend.session = "worker".into();
+            workspace::bound(&mut s, &backend);
+            session_actions::poll(&mut s, &mut Tx::default());
+            assert!(crate::shell::sidebar_row_visible(&s, "worker"));
+        }
+    }
+
+    fn restore(mut s: State) {
+        workspace::capture(&mut s);
+        let bytes = workspace::encode(&s.workspace.as_ref().unwrap().snapshot()).unwrap();
+        let restored = tree(None, Some(workspace::decode(&bytes).unwrap()));
+        assert!(crate::shell::sidebar_row_visible(&restored, "worker"));
+        assert!(!crate::shell::sidebar_row_visible(&restored, "other"));
+    }
+
+    #[test]
+    fn expansion_restores_manual_branch_in_a_fresh_window() {
+        let mut s = tree(None, None);
+        session_actions::toggle_expanded(&mut s, "session".into());
+        session_actions::poll(&mut s, &mut Tx::default());
+        assert!(crate::shell::sidebar_row_visible(&s, "worker"));
+        restore(s);
+    }
+
+    #[test]
+    fn expansion_restores_automatic_branch_without_replaying_activity() {
+        restore(activity(None, Working));
+    }
+}
+
 #[test]
 fn parent_chevron_marks_unread_descendants_without_clearing_active_work() {
     let mut state = ready_project_state();

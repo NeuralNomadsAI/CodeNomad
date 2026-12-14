@@ -967,7 +967,7 @@ fn hub_upstream_health_evicts_stopped_workspaces_and_recovers_after_overflow() {
                 })
                 .to_string(),
             ),
-            FrameClass::ReplayStopped { error: false, .. }
+            FrameClass::WorkspaceStopped(_)
         ));
         assert!(matches!(
             classify_frame(
@@ -1116,6 +1116,7 @@ fn overflow_preserves_pending_session_moved_and_signals_placement_and_close() {
                 conversation: Some(("ws-1".into(), session.into())),
                 session_directory: None,
                 closed: Some(state.closed_signal()),
+                auth_expired: state.auth_expired.clone(),
                 placement: state.placement_signal(),
                 inbox: Some(state.inbox.clone()),
                 session_deleted: state.session_deleted_hook(),
@@ -1176,6 +1177,7 @@ fn overflow_preserves_pending_session_moved_and_signals_placement_and_close() {
     shared.broadcast_frame(&hub, "message".into(), moved_2.into());
     assert!(state_queued.is_stream_closed());
     assert!(state_overflow.is_placement_changed());
+    assert!(!state_overflow.workspace_stopped());
     assert!(state_overflow.is_stream_closed());
 
     // Both queued (earlier session.moved) and on_overflow (overflowing session.moved) retain it before Closed.
@@ -1230,6 +1232,7 @@ fn begin_close_signals_stream_closed_immediately_behind_queued_frames() {
             conversation: None,
             session_directory: None,
             closed: Some(state.closed_signal()),
+            auth_expired: state.auth_expired.clone(),
             placement: None,
             inbox: Some(state.inbox.clone()),
             session_deleted: None,
@@ -1290,6 +1293,7 @@ fn begin_close_signals_stream_closed_immediately_behind_queued_frames() {
             conversation: None,
             session_directory: None,
             closed: Some(state2.closed_signal()),
+            auth_expired: state2.auth_expired.clone(),
             placement: None,
             inbox: Some(state2.inbox.clone()),
             session_deleted: None,
@@ -1363,6 +1367,7 @@ fn chunk_guard_defers_inbox_fence_until_chunk_classification_finishes() {
             conversation: Some(("ws-1".into(), "ses-1".into())),
             session_directory: None,
             closed: Some(state.closed_signal()),
+            auth_expired: state.auth_expired.clone(),
             placement: state.placement_signal(),
             inbox: Some(state.inbox.clone()),
             session_deleted: None,
@@ -1585,6 +1590,498 @@ fn read_shared_delivers_session_moved_before_closed_after_overflow() {
     );
 }
 
+fn open_test_stream(backend: &Backend) -> (Arc<SharedStream>, Arc<Subscriber>) {
+    open_test_stream_with_done(backend, bounded(1).1)
+}
+
+fn open_test_stream_with_done(
+    backend: &Backend,
+    done: Receiver<()>,
+) -> (Arc<SharedStream>, Arc<Subscriber>) {
+    let anchor = Subscriber::new(u64::MAX, None, None);
+    let shared = Arc::new(SharedStream {
+        base: backend.base.clone(),
+        inner: Mutex::new(StreamInner {
+            phase: Phase::Connecting,
+            subscribers: vec![anchor.clone()],
+            replays: HashMap::new(),
+            replays_overflowed: false,
+            chunk_active: false,
+            stop: None,
+        }),
+        done,
+    });
+    backend.client.sse_hub().streams.lock().unwrap().insert(
+        backend.base.clone(),
+        StreamEntry {
+            stream: shared.clone(),
+            active: true,
+        },
+    );
+    assert!(shared.mark_open());
+    assert!(matches!(anchor.pop(), Some(HubItem::Opened)));
+    (shared, anchor)
+}
+
+#[test]
+fn admission_review_pong_401_revokes_sends_at_first_close_wake() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    block_bounded("pong_401_first_close_wake", async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let mut backend = Backend::unauthenticated(&base).unwrap();
+        backend.workspace = "ws".into();
+        backend.session = "ses".into();
+        let hub = Arc::downgrade(backend.client.sse_hub());
+        let quota = crate::provider_usage::Watch::default();
+        let (wake, observed) = bounded(1);
+        let (events, _display) = bounded(4);
+        let wire = Arc::new_cyclic(|wire: &std::sync::Weak<State>| {
+            let wire = wire.clone();
+            let watch = quota.clone();
+            State::observing_preferences(
+                events,
+                Arc::new(move || {
+                    if let Some(wire) = wire.upgrade()
+                        && wire.is_stream_closed()
+                        && wire.running.load(SeqCst)
+                        && !watch.current().1
+                    {
+                        let closing = hub.upgrade().is_some_and(|hub| {
+                            hub.streams.try_lock().is_ok_and(|streams| {
+                                streams.get(&base).is_some_and(|entry| !entry.active)
+                            })
+                        });
+                        let _ = wake.try_send((wire.auth_expired.load(SeqCst), closing));
+                    }
+                }),
+            )
+            .with_provider_usage(Some(quota.clone()))
+        });
+        let (out, inbox) = bounded(2);
+        start(backend, 1, out, wire.clone());
+        let mut sse = BufReader::new(listener.accept().await.unwrap().0);
+        let mut line = String::new();
+        sse.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with("GET /api/events?"));
+        sse.get_mut()
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+            .await
+            .unwrap();
+        assert!(matches!(inbox.recv().await.unwrap(), Input::Opened(1)));
+        assert!(quota.current().1);
+        sse.get_mut()
+            .write_all(b"event: codenomad.client.ping\ndata: {}\n\n")
+            .await
+            .unwrap();
+        let mut pong = BufReader::new(listener.accept().await.unwrap().0);
+        line.clear();
+        pong.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with("POST /api/client-connections/pong "));
+        assert!(observed.is_empty());
+        // Keep SSE open: the pong response alone must cause the close.
+        pong.get_mut()
+            .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+        assert!(matches!(
+            inbox.recv().await.unwrap(),
+            Input::AuthenticationRequired(1)
+        ));
+        assert!(wire.auth_expired.load(SeqCst));
+        let (expired, closing) = observed.try_recv().expect("missing quota close wake");
+        assert!(
+            expired,
+            "pong 401 not visible at close wake (closing={closing})"
+        );
+    });
+}
+
+#[test]
+fn admission_review_pong_refusal_survives_eof_in_either_order() {
+    block_bounded("pong_refusal_and_eof", async {
+        for eof_first in [false, true] {
+            let backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+            let hub = backend.client.sse_hub();
+            let (_done_tx, done) = bounded(1);
+            let (shared, sub) = open_test_stream_with_done(&backend, done);
+            let frame = r#"{"type":"memory.changed"}"#;
+            let tail = r#"{"type":"memory.changed","seq":2}"#;
+            shared.broadcast_frame(hub, "message".into(), frame.into());
+            if eof_first {
+                shared.begin_close(hub);
+                assert!(!sub.signals.auth_expired.load(SeqCst));
+            }
+            shared.abort_read(true);
+            assert!(sub.signals.auth_expired.load(SeqCst));
+            let late = hub.subscribe(
+                &backend,
+                None,
+                None,
+                SubscriberSignals::default(),
+                SubscriberScope::All,
+            );
+            assert!(futures_lite::future::poll_once(late).await.is_none());
+            if !eof_first {
+                // A frame already in the current chunk still precedes the terminal notification.
+                shared.broadcast_frame(hub, "message".into(), tail.into());
+                shared.begin_close(hub);
+            }
+            shared.finish(hub, false);
+            assert!(matches!(sub.pop(), Some(HubItem::Frame(f)) if f.1 == frame));
+            if !eof_first {
+                assert!(matches!(sub.pop(), Some(HubItem::Frame(f)) if f.1 == tail));
+            }
+            assert!(matches!(
+                sub.pop(),
+                Some(HubItem::Closed { auth_expired: true })
+            ));
+        }
+    });
+}
+
+#[test]
+fn admission_review_auth_expiry_is_visible_before_subscriber_drain() {
+    block_bounded("admission_review_auth_expiry", async {
+        for expired in [false, true] {
+            let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+            backend.workspace = "ws".into();
+            backend.session = "ses".into();
+            let hub = backend.client.sse_hub();
+            let (shared, _) = open_test_stream(&backend);
+            let (events, _display) = bounded(4);
+            let wire = Arc::new(State::observing_preferences(events, Arc::new(|| {})));
+            let (out, inbox) = bounded(1);
+            start(backend.clone(), 1, out, wire.clone());
+            assert!(matches!(inbox.recv().await.unwrap(), Input::Opened(1)));
+
+            // No yield until the admission flag is sampled on this single-thread runtime.
+            shared.broadcast_frame(hub, "message".into(), r#"{"type":"memory.changed"}"#.into());
+            shared.begin_close(hub);
+            shared.finish(hub, expired);
+            assert!(wire.is_stream_closed());
+            assert!(!wire.placement_closed());
+            let before_drain = wire.auth_expired.load(SeqCst);
+
+            assert!(matches!(
+                inbox.recv().await.unwrap(),
+                Input::Workspace(1, WorkspaceEvent::MemoryChanged)
+            ));
+            match inbox.recv().await.unwrap() {
+                Input::AuthenticationRequired(1) => assert!(expired),
+                Input::Closed(1) => assert!(!expired),
+                _ => panic!("expected terminal stream notification"),
+            }
+            assert_eq!(before_drain, expired, "send admission at finish({expired})");
+        }
+    });
+}
+
+#[test]
+fn workspace_stop_wakes_deferred_inbox_outside_stream_lock() {
+    use crate::inbox::FenceState;
+
+    let check = |trigger: fn(&SharedStream, &Hub)| async move {
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+        backend.workspace = "ws".into();
+        backend.session = "ses".into();
+        let hub = backend.client.sse_hub();
+        let (shared, _) = open_test_stream(&backend);
+        let stream = Arc::downgrade(&shared);
+        let registry = Arc::downgrade(hub);
+        let (wake, observed) = bounded(2);
+        let state = Arc::new(State::observing_preferences(
+            bounded(1).0,
+            Arc::new(move || {
+                if let (Some(stream), Some(hub)) = (stream.upgrade(), registry.upgrade()) {
+                    let unlocked =
+                        hub.streams.try_lock().is_ok() && stream.inner.try_lock().is_ok();
+                    let _ = wake.try_send(unlocked);
+                }
+            }),
+        ));
+        let (out, inbox) = bounded(1);
+        start(backend.clone(), 1, out, state.clone());
+        assert!(matches!(inbox.recv().await.unwrap(), Input::Opened(1)));
+        let fence = state.inbox.fence(state.inbox.capture(), 0);
+        let chunk = shared.begin_chunk();
+        assert_eq!(fence.check(), FenceState::Deferred);
+        assert!(observed.is_empty());
+        trigger(&shared, hub);
+        assert_eq!(fence.check(), FenceState::Invalid);
+        assert_eq!(
+            observed.try_recv(),
+            Ok(true),
+            "inbox wake under stream lock"
+        );
+        chunk.finish();
+        assert!(observed.is_empty());
+        shared.finish(hub, false);
+    };
+    block_bounded("workspace_stop_wakes_deferred_inbox", async {
+        check(|shared, hub| {
+            shared.broadcast_frame(
+                hub,
+                "message".into(),
+                r#"{"type":"workspace.stopped","workspaceId":"ws","reason":"deleted"}"#.into(),
+            );
+        })
+        .await;
+        check(|shared, hub| {
+            for _ in 0..=MAX_SUBSCRIBER_FRAMES {
+                shared.broadcast_frame(
+                    hub,
+                    "message".into(),
+                    r#"{"type":"memory.changed"}"#.into(),
+                );
+            }
+        })
+        .await;
+        check(SharedStream::begin_close).await;
+        check(|shared, hub| shared.finish(hub, false)).await;
+    });
+}
+
+#[test]
+fn workspace_stopped_survives_subscriber_overflow() {
+    block_bounded("workspace_stopped_survives_subscriber_overflow", async {
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+        backend.workspace = "ws".into();
+        backend.session = "ses".into();
+        let hub = backend.client.sse_hub();
+        let (shared, fast) = open_test_stream(&backend);
+        let (events, _display) = bounded(4);
+        let state = Arc::new(State::observing_preferences(events, Arc::new(|| {})));
+        let (out, inbox) = bounded(1);
+        start(backend.clone(), 1, out, state.clone());
+        assert!(matches!(inbox.recv().await.unwrap(), Input::Opened(1)));
+
+        // No yield on this single-thread runtime: only the fast subscriber drains.
+        let send = |frame: &str| {
+            shared.broadcast_frame(hub, "message".into(), frame.into());
+            assert!(matches!(fast.pop(), Some(HubItem::Frame(_))));
+        };
+        for _ in 1..MAX_SUBSCRIBER_FRAMES {
+            send(r#"{"type":"memory.changed"}"#);
+        }
+        send(
+            r#"{"type":"instance.eventStatus","instanceId":"ws","status":"disconnected","reason":"workspace stopped","generation":1}"#,
+        );
+        assert!(!state.is_stream_closed());
+        send(
+            r#"{"type":"workspace.stopped","workspaceId":"ws","reason":"deleted","temporaryRetained":true}"#,
+        );
+        assert!(state.is_stream_closed());
+        let revoked_at_ingress = state.placement_closed();
+        let mut stopped = false;
+        loop {
+            match inbox.recv().await.unwrap() {
+                Input::Workspace(
+                    1,
+                    WorkspaceEvent::Stopped {
+                        workspace_id,
+                        deleted: true,
+                        temporary_retained: true,
+                    },
+                ) if workspace_id == "ws" => stopped = true,
+                Input::Closed(1) => break,
+                _ => {}
+            }
+        }
+        shared.finish(hub, false);
+        assert!(stopped, "workspace.stopped must precede Closed on overflow");
+        assert!(revoked_at_ingress, "stop must fence sends before dispatch");
+    });
+}
+
+#[test]
+fn stop_status_overflow_revokes_only_the_stopped_occurrence() {
+    block_bounded("stop_status_overflow", async {
+        for (workspace, reason, should_revoke) in [
+            ("ws", None, false),
+            ("ws", Some("workspace error"), false),
+            ("other", Some("workspace stopped"), false),
+            ("ws", Some("workspace stopped"), true),
+        ] {
+            let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+            backend.workspace = "ws".into();
+            backend.session = "ses".into();
+            let hub = backend.client.sse_hub();
+            let (shared, fast) = open_test_stream(&backend);
+            let state = Arc::new(State::observing_preferences(bounded(1).0, Arc::new(|| {})));
+            let (out, inbox) = bounded(1);
+            start(backend.clone(), 1, out, state.clone());
+            assert!(matches!(inbox.recv().await.unwrap(), Input::Opened(1)));
+            let send = |frame: &str| {
+                shared.broadcast_frame(hub, "message".into(), frame.into());
+                assert!(matches!(fast.pop(), Some(HubItem::Frame(_))));
+            };
+            for _ in 0..MAX_SUBSCRIBER_FRAMES {
+                send(r#"{"type":"memory.changed"}"#);
+            }
+            assert!(!state.is_stream_closed());
+            let mut status = json!({
+                "type":"instance.eventStatus", "instanceId":workspace,
+                "status":"disconnected", "generation":1
+            });
+            if let Some(reason) = reason {
+                status["reason"] = json!(reason);
+            }
+            send(&status.to_string());
+            let revoked = state.placement_closed();
+            assert_eq!(state.workspace_stopped(), should_revoke, "{status}");
+            if workspace == "ws" {
+                assert!(state.is_stream_closed());
+            }
+            if should_revoke {
+                send(r#"{"type":"workspace.stopped","workspaceId":"ws","reason":"deleted"}"#);
+                while let Ok(input) = inbox.recv().await {
+                    assert!(!matches!(
+                        input,
+                        Input::Workspace(_, WorkspaceEvent::Stopped { .. })
+                    ));
+                }
+            }
+            shared.finish(hub, false);
+            assert_eq!(revoked, should_revoke, "{status}");
+        }
+    });
+}
+
+#[test]
+fn stop_status_without_final_frame_closes_transport() {
+    use crate::recovery::{ReadingLane, demand};
+    use crate::transport::{Event, run_backend_reading};
+
+    block_bounded("stop_status_without_final_frame", async {
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+        backend.workspace = "ws".into();
+        backend.session = "ses".into();
+        let hub = backend.client.sse_hub();
+        let (shared, fast) = open_test_stream(&backend);
+        let (out, events) = bounded(8);
+        let (commands, input) = bounded(1);
+        let (demand, observer) = demand::open();
+        demand.publish(None);
+        let task = tokio::spawn(run_backend_reading(
+            backend.clone(),
+            out,
+            input,
+            Arc::new(|| {}),
+            ReadingLane {
+                demand: observer,
+                events: bounded(1).0,
+                connection: Default::default(),
+                on_session_deleted: None,
+                revoked: Default::default(),
+            },
+        ));
+        while !matches!(events.recv().await.unwrap(), Event::AgentHint(true)) {}
+        for _ in 0..MAX_SUBSCRIBER_FRAMES {
+            shared.broadcast_frame(hub, "message".into(), r#"{"type":"memory.changed"}"#.into());
+            assert!(matches!(fast.pop(), Some(HubItem::Frame(_))));
+        }
+        shared.broadcast_frame(
+            hub,
+            "message".into(),
+            r#"{"type":"instance.eventStatus","instanceId":"ws","status":"disconnected","reason":"workspace stopped","generation":1}"#.into(),
+        );
+        assert!(matches!(events.recv().await.unwrap(), Event::Failed));
+        task.await.unwrap().unwrap();
+        assert!(commands.is_closed());
+        shared.finish(hub, false);
+    });
+}
+
+#[test]
+fn queued_workspace_stopped_survives_overflow() {
+    block_bounded("queued_workspace_stopped_survives_overflow", async {
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+        backend.workspace = "ws".into();
+        backend.session = "ses".into();
+        let hub = backend.client.sse_hub();
+        let (shared, fast) = open_test_stream(&backend);
+        let subscribe = |workspace: &str| {
+            let mut target = backend.clone();
+            target.workspace = workspace.into();
+            let state = Arc::new(State::observing_preferences(bounded(1).0, Arc::new(|| {})));
+            let (out, inbox) = bounded(1);
+            start(target, 1, out, state.clone());
+            (state, inbox)
+        };
+        let (owner, inbox) = subscribe("ws");
+        let (other, sibling) = subscribe("other");
+        assert!(matches!(inbox.recv().await.unwrap(), Input::Opened(1)));
+        assert!(matches!(sibling.recv().await.unwrap(), Input::Opened(1)));
+
+        let send = |frame: &str| {
+            shared.broadcast_frame(hub, "message".into(), frame.into());
+            assert!(matches!(fast.pop(), Some(HubItem::Frame(_))));
+        };
+        // The sibling queue is full; the owner has one slot left for its stop.
+        send(
+            r#"{"type":"instance.event","instanceId":"other","event":{"type":"session.renamed"}}"#,
+        );
+        for _ in 1..MAX_SUBSCRIBER_FRAMES {
+            send(r#"{"type":"memory.changed"}"#);
+        }
+        send(r#"{"type":"workspace.stopped","workspaceId":"ws","reason":"deleted"}"#);
+        assert!(owner.placement_closed());
+        assert!(!other.placement_closed());
+        assert!(!owner.is_stream_closed());
+        send(
+            r#"{"type":"instance.event","instanceId":"ws","event":{"type":"session.deleted","data":{"sessionID":"ses"}}}"#,
+        );
+        assert!(owner.is_stream_closed());
+        assert!(!other.is_stream_closed());
+        assert!(matches!(
+            inbox.recv().await.unwrap(),
+            Input::Workspace(1, WorkspaceEvent::Stopped { workspace_id, deleted: true, .. })
+                if workspace_id == "ws"
+        ));
+        assert!(matches!(inbox.recv().await.unwrap(), Input::Closed(1)));
+        shared.finish(hub, false);
+    });
+}
+
+#[test]
+fn late_detach_preserves_replacement_stream_window() {
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+    backend.workspace = "ws".into();
+    backend.session = "ses".into();
+    let hub = backend.client.sse_hub();
+    let (shared, sub) = open_test_stream(&backend);
+    let old = Subscription {
+        hub: hub.clone(),
+        shared,
+        sub,
+        closed: false,
+        seeded_open: false,
+    };
+    old.shared.begin_close(hub);
+    old.shared.finish(hub, false);
+
+    let (replacement, _) = open_test_stream(&backend);
+    replacement.broadcast_frame(
+        hub,
+        "message".into(),
+        r#"{"type":"instance.eventStatus","instanceId":"ws","status":"connected","generation":2}"#
+            .into(),
+    );
+    let window = backend.history_fence().prefetched_window_fence();
+    assert!(window.is_current());
+    drop(old);
+    assert!(window.is_current(), "old detach revoked the new window");
+    replacement.broadcast_frame(
+        hub,
+        "message".into(),
+        r#"{"type":"instance.event","instanceId":"ws","event":{"type":"session.text.delta","data":{"sessionID":"ses","delta":"x"}}}"#.into(),
+    );
+    assert!(!window.is_current());
+    replacement.finish(hub, false);
+}
+
 #[test]
 fn history_fence_observes_revert_and_deletion_without_a_session_subscriber() {
     let backend = Backend {
@@ -1765,6 +2262,7 @@ fn broadcast_session_deleted_fires_hook_once_even_on_overflow() {
         state_match.placement_closed(),
         "matching session.deleted must revoke send placement immediately even on overflow"
     );
+    assert!(!state_match.workspace_stopped());
     assert!(
         !state_other.placement_closed(),
         "non-matching subscriber placement must remain open"
@@ -1807,6 +2305,7 @@ fn hub_broadcast_ignores_delayed_same_directory_session_moved_and_revokes_moves_
                 conversation: Some(("ws-1".into(), "ses-1".into())),
                 session_directory: dir.map(str::to_owned),
                 closed: Some(state.closed_signal()),
+                auth_expired: state.auth_expired.clone(),
                 placement: state.placement_signal(),
                 inbox: Some(state.inbox.clone()),
                 session_deleted: None,

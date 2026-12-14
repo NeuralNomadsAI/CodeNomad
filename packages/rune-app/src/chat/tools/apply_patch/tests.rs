@@ -3,6 +3,36 @@ use rune::{Env, Runtime};
 use serde_json::json;
 
 #[test]
+fn audit_chat_hidden_diagnostics_do_not_add_unmodified_files_to_patch() {
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, json!({"diagnosticsExpansion":"hidden"}));
+    let row = crate::history::decode_message(&json!({
+        "id":"change","type":"assistant","time":{"completed":1},"content":[{
+            "type":"tool","name":"apply_patch","id":"patch","state":{"status":"completed",
+            "metadata":{"files":[{"file":"changed.rs","status":"modified"}],
+                        "diagnostics":{"unrelated.rs":[{"message":"unused import"}]}}}
+        }]
+    }))
+    .unwrap();
+    s.messages.push(row.into());
+    let mut rt = Runtime::new(
+        s,
+        |s, _| {
+            let crate::content::Part::Tool(tool) = &s.messages[0].parts[0] else {
+                panic!("missing patch")
+            };
+            super::view(s, "change", "patch", tool, None).unwrap()
+        },
+        (960.0, 720.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("changed.rs"));
+    assert!(!tree.contains("unrelated.rs"), "{tree}");
+}
+
+#[test]
 fn file_order_shared_diff_and_raw_copy_survive_a_multi_file_patch() {
     let good = "@@ -1 +1 @@\n-old\n+new";
     let raw = "@@ -1,2 +1,2 @@\n-outside\n+raw fallback";

@@ -62,6 +62,7 @@ struct Record {
     body: String,
     created_at_ms: i64,
     target: Option<Target>,
+    relayed: bool,
     action: Option<RecordAction>,
     replace: bool,
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -111,6 +112,7 @@ impl Inbox {
             body,
             theme::Variant::Info,
             target,
+            false,
             None,
             route,
             options,
@@ -134,11 +136,12 @@ impl Inbox {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn replace_desktop_notice(&mut self) {
-        if let Some(id) = self.desktop_notice.replace(self.next) {
+    pub(super) fn replace_desktop_notice(&mut self, screen: bool) {
+        if let Some(id) = self.desktop_notice.take() {
             self.bubbles.retain(|(record, _)| record.id != id);
             self.dirty = true;
         }
+        self.desktop_notice = screen.then_some(self.next);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -157,6 +160,7 @@ impl Inbox {
         body: &str,
         variant: theme::Variant,
         target: Option<Target>,
+        relayed: bool,
         action: Option<RecordAction>,
         route: &Route,
         options: BubbleOptions,
@@ -169,6 +173,7 @@ impl Inbox {
             body: body.into(),
             created_at_ms: self.now_ms(),
             target,
+            relayed,
             action,
             replace: matches!(options, BubbleOptions::Compaction),
             #[cfg(any(test, target_arch = "wasm32"))]
@@ -231,6 +236,7 @@ impl Inbox {
             body: body.into(),
             created_at_ms,
             target,
+            relayed: false,
             action: None,
             replace: false,
             #[cfg(any(test, target_arch = "wasm32"))]
@@ -287,22 +293,25 @@ impl Inbox {
                 .and_then(|target| target.tab.as_deref())
                 != Some(tab)
         };
+        let prior = (self.history.len(), self.bubbles.len());
         self.bubbles.retain(|(record, _)| keep(record));
+        self.history
+            .retain(|(record, _)| !record.relayed || keep(record));
+        self.dirty |= prior != (self.history.len(), self.bubbles.len());
     }
 
     pub(super) fn unread(&self) -> usize {
         self.history.iter().filter(|(_, read)| !read).count()
     }
 
-    /// Marks every unread notification about `session` read; returns whether one was unread.
-    pub(super) fn read_session(&mut self, session: &str) -> bool {
+    pub(super) fn read_session(&mut self, viewed: &Target) -> bool {
         let mut changed = false;
         for (record, read) in &mut self.history {
             if !*read
                 && record
                     .target
                     .as_ref()
-                    .is_some_and(|target| target.session == session)
+                    .is_some_and(|target| target.same_event_scope(viewed))
             {
                 *read = true;
                 changed = true;
@@ -408,6 +417,9 @@ pub(crate) fn tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             .is_none_or(|target| crate::workspace::owns_notification(s, target))
     };
     let visible = !inbox.opened;
+    inbox
+        .history
+        .retain(|(record, _)| !record.relayed || current(record));
     if visible {
         inbox.anchor_bubbles(now);
     }
@@ -432,7 +444,7 @@ pub(crate) fn tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     let changed = seeded || prior != (inbox.history.len(), inbox.bubbles.len());
     s.notifications.in_app = inbox;
-    if seeded {
+    if changed {
         s.notifications.sync_badge();
     }
     changed
@@ -664,7 +676,7 @@ pub(super) fn invoke_update(s: &mut State, id: Option<u64>, action: &RecordActio
             .bubbles
             .retain(|(record, _)| record.id != id);
     }
-    let url = match action {
+    let url: &str = match action {
         RecordAction::OpenUpdate { url } => {
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -676,10 +688,14 @@ pub(super) fn invoke_update(s: &mut State, id: Option<u64>, action: &RecordActio
         }
         #[cfg(not(target_arch = "wasm32"))]
         RecordAction::InstallUpdate { version } => {
-            if !crate::launcher::start_desktop_update_install_for_version(s, version, tx) {
-                crate::launcher::desktop_updates::trigger_check(s, tx);
+            if crate::launcher::start_desktop_update_install_for_version(s, version, tx) {
+                return;
             }
-            return;
+            let Some(url) = crate::launcher::desktop_updates::remote_release_url(s, version) else {
+                crate::launcher::desktop_updates::trigger_check(s, tx);
+                return;
+            };
+            url
         }
         #[cfg(not(target_arch = "wasm32"))]
         RecordAction::ReleasePage { url } => url,
@@ -690,7 +706,7 @@ pub(super) fn invoke_update(s: &mut State, id: Option<u64>, action: &RecordActio
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let fallback = url.clone();
+    let fallback = url.to_owned();
     let _ = tx.open_url_then(url, move |s: &mut State, result, tx| {
         if result.is_err() {
             #[cfg(not(target_arch = "wasm32"))]

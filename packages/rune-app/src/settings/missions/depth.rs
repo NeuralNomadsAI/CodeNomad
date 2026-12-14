@@ -180,6 +180,16 @@ impl State {
         self.invalidate_location();
     }
 
+    pub(super) fn reset_scope(&mut self) {
+        if self.has_live_work() || self.phase == Phase::Uncertain {
+            self.enter_uncertain();
+        }
+        *self = Self {
+            uncertain_locations: std::mem::take(&mut self.uncertain_locations),
+            ..Self::default()
+        };
+    }
+
     pub(super) fn invalidate_location(&mut self) -> bool {
         let had_pending_choice = self.pending_save || self.queued.is_some() || self.background_read;
         let enter_uncertain =
@@ -377,11 +387,16 @@ impl State {
         if self.disabled(active, has_target, pinned_directory) || value == "masked" {
             return;
         }
-        if !self.locked() && value == self.saved_value() {
+        if !self.busy() && value == snapshot_display_value(self.snapshot.as_ref()) {
+            self.draft = value;
+            self.dirty = false;
+            self.pending_save = false;
+            self.save_target = None;
             self.queued = None;
             return;
         }
-        if self.locked() {
+        self.saved = false;
+        if self.busy() {
             let Some(directory) = self.snapshot.as_ref().map(|s| s.directory.clone()) else {
                 return;
             };
@@ -410,7 +425,6 @@ impl State {
         self.draft = value;
         self.queued = None;
         self.dirty = true;
-        self.saved = false;
         self.save_target = self.ready_target.clone();
         self.pending_save = true;
     }
@@ -529,7 +543,7 @@ impl State {
                     }
                     self.dirty = false;
                     self.error = false;
-                    self.saved = true;
+                    self.saved = self.queued.is_none();
                     self.phase = Phase::Ready;
                     self.seen_revision = None;
                     if self.queued.is_none() {
@@ -909,16 +923,9 @@ impl State {
                 self.ready_target = None;
                 self.suspend();
             } else {
-                if self.phase == Phase::Uncertain {
-                    self.enter_uncertain();
-                }
-                let uncertain_locations = std::mem::take(&mut self.uncertain_locations);
-                *self = Self {
-                    scope: Some(scope),
-                    authority,
-                    uncertain_locations,
-                    ..Self::default()
-                };
+                self.reset_scope();
+                self.scope = Some(scope);
+                self.authority = authority;
             }
             changed = true;
         } else if self.authority != authority {
@@ -1006,6 +1013,7 @@ impl State {
                     Ok(snapshot) if same_server_path(&snapshot.directory, directory) => {
                         let fresh = confirmed_depth_value(Some(&snapshot));
                         let display = snapshot_display_value(Some(&snapshot));
+                        self.saved &= display == self.saved_value();
                         let queued = self.queued.take().filter(|queued| {
                             queued.authority == self.authority
                                 && same_server_path(&queued.directory, &snapshot.directory)

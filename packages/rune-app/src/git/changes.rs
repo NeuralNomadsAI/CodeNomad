@@ -29,6 +29,7 @@ pub(super) struct Row {
 
 pub(super) struct Changes {
     inventory: Option<Vec<Status>>,
+    pub truncated: bool,
     count: usize,
     rows: Vec<Rc<Row>>,
     pub current: Option<Id>,
@@ -48,6 +49,7 @@ impl Default for Changes {
     fn default() -> Self {
         Self {
             inventory: None,
+            truncated: false,
             count: 0,
             rows: Vec::new(),
             current: None,

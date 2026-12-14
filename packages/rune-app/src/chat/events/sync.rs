@@ -161,6 +161,7 @@ pub(super) fn handle_sync(
         chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &page.rows);
     }
     s.messages = page.rows;
+    s.transcript_display.messages.admit_window(&s.messages);
     s.transcript_display.note_session_candidates_changed();
     chat::queue::prune_committed(s);
     s.history_detached = s.reader.is_some() && page.newer.is_some();
@@ -222,11 +223,7 @@ pub(super) fn handle_sync(
 
 pub(super) fn handle_revert_changed(s: &mut State) {
     chat::session_cache::invalidate_current(s);
-    if let Some(reader) = &mut s.reader
-        && (reader.resuming_oldest() || reader.resuming_latest())
-    {
-        reader.restart_resume();
-    }
+    chat::reader::refresh_window(s);
     if let Some(reader) = &mut s.reader
         && reader.provisional()
     {

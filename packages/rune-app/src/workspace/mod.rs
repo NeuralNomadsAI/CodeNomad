@@ -116,6 +116,7 @@ const MAX_STRINGS: usize = 96 * 1024;
 pub(super) const MAX_PROJECT_NAME: usize = 4096;
 pub(crate) const MAX_PANEL_WIDTH: u16 = 16_384;
 pub(crate) const MAX_SEEN_INTERRUPTIONS: usize = 512;
+const MAX_EXPANDED_SESSIONS: usize = 256;
 
 /// Keep the newest `MAX_SEEN_INTERRUPTIONS` entries by `(boundary, id)` so clearing many
 /// interruptions never causes workspace persistence to fail with `Error::Limit`.
@@ -178,6 +179,7 @@ pub(crate) struct ViewState {
     files_mode: Option<&'static str>,
     selected_mission: Option<String>,
     pub(crate) seen_interruptions: BTreeMap<String, u64>,
+    pub(crate) expanded_session_ids: BTreeSet<String>,
     pending_prompts: BTreeMap<String, SavedPrompt>,
     pending_commands: BTreeMap<String, SavedCommand>,
     shell_drafts: BTreeSet<String>,
@@ -207,6 +209,7 @@ impl Default for ViewState {
             files_mode: Some("workspace"),
             selected_mission: None,
             seen_interruptions: BTreeMap::new(),
+            expanded_session_ids: BTreeSet::new(),
             pending_prompts: BTreeMap::new(),
             pending_commands: BTreeMap::new(),
             shell_drafts: BTreeSet::new(),
@@ -405,6 +408,9 @@ fn snapshot_bytes(snapshot: &Snapshot) -> Result<Vec<u8>, Error> {
                 if !workspace.view.seen_interruptions.is_empty() {
                     value["seenInterruptions"] = json!(workspace.view.seen_interruptions);
                 }
+                if !workspace.view.expanded_session_ids.is_empty() {
+                    value["expandedSessionIds"] = json!(workspace.view.expanded_session_ids);
+                }
                 if !workspace.view.pending_prompts.is_empty() {
                     value["pendingPrompts"] = Value::Object(
                         workspace
@@ -548,12 +554,10 @@ fn tab(value: &Value) -> Result<Tab, Error> {
                     map
                 }
             };
-            for key in ["expandedSessionIds", "sessionCatalog"] {
-                if let Some(entry) = value.get(key) {
-                    if !entry.as_array().ok_or(Error::Malformed)?.is_empty() {
-                        return Err(Error::Unsupported);
-                    }
-                }
+            if let Some(entry) = value.get("sessionCatalog")
+                && !entry.as_array().ok_or(Error::Malformed)?.is_empty()
+            {
+                return Err(Error::Unsupported);
             }
             let raw_drafts = object(required(value, "drafts")?)?;
             if raw_drafts.len() > MAX_DRAFTS {
@@ -615,6 +619,16 @@ fn tab(value: &Value) -> Result<Tab, Error> {
                     let mut view = view_state(value.get("viewState"))?;
                     view.restore_parent_session = optional_string(value, "activeParentSessionId")?;
                     view.seen_interruptions = seen_interruptions;
+                    if let Some(ids) = value.get("expandedSessionIds") {
+                        let ids = ids.as_array().ok_or(Error::Malformed)?;
+                        if ids.len() > MAX_EXPANDED_SESSIONS {
+                            return Err(Error::Limit);
+                        }
+                        for id in ids {
+                            view.expanded_session_ids
+                                .insert(id.as_str().ok_or(Error::Malformed)?.to_owned());
+                        }
+                    }
                     if let Some(archived) = value.get("archivedForPromptReceipts") {
                         view.archived_for_prompt_receipts =
                             archived.as_bool().ok_or(Error::Malformed)?;
@@ -741,6 +755,7 @@ fn view_state(value: Option<&Value>) -> Result<ViewState, Error> {
         files_mode: files_mode.or((right_panel == RightPanelTab::Files).then_some("workspace")),
         selected_mission,
         seen_interruptions: BTreeMap::new(),
+        expanded_session_ids: BTreeSet::new(),
         pending_prompts: BTreeMap::new(),
         pending_commands: BTreeMap::new(),
         shell_drafts: BTreeSet::new(),
@@ -848,6 +863,7 @@ fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error> {
             || workspace.drafts.len() > MAX_DRAFTS
             || workspace.attachment_drafts.len() > MAX_DRAFTS
             || workspace.view.seen_interruptions.len() > MAX_SEEN_INTERRUPTIONS
+            || workspace.view.expanded_session_ids.len() > MAX_EXPANDED_SESSIONS
             || workspace.view.pending_prompts.len() > MAX_DRAFTS
         {
             return Err(Error::Limit);
@@ -894,6 +910,12 @@ fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error> {
         for id in &workspace.attachment_drafts {
             take(id, 256, false, &mut remaining)?;
             if !draft_id(id) {
+                return Err(Error::Malformed);
+            }
+        }
+        for id in &workspace.view.expanded_session_ids {
+            take(id, 256, false, &mut remaining)?;
+            if !valid_expansion_id(id) {
                 return Err(Error::Malformed);
             }
         }
@@ -976,6 +998,10 @@ fn take(value: &str, max: usize, empty: bool, remaining: &mut usize) -> Result<(
     }
     *remaining -= len;
     Ok(())
+}
+
+fn valid_expansion_id(id: &str) -> bool {
+    safe_key(id) && codenomad_client::history::valid_id(id)
 }
 
 fn safe_key(value: &str) -> bool {

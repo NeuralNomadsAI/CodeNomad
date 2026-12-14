@@ -58,6 +58,13 @@ fn closing_the_conversations_files_panel_does_not_suspend_browser_holds() {
     assert!(cached.workspace_stopped("ws-1"));
 }
 
+pub(super) fn has_composer_input(edit: &TextEdit, composer: &crate::composer::Owner) -> bool {
+    !edit.text.is_empty()
+        || !composer.draft.attachments.is_empty()
+        || composer.attachments_missing
+        || composer.shell_mode
+}
+
 impl Cache {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn forget_transcript_cache(&mut self) {
@@ -91,6 +98,14 @@ impl Cache {
 
     pub(super) fn is_sending(&self) -> bool {
         self.composer.pending()
+    }
+
+    pub(super) fn has_no_session_input(&self) -> bool {
+        self.composer.no_session_bound && has_composer_input(&self.draft, &self.composer)
+    }
+
+    pub(super) fn invalidate_no_session_binding(&mut self) {
+        self.composer.no_session_bound = false;
     }
 
     pub(super) fn may_post_prompt(&self, id: &str) -> bool {

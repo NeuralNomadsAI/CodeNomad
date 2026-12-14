@@ -259,13 +259,20 @@ impl Openings {
     pub fn retry_cleanup(&self, current: Option<&Backend>) {
         if let Ok(mut state) = self.state() {
             for claim in &mut state.entries {
-                if claim.revoked && !claim.cleaning && claim.done == Some(false) {
-                    if let Some(current) = current
-                        && Self::same_server(&claim.backend, current)
-                    {
-                        claim.backend.client = current.client.clone();
-                        claim.backend.client_id.clone_from(&current.client_id);
-                    }
+                let retry = claim.revoked && !claim.cleaning && claim.done == Some(false);
+                if let Some(current) = current
+                    && Self::same_server(&claim.backend, current)
+                    && (retry
+                        || (current.client.relayed()
+                            && claim.backend.client.relayed()
+                            && current.client.server_identity().is_some()
+                            && claim.backend.client.server_identity().is_some()
+                            && !claim.backend.client.same_relay_generation(&current.client)))
+                {
+                    claim.backend.client = current.client.clone();
+                    claim.backend.client_id.clone_from(&current.client_id);
+                }
+                if retry {
                     claim.done = None;
                 }
             }
@@ -313,12 +320,13 @@ impl Openings {
                 if let Ok(mut state) = owner.state() {
                     if let Some(claim) = state.entries.iter_mut().find(|c| c.request == job.request)
                     {
+                        let client = &claim.backend.client;
+                        let rotated =
+                            client.relayed() && !client.same_relay_generation(&job.backend.client);
+                        retry = (claim.project.is_some() && claim.project != job.project)
+                            || (!ok && rotated);
                         claim.cleaning = false;
-                        claim.done = Some(ok);
-                        if claim.project.is_some() && claim.project != job.project {
-                            claim.done = None;
-                            retry = true;
-                        }
+                        claim.done = (!retry).then_some(ok);
                     }
                     state.entries.retain(|c| c.alive || !c.settled());
                 }

@@ -41,20 +41,21 @@ const server = createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === `/workspaces/${workspace}/instance/api/session/${session}/prompt`) {
     assert.equal(url.searchParams.get('directory'), directory)
     assert.equal(decodeURIComponent(req.headers['x-codenomad-session-directory'] ?? ''), directory)
-    assert.equal(typeof JSON.parse(raw).text, 'string')
+    const input=JSON.parse(raw)
+    assert.equal(typeof input.text, 'string')
     assert(streams.size > 0, 'subscribe before prompting')
     const messageID = `reply-${++count}`
-    store.append('user',JSON.parse(raw).text)
-    const stored=store.append('assistant','',false);stored.id=messageID
+    const user=store.appendPrompt(input)
+    const stored=store.append('assistant','',false,messageID)
     const emit = (type, data) => {
       const event = {type:'instance.event', instanceId:workspace, event:{id:randomUUID(),type,
         created:Date.now(),location:{directory}, data:{sessionID:session,...data}}}
       for (const stream of streams) stream.write(`data: ${JSON.stringify(event)}\n\n`)
     }
     emit('session.step.started', {assistantMessageID:messageID,agent:'fixture',model:{providerID:'fixture',id:'fixture'}})
-    res.end(JSON.stringify({data:{id:`inbox-fixture-${count}`}}))
+    res.end(JSON.stringify({data:{id:user.id}}))
     const text=textStream(stored,emit)
-    for (const character of responseFor(count,JSON.parse(raw).text)) {
+    for (const character of responseFor(count,user.text)) {
       text.append(character)
       await new Promise(r => setTimeout(r, 10))
     }

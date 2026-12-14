@@ -26,6 +26,8 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+mod regressions;
+
 fn run(test: impl std::future::Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

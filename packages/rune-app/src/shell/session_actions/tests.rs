@@ -378,6 +378,59 @@ fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neigh
 }
 
 #[test]
+fn debug_shell_confirmed_delete_recovers_draft_without_sse() {
+    let mut s = state_with_sessions("http://127.0.0.1:9/");
+    let l = s.screen.launcher_mut().unwrap();
+    l.sessions.truncate(1);
+    let mut backend = l.connection.clone().unwrap();
+    backend.workspace = l.project.as_ref().unwrap().id.clone();
+    backend.session = "first".into();
+    workspace::bound(&mut s, &backend);
+    fixture_favorites(&mut s, &[]);
+    s.draft = rune::TextEdit::new("unsent first");
+    let mut tx = rune::Tx::default();
+    let (out, rx) = codenomad_client::bounded(1);
+    s.session_actions.deleting.insert("first".into());
+    s.session_actions
+        .delete_writes
+        .push(("first".into(), None, false, backend, rx));
+    assert!(out.try_send(super::DeleteOutcome::Deleted).is_ok());
+    poll(&mut s, &mut tx);
+    assert_eq!(workspace::active_session(&s), None);
+    workspace::sync_no_session_draft(&mut s);
+    assert_eq!(s.draft.text, "unsent first");
+}
+
+#[test]
+fn debug_shell_parent_delete_warns_for_favorite_child() {
+    let mut rt = chat_runtime_with_sidebar("http://127.0.0.1:9/");
+    rt.update(|s, tx| {
+        let l = s.screen.launcher().unwrap();
+        l.connection
+            .as_ref()
+            .unwrap()
+            .client
+            .record_session_children(
+                &l.project.as_ref().unwrap().id,
+                [codenomad_client::http::ChildSession {
+                    id: "child".into(),
+                    title: "Child".into(),
+                    parent_id: "first".into(),
+                    updated: 1,
+                }],
+            );
+        fixture_favorites(s, &["child"]);
+        request_delete(s, "first".into(), "First".into(), None, tx);
+    });
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("session-delete-dialog").is_some());
+    let warning = strings::with_locale("en", || strings::t("sessionList.favorite.deleteWarning"));
+    assert!(rt.accessibility_json().to_string().contains(warning));
+}
+
+#[test]
 fn switching_projects_keeps_each_projects_expanded_rows() {
     let mut host = Host::default();
     let a = ("http://a".to_owned(), "project-a".to_owned());

@@ -37,7 +37,7 @@ mod viewport_tests;
 #[cfg(test)]
 mod visual_parity_tests;
 use crate::{
-    agent_api::{Action, Form, FormsSnapshot, Model, Permission, Snapshot},
+    agent_api::{Action, Form, FormsSnapshot, Model, Permission, PermissionList, Snapshot},
     agent_forms::{self, Drafts},
 };
 use codenomad_client::{Receiver, Sender};
@@ -60,21 +60,24 @@ enum CatalogJob {
     Agents(String, u64),
     Providers(String, u64),
 }
+type OwnerRead =
+    Option<std::result::Result<PermissionList, codenomad_client::catalog::SessionAbsence>>;
+
 enum Result {
     #[cfg(test)]
     Read(Snapshot, bool, u64),
     Session(Snapshot, Option<String>, bool, u64),
-    Permissions(Option<Vec<Permission>>, u64),
-    ExternalSessionPermissions(
-        String,
-        Option<Vec<Permission>>,
-        Option<Vec<Permission>>,
-        u64,
-    ),
+    PermissionRead(Option<PermissionList>, u64),
+    PermissionOwnerRead(String, Option<PermissionList>, OwnerRead, u64),
     PermissionDetail(String, u64, Option<Permission>),
     SessionForms(Option<Vec<Form>>, u64),
     GlobalForms(FormsSnapshot, u64),
     FormOwnerReconcile(Option<FormsSnapshot>, u64),
+    FormOwnerDeparture {
+        session: String,
+        generation: u64,
+        mutation: bool,
+    },
     #[cfg(test)]
     Forms(Option<FormsSnapshot>, u64),
     Catalog(Option<Vec<Model>>, String, u64),
@@ -85,10 +88,10 @@ enum Result {
     ),
     ProviderNames(std::collections::BTreeMap<String, String>, String, u64),
     Act(bool, Snapshot, Option<String>, u64),
-    ActPermission(
+    PermissionReply(
         bool,
-        Option<(String, String, Option<Vec<Permission>>)>,
-        Option<Vec<Permission>>,
+        Option<(String, String, OwnerRead)>,
+        Option<PermissionList>,
         u64,
     ),
     #[cfg(test)]
@@ -106,10 +109,16 @@ enum Result {
 #[derive(Default)]
 struct RequestLane {
     known: bool,
+    truncated: bool,
+    positive_rev: u64,
+    owner_coverage: std::collections::HashMap<String, u64>,
+    local_departures: std::collections::HashMap<String, u64>,
     reading: bool,
     busy: bool,
     reconciling: bool,
     trailing: bool,
+    // The marker tracker also reads parked agents, through a shared reference.
+    marker_refresh: std::cell::Cell<bool>,
     error: bool,
     /// The last plain read failed: shown with `error`, cleared by the next read, retried on its
     /// own (it locks nothing, unlike `reconciling` after an action).
@@ -173,19 +182,25 @@ fn record_dir_coverage(coverage: &mut Vec<(String, u64)>, dir: &str, rev: u64) {
     }
 }
 #[derive(Default)]
-pub(crate) struct SettledRequests(std::collections::VecDeque<(bool, String)>);
+pub(crate) struct SettledRequests {
+    entries: std::collections::VecDeque<(bool, String)>,
+    revision: u64,
+}
 
 impl SettledRequests {
     pub(crate) fn contains(&self, form: bool, id: &str) -> bool {
-        self.0.iter().any(|(kind, key)| *kind == form && key == id)
+        self.entries
+            .iter()
+            .any(|(kind, key)| *kind == form && key == id)
     }
 
     pub(crate) fn record(&mut self, form: bool, id: &str) {
         if !self.contains(form, id) {
-            if self.0.len() == 512 {
-                self.0.pop_front();
+            if self.entries.len() == 512 {
+                self.entries.pop_front();
             }
-            self.0.push_back((form, id.to_owned()));
+            self.entries.push_back((form, id.to_owned()));
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 }
@@ -209,13 +224,15 @@ pub struct Ui {
     permission_detail_job: Option<(String, u64)>,
     permission_detail_loaded: Option<String>,
     permission_detail_failed: Option<String>,
-    reconcile_permission_session: Option<String>,
+    reconcile_permission_session: Option<PermissionRecovery>,
     pending_permission_mutation_id: Option<String>,
     pub forms: Vec<Form>,
     settled_requests: Box<SettledRequests>,
     confirmed_forms_generation: u64,
     pub drafts: Drafts,
     pub reasons: std::collections::HashMap<String, TextEdit>,
+    // A saved reason is an edit, not evidence that the permission is pending.
+    restored_reason_owners: std::collections::HashMap<String, String>,
     pub selected: String,
     mission_question: Option<Box<codenomad_client::missions::RequestIdentity>>,
     pub picker: bool,
@@ -257,6 +274,7 @@ pub struct Ui {
     forms_lane: Box<RequestLane>,
     session_forms_reading: bool,
     session_forms_trailing: bool,
+    session_marker_refresh: std::cell::Cell<bool>,
     session_forms_started: u64,
     /// True while a failed form mutation worker is still fetching its post-failure reconciliation
     /// snapshot (`ActFormSnapshot`), tracked separately from `forms_lane.reading` (which belongs
@@ -270,6 +288,9 @@ pub struct Ui {
     forms_followup_stalls: u8,
     forms_followup_seen_dirs: Box<std::collections::HashSet<String>>,
     pub(crate) external_request_dirs: std::collections::HashMap<String, String>,
+    // Only rows actually returned by a read acquire its timestamp. Partial reads
+    // retain older IDs without renewing their evidence.
+    external_observations: std::collections::HashMap<(bool, String), (String, u64, u64)>,
     pub(crate) external_form_ids:
         std::collections::HashMap<String, std::collections::HashSet<String>>,
     pub(crate) external_form_ids_known: bool,
@@ -294,6 +315,7 @@ pub struct Ui {
     pub(crate) descendant_sessions: std::collections::HashSet<String>,
     descendants_stamp: Option<(String, Option<String>, u64, u64)>,
     external_permissions_complete: bool,
+    permission_owner_rev: u64,
     pub(crate) external_permissions_complete_rev: u64,
     pub(crate) forms_complete_rev: u64,
     pub(crate) own_permissions_rev: u64,
@@ -304,6 +326,11 @@ pub struct Ui {
 }
 
 static NEXT_AGENT_INSTANCE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+struct PermissionRecovery {
+    session: String,
+    confirmed: bool,
+}
 
 struct PendingDeferredSubmission {
     form_id: String,
@@ -338,7 +365,9 @@ impl Ui {
     }
 
     pub(super) fn sync_pending_known(&mut self) {
-        self.pending_known = self.permissions_lane.known && self.forms_lane.known;
+        self.pending_known = self.permissions_lane.known
+            && !self.permissions_lane.truncated
+            && self.forms_lane.known;
     }
 
     pub fn navigation_blocked(&self) -> bool {
@@ -353,10 +382,17 @@ impl Ui {
     }
     pub(crate) fn restore_saved_drafts(
         &mut self,
-        drafts: Drafts,
+        drafts: drafts::RestoredDrafts,
         reasons: std::collections::HashMap<String, TextEdit>,
     ) {
-        self.drafts = drafts;
+        self.drafts = drafts.fields;
+        for (id, dir) in drafts.directories {
+            if self.external_request_dirs.len() >= 4096 {
+                break;
+            }
+            self.external_request_dirs.entry(id).or_insert(dir);
+        }
+        self.restored_reason_owners = drafts.reason_owners;
         self.reasons = reasons;
         agent_forms::seed_with_coverage(&self.forms, &mut self.drafts, false);
         self.sync_permission_aux_state();
@@ -371,6 +407,67 @@ impl Ui {
         self.handle.session_id.as_str()
     }
 
+    pub(crate) fn external_observation(
+        &self,
+        form: bool,
+        session: &str,
+        id: &str,
+    ) -> Option<(u64, u64)> {
+        self.external_observations
+            .get(&(form, id.to_owned()))
+            .filter(|(sid, _, _)| sid == session)
+            .map(|(_, observed, revision)| (*observed, *revision))
+    }
+
+    pub(crate) fn own_permission_observation(&self) -> u64 {
+        self.permissions_lane
+            .positive_rev
+            .max(self.own_permissions_rev)
+    }
+
+    pub(crate) fn retry_marker_read(&self, form: bool, own: bool) {
+        if self.scope_missing || !self.online {
+            return;
+        }
+        // A project sweep delivers both kinds of external requests.
+        if !own {
+            self.forms_lane.marker_refresh.set(true);
+        } else if form {
+            self.session_marker_refresh.set(true);
+        } else {
+            self.permissions_lane.marker_refresh.set(true);
+        }
+    }
+
+    pub(crate) fn marker_refresh_pending(&self) -> bool {
+        self.forms_lane.marker_refresh.get()
+            || self.permissions_lane.marker_refresh.get()
+            || self.session_marker_refresh.get()
+    }
+
+    pub(crate) fn permission_owner_coverage(&self) -> &std::collections::HashMap<String, u64> {
+        &self.permissions_lane.owner_coverage
+    }
+
+    pub(crate) fn request_departures(&self, form: bool) -> &std::collections::HashMap<String, u64> {
+        if form {
+            &self.forms_lane.local_departures
+        } else {
+            &self.permissions_lane.local_departures
+        }
+    }
+
+    pub(crate) fn settlements_since(&self, seen: &mut u64) -> impl Iterator<Item = (bool, &str)> {
+        let settled = &self.settled_requests;
+        let count = settled.revision.wrapping_sub(*seen) as usize;
+        *seen = settled.revision;
+        settled
+            .entries
+            .iter()
+            .skip(settled.entries.len().saturating_sub(count))
+            .map(|(form, id)| (*form, id.as_str()))
+    }
+
     pub(crate) fn is_own_permission(&self, permission: &Permission) -> bool {
         permission.session_id.is_empty()
             || self.handle.session_id.is_empty()
@@ -382,11 +479,15 @@ impl Ui {
     }
 
     pub(crate) fn has_own_permissions(&self) -> bool {
-        self.permissions.iter().any(|p| self.is_own_permission(p))
+        self.permissions
+            .iter()
+            .any(|p| self.is_own_permission(p) && !self.settled_requests.contains(false, &p.id))
     }
 
     pub(crate) fn has_own_forms(&self) -> bool {
-        self.forms.iter().any(|f| self.is_own_form(f))
+        self.forms
+            .iter()
+            .any(|f| self.is_own_form(f) && !self.settled_requests.contains(true, &f.id))
     }
 
     pub(crate) fn has_own_or_global_input(&self) -> bool {
@@ -395,7 +496,7 @@ impl Ui {
                 matches!(
                     f.owner,
                     crate::agent_api::FormOwner::Session | crate::agent_api::FormOwner::Global(_)
-                )
+                ) && !self.settled_requests.contains(true, &f.id)
             })
     }
 
@@ -482,6 +583,7 @@ impl Ui {
             confirmed_forms_generation: 0,
             drafts: Default::default(),
             reasons: Default::default(),
+            restored_reason_owners: Default::default(),
             selected: String::new(),
             picker: false,
             search: Box::new(TextEdit::new("")),
@@ -521,6 +623,7 @@ impl Ui {
             forms_lane: Box::default(),
             session_forms_reading: false,
             session_forms_trailing: false,
+            session_marker_refresh: Default::default(),
             session_forms_started: 0,
             forms_mutation_reading: false,
             pending_form_mutation_id: None,
@@ -531,6 +634,7 @@ impl Ui {
             forms_followup_stalls: 0,
             forms_followup_seen_dirs: Box::default(),
             external_request_dirs: std::collections::HashMap::new(),
+            external_observations: Default::default(),
             external_form_ids: std::collections::HashMap::new(),
             external_form_ids_known: false,
             external_permission_ids: std::collections::HashMap::new(),
@@ -553,6 +657,7 @@ impl Ui {
             descendant_sessions: std::collections::HashSet::new(),
             descendants_stamp: None,
             external_permissions_complete: false,
+            permission_owner_rev: 0,
             external_permissions_complete_rev: 0,
             forms_complete_rev: 0,
             own_permissions_rev: 0,

@@ -63,11 +63,8 @@ pub(in crate::settings) fn view<S: 'static>(
     access: Access<S>,
 ) -> El {
     let prefs = shared.borrow();
-    let locked = !prefs.can_retry()
-        || prefs
-            .saved(super::super::preferences::Owner::Config)
-            .is_none()
-        || prefs.shortcuts_pending();
+    let locked = !prefs.config_loaded() || prefs.shortcuts_pending();
+    let failed = prefs.config_read_failed() || prefs.shortcuts_failed();
     let row_locked = locked || prefs.resetting_shortcuts();
     let mut rows = catalog::rows(&prefs, &filter.text);
     rows.sort_by_key(|row| !row.active);
@@ -140,10 +137,10 @@ pub(in crate::settings) fn view<S: 'static>(
                 .shortcut_failed(None)
                 .then(|| rune_theme_codenomad::feedback::inline_error(t("hotkeys.saveFailed"))),
         )
-        .children(prefs.shortcuts_failed().then(|| {
+        .children(failed.then(|| {
             layout::action_row().child(layout::button(
                 t("sessionList.loadError.retry"),
-                locked,
+                !prefs.can_retry(),
                 move |_: &mut S| retry.borrow_mut().retry_shortcuts(),
             ))
         }));

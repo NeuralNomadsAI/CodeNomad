@@ -2,6 +2,172 @@ use super::*;
 use crate::settings::advanced::Toggle;
 
 #[test]
+fn audit_prefs_environment_retry_cannot_delete_a_after_selecting_b() {
+    platform::block_on(environment_after_failed_delete(true));
+}
+
+#[test]
+fn audit_prefs_environment_retry_cannot_delete_a_after_editing_its_value() {
+    platform::block_on(environment_after_failed_delete(false));
+}
+
+async fn environment_after_failed_delete(select_b: bool) {
+    use crate::settings::advanced::environment::Editor;
+    use std::{cell::RefCell, rc::Rc};
+
+    type State = (Editor, Rc<RefCell<Preferences>>);
+    fn press(rt: &mut rune::Runtime<State>, key: &'static str) {
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.02);
+        rt.key(rune::Key::Enter.into());
+        rt.frame(0.02);
+    }
+    fn button(node: &Value, name: &str) -> Option<[f32; 4]> {
+        if node["role"] == "button" && node["name"] == name {
+            return serde_json::from_value(node["bounds"].clone()).ok();
+        }
+        node["children"]
+            .as_array()?
+            .iter()
+            .find_map(|n| button(n, name))
+    }
+    fn click(rt: &mut rune::Runtime<State>, [x, y, w, h]: [f32; 4]) {
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(0.02);
+    }
+
+    let (listener, mut prefs) = fixture_atomic().await;
+    let mut editor = Editor::default();
+    editor.poll(&mut prefs, true);
+    let old = json!({"environmentVariables":{"A":"first","B":"second"}});
+    poll_next_request(&mut prefs, &listener)
+        .await
+        .reply(200, old.clone())
+        .await;
+    wait_until(|| {
+        prefs.poll();
+        prefs.environment_ready()
+    })
+    .await;
+    let shared = Rc::new(RefCell::new(prefs));
+    let mut rt = rune::Runtime::new(
+        (editor, shared.clone()),
+        |(editor, shared), cx| {
+            rune_theme_codenomad::settings::render(cx, true, None, |_| {
+                crate::strings::with_locale("en", || {
+                    editor.view(&shared.borrow(), shared, |s: &mut State| &mut s.0)
+                })
+            })
+        },
+        (720.0, 640.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    press(&mut rt, "trigger");
+    press(&mut rt, "environment-var-A");
+    press(&mut rt, "environment-remove");
+    assert!(shared.borrow_mut().poll());
+    let delete = request(&listener).await;
+    assert_eq!(delete.body["environmentVariables"], json!({"A":null}));
+    delete.reply(503, json!({})).await;
+    request(&listener).await.reply(200, old.clone()).await;
+    wait_until(|| {
+        let mut prefs = shared.borrow_mut();
+        prefs.poll();
+        prefs.environment_failed() && prefs.environment_ready()
+    })
+    .await;
+    rt.update(|(editor, prefs), _| {
+        editor.poll(&mut prefs.borrow_mut(), true);
+    });
+    rt.frame(0.02);
+    assert!(button(&rt.accessibility_json(), "Retry").is_some());
+    if select_b {
+        press(&mut rt, "environment-var-B");
+    } else {
+        rt.update(|_, tx| tx.focus("environment-value", true));
+        rt.frame(0.02);
+        rt.paste("updated");
+        rt.frame(0.02);
+    }
+    if let Some(retry) = button(&rt.accessibility_json(), "Retry") {
+        click(&mut rt, retry);
+        shared.borrow_mut().poll();
+        if shared.borrow().server.refreshing() {
+            let read = request(&listener).await;
+            assert!(read.first.starts_with("GET "));
+            read.reply(200, old).await;
+            wait_until(|| shared.borrow_mut().poll()).await;
+        }
+    }
+    if shared.borrow().environment_ready() {
+        let save = button(&rt.accessibility_json(), "Save").unwrap();
+        click(&mut rt, save);
+        shared.borrow_mut().poll();
+    }
+    let write = request(&listener).await;
+    let vars = &write.body["environmentVariables"];
+    if select_b {
+        assert_eq!(vars, &json!({"B":"second"}));
+    } else {
+        assert!(
+            vars["A"].as_str().is_some_and(|s| s.contains("updated")),
+            "{vars}"
+        );
+    }
+    let saved = write.body.clone();
+    write.reply(200, saved).await;
+}
+
+#[test]
+fn audit_prefs_environment_retry_resends_only_after_readback_disagrees() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture_atomic().await;
+        prefs.show_environment(true);
+        let old = json!({"environmentVariables":{"LANG":"en"}});
+        poll_next_request(&mut prefs, &listener)
+            .await
+            .reply(200, old.clone())
+            .await;
+        wait_until(|| {
+            prefs.poll();
+            prefs.environment_ready()
+        })
+        .await;
+        assert!(prefs.stage_environment("LANG".into(), Some("fr".into()), None));
+        let write = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(write.body, json!({"environmentVariables":{"LANG":"fr"}}));
+        write.reply(503, json!({})).await;
+        request(&listener).await.reply(200, old.clone()).await;
+        wait_until(|| {
+            prefs.poll();
+            prefs.environment_failed()
+        })
+        .await;
+
+        prefs.refresh_environment(true);
+        let read = poll_next_request(&mut prefs, &listener).await;
+        assert!(
+            read.first
+                .starts_with("GET /api/storage/config/server?authoritative=1 ")
+        );
+        read.reply(200, old).await;
+        wait_until(|| prefs.poll()).await;
+        let retry = timeout(
+            Duration::from_secs(1),
+            poll_next_request(&mut prefs, &listener),
+        )
+        .await
+        .expect("Retry should send the unconfirmed environment edit");
+        assert_eq!(retry.body, json!({"environmentVariables":{"LANG":"fr"}}));
+        retry
+            .reply(200, json!({"environmentVariables":{"LANG":"fr"}}))
+            .await;
+    });
+}
+
+#[test]
 fn advanced_persists_only_supported_options_and_one_server_environment_variable() {
     platform::block_on(async {
         let (listener, mut prefs) = fixture().await;
@@ -306,7 +472,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
             "failed identity attestation must keep environment writes blocked"
         );
         // Manually requesting a refresh must also fail attestation and never read/write foreign B.
-        prefs.refresh_environment();
+        prefs.refresh_environment(false);
         assert!(prefs.poll());
         timeout(Duration::from_secs(5), async {
             let mut saw_manual_meta = false;
@@ -607,17 +773,22 @@ fn unattested_and_capability_downgrade_refuse_unsafe_secret_writes() {
             done_a_rx.recv().await.unwrap().is_err(),
             "held /api/meta from Server A must fail after Server B mismatch revoked attestation"
         );
+        assert!(backend4.client.server_identity_mismatch());
+        assert!(backend4.client.attestation_revoked());
 
         // 6. Conversely, a delayed /api/meta response from Server B started before a newer probe
-        // confirmed Server A must NOT revoke Server A's newer attestation.
+        // confirmed Server A must NOT revoke Server A's newer attestation. The mismatch above
+        // permanently revoked the old client and its clones, so reconnect to the same address.
+        let reconnected = Backend::connect(&backend4.base, "").await.unwrap();
+        attest(&listener4, &reconnected, "seq-srv").await;
         let (done_stale_b_tx, done_stale_b_rx) = bounded(1);
         let (done_fresh_a_tx, done_fresh_a_rx) = bounded(1);
-        let b_stale = backend4.clone();
+        let b_stale = reconnected.clone();
         platform::spawn(async move {
             let _ = done_stale_b_tx.send(b_stale.attest_server().await).await;
         });
         let req_stale_b = request(&listener4).await;
-        let b_fresh = backend4.clone();
+        let b_fresh = reconnected.clone();
         platform::spawn(async move {
             let _ = done_fresh_a_tx.send(b_fresh.attest_server().await).await;
         });
@@ -629,15 +800,15 @@ fn unattested_and_capability_downgrade_refuse_unsafe_secret_writes() {
             )
             .await;
         assert!(done_fresh_a_rx.recv().await.unwrap().is_ok());
-        assert!(!backend4.client.needs_capability_recheck());
-        assert!(backend4.client.supports_atomic_settings_patches());
+        assert!(!reconnected.client.needs_capability_recheck());
+        assert!(reconnected.client.supports_atomic_settings_patches());
         req_stale_b
             .reply(200, json!({"apiContract":1,"serverId":"other-server-b"}))
             .await;
         assert!(done_stale_b_rx.recv().await.unwrap().is_err());
         assert!(
-            !backend4.client.needs_capability_recheck()
-                && backend4.client.supports_atomic_settings_patches(),
+            !reconnected.client.needs_capability_recheck()
+                && reconnected.client.supports_atomic_settings_patches(),
             "delayed /api/meta mismatch from Server B must not revoke newer confirmed Server A"
         );
     });

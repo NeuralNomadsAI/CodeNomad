@@ -2,6 +2,156 @@ use super::*;
 use crate::{settings::transcript_filters, transport::Event};
 
 #[test]
+fn audit_prefs_sidecars_switch_reflects_confirmed_value_after_failed_save() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture().await;
+        let saved = json!({"sidecarsOverDirectHttps":true});
+        prefs.fixture_server(saved.clone());
+        prefs.set_sidecars_over_direct_https(false);
+        let write = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(write.body["sidecarsOverDirectHttps"], false);
+        write.reply(503, json!({})).await;
+        let read = poll_next_request(&mut prefs, &listener).await;
+        read.reply(200, saved).await;
+        wait_until(|| {
+            prefs.poll();
+            !prefs.sidecars_over_direct_https_pending()
+        })
+        .await;
+        assert!(prefs.sidecars_over_direct_https());
+        prefs.set_sidecars_over_direct_https(false);
+        assert!(prefs.sidecars_over_direct_https_pending());
+        let retry = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(retry.body, json!({"sidecarsOverDirectHttps":false}));
+        retry
+            .reply(200, json!({"sidecarsOverDirectHttps":false}))
+            .await;
+        wait_until(|| prefs.poll()).await;
+        assert!(!prefs.sidecars_over_direct_https());
+        assert!(!prefs.server.has_unconfirmed());
+    });
+}
+
+#[test]
+fn audit_prefs_reselecting_a_failed_builtin_palette_saves_it_again() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture().await;
+        let saved = prefs.saved(Owner::State).unwrap().clone();
+        let slate = built_in().iter().find(|p| p.id == "slate").unwrap();
+        prefs.set_palette(slate);
+        let write = poll_next_request(&mut prefs, &listener).await;
+        write.reply(503, json!({})).await;
+        let read = poll_next_request(&mut prefs, &listener).await;
+        read.reply(200, saved).await;
+        wait_until(|| {
+            prefs.poll();
+            prefs.general_error().is_some()
+        })
+        .await;
+        assert_ne!(prefs.palette_slot(true).unwrap().builtin_id, Some("slate"));
+        prefs.set_palette(slate);
+        assert!(
+            prefs.poll(),
+            "reselecting the reverted palette must start a save"
+        );
+        let retry = request(&listener).await;
+        assert_eq!(
+            retry.body["appearancePreferences"]["dark"]["scheme"]["id"],
+            "slate"
+        );
+        let saved = retry.body.clone();
+        retry.reply(200, saved).await;
+        wait_until(|| prefs.poll()).await;
+        assert_eq!(prefs.palette_slot(true).unwrap().builtin_id, Some("slate"));
+        assert!(prefs.general_error().is_none());
+        assert!(!prefs.state.has_unconfirmed());
+    });
+}
+
+#[test]
+fn audit_prefs_queued_usage_hide_preserves_the_last_expansion() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture_atomic().await;
+        prefs.fixture_transcript(
+            json!({"showUsageMetrics":true,"usageMetricsExpansion":"collapsed"}),
+        );
+        prefs.set_transcript(Some(Row::Usage), "expanded");
+        prefs.set_transcript(Some(Row::Usage), "hidden");
+        prefs.set_transcript(Some(Row::UsageVisible), "visible");
+        assert_eq!(prefs.usage_visibility(true), "expanded");
+
+        let hide = poll_next_request(&mut prefs, &listener).await;
+        let mut saved =
+            json!({"settings":{"showUsageMetrics":false,"usageMetricsExpansion":"expanded"}});
+        assert_eq!(hide.body, saved);
+        hide.reply(200, saved.clone()).await;
+        let show = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(show.body, json!({"settings":{"showUsageMetrics":true}}));
+        saved["settings"]["showUsageMetrics"] = json!(true);
+        show.reply(200, saved).await;
+        wait_until(|| prefs.poll()).await;
+        assert_eq!(prefs.usage_visibility(false), "expanded");
+        assert!(prefs.transcript_error().is_none());
+    });
+}
+
+#[test]
+fn audit_prefs_failed_config_refresh_leaves_editors_recoverable() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture().await;
+        prefs.invalidate(Owner::Config);
+        let read = poll_next_request(&mut prefs, &listener).await;
+        prefs.stage_file_save(json!([]));
+        read.reply(503, json!({})).await;
+        wait_until(|| prefs.poll()).await;
+        assert!(!prefs.shortcuts_pending(), "shortcut editor remains locked");
+        assert!(prefs.shortcuts_failed());
+        prefs.retry_shortcuts();
+        let read = poll_next_request(&mut prefs, &listener).await;
+        assert!(
+            read.first
+                .starts_with("GET /api/storage/config/ui?authoritative=1 ")
+        );
+        read.reply(200, json!({"settings":{}})).await;
+        let write = poll_next_request(&mut prefs, &listener).await;
+        let saved = json!({"settings":{"hotkeyOverrides":{"file-save":[]}}});
+        assert_eq!(write.body, saved);
+        write.reply(200, saved).await;
+        wait_until(|| prefs.poll()).await;
+        assert!(!prefs.shortcuts_failed() && !prefs.shortcuts_pending());
+        assert!(prefs.shortcut("file-save").is_some_and(<[_]>::is_empty));
+    });
+}
+
+#[test]
+fn audit_prefs_failed_config_refresh_leaves_advanced_toggle_recoverable() {
+    use crate::settings::advanced::Toggle;
+
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture().await;
+        prefs.invalidate(Owner::Config);
+        let read = poll_next_request(&mut prefs, &listener).await;
+        prefs.set_advanced_toggle(Toggle::EmptySessions, false);
+        read.reply(503, json!({})).await;
+        wait_until(|| prefs.poll()).await;
+        assert!(!prefs.advanced_pending(Toggle::EmptySessions));
+        assert!(prefs.advanced_failed());
+        prefs.retry_advanced();
+        let read = poll_next_request(&mut prefs, &listener).await;
+        assert!(
+            read.first
+                .starts_with("GET /api/storage/config/ui?authoritative=1 ")
+        );
+        read.reply(200, json!({"settings":{"autoCleanupBlankSessions":false}}))
+            .await;
+        wait_until(|| prefs.poll()).await;
+        assert_eq!(prefs.advanced_toggle(Toggle::EmptySessions), Some(false));
+        assert!(!prefs.advanced_failed() && !prefs.advanced_pending(Toggle::EmptySessions));
+        assert!(!prefs.config.refreshing(), "already saved: no PATCH needed");
+    });
+}
+
+#[test]
 fn message_content_recovers_from_a_transient_outage_on_reconnect_and_reopen() {
     platform::block_on(async {
         let (listener, prefs) = fixture().await;

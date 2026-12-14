@@ -3,7 +3,7 @@ use super::pending_accumulator::{
     PendingRequestsBatchOutcome, PendingRequestsOutcome, PendingScanAccumulator,
     split_pending_request_batches_capped,
 };
-use crate::backend::{Backend, read_json};
+use crate::backend::{Backend, read_json_limited};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -49,7 +49,7 @@ impl Backend {
         if !status.is_success() {
             return PendingRequestsBatchOutcome::Failed { timed_out: false };
         }
-        let Ok(mut body) = read_json(response).await else {
+        let Ok(mut body) = read_json_limited(response, 4 * 1024 * 1024).await else {
             let timed_out = deadline
                 .saturating_duration_since(crate::runtime::Instant::now())
                 .is_zero();
@@ -527,7 +527,14 @@ impl Backend {
             self.client
                 .set_pending_scan_state(&self.workspace, crate::http::PendingScanState::default());
         } else {
-            let advance = if !acc.any_batch_ok && stopped_early {
+            let advance = if let Some(pos) = acc
+                .truncated_directory
+                .as_ref()
+                .and_then(|dir| ordered.iter().position(|d| crate::same_server_path(d, dir)))
+            {
+                // Retry a partially collected directory first, but rotate past a full singleton.
+                pos.max(1)
+            } else if !acc.any_batch_ok && stopped_early {
                 first_unconsumed_non_split.unwrap_or(0)
             } else if let Some(pos) = acc.first_incomplete_pos {
                 if pos > 0 {

@@ -1,11 +1,9 @@
 //! One dispatch attempt and its correlated receipt.
 use super::authentication::rejected_by_authentication;
-#[cfg(test)]
-use crate::prompt::Prompt;
 use crate::{
     Sender, Wake,
     backend::Backend,
-    prompt::PromptError,
+    prompt::{Prompt, PromptError},
     prompt_shell::ShellError,
     runtime, stream,
     transport::{Event, PromptOutcome, publish},
@@ -27,31 +25,42 @@ pub(crate) enum PromptReceipt {
     AuthenticationRequired { confirmed: bool },
 }
 
-pub(super) async fn admitted_command<E: From<PromptError>>(
+async fn prepare_send(
     backend: &Backend,
     instructions: Option<&crate::session_instructions::SessionInstructions>,
     admitted: impl Fn() -> bool,
-    dispatch: impl Future<Output = Result<(), E>>,
-) -> Result<(), E> {
+) -> Result<(), PromptError> {
     if !admitted() {
-        return Err(PromptError::Rejected.into());
+        return Err(PromptError::Rejected);
     }
     if let Some(instructions) = instructions {
-        backend.sync_session_instructions(instructions).await?;
+        backend
+            .sync_admitted_instructions(instructions, &admitted)
+            .await?;
+        if !admitted() {
+            return Err(PromptError::Rejected);
+        }
     }
-    if !admitted() {
-        return Err(PromptError::Rejected.into());
-    }
+    Ok(())
+}
+
+pub(super) async fn admitted_command<T, E: From<PromptError>>(
+    backend: &Backend,
+    instructions: Option<&crate::session_instructions::SessionInstructions>,
+    admitted: impl Fn() -> bool,
+    dispatch: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    prepare_send(backend, instructions, admitted).await?;
     dispatch.await
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn slash(
+pub(super) async fn send_slash(
     backend: &Backend,
     out: &Sender<Event>,
     wake: &Wake,
     wire: &stream::State,
-    admitted: bool,
+    admitted: impl Fn() -> bool,
     attempt: String,
     name: String,
     text: String,
@@ -60,7 +69,7 @@ pub(crate) async fn slash(
     let result = admitted_command(
         backend,
         instructions,
-        || admitted,
+        admitted,
         backend.prompt_command(&name, &text),
     )
     .await;
@@ -95,31 +104,23 @@ pub(crate) async fn slash(
     SlashReceipt::Settled
 }
 
-pub(crate) async fn shell(
+pub(super) async fn send_shell(
     backend: &Backend,
     attempt: &str,
     command: &str,
     instructions: Option<&crate::session_instructions::SessionInstructions>,
+    admitted: impl Fn() -> bool,
+    begin_post: impl FnOnce() -> bool,
 ) -> ShellSettlement {
-    if let Some(instructions) = instructions
-        && let Err(error) = backend.sync_session_instructions(instructions).await
-    {
-        return match error {
-            crate::prompt::PromptError::AuthenticationRequired { .. } => {
-                if matches!(backend.authentication_status().await, Ok(false)) {
-                    ShellSettlement::AuthExpired {
-                        outcome: PromptOutcome::Rejected,
-                    }
-                } else {
-                    ShellSettlement::Outcome(PromptOutcome::Rejected)
-                }
-            }
-            crate::prompt::PromptError::Rejected | crate::prompt::PromptError::Unconfirmed => {
-                ShellSettlement::Outcome(PromptOutcome::Rejected)
-            }
-        };
-    }
-    match backend.prompt_shell(attempt, command).await {
+    let result = match prepare_send(backend, instructions, admitted).await {
+        Ok(()) if begin_post() => backend.prompt_shell(attempt, command).await,
+        Ok(()) => Err(ShellError::Rejected),
+        Err(PromptError::AuthenticationRequired { .. }) => {
+            Err(ShellError::PreDispatchAuthenticationRequired)
+        }
+        Err(_) => Err(ShellError::Rejected),
+    };
+    match result {
         Ok(()) => ShellSettlement::Outcome(PromptOutcome::Confirmed(attempt.into())),
         Err(ShellError::Rejected) => ShellSettlement::Outcome(PromptOutcome::Rejected),
         Err(ShellError::Unconfirmed) => ShellSettlement::Outcome(PromptOutcome::Unconfirmed),
@@ -189,61 +190,31 @@ pub(super) fn observe_shells(
     });
 }
 
-#[cfg(test)]
-pub(crate) async fn prompt(
+pub(super) async fn send_prompt(
     backend: &Backend,
     out: &Sender<Event>,
     wake: &Wake,
     wire: &stream::State,
-    admitted: bool,
+    admitted: impl Fn() -> bool,
     id: &str,
     prompt: &Prompt,
 ) -> PromptReceipt {
-    if !admitted {
+    if !admitted() {
+        eprintln!("Prompt refused locally: conversation transport admission revoked");
         return PromptReceipt::Outcome(PromptOutcome::Rejected);
     }
     let Ok(body) = crate::prompt::encode(prompt) else {
+        eprintln!("Prompt refused locally: request encoding failed");
         return PromptReceipt::Outcome(PromptOutcome::Rejected);
     };
-    prompt_encoded(
+    let result = admitted_command(
         backend,
-        out,
-        wake,
-        wire,
-        id,
-        body,
         prompt.instructions.as_ref(),
+        admitted,
+        backend.send_encoded_prompt(Some(id), body),
     )
-    .await
-}
-
-pub(super) async fn prompt_encoded(
-    backend: &Backend,
-    out: &Sender<Event>,
-    wake: &Wake,
-    wire: &stream::State,
-    id: &str,
-    body: Vec<u8>,
-    instructions: Option<&crate::session_instructions::SessionInstructions>,
-) -> PromptReceipt {
-    if let Some(instructions) = instructions
-        && let Err(error) = backend.sync_session_instructions(instructions).await
-    {
-        return match error {
-            crate::prompt::PromptError::AuthenticationRequired { before_dispatch } => {
-                if let Some(confirmed) =
-                    rejected_by_authentication(backend, id, before_dispatch, out, wake, wire).await
-                {
-                    return PromptReceipt::AuthenticationRequired { confirmed };
-                }
-                PromptReceipt::Outcome(PromptOutcome::Rejected)
-            }
-            crate::prompt::PromptError::Rejected | crate::prompt::PromptError::Unconfirmed => {
-                PromptReceipt::Outcome(PromptOutcome::Rejected)
-            }
-        };
-    }
-    let outcome = match backend.send_encoded_prompt(Some(id), body).await {
+    .await;
+    let outcome = match result {
         Ok(ack) if ack.id == id => PromptOutcome::Confirmed(ack.id),
         Ok(_) => PromptOutcome::Unconfirmed,
         Err(error)
@@ -279,4 +250,54 @@ pub(super) async fn prompt_encoded(
         Err(_) => PromptOutcome::Unconfirmed,
     };
     PromptReceipt::Outcome(outcome)
+}
+
+#[cfg(test)]
+pub(crate) async fn prompt(
+    backend: &Backend,
+    out: &Sender<Event>,
+    wake: &Wake,
+    wire: &stream::State,
+    admitted: bool,
+    id: &str,
+    prompt: &Prompt,
+) -> PromptReceipt {
+    send_prompt(backend, out, wake, wire, || admitted, id, prompt).await
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn slash(
+    backend: &Backend,
+    out: &Sender<Event>,
+    wake: &Wake,
+    wire: &stream::State,
+    admitted: bool,
+    attempt: String,
+    name: String,
+    text: String,
+    instructions: Option<&crate::session_instructions::SessionInstructions>,
+) -> SlashReceipt {
+    send_slash(
+        backend,
+        out,
+        wake,
+        wire,
+        || admitted,
+        attempt,
+        name,
+        text,
+        instructions,
+    )
+    .await
+}
+
+#[cfg(test)]
+pub(crate) async fn shell(
+    backend: &Backend,
+    attempt: &str,
+    command: &str,
+    instructions: Option<&crate::session_instructions::SessionInstructions>,
+) -> ShellSettlement {
+    send_shell(backend, attempt, command, instructions, || true, || true).await
 }

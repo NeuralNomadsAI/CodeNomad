@@ -490,9 +490,10 @@ fn markdown_links_html_and_mermaid_fallback_use_only_the_loaded_document() {
                         "flowchart LR"
                     }));
                 }
-                "nul.bin" | "broken.png" => {
-                    assert!(shown.contains("Preview unavailable for this binary file."))
-                }
+                "nul.bin" => assert!(nodes.iter().any(|node| node.role == "status"
+                    && node.text.as_deref() == Some("Preview unavailable for this binary file."))),
+                "broken.png" => assert!(nodes.iter().any(|node| node.role == "alert"
+                    && node.text.as_deref() == Some("Unable to display this image."))),
                 "reader.rs" => assert!(shown.contains("été 日本語 🦀")),
                 _ => panic!("unknown fixture"),
             }

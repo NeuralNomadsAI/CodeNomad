@@ -8,7 +8,7 @@
 //! - `DELETE /api/workspaces/{workspace}/sessions/{session}/automations/{id}`
 
 use crate::{
-    backend::{Backend, read_json},
+    backend::{Backend, read_json, read_json_limited},
     history::valid_id,
 };
 use serde_json::Value;
@@ -16,6 +16,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 const MAX_ITEMS: usize = 512;
+const LIST_BYTES: usize = 4 * 1024 * 1024;
 #[cfg(not(target_arch = "wasm32"))]
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(not(target_arch = "wasm32"))]
@@ -265,10 +266,24 @@ pub async fn list(backend: &Backend, workspace: &str, session: &str) -> ListOutc
     if !(200..300).contains(&status) {
         return ListOutcome::Unavailable;
     }
-    let Ok(value) = read_json(response).await else {
+    let Ok(value) = read_json_limited(response, LIST_BYTES).await else {
         return ListOutcome::Unavailable;
     };
     parse_list_response(&value)
+}
+
+async fn mutation_reply(response: reqwest::Response) -> Result<Value, (Option<String>, bool)> {
+    let success = response.status().is_success();
+    let body = read_json(response).await.map_err(|_| (None, false))?;
+    if success && body["status"] == "ok" {
+        return Ok(body);
+    }
+    let message = body["error"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Err((message, body["upstream"].as_bool().unwrap_or(false)))
 }
 
 pub async fn mutate(
@@ -317,34 +332,20 @@ pub async fn mutate(
             upstream: false,
         };
     };
-    let status = response.status().as_u16();
-    let body = read_json(response).await.ok();
-    if !(200..300).contains(&status) {
-        let upstream = body
-            .as_ref()
-            .and_then(|v| v["upstream"].as_bool())
-            .unwrap_or(false);
-        let message = body
-            .as_ref()
-            .and_then(|v| v["error"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        return MutationOutcome::Error { message, upstream };
-    }
-    let Some(body) = body else {
+    let body = match mutation_reply(response).await {
+        Ok(body) => body,
+        Err((message, upstream)) => return MutationOutcome::Error { message, upstream },
+    };
+    let Some(row) = body.get("automation") else {
         return MutationOutcome::Ok(None);
     };
-    if body["status"].as_str() != Some("ok") {
-        let upstream = body["upstream"].as_bool().unwrap_or(false);
-        let message = body["error"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        return MutationOutcome::Error { message, upstream };
+    match parse_automation(row) {
+        Some(item) if item.id == automation_id => MutationOutcome::Ok(Some(item)),
+        _ => MutationOutcome::Error {
+            message: None,
+            upstream: false,
+        },
     }
-    MutationOutcome::Ok(body.get("automation").and_then(parse_automation))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -398,29 +399,18 @@ pub async fn delete_done(
             }
         };
     }
-    let body = read_json(response).await.ok();
-    if !(200..300).contains(&status) {
-        let upstream = body
-            .as_ref()
-            .and_then(|v| v["upstream"].as_bool())
-            .unwrap_or(false);
-        let message = body
-            .as_ref()
-            .and_then(|v| v["error"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        return DeleteDoneOutcome::Error { message, upstream };
+    let body = match mutation_reply(response).await {
+        Ok(body) => body,
+        Err((message, upstream)) => return DeleteDoneOutcome::Error { message, upstream },
+    };
+    let count = |key: &str| usize::try_from(body[key].as_u64()?).ok();
+    match (count("deleted"), count("failed")) {
+        (Some(deleted), Some(failed)) => DeleteDoneOutcome::Ok { deleted, failed },
+        _ => DeleteDoneOutcome::Error {
+            message: None,
+            upstream: false,
+        },
     }
-    let deleted = body
-        .as_ref()
-        .and_then(|v| v["deleted"].as_u64())
-        .unwrap_or(0) as usize;
-    let failed = body
-        .as_ref()
-        .and_then(|v| v["failed"].as_u64())
-        .unwrap_or(0) as usize;
-    DeleteDoneOutcome::Ok { deleted, failed }
 }
 
 pub fn parse_list_response(value: &Value) -> ListOutcome {
@@ -429,11 +419,16 @@ pub fn parse_list_response(value: &Value) -> ListOutcome {
             let Some(rows) = value["automations"].as_array() else {
                 return ListOutcome::Unavailable;
             };
-            let items = rows
+            if rows.len() > MAX_ITEMS {
+                return ListOutcome::Unavailable;
+            }
+            let Some(items) = rows
                 .iter()
-                .take(MAX_ITEMS)
-                .filter_map(parse_automation)
-                .collect();
+                .map(parse_automation)
+                .collect::<Option<Vec<_>>>()
+            else {
+                return ListOutcome::Unavailable;
+            };
             let can_run_now = value["canRunNow"].as_bool().unwrap_or(false);
             ListOutcome::Ok { items, can_run_now }
         }
@@ -519,6 +514,78 @@ pub fn parse_automation(value: &Value) -> Option<SessionAutomation> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn finished_rows(count: usize, output: &str) -> Value {
+        let rows: Vec<_> = (0..count)
+            .map(|i| {
+                json!({
+                    "id": format!("aut_{i}"), "name": "Check", "status": "done",
+                    "trigger": {"type":"at", "at":"2026-12-01T10:00:00Z"}, "tz":"UTC",
+                    "action": {"type":"prompt", "prompt":"Check"}, "lastOutput": output,
+                    "runCount": 1, "createdAt": 1000, "updatedAt": 2000
+                })
+            })
+            .collect();
+        json!({"status":"ok","automations":rows})
+    }
+
+    #[test]
+    fn clear_done_never_gets_a_partial_count_from_a_successful_list() {
+        let mut reply = finished_rows(513, "");
+        assert_eq!(parse_list_response(&reply), ListOutcome::Unavailable);
+        reply["automations"].as_array_mut().unwrap().pop();
+        assert!(
+            matches!(parse_list_response(&reply), ListOutcome::Ok { items, .. } if items.len() == 512)
+        );
+        reply["automations"][0]["id"] = Value::Null;
+        assert_eq!(parse_list_response(&reply), ListOutcome::Unavailable);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn list_accepts_projected_outputs_between_two_and_four_mib() {
+        let route = "GET /api/workspaces/workspace/sessions/session/automations HTTP/1.1";
+        let reply = finished_rows(32, &"x".repeat(64 * 1024));
+        let result =
+            crate::timeline::tests::http_probe(vec![(route, None, reply, false)], async |b, _| {
+                list(&b, &b.workspace, &b.session).await
+            });
+        assert!(matches!(result, ListOutcome::Ok { items, .. } if items.len() == 32));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn run_never_publishes_a_snapshot_for_a_different_automation() {
+        let route =
+            "POST /api/workspaces/workspace/sessions/session/automations/aut_target/run HTTP/1.1";
+        let reply = json!({"status":"ok","automation":finished_rows(1, "")["automations"][0]});
+        let result =
+            crate::timeline::tests::http_probe(vec![(route, None, reply, false)], async |b, _| {
+                mutate(&b, &b.workspace, &b.session, "aut_target", Action::Run).await
+            });
+        assert!(matches!(result, MutationOutcome::Error { .. }));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clear_done_requires_a_confirmed_deletion_summary() {
+        let route = "DELETE /api/workspaces/workspace/sessions/session/automations/done HTTP/1.1";
+        for reply in [
+            json!({"status":"error"}),
+            json!({"status":"error","deleted":1,"failed":0}),
+            json!({"status":"ok","deleted":1}),
+            json!({"status":"ok","deleted":-1,"failed":0}),
+        ] {
+            let result = crate::timeline::tests::http_probe(
+                vec![(route, None, reply, false)],
+                async |b, _| delete_done(&b, &b.workspace, &b.session, &["aut_1".into()]).await,
+            );
+            assert!(
+                matches!(result, DeleteDoneOutcome::Error { .. }),
+                "{result:?}"
+            );
+        }
+    }
 
     fn sample(
         id: &str,
@@ -622,6 +689,8 @@ mod tests {
                     ("404 Not Found", r#"{"error":"not found"}"#),
                     ("200 OK", r#"{"status":"ok"}"#),
                     ("200 OK", r#"{"status":"ok"}"#),
+                    ("404 Not Found", r#"{"error":"not found"}"#),
+                    ("200 OK", r#"{"status":"#),
                 ] {
                     let (mut sock, _) = listener.accept().await.unwrap();
                     let mut buf = [0u8; 2048];
@@ -651,11 +720,13 @@ mod tests {
             .await;
             assert_eq!(fallback, DeleteDoneOutcome::Ok { deleted: 2, failed: 0 });
 
+            let incomplete = delete_done(&backend, "ws1", "ses1", &["aut_d3".into()]).await;
             let paths = server.await.unwrap();
             assert!(paths[0].starts_with("DELETE /api/workspaces/ws1/sessions/ses1/automations/done "));
             assert!(paths[1].starts_with("DELETE /api/workspaces/ws1/sessions/ses1/automations/done "));
             assert!(paths[2].starts_with("DELETE /api/workspaces/ws1/sessions/ses1/automations/aut_d1 "));
             assert!(paths[3].starts_with("DELETE /api/workspaces/ws1/sessions/ses1/automations/aut_d2 "));
+            assert!(matches!(incomplete, DeleteDoneOutcome::Error { .. }), "{incomplete:?}");
         });
     }
 

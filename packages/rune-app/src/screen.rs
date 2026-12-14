@@ -83,6 +83,7 @@ pub fn action_tx(
 }
 impl State {
     pub fn renew_scope(&mut self) {
+        self.transcript_display.messages.cancel_revert_read();
         self.input_scope = Rc::new(());
         self.panel_scripts.forget_pending();
         self.titlebar_menu.dismiss();

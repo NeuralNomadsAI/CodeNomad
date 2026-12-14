@@ -152,6 +152,48 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn audit_prefs_malformed_delete_choice_keeps_valid_mission_defaults() {
+        use crate::missions::MissionPreferencesSnapshot;
+
+        let mut config = json!({"settings": {
+            "missionProfileDefaults": [{"template":"all","profiles":{"coordinator":{"agent":"plan"}}}]
+        }});
+        let snapshot = MissionPreferencesSnapshot::from_ui_config(&config);
+        assert!(!snapshot.delete_managed_sessions);
+        assert!(snapshot.defaults_valid);
+        for choice in [json!("false"), json!("true"), json!(1), json!(null)] {
+            config["settings"]["missionDeleteSessions"] = choice;
+            assert_eq!(
+                MissionPreferencesSnapshot::from_ui_config(&config),
+                snapshot
+            );
+        }
+        let profiles = mission_defaults_for(&snapshot.defaults, MissionTemplate::Debug, true);
+        let agent = profiles.and_then(|p| p.coordinator?.agent);
+        assert_eq!(agent.as_deref(), Some("plan"));
+
+        let mut config = json!({"settings": {"missionDeleteSessions": true}});
+        let snapshot = MissionPreferencesSnapshot::from_ui_config(&config);
+        assert!(snapshot.delete_managed_sessions && snapshot.defaults_valid);
+        assert!(snapshot.defaults.is_empty());
+        config["settings"]["missionProfileDefaults"] = json!(null);
+        assert_eq!(
+            MissionPreferencesSnapshot::from_ui_config(&config),
+            snapshot
+        );
+        config["settings"]["missionProfileDefaults"] =
+            json!([{"template":"unknown","profiles":{}}]);
+        let snapshot = MissionPreferencesSnapshot::from_ui_config(&config);
+        assert!(snapshot.delete_managed_sessions);
+        assert!(!snapshot.defaults_valid);
+        assert!(snapshot.defaults.is_empty());
+
+        let missing = MissionPreferencesSnapshot::from_ui_config(&json!({}));
+        assert!(!missing.delete_managed_sessions);
+        assert!(missing.defaults_valid && missing.defaults.is_empty());
+    }
+
+    #[test]
     fn defaults_migrate_legacy_custom_and_preserve_flexible_exception() {
         let legacy = json!([{
             "template": "custom",

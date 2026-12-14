@@ -1,4 +1,5 @@
-use crate::preview::bridge::{self, Message};
+use crate::preview::bridge::{self, FrameScope, Message};
+use codenomad_client::runtime::Instant;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -17,7 +18,7 @@ fn message_fields(value: &JsValue) -> Option<serde_json::Value> {
     };
     let kind = read(value, "type", 40)?;
     let base = read(value, "base", 128)?;
-    let document = read(value, "documentID", 32)?;
+    let document = read(value, "documentID", 32).filter(|id| !id.is_empty())?;
     let mut result = serde_json::json!({ "type": kind, "base": base, "documentID": document });
     match kind.as_str() {
         "codenomad-preview-location" => {
@@ -31,6 +32,8 @@ fn message_fields(value: &JsValue) -> Option<serde_json::Value> {
                 return None;
             }
             result["historyLength"] = (length as u32).into();
+            let reload = js_sys::Reflect::get(value, &"reload".into()).ok()?;
+            result["reload"] = reload.as_bool().into();
         }
         "codenomad-preview-comment" => {
             result["kind"] = read(value, "kind", 10)?.into();
@@ -53,9 +56,39 @@ fn message_fields(value: &JsValue) -> Option<serde_json::Value> {
     Some(result)
 }
 
+// A fast navigation can leave a window message without a source. Bind the
+// one-bit visit signal while the sending document can still be authenticated.
+#[derive(Default)]
+struct VisitIntent {
+    at: Rc<Cell<Option<Instant>>>,
+    port: Option<(JsValue, Closure<dyn FnMut()>)>,
+}
+
+impl VisitIntent {
+    fn bind(&mut self, event: &MessageEvent) {
+        *self = Self::default();
+        let Some(port) = event.ports().iter().next() else {
+            return;
+        };
+        let at = self.at.clone();
+        let message = Closure::<dyn FnMut()>::new(move || at.set(Some(Instant::now())));
+        if js_sys::Reflect::set(&port, &"onmessage".into(), message.as_ref()) == Ok(true) {
+            self.port = Some((port, message));
+        }
+    }
+}
+
+impl Drop for VisitIntent {
+    fn drop(&mut self) {
+        if let Some((port, _)) = &self.port {
+            let _ = js_sys::Reflect::set(port, &"onmessage".into(), &JsValue::NULL);
+        }
+    }
+}
+
 pub(super) struct FrameBridge {
     window: Window,
-    base: String,
+    scope: Rc<FrameScope>,
     document: Rc<RefCell<bridge::Document>>,
     history: Rc<RefCell<VecDeque<String>>>,
     mode: Rc<Cell<bool>>,
@@ -66,12 +99,12 @@ pub(super) struct FrameBridge {
 }
 
 impl FrameBridge {
-    pub(super) fn attach(
+    fn attach(
         iframe: &HtmlIFrameElement,
-        src: &str,
+        scope: FrameScope,
         wake: codenomad_client::Wake,
     ) -> Option<Self> {
-        let (_, base) = proxy_scope(src)?;
+        let scope = Rc::new(scope);
         let window = iframe.owner_document()?.default_view()?;
         let events = Rc::new(RefCell::new(VecDeque::new()));
         let mode = Rc::new(Cell::new(false));
@@ -79,13 +112,13 @@ impl FrameBridge {
         let history = Rc::new(RefCell::new(VecDeque::<String>::new()));
         let message = Closure::new({
             let iframe = iframe.clone();
-            let base = base.clone();
+            let scope = scope.clone();
             let events = events.clone();
             let mode = mode.clone();
             let document = document.clone();
             let history = history.clone();
             let last_history_length = Cell::new(None);
-            let visit_intent = Cell::new(None);
+            let mut visit_intent = VisitIntent::default();
             move |event: MessageEvent| {
                 let Some(source) = iframe.content_window() else {
                     return;
@@ -94,21 +127,20 @@ impl FrameBridge {
                     .source()
                     .is_some_and(|sender| js_sys::Object::is(sender.as_ref(), source.as_ref()));
                 let origin = web_sys::MessageEvent::origin(&event);
-                if !same_window || origin != "null" {
+                if !scope.accepts_sender(same_window, &origin) {
                     return;
                 }
                 let Some(data) = message_fields(&event.data()) else {
                     return;
                 };
                 if data["type"] == "codenomad-preview-visit-intent"
-                    && data["base"] == base
+                    && data["base"] == scope.base
                     && data["documentID"].as_str() == document.borrow().current()
                 {
-                    visit_intent.set(Some(codenomad_client::runtime::Instant::now()));
+                    visit_intent.at.set(Some(Instant::now()));
                     return;
                 }
-                if let Some(mut message) =
-                    bridge::route(same_window, &origin, &base, mode.get(), &data)
+                if let Some(mut message) = bridge::route(&scope.base, mode.get(), &data)
                     && let Some(id) = data["documentID"].as_str()
                 {
                     let mut doc = document.borrow_mut();
@@ -120,14 +152,17 @@ impl FrameBridge {
                         let length = data["historyLength"].as_u64();
                         let previous_length = last_history_length.replace(length);
                         let visit = rotated
-                            && visit_intent.take().is_some_and(|at| {
+                            && visit_intent.at.take().is_some_and(|at| {
                                 at.elapsed() < std::time::Duration::from_secs(30)
                             });
-                        // A different document with a new key and no new stack slot
-                        // can be a location.replace(), rather than another visit.
+                        if rotated {
+                            visit_intent.bind(&event);
+                        }
+                        // A reload can have a fresh entry key even after a gesture.
+                        // Without a gesture the same length can also mean location.replace().
                         if rotated
                             && previous_length == length
-                            && !visit
+                            && (!visit || data["reload"] == true)
                             && *action == bridge::HistoryAction::Load
                         {
                             *action = bridge::HistoryAction::SameLengthLoad;
@@ -155,12 +190,12 @@ impl FrameBridge {
         let load = Closure::new({
             let iframe = iframe.clone();
             let mode = mode.clone();
-            let base = base.clone();
-            move || post_comment_mode(&iframe, &base, mode.get())
+            let scope = scope.clone();
+            move || post_comment_mode(&iframe, &scope, mode.get())
         });
         let bridge = Self {
             window,
-            base,
+            scope,
             document,
             history,
             mode,
@@ -182,7 +217,7 @@ impl FrameBridge {
 
     pub(super) fn set_comment_mode(&self, enabled: bool) {
         if self.mode.replace(enabled) != enabled {
-            post_comment_mode(&self.iframe, &self.base, enabled);
+            post_comment_mode(&self.iframe, &self.scope, enabled);
         }
     }
 
@@ -200,7 +235,7 @@ impl FrameBridge {
         }
         post(
             &self.iframe,
-            &self.base,
+            &self.scope,
             "codenomad-preview-history-step",
             "delta",
             &JsValue::from(if forward { 1 } else { -1 }),
@@ -208,31 +243,19 @@ impl FrameBridge {
     }
 }
 
-fn proxy_scope(src: &str) -> Option<(url::Url, String)> {
+pub(super) fn fenced_guest(
+    shell: &HtmlIFrameElement,
+    src: &str,
+    wake: codenomad_client::Wake,
+) -> Option<FrameBridge> {
     let url = url::Url::parse(src).ok()?;
-    let token = url.path().strip_prefix("/previews/")?.split('/').next()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || token.is_empty()
-        || !token
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-    {
-        return None;
-    }
-    let base = format!("/previews/{token}");
-    Some((url, base))
-}
-
-pub(super) fn fenced_guest(shell: &HtmlIFrameElement, src: &str) -> Option<HtmlIFrameElement> {
-    let (url, base) = proxy_scope(src)?;
     let doc = shell.content_document()?;
     // The trusted wrapper's frame-src governs the sandboxed guest's subsequent navigations
     // as well as its initial source. A foreign document cannot inherit the guest's WindowProxy.
     let location = web_sys::window()?.location();
     let owner_origin = web_sys::Location::origin(&location).ok()?;
-    let (path, origin) = bridge::frame_csp(&url, &base, &owner_origin)?;
+    let scope = FrameScope::new(&url, &owner_origin)?;
+    let (path, origin) = bridge::frame_csp(&url, &scope.base, &owner_origin)?;
     let head = doc.query_selector("head").ok()??;
     for policy in std::iter::once(path.as_str()).chain(origin) {
         let csp = doc.create_element("meta").ok()?;
@@ -244,13 +267,16 @@ pub(super) fn fenced_guest(shell: &HtmlIFrameElement, src: &str) -> Option<HtmlI
     let body = doc.body()?;
     body.style().set_property("margin", "0").ok()?;
     body.style().set_property("overflow", "hidden").ok()?;
-    let guest = doc
+    // wasm-bindgen checks against the host realm's HTMLIFrameElement constructor.
+    // The wrapper adopts the guest on append, before its navigation starts.
+    let guest = shell
+        .owner_document()?
         .create_element("iframe")
         .ok()?
         .dyn_into::<HtmlIFrameElement>()
         .ok()?;
     guest
-        .set_attribute("sandbox", super::WEB_PREVIEW_SANDBOX)
+        .set_attribute("sandbox", super::sandbox(scope.dedicated_origin.is_some()))
         .ok()?;
     guest
         .set_attribute("allow", "microphone 'none'; camera 'none'")
@@ -262,7 +288,7 @@ pub(super) fn fenced_guest(shell: &HtmlIFrameElement, src: &str) -> Option<HtmlI
     guest.set_title(crate::strings::t("sessionPreview.title"));
     guest.set_src(url.as_str());
     body.append_child(&guest).ok()?;
-    Some(guest)
+    FrameBridge::attach(&guest, scope, wake)
 }
 
 impl Drop for FrameBridge {
@@ -276,23 +302,31 @@ impl Drop for FrameBridge {
     }
 }
 
-fn post_comment_mode(iframe: &HtmlIFrameElement, base: &str, enabled: bool) {
+fn post_comment_mode(iframe: &HtmlIFrameElement, scope: &FrameScope, enabled: bool) {
     post(
         iframe,
-        base,
+        scope,
         "codenomad-preview-comment-mode",
         "enabled",
         &JsValue::from_bool(enabled),
     );
 }
 
-fn post(iframe: &HtmlIFrameElement, base: &str, kind: &str, key: &str, value: &JsValue) -> bool {
+fn post(
+    iframe: &HtmlIFrameElement,
+    scope: &FrameScope,
+    kind: &str,
+    key: &str,
+    value: &JsValue,
+) -> bool {
     if let Some(window) = iframe.content_window() {
         let data = js_sys::Object::new();
         let _ = js_sys::Reflect::set(&data, &"type".into(), &kind.into());
         let _ = js_sys::Reflect::set(&data, &key.into(), value);
-        let _ = js_sys::Reflect::set(&data, &"base".into(), &base.into());
-        return window.post_message(&data, "*").is_ok();
+        let _ = js_sys::Reflect::set(&data, &"base".into(), &scope.base.as_str().into());
+        return window
+            .post_message(&data, scope.dedicated_origin.as_deref().unwrap_or("*"))
+            .is_ok();
     }
     false
 }

@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn same_session_reload_does_not_mark_literal_text_as_missing_files() {
+    let mut s = draft_state();
+    let b = backend("ses_literal");
+    bound(&mut s, &b);
+    s.draft = TextEdit::new("@./example.txt");
+    let end = s.draft.text.len();
+    crate::composer::literal::restore(&mut s.draft, std::slice::from_ref(&(0..end)));
+    capture(&mut s);
+
+    assert!(s.composer.draft.attachments.is_empty());
+    assert!(!s.composer.attachments_missing);
+    assert_eq!(bound(&mut s, &b), "@./example.txt");
+    assert!(!s.composer.attachments_missing);
+}
+
+#[test]
 fn a_late_clipboard_read_cannot_attach_to_another_conversation_in_the_same_tab() {
     use rune::{Mods, PhysicalInput, PhysicalKeyCode, clipboard::ClipboardContent};
     let mut s = init();

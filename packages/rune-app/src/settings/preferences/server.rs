@@ -43,8 +43,8 @@ impl Preferences {
     }
 
     pub(in crate::settings) fn sidecars_over_direct_https(&self) -> bool {
-        if let Some(requested) = self.server.requested(Choice::SidecarsOverDirectHttps) {
-            return requested == "true";
+        if self.sidecars_over_direct_https_pending() {
+            return self.server.requested(Choice::SidecarsOverDirectHttps) == Some("true");
         }
         self.server
             .snapshot
@@ -303,8 +303,11 @@ impl Preferences {
             && !self.environment_pending()
     }
 
-    pub(in crate::settings) fn refresh_environment(&mut self) {
+    pub(in crate::settings) fn refresh_environment(&mut self, retry_submission: bool) {
         self.server.invalidate();
+        if retry_submission {
+            self.server.retry(|choice| choice == Choice::Environment);
+        }
     }
 
     pub(in crate::settings) fn stage_environment(

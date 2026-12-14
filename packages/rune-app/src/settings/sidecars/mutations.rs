@@ -11,6 +11,7 @@ use crate::{
 use codenomad_client::{
     Sender, bounded,
     sidecars::{self, SideCarInput},
+    transport::WorkspaceEvent,
 };
 use std::sync::{
     Arc,
@@ -114,29 +115,31 @@ fn spawn_verified_mutation(task: VerifiedMutationTask) {
                         }
                     }
                 }
-                ExpectedSideCarOp::Deleted { id } => match sidecars::delete(&backend, &id).await {
-                    Ok(()) => MutationOutcome::Deleted(id),
-                    Err(err) => {
-                        #[cfg(target_arch = "wasm32")]
-                        let unauthorized =
-                            matches!(err, sidecars::MutationError::Refused { status: 401, .. });
-                        if err.is_definitive_refusal() {
-                            MutationOutcome::Refused {
-                                is_form,
-                                message: err.to_string(),
-                                #[cfg(target_arch = "wasm32")]
-                                unauthorized,
-                            }
-                        } else {
-                            MutationOutcome::Uncertain {
-                                is_form,
-                                message: err.to_string(),
-                                #[cfg(target_arch = "wasm32")]
-                                unauthorized,
+                ExpectedSideCarOp::Deleted { id, .. } => {
+                    match sidecars::delete(&backend, &id).await {
+                        Ok(()) => MutationOutcome::Deleted(id),
+                        Err(err) => {
+                            #[cfg(target_arch = "wasm32")]
+                            let unauthorized =
+                                matches!(err, sidecars::MutationError::Refused { status: 401, .. });
+                            if err.is_definitive_refusal() {
+                                MutationOutcome::Refused {
+                                    is_form,
+                                    message: err.to_string(),
+                                    #[cfg(target_arch = "wasm32")]
+                                    unauthorized,
+                                }
+                            } else {
+                                MutationOutcome::Uncertain {
+                                    is_form,
+                                    message: err.to_string(),
+                                    #[cfg(target_arch = "wasm32")]
+                                    unauthorized,
+                                }
                             }
                         }
                     }
-                },
+                }
             }
         };
         let _ = out.send(outcome).await;
@@ -147,8 +150,9 @@ fn spawn_verified_mutation(task: VerifiedMutationTask) {
 }
 
 impl MutationFlight {
-    fn into_uncertain(self) -> UncertainSideCarWrite {
+    fn into_uncertain(self, section: &SideCarsSection) -> UncertainSideCarWrite {
         UncertainSideCarWrite {
+            section: std::rc::Rc::downgrade(&section.instance),
             owner: self.owner,
             binding_epoch: self.binding_epoch,
             is_form: self.is_form,
@@ -161,13 +165,59 @@ impl MutationFlight {
     }
 }
 
+impl Preferences {
+    // A readback may finish in either window, including after Preferences has closed.
+    fn sidecar_read_wake(&self) -> Option<rune::Waker> {
+        match (self.main_wake.clone(), self.window_wake.clone()) {
+            (Some(main), Some(window)) => Some(Arc::new(move || {
+                main();
+                window();
+            })),
+            (main, window) => main.or(window),
+        }
+    }
+
+    fn publish_sidecar_change(&mut self, backend: Backend, event: WorkspaceEvent) {
+        self.sidecar_preview_events.push((backend, event));
+        if let Some(wake) = &self.main_wake {
+            wake();
+        }
+    }
+
+    pub(in crate::settings) fn poll_detached_sidecar_write(&mut self) -> bool {
+        if self
+            .managed_sidecars()
+            .uncertain
+            .as_ref()
+            .is_none_or(|write| write.section.strong_count() != 0)
+        {
+            return false;
+        }
+        let remote_changed = self.sidecar_destination.is_some() && {
+            let backend = self.managed_backend().cloned();
+            self.managed_sidecars_mut().poll(backend.as_ref())
+        };
+        remote_changed | reconcile_uncertain(self, None)
+    }
+}
+
 fn reconcile_uncertain(
     prefs: &mut Preferences,
-    settle: impl FnOnce(&Preferences, &UncertainSideCarWrite) -> bool,
+    section: Option<(&mut SideCarsSection, bool)>,
 ) -> bool {
     let Some(mut uncertain) = prefs.managed_sidecars_mut().uncertain.take() else {
         return false;
     };
+    // A replacement Preferences window can have the same draft revision.
+    let section = section.filter(|(s, _)| {
+        uncertain
+            .section
+            .ptr_eq(&std::rc::Rc::downgrade(&s.instance))
+    });
+    if section.is_none() && uncertain.section.strong_count() != 0 {
+        prefs.managed_sidecars_mut().uncertain = Some(uncertain);
+        return false;
+    }
     if !SideCarsSection::same_server_session(prefs, &uncertain.owner, uncertain.binding_epoch) {
         return true;
     }
@@ -198,90 +248,77 @@ fn reconcile_uncertain(
         }
         _ => {}
     }
-    let wake = prefs
-        .window_wake
-        .clone()
-        .or_else(|| prefs.main_wake.clone());
-    match uncertain.reconcile {
-        ReconcileState::PendingStart => {
-            if let Some(seq) = prefs
-                .managed_sidecars_mut()
-                .request_fresh_load(Some(&backend), wake.as_ref())
-            {
-                uncertain.reconcile = ReconcileState::Waiting {
-                    seq,
-                    drop_generation: cur_gen,
-                    stream_drop_epoch: cur_stream,
-                };
-                changed = true;
-            }
-            prefs.managed_sidecars_mut().uncertain = Some(uncertain);
-        }
-        ReconcileState::Waiting { seq, .. } => {
-            if let Some(ok) = prefs
-                .managed_sidecars()
-                .ok_load_seq_for(&backend)
-                .filter(|ok| *ok >= seq)
-            {
-                if !settle(prefs, &uncertain) {
-                    uncertain.reconcile = ReconcileState::Failed {
-                        after_seq: ok,
-                        drop_generation: cur_gen,
-                        stream_drop_epoch: cur_stream,
-                    };
-                    prefs.managed_sidecars_mut().uncertain = Some(uncertain);
-                }
-                changed = true;
-            } else if prefs
-                .managed_sidecars()
-                .failed_load_seq_for(&backend)
-                .is_some_and(|failed| failed >= seq)
-            {
-                uncertain.reconcile = ReconcileState::Failed {
-                    after_seq: seq,
-                    drop_generation: cur_gen,
-                    stream_drop_epoch: cur_stream,
-                };
-                prefs.managed_sidecars_mut().uncertain = Some(uncertain);
-                changed = true;
-            } else if prefs.managed_sidecars().flight.is_none() {
-                if let Some(next_seq) = prefs
-                    .managed_sidecars_mut()
-                    .request_fresh_load(Some(&backend), wake.as_ref())
-                {
-                    uncertain.reconcile = ReconcileState::Waiting {
-                        seq: next_seq,
-                        drop_generation: cur_gen,
-                        stream_drop_epoch: cur_stream,
-                    };
-                } else {
-                    uncertain.reconcile = ReconcileState::PendingStart;
-                }
-                prefs.managed_sidecars_mut().uncertain = Some(uncertain);
-                changed = true;
+    let cache = prefs.managed_sidecars();
+    let ok = cache.ok_load_seq_for(&backend);
+    let read = match uncertain.reconcile {
+        ReconcileState::Waiting { seq, .. } => ok.filter(|ok| *ok >= seq),
+        ReconcileState::Failed { after_seq, .. } => ok.filter(|ok| *ok > after_seq),
+        ReconcileState::PendingStart => None,
+    };
+    if let Some(seq) = read {
+        let event = SideCarsSection::confirmed_event(cache.items(), &uncertain.expected_op);
+        if let Some((section, active)) = section {
+            if let Some(event) = &event {
+                section.on_confirmed(event, uncertain.draft_rev);
             } else {
-                prefs.managed_sidecars_mut().uncertain = Some(uncertain);
+                section.record_mutation_error(
+                    uncertain.is_form,
+                    t("rune.connect_error").to_owned(),
+                    active,
+                );
             }
         }
-        ReconcileState::Failed { after_seq, .. } => {
-            if prefs
-                .managed_sidecars()
-                .ok_load_seq_for(&backend)
-                .is_some_and(|ok| ok > after_seq)
-            {
-                // A first read may race a delayed commit. A later successful refresh lets
-                // the user retry explicitly, preserving the draft on disagreement.
-                settle(prefs, &uncertain);
-                changed = true;
-            } else {
-                prefs.managed_sidecars_mut().uncertain = Some(uncertain);
-            }
+        if let Some(event) = event {
+            prefs.publish_sidecar_change(backend, event);
+            return true;
+        }
+        // A later read can still race a delayed commit. Keep the write barrier.
+        uncertain.reconcile = ReconcileState::Failed {
+            after_seq: seq,
+            drop_generation: cur_gen,
+            stream_drop_epoch: cur_stream,
+        };
+        changed = true;
+    } else if let ReconcileState::Waiting { seq, .. } = uncertain.reconcile
+        && let Some(failed) = cache.failed_load_seq_for(&backend).filter(|n| *n >= seq)
+    {
+        uncertain.reconcile = ReconcileState::Failed {
+            after_seq: failed,
+            drop_generation: cur_gen,
+            stream_drop_epoch: cur_stream,
+        };
+        changed = true;
+    } else if !matches!(uncertain.reconcile, ReconcileState::Failed { .. })
+        && cache.flight.is_none()
+    {
+        let wake = prefs.sidecar_read_wake();
+        if let Some(seq) = prefs
+            .managed_sidecars_mut()
+            .request_fresh_load(Some(&backend), wake.as_ref())
+        {
+            uncertain.reconcile = ReconcileState::Waiting {
+                seq,
+                drop_generation: cur_gen,
+                stream_drop_epoch: cur_stream,
+            };
+            changed = true;
         }
     }
+    prefs.managed_sidecars_mut().uncertain = Some(uncertain);
     changed
 }
 
 impl SideCarsSection {
+    fn on_confirmed(&mut self, event: &WorkspaceEvent, draft_rev: Option<u64>) {
+        match event {
+            WorkspaceEvent::SidecarUpdated(_) if draft_rev == Some(self.form_draft_rev) => {
+                self.reset_form()
+            }
+            WorkspaceEvent::SidecarRemoved { id } => self.on_deleted_confirmed(id, draft_rev),
+            _ => {}
+        }
+    }
+
     pub(in crate::settings) fn poll(&mut self, prefs: &mut Preferences, active: bool) -> bool {
         let mut changed = false;
         self.sync_form_draft_rev();
@@ -318,108 +355,67 @@ impl SideCarsSection {
             let flight = self.flight.take().unwrap();
             self.submitting = false;
             self.busy_id = None;
-            // Host authentication can detach a remote cache before its request settles.
-            if flight.remote && prefs.sidecar_destination.is_none() {
-                self.record_mutation_error(
-                    flight.is_form,
-                    t("rune.connect_error").to_owned(),
-                    active,
-                );
-                if flight.binding_epoch == prefs.binding_epoch() {
-                    prefs.parked_sidecar_writes.push(flight.into_uncertain());
-                }
+            // A refusal (including cancellation before dispatch) never needs readback.
+            if let Ok(MutationOutcome::Refused {
+                is_form, message, ..
+            }) = received
+            {
+                self.record_mutation_error(is_form, message, active);
                 return true;
             }
-            let same_dispatch = Self::matches_owner(prefs, &flight.owner, flight.binding_epoch)
-                && prefs.authority_handle().load(Ordering::SeqCst) == flight.prefs_gen
-                && prefs.managed_backend().is_some_and(|backend| {
-                    backend.client.drop_generation() == flight.drop_generation
+            let same_target = flight.remote == prefs.sidecar_destination.is_some();
+            let backend = prefs
+                .managed_backend()
+                .filter(|backend| {
+                    same_target
+                        && Self::matches_owner(prefs, &flight.owner, flight.binding_epoch)
+                        && prefs.authority_handle().load(Ordering::SeqCst) == flight.prefs_gen
+                        && backend.client.drop_generation() == flight.drop_generation
                         && backend.client.stream_drop_epoch() == flight.stream_drop_epoch
-                });
-            if same_dispatch {
-                match received {
-                    Ok(MutationOutcome::Saved(sidecar)) => {
-                        prefs.managed_sidecars_mut().upsert(sidecar);
-                        prefs.managed_sidecars_mut().uncertain = None;
-                        if flight.draft_rev == Some(self.form_draft_rev) {
-                            self.reset_form();
-                        }
-                    }
-                    Ok(MutationOutcome::Deleted(id)) => {
-                        prefs.managed_sidecars_mut().remove(&id);
-                        prefs.managed_sidecars_mut().uncertain = None;
-                        self.on_deleted_confirmed(&id, flight.draft_rev);
-                    }
-                    Ok(MutationOutcome::Refused {
-                        is_form, message, ..
-                    }) => {
-                        self.record_mutation_error(is_form, message, active);
-                    }
+                })
+                .cloned();
+            let confirmed = match (backend, &received) {
+                (Some(backend), Ok(MutationOutcome::Saved(item))) => {
+                    prefs.managed_sidecars_mut().upsert(item.clone());
+                    Some((backend, WorkspaceEvent::SidecarUpdated(item.clone())))
+                }
+                (Some(backend), Ok(MutationOutcome::Deleted(id))) => {
+                    prefs.managed_sidecars_mut().remove(id);
+                    Some((backend, WorkspaceEvent::SidecarRemoved { id: id.clone() }))
+                }
+                _ => None,
+            };
+            if let Some((backend, event)) = confirmed {
+                if prefs.managed_sidecars().loading() {
+                    let wake = prefs.sidecar_read_wake();
+                    prefs
+                        .managed_sidecars_mut()
+                        .ensure_loaded(Some(&backend), wake.as_ref(), true);
+                }
+                self.on_confirmed(&event, flight.draft_rev);
+                prefs.publish_sidecar_change(backend, event);
+            } else {
+                let (is_form, message) = match received {
                     Ok(MutationOutcome::Uncertain {
                         is_form, message, ..
-                    }) => {
-                        prefs.managed_sidecars_mut().uncertain = Some(flight.into_uncertain());
-                        self.record_mutation_error(is_form, message, active);
-                    }
-                    Err(()) => {
-                        self.record_mutation_error(
-                            flight.is_form,
-                            t("rune.connect_error").to_owned(),
-                            active,
-                        );
-                        prefs.managed_sidecars_mut().uncertain = Some(flight.into_uncertain());
-                    }
+                    }) => (is_form, message),
+                    _ => (flight.is_form, t("rune.connect_error").to_owned()),
+                };
+                self.record_mutation_error(is_form, message, active);
+                if same_target
+                    && Self::same_server_session(prefs, &flight.owner, flight.binding_epoch)
+                {
+                    prefs.managed_sidecars_mut().uncertain = Some(flight.into_uncertain(self));
+                } else if flight.remote && flight.binding_epoch == prefs.binding_epoch() {
+                    // Host authentication can detach a remote cache before its request settles.
+                    prefs
+                        .parked_sidecar_writes
+                        .push(flight.into_uncertain(self));
                 }
-            } else if Self::same_server_session(prefs, &flight.owner, flight.binding_epoch) {
-                // Auth or transport dropped after dispatch (or reconnected before poll): do not
-                // publish a pre-drop response over a newer list; reconcile against a fresh list.
-                self.record_mutation_error(
-                    flight.is_form,
-                    t("rune.connect_error").to_owned(),
-                    active,
-                );
-                prefs.managed_sidecars_mut().uncertain = Some(flight.into_uncertain());
-            } else {
-                self.record_mutation_error(
-                    flight.is_form,
-                    t("rune.connect_error").to_owned(),
-                    active,
-                );
             }
             changed = true;
         }
-        changed |= reconcile_uncertain(prefs, |prefs, uncertain| {
-            self.settle_reconciled(prefs, uncertain, active)
-        });
-        changed
-    }
-
-    fn settle_reconciled(
-        &mut self,
-        prefs: &Preferences,
-        uncertain: &UncertainSideCarWrite,
-        active: bool,
-    ) -> bool {
-        if Self::matches_expected_op(prefs.managed_sidecars().items(), &uncertain.expected_op) {
-            match &uncertain.expected_op {
-                ExpectedSideCarOp::Saved { .. } => {
-                    if uncertain.draft_rev == Some(self.form_draft_rev) {
-                        self.reset_form();
-                    }
-                }
-                ExpectedSideCarOp::Deleted { id } => {
-                    self.on_deleted_confirmed(id, uncertain.draft_rev);
-                }
-            }
-            true
-        } else {
-            self.record_mutation_error(
-                uncertain.is_form,
-                t("rune.connect_error").to_owned(),
-                active,
-            );
-            false
-        }
+        changed | reconcile_uncertain(prefs, Some((self, active)))
     }
 
     pub(super) fn submit(&mut self, prefs: &Preferences, expected: Option<(ServerOwner, u64)>) {

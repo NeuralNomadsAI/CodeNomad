@@ -266,10 +266,6 @@ fn timeline_peek_overlay_renders_square_overlay_surface_in_light_and_dark() {
             .find(|el| el.key.as_deref() == Some("timeline-peek"))
             .expect("timeline-peek tooltip mounted on marker hover");
         assert_eq!(peek.role, "tooltip");
-        assert_eq!(
-            peek.radius, 0.0,
-            "timeline preview popover must stay square"
-        );
         assert!(
             peek.rect[2] > 0.0
                 && peek.rect[2] <= 360.5
@@ -278,11 +274,31 @@ fn timeline_peek_overlay_renders_square_overlay_surface_in_light_and_dark() {
             "timeline preview bounds must stay within Solid 360x420 cap: {:?}",
             peek.rect
         );
-        assert!(
-            peek.fill.a > 0.0,
-            "timeline-peek must paint overlay surface"
+
+        // Isolate the whole popover: the canvas behind it can match the overlay color.
+        let (w, h, rgba) = rt
+            .capture_subtree_pixels("timeline-peek-scroll-area")
+            .expect("capture timeline preview")
+            .to_rgba()
+            .unwrap();
+        assert_eq!(
+            [w as f32, h as f32],
+            [peek.rect[2].round(), peek.rect[3].round()]
         );
-        peek.fill
+        let (pixels, _) = rgba.as_chunks::<4>();
+        assert!(
+            pixels.iter().all(|p| p[3] == 255),
+            "timeline preview must be opaque through all four square corners (dark={dark})"
+        );
+        let expected = rune_theme_codenomad::kit(dark)
+            .c
+            .surface_raised
+            .premul_srgb(1.0)
+            .map(|c| (c * 255.0).round() as u8);
+        // Sample the padding just inside the border, clear of the text.
+        let fill = pixels[2 * w as usize + 2];
+        assert_eq!(fill, expected, "timeline preview background (dark={dark})");
+        fill
     };
 
     let light_fill = inspect(false);

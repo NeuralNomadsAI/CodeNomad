@@ -127,6 +127,14 @@ impl Backend {
         &self,
         instructions: &SessionInstructions,
     ) -> Result<(), PromptError> {
+        self.sync_admitted_instructions(instructions, || true).await
+    }
+
+    pub(crate) async fn sync_admitted_instructions(
+        &self,
+        instructions: &SessionInstructions,
+        admitted: impl FnOnce() -> bool,
+    ) -> Result<(), PromptError> {
         if instructions.voice_mode {
             let _ = self
                 .put_instruction_entry(VOICE_MODE_INSTRUCTION_KEY, VOICE_MODE_INSTRUCTION)
@@ -138,6 +146,9 @@ impl Backend {
         }
         let placement =
             placement_instruction_value(instructions.default_worktree_directory.as_deref());
+        if !admitted() {
+            return Err(PromptError::Rejected);
+        }
         self.put_instruction_entry(PLACEMENT_INSTRUCTION_KEY, &placement)
             .await
     }

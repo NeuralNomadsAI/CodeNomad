@@ -236,9 +236,6 @@ fn handle_unauthorized(s: &mut State, backend: &Backend) {
 }
 
 fn sweep_current(ui: &Ui, index: usize, s: &State, sweep: &Sweep) -> bool {
-    if !settings::auto_cleanup_blank_sessions(s) {
-        return false;
-    }
     let entry = &ui.entries[index];
     if entry.project.as_ref().map(|p| p.id.as_str()) != Some(sweep.project.id.as_str()) {
         return false;
@@ -338,6 +335,16 @@ pub(super) fn poll(s: &mut State, ui: &mut Ui, _tx: &mut Tx) -> bool {
         };
         if !sweep_current(ui, index, s, &sweep) {
             continue;
+        }
+        if !settings::auto_cleanup_blank_sessions(s) {
+            if sweep
+                .in_flight
+                .as_ref()
+                .is_none_or(|active| active.step != Step::Dispatch)
+            {
+                continue;
+            }
+            sweep.candidates.clear();
         }
 
         if let Some(in_flight) = sweep.in_flight.as_mut()
@@ -807,6 +814,62 @@ mod tests {
                 .blank_cleanup
                 .active()
         );
+    }
+
+    #[test]
+    fn projects_disable_cleanup_retains_dispatched_delete() {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        s.workspace = Some(workspace::Ui::new());
+        workspace::connected(&mut s);
+        let project = Project {
+            id: "ws1".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+        l.project = Some(project.clone());
+        l.sessions = vec![Session {
+            id: "ses_del".into(),
+            title: "Blank".into(),
+        }];
+        workspace::opened(&mut s, &project);
+        crate::settings::fixture_config_doc(
+            &mut s,
+            json!({"settings":{"autoCleanupBlankSessions":true}}),
+        );
+        schedule(&mut s, "ses_new");
+        let (done, reply) = bounded(1);
+        let (cancel, _cancelled) = bounded(1);
+        let sweep = s.workspace.as_mut().unwrap().entries[0]
+            .blank_cleanup
+            .sweep
+            .as_mut()
+            .unwrap();
+        let session_id = sweep.candidates.pop_front().unwrap();
+        sweep.in_flight = Some(InFlight {
+            session_id,
+            step: Step::Dispatch,
+            aborted: false,
+            cancel: Some(cancel),
+            reply,
+        });
+        assert!(is_deleting_session(&s, "ws1", "ses_del"));
+        crate::settings::fixture_config_doc(
+            &mut s,
+            json!({"settings":{"autoCleanupBlankSessions":false}}),
+        );
+        let mut tx = Tx::default();
+        let mut ui = s.workspace.take().unwrap();
+        poll(&mut s, &mut ui, &mut tx);
+        s.workspace = Some(ui);
+        assert!(is_deleting_session(&s, "ws1", "ses_del"));
+        done.try_send(Ok(true)).unwrap();
+        let mut ui = s.workspace.take().unwrap();
+        poll(&mut s, &mut ui, &mut tx);
+        assert!(s.screen.launcher().unwrap().sessions.is_empty());
+        assert!(!ui.entries[0].blank_cleanup.active());
     }
 
     #[test]

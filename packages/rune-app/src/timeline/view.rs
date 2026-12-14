@@ -567,7 +567,6 @@ pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: E
 fn retry_outline(s: &mut State, _: &mut rune::Tx) {
     let owner = super::owner(s);
     owner.outline_error = false;
-    owner.projection_error = false;
     owner.refresh = true;
     (s.wake)();
 }

@@ -883,10 +883,26 @@ fn message_header_focused_recognizes_speak_and_menu_trigger_keys() {
 
     let mut rt = Runtime::new(
         crate::init(),
-        |_, _| {
-            rune::col()
-                .child(rune::el().key("speak-message-m1").focusable(true))
-                .child(rune::el().key("message-actions-m1:trigger").focusable(true))
+        |s, _| {
+            use rune_theme_codenomad::action_menu::{MenuTrigger, trigger_view};
+
+            let speak = transcript::speak_action::<State>("Speak", false, false, false, |_, _| {});
+            let more = trigger_view::<State>(
+                MenuTrigger::compact("More"),
+                false,
+                "message-actions-m1:trigger",
+                "message-actions-m1:menu",
+                None,
+                None,
+                |_, _, _| false,
+            );
+            transcript::message_header(
+                false,
+                "Assistant",
+                None,
+                vec![speak.key("speak-message-m1"), more],
+                message_header_focused(s, "m1"),
+            )
         },
         (320.0, 120.0),
         Env::new(true, 1.0),

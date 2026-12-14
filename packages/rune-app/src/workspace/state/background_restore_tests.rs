@@ -42,6 +42,162 @@ fn tab_description(rt: &rune::Runtime<State>, tab_key: &str) -> Option<String> {
 }
 
 #[test]
+fn background_restored_saved_tab_renames_on_its_own_server_without_activation() {
+    use crate::{
+        files::test_http::{Http, wait},
+        launcher::{Launcher, saved_server},
+    };
+    use codenomad_client::settings::servers::{RemoteServerProfile, admit_profile};
+
+    platform::block_on(async {
+        let http = Http::new().await;
+        let host = http.backend.clone();
+        let profile: RemoteServerProfile = serde_json::from_value(json!({
+            "id":"studio", "name":"Studio", "baseUrl":"https://studio.example"
+        }))
+        .unwrap();
+        let admit = tokio::spawn(async move {
+            let request = http.accept().await;
+            assert!(
+                request
+                    .header
+                    .starts_with("GET /api/backends/studio/api/meta ")
+            );
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nX-CodeNomad-Backend-Authority: {}\r\nConnection: close\r\n\r\n",
+                "a".repeat(43)
+            );
+            request
+                .send(&headers, br#"{"apiContract":1,"serverId":"srv-restore"}"#)
+                .await;
+            http
+        });
+        let remote = admit_profile(&host, &profile).await.unwrap();
+        let http = admit.await.unwrap();
+        let mut ui = Ui::new();
+        let saved = |path: &str, profile: &str, server: &str| {
+            Tab::Workspace(Workspace {
+                backend_id: Some(profile.into()),
+                server_id: Some(server.into()),
+                ..saved_workspace(path, None)
+            })
+        };
+        ui.fixture_hydrate(Snapshot {
+            tabs: vec![
+                saved("/first", "studio", "srv-restore"),
+                saved("/second", "studio", "srv-restore"),
+                Tab::Blank,
+                saved("/wrong-profile", "other", "srv-restore"),
+                saved("/wrong-server", "studio", "other"),
+            ],
+            active: Some(0),
+            revision: 1,
+            saved_at: 1,
+            panel_widths: [None, None],
+            file_wrap: None,
+        });
+        ui.fixture_ready();
+        let mut l = Launcher::fixture();
+        l.openings = ui.openings.clone();
+        l.connection = Some(host.clone());
+        l.server_id = Some("home".into());
+        saved_server::activate(
+            &mut l,
+            Some(saved_server::Selection::fixture_connected(
+                profile,
+                remote.clone(),
+                "srv-restore".into(),
+            )),
+        );
+        let mut s = init();
+        s.screen = crate::Screen::Launcher(Box::new(l));
+        let mut tx = Tx::default();
+        background_restore::poll(&mut s, &mut ui, &mut tx);
+        assert!(ui.entries[1].background_restore.is_some());
+        assert!(
+            ui.entries[3..]
+                .iter()
+                .all(|e| e.background_restore.is_none())
+        );
+        // Switching home cancels the catalogue watch. Hold its requests separately
+        // so their cancellation cannot race a fixture reply.
+        let mut watches = Vec::new();
+        let mut next = async || loop {
+            let request = http.accept().await;
+            let line = request.header.lines().next().unwrap();
+            if line.contains("/api/events") || line.contains("/api/meta ") {
+                watches.push(request);
+            } else if line.contains("/creation/release ") {
+                request.reply(204, json!({})).await;
+            } else {
+                break request;
+            }
+        };
+        let open = next().await;
+        assert!(
+            open.header
+                .starts_with("POST /api/backends/studio/api/workspaces ")
+        );
+        assert_eq!(open.body["path"], "/second");
+        let receipt = json!({"id":"ws-second","path":"/second","requestId":open.body["requestId"],"location":{"directory":"/second"}});
+        open.reply(201, receipt).await;
+        wait(async {
+            while !background_restore::poll(&mut s, &mut ui, &mut tx) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(ui.entries[1].background_only);
+        assert_eq!(ui.entries[1].last_selected, 0);
+        s.workspace = Some(ui);
+        select(&mut s, "tab-2", &mut tx);
+        let current = s.screen.launcher().unwrap().connection.as_ref().unwrap();
+        assert!(current.client.same_connection(&host.client));
+        let entry = &s.workspace.as_ref().unwrap().entries[1];
+        assert!(
+            entry
+                .binding
+                .as_ref()
+                .unwrap()
+                .client
+                .same_connection(&remote.client)
+        );
+        assert!(!remote.client.attestation_revoked());
+        assert_eq!(remote.client.server_identity(), Some("srv-restore"));
+        assert!(rename_tab(&mut s, "tab-1", "Studio Two"));
+        crate::launcher::persist_tab_name(&mut s, "tab-1", Some("Studio Two"));
+        assert_eq!(tab_rename_seed(&s, "tab-1").as_deref(), Some("Studio Two"));
+        assert_eq!(s.workspace.as_ref().unwrap().entries[1].last_selected, 0);
+        let read = tokio::time::timeout(Duration::from_secs(3), next())
+            .await
+            .expect("missing remote rename");
+        assert!(
+            read.header
+                .starts_with("GET /api/backends/studio/api/storage/state/ui?authoritative=1 ")
+        );
+        read.send("HTTP/1.1 200 OK\r\nX-CodeNomad-Recent-Folders-Revision: before\r\nConnection: close\r\n\r\n",
+            br#"{"recentFolders":[{"path":"/second","lastAccessed":10},{"path":"/first"}]}"#).await;
+        let patch = next().await;
+        assert!(
+            patch
+                .header
+                .starts_with("PATCH /api/backends/studio/api/storage/state/ui ")
+        );
+        assert!(
+            patch
+                .header
+                .contains("x-codenomad-recent-folders-revision: before")
+        );
+        assert_eq!(
+            patch.body,
+            json!({"recentFolders":[{"path":"/second","lastAccessed":10,"projectName":"Studio Two"},{"path":"/first"}]})
+        );
+        let saved = patch.body.clone();
+        patch.reply(200, saved).await;
+    });
+}
+
+#[test]
 fn restored_inactive_tabs_have_no_unavailable_dot_hydrate_activity_and_pending_and_reuse_project() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -478,4 +634,56 @@ fn apply_pending_snapshot_fences_newer_sse_and_settled_requests_while_pruning_st
     assert_eq!(tracker.row_status("ses_settled", 3.0, false), None);
     // Stale pre-snapshot pending items absent from the complete snapshot are pruned.
     assert_eq!(tracker.row_status("ses_old", 3.0, false), None);
+}
+
+#[test]
+fn shell_restore_deleted_session_rejects_late_pending_form() {
+    let mut tracker = Tracker::default();
+    let started = codenomad_client::stream::pending_observation();
+    tracker.remove("ses_deleted");
+    let snapshot = FormsSnapshot::complete(vec![Form {
+        id: "form_old".into(),
+        title: "Question".into(),
+        fields: Vec::new(),
+        tool: None,
+        infer_websearch: false,
+        owner: FormOwner::OtherSession("ses_deleted".into()),
+    }]);
+    tracker.apply_pending_snapshot(&snapshot, started, 2.0, false);
+    assert_eq!(tracker.row_status("ses_deleted", 2.0, false), None);
+    assert!(!tracker.any_needs_input());
+}
+
+#[test]
+fn shell_restore_partial_scan_retires_only_covered_forms() {
+    let mut tracker = Tracker::default();
+    for (sid, fid, dir) in [
+        ("ses_ok", "form_ok", "/ok"),
+        ("ses_bad", "form_bad", "/broken"),
+    ] {
+        tracker.observe_form_created(sid, fid.into(), None, 1.0, false);
+        tracker.record_request_dir(true, fid, dir);
+    }
+    let started = codenomad_client::stream::pending_observation();
+    tracker.observe_form_created("ses_new", "form_new".into(), None, 1.5, false);
+    tracker.record_request_dir(true, "form_new", "/ok");
+    tracker.stamp_pending_hint(
+        true,
+        "ses_new",
+        "form_new",
+        codenomad_client::stream::pending_observation(),
+    );
+    let mut snapshot = FormsSnapshot::complete(Vec::new());
+    snapshot.global_complete = false;
+    snapshot.scanned_global_directories = vec!["/ok".into()];
+    snapshot.attempted_global_directories = vec!["/ok".into(), "/broken".into()];
+    snapshot.external_permissions_known = true;
+    tracker.apply_pending_snapshot(&snapshot, started, 2.0, false);
+    for sid in ["ses_bad", "ses_new"] {
+        assert_eq!(
+            tracker.row_status(sid, 2.0, false),
+            Some(SessionRowStatus::NeedsInput)
+        );
+    }
+    assert_eq!(tracker.row_status("ses_ok", 2.0, false), None);
 }

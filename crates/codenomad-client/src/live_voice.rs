@@ -72,7 +72,15 @@ pub struct LiveVoiceContext {
 
 impl LiveVoiceContext {
     pub fn to_json(&self) -> Value {
-        let clip = |s: &str| -> String { s.chars().take(256).collect() };
+        let clip = |s: &str| -> String {
+            let mut units = 0;
+            s.chars()
+                .take_while(|ch| {
+                    units += ch.len_utf16();
+                    units <= 256
+                })
+                .collect()
+        };
         json!({
             "project": clip(&self.project),
             "branch": clip(&self.branch),
@@ -1064,6 +1072,21 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[test]
+    fn audit_prefs_live_start_clips_title_to_gateway_utf16_budget() {
+        let context = LiveVoiceContext {
+            project: "demo".into(),
+            branch: format!("{}🚀!", "b".repeat(255)),
+            worktree: String::new(),
+            title: format!("{}🚀!", "a".repeat(254)),
+            status: "idle",
+        };
+        let wire = LiveVoiceClientMessage::Start { context }.to_json_string();
+        let start: Value = serde_json::from_str(&wire).unwrap();
+        assert_eq!(start["context"]["title"], format!("{}🚀", "a".repeat(254)));
+        assert_eq!(start["context"]["branch"], "b".repeat(255));
+    }
 
     #[test]
     fn rfc6455_accept_key_matches_spec_vector() {

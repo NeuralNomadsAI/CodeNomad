@@ -26,22 +26,24 @@ pub(super) fn view(
             layers,
             |s: &mut Window| &mut *s.general,
         ))
-        .child(super::super::memory::view(
-            prefs,
-            &s.memory_help,
-            layers,
-            |s: &mut Window, desired| {
-                super::super::memory::action(&mut s.shared.borrow_mut(), desired)
-            },
-            |s: &mut Window| {
-                (s.section == Section::General && s.confirm_close.is_none() && !s.closing)
-                    .then_some(&mut s.memory_help)
-            },
-            |s: &mut Window, edit| s.memory_editor.open(edit),
-            |s: &mut Window, action| {
-                super::super::memory::review_action(&mut s.shared.borrow_mut(), action);
-            },
-        ))
+        .children(prefs.memory.visible.then(|| {
+            super::super::memory::view(
+                prefs,
+                &s.memory_help,
+                layers,
+                |s: &mut Window, desired| {
+                    super::super::memory::action(&mut s.shared.borrow_mut(), desired)
+                },
+                |s: &mut Window| {
+                    (s.section == Section::General && s.confirm_close.is_none() && !s.closing)
+                        .then_some(&mut s.memory_help)
+                },
+                |s: &mut Window, edit| s.memory_editor.open(edit),
+                |s: &mut Window, action| {
+                    super::super::memory::review_action(&mut s.shared.borrow_mut(), action);
+                },
+            )
+        }))
         .child(super::super::startup_state::view(
             &s.shared,
             s.general.startup_help,

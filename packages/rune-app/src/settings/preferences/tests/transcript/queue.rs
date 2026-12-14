@@ -2,6 +2,110 @@ use super::super::*;
 use crate::settings::transcript_preset;
 
 #[test]
+fn audit_prefs_quick_thinking_toggles_the_effective_expansion() {
+    use crate::settings::quick_preferences::QuickPreference;
+    let root = crate::init();
+    root.settings.shared.borrow_mut().fixture_config(
+        "http://127.0.0.1:9/",
+        json!({"showThinkingBlocks":true, "toolCallExpansionDefaults":{"thinking":"expanded"}}),
+    );
+    let thinking = |pending| {
+        root.settings
+            .shared
+            .borrow()
+            .transcript_mode(Row::Thinking, pending)
+    };
+    assert_eq!(thinking(false), "expanded");
+    QuickPreference::ThinkingView.apply(&root);
+    assert_eq!(thinking(true), "collapsed");
+}
+
+#[test]
+fn audit_prefs_custom_restore_requires_the_saved_rows_on_readback() {
+    retry_custom_restore(false);
+}
+
+#[test]
+fn audit_prefs_custom_restore_keeps_the_original_target_when_the_backup_changes() {
+    retry_custom_restore(true);
+}
+
+fn retry_custom_restore(replace_backup: bool) {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture_atomic().await;
+        let mut saved = transcript_preset::patch("balanced");
+        let mut target = transcript_preset::custom_snapshot(&saved);
+        target["toolInputsVisibility"] = json!("hidden");
+        saved["transcriptCustomPreset"] = target.clone();
+        prefs.fixture_transcript(saved.clone());
+        prefs.set_transcript(None, "custom");
+        let restore = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(restore.body, json!({"settings":target}));
+        restore.reply(503, json!({})).await;
+        // A different client customized Diagnostics without applying our Inputs change.
+        saved["diagnosticsExpansion"] = json!("hidden");
+        if replace_backup {
+            saved = transcript_preset::custom_snapshot(&saved);
+            saved["transcriptCustomPreset"] = saved.clone();
+        }
+        request(&listener)
+            .await
+            .reply(200, json!({"settings":saved}))
+            .await;
+        wait_until(|| {
+            prefs.poll();
+            prefs.transcript_mode(Row::Diagnostics, false) == "hidden"
+        })
+        .await;
+        assert_eq!(prefs.transcript_mode(Row::Inputs, false), "collapsed");
+        assert_eq!(
+            prefs.transcript_error(),
+            Some("settings.preferenceSaveFailed")
+        );
+
+        prefs.retry_transcript();
+        let read = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(
+            read.first,
+            "GET /api/storage/config/ui?authoritative=1 HTTP/1.1"
+        );
+        read.reply(200, json!({"settings":saved})).await;
+        let retry = poll_next_request(&mut prefs, &listener).await;
+        assert!(retry.first.starts_with("PATCH "));
+        assert_eq!(retry.body, json!({"settings":target}));
+        target["transcriptCustomPreset"] = saved["transcriptCustomPreset"].clone();
+        retry.reply(200, json!({"settings":target})).await;
+        wait_until(|| {
+            prefs.poll();
+            prefs.transcript_mode(Row::Inputs, false) == "hidden"
+        })
+        .await;
+        assert_eq!(prefs.transcript_error(), None);
+    });
+}
+
+#[test]
+fn audit_prefs_ba87_rapid_everything_then_custom_only_sends_the_next_edit() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture_atomic().await;
+        let mut active = transcript_preset::custom_snapshot(&transcript_preset::patch("balanced"));
+        active["transcriptCustomPreset"] =
+            transcript_preset::custom_snapshot(&transcript_preset::patch("everything"));
+        prefs.fixture_transcript(active);
+        prefs.set_transcript(None, "everything");
+        assert_eq!(prefs.transcript_mode(Row::Thinking, true), "expanded");
+        prefs.set_transcript(None, "custom");
+        assert_eq!(prefs.transcript_mode(Row::Thinking, true), "hidden");
+        prefs.set_transcript(Some(Row::Diagnostics), "hidden");
+        let edit = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(
+            edit.body,
+            json!({"settings":{"diagnosticsExpansion":"hidden"}})
+        );
+    });
+}
+
+#[test]
 fn sweeping_filter_rows_shows_preview_then_sends_one_patch_on_release() {
     use rune::{Env, Runtime};
     platform::block_on(async {

@@ -1,6 +1,180 @@
 use super::*;
 
 #[test]
+fn convergence_review_window_receipt_cap_leaves_room_for_deferred_closed_draft() {
+    use crate::workspace::{MAX_DRAFTS, NO_SESSION_DRAFT_ID, SavedPrompt, decode, encode_for_save};
+
+    let receipt = |index: usize| SavedPrompt {
+        id: format!("msg_{index:02}"),
+        draft_fingerprint: None,
+    };
+    let mut open = closed("ses_current", "current draft");
+    open.view
+        .pending_prompts
+        .insert("ses_current".into(), receipt(0));
+    let mut archive = closed("ses_01", "archived draft");
+    archive.occurrence = 1;
+    archive
+        .drafts
+        .insert("ses_gone".into(), "older unsent".into());
+    for i in 1..=MAX_DRAFTS {
+        archive
+            .view
+            .pending_prompts
+            .insert(format!("ses_{i:02}"), receipt(i));
+    }
+    let mut ui = Ui::new();
+    ui.entries[0] = entry("tab-0".into(), Tab::Workspace(open));
+    ui.fixture_push_closed(archive, false);
+    let deferred = closed("ses_gone", "unsent");
+    ui.closed_pending_deleted
+        .push((ProjectScope::from_workspace(&deferred), "ses_gone".into()));
+    ui.fixture_push_closed(deferred, false);
+
+    let (bytes, partial) = encode_for_save(&ui.snapshot()).unwrap();
+    assert!(!partial);
+    let restored = decode(&bytes).unwrap();
+    let [Tab::Workspace(open), Tab::Workspace(archive)] = restored.tabs.as_slice() else {
+        panic!("expected open tab and archive")
+    };
+    assert_eq!(open.view.pending_prompts["ses_current"].id, "msg_00");
+    assert_eq!(archive.view.pending_prompts.len(), MAX_DRAFTS - 1);
+    assert!(!archive.view.pending_prompts.contains_key("ses_01"));
+    assert_eq!(archive.drafts["ses_01"], "archived draft");
+    assert_eq!(
+        open.drafts.get(NO_SESSION_DRAFT_ID).map(String::as_str),
+        Some("unsent")
+    );
+    assert_eq!(archive.drafts["ses_gone"], "older unsent");
+    let mut copies: Vec<_> = [open, archive]
+        .into_iter()
+        .flat_map(|w| w.drafts.values().map(String::as_str))
+        .collect();
+    copies.sort_unstable();
+    assert_eq!(
+        copies,
+        ["archived draft", "current draft", "older unsent", "unsent"]
+    );
+}
+
+#[test]
+fn convergence_evicted_archive_still_needs_a_deferred_draft_slot() {
+    use crate::workspace::{MAX_SAVED_ARCHIVES, decode, encode_for_save};
+
+    let mut ui = Ui::new();
+    ui.entries[0] = entry(
+        "tab-0".into(),
+        Tab::Workspace(closed("ses_current", "current")),
+    );
+    let mut oldest = closed("ses_gone", "unsent");
+    oldest.view.archived_for_prompt_receipts = true;
+    ui.closed_pending_deleted
+        .push((ProjectScope::from_workspace(&oldest), "ses_gone".into()));
+    ui.fixture_push_closed(oldest, false);
+    for i in 0..MAX_SAVED_ARCHIVES {
+        let mut newer = closed("ses_other", "other");
+        newer.folder = format!("/other-{i}");
+        newer.view.archived_for_prompt_receipts = true;
+        ui.fixture_push_closed(newer, false);
+    }
+
+    let (bytes, partial) = encode_for_save(&ui.snapshot()).unwrap();
+    assert!(partial);
+    let restored = decode(&bytes).unwrap();
+    assert_eq!(restored.tabs.len(), 1 + MAX_SAVED_ARCHIVES);
+    assert!(
+        matches!(&restored.tabs[0], Tab::Workspace(w) if w.drafts.values().any(|text| text == "unsent"))
+    );
+}
+
+fn near_limit_with_expansion() -> Ui {
+    use crate::workspace::{MAX_DRAFT, MAX_STRINGS, SavedPrompt, snapshot_string_units};
+
+    let mut a = closed("ses_current", "draft");
+    for id in ["one", "two", "pad"] {
+        a.drafts.insert(id.into(), "x".repeat(MAX_DRAFT));
+    }
+    let mut b = closed("ses_sent", "unconfirmed");
+    b.occurrence = 1;
+    b.view.pending_prompts.insert(
+        "ses_sent".into(),
+        SavedPrompt {
+            id: "msg_sent".into(),
+            draft_fingerprint: None,
+        },
+    );
+    let mut ui = Ui::new();
+    ui.ready = true;
+    ui.entries = vec![
+        entry("tab-0".into(), Tab::Workspace(a)),
+        entry("tab-1".into(), Tab::Workspace(b)),
+    ];
+    let excess = snapshot_string_units(&ui.snapshot()).unwrap() - MAX_STRINGS;
+    let Tab::Workspace(a) = &mut ui.entries[0].saved else {
+        unreachable!()
+    };
+    // Leave 35 units for drafts, of which the optional branch would consume 25.
+    a.drafts
+        .get_mut("pad")
+        .unwrap()
+        .truncate(MAX_DRAFT - excess - 35);
+    a.view.expanded_session_ids.insert("p".repeat(25));
+    ui
+}
+
+#[test]
+fn expansion_budget_preserves_both_deferred_drafts_and_receipt() {
+    let mut ui = near_limit_with_expansion();
+    let mut newer = closed("ses_s", "abcdefghij");
+    newer.attachment_drafts.insert("ses_s".into());
+    ui.closed_pending_deleted
+        .push((ProjectScope::from_workspace(&newer), "ses_s".into()));
+    ui.fixture_push_closed(closed("ses_s", "0123456789"), false);
+    ui.fixture_push_closed(newer, false);
+
+    let (bytes, partial) = crate::workspace::encode_for_save(&ui.snapshot()).unwrap();
+    assert!(!partial);
+    let restored = crate::workspace::decode(&bytes).unwrap();
+    let [Tab::Workspace(a), Tab::Workspace(b)] = restored.tabs.as_slice() else {
+        panic!("expected both tabs")
+    };
+    assert_eq!(b.view.pending_prompts["ses_sent"].id, "msg_sent");
+    // Both session slots fit exactly (20 + 15); a new-conversation slot would not.
+    let mut bundles = [a, b].map(|w| {
+        (
+            w.drafts.get("ses_s").map(String::as_str),
+            w.attachment_drafts.contains("ses_s"),
+        )
+    });
+    bundles.sort_unstable();
+    assert_eq!(
+        bundles,
+        [(Some("0123456789"), false), (Some("abcdefghij"), true)]
+    );
+}
+
+#[test]
+fn expansion_budget_allows_attachment_only_when_the_draft_fits() {
+    let mut s = init();
+    s.workspace = Some(near_limit_with_expansion());
+    s.draft = TextEdit::new("draft");
+    assert!(
+        s.composer
+            .draft
+            .attach(crate::composer::draft::Attachment::Project {
+                name: "report.txt".into(),
+                path: "./report.txt".into(),
+                uri: "file:///fixture/report.txt".into(),
+                directory: false,
+            })
+    );
+    // The attachment marker costs 11 units, one more than remains with expansion.
+    assert!(attachment_draft_admissible(&s));
+    s.draft = TextEdit::new("x".repeat(30));
+    assert!(!attachment_draft_admissible(&s));
+}
+
+#[test]
 fn fallback_packing_respects_tab_quotas_and_global_string_budget() {
     use crate::workspace::NO_SESSION_DRAFT_ID;
 

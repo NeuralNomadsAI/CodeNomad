@@ -108,6 +108,7 @@ pub(crate) fn any_editor_composing(s: &State) -> bool {
         || s.screen.launcher().is_some_and(|l| {
             l.address.is_composing()
                 || l.password.is_composing()
+                || l.server_add.input.is_composing()
                 || l.title.is_composing()
                 || l.search.is_composing()
                 || l.recent_query.is_composing()

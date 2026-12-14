@@ -1,7 +1,10 @@
 use super::{CatalogJob, Job, PendingJob, Result};
 #[cfg(test)]
 use crate::agent_api::Snapshot;
-use crate::{agent_api::Action, backend::Backend};
+use crate::{
+    agent_api::{Action, FormOwner},
+    backend::Backend,
+};
 use codenomad_client::{Receiver, Sender, bounded};
 
 pub struct Handle {
@@ -118,6 +121,39 @@ pub fn start(backend: Backend, wake: rune::Waker) -> Handle {
     start_with_catalog(backend, wake, None)
 }
 
+async fn form_read(
+    backend: &Backend,
+    owner: &FormOwner,
+    generation: u64,
+    mutation: bool,
+) -> Result {
+    let snapshot = match backend.form_owner_read(owner).await {
+        Some(Ok(snapshot)) => Some(snapshot),
+        Some(Err(_)) => {
+            return Result::FormOwnerDeparture {
+                session: owner.session_id(&backend.session).into(),
+                generation,
+                mutation,
+            };
+        }
+        None => None,
+    };
+    if mutation {
+        Result::ActFormSnapshot(snapshot, generation)
+    } else {
+        Result::FormOwnerReconcile(snapshot, generation)
+    }
+}
+
+async fn after_form_failure(backend: &Backend, action: &Action, generation: u64) -> Result {
+    match action {
+        Action::Answer(_, _, _, owner) | Action::Cancel(_, owner) => {
+            form_read(backend, owner, generation, true).await
+        }
+        _ => Result::ActFormSnapshot(None, generation),
+    }
+}
+
 pub(super) fn start_with_catalog(
     backend: Backend,
     wake: rune::Waker,
@@ -168,7 +204,7 @@ pub(super) fn start_with_catalog(
                     });
                 }
                 PendingJob::Read(generation) => {
-                    if o.send(Result::Permissions(
+                    if o.send(Result::PermissionRead(
                         b.permissions_snapshot().await,
                         generation,
                     ))
@@ -181,8 +217,8 @@ pub(super) fn start_with_catalog(
                 }
                 PendingJob::ReadSession(target_session, generation) => {
                     let own_snapshot = b.permissions_snapshot().await;
-                    let target_snapshot = b.permissions_snapshot_for(&target_session).await;
-                    if o.send(Result::ExternalSessionPermissions(
+                    let target_snapshot = b.permission_owner_read(&target_session).await;
+                    if o.send(Result::PermissionOwnerRead(
                         target_session,
                         own_snapshot,
                         target_snapshot,
@@ -214,12 +250,12 @@ pub(super) fn start_with_catalog(
             let own_snapshot = b.permissions_snapshot().await;
             let external = match external_target {
                 Some((id, target_session)) => {
-                    let target_snapshot = b.permissions_snapshot_for(&target_session).await;
+                    let target_snapshot = b.permission_owner_read(&target_session).await;
                     Some((id, target_session, target_snapshot))
                 }
                 None => None,
             };
-            if o.send(Result::ActPermission(
+            if o.send(Result::PermissionReply(
                 ok,
                 external,
                 own_snapshot,
@@ -270,12 +306,9 @@ pub(super) fn start_with_catalog(
                     w();
                 }
                 PendingJob::ReconcileFormOwner(owner, generation) => {
-                    if o.send(Result::FormOwnerReconcile(
-                        b.reconcile_form_owner(&owner).await,
-                        generation,
-                    ))
-                    .await
-                    .is_err()
+                    if o.send(form_read(&b, &owner, generation, false).await)
+                        .await
+                        .is_err()
                     {
                         break;
                     }
@@ -292,8 +325,7 @@ pub(super) fn start_with_catalog(
                     }
                     w();
                     if !ok {
-                        let snapshot = b.reconcile_form_owner_snapshot(&action).await;
-                        if o.send(Result::ActFormSnapshot(snapshot, generation))
+                        if o.send(after_form_failure(&b, &action, generation).await)
                             .await
                             .is_err()
                         {
@@ -323,8 +355,7 @@ pub(super) fn start_with_catalog(
             }
             w();
             if !ok {
-                let snapshot = b.reconcile_form_owner_snapshot(&action).await;
-                if o.send(Result::ActFormSnapshot(snapshot, generation))
+                if o.send(after_form_failure(&b, &action, generation).await)
                     .await
                     .is_err()
                 {

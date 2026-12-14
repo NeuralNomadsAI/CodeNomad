@@ -118,7 +118,7 @@ pub async fn patch_mission_preferences_checked(
         status if !status.is_success() => return Some(MissionPatchOutcome::Failed),
         _ => {}
     }
-    Some(match read_json(response).await {
+    Some(match super::Owner::Config.read_document(response).await {
         Ok(value) if confirms_patch(&value, &patch_settings) => MissionPatchOutcome::Applied(value),
         _ => MissionPatchOutcome::Failed,
     })

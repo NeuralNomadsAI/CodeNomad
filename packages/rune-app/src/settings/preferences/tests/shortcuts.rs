@@ -2,6 +2,26 @@ use super::{fixture, request, wait_until};
 use crate::{platform, settings::shortcuts::FILE_SAVE};
 use serde_json::{Value, json};
 
+#[cfg(not(mobile))]
+#[test]
+fn audit_prefs_shortcuts_offer_retry_after_config_refresh_fails() {
+    use crate::settings::view;
+    use std::{cell::RefCell, rc::Rc};
+    let (_listener, mut prefs) = platform::block_on(fixture());
+    prefs.fixture_config_read_failed(true);
+    let window = view::Window::new(Rc::new(RefCell::new(prefs)), Default::default());
+    let mut rt = rune::Runtime::new(window, view::view, (1050.0, 760.0), rune::Env::default());
+    rt.frame(0.0);
+    let (x, y) = rt.find("settings-hotkeys").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(rt.find("hotkey-filter").is_some());
+    let retry =
+        crate::strings::with_locale("en", || crate::strings::t("sessionList.loadError.retry"));
+    assert!(rt.accessibility_json().to_string().contains(retry));
+}
+
 #[test]
 fn save_shortcut_updates_only_its_host_config_entry() {
     platform::block_on(async {

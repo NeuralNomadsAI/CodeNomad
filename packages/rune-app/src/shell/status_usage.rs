@@ -343,6 +343,34 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn debug_shell_status_s7_token_sharing_shows_chatgpt_usage_link() {
+        use rune_theme_codenomad::layout;
+        let mut s = crate::init();
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let usage = serde_json::from_value(serde_json::json!({
+            "requestedProviderId":"openai", "providerName":"Codex",
+            "supported":true, "configured":true, "ok":false, "windows":{},
+            "unavailableReason":"openai-token-sharing-unsupported",
+            "unavailableAction":"chatgpt-usage"
+        }))
+        .unwrap();
+        s.status_usage.set_test_state(backend, true, Some(usage));
+        crate::strings::with_locale("en", || {
+            let mut rt = rune::Runtime::new(
+                s,
+                |s, cx| layout::render(cx, |_| section(s).unwrap_or_else(rune::col)),
+                (360.0, 420.0),
+                rune::Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            let tree = rt.accessibility_json().to_string();
+            assert!(tree.contains(t("providerUsage.viewChatGPTUsage")), "{tree}");
+            assert!(rt.elements().iter().any(|e| e.role == "link"));
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn usage_reads_the_attached_backend_and_encodes_the_selected_model() {
         use crate::files::test_http::{Http, wait};
         use serde_json::json;

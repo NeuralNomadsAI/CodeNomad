@@ -108,7 +108,8 @@ impl Ui {
                     id,
                     &clear_authorities,
                 );
-                let mut placed = 0usize;
+                // Archived bundles also consume a slot in the projection order.
+                resynced_projected.push((scope.clone(), id.clone(), pending_tabs.len()));
                 if bundles.is_empty() {
                     if explicitly_cleared {
                         for &idx in &pending_tabs {
@@ -149,10 +150,8 @@ impl Ui {
                                 prov.derived_from.entry(id.clone()).or_insert(copy);
                             }
                         }
-                        placed += 1;
                     }
                 }
-                resynced_projected.push((scope.clone(), id.clone(), placed));
             }
         }
         // The live projection is useful before binding, but the archive already
@@ -357,9 +356,29 @@ impl Ui {
             tabs,
             active,
         };
-        // If any persisted "" clear tombstone would trigger budget shedding (MAX_DRAFTS,
-        // MAX_STRINGS, or MAX_BYTES), replace tombstones by directly pruning their targeted
-        // sibling copies so shedding can never drop the tombstone while keeping the stale copy.
+        // Budget deferred drafts and clear markers before optional open branches.
+        let mut expansions = Vec::new();
+        if !self.closed_pending_deleted.is_empty() || !emitted_tombstones.is_empty() {
+            for (index, tab) in snap.tabs.iter_mut().enumerate() {
+                if let Tab::Workspace(saved) = tab
+                    && !saved.view.expanded_session_ids.is_empty()
+                {
+                    expansions.push((index, std::mem::take(&mut saved.view.expanded_session_ids)));
+                }
+            }
+        }
+        snap.tabs.extend(
+            self.closed
+                .iter()
+                .filter(|saved| saved.persist_closed_drafts())
+                .map(|saved| {
+                    let mut saved = saved.clone();
+                    saved.view.archived_for_prompt_receipts = true;
+                    saved.view.expanded_session_ids.clear();
+                    Tab::Workspace(saved)
+                }),
+        );
+        // Account for archives and reclaim stale copies before allocating deferred drafts.
         if !emitted_tombstones.is_empty() && super::super::encode(&snap).is_err() {
             for (clear_idx, id, targeted) in emitted_tombstones {
                 if let Tab::Workspace(current) = &mut snap.tabs[clear_idx]
@@ -377,16 +396,11 @@ impl Ui {
             }
         }
         pack_deferred_closed_drafts(self, &refs, &mut snap, &resynced_projected);
-        snap.tabs.extend(
-            self.closed
-                .iter()
-                .filter(|saved| saved.persist_closed_drafts())
-                .map(|saved| {
-                    let mut saved = saved.clone();
-                    saved.view.archived_for_prompt_receipts = true;
-                    Tab::Workspace(saved)
-                }),
-        );
+        for (index, ids) in expansions {
+            if let Tab::Workspace(saved) = &mut snap.tabs[index] {
+                saved.view.expanded_session_ids = ids;
+            }
+        }
         snap
     }
 }

@@ -220,7 +220,7 @@ export async function runAndroidNativeServe({
     for(const end=Date.now()+startupTimeoutMs;!origin&&!stopRequested;){
       if(spawnError)throw new Error(`Owned Rust server spawn failed: ${spawnError.message}`,{cause:spawnError})
       assert(server.exitCode===null&&server.signalCode===null&&Date.now()<end,`Owned Rust startup failed: ${log}`)
-      origin=stdoutLog.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
+      origin=stdoutLog.match(/http:\/\/127\.0\.0\.1:\d+(?=\r?\n)/)?.[0]
       if(!origin)await delay(50,undefined,{signal:abort.signal}).catch(()=>{})
     }
     if(stopRequested)return
@@ -255,9 +255,12 @@ export async function runAndroidNativeServe({
     const stop=path.join(profile,'stop')
     const info={origin,port:serverPort,password,profile,stop}
     onReady(info)
-    for(const end=Date.now()+minutes*60000;!stopRequested&&Date.now()<end&&server.exitCode===null&&server.signalCode===null;){
+    for(const end=Date.now()+minutes*60000;!stopRequested&&Date.now()<end&&isAlive();){
       if(await access(stop).then(()=>true,()=>false))break
       await delay(pollIntervalMs,undefined,{signal:abort.signal}).catch(()=>{})
+    }
+    if(!stopRequested&&!isAlive()){
+      throw new Error(`Owned Rust server exited unexpectedly: ${server.signalCode??server.exitCode}`)
     }
     return info
   }finally{

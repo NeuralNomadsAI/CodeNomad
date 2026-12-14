@@ -129,19 +129,15 @@ impl TextDraft {
     }
 
     fn on_explicit_edit(&mut self) {
-        self.edited = true;
-        self.pinned = None;
+        self.edited = self.edit.text != self.baseline;
+        if self.pinned.is_some() {
+            self.pinned = Some(self.edit.text.clone());
+        }
     }
 
     fn pin_current(&mut self) {
         if self.pinned.is_none() {
             self.pinned = Some(self.edit.text.clone());
-        }
-    }
-
-    fn unpin_if_unedited(&mut self) {
-        if !self.edited && self.pinned.as_deref() == Some(self.edit.text.as_str()) {
-            self.pinned = None;
         }
     }
 
@@ -237,7 +233,7 @@ impl Drafts {
         if !js_trim(&key.edit.text).is_empty() {
             url.pin_current();
         } else {
-            url.unpin_if_unedited();
+            url.clear_implicit_pin();
         }
     }
 
@@ -348,16 +344,7 @@ impl Drafts {
 
     /// Reset only the draft fields that were actually submitted in `submitted` and have not
     /// changed locally since clicking Save; leave untouched/hidden drafts intact.
-    fn reconcile_confirmed_save(
-        &mut self,
-        submitted: &SubmittedDraft,
-        saved: &SpeechSettings,
-        capabilities_voice: Option<&str>,
-    ) {
-        let voice = capabilities_voice
-            .map(js_trim)
-            .filter(|v| !v.is_empty())
-            .unwrap_or(saved.tts_voice.as_str());
+    fn reconcile_confirmed_save(&mut self, submitted: &SubmittedDraft, saved: &SpeechSettings) {
         if submitted.playback_mode.is_some() && self.playback_mode == submitted.playback_mode {
             self.playback_mode = None;
         }
@@ -365,7 +352,7 @@ impl Drafts {
             self.tts_format = None;
         }
         if submitted.tts_voice.as_deref() == Some(self.tts_voice.edit.text.as_str()) {
-            self.tts_voice.reset(voice);
+            self.tts_voice.reset(&saved.tts_voice);
         }
         if submitted.separate_providers.is_some()
             && self.separate_providers == submitted.separate_providers
@@ -413,7 +400,7 @@ impl Drafts {
                 self.tts_model_dir.reset(&saved.tts.model);
             }
         }
-        self.sync_unedited(saved, capabilities_voice);
+        self.sync_unedited(saved, None);
     }
 
     fn key_write(key: &KeyDraft, url: &TextDraft) -> Option<SpeechKeyWrite> {
@@ -460,7 +447,6 @@ pub(super) enum TestInputPhase {
     Idle,
     Recording {
         started: bool,
-        use_hex: bool,
         handle: platform::speech::CaptureHandle,
     },
     Transcribing {
@@ -479,12 +465,7 @@ pub(super) enum TestPlaybackPhase {
     Idle,
     Generating {
         cancel: Sender<()>,
-        replies: Receiver<
-            Result<
-                codenomad_client::speech::SynthesizedAudio,
-                codenomad_client::speech::SpeechApiError,
-            >,
-        >,
+        replies: platform::speech::playback::Replies,
     },
     Playing(platform::speech::PlaybackHandle),
 }
@@ -553,11 +534,7 @@ impl Speech {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn stop_test_for_engine_change(&mut self, engine: device::DeviceEngine) -> bool {
-        if self.device.engine == engine
-            || self.device.selecting
-            || self.device.prepare_phase.is_some()
-            || (engine == device::DeviceEngine::Hex && !self.device.hex_ready)
-        {
+        if !self.device.can_select(engine) {
             return false;
         }
         self.stop_test_input();
@@ -591,6 +568,15 @@ impl Speech {
         }
     }
 
+    fn can_test_input(&self, prefs: &Preferences) -> bool {
+        prefs.can_retry()
+            && !prefs.is_transport_lost()
+            && platform::speech::microphone_available()
+            && self
+                .loaded_capabilities()
+                .is_some_and(|c| c.available && c.supports_stt && c.stt_configured)
+    }
+
     pub(super) fn toggle_test_input(&mut self, prefs: &Preferences) {
         match &mut self.test_input {
             TestInputPhase::Recording { handle, .. } => {
@@ -606,49 +592,21 @@ impl Speech {
         let Some(wake) = self.wake.clone() else {
             return;
         };
-        if !platform::speech::microphone_available() {
-            return;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let use_hex = {
-            if self.device.read_failed {
-                self.test_input_error = Some("promptInput.voiceInput.error.transcribe");
-                return;
-            }
-            if self.device.engine == device::DeviceEngine::Hex {
-                if !self.device.hex_ready {
-                    self.test_input_error = Some("voice.command.setupDictation");
-                    return;
-                }
-                true
-            } else {
-                false
-            }
-        };
-        #[cfg(target_arch = "wasm32")]
-        let use_hex = false;
-        if !use_hex && prefs.backend.is_none() {
+        if !self.can_test_input(prefs) {
             return;
         }
         self.stop_test_playback();
         self.test_input_result = None;
         self.test_input_error = None;
-        let (rate, max_bytes) = if use_hex {
-            (
-                platform::speech::HEX_PCM_RATE,
-                platform::speech::HEX_MAX_PCM_BYTES,
-            )
-        } else {
-            (
-                platform::speech::API_PCM_RATE,
-                platform::speech::API_MAX_PCM_BYTES,
-            )
-        };
-        match platform::speech::start_capture(rate, max_bytes, wake) {
+        // This explicit API test is independent of the composer's dictation engine.
+        match platform::speech::start_capture(
+            platform::speech::API_PCM_RATE,
+            platform::speech::API_MAX_PCM_BYTES,
+            wake,
+        ) {
             Ok(handle) => {
                 self.test_input = TestInputPhase::Recording {
                     started: false,
-                    use_hex,
                     handle,
                 };
             }
@@ -662,6 +620,8 @@ impl Speech {
     }
 
     pub(super) fn toggle_test_playback(&mut self, prefs: &Preferences, format: SpeechTtsFormat) {
+        use codenomad_client::settings::speech::{SpeechPlaybackSupport, speech_playback_support};
+
         if !matches!(self.test_playback, TestPlaybackPhase::Idle) {
             self.stop_test_playback();
             return;
@@ -677,55 +637,29 @@ impl Speech {
         }
         self.stop_test_input();
         self.test_playback_error = None;
-        let wire_format = if cfg!(all(unix, not(target_arch = "wasm32"))) {
-            SpeechTtsFormat::Wav
-        } else if cfg!(target_os = "windows")
-            && matches!(format, SpeechTtsFormat::Opus | SpeechTtsFormat::Aac)
-        {
-            SpeechTtsFormat::Wav
+        let selected = self
+            .drafts
+            .playback_mode
+            .unwrap_or_else(|| normalize_speech_settings(prefs.saved(Owner::Server)).playback_mode);
+        let mode = if self.loaded_capabilities().is_some_and(|caps| {
+            speech_playback_support(selected, format, caps) == SpeechPlaybackSupport::Available
+        }) {
+            selected
         } else {
-            format
+            SpeechPlaybackMode::Buffered
         };
         let sample_text = crate::strings::t("settings.speech.testPlayback.sample").to_owned();
-        let (cancel, cancelled) = bounded(1);
-        let (tx, rx) = bounded(1);
-        self.test_playback = TestPlaybackPhase::Generating {
-            cancel,
-            replies: rx,
-        };
-        platform::spawn(async move {
-            let req = codenomad_client::speech::SynthesizeSpeechRequest {
-                text: sample_text,
-                format: Some(wire_format),
-            };
-            let Some(outcome) = platform::reads::cancellable(
-                &cancelled,
-                codenomad_client::speech::synthesize_speech(&backend, req),
-            )
-            .await
-            else {
-                return;
-            };
-            if tx.send(outcome).await.is_ok() {
-                wake();
-            }
-        });
+        let (cancel, replies) =
+            platform::speech::playback::synthesize(backend, sample_text, format, mode, wake);
+        self.test_playback = TestPlaybackPhase::Generating { cancel, replies };
     }
 
     fn poll_tests(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
         let mut changed = false;
 
-        let mut finish_recording: Option<(
-            Result<platform::speech::RecordedAudio, platform::speech::CaptureError>,
-            bool,
-        )> = None;
+        let mut finish_recording = None;
         let mut recording_closed = false;
-        if let TestInputPhase::Recording {
-            started,
-            use_hex,
-            handle,
-        } = &mut self.test_input
-        {
+        if let TestInputPhase::Recording { started, handle } = &mut self.test_input {
             loop {
                 match handle.events.try_recv() {
                     Ok(ev) => {
@@ -733,7 +667,7 @@ impl Speech {
                         match ev {
                             platform::speech::CaptureEvent::Started => *started = true,
                             platform::speech::CaptureEvent::Finished(res) => {
-                                finish_recording = Some((res, *use_hex));
+                                finish_recording = Some(res);
                                 break;
                             }
                         }
@@ -750,79 +684,48 @@ impl Speech {
             self.test_input = TestInputPhase::Idle;
             self.test_input_error = Some("promptInput.voiceInput.error.transcribe");
             changed = true;
-        } else if let Some((result, use_hex)) = finish_recording {
+        } else if let Some(result) = finish_recording {
             self.test_input = TestInputPhase::Idle;
-            match result {
-                Ok(audio) => {
-                    let backend = prefs.backend.clone();
-                    if use_hex && !audio.canonical_wav || (!use_hex && backend.is_none()) {
-                        self.test_input_error = Some("promptInput.voiceInput.error.transcribe");
-                    } else {
-                        let (cancel, cancelled) = bounded(1);
-                        let (tx, rx) = bounded(1);
-                        self.test_input = TestInputPhase::Transcribing {
-                            cancel,
-                            replies: rx,
+            match (result, prefs.backend.clone()) {
+                (Ok(audio), Some(backend)) => {
+                    let (cancel, cancelled) = bounded(1);
+                    let (tx, rx) = bounded(1);
+                    self.test_input = TestInputPhase::Transcribing {
+                        cancel,
+                        replies: rx,
+                    };
+                    let wake = wake.clone();
+                    platform::spawn(async move {
+                        let req = codenomad_client::speech::TranscribeAudioRequest {
+                            audio: audio.bytes,
+                            mime_type: audio.mime_type,
+                            filename: Some(audio.filename),
+                            language: None,
+                            prompt: None,
                         };
-                        let wake = wake.clone();
-                        platform::spawn(async move {
-                            let res: Result<String, &'static str> = if use_hex {
-                                #[cfg(not(target_arch = "wasm32"))]
-                                {
-                                    match platform::speech::hex::transcribe_wav(
-                                        audio.bytes,
-                                        &cancelled,
-                                    )
-                                    .await
-                                    {
-                                        Ok(text) => Ok(text),
-                                        Err(platform::speech::hex::HexError::Cancelled) => return,
-                                        Err(_) => Err("promptInput.voiceInput.error.transcribe"),
-                                    }
-                                }
-                                #[cfg(target_arch = "wasm32")]
-                                {
-                                    Err("promptInput.voiceInput.error.transcribe")
-                                }
-                            } else if !platform::speech::authorize_api_upload() {
-                                Err("promptInput.voiceInput.error.transcribe")
-                            } else {
-                                let req = codenomad_client::speech::TranscribeAudioRequest {
-                                    audio: audio.bytes,
-                                    mime_type: audio.mime_type,
-                                    filename: Some(audio.filename),
-                                    language: None,
-                                    prompt: None,
-                                };
-                                let Some(outcome) = platform::reads::cancellable(
-                                    &cancelled,
-                                    codenomad_client::speech::transcribe_audio(
-                                        &backend.expect("checked above"),
-                                        req,
-                                    ),
-                                )
-                                .await
-                                else {
-                                    return;
-                                };
-                                match outcome {
-                                    Ok(resp) => Ok(resp.text),
-                                    Err(_) => Err("promptInput.voiceInput.error.transcribe"),
-                                }
-                            };
-                            if tx.send(res).await.is_ok() {
-                                wake();
-                            }
-                        });
-                    }
+                        let Some(outcome) = platform::reads::cancellable(
+                            &cancelled,
+                            codenomad_client::speech::transcribe_audio(&backend, req),
+                        )
+                        .await
+                        else {
+                            return;
+                        };
+                        let res = outcome
+                            .map(|resp| resp.text)
+                            .map_err(|_| "promptInput.voiceInput.error.transcribe");
+                        if tx.send(res).await.is_ok() {
+                            wake();
+                        }
+                    });
                 }
-                Err(platform::speech::CaptureError::Empty) => {
+                (Err(platform::speech::CaptureError::Empty), _) => {
                     self.test_input_error = Some("settings.speech.testInput.empty");
                 }
-                Err(platform::speech::CaptureError::PermissionDenied) => {
+                (Err(platform::speech::CaptureError::PermissionDenied), _) => {
                     self.test_input_error = Some(permission_error_key());
                 }
-                Err(_) => {
+                _ => {
                     self.test_input_error = Some("promptInput.voiceInput.error.transcribe");
                 }
             }
@@ -854,14 +757,7 @@ impl Speech {
             changed = true;
         }
 
-        let mut synth_done: Option<
-            Option<
-                Result<
-                    codenomad_client::speech::SynthesizedAudio,
-                    codenomad_client::speech::SpeechApiError,
-                >,
-            >,
-        > = None;
+        let mut synth_done = None;
         if let TestPlaybackPhase::Generating { replies, .. } = &self.test_playback {
             match replies.try_recv() {
                 Ok(res) => synth_done = Some(Some(res)),
@@ -871,16 +767,8 @@ impl Speech {
         }
         if let Some(done) = synth_done {
             self.test_playback = TestPlaybackPhase::Idle;
-            match done {
-                Some(Ok(audio)) => {
-                    match platform::speech::play_audio(audio.bytes, audio.mime_type, wake.clone()) {
-                        Ok(handle) => self.test_playback = TestPlaybackPhase::Playing(handle),
-                        Err(()) => {
-                            self.test_playback_error =
-                                Some("messageItem.actions.speak.error.generate");
-                        }
-                    }
-                }
+            match done.map(|result| platform::speech::play_audio(result, wake.clone())) {
+                Some(Ok(handle)) => self.test_playback = TestPlaybackPhase::Playing(handle),
                 Some(Err(_)) => {
                     self.test_playback_error = Some("messageItem.actions.speak.error.generate");
                 }
@@ -946,12 +834,15 @@ impl Speech {
 
     pub(super) fn capabilities_voice(&self) -> Option<&str> {
         self.loaded_capabilities()
+            .filter(|_| !self.cap_error && self.cap_flight.is_none())
             .map(|c| c.tts_voice.as_str())
             .filter(|v| !js_trim(v).is_empty())
     }
 
     pub(super) fn request_retry(&mut self, prefs: &mut Preferences) {
-        prefs.speech.clear_error();
+        if !prefs.speech.saving() && !prefs.speech.needs_reconciliation() {
+            prefs.speech.clear_error();
+        }
         prefs.refresh_speech_server();
         self.cap_error = false;
         self.cancel_cap_flight();
@@ -1009,18 +900,6 @@ impl Speech {
             self.stop_test_input();
             changed = true;
         }
-        if !active {
-            if !matches!(self.test_input, TestInputPhase::Idle)
-                || !matches!(self.test_playback, TestPlaybackPhase::Idle)
-            {
-                self.stop_test_input();
-                self.stop_test_playback();
-                changed = true;
-            }
-        } else {
-            changed |= self.poll_tests(prefs, wake);
-        }
-
         let owner = prefs
             .backend
             .as_ref()
@@ -1067,6 +946,15 @@ impl Speech {
             }
         }
 
+        if active {
+            changed |= self.poll_tests(prefs, wake);
+        } else if !matches!(self.test_input, TestInputPhase::Idle)
+            || !matches!(self.test_playback, TestPlaybackPhase::Idle)
+        {
+            self.stop_test_input();
+            self.stop_test_playback();
+            changed = true;
+        }
         let writes_changed = prefs.poll_speech_writes();
         changed |= writes_changed;
 
@@ -1075,22 +963,20 @@ impl Speech {
         let saved_gen = prefs.speech.saved_generation();
         if saved_gen != self.seen_saved_generation {
             self.seen_saved_generation = saved_gen;
-            let voice = self.capabilities_voice().map(str::to_owned);
             if let Some(submitted) = self.submitted.take() {
-                self.drafts
-                    .reconcile_confirmed_save(&submitted, &saved, voice.as_deref());
+                self.drafts.reconcile_confirmed_save(&submitted, &saved);
             } else {
-                self.drafts.sync_unedited(&saved, voice.as_deref());
+                self.drafts.sync_unedited(&saved, None);
             }
             self.conversation.sync_config(&vc_saved, true);
             if self.cap_state != CapState::Unsupported {
                 self.cap_reload_epoch = self.cap_reload_epoch.wrapping_add(1);
-                bump_capabilities_change_epoch();
                 self.cap_seen_key = None;
             }
             changed = true;
         } else {
-            if !prefs.speech.saving() && prefs.speech.failed {
+            if prefs.speech.failed && !prefs.speech.saving() && !prefs.speech.needs_reconciliation()
+            {
                 self.submitted = None;
                 self.conversation.note_save_failed();
             }
@@ -1236,6 +1122,94 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn audit_prefs_voice_reverted_endpoint_does_not_clear_a_later_server_key() {
+        let mut sp = Speech::default();
+        let mut saved = SpeechSettings {
+            has_api_key: true,
+            base_url: Some("https://a.test".into()),
+            ..Default::default()
+        };
+        sp.drafts.sync_unedited(&saved, None);
+        for url in ["https://a.test/x", "https://a.test"] {
+            sp.drafts.shared_base_url.edit = TextEdit::new(url);
+            sp.drafts.on_text_change(TextField::SharedBaseUrl);
+        }
+        assert!(sp.pending_patch(&saved).is_none());
+        saved.base_url = Some("https://b.test".into());
+        sp.drafts.sync_unedited(&saved, None);
+        sp.drafts.playback_mode = Some(SpeechPlaybackMode::Buffered);
+        assert_eq!(
+            sp.pending_patch(&saved),
+            Some(serde_json::json!({"speech":{"playbackMode":"buffered"}}))
+        );
+    }
+
+    #[test]
+    fn audit_prefs_voice_failed_capabilities_refresh_keeps_confirmed_voice() {
+        let mut sp = Speech::default();
+        sp.cached_caps = codenomad_client::settings::speech::parse_speech_capabilities(
+            &serde_json::json!({"available":true, "configured":true, "ttsVoice":"alloy"}),
+        );
+        sp.cap_state = CapState::Loaded;
+        sp.cap_error = true;
+        let mut prefs = Preferences::default();
+        prefs.fixture_server(serde_json::json!({"speech":{"ttsVoice":"nova"}}));
+        let wake: Waker = Arc::new(|| {});
+        sp.poll(&mut prefs, &wake, false);
+        assert_eq!(sp.drafts.tts_voice.edit.text, "nova");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn audit_prefs_voice_api_input_test_does_not_test_local_hex() {
+        use crate::files::test_http::{Http, wait};
+        use platform::speech::{
+            DictationRoute, RecordedAudio, capture::mock_capture, mock_dictation_route,
+        };
+        use serde_json::json;
+
+        let _mic = mock_capture(
+            true,
+            Some(Ok(RecordedAudio {
+                bytes: vec![1, 2, 3],
+                mime_type: "audio/webm".into(),
+                filename: "fixture.webm".into(),
+                canonical_wav: false,
+            })),
+        );
+        let _route = mock_dictation_route(DictationRoute::HexReady);
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut prefs = Preferences::default();
+            prefs.backend = Some(http.backend.clone());
+            let wake: Waker = Arc::new(|| {});
+            let mut sp = Speech::default();
+            sp.wake = Some(wake.clone());
+            sp.device.fixture_hex_ready();
+            sp.toggle_test_input(&prefs);
+            assert!(matches!(sp.test_input, TestInputPhase::Idle));
+            sp.cached_caps = codenomad_client::settings::speech::parse_speech_capabilities(
+                &json!({"available":true, "configured":true, "supportsStt":true}),
+            );
+            sp.toggle_test_input(&prefs);
+            sp.poll_tests(&prefs, &wake);
+            sp.toggle_test_input(&prefs);
+            sp.poll_tests(&prefs, &wake);
+            let request = http.accept().await;
+            assert!(request.header.starts_with("POST /api/speech/transcribe "));
+            assert_eq!(request.body["audioBase64"], "AQID");
+            request.reply(200, json!({"text":"test API"})).await;
+            wait(async {
+                while !sp.poll_tests(&prefs, &wake) {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert_eq!(sp.test_input_result.as_deref(), Some("test API"));
+        });
+    }
+
+    #[test]
     fn poll_tests_recovers_from_closed_recording_transcribing_and_playback_channels() {
         let prefs = Preferences::default();
         let wake: Waker = Arc::new(|| {});
@@ -1251,7 +1225,6 @@ mod tests {
         .expect("deferred capture handle");
         sp.test_input = TestInputPhase::Recording {
             started: true,
-            use_hex: true,
             handle,
         };
         drop(event_tx);
@@ -1313,7 +1286,6 @@ mod tests {
             .expect("deferred capture handle");
             sp.test_input = TestInputPhase::Recording {
                 started: false,
-                use_hex: true,
                 handle,
             };
             event_tx
@@ -1341,7 +1313,6 @@ mod tests {
             .expect("deferred capture handle");
             sp.test_input = TestInputPhase::Recording {
                 started: true,
-                use_hex: true,
                 handle,
             };
             event_tx
@@ -1389,7 +1360,6 @@ mod tests {
         .expect("deferred capture handle");
         sp.test_input = TestInputPhase::Recording {
             started: true,
-            use_hex: false,
             handle,
         };
 
@@ -1402,8 +1372,13 @@ mod tests {
         assert!(matches!(sp.test_input, TestInputPhase::Recording { .. }));
         assert!(stop_rx.try_recv().is_err());
 
-        // Switching to a ready, different engine stops the active test recording.
         sp.device.hex_ready = true;
+        sp.device.reading = true;
+        assert!(!sp.stop_test_for_engine_change(device::DeviceEngine::Hex));
+        assert!(stop_rx.try_recv().is_err());
+
+        // Switching to a ready, different engine stops the active test recording.
+        sp.device.reading = false;
         assert!(sp.stop_test_for_engine_change(device::DeviceEngine::Hex));
         assert!(matches!(sp.test_input, TestInputPhase::Idle));
         assert_eq!(stop_rx.try_recv().ok(), Some(false));
@@ -1419,7 +1394,6 @@ mod tests {
         .expect("deferred capture handle");
         sp.test_input = TestInputPhase::Recording {
             started: true,
-            use_hex: false,
             handle,
         };
         let (play_cancel_tx, play_cancel_rx) = bounded(1);

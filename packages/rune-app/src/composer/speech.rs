@@ -3,7 +3,7 @@
 use std::rc::{Rc, Weak};
 
 use codenomad_client::{
-    Receiver, Sender, bounded,
+    Receiver, Sender, TryRecvError, bounded,
     settings::speech::{SpeechCapabilities, SpeechCapabilitiesOutcome, read_speech_capabilities},
     speech::{SpeechApiError, TranscribeAudioRequest, transcribe_audio},
 };
@@ -46,6 +46,29 @@ struct PendingCap {
 struct DraftSnapshot {
     text: String,
     range: (usize, usize),
+    attachments: Vec<super::draft::Attachment>,
+    literal_spans: Vec<std::ops::Range<usize>>,
+    attachments_missing: bool,
+}
+
+impl DraftSnapshot {
+    fn capture(s: &State) -> Self {
+        Self {
+            text: s.draft.text.clone(),
+            range: s.draft.range(),
+            attachments: s.composer.draft.attachments.clone(),
+            literal_spans: super::literal::ranges(&s.draft).collect(),
+            attachments_missing: s.composer.attachments_missing,
+        }
+    }
+
+    fn matches(&self, s: &State) -> bool {
+        self.range == s.draft.range()
+            && self.text == s.draft.text
+            && self.attachments_missing == s.composer.attachments_missing
+            && self.attachments == s.composer.draft.attachments
+            && super::literal::ranges(&s.draft).eq(self.literal_spans.iter().cloned())
+    }
 }
 
 struct RecoveredTranscript {
@@ -55,7 +78,7 @@ struct RecoveredTranscript {
 
 struct PendingTranscription {
     scope: Weak<()>,
-    draft_snapshot: Option<DraftSnapshot>,
+    draft_snapshot: DraftSnapshot,
     cancel: Sender<()>,
     replies: Receiver<Result<String, &'static str>>,
 }
@@ -166,40 +189,6 @@ impl Voice {
     }
 
     #[cfg(test)]
-    pub(crate) fn fixture_transcribing(
-        &mut self,
-        scope: Weak<()>,
-        replies: Receiver<Result<String, &'static str>>,
-    ) -> codenomad_client::Receiver<()> {
-        let (cancel, cancelled) = bounded(1);
-        self.dictation = DictationState::Transcribing(PendingTranscription {
-            scope,
-            draft_snapshot: None,
-            cancel,
-            replies,
-        });
-        cancelled
-    }
-
-    #[cfg(test)]
-    pub(crate) fn fixture_transcribing_with_snapshot(
-        &mut self,
-        scope: Weak<()>,
-        text: String,
-        range: (usize, usize),
-        replies: Receiver<Result<String, &'static str>>,
-    ) -> codenomad_client::Receiver<()> {
-        let (cancel, cancelled) = bounded(1);
-        self.dictation = DictationState::Transcribing(PendingTranscription {
-            scope,
-            draft_snapshot: Some(DraftSnapshot { text, range }),
-            cancel,
-            replies,
-        });
-        cancelled
-    }
-
-    #[cfg(test)]
     pub(crate) fn fixture_capabilities(&mut self, caps: SpeechCapabilities) {
         self.read = None;
         self.state = CapState::Loaded(Box::new(caps));
@@ -217,9 +206,31 @@ impl Voice {
     }
 }
 
+#[cfg(test)]
+pub(super) fn fixture_transcribing(
+    s: &mut State,
+    replies: Receiver<Result<String, &'static str>>,
+) -> Receiver<()> {
+    let (cancel, cancelled) = bounded(1);
+    s.composer.voice.dictation = DictationState::Transcribing(PendingTranscription {
+        scope: Rc::downgrade(&s.input_scope),
+        draft_snapshot: DraftSnapshot::capture(s),
+        cancel,
+        replies,
+    });
+    cancelled
+}
+
 fn backend_identity(s: &State) -> Option<(String, String)> {
     let backend = s.composer.picker.backend()?;
     Some((backend.base.clone(), backend.client_id.clone()))
+}
+
+pub(super) fn capabilities_failed(s: &State) -> bool {
+    matches!(
+        s.composer.voice.state,
+        CapState::Error | CapState::Unsupported
+    )
 }
 
 pub(crate) fn loaded_capabilities(s: &State) -> Option<&SpeechCapabilities> {
@@ -414,7 +425,7 @@ pub(crate) fn recovery_banner(s: &State) -> Option<El> {
 fn begin_transcription(
     s: &mut State,
     scope: Weak<()>,
-    draft_snapshot: Option<DraftSnapshot>,
+    draft_snapshot: DraftSnapshot,
     audio: RecordedAudio,
     use_hex: bool,
 ) {
@@ -515,10 +526,7 @@ fn start_recording(s: &mut State) -> bool {
         Ok(handle) => {
             s.composer.voice.dictation = DictationState::Recording {
                 scope: Rc::downgrade(&s.input_scope),
-                draft_snapshot: DraftSnapshot {
-                    text: s.draft.text.clone(),
-                    range: s.draft.range(),
-                },
+                draft_snapshot: DraftSnapshot::capture(s),
                 started: false,
                 finishing: false,
                 use_hex,
@@ -539,19 +547,12 @@ fn start_recording(s: &mut State) -> bool {
 
 fn drain_capture_events(s: &mut State, current_scope: &Weak<()>) -> bool {
     let mut changed = false;
-    let mut finished_capture: Option<(
-        Weak<()>,
-        DraftSnapshot,
-        bool,
-        Result<RecordedAudio, CaptureError>,
-    )> = None;
+    let mut finished_capture = None;
     let mut recording_closed = false;
     let dictation_mode = s.composer.voice.mode == Mode::Dictation;
     if let DictationState::Recording {
         scope,
-        draft_snapshot,
         started,
-        use_hex,
         handle,
         ..
     } = &mut s.composer.voice.dictation
@@ -566,16 +567,7 @@ fn drain_capture_events(s: &mut State, current_scope: &Weak<()>) -> bool {
                         changed = true;
                     }
                     CaptureEvent::Finished(res) => {
-                        finished_capture = Some((
-                            scope.clone(),
-                            DraftSnapshot {
-                                text: draft_snapshot.text.clone(),
-                                range: draft_snapshot.range,
-                            },
-                            *use_hex,
-                            res,
-                        ));
-                        changed = true;
+                        finished_capture = Some(res);
                         break;
                     }
                 }
@@ -587,11 +579,17 @@ fn drain_capture_events(s: &mut State, current_scope: &Weak<()>) -> bool {
     }
     if recording_closed {
         changed |= s.composer.voice.cancel_dictation();
-    } else if let Some((scope, draft_snapshot, use_hex, result)) = finished_capture {
+    } else if let Some(result) = finished_capture
+        && let DictationState::Recording {
+            scope,
+            draft_snapshot,
+            use_hex,
+            ..
+        } = std::mem::take(&mut s.composer.voice.dictation)
+    {
         s.composer.voice.hold = None;
-        s.composer.voice.dictation = DictationState::Idle;
         match result {
-            Ok(audio) => begin_transcription(s, scope, Some(draft_snapshot), audio, use_hex),
+            Ok(audio) => begin_transcription(s, scope, draft_snapshot, audio, use_hex),
             Err(CaptureError::PermissionDenied) => {
                 s.composer.voice.error_key = Some("promptInput.voiceInput.error.permission");
             }
@@ -719,7 +717,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     if let Some(pending) = &s.composer.voice.read {
-        if let Ok(outcome) = pending.replies.try_recv() {
+        let outcome = match pending.replies.try_recv() {
+            Ok(outcome) => Some(outcome),
+            Err(TryRecvError::Closed) => Some(SpeechCapabilitiesOutcome::Failed),
+            Err(TryRecvError::Empty) => None,
+        };
+        if let Some(outcome) = outcome {
             let matches = s.composer.voice.backend_key.as_ref() == Some(&pending.key);
             s.composer.voice.read = None;
             if matches {
@@ -738,9 +741,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     }
                 }
             }
-            changed = true;
-        } else if pending.replies.is_closed() {
-            s.composer.voice.read = None;
             changed = true;
         }
     }
@@ -806,34 +806,32 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let DictationState::Transcribing(pending) = &s.composer.voice.dictation {
         if !pending.scope.ptr_eq(&current_scope) || s.composer.voice.mode != Mode::Dictation {
             transcription_stale = true;
-        } else if let Ok(result) = pending.replies.try_recv() {
-            completed_transcription = Some(result);
-        } else if pending.replies.is_closed() {
-            transcription_stale = true;
+        } else {
+            match pending.replies.try_recv() {
+                Ok(result) => completed_transcription = Some(result),
+                Err(TryRecvError::Closed) => transcription_stale = true,
+                Err(TryRecvError::Empty) => {}
+            }
         }
     }
     if transcription_stale {
         changed |= s.composer.voice.cancel_dictation();
-    } else if let Some(result) = completed_transcription {
-        let finished = std::mem::replace(&mut s.composer.voice.dictation, DictationState::Idle);
-        let (pending_scope, draft_snapshot) = match finished {
-            DictationState::Transcribing(pending) => (pending.scope, pending.draft_snapshot),
-            _ => (current_scope, None),
-        };
+    } else if let Some(result) = completed_transcription
+        && let DictationState::Transcribing(pending) =
+            std::mem::take(&mut s.composer.voice.dictation)
+    {
         match result {
             Ok(text) => {
                 s.composer.voice.error_key = None;
                 let trimmed = text.trim();
-                if !trimmed.is_empty() {
-                    let draft_changed = draft_snapshot.as_ref().is_some_and(|snap| {
-                        s.draft.text != snap.text || s.draft.range() != snap.range
+                if !trimmed.is_empty()
+                    && (!pending.draft_snapshot.matches(s)
+                        || !try_insert_transcript(s, trimmed, tx))
+                {
+                    s.composer.voice.recovered = Some(RecoveredTranscript {
+                        scope: pending.scope,
+                        text: trimmed.to_owned(),
                     });
-                    if draft_changed || !try_insert_transcript(s, trimmed, tx) {
-                        s.composer.voice.recovered = Some(RecoveredTranscript {
-                            scope: pending_scope,
-                            text: trimmed.to_owned(),
-                        });
-                    }
                 }
             }
             Err(err_key) => {

@@ -675,6 +675,37 @@ fn browse_folder_wins_on_home_outside_inputs_and_defers_to_new_instance_otherwis
 }
 
 #[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn debug_shell_server_add_preedit_blocks_new_tab() {
+    let mut s = init();
+    let mut ui = workspace::Ui::new();
+    ui.fixture_ready();
+    s.workspace = Some(ui);
+    let mut l = crate::launcher::Launcher::fixture();
+    l.connection = Some(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    l.version_meta = Some(crate::launcher::VersionMeta::fixture_local_servers());
+    s.screen = Screen::Launcher(Box::new(l));
+    let mut rt = project_runtime(s);
+    let (x, y) = rt.find("launcher-server-add-input").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    rt.ime(rune::edit::Ime::Preedit("ni".into(), None, Vec::new()));
+    settle(&mut rt);
+    assert!(
+        rt.state
+            .screen
+            .launcher()
+            .unwrap()
+            .server_add
+            .input
+            .is_composing()
+    );
+    send_key(&mut rt, Key::Command('n'), primary_mods(false));
+    assert_eq!(rt.state.workspace.as_ref().unwrap().tab_count(), 1);
+}
+
+#[test]
 fn tab_strip_tooltips_reflect_active_close_and_new_instance_overrides() {
     let mut rt = project_runtime(workspace_state(2));
     let help_of = |rt: &Runtime<State>, key: &str| {

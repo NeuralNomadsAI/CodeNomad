@@ -338,6 +338,9 @@ impl Shared {
             }
             return;
         }
+        if !same_pinned {
+            self.depth.reset_scope();
+        }
         self.open_epoch = self.open_epoch.wrapping_add(1);
         self.revoke_location();
         self.pinned_directory = next_dir;

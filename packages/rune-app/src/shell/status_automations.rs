@@ -23,7 +23,7 @@ use rune_theme_codenomad::{
     settings,
     status_panel::{self, AutomationBadgeTone},
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const AUTOMATIONS_INFO_KEY: &str = "automations";
 const NAME_DISPLAY_LIMIT: usize = 160;
@@ -34,7 +34,8 @@ const DUE_REFRESH_MAX_ATTEMPTS: u8 = 3;
 const SHELL_EXIT_SETTLE_MS: f64 = 1_500.0;
 const RUNNING_REFRESH_MS: f64 = 2_000.0;
 
-type ReadFlight = (Sender<()>, Receiver<ListOutcome>, Option<String>);
+type ShellOutputs = HashMap<String, Option<String>>;
+type ReadFlight = (Sender<()>, Receiver<ListOutcome>, Option<ShellOutputs>);
 
 pub(crate) struct AutomationsPanel {
     backend: Option<Backend>,
@@ -43,12 +44,13 @@ pub(crate) struct AutomationsPanel {
     pub(crate) expanded: bool,
     dirty: bool,
     loaded: bool,
+    load_failed: bool,
     unsupported: bool,
     was_running: bool,
     due_refresh_watermark_ms: Option<f64>,
     due_refresh_attempts: u8,
     due_refresh_next_wall_ms: Option<f64>,
-    shell_exit_pending: Option<String>,
+    shell_exit_pending: Option<ShellOutputs>,
     shell_settle_at_ms: Option<f64>,
     running_refresh_at_ms: Option<f64>,
     read: Option<ReadFlight>,
@@ -72,6 +74,7 @@ impl Default for AutomationsPanel {
             expanded: true,
             dirty: false,
             loaded: false,
+            load_failed: false,
             unsupported: false,
             was_running: false,
             due_refresh_watermark_ms: None,
@@ -160,6 +163,7 @@ impl AutomationsPanel {
             self.online = online;
             self.dirty = true;
             if !online {
+                self.revoke_confirmations();
                 self.read = None;
                 self.shell_exit_pending = None;
                 self.shell_settle_at_ms = None;
@@ -191,6 +195,11 @@ impl AutomationsPanel {
         true
     }
 
+    fn revoke_confirmations(&mut self) {
+        self.confirm_delete_id = None;
+        self.confirm_delete_done = false;
+    }
+
     pub(crate) fn show(&mut self, visible: bool) {
         if self.visible != visible {
             self.visible = visible;
@@ -198,8 +207,7 @@ impl AutomationsPanel {
                 self.dirty = true;
             } else {
                 self.detail_id = None;
-                self.confirm_delete_id = None;
-                self.confirm_delete_done = false;
+                self.revoke_confirmations();
                 self.read = None;
                 self.shell_exit_pending = None;
                 self.shell_settle_at_ms = None;
@@ -222,13 +230,16 @@ impl AutomationsPanel {
         if !self.visible || !self.online || self.unsupported || !self.loaded {
             return;
         }
-        let Some(before) = shell_automation_signature(&self.items) else {
-            return;
-        };
         if self.shell_settle_at_ms.is_some()
             || self.shell_exit_pending.is_some()
-            || self.read.as_ref().is_some_and(|(_, _, sig)| sig.is_some())
+            || matches!(self.read, Some((_, _, Some(_))))
         {
+            return;
+        }
+        let before: ShellOutputs = tracked_shells(&self.items)
+            .map(|item| (item.id.clone(), item.last_output.clone()))
+            .collect();
+        if before.is_empty() {
             return;
         }
         self.due_refresh_attempts = 0;
@@ -251,15 +262,22 @@ impl AutomationsPanel {
     }
 
     pub(crate) fn is_busy(&self, id: &str) -> bool {
-        self.clearing_done.is_some() || self.mutations.iter().any(|(item_id, _, _)| item_id == id)
+        self.actions_disabled() || self.mutations.iter().any(|(item_id, _, _)| item_id == id)
     }
 
-    pub(crate) fn is_clearing_done(&self) -> bool {
-        self.clearing_done.is_some()
+    fn actions_disabled(&self) -> bool {
+        self.unsupported || self.load_failed || self.clearing_done.is_some()
+    }
+
+    fn refresh_after_mutation(&mut self) {
+        if let Some((_, _, Some(before))) = self.read.take() {
+            self.shell_exit_pending = Some(before);
+        }
+        self.dirty = true;
     }
 
     pub(crate) fn clear_done(&mut self, wake: &rune::Waker) {
-        if !self.online || self.clearing_done.is_some() {
+        if !self.online || self.actions_disabled() {
             return;
         }
         let Some(backend) = self.backend.clone() else {
@@ -289,7 +307,7 @@ impl AutomationsPanel {
     }
 
     pub(crate) fn run_action(&mut self, id: String, action: Action, wake: &rune::Waker) {
-        if !self.online || self.is_busy(&id) {
+        if !self.online || self.is_busy(&id) || !self.items.iter().any(|item| item.id == id) {
             return;
         }
         let Some(backend) = self.backend.clone() else {
@@ -344,13 +362,14 @@ impl AutomationsPanel {
         if let Some((_, rx, _)) = &self.read
             && let Ok(outcome) = rx.try_recv()
         {
-            let flight_shell_sig = self.read.take().and_then(|(_, _, sig)| sig);
+            let flight_outputs = self.read.take().and_then(|(_, _, outputs)| outputs);
             match outcome {
                 ListOutcome::Ok { items, can_run_now } => {
                     let prev_earliest = earliest_active_due(&self.items);
                     self.items = items;
                     self.can_run_now = can_run_now;
                     self.loaded = true;
+                    self.load_failed = false;
                     let next_earliest = earliest_active_due(&self.items);
                     if prev_earliest != next_earliest {
                         self.due_refresh_watermark_ms = None;
@@ -358,14 +377,15 @@ impl AutomationsPanel {
                         self.due_refresh_next_wall_ms = None;
                     }
                     self.unsupported = false;
-                    if let Some(before) = flight_shell_sig {
-                        if shell_automation_signature(&self.items).as_deref()
-                            == Some(before.as_str())
-                        {
-                            self.shell_settle_at_ms = Some(wall_ms + SHELL_EXIT_SETTLE_MS);
-                        } else {
-                            self.shell_settle_at_ms = None;
-                        }
+                    if let Some(before) = flight_outputs {
+                        // Run can publish its new count before the shell output.
+                        self.shell_settle_at_ms = tracked_shells(&self.items)
+                            .any(|item| {
+                                before.get(&item.id).is_some_and(|old| {
+                                    item.last_output.is_none() || old == &item.last_output
+                                })
+                            })
+                            .then_some(wall_ms + SHELL_EXIT_SETTLE_MS);
                     }
                     if let Some(detail) = &self.detail_id
                         && !self.items.iter().any(|item| &item.id == detail)
@@ -389,6 +409,9 @@ impl AutomationsPanel {
                 ListOutcome::Unsupported => {
                     self.unsupported = true;
                     self.loaded = false;
+                    self.load_failed = false;
+                    self.detail_id = None;
+                    self.revoke_confirmations();
                     self.items.clear();
                     self.due_refresh_watermark_ms = None;
                     self.due_refresh_attempts = 0;
@@ -396,7 +419,10 @@ impl AutomationsPanel {
                     self.shell_exit_pending = None;
                     self.shell_settle_at_ms = None;
                 }
-                ListOutcome::Unavailable => {}
+                ListOutcome::Unavailable => {
+                    self.load_failed = true;
+                    self.revoke_confirmations();
+                }
             }
             changed = true;
         }
@@ -444,7 +470,7 @@ impl AutomationsPanel {
                                 }
                             }
                         }
-                        self.dirty = true;
+                        self.refresh_after_mutation();
                     }
                     MutationOutcome::Error { message, upstream } => {
                         let fallback = t("instanceShell.automations.error");
@@ -486,7 +512,7 @@ impl AutomationsPanel {
                     if failed > 0 {
                         self.error = Some(t("instanceShell.automations.error").to_owned());
                     }
-                    self.dirty = true;
+                    self.refresh_after_mutation();
                 }
                 DeleteDoneOutcome::Error { message, upstream } => {
                     let fallback = t("instanceShell.automations.error");
@@ -518,7 +544,7 @@ impl AutomationsPanel {
             && let Some(backend) = self.backend.clone()
         {
             self.dirty = false;
-            let flight_shell_sig = self.shell_exit_pending.take();
+            let flight_outputs = self.shell_exit_pending.take();
             let (cancel_tx, cancel_rx) = bounded(1);
             let (out_tx, rx) = bounded(1);
             let gate = reads.clone();
@@ -542,7 +568,7 @@ impl AutomationsPanel {
                     wake();
                 }
             });
-            self.read = Some((cancel_tx, rx, flight_shell_sig));
+            self.read = Some((cancel_tx, rx, flight_outputs));
             changed = true;
         }
 
@@ -610,30 +636,14 @@ impl AutomationsPanel {
     }
 }
 
-fn shell_automation_signature(items: &[SessionAutomation]) -> Option<String> {
-    let mut parts = Vec::new();
-    for item in items {
-        if !matches!(item.action, AutomationAction::Shell { .. }) {
-            continue;
-        }
-        let relevant = item.status == AutomationStatus::Active
-            || (item.status == AutomationStatus::Done
-                && item.last_output.is_none()
-                && item.last_outcome.is_none());
-        if !relevant {
-            continue;
-        }
-        parts.push(format!(
-            "{}\0{:?}\0{}\0{}\0{:?}\0{}",
-            item.id,
-            item.status,
-            item.run_count,
-            item.updated_at,
-            item.last_outcome,
-            item.last_output.as_deref().unwrap_or("")
-        ));
-    }
-    (!parts.is_empty()).then(|| parts.join("\n"))
+fn tracked_shells(items: &[SessionAutomation]) -> impl Iterator<Item = &SessionAutomation> {
+    items.iter().filter(|item| {
+        matches!(item.action, AutomationAction::Shell { .. })
+            && (item.status == AutomationStatus::Active
+                || (item.status == AutomationStatus::Done
+                    && item.last_output.is_none()
+                    && item.last_outcome.is_none()))
+    })
 }
 
 fn earliest_active_due(items: &[SessionAutomation]) -> Option<f64> {
@@ -1078,7 +1088,7 @@ fn confirm_clear_done_card(s: &State, count: usize, busy: bool) -> El {
 
 pub(super) fn view(s: &State) -> Option<El> {
     let panel = &s.status_services.automations;
-    if panel.items.is_empty() && panel.error.is_none() {
+    if panel.items.is_empty() && panel.error.is_none() && !panel.load_failed {
         return None;
     }
 
@@ -1110,10 +1120,14 @@ pub(super) fn view(s: &State) -> Option<El> {
         None
     } else {
         let mut parts = Vec::new();
-        if !live.is_empty() {
+        let active = live
+            .iter()
+            .filter(|item| item.status == AutomationStatus::Active)
+            .count();
+        if active > 0 {
             parts.push(format!(
                 "{} {}",
-                live.len(),
+                active,
                 t("instanceShell.automations.status.active")
             ));
         }
@@ -1140,7 +1154,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                 .replace("{count}", &done.len().to_string());
             let scope = s.input_scope.clone();
             let clear_scope = s.input_scope.clone();
-            let clearing = panel.is_clearing_done();
+            let clearing = panel.actions_disabled();
             children.push(status_panel::automations_done_toggle_with_clear(
                 &done_label,
                 panel.show_done,
@@ -1174,6 +1188,18 @@ pub(super) fn view(s: &State) -> Option<El> {
             }
         }
 
+        if panel.load_failed {
+            children.push(rune_theme_codenomad::feedback::retry_row(
+                t("integrations.line.failed"),
+                layout::button(
+                    t("instanceShell.rightPanel.actions.refresh"),
+                    !panel.online || panel.read.is_some(),
+                    screen::action(&s.input_scope, |s| {
+                        s.status_services.automations.invalidate()
+                    }),
+                ),
+            ));
+        }
         if let Some(err) = &panel.error {
             children
                 .push(rune_theme_codenomad::feedback::inline_error(err).key("automations-error"));
@@ -1215,7 +1241,7 @@ pub(super) fn view(s: &State) -> Option<El> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::files::test_http::Http;
+    use crate::files::test_http::{Http, wait};
     use codenomad_client::automations::AutomationTrigger;
 
     fn sample_active(due_ms: Option<f64>) -> SessionAutomation {
@@ -1244,6 +1270,306 @@ mod tests {
             created_at: 1000.0,
             updated_at: 1000.0,
         }
+    }
+
+    async fn settle_list(s: &mut State) {
+        settle_list_at(s, 1003.0).await;
+    }
+
+    async fn settle_list_at(s: &mut State, wall_ms: f64) {
+        let p = &mut s.status_services.automations;
+        let mut tx = Tx::default();
+        wait(async {
+            while p.read.is_some() {
+                p.poll_at(wall_ms, false, &s.reads, &s.wake, &mut tx);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+    }
+
+    #[test]
+    fn debug_shell_status_r2_older_unsupported_list_keeps_newer_command_error() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            let p = &mut s.status_services.automations;
+            p.bind(&http.backend);
+            p.online(true);
+            p.show(true);
+            p.loaded = true;
+            p.items = vec![sample_active(None)];
+            let mut tx = Tx::default();
+            p.poll_at(1000.0, false, &s.reads, &s.wake, &mut tx);
+            let old = http.accept().await;
+            p.run_action("aut_1".into(), Action::Pause, &s.wake);
+            let pause = http.accept().await;
+            assert!(pause.header.contains("/automations/aut_1/pause "));
+            pause
+                .reply(
+                    409,
+                    serde_json::json!({"upstream":true,"error":"Pause refused"}),
+                )
+                .await;
+            wait(async {
+                while p.is_busy("aut_1") {
+                    p.poll_at(1001.0, false, &s.reads, &s.wake, &mut tx);
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert_eq!(p.error.as_deref(), Some("Pause refused"));
+            let _ = old
+                .try_reply(200, serde_json::json!({"status":"unsupported"}))
+                .await;
+            settle_list(&mut s).await;
+            assert_eq!(
+                s.status_services.automations.error.as_deref(),
+                Some("Pause refused")
+            );
+            let mut rt = rune::Runtime::new(
+                s,
+                |s, cx| layout::render(cx, |_| view(s).unwrap_or_else(col)),
+                (360.0, 420.0),
+                rune::Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            assert!(
+                rt.accessibility_json()
+                    .to_string()
+                    .contains("Pause refused")
+            );
+        });
+    }
+
+    #[test]
+    fn debug_shell_status_s4_late_list_cannot_restore_deleted_automation() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            let p = &mut s.status_services.automations;
+            p.bind(&http.backend);
+            p.online(true);
+            p.show(true);
+            p.loaded = true;
+            p.items = vec![sample_active(None)];
+            let mut tx = Tx::default();
+            p.poll_at(1000.0, false, &s.reads, &s.wake, &mut tx);
+            let old = http.accept().await;
+            assert!(
+                old.header
+                    .starts_with("GET /api/workspaces/owned/sessions/session/automations ")
+            );
+            p.confirm_delete_id = Some("aut_1".into());
+            p.run_action("aut_1".into(), Action::Delete, &s.wake);
+            let delete = http.accept().await;
+            assert!(
+                delete.header.starts_with(
+                    "DELETE /api/workspaces/owned/sessions/session/automations/aut_1 "
+                )
+            );
+            delete.reply(200, serde_json::json!({"status":"ok"})).await;
+            wait(async {
+                while p.is_busy("aut_1") {
+                    p.poll_at(1001.0, false, &s.reads, &s.wake, &mut tx);
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(p.items.is_empty());
+            let _ = old
+                .try_reply(
+                    200,
+                    serde_json::json!({
+                        "status":"ok", "automations":[{
+                            "id":"aut_1", "name":"Check", "status":"active",
+                            "trigger":{"type":"every","every":"5 minutes"},
+                            "action":{"type":"prompt","prompt":"Ping"},
+                            "runCount":1, "createdAt":1000, "updatedAt":1000
+                        }]
+                    }),
+                )
+                .await;
+            let followup = tokio::spawn(async move {
+                let req = http.accept().await;
+                assert!(req.header.starts_with("GET "));
+                req.reply(200, serde_json::json!({"status":"unavailable"}))
+                    .await;
+            });
+            settle_list(&mut s).await;
+            followup.await.unwrap();
+            assert!(
+                s.status_services.automations.items.is_empty(),
+                "old GET resurrected the deleted automation"
+            );
+        });
+    }
+
+    #[test]
+    fn debug_shell_status_s5_unavailable_first_list_shows_load_error() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            let p = &mut s.status_services.automations;
+            p.bind(&http.backend);
+            p.online(true);
+            p.show(true);
+            let mut tx = Tx::default();
+            p.poll_at(1000.0, false, &s.reads, &s.wake, &mut tx);
+            http.accept()
+                .await
+                .reply(200, serde_json::json!({"status":"unavailable"}))
+                .await;
+            settle_list(&mut s).await;
+            let mut rt = rune::Runtime::new(
+                s,
+                |s, cx| layout::render(cx, |_| view(s).unwrap_or_else(col)),
+                (360.0, 420.0),
+                rune::Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            assert!(
+                rt.elements().iter().any(|e| e.role == "alert"),
+                "missing load error"
+            );
+        });
+    }
+
+    #[test]
+    fn debug_shell_status_s5_unavailable_list_blocks_bulk_clear_until_recovery() {
+        use serde_json::json;
+
+        async fn refresh(s: &mut State, http: &Http, body: serde_json::Value) {
+            let p = &mut s.status_services.automations;
+            p.invalidate();
+            p.poll_at(1000.0, false, &s.reads, &s.wake, &mut Tx::default());
+            let req = http.accept().await;
+            assert!(
+                req.header
+                    .starts_with("GET /api/workspaces/owned/sessions/ses_bulk/automations ")
+            );
+            req.reply(200, body).await;
+            settle_list(s).await;
+        }
+
+        platform::block_on(async {
+            let mut http = Http::new().await;
+            http.backend.session = "ses_bulk".into();
+            let mut s = crate::init();
+            s.status_services.bind(&http.backend);
+            s.status_services.online(true);
+            s.status_services.show(true);
+            let valid = json!({"status":"ok","automations":[{
+                "id":"aut_done", "name":"Check", "status":"done",
+                "trigger":{"type":"every","every":"5 minutes"},
+                "action":{"type":"prompt","prompt":"Ping"},
+                "runCount":1, "createdAt":1000, "updatedAt":1000
+            }]});
+            refresh(&mut s, &http, valid.clone()).await;
+            let mut rt = rune::Runtime::new(
+                s,
+                |s, cx| layout::render(cx, |_| col().full_width().full_height().children(view(s))),
+                (360.0, 640.0),
+                rune::Env::new(true, 1.0),
+            );
+            let click = |rt: &mut rune::Runtime<State>, key: &str| {
+                let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.1);
+            };
+            rt.frame(0.0);
+            click(&mut rt, "status-automations-clear-done");
+            assert!(rt.find("automation-clear-done-accept").is_some());
+
+            // An incomplete envelope is rejected as Unavailable before the user confirms.
+            refresh(&mut rt.state, &http, json!({"status":"ok"})).await;
+            rt.update(|s, _| s.status_services.automations.clear_done(&s.wake));
+            http.quiet().await;
+            rt.update(|s, tx| {
+                s.status_services.automations.cancel_clear_done_confirm(tx);
+            });
+
+            refresh(&mut rt.state, &http, valid).await;
+            rt.update(|_, _| {});
+            rt.frame(0.1);
+            click(&mut rt, "status-automations-clear-done");
+            click(&mut rt, "automation-clear-done-accept");
+            let req = http.accept().await;
+            assert!(
+                req.header.starts_with(
+                    "DELETE /api/workspaces/owned/sessions/ses_bulk/automations/done "
+                )
+            );
+            req.reply(200, json!({"status":"ok","deleted":1,"failed":0}))
+                .await;
+        });
+    }
+
+    #[test]
+    fn debug_shell_status_s6_unsupported_list_releases_delete_modal() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            s.status_services.bind(&http.backend);
+            s.status_services.online(true);
+            s.status_services.show(true);
+            let p = &mut s.status_services.automations;
+            p.items = vec![sample_active(None)];
+            p.loaded = true;
+            p.confirm_delete_id = Some("aut_1".into());
+            assert!(crate::shell::shortcuts::modal_open(&s));
+            let p = &mut s.status_services.automations;
+            let mut tx = Tx::default();
+            p.poll_at(1000.0, false, &s.reads, &s.wake, &mut tx);
+            http.accept()
+                .await
+                .reply(200, serde_json::json!({"status":"unsupported"}))
+                .await;
+            settle_list(&mut s).await;
+            assert!(view(&s).is_none());
+            assert!(
+                !crate::shell::shortcuts::modal_open(&s),
+                "invisible confirmation still blocks shortcuts"
+            );
+        });
+    }
+
+    #[test]
+    fn debug_shell_status_s9_folded_active_count_excludes_paused() {
+        let mut s = crate::init();
+        let mut paused = sample_active(None);
+        paused.id = "aut_paused".into();
+        paused.status = AutomationStatus::Paused;
+        s.status_services.automations.items = vec![sample_active(Some(10_000.0)), paused];
+        crate::strings::with_locale("en", || {
+            let mut rt = rune::Runtime::new(
+                s,
+                |s, cx| layout::render(cx, |_| view(s).unwrap()),
+                (360.0, 420.0),
+                rune::Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            let (x, y) = rt.find("trigger").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.1);
+            assert!(!rt.state.status_services.automations.expanded);
+            let header = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("trigger"))
+                .unwrap();
+            let active = t(AutomationStatus::Active.i18n_key());
+            assert!(
+                header
+                    .label
+                    .as_deref()
+                    .is_some_and(|label| label.contains(&format!("1 {active}"))),
+                "expected one active automation, got {:?}",
+                header.label
+            );
+        });
     }
 
     #[test]
@@ -1398,6 +1724,183 @@ mod tests {
         }
     }
 
+    fn active_shell_list() -> serde_json::Value {
+        serde_json::json!({
+            "status": "ok",
+            "automations": [{
+                "id": "aut_active",
+                "name": "Shell",
+                "status": "active",
+                "trigger": { "type": "every", "every": "5 minutes" },
+                "tz": "UTC",
+                "action": { "type": "shell", "command": "npm test" },
+                "runCount": 1,
+                "createdAt": 1000.0,
+                "updatedAt": 1000.0
+            }]
+        })
+    }
+
+    #[test]
+    fn debug_shell_status_r2_delete_preserves_shell_settle_read() {
+        shell_settle_after_delete(false, AutomationStatus::Done, false);
+    }
+
+    #[test]
+    fn debug_shell_status_r2_bulk_clear_preserves_shell_settle_read() {
+        shell_settle_after_delete(true, AutomationStatus::Done, false);
+    }
+
+    #[test]
+    fn review_window_deleting_an_active_shell_preserves_the_other_shells_settle_read() {
+        shell_settle_after_delete(false, AutomationStatus::Active, false);
+    }
+
+    #[test]
+    fn convergence_shell_read_observing_delete_before_ack_still_checks_remaining_output() {
+        shell_settle_after_delete(false, AutomationStatus::Active, true);
+    }
+
+    #[test]
+    fn final_window_manual_run_updates_count_before_shell_output_arrives() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            let p = &mut s.status_services.automations;
+            p.bind(&http.backend);
+            p.online(true);
+            p.show(true);
+            p.loaded = true;
+            p.can_run_now = true;
+            p.items = vec![sample_shell(
+                "aut_active",
+                AutomationStatus::Active,
+                None,
+                None,
+            )];
+            p.run_action("aut_active".into(), Action::Run, &s.wake);
+            let run = http.accept().await;
+            assert!(run.header.contains("/automations/aut_active/run "));
+            let mut tx = Tx::default();
+            p.note_shell_exited();
+            p.poll_at(1000.0, false, &s.reads, &s.wake, &mut tx);
+            let old = http.accept().await;
+            assert!(old.header.starts_with("GET "));
+            let mut list = active_shell_list();
+            list["automations"][0]["runCount"] = 2.into();
+            list["automations"][0]["updatedAt"] = 1001.into();
+            run.reply(
+                200,
+                serde_json::json!({"status":"ok","automation":list["automations"][0]}),
+            )
+            .await;
+            wait(async {
+                while p.is_busy("aut_active") {
+                    p.poll_at(1002.0, false, &s.reads, &s.wake, &mut tx);
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert_eq!(p.items[0].run_count, 2);
+            drop(old);
+            expect_delayed_shell_output(&mut s, &http, list).await;
+        });
+    }
+
+    fn shell_settle_after_delete(bulk: bool, removed_status: AutomationStatus, list_first: bool) {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            let p = &mut s.status_services.automations;
+            p.bind(&http.backend);
+            p.online(true);
+            p.show(true);
+            p.loaded = true;
+            let removed = if removed_status == AutomationStatus::Active {
+                sample_shell("aut_b", removed_status, None, None)
+            } else {
+                sample_shell(
+                    "aut_done",
+                    removed_status,
+                    Some(AutomationOutcome::Fired),
+                    Some("ok"),
+                )
+            };
+            let target = removed.id.clone();
+            p.items = vec![
+                sample_shell("aut_active", AutomationStatus::Active, None, None),
+                removed,
+            ];
+            let mut tx = Tx::default();
+            p.note_shell_exited();
+            p.poll_at(1000.0, false, &s.reads, &s.wake, &mut tx);
+            let old = http.accept().await;
+            if bulk {
+                p.clear_done(&s.wake);
+            } else {
+                p.run_action(target.clone(), Action::Delete, &s.wake);
+            }
+            let delete = http.accept().await;
+            assert!(delete.header.starts_with("DELETE "));
+            let old = if list_first {
+                old.reply(200, active_shell_list()).await;
+                settle_list_at(&mut s, 1003.0).await;
+                assert_eq!(s.status_services.automations.items.len(), 1);
+                None
+            } else {
+                Some(old)
+            };
+            let p = &mut s.status_services.automations;
+            delete
+                .reply(
+                    200,
+                    serde_json::json!({"status":"ok","deleted":1,"failed":0}),
+                )
+                .await;
+            wait(async {
+                while p.is_busy(&target) {
+                    p.poll_at(1003.0, false, &s.reads, &s.wake, &mut tx);
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert_eq!(p.items.len(), 1);
+            drop(old);
+            expect_delayed_shell_output(&mut s, &http, active_shell_list()).await;
+        });
+    }
+
+    async fn expect_delayed_shell_output(
+        s: &mut State,
+        http: &Http,
+        mut settled: serde_json::Value,
+    ) {
+        let replacement = http.accept().await;
+        assert!(replacement.header.starts_with("GET "));
+        replacement.reply(200, settled.clone()).await;
+        settle_list_at(s, 1003.0).await;
+        let mut tx = Tx::default();
+        let p = &mut s.status_services.automations;
+        p.poll_at(2502.0, false, &s.reads, &s.wake, &mut tx);
+        assert!(p.read.is_none());
+        p.poll_at(2503.0, false, &s.reads, &s.wake, &mut tx);
+        assert!(
+            p.read.is_some(),
+            "missing shell result refresh 1.5 s after replacement GET"
+        );
+        let followup = http.accept().await;
+        assert!(followup.header.starts_with("GET "));
+        settled["automations"][0]["lastOutput"] = "finished".into();
+        followup.reply(200, settled).await;
+        settle_list_at(s, 2504.0).await;
+        assert_eq!(
+            s.status_services.automations.items[0]
+                .last_output
+                .as_deref(),
+            Some("finished")
+        );
+    }
+
     #[test]
     fn shell_exited_filters_relevant_automations_and_coalesces_settle_bursts() {
         platform::block_on(async {
@@ -1443,22 +1946,8 @@ mod tests {
 
             // Active shell automation: immediate refresh + 1.5s coalesced settle timer.
             let active_row = sample_shell("aut_active", AutomationStatus::Active, None, None);
-            let active_json = serde_json::json!({
-                "status": "ok",
-                "automations": [{
-                    "id": "aut_active",
-                    "name": "Shell",
-                    "status": "active",
-                    "trigger": { "type": "every", "every": "5 minutes" },
-                    "tz": "UTC",
-                    "action": { "type": "shell", "command": "npm test" },
-                    "runCount": 1,
-                    "createdAt": 1000.0,
-                    "updatedAt": 1000.0
-                }]
-            });
             let server = tokio::spawn({
-                let body = active_json.clone();
+                let body = active_shell_list();
                 async move {
                     // 1. Immediate refresh on first shell.exited.
                     let r1 = http.accept().await;

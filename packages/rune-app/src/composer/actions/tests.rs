@@ -133,6 +133,61 @@ fn a_replaced_command_pipe_restores_the_unsubmitted_draft_without_a_receipt_hold
 }
 
 #[test]
+fn admission_expired_input_cannot_dispatch_when_the_pipe_reopens() {
+    let (sender, receiver) = codenomad_client::bounded(1);
+    sender.try_send(Command::SyncInbox(1)).unwrap();
+    let mut s = crate::init();
+    s.phase = Phase::Ready;
+    s.commands = Some(sender);
+    s.draft = TextEdit::new("delayed");
+    let mut tx = Tx::default();
+    send(&mut s, &mut tx, false);
+    assert!(s.composer.input_waiting());
+    s.composer.expire_queued_input_for_test();
+    assert!(matches!(receiver.try_recv(), Ok(Command::SyncInbox(1))));
+
+    assert!(poll_queued_input(&mut s, &mut tx));
+    assert!(receiver.is_empty(), "expired prompt reached the transport");
+    assert_eq!(s.draft.text, "delayed");
+    assert!(s.composer.send_error);
+    assert!(!s.composer.pending());
+    assert!(s.messages.is_empty());
+}
+
+#[test]
+fn admission_rejected_prompt_preserves_newer_running_activity() {
+    use crate::transport::Event;
+    let (sender, receiver) = codenomad_client::bounded(1);
+    let (events, incoming) = codenomad_client::bounded(2);
+    let mut s = crate::init();
+    s.phase = Phase::Ready;
+    s.commands = Some(sender);
+    s.incoming = Some(incoming);
+    s.draft = TextEdit::new("refused");
+    send(&mut s, &mut Tx::default(), false);
+    let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
+        panic!("expected prompt");
+    };
+    events
+        .try_send(Event::ObservedRunning {
+            running: true,
+            version: 1,
+        })
+        .unwrap();
+    events
+        .try_send(Event::PromptAcknowledged {
+            attempted: prompt.id.unwrap(),
+            outcome: PromptOutcome::Rejected,
+        })
+        .unwrap();
+    crate::chat::events::poll_chat(&mut s, 8);
+
+    assert_eq!(s.draft.text, "refused");
+    assert!(s.messages.is_empty());
+    assert!(matches!(s.phase, Phase::Streaming));
+}
+
+#[test]
 fn cancelling_a_waiting_send_restores_the_draft_without_a_failure_notice() {
     let (sender, receiver) = codenomad_client::bounded(1);
     sender.try_send(Command::SyncInbox(1)).unwrap();
@@ -340,6 +395,75 @@ fn editing_recalled_text_does_not_detach_the_uncertain_fresh_draft() {
     });
     assert!(rt.state.draft.text.is_empty());
     assert!(rt.state.composer.unconfirmed_id().is_none());
+}
+
+#[test]
+fn admission_voice_waits_for_the_same_history_confirmation_as_typed_input() {
+    let (sender, receiver) = codenomad_client::bounded(1);
+    let mut s = crate::init();
+    s.phase = Phase::Ready;
+    s.commands = Some(sender);
+    s.draft = TextEdit::new("typed draft");
+    s.transcript_display
+        .messages
+        .fixture_turn_confirmation(&s.input_scope);
+    assert!(!can_send(&s));
+    assert!(send_voice_prompt(&mut s, "via voice").is_err());
+    assert!(receiver.is_empty());
+    assert_eq!(s.draft.text, "typed draft");
+    s.renew_scope();
+    assert!(send_voice_prompt(&mut s, "via voice").is_ok());
+}
+
+#[test]
+fn admission_voice_waits_for_reader_settlement() {
+    let (sender, receiver) = codenomad_client::bounded(1);
+    let mut s = crate::init();
+    s.phase = Phase::Streaming;
+    s.commands = Some(sender);
+    let (mut reader, _lane) = crate::chat::reader::Reader::open();
+    reader.observed_running(false, 1, true);
+    assert!(reader.is_settling());
+    s.reader = Some(reader);
+    assert!(send_voice_prompt(&mut s, "via voice").is_err());
+    assert!(receiver.is_empty());
+}
+
+#[test]
+fn admission_voice_requires_a_connected_session_and_omits_idle_delivery() {
+    let (sender, receiver) = codenomad_client::bounded(1);
+    let mut s = crate::init();
+    s.commands = Some(sender);
+    s.draft = TextEdit::new("typed draft");
+    s.stream_offline = true;
+    s.phase = Phase::StreamDisconnected { running: false };
+    assert!(can_send(&s));
+    assert!(send_voice_prompt(&mut s, "via voice").is_err());
+    assert!(receiver.is_empty());
+
+    s.stream_offline = false;
+    s.phase = Phase::Ready;
+    assert_eq!(send_voice_prompt(&mut s, "via voice"), Ok("submitted"));
+    let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
+        panic!("expected prompt");
+    };
+    assert_eq!(prompt.delivery, None);
+    assert_eq!(prompt.resume, None);
+}
+
+#[test]
+fn admission_queued_voice_follow_up_does_not_resume_the_session() {
+    let (sender, receiver) = codenomad_client::bounded(1);
+    let mut s = crate::init();
+    s.phase = Phase::Streaming;
+    s.commands = Some(sender);
+    crate::settings::fixture_settings(&s, serde_json::json!({"followUpBehavior": "queue"}));
+    assert_eq!(send_voice_prompt(&mut s, "via voice"), Ok("queued"));
+    let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
+        panic!("expected prompt");
+    };
+    assert_eq!(prompt.delivery, Some(Delivery::Queue));
+    assert_eq!(prompt.resume, Some(false));
 }
 
 #[test]

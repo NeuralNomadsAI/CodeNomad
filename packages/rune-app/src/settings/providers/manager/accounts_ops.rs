@@ -1,4 +1,4 @@
-use super::{AccountAction, AccountFlightOutcome, ErrorCopy, MAX_RENAME_LEN, Manager, RenameDraft};
+use super::{AccountAction, AccountFlightOutcome, ErrorCopy, Manager, RenameDraft};
 use crate::{backend::Backend, platform};
 use codenomad_client::{
     bounded,
@@ -9,6 +9,12 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+impl RenameDraft {
+    pub(in crate::settings::providers) fn new_label(&self) -> Option<&str> {
+        provider_auth::credential_label(&self.text.text).filter(|_| self.dirty)
+    }
+}
 
 impl Manager {
     pub(in crate::settings::providers) fn queue_account_action(&mut self, action: AccountAction) {
@@ -76,13 +82,9 @@ impl Manager {
         let Some(draft) = self.renames.get(&key) else {
             return;
         };
-        let trimmed = draft.text.text.trim();
-        if !draft.dirty
-            || trimmed.is_empty()
-            || trimmed.chars().take(MAX_RENAME_LEN + 1).count() > MAX_RENAME_LEN
-        {
+        let Some(trimmed) = draft.new_label() else {
             return;
-        }
+        };
         let action = AccountAction::Rename {
             integration_id: integration_id.to_owned(),
             credential_id: credential_id.to_owned(),

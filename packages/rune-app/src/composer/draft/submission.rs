@@ -155,8 +155,8 @@ impl Draft {
     }
 
     pub(in crate::composer) fn fits_prompt(&self, edit: &TextEdit, delivery: Delivery) -> bool {
-        // A real generated message ID has 32 hexadecimal digits.
-        const ID: &str = "msg_00000000000000000000000000000000";
+        // Match prompt::message_id's 12 hex and 14 base62 digits without allocating an ID.
+        const ID: &str = concat!("msg_", "000000000000", "00000000000000");
         let mut inline_bytes = 0;
         self.prepare_with(edit, ID, delivery, |mime, bytes| {
             inline_bytes += bytes.len().div_ceil(3) * 4;
@@ -245,15 +245,17 @@ fn resolve_relative_paths(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut prefix = 0;
     for (start, _) in text.match_indices("@.") {
-        if mention_start(text, start) && text.as_bytes().get(start + 2) != Some(&b'.') {
-            result.push_str(&text[prefix..start]);
-            result.push_str(if text.as_bytes().get(start + 2) == Some(&b'/') {
-                "."
-            } else {
-                "./"
-            });
-            prefix = start + 2;
+        if !mention_start(text, start) {
+            continue;
         }
+        let root = match text[start + 2..].chars().next() {
+            Some('/') => ".",
+            Some(c) if !whitespace(c) => continue,
+            _ => "./",
+        };
+        result.push_str(&text[prefix..start]);
+        result.push_str(root);
+        prefix = start + 2;
     }
     result.push_str(&text[prefix..]);
     result

@@ -14,7 +14,7 @@ use codenomad_client::{
     sidecars::{self, PrefixMode, SideCar, SideCarInput},
 };
 use rune::TextEdit;
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 struct ActiveMutationGuard(Rc<Cell<bool>>);
 
@@ -24,9 +24,7 @@ impl Drop for ActiveMutationGuard {
     }
 }
 
-enum LoadOutcome {
-    Loaded(Result<Vec<SideCar>, String>),
-}
+type LoadOutcome = Result<sidecars::Catalog, String>;
 
 /// SideCar open intent bound to the exact verified backend, server owner, transport generation,
 /// and preferences binding epoch that listed it.
@@ -87,9 +85,8 @@ pub(crate) struct SharedSideCars {
     /// Coalesced forced refresh requested while `flight` is already running for the same owner.
     trailing_refresh: bool,
     trailing_wake: Option<rune::Waker>,
-    /// Removals received while `flight` runs, replayed on its list: the server may have read it
-    /// before them.
-    flight_events: Vec<codenomad_client::transport::WorkspaceEvent>,
+    /// Last event per ID during the read. A removal can be followed by a recreation.
+    flight_events: HashMap<String, Option<SideCar>>,
     pending_open: Option<PendingSideCarOpen>,
     uncertain: Option<UncertainSideCarWrite>,
     settings_mutation_active: Rc<Cell<bool>>,
@@ -151,6 +148,7 @@ struct MutationFlight {
 }
 
 pub(super) struct UncertainSideCarWrite {
+    section: std::rc::Weak<()>,
     owner: super::ServerOwner,
     binding_epoch: u64,
     is_form: bool,
@@ -171,6 +169,7 @@ struct FormFingerprint {
 }
 
 pub(super) struct SideCarsSection {
+    instance: Rc<()>,
     server: super::opencode::remote::State,
     host_visible: bool,
     watch: Option<codenomad_client::settings::PreferencesWatch>,
@@ -197,6 +196,7 @@ pub(super) struct SideCarsSection {
 impl Default for SideCarsSection {
     fn default() -> Self {
         Self {
+            instance: Rc::new(()),
             server: Default::default(),
             host_visible: false,
             watch: None,
@@ -320,19 +320,28 @@ impl SideCarsSection {
             })
     }
 
-    fn matches_expected_op(items: &[SideCar], op: &ExpectedSideCarOp) -> bool {
+    fn confirmed_event(
+        items: &[SideCar],
+        op: &ExpectedSideCarOp,
+    ) -> Option<codenomad_client::transport::WorkspaceEvent> {
+        use codenomad_client::transport::WorkspaceEvent;
         match op {
             ExpectedSideCarOp::Saved { id, input } => {
-                let target_id = id.clone().or_else(|| sidecars::derive_id(&input.name));
-                items.iter().any(|item| {
-                    target_id.as_deref().is_none_or(|tid| item.id == tid)
-                        && item.name == input.name
-                        && item.port == input.port
-                        && item.insecure == input.insecure
-                        && item.prefix_mode == input.prefix_mode
-                })
+                let target_id = id.clone().or_else(|| sidecars::derive_id(&input.name))?;
+                items
+                    .iter()
+                    .find(|item| {
+                        item.id == target_id
+                            && item.name == input.name
+                            && item.port == input.port
+                            && item.insecure == input.insecure
+                            && item.prefix_mode == input.prefix_mode
+                    })
+                    .cloned()
+                    .map(WorkspaceEvent::SidecarUpdated)
             }
-            ExpectedSideCarOp::Deleted { id } => !items.iter().any(|item| item.id == *id),
+            ExpectedSideCarOp::Deleted { id } => (!items.iter().any(|item| item.id == *id))
+                .then(|| WorkspaceEvent::SidecarRemoved { id: id.clone() }),
         }
     }
 

@@ -480,7 +480,19 @@ fn desktop_environment(inherited: &BTreeMap<OsString, OsString>) -> BTreeMap<OsS
 pub(crate) fn standalone_state_directory(backend_base: &str) -> Option<PathBuf> {
     let inherited: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     let profile = crate::platform::data_profiles::active().ok()?;
-    standalone_state_directory_for(backend_base, &inherited, &profile.home, &profile.key)
+    // Persistence appends this same relative window path to the selected root.
+    let window = crate::platform::window_restore::window_storage(Path::new(""))
+        .map(|(path, ..)| path)
+        .unwrap_or_default();
+    standalone_state_directory_for(
+        backend_base,
+        &inherited,
+        &profile.home,
+        &profile.key,
+        profile.config_identity(),
+        profile.default_identity(),
+        &window,
+    )
 }
 
 #[cfg(not(mobile))]
@@ -501,15 +513,37 @@ pub(crate) fn profile_state_directory() -> Option<PathBuf> {
 #[cfg(test)]
 pub(crate) fn standalone_state_directory_with_env(
     backend_base: &str,
+    cwd: &Path,
     inherited: &BTreeMap<OsString, OsString>,
 ) -> Option<PathBuf> {
+    standalone_window_directory_with_env(backend_base, cwd, inherited, Path::new(""))
+}
+
+#[cfg(test)]
+pub(super) fn standalone_window_directory_with_env(
+    backend_base: &str,
+    cwd: &Path,
+    inherited: &BTreeMap<OsString, OsString>,
+    window: &Path,
+) -> Option<PathBuf> {
+    use codenomad_desktop_webview::normalize_config_identity;
+
     let home = resolve_home(inherited).filter(|dir| dir.is_dir())?;
     let profile = resolve_desktop_profile(
         env_string(inherited, "CODENOMAD_PROFILE").as_deref(),
         env_string(inherited, "CODENOMAD_UPDATE_CHANNEL").as_deref(),
     )
     .ok()?;
-    standalone_state_directory_for(backend_base, inherited, &home, &profile)
+    let config = env_string(inherited, "CLI_CONFIG");
+    standalone_state_directory_for(
+        backend_base,
+        inherited,
+        &home,
+        &profile,
+        &normalize_config_identity(config.as_deref(), cwd, &home),
+        &normalize_config_identity(None, cwd, &home),
+        window,
+    )
 }
 
 #[cfg(any(not(mobile), test))]
@@ -518,29 +552,82 @@ fn standalone_state_directory_for(
     inherited: &BTreeMap<OsString, OsString>,
     home: &Path,
     profile: &str,
+    config_identity: &str,
+    default_identity: &str,
+    window: &Path,
 ) -> Option<PathBuf> {
-    let trimmed = backend_base.trim().trim_end_matches('/');
-    if trimmed.is_empty() {
-        return None;
-    }
-    let normalized = if let Some((scheme, rest)) = trimmed.split_once("://") {
-        let (authority, tail) = rest
-            .find(['/', '?', '#'])
-            .map_or((rest, ""), |idx| (&rest[..idx], &rest[idx..]));
-        format!(
-            "{}://{}{}",
-            scheme.to_ascii_lowercase(),
-            authority.to_ascii_lowercase(),
-            tail
-        )
-    } else {
-        trimmed.to_ascii_lowercase()
-    };
+    let endpoint = codenomad_client::http::endpoint(backend_base).ok()?;
+    let normalized = endpoint.trim_end_matches('/');
     let root = desktop_state_root(inherited, home);
-    let leaf = format!("remote-{}", scope_suffix(profile, &normalized));
-    let state_dir = root.join("CodeNomad").join("rune").join(leaf);
-    ensure_state_parent(&root, &state_dir).ok()?;
-    Some(state_dir)
+    let base = root.join("CodeNomad").join("rune");
+    let identity = codenomad_desktop_webview::StorageIdentity::new(profile, config_identity);
+    if let Some(address) = env_os(inherited, "RUNE_BACKEND") {
+        // Editing the destination keeps the launch registry. Never open the
+        // destination's own drafts under that different generation.
+        let launch = codenomad_client::http::endpoint(address.to_str()?).ok()?;
+        let leaf = if launch == endpoint {
+            format!("remote-direct-{}", identity.hex_id(normalized))
+        } else {
+            let key = identity.hex_id(&format!("{launch}\0{endpoint}"));
+            format!("remote-via-{key}")
+        };
+        let directory = base.join(leaf);
+        ensure_state_parent(&root, &directory).ok()?;
+        return Some(directory);
+    }
+
+    // A sibling can create either root. Only this window's store takes precedence.
+    let scoped = base.join(format!("remote-{}", identity.hex_id(normalized)));
+    ensure_state_parent(&root, &scoped).ok()?;
+    let primary = window.as_os_str().is_empty();
+    let scoped_exists = plain_directory_exists(&scoped)?;
+    if scoped_exists {
+        let opened = if primary {
+            scoped.join("window-policy.json").try_exists().ok()?
+        } else {
+            plain_directory_exists(&scoped.join(window))?
+        };
+        if opened {
+            return Some(scoped);
+        }
+    }
+    let legacy = base.join(format!("remote-{}", scope_suffix(profile, normalized)));
+    if !plain_directory_exists(&legacy)? {
+        return Some(if config_identity == default_identity && !scoped_exists {
+            legacy
+        } else {
+            scoped
+        });
+    }
+    #[cfg(not(mobile))]
+    {
+        let legacy_window = legacy.join(window);
+        if !primary && !plain_directory_exists(&legacy_window)? {
+            return Some(scoped);
+        }
+        let marker = legacy_window.join("window-policy.json");
+        if !marker.try_exists().ok()? {
+            return Some(scoped);
+        }
+        // Opening a foreign generation would clear the original owner's drafts.
+        let saved = crate::platform::frame_file::read_plain_file(&marker)?;
+        let (_, desktop, _, _) =
+            desktop_state_directory(inherited, home, profile, config_identity, default_identity);
+        let generation = crate::platform::storage::windows::registry_generation(&desktop).ok()?;
+        if saved == generation.as_bytes() {
+            return Some(legacy);
+        }
+    }
+    Some(scoped)
+}
+
+#[cfg(any(not(mobile), test))]
+fn plain_directory_exists(path: &Path) -> Option<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && unlinked(&meta) => Some(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(false),
+        _ => None,
+    }
 }
 
 fn desktop_state_root(env: &BTreeMap<OsString, OsString>, home: &Path) -> PathBuf {

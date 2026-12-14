@@ -1,20 +1,40 @@
 use super::Ui;
+use crate::agent_api::FormOwner;
 use crate::agent_forms::{self, Drafts};
 use rune::edit::TextEdit;
+use std::collections::{HashMap, VecDeque};
+
 const MAX_SAVED_DRAFT_SESSIONS: usize = 64;
 const MAX_SAVED_OWNER_HINTS: usize = MAX_SAVED_DRAFT_SESSIONS * 8;
 
 #[derive(Default)]
 pub(crate) struct SavedDrafts {
-    entries: std::collections::HashMap<(String, String, String), SavedSessionDrafts>,
-    order: std::collections::VecDeque<(String, String, String)>,
-    owner_hints: std::collections::HashMap<(String, String, String), String>,
-    owner_hint_order: std::collections::VecDeque<(String, String, String)>,
+    entries: HashMap<(String, String, String), SavedSessionDrafts>,
+    order: VecDeque<(String, String, String)>,
+    owner_hints: HashMap<(String, String, String), String>,
+    owner_hint_order: VecDeque<(String, String, String)>,
 }
 
+#[derive(Default)]
 struct SavedSessionDrafts {
     drafts: Drafts,
-    reasons: std::collections::HashMap<String, TextEdit>,
+    reasons: HashMap<String, TextEdit>,
+    directories: HashMap<String, String>,
+}
+
+#[derive(Default)]
+pub(crate) struct RestoredDrafts {
+    pub(super) fields: Drafts,
+    pub(super) directories: HashMap<String, String>,
+    pub(super) reason_owners: HashMap<String, String>,
+}
+
+impl std::ops::Deref for RestoredDrafts {
+    type Target = Drafts;
+
+    fn deref(&self) -> &Drafts {
+        &self.fields
+    }
 }
 
 impl SavedDrafts {
@@ -36,31 +56,13 @@ impl SavedDrafts {
             self.remove_key(&active_key);
             return;
         }
-        let mut by_owner: std::collections::HashMap<
-            String,
-            (Drafts, std::collections::HashMap<String, TextEdit>),
-        > = std::collections::HashMap::new();
+        let mut by_owner: HashMap<String, (Drafts, HashMap<String, TextEdit>)> = HashMap::new();
         if ui.drafts.values().any(agent_forms::Draft::is_dirty) {
             for ((form_id, field_key), draft) in &ui.drafts {
                 if !draft.is_dirty() {
                     continue;
                 }
-                let owner = ui
-                    .forms
-                    .iter()
-                    .find(|f| f.id == *form_id)
-                    .map(|f| match &f.owner {
-                        crate::agent_api::FormOwner::Global(_) => "global".to_owned(),
-                        crate::agent_api::FormOwner::OtherSession(sid) => sid.clone(),
-                        crate::agent_api::FormOwner::Session => session.to_owned(),
-                    })
-                    .or_else(|| {
-                        self.owner_hints
-                            .get(&(base.to_owned(), workspace.to_owned(), form_id.clone()))
-                            .cloned()
-                    })
-                    .unwrap_or_else(|| session.to_owned());
-                self.record_owner_hint(base, workspace, form_id, &owner);
+                let owner = draft.owner.session_id(session).to_owned();
                 let mut copy = draft.clone();
                 copy.edit.focused = false;
                 copy.custom.focused = false;
@@ -82,6 +84,7 @@ impl SavedDrafts {
                 .map(|p| p.target_session(session))
                 .filter(|sid| !sid.is_empty())
                 .map(str::to_owned)
+                .or_else(|| ui.restored_reason_owners.get(perm_id).cloned())
                 .or_else(|| {
                     self.owner_hints
                         .get(&(base.to_owned(), workspace.to_owned(), perm_id.clone()))
@@ -100,25 +103,26 @@ impl SavedDrafts {
         if !by_owner.contains_key(session) {
             self.remove_key(&active_key);
         }
-        for (owner, (drafts, mut reasons)) in by_owner {
+        for (owner, (drafts, reasons)) in by_owner {
             let key = (base.to_owned(), workspace.to_owned(), owner);
-            if drafts.is_empty() && reasons.is_empty() {
-                self.remove_key(&key);
-                continue;
-            }
-            if let Some(existing) = self.entries.get_mut(&key) {
-                for (k, v) in drafts {
-                    existing.drafts.insert(k, v);
+            let existing = self.entries.entry(key.clone()).or_default();
+            // A switch changes which owner is "Session". Carry the location with
+            // edited IDs even through a second switch before any row has loaded.
+            if key.2 != "global" {
+                for id in drafts.keys().map(|(id, _)| id).chain(reasons.keys()) {
+                    if let Some(dir) = ui
+                        .directory
+                        .as_ref()
+                        .filter(|_| key.2 == session)
+                        .or_else(|| ui.external_request_dirs.get(id))
+                    {
+                        existing.directories.insert(id.clone(), dir.clone());
+                    }
                 }
-                for (k, v) in reasons {
-                    existing.reasons.insert(k, v);
-                }
-                existing.reasons.shrink_to_fit();
-            } else {
-                reasons.shrink_to_fit();
-                self.entries
-                    .insert(key.clone(), SavedSessionDrafts { drafts, reasons });
             }
+            existing.drafts.extend(drafts);
+            existing.reasons.extend(reasons);
+            existing.reasons.shrink_to_fit();
             self.order.retain(|existing| existing != &key);
             self.order.push_back(key);
         }
@@ -138,8 +142,8 @@ impl SavedDrafts {
         &mut self,
         base: &str,
         workspace: &str,
-        _session: &str,
-    ) -> Option<(Drafts, std::collections::HashMap<String, TextEdit>)> {
+        session: &str,
+    ) -> Option<(RestoredDrafts, HashMap<String, TextEdit>)> {
         let matching_keys: Vec<_> = self
             .entries
             .keys()
@@ -149,12 +153,27 @@ impl SavedDrafts {
         if matching_keys.is_empty() {
             return None;
         }
-        let mut drafts = Drafts::new();
-        let mut reasons = std::collections::HashMap::new();
+        let mut drafts = RestoredDrafts::default();
+        let mut reasons = HashMap::new();
         for key in matching_keys {
             self.order.retain(|existing| existing != &key);
-            if let Some(saved) = self.entries.remove(&key) {
-                drafts.extend(saved.drafts);
+            if let Some(mut saved) = self.entries.remove(&key) {
+                drafts.directories.extend(saved.directories);
+                drafts
+                    .reason_owners
+                    .extend(saved.reasons.keys().map(|id| (id.clone(), key.2.clone())));
+                // Session is relative to the destination; global locations stay exact.
+                if key.2 != "global" && !saved.drafts.is_empty() {
+                    let owner = std::sync::Arc::new(if key.2 == session {
+                        FormOwner::Session
+                    } else {
+                        FormOwner::OtherSession(key.2)
+                    });
+                    for draft in saved.drafts.values_mut() {
+                        draft.owner = owner.clone();
+                    }
+                }
+                drafts.fields.extend(saved.drafts);
                 reasons.extend(saved.reasons);
             }
         }
@@ -190,5 +209,60 @@ impl SavedDrafts {
     fn remove_key(&mut self, key: &(String, String, String)) {
         self.entries.remove(key);
         self.order.retain(|existing| existing != key);
+    }
+}
+
+#[test]
+fn restored_edits_need_their_exact_directory_or_owner() {
+    use crate::agent::Handle;
+    use crate::agent_api::{Form, FormsSnapshot, Permission};
+    let mut child = Ui::new(Handle::test_for_session("child"));
+    child.directory = Some("/repo/sub".into());
+    child.test_apply_forms(vec![Form {
+        id: "q".into(),
+        title: "Q".into(),
+        owner: FormOwner::Session,
+        fields: vec![serde_json::json!({"key":"note","type":"string"})],
+        tool: None,
+        infer_websearch: false,
+    }]);
+    child.apply_permissions(Some(vec![Permission {
+        id: "p".into(),
+        session_id: "child".into(),
+        action: "read".into(),
+        resources: vec![],
+        message: String::new(),
+        tool: None,
+        diff: None,
+        can_save: true,
+        supported: true,
+    }]));
+    let key = ("q".into(), "note".into());
+    child.drafts.get_mut(&key).unwrap().edit.insert("answer");
+    child.reasons.get_mut("p").unwrap().insert("reason");
+    for by_owner in [true, false] {
+        let mut saved = SavedDrafts::default();
+        saved.save("base", "ws", "child", &child);
+        assert!(saved.take("other", "ws", "parent").is_none());
+        let mut parent = Ui::new(Handle::test_for_session("parent"));
+        let (drafts, reasons) = saved.take("base", "ws", "parent").unwrap();
+        parent.restore_saved_drafts(drafts, reasons);
+        let mut scan = FormsSnapshot::complete(vec![]);
+        scan.external_permissions_known = true;
+        scan.external_permissions_complete = true;
+        scan.scanned_global_directories.push("/repo".into());
+        parent.apply_forms_with_authority(Some(scan.clone()), None, false);
+        parent.apply_permissions(Some(vec![]));
+        assert_eq!(parent.drafts[&key].edit.text, "answer");
+        assert_eq!(parent.reasons["p"].text, "reason");
+        assert!(parent.navigation_blocked());
+        if by_owner {
+            scan.scanned_other_sessions.push("child".into());
+            parent.reconcile_external_permissions("child".into(), Some(Default::default()), false);
+        } else {
+            scan.scanned_global_directories.push("/repo/sub".into());
+        }
+        parent.apply_forms_with_authority(Some(scan), None, false);
+        assert!(!parent.navigation_blocked());
     }
 }

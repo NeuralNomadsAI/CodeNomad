@@ -18,8 +18,13 @@ pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool)
     crate::shell::blank_cleanup::abort_for_session(s, &backend.session);
     crate::composer::recall::restore(s);
     let previous = crate::workspace::state::active_session(s).map(str::to_owned);
-    let same_session =
-        !s.screen.is_launcher() && previous.as_deref() == Some(backend.session.as_str());
+    // A snapshot can select a session before its composer has been bound.
+    let same_session = !s.screen.is_launcher()
+        && previous.as_deref() == Some(backend.session.as_str())
+        && s.workspace
+            .as_ref()
+            .and_then(|ui| ui.entries[ui.active].binding.as_ref())
+            .is_some_and(|binding| binding.session == backend.session);
     let reloading_inflight = same_session && s.composer.pending();
     let stream_deleted = if previous.is_some() && (!same_session || reloading_inflight) {
         crate::chat::events::drain_outgoing_incoming_deleted(s)
@@ -125,9 +130,8 @@ pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool)
         s.composer.attachments_missing = *missing;
     } else if !same_session && let Some(parts) = saved.attachment_parts.get(&backend.session) {
         (s.composer.draft, s.composer.attachments_missing) = parts.restore();
-    } else {
-        s.composer.attachments_missing |= saved.attachment_drafts.contains(&backend.session)
-            && s.composer.draft.attachments.is_empty();
+    } else if !same_session {
+        s.composer.attachments_missing = saved.attachment_drafts.contains(&backend.session);
     }
     let draft = live
         .and_then(|draft| draft.text.as_ref())

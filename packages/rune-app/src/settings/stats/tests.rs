@@ -2,6 +2,31 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn audit_prefs_stats_refreshes_after_activity_in_another_project_on_the_service() {
+    use codenomad_client::stream::CatalogueChanges;
+
+    let mut target = Target::fixture_online();
+    let before = target.stats_source().3;
+    let activity = CatalogueChanges::Workspaces(["ws-other".to_owned()].into());
+    target.stats_catalogue(&[CatalogueChanges::None, activity], None);
+    assert_ne!(target.stats_source().3, before);
+}
+
+#[test]
+fn audit_prefs_stats_late_owner_conflict_retires_fresh_totals() {
+    let mut dashboard = pending();
+    dashboard.receive(
+        Reply::Fresh(Some(snapshot(30, proof("owner", Some("root-a"), "old")))),
+        1.0,
+    );
+    dashboard.receive(
+        Reply::Owner(Some(proof("owner", Some("root-b"), "new"))),
+        2.0,
+    );
+    assert!(dashboard.snapshot.is_none());
+}
+
+#[test]
 fn stats_reconnect_adopts_the_other_windows_saved_period_and_totals_together() {
     for cache_first in [true, false] {
         let mut a = pending();

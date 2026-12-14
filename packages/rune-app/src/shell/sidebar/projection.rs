@@ -1,3 +1,4 @@
+use super::MAX_TREE_DEPTH;
 use crate::{
     State,
     launcher::{self, search::Search},
@@ -11,8 +12,6 @@ use std::{
     hash::{Hash, Hasher},
     rc::Rc,
 };
-
-const MAX_TREE_DEPTH: usize = 8;
 
 #[derive(PartialEq, Eq)]
 struct SearchProjectionKey {
@@ -464,6 +463,18 @@ fn visible_rows(s: &State, l: &launcher::Launcher) -> (Rc<Vec<VisibleRow>>, usiz
     visible_rows_with_options(s, l, &worktree_options)
 }
 
+pub(in crate::shell) fn agent_revision(s: &State) -> (u64, u64, u64, u64, u64) {
+    s.agent.as_ref().map_or((0, 0, 0, 0, 0), |a| {
+        (
+            a.instance_id,
+            a.own_permissions_rev,
+            a.own_forms_rev,
+            a.external_requests_rev,
+            a.pending_mutation_rev,
+        )
+    })
+}
+
 pub(super) fn visible_rows_with_options(
     s: &State,
     l: &launcher::Launcher,
@@ -498,15 +509,7 @@ pub(super) fn visible_rows_with_options(
         favorites_version: session_actions::favorites_version(s),
         expanded_version: session_actions::expanded_version(s),
         status_version: workspace::session_status_version(s),
-        agent_rev: s.agent.as_ref().map_or((0, 0, 0, 0, 0), |a| {
-            (
-                a.instance_id,
-                a.own_permissions_rev,
-                a.own_forms_rev,
-                a.external_requests_rev,
-                a.pending_mutation_rev,
-            )
-        }),
+        agent_rev: agent_revision(s),
         search: l.show_search.then(|| SearchProjectionKey {
             filter: l.search.text.clone(),
             archive_filter: session_actions::archive_filter(s),

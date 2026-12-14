@@ -1,4 +1,7 @@
-use super::window_restore::{finish, tap, type_text, wait};
+use super::{
+    nodes,
+    window_restore::{finish, tap, type_text, wait},
+};
 use crate::{State, workspace};
 use rune::{
     Env, Runtime,
@@ -13,20 +16,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-const TITLE: &str = "Rune private journey";
+pub(super) const TITLE: &str = "Rune private journey";
 const PROMPT: &str = "RUNE-JOURNEY: update journey.txt";
 const REPLY: &str = "Journey complete.";
 const COMMIT: &str = "Rune journey commit";
 const SIZE: (u32, u32) = (1400, 900);
-
-fn nodes(tree: &Value) -> impl Iterator<Item = &Value> {
-    let mut pending = vec![tree];
-    std::iter::from_fn(move || {
-        let node = pending.pop()?;
-        pending.extend(node["children"].as_array().into_iter().flatten());
-        Some(node)
-    })
-}
 
 fn a11y(rt: &Runtime<State>, key: &str) -> bool {
     nodes(&rt.accessibility_json()).any(|node| node["key"] == key && node["role"].is_string())
@@ -104,6 +98,41 @@ fn step(rt: &mut Runtime<State>, path: &Path, name: &str, run: impl FnOnce(&mut 
     }
 }
 
+pub(super) fn create(rt: &mut Runtime<State>) {
+    ui(rt, "new session", |rt| {
+        rt.state
+            .screen
+            .launcher()
+            .is_some_and(|l| l.project.is_some() && !l.pending)
+            && a11y(rt, "session-new")
+    });
+    tap(rt, "session-new");
+}
+
+pub(super) fn rename(rt: &mut Runtime<State>, id: &str) {
+    let row = format!("session-{id}");
+    ui(rt, "created session row", |rt| rt.find(&row).is_some());
+    let (x, y) = rt.find(&row).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    let trigger = format!("session-actions-{id}:trigger");
+    if rt.find(&trigger).is_some() {
+        tap(rt, &trigger);
+        tap(rt, &format!("session-actions-{id}:item:rename"));
+    } else {
+        tap(rt, &format!("session-rename-{id}"));
+    }
+    type_text(rt, "session-rename-input", TITLE);
+    tap(rt, "session-rename-confirm");
+}
+
+pub(super) fn titled(rt: &Runtime<State>, id: &str) -> bool {
+    workspace::active_session(&rt.state) == Some(id)
+        && rt.state.chat_title == TITLE
+        && !crate::shell::session_actions::is_open(&rt.state)
+        && text(rt, TITLE)
+}
+
 pub(super) fn run() {
     assert!(std::env::var("CODENOMAD_PROFILE").is_ok_and(|profile| profile.starts_with("trial-")));
     let folder = std::env::var("RUNE_TEST_FOLDER").unwrap();
@@ -130,7 +159,7 @@ pub(super) fn run() {
                 workspace::active_session(s) == Some(expected.as_str())
             });
             ui(rt, REPLY, |rt| text(rt, REPLY));
-            assert!(text(rt, TITLE));
+            ui(rt, "restored title", |rt| titled(rt, &expected));
         });
         finish(rt);
         return;
@@ -145,19 +174,20 @@ pub(super) fn run() {
         tap(rt, "browse");
         rt.resolve_file_dialog(Some(folder.clone().into())).unwrap();
         rt.frame(1.0 / 60.0);
-        ui(rt, "session title field", |rt| {
-            rt.find("session-title").is_some()
+        ui(rt, "project sessions", |rt| {
+            text(rt, &folder) && a11y(rt, "session-new")
         });
-        assert!(text(rt, &folder) && a11y(rt, "create-session"));
     });
     step(&mut rt, &path, "new-session", |rt| {
-        type_text(rt, "session-title", TITLE);
-        tap(rt, "create-session");
+        create(rt);
         wait(rt, "created conversation", |s| {
             workspace::active_session(s).is_some() && s.phase == crate::Phase::Ready
         });
-        assert!(text(rt, TITLE) && a11y(rt, "send"));
-        std::fs::write(&session, workspace::active_session(&rt.state).unwrap()).unwrap();
+        let id = workspace::active_session(&rt.state).unwrap().to_owned();
+        rename(rt, &id);
+        ui(rt, "renamed conversation", |rt| titled(rt, &id));
+        assert!(a11y(rt, "send"));
+        std::fs::write(&session, id).unwrap();
     });
     step(&mut rt, &path, "permission", |rt| {
         type_text(rt, "composer", PROMPT);

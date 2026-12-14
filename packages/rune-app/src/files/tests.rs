@@ -125,6 +125,33 @@ fn stale_collapsed_subtrees_wait_until_reopened_and_other_scopes_remain_cached()
 }
 
 #[test]
+fn collapsing_a_loading_folder_releases_the_visible_root_refresh() {
+    let mut tree = tree();
+    root(&mut tree, vec![entry("src", Some("1"))]);
+    let held = tree.toggle("src").pop().unwrap();
+    tree.toggle("src");
+    tree.invalidate("/a", Some("."));
+    let read = tree.take_refresh().pop().expect("visible root refresh");
+    assert_eq!(read.path, ".");
+    assert!(held.cancelled());
+}
+
+#[test]
+fn invalidated_root_reply_cannot_erase_the_last_good_expanded_listing() {
+    let mut tree = tree();
+    root(&mut tree, vec![entry("src", Some("1"))]);
+    let child = tree.toggle("src").pop().unwrap();
+    finish(&mut tree, child, vec![entry("src/lib.rs", None)]);
+    let old = tree.load(".", true).unwrap();
+    tree.invalidate("/a", Some("."));
+    tree.complete(old, Ok(vec![]), Ok);
+    let retry = tree.take_refresh().pop().expect("trailing root read");
+    assert_eq!(retry.path, ".");
+    tree.complete(retry, Err("temporary failure".into()), Ok);
+    assert_eq!(paths(&tree), ["src", "src/lib.rs"]);
+}
+
+#[test]
 fn burst_invalidation_and_explicit_refresh_coalesce_one_trailing_visible_pass() {
     let mut tree = tree();
     root(

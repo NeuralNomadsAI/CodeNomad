@@ -99,7 +99,7 @@ impl Editor {
         self.write.is_some()
     }
 
-    #[cfg(any(mobile, test))]
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     pub fn has_unconfirmed_write(&self) -> bool {
         self.busy() || !self.unconfirmed_writes.is_empty()
     }
@@ -128,7 +128,6 @@ impl Editor {
         );
     }
 
-    #[cfg(any(target_arch = "wasm32", mobile, test))]
     pub fn discard_draft(&mut self) {
         if let Some(original) = &self.original {
             self.draft = TextEdit::new(original);
@@ -321,7 +320,7 @@ impl Editor {
                     self.notice = None;
                     changed = true;
                 }
-            } else if self.goal != Some(index) && self.read.is_none() && self.notice.is_none() {
+            } else if self.goal.is_none() && self.read.is_none() && self.notice.is_none() {
                 self.reverify = false;
                 self.conflict = false;
                 self.goal = Some(index);
@@ -606,6 +605,14 @@ impl Editor {
         };
     }
 
+    fn too_large_to_save(&self) -> bool {
+        let text = &self.draft.text;
+        text.len() > api::MAX_CONTENT
+            || (self.crlf
+                && text.len() > api::MAX_CONTENT / 2
+                && text.len() + text.bytes().filter(|&b| b == b'\n').count() > api::MAX_CONTENT)
+    }
+
     fn save(&mut self, prefs: &Preferences) {
         if !self.can_write(prefs) {
             return;
@@ -623,11 +630,7 @@ impl Editor {
         let Some(wake) = prefs.window_wake.as_ref().or(prefs.main_wake.as_ref()) else {
             return;
         };
-        if self.busy()
-            || self.read.is_some()
-            || !self.dirty()
-            || self.draft.text.len() > api::MAX_CONTENT
-        {
+        if self.busy() || self.read.is_some() || !self.dirty() || self.too_large_to_save() {
             return;
         }
         let (out, inbox) = bounded(1);
@@ -817,11 +820,9 @@ impl Editor {
                 layers,
             );
             let shared_save = shared.clone();
-            let save_disabled = self.active.is_none()
-                || waiting
-                || !writable
-                || !self.dirty()
-                || self.draft.text.len() > api::MAX_CONTENT;
+            let too_large = self.too_large_to_save();
+            let save_disabled =
+                self.active.is_none() || waiting || !writable || !self.dirty() || too_large;
             let active_index = self.active;
             let save_btn = chrome::tool_icon_button(
                 "save",
@@ -842,6 +843,11 @@ impl Editor {
             )
             .key("config-files-reload");
             let status_el = self.active.and_then(|_| {
+                if too_large {
+                    return Some(rune_theme_codenomad::feedback::inline_error(t(
+                        "filesPanel.saveTooLarge",
+                    )));
+                }
                 (self.dirty() || !self.exists).then(|| {
                     text(t(if self.dirty() {
                         "settings.configFiles.state.unsaved"
@@ -953,6 +959,103 @@ pub(super) fn confirm_discard<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn loaded_editor() -> (Editor, Preferences, tokio::net::TcpListener) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut prefs = Preferences::default();
+        prefs.fixture_config(
+            &format!("http://{}/", listener.local_addr().unwrap()),
+            serde_json::json!({}),
+        );
+        prefs.main_wake = Some(Arc::new(|| {}));
+        let backend = prefs.backend.as_ref().unwrap();
+        let stamp = Editor::current_stamp(&prefs, backend);
+        let editor = Editor {
+            owner: Some(ServerOwner::from_backend(backend)),
+            files: Some(
+                ["json", "jsonc"]
+                    .map(|ext| api::File {
+                        id: ext.into(),
+                        label: ext.into(),
+                        path: format!("/opencode.{ext}"),
+                        language: ext.into(),
+                    })
+                    .into(),
+            ),
+            active: Some(0),
+            original: Some("{}\n".into()),
+            draft: TextEdit::new("{}\n"),
+            crlf: true,
+            exists: true,
+            last_stamp: Some(stamp),
+            verified_stamp: Some(stamp),
+            ..Editor::default()
+        };
+        assert!(editor.can_write(&prefs));
+        (editor, prefs, listener)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn audit_prefs_reconnect_failure_allows_selecting_another_config() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        platform::block_on(async {
+            let (mut editor, prefs, listener) = loaded_editor().await;
+            let wake = prefs.main_wake.as_ref().unwrap();
+            prefs.authority_handle().fetch_add(1, Ordering::SeqCst);
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                editor.poll(&prefs, wake, true);
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let first = BufReader::new(&mut stream).lines().next_line().await.unwrap().unwrap();
+                assert!(first.starts_with("GET /api/config-files/json/content "), "{first}");
+                stream
+                    .write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+                while editor.read.is_some() {
+                    editor.poll(&prefs, wake, true);
+                    platform::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                assert!(editor.notice.is_some());
+                editor.choose(1);
+                editor.poll(&prefs, wake, true);
+                let (stream, _) = listener.accept().await.unwrap();
+                let line = BufReader::new(stream).lines().next_line().await.unwrap().unwrap();
+                assert!(line.starts_with("GET /api/config-files/jsonc/content "), "{line}");
+            })
+            .await
+            .unwrap();
+        });
+    }
+
+    #[cfg(all(not(mobile), not(target_arch = "wasm32")))]
+    #[test]
+    fn audit_prefs_crlf_size_refusal_never_marks_a_write_uncertain() {
+        platform::block_on(async {
+            let (mut editor, prefs, listener) = loaded_editor().await;
+            editor.draft = TextEdit::new(&format!("{{}}{}\n", " ".repeat(api::MAX_CONTENT - 3)));
+            assert_eq!(editor.draft.text.len(), api::MAX_CONTENT);
+            editor.save(&prefs);
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                while editor.busy() {
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_millis(5),
+                        listener.accept(),
+                    )
+                    .await;
+                    editor.poll(&prefs, prefs.main_wake.as_ref().unwrap(), true);
+                }
+            })
+            .await
+            .unwrap();
+            assert!(editor.dirty());
+            assert!(
+                !editor.has_unconfirmed_write(),
+                "the oversized CRLF payload never left the client"
+            );
+        });
+    }
 
     #[test]
     fn multiline_json_renders_as_full_multiline_code_editor_not_single_line() {

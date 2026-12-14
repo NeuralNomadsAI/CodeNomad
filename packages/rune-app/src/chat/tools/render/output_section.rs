@@ -136,6 +136,7 @@ pub(super) fn render_output_section(
         }
         if skill {
             let output_key = format!("{key}-tool_output");
+            let source = expanded_tool_output.unwrap_or(parts[0]);
             if probe {
                 *has_body_content = true;
                 if let Some(q) = query
@@ -145,7 +146,7 @@ pub(super) fn render_output_section(
                         s,
                         key,
                         &output_key,
-                        parts[0],
+                        source,
                         owner_conversation,
                         q,
                     )
@@ -164,7 +165,7 @@ pub(super) fn render_output_section(
                                 message,
                                 key,
                                 output_key,
-                                parts[0],
+                                source,
                                 owner_conversation,
                                 query,
                             )
@@ -254,8 +255,7 @@ pub(super) fn render_output_section(
                 };
                 let output_key = format!("{key}-tool_output");
                 if has_output || expanded_tool_output.is_some() {
-                    let terminal =
-                        shell::matches(tool) && parts.iter().any(|text| ansi::present(text));
+                    let shell = shell::matches(tool);
                     let highlight = tool.status != "running"
                         && (lang != "diff"
                             || parts
@@ -272,12 +272,15 @@ pub(super) fn render_output_section(
                                     &parts,
                                     document::search_limit_for(s, key, query),
                                     |shown, units| {
-                                        if !probe
-                                            && tool.status == "running"
-                                            && shell::matches(tool)
-                                        {
+                                        if shell && !probe && tool.status == "running" {
                                             s.transcript_display.live_ansi(key, shown, wrap, query)
-                                        } else if terminal {
+                                        } else if shell
+                                            && (ansi::present(shown)
+                                                || shown
+                                                    .split('\r')
+                                                    .skip(1)
+                                                    .any(|tail| !tail.starts_with('\n')))
+                                        {
                                             ansi::search_code(shown, wrap, query)
                                         } else {
                                             tool_card::search_code(
@@ -330,57 +333,50 @@ pub(super) fn render_output_section(
                         push_section(block, has_body_content, fallback());
                     }
                 }
-                if let Some(expand_key) = tool_expand_key {
-                    let copy_target = children::CopyKey::ToolSection(expand_key.clone());
-                    let mut footer = col().full_width().separate(Space::Xs);
-                    let mut has_footer = false;
-                    if expanded_tool_output.is_none() {
-                        has_footer = true;
-                        let failed = s
-                            .transcript_display
-                            .children
-                            .expand_tool_failed(&expand_key);
-                        let reveal_key = output_key;
-                        footer = footer.child(
-                            layout::action_row()
-                                .child(text(t("toolCall.output.tooLarge")).role("status"))
-                                .child(
-                                    layout::button(
-                                        t("messageBlock.hiddenText.showAll"),
-                                        false,
-                                        screen::action(&s.input_scope, move |s| {
-                                            children::Children::expand_tool_output(
-                                                s,
-                                                expand_key.clone(),
-                                            );
-                                            Display::reveal_next(s, &reveal_key);
-                                        }),
-                                    )
-                                    .key(format!("expand-{key}-output")),
-                                ),
-                        );
-                        if failed {
-                            footer =
-                                footer.child(text(t("sessionList.loadError.retry")).role("status"));
-                        }
-                    }
-                    if s.transcript_display.children.copy_failed(&copy_target) {
-                        has_footer = true;
-                        footer =
-                            footer.child(text(t("messageSection.quote.copyFailed")).role("status"));
-                    } else if s.transcript_display.children.copy_copied(&copy_target) {
-                        has_footer = true;
-                        footer =
-                            footer.child(text(t("markdown.codeBlock.copy.copied")).role("status"));
-                    } else if s.transcript_display.children.copy_ready(&copy_target) {
-                        has_footer = true;
-                        footer =
-                            footer.child(text(t("toolCall.io.copyOutputAriaLabel")).role("status"));
-                    }
-                    if has_footer {
-                        push_section(block, has_body_content, tool_card::padded_block(footer));
-                    }
+            }
+        }
+        if !specialized_task && let Some(expand_key) = tool_expand_key {
+            let copy_target = children::CopyKey::ToolSection(expand_key.clone());
+            let mut footer = col().full_width().separate(Space::Xs);
+            let mut has_footer = false;
+            if expanded_tool_output.is_none() {
+                has_footer = true;
+                let failed = s
+                    .transcript_display
+                    .children
+                    .expand_tool_failed(&expand_key);
+                let reveal_key = format!("{key}-tool_output");
+                footer = footer.child(
+                    layout::action_row()
+                        .child(text(t("toolCall.output.tooLarge")).role("status"))
+                        .child(
+                            layout::button(
+                                t("messageBlock.hiddenText.showAll"),
+                                false,
+                                screen::action(&s.input_scope, move |s| {
+                                    children::Children::expand_tool_output(s, expand_key.clone());
+                                    Display::reveal_next(s, &reveal_key);
+                                }),
+                            )
+                            .key(format!("expand-{key}-output")),
+                        ),
+                );
+                if failed {
+                    footer = footer.child(text(t("sessionList.loadError.retry")).role("status"));
                 }
+            }
+            if s.transcript_display.children.copy_failed(&copy_target) {
+                has_footer = true;
+                footer = footer.child(text(t("messageSection.quote.copyFailed")).role("status"));
+            } else if s.transcript_display.children.copy_copied(&copy_target) {
+                has_footer = true;
+                footer = footer.child(text(t("markdown.codeBlock.copy.copied")).role("status"));
+            } else if s.transcript_display.children.copy_ready(&copy_target) {
+                has_footer = true;
+                footer = footer.child(text(t("toolCall.io.copyOutputAriaLabel")).role("status"));
+            }
+            if has_footer {
+                push_section(block, has_body_content, tool_card::padded_block(footer));
             }
         }
     }

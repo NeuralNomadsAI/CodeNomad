@@ -193,6 +193,8 @@ pub(crate) use native::{
 mod web;
 #[cfg(target_arch = "wasm32")]
 pub use web::{Store, cancel_openings};
+#[cfg(any(target_arch = "wasm32", test))]
+mod web_departure;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web::{live_pages, register_page, tab_publisher};
 

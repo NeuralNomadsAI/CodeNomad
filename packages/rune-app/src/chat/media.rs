@@ -1,8 +1,11 @@
 use crate::{
     State,
     backend::Backend,
-    chat::tools::duration::{ActiveClip, Clock},
-    content::PictureSource,
+    chat::tools::{
+        self,
+        duration::{ActiveClip, Clock},
+    },
+    content::{Part, PictureSource, Tool},
     screen,
     strings::{locale, t},
 };
@@ -41,7 +44,7 @@ pub(crate) struct Pictures {
     images: HashMap<String, Entry>,
     waiting: VecDeque<String>,
     preview: Option<(String, String, Image)>,
-    zoom: rune_kit::image_zoom::ImageZoom,
+    zoom: attachment::ImageZoom,
     hover: Option<(String, String)>,
     access_tick: u64,
     state_revision: u64,
@@ -50,6 +53,7 @@ pub(crate) struct Pictures {
 struct Entry {
     lease: Weak<()>,
     media: PictureSource,
+    child: Option<Rc<str>>,
     mime: String,
     visible: bool,
     clip_gate: Option<(Rc<DrawnRect>, ActiveClip)>,
@@ -476,6 +480,7 @@ impl Pictures {
         key: &str,
         media: &PictureSource,
         mime: &str,
+        child: Option<&Rc<str>>,
         lease: &Rc<()>,
         drawn: &Rc<DrawnRect>,
         clip: &ActiveClip,
@@ -492,6 +497,7 @@ impl Pictures {
             let entry = self.images.entry(key.into()).or_insert_with(|| Entry {
                 lease: Rc::downgrade(lease),
                 media: media.clone(),
+                child: child.cloned(),
                 mime: mime.into(),
                 visible: false,
                 clip_gate: None,
@@ -544,6 +550,7 @@ impl Pictures {
         key: &str,
         media: &PictureSource,
         mime: &str,
+        child: Option<&Rc<str>>,
         lease: &Rc<()>,
         drawn: &Rc<DrawnRect>,
         clip: &ActiveClip,
@@ -558,6 +565,7 @@ impl Pictures {
         let entry = self.images.entry(key.into()).or_insert_with(|| Entry {
             lease: Rc::downgrade(lease),
             media: media.clone(),
+            child: child.cloned(),
             mime: mime.into(),
             visible: true,
             clip_gate: None,
@@ -613,6 +621,7 @@ impl Pictures {
         key: &str,
         media: &PictureSource,
         mime: &str,
+        child: Option<&Rc<str>>,
         lease: &Rc<()>,
         visible: bool,
     ) -> bool {
@@ -625,6 +634,7 @@ impl Pictures {
             let entry = self.images.entry(key.into()).or_insert_with(|| Entry {
                 lease: Rc::downgrade(lease),
                 media: media.clone(),
+                child: child.cloned(),
                 mime: mime.into(),
                 visible: false,
                 clip_gate: None,
@@ -772,13 +782,18 @@ impl Pictures {
             let (cancel, cancelled) = bounded(1);
             let (out, result) = bounded(1);
             entry.request = Some((cancel, result));
-            let (media, mime, backend, reads, wake) = (
+            let (media, mime, mut backend, reads, wake) = (
                 entry.media.clone(),
                 entry.mime.clone(),
                 self.backend.clone(),
                 reads.clone(),
                 wake.clone(),
             );
+            if let (PictureSource::Deferred(_), Some(child), Some(backend)) =
+                (&media, &entry.child, &mut backend)
+            {
+                backend.session = child.to_string();
+            }
             crate::platform::spawn(async move {
                 use crate::platform::reads::cancellable;
                 let Some(_slot) = reads.background(&cancelled).await else {
@@ -884,6 +899,66 @@ impl Pictures {
     }
 }
 
+pub(super) struct ToolFileOwner<'a> {
+    child: Option<&'a str>,
+    pub(super) epochs: Vec<(u64, u64)>,
+}
+
+// Rebuild the displayed key from the visible launch and its verified descendants.
+fn find_tool<'a>(
+    s: &'a State,
+    target: &str,
+    ancestors: &[&'a str],
+    message: &str,
+    tool: &'a Tool,
+) -> Option<(ToolFileOwner<'a>, &'a Tool)> {
+    let key = tools::tool_key(message, &tool.id);
+    if key == target {
+        let owner = ToolFileOwner {
+            child: ancestors.last().copied(),
+            epochs: Vec::with_capacity(ancestors.len()),
+        };
+        return Some((owner, tool));
+    }
+    if ancestors.len() >= tools::task::MAX_DEPTH || !tools::task::is_task(tool) {
+        return None;
+    }
+    let id = tools::task::watched_child(tool).filter(|id| !ancestors.contains(id))?;
+    let prefix = format!("{key}-task-steps-child:{id}:");
+    if !target.contains(&prefix) {
+        return None;
+    }
+    let (steps, epoch) = s
+        .transcript_display
+        .children
+        .verified_file_steps(ancestors.last().copied(), id)?;
+    let mut next = ancestors.to_vec();
+    next.push(id);
+    let (mut owner, tool) = steps
+        .iter()
+        .find_map(|(msg, step)| find_tool(s, target, &next, &format!("{prefix}{msg}"), step))?;
+    owner.epochs.push(epoch);
+    Some((owner, tool))
+}
+
+pub(super) fn tool_file_owner<'a>(
+    s: &'a State,
+    key: &str,
+    index: usize,
+    mime: &str,
+    source: &PictureSource,
+) -> Option<ToolFileOwner<'a>> {
+    super::anchors::visible_rows(s).iter().find_map(|row| {
+        row.parts.iter().find_map(|part| {
+            let Part::Tool(tool) = part else { return None };
+            let (owner, tool) = find_tool(s, key, &[], &row.id, tool)?;
+            let file = tool.pictures.get(index)?;
+            (tool.status == "completed" && file.mime == mime && file.source == *source)
+                .then_some(owner)
+        })
+    })
+}
+
 pub(super) fn tool<'a>(
     s: &'a State,
     key: &'a str,
@@ -902,34 +977,27 @@ pub(super) fn tool<'a>(
                 &[("number", &image_number.to_string())],
             )
         });
-        view(
+        let (source, child) = if matches!(picture.source, PictureSource::Deferred(_))
+            && key.contains("-task-steps-child:")
+        {
+            match tool_file_owner(s, key, i, &picture.mime, &picture.source) {
+                Some(owner) => (&picture.source, owner.child),
+                None => (&PictureSource::Unavailable, None),
+            }
+        } else {
+            (&picture.source, None)
+        };
+        view_on_platform(
             s,
             format!("{key}-image-{i}"),
-            &picture.source,
+            source,
             &name,
             &picture.mime,
+            child,
             false,
+            cfg!(target_arch = "wasm32"),
         )
     })
-}
-
-pub(super) fn view(
-    s: &State,
-    key: String,
-    source: &PictureSource,
-    name: &str,
-    mime: &str,
-    attachment: bool,
-) -> El {
-    view_on_platform(
-        s,
-        key,
-        source,
-        name,
-        mime,
-        attachment,
-        cfg!(target_arch = "wasm32"),
-    )
 }
 
 fn source_key(key: &str, source: &PictureSource, mime: &str) -> String {
@@ -1035,7 +1103,7 @@ pub fn attachment_chip(
             && crate::launcher::pending_selection(s).is_none()
             && s.transcript_display
                 .pictures
-                .visibility(&target, &request, &mime, &lease, visible)
+                .visibility(&target, &request, &mime, None, &lease, visible)
         {
             tx.wake_after(std::time::Duration::ZERO);
         }
@@ -1043,12 +1111,14 @@ pub fn attachment_chip(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn view_on_platform(
     s: &State,
     key: String,
     source: &PictureSource,
     name: &str,
     mime: &str,
+    child: Option<&str>,
     attachment: bool,
     web: bool,
 ) -> El {
@@ -1151,14 +1221,20 @@ fn view_on_platform(
         s.input_scope.clone(),
         key.clone(),
     );
+    let child = child.map(Rc::from);
     content
         .key(key)
         .on_visible(move |s: &mut State, visible, tx| {
             if s.current_scope(&scope)
                 && crate::launcher::pending_selection(s).is_none()
-                && s.transcript_display
-                    .pictures
-                    .visibility(&target, &request, &mime, &lease, visible)
+                && s.transcript_display.pictures.visibility(
+                    &target,
+                    &request,
+                    &mime,
+                    child.as_ref(),
+                    &lease,
+                    visible,
+                )
             {
                 tx.wake_after(std::time::Duration::ZERO);
             }

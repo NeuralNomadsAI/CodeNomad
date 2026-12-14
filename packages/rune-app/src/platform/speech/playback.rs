@@ -1,5 +1,66 @@
 //! Cross-platform TTS audio playback (Windows `waveOut` + MCI, Web `HtmlAudioElement`, Unix native players).
-use codenomad_client::{Receiver, Wake};
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+use codenomad_client::{
+    Receiver, Sender, Wake,
+    backend::Backend,
+    bounded,
+    settings::speech::{SpeechPlaybackMode, SpeechTtsFormat},
+    speech::{SpeechApiError, SynthesizeSpeechRequest, SynthesizedAudio, synthesize_stream},
+};
+
+pub(crate) enum Audio {
+    Buffered(SynthesizedAudio),
+    #[cfg(target_arch = "wasm32")]
+    Streaming(web::Source, codenomad_client::speech::SpeechStream),
+}
+
+pub(crate) type Replies = Receiver<Result<Audio, SpeechApiError>>;
+
+pub(crate) fn synthesize(
+    backend: Backend,
+    text: String,
+    format: SpeechTtsFormat,
+    mode: SpeechPlaybackMode,
+    wake: Wake,
+) -> (Sender<()>, Replies) {
+    // Native players require WAV on Unix and WAV or MP3 on Windows.
+    let format = if cfg!(all(unix, not(target_arch = "wasm32")))
+        || cfg!(target_os = "windows")
+            && matches!(format, SpeechTtsFormat::Opus | SpeechTtsFormat::Aac)
+    {
+        SpeechTtsFormat::Wav
+    } else {
+        format
+    };
+    let (cancel, cancelled) = bounded(1);
+    let (tx, replies) = bounded(1);
+    crate::platform::spawn(async move {
+        let prepare = async move {
+            let request = SynthesizeSpeechRequest {
+                text,
+                format: Some(format),
+            };
+            let stream = synthesize_stream(&backend, request).await?;
+            #[cfg(target_arch = "wasm32")]
+            if mode == SpeechPlaybackMode::Streaming
+                && let Some(source) = web::Source::open(&stream.mime_type).await
+            {
+                return Ok(Audio::Streaming(source, stream));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            let _ = mode;
+            stream.buffered().await.map(Audio::Buffered)
+        };
+        if let Some(result) = crate::platform::reads::cancellable(&cancelled, prepare).await
+            && tx.send(result).await.is_ok()
+        {
+            wake();
+        }
+    });
+    (cancel, replies)
+}
 
 // Constructed on desktop and web; matched cross-platform.
 #[allow(dead_code)]
@@ -67,11 +128,15 @@ pub fn playback_available() -> bool {
     platform_playback_available()
 }
 
-pub fn play_audio(bytes: Vec<u8>, mime_type: String, wake: Wake) -> Result<PlaybackHandle, ()> {
+pub(crate) fn play_audio(
+    result: Result<Audio, SpeechApiError>,
+    wake: Wake,
+) -> Result<PlaybackHandle, SpeechApiError> {
+    let audio = result?;
     #[cfg(test)]
     if let Some(available) = *test_override::MOCK_AVAILABLE.lock().unwrap() {
         if !available {
-            return Err(());
+            return Err(SpeechApiError::Failed);
         }
         let (tx, rx) = codenomad_client::bounded(1);
         return Ok(PlaybackHandle {
@@ -82,7 +147,12 @@ pub fn play_audio(bytes: Vec<u8>, mime_type: String, wake: Wake) -> Result<Playb
             })),
         });
     }
-    platform_play_audio(bytes, mime_type, wake)
+    match audio {
+        Audio::Buffered(audio) => platform_play_audio(audio.bytes, audio.mime_type, wake),
+        #[cfg(target_arch = "wasm32")]
+        Audio::Streaming(source, stream) => source.play(stream, wake),
+    }
+    .map_err(|_| SpeechApiError::Failed)
 }
 
 #[cfg(target_os = "windows")]
@@ -376,9 +446,7 @@ fn platform_play_audio(
     mime_type: String,
     wake: Wake,
 ) -> Result<PlaybackHandle, ()> {
-    use std::{cell::RefCell, rc::Rc};
-    use wasm_bindgen::{JsCast, closure::Closure};
-    use web_sys::{Blob, BlobPropertyBag, HtmlAudioElement, Url};
+    use web_sys::{Blob, BlobPropertyBag, Url};
 
     if bytes.is_empty() || !platform_playback_available() {
         return Err(());
@@ -390,90 +458,5 @@ fn platform_play_audio(
     bag.set_type(&mime_type);
     let blob = Blob::new_with_buffer_source_sequence_and_options(&parts, &bag).map_err(|_| ())?;
     let url = Url::create_object_url_with_blob(&blob).map_err(|_| ())?;
-    let audio = HtmlAudioElement::new_with_src(&url).map_err(|_| {
-        let _ = Url::revoke_object_url(&url);
-    })?;
-
-    struct WebAudioState {
-        audio: Option<HtmlAudioElement>,
-        url: Option<String>,
-        _on_ended: Option<Closure<dyn FnMut()>>,
-        _on_error: Option<Closure<dyn FnMut()>>,
-    }
-
-    impl WebAudioState {
-        fn cleanup(&mut self) {
-            if let Some(a) = self.audio.take() {
-                a.set_onended(None);
-                a.set_onerror(None);
-                let _ = a.pause();
-                let _ = a.remove_attribute("src");
-                a.load();
-            }
-            if let Some(u) = self.url.take() {
-                let _ = Url::revoke_object_url(&u);
-            }
-            let closures = (self._on_ended.take(), self._on_error.take());
-            if closures.0.is_some() || closures.1.is_some() {
-                wasm_bindgen_futures::spawn_local(async move {
-                    drop(closures);
-                });
-            }
-        }
-    }
-
-    let state = Rc::new(RefCell::new(WebAudioState {
-        audio: Some(audio.clone()),
-        url: Some(url),
-        _on_ended: None,
-        _on_error: None,
-    }));
-    let (tx, rx) = codenomad_client::bounded(1);
-
-    let st_end = state.clone();
-    let tx_end = tx.clone();
-    let wake_end = wake.clone();
-    let on_ended = Closure::<dyn FnMut()>::new(move || {
-        st_end.borrow_mut().cleanup();
-        let _ = tx_end.try_send(PlaybackOutcome::Finished);
-        wake_end();
-    });
-    audio.set_onended(Some(on_ended.as_ref().unchecked_ref()));
-
-    let st_err = state.clone();
-    let tx_err = tx.clone();
-    let wake_err = wake.clone();
-    let on_error = Closure::<dyn FnMut()>::new(move || {
-        st_err.borrow_mut().cleanup();
-        let _ = tx_err.try_send(PlaybackOutcome::Failed);
-        wake_err();
-    });
-    audio.set_onerror(Some(on_error.as_ref().unchecked_ref()));
-
-    {
-        let mut st = state.borrow_mut();
-        st._on_ended = Some(on_ended);
-        st._on_error = Some(on_error);
-    }
-
-    if let Ok(promise) = audio.play() {
-        let st_rej = state.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            if wasm_bindgen_futures::JsFuture::from(promise).await.is_err() {
-                st_rej.borrow_mut().cleanup();
-                let _ = tx.try_send(PlaybackOutcome::Failed);
-                wake();
-            }
-        });
-    } else {
-        state.borrow_mut().cleanup();
-        return Err(());
-    }
-
-    Ok(PlaybackHandle {
-        done: rx,
-        stop_fn: Some(Box::new(move || {
-            state.borrow_mut().cleanup();
-        })),
-    })
+    web::Player::new(url)?.play(wake)
 }

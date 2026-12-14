@@ -278,15 +278,7 @@ impl Timeline {
 }
 
 pub(crate) fn outline_weight(outline: &Outline) -> usize {
-    outline.saved_weight().unwrap_or_else(|| {
-        outline.entries.iter().fold(0usize, |total, entry| {
-            total
-                .saturating_add(size_of::<codenomad_client::timeline::Entry>())
-                .saturating_add(entry.id.len())
-                .saturating_add(entry.layout.as_ref().map_or(0, String::len))
-                .saturating_add(entry.tool_name.as_ref().map_or(0, String::len))
-        })
-    })
+    outline.weight()
 }
 
 fn owner(s: &mut State) -> &mut Timeline {
@@ -509,6 +501,7 @@ fn web_preview_yields_the_timeline_column_until_closed() {
             reasoning: 0,
             text: Some(1),
             tool_name: None,
+            tool_names: None,
             layout: None,
             omitted: None,
         }],
@@ -931,20 +924,23 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if let Some(index) = remember {
         crate::workspace::outlines::remember(s, index);
     }
-    let restoring_cache = s.saved_outlines.is_loading();
     let first_frame_drawn = !crate::shell::panel_reads_deferred(s);
-    let t = owner(s);
+    let t = &s.transcript_display.timeline;
     if t.online
         && first_frame_drawn
         && !t.selection_suspended
         && t.refresh
         && t.scan.is_none()
-        && (!restoring_cache || t.cold_only || t.outline.is_some())
         && let Some((backend, fence)) = t.backend.as_ref().and_then(|backend| {
             let fence = backend.history_fence();
             fence.is_current().then(|| (backend.clone(), fence))
         })
+        && (t.cold_only
+            || t.outline.is_some()
+            || project.is_none()
+            || crate::workspace::outlines::prepare_seed(s))
     {
+        let t = owner(s);
         t.refresh = false;
         let revision = t.revision.clone();
         let (cancel, cancelled) = bounded(1);

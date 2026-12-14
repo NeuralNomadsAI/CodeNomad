@@ -29,15 +29,15 @@ pub(super) struct DirectAccess {
     auth_gen: u64,
     pending_refresh: bool,
     meta_flight: Option<(u64, FlightStamp, Sender<()>, Receiver<MetaReply>)>,
-    mode_flight: Option<(FlightStamp, Receiver<Result<Option<String>, remote::Error>>)>,
+    mode_flight: Option<(FlightStamp, Receiver<ModeReply>)>,
     password_flight: Option<(FlightStamp, Receiver<PasswordReply>)>,
     #[cfg(mobile)]
     unconfirmed: bool,
     meta_error: Option<ErrorText>,
     disclosure_override: Option<bool>,
     locked_info_open: bool,
+    confirmed_mode: Option<(FlightStamp, ListeningMode)>,
     confirm_mode: Option<ListeningMode>,
-    restart_notice: bool,
     mode_error: Option<ErrorText>,
     password_form_open: bool,
     password: TextEdit,
@@ -51,6 +51,7 @@ pub(super) struct DirectAccess {
 }
 
 type FlightStamp = (String, Option<String>, u64, u64, u64);
+type ModeReply = remote::Result<(ListeningMode, Option<String>)>;
 
 enum PasswordReply {
     Verified(PasswordSaved),
@@ -103,6 +104,7 @@ impl DirectAccess {
         self.wipe_password_fields();
         *self = Self {
             open_seq,
+            confirmed_mode: self.confirmed_mode.take(),
             #[cfg(mobile)]
             unconfirmed,
             ..Self::default()
@@ -149,6 +151,7 @@ impl DirectAccess {
             return;
         }
         self.pending_refresh = false;
+        self.confirm_mode = None;
         self.owner = Some(backend.client_id.clone());
         self.meta_error = None;
         let auth_gen = self.auth_gen;
@@ -248,20 +251,29 @@ impl DirectAccess {
                         && backend.is_some_and(|b| Self::stamp_matches(prefs, b, &flight_stamp));
                     match reply.meta {
                         Ok(meta) if verified => {
+                            if let Some(mode) = meta.saved_listening_mode {
+                                self.confirmed_mode = Some((flight_stamp, mode));
+                            } else {
+                                let previous = self.confirmed_mode.take();
+                                self.confirmed_mode = previous.filter(|(stamp, _)| {
+                                    meta.listening_config_unavailable() && *stamp == flight_stamp
+                                });
+                            }
                             self.address_qrs.retain(|url, _| {
                                 meta.addresses.iter().any(|address| {
                                     address.scope != "loopback" && address.remote_url == *url
                                 })
                             });
-                            self.meta = Some(meta);
                             self.meta_verified = true;
                             #[cfg(mobile)]
                             if flight_auth_gen == self.auth_gen
+                                && !meta.listening_config_unavailable()
                                 && reply.auth.is_ok()
                                 && !self.mutating(prefs)
                             {
                                 self.unconfirmed = false;
                             }
+                            self.meta = Some(meta);
                             self.meta_server =
                                 backend.and_then(|b| b.client.server_identity().map(str::to_owned));
                             self.meta_drop_gen = backend.map(|b| b.client.drop_generation());
@@ -319,16 +331,16 @@ impl DirectAccess {
                     let current =
                         backend.is_some_and(|b| Self::stamp_matches(prefs, b, &flight_stamp));
                     match result {
-                        Ok(warning) if current => {
+                        Ok((target, warning)) if current => {
                             #[cfg(mobile)]
                             {
                                 self.unconfirmed = false;
                             }
-                            self.restart_notice = true;
-                            self.mode_error = warning.map(ErrorText::Raw);
-                            if let Some(backend) = backend {
-                                self.refresh(prefs, backend, wake);
+                            if let Some(meta) = &mut self.meta {
+                                meta.saved_listening_mode = Some(target);
                             }
+                            self.confirmed_mode = Some((flight_stamp, target));
+                            self.mode_error = warning.map(ErrorText::Raw);
                         }
                         Ok(_) => {
                             #[cfg(mobile)]
@@ -336,7 +348,6 @@ impl DirectAccess {
                                 self.unconfirmed = true;
                             }
                             self.on_unverified();
-                            self.restart_notice = false;
                             self.mode_error = Some(ErrorText::Key("settings.preferenceSaveFailed"));
                         }
                         Err(err) => {
@@ -344,7 +355,6 @@ impl DirectAccess {
                             if !current || !matches!(err, remote::Error::Server(_)) {
                                 self.unconfirmed = true;
                             }
-                            self.restart_notice = false;
                             if !current {
                                 self.on_unverified();
                             }
@@ -483,6 +493,21 @@ impl DirectAccess {
         self.current_mode() == ListeningMode::All
     }
 
+    fn displayed_mode(&self) -> Option<ListeningMode> {
+        let meta = self.meta.as_ref()?;
+        if meta.listening_locked || !meta.local_request {
+            return Some(meta.listening_mode);
+        }
+        self.confirmed_mode.as_ref().map(|(_, mode)| *mode)
+    }
+
+    fn restart_needed(&self) -> bool {
+        self.meta_verified
+            && self
+                .displayed_mode()
+                .is_some_and(|mode| mode != self.current_mode())
+    }
+
     fn remote_addresses(&self) -> (Option<&NetworkAddress>, Vec<&NetworkAddress>) {
         self.meta
             .as_ref()
@@ -507,16 +532,14 @@ impl DirectAccess {
         if self.mutating(prefs)
             || self.meta_flight.is_some()
             || !self.form_matches_backend(prefs, backend)
-            || !self
-                .meta
-                .as_ref()
-                .is_some_and(|m| !m.listening_locked && m.local_request)
+            || !self.meta.as_ref().is_some_and(|m| {
+                !m.listening_locked && m.local_request && m.saved_listening_mode.is_some()
+            })
         {
             return;
         }
         self.confirm_mode = None;
         self.mode_error = None;
-        self.restart_notice = false;
         let flight_stamp = Self::current_stamp(prefs, backend);
         let expected_server = flight_stamp.1.clone();
         let prepared_gen = flight_stamp.2;
@@ -555,7 +578,7 @@ impl DirectAccess {
             let marker_ok = true;
             let result = if marker_ok && attest().await {
                 match remote::set_listening_mode(&backend, target).await {
-                    Ok(warning) if attest().await => Ok(warning),
+                    Ok(warning) if attest().await => Ok((target, warning)),
                     Ok(_) => Err(remote::Error::Transport),
                     Err(remote::Error::Server(msg)) if attest().await => {
                         Err(remote::Error::Server(msg))
@@ -708,10 +731,20 @@ impl DirectAccess {
         let applying = self.mutating(&shared.borrow());
         let locked = self.meta.as_ref().is_some_and(|m| m.listening_locked);
         let local_request = self.meta.as_ref().is_none_or(|m| m.local_request);
-        let allow_external = self.allow_external();
+        let mode = self.displayed_mode();
+        let allow_external = mode == Some(ListeningMode::All);
+        let read_failed = self.meta_verified
+            && self
+                .meta
+                .as_ref()
+                .is_some_and(DirectAccessMeta::listening_config_unavailable);
         let refresh_shared = shared.clone();
         let refresh = chrome::secondary_action_icon(
-            t("remoteAccess.refresh"),
+            t(if read_failed {
+                "sessionList.loadError.retry"
+            } else {
+                "remoteAccess.refresh"
+            }),
             chrome::ActionIcon::Refresh,
             !available || loading || applying,
             move |s: &mut S| {
@@ -755,6 +788,7 @@ impl DirectAccess {
                 || applying
                 || locked
                 || !local_request
+                || read_failed
                 || !self.meta_verified
                 || self.meta.is_none(),
         )
@@ -776,11 +810,15 @@ impl DirectAccess {
                 t("remoteAccess.sections.listeningMode.label"),
                 Some(refresh),
             ))
-            .child(chrome::setting_row_with_info(
-                t("remoteAccess.toggle.title"),
-                info,
-                switch,
-            ));
+            .children(mode.map(|_| {
+                chrome::setting_row_with_info(t("remoteAccess.toggle.title"), info, switch)
+            }));
+
+        if read_failed {
+            card = card.child(rune_theme_codenomad::feedback::inline_error(t(
+                "settings.info.connectivity.loadFailed",
+            )));
+        }
 
         if locked && let Some(host) = self.meta.as_ref().and_then(|m| m.host.as_deref()) {
             card = card.child(
@@ -845,7 +883,7 @@ impl DirectAccess {
                     )),
             );
         }
-        if self.restart_notice {
+        if self.restart_needed() {
             card = card.child(
                 text(t("remoteAccess.restart.errorManual"))
                     .text_role(TextRole::Small)
@@ -1233,7 +1271,7 @@ impl DirectAccess {
 
     #[cfg(test)]
     pub(super) fn restart_notice_shown(&self) -> bool {
-        self.mode_flight.is_none() && self.restart_notice
+        self.mode_flight.is_none() && self.restart_needed()
     }
 
     #[cfg(test)]

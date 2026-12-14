@@ -117,6 +117,64 @@ fn keep_as_draft_checks_once_per_click_and_releases_only_exact_idle_absence() {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn admission_idle_draft_check_survives_an_unrelated_preferences_event() {
+    use crate::files::test_http::{Http, wait};
+    use crate::transport::Event;
+    use serde_json::json;
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let (sender, receiver) = codenomad_client::bounded(1);
+        let (events, incoming) = codenomad_client::bounded(1);
+        let mut s = crate::init();
+        s.phase = Phase::Ready;
+        s.commands = Some(sender);
+        s.incoming = Some(incoming);
+        s.composer.picker.bind(http.backend.clone());
+        s.draft = TextEdit::new("keep this");
+        let mut tx = rune::Tx::default();
+        send(&mut s, &mut tx, false);
+        let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
+            panic!("expected prompt");
+        };
+        let id = prompt.id.unwrap();
+        acknowledge(&mut s, &id, PromptOutcome::Unconfirmed);
+        recover_draft::start(&mut s, &id, &mut tx);
+        let lookup = http.accept().await;
+        events
+            .try_send(Event::Preferences(
+                codenomad_client::settings::Owner::Config,
+            ))
+            .unwrap();
+        crate::chat::events::poll_chat(&mut s, 8);
+        lookup
+            .reply(
+                404,
+                json!({
+                    "_tag":"MessageNotFoundError", "sessionID":"session", "messageID":id
+                }),
+            )
+            .await;
+        http.accept()
+            .await
+            .reply(
+                200,
+                json!({"data":{"id":"session","time":{"busy":3,"idle":4}}}),
+            )
+            .await;
+        wait(async {
+            while !recover_draft::poll(&mut s, &mut tx) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(s.composer.unconfirmed_id().is_none());
+        assert_eq!(s.draft.text, "keep this");
+        assert!(matches!(s.phase, Phase::Ready));
+    });
+}
+
 #[test]
 fn missing_receipt_cannot_replay_and_only_original_native_id_releases_it() {
     let (sender, receiver) = codenomad_client::bounded(1);

@@ -68,12 +68,18 @@ impl Manager {
         let Some(flow) = &mut self.connect else {
             return;
         };
+        if flow.method_index == index
+            || !matches!(flow.stage, AuthStage::Prompts | AuthStage::Error)
+        {
+            return;
+        }
         let Some(method) = flow.methods.get(index) else {
             return;
         };
         let form_answers = initial_form_answers(method.form());
         let form_edits = seed_form_edits(method.form(), &form_answers);
         flow.method_index = index;
+        flow.pending_submit = false;
         flow.wipe_secrets();
         flow.form_answers = form_answers;
         flow.form_edits = form_edits;
@@ -221,7 +227,8 @@ impl Manager {
     }
 
     pub(in crate::settings::providers) fn request_submit_oauth_code(&mut self) {
-        if let Some(flow) = &mut self.connect
+        if !self.location_stale()
+            && let Some(flow) = &mut self.connect
             && flow.stage == AuthStage::Code
             && !flow.oauth_code.text.trim().is_empty()
             && self.auth_flight.is_none()
@@ -326,6 +333,9 @@ impl Manager {
         if let Some((_, cancel_tx, handover)) = self.auth_flight.take() {
             drop(cancel_tx);
             let taken = std::mem::replace(&mut *handover.lock().unwrap(), AuthHandover::Cancelled);
+            if matches!(taken, AuthHandover::Ready(AuthFlightOutcome::Done)) {
+                return;
+            }
             if let (
                 Some((backend, workspace, directory, provider_id)),
                 AuthHandover::Ready(outcome),

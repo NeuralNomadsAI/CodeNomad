@@ -125,14 +125,22 @@ impl Children {
             .count()
     }
 
-    fn dormant_watch(&self, child: &str, wake: &codenomad_client::Wake) -> WatchState {
+    fn dormant_watch(&self, key: &ChildKey, wake: &codenomad_client::Wake) -> WatchState {
         let Some(backend) = self.backend.as_ref() else {
             return WatchState::Pending;
         };
-        let Some((dirty, settlement)) = backend.watch_child(child) else {
+        let Some((dirty, settlement)) = backend.watch_child(&key.1) else {
             return WatchState::Pending;
         };
         let (out, wake_rx) = bounded(2);
+        // Check the outgoing watch only after registration. The new watch starts at
+        // zero and covers any revocation during or after the handoff.
+        let entry = &self.entries[key];
+        let file_watch = entry.files_current().then(|| settlement.clone());
+        if file_watch.is_none() && entry.snapshot.file_epoch != (0, 0) {
+            let _ = out.try_send(true);
+            wake();
+        }
         let (cancel, cancelled) = bounded(1);
         let wake = wake.clone();
         crate::platform::spawn(async move {
@@ -152,10 +160,21 @@ impl Children {
             .await;
         });
         WatchState::Dormant {
+            file_watch,
             _cancel: cancel,
             wake: wake_rx,
             pending_promote: false,
         }
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(in crate::chat) fn fixture_demote_settled(&mut self, wake: &codenomad_client::Wake) {
+        assert!(self.demote_settled(wake));
+        assert!(
+            self.entries
+                .values()
+                .any(|entry| matches!(entry.watch, WatchState::Dormant { .. }))
+        );
     }
 
     fn demote_settled(&mut self, wake: &codenomad_client::Wake) -> bool {
@@ -168,7 +187,7 @@ impl Children {
             return false;
         };
         // Register the dormant SSE watch before dropping the active watcher so no wake is missed.
-        let dormant = self.dormant_watch(&key.1, wake);
+        let dormant = self.dormant_watch(&key, wake);
         if let Some(entry) = self.entries.get_mut(&key) {
             entry.watch = dormant;
             return true;

@@ -674,11 +674,14 @@ fn run_select(
                 Value::from(option.name.as_str())
             ));
         }
-        planned.push(option.clone());
+        if !planned.contains(&option) {
+            planned.push(option);
+        }
     }
 
     let mut chosen = Vec::with_capacity(planned.len());
-    for mut option in planned {
+    for (index, &planned_option) in planned.iter().enumerate() {
+        let mut option = planned_option.clone();
         // Scroll option into view inside a long listbox if it has a unique key and sits outside
         // the listbox bounds.
         if let (Some(opt_key), Some(opt_bounds), Some(list_bounds)) = (
@@ -717,7 +720,20 @@ fn run_select(
         } else {
             option.value.clone()
         };
-        if let Err(message) = driver.inject_pointer(
+        // A plain activation replaces the selection. Add subsequent options with
+        // the listbox's primary-modifier keyboard gesture, even for disjoint rows.
+        if index > 0 {
+            let add = KeyEvent {
+                key: Key::Enter,
+                mods: keys::primary_mods(),
+            };
+            if let Err(err) = focus_ref(bridge, &option, true, expires, cancelled)
+                .and_then(|()| send_keys(bridge, vec![add], expires, cancelled))
+            {
+                dismiss_if_opened(opened_by_us);
+                return err;
+            }
+        } else if let Err(message) = driver.inject_pointer(
             &PointerAction::Click {
                 target: option,
                 right_button: false,
@@ -729,6 +745,27 @@ fn run_select(
             return action_error(&message);
         }
         chosen.push(label);
+    }
+
+    if is_multiselect {
+        let current = match bridge.ensure_fresh_tree(expires, cancelled) {
+            Ok(tree) => tree,
+            Err(err) => return snapshot_error(err),
+        };
+        for option in &options {
+            let confirmed = current
+                .root
+                .find_by_identity(&option.identity)
+                .is_some_and(|node| {
+                    node.states
+                        .iter()
+                        .any(|state| matches!(state.as_str(), "selected" | "checked"))
+                        == planned.contains(&option)
+                });
+            if !confirmed {
+                return action_error("Selection could not be confirmed; inspect again");
+            }
+        }
     }
 
     json!({ "selected": chosen })
@@ -804,8 +841,10 @@ fn focus_ref(
     let focus_key =
         status_header.or_else(|| target.key.as_deref().filter(|_| !target.key_ambiguous));
     let Some(focus_key) = focus_key else {
-        // Element is unkeyed or shares a duplicate key: focus via a real left-click at its
-        // visible unoccluded centre through the live Rune driver.
+        if ring {
+            return focus_by_keyboard(bridge, target, expires, cancelled);
+        }
+        // Only `type` can use a pointer to place the caret in an editable field.
         return bridge
             .live_driver()
             .inject_pointer(
@@ -864,6 +903,52 @@ fn focus_ref(
         return Ok(());
     }
     Err(action_error("Target element did not accept keyboard focus"))
+}
+
+// Rune's key-based focus cannot distinguish repeated keys. Follow native tab order,
+// checking the exact accessibility node before sending the requested key.
+fn focus_by_keyboard(
+    bridge: &AutomationBridge,
+    target: &RefTarget,
+    expires: Instant,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<(), Value> {
+    let mut visited = std::collections::HashSet::new();
+    let deadline = expires.min(Instant::now() + FOCUS_SETTLE_TIMEOUT);
+    loop {
+        let tree = bridge
+            .ensure_fresh_tree(expires, cancelled)
+            .map_err(snapshot_error)?;
+        let Some(node) = tree.root.find_by_identity(&target.identity) else {
+            return Err(action_error(&format!(
+                "{} is no longer in the page; inspect again",
+                target.ref_id
+            )));
+        };
+        if node.states.iter().any(|state| state == "disabled") {
+            return Err(action_error("Target element is disabled"));
+        }
+        let focus = tree.root.focused_node();
+        if focus.is_some_and(|node| node.identity == target.identity) {
+            return Ok(());
+        }
+        // Editors can consume Tab as input. Stop at such a field or a focus cycle.
+        if Instant::now() >= deadline
+            || focus.is_some_and(|node| node.actions.iter().any(|action| action == "set-value"))
+            || !visited.insert(focus.map(|node| node.identity.clone()))
+        {
+            return Err(action_error("Target element did not accept keyboard focus"));
+        }
+        send_keys(
+            bridge,
+            vec![KeyEvent {
+                key: Key::Tab,
+                mods: Mods::default(),
+            }],
+            expires,
+            cancelled,
+        )?;
+    }
 }
 
 fn send_keys(

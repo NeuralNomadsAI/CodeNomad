@@ -65,6 +65,12 @@ impl Shared {
         self.saved_generation
     }
 
+    fn confirm_save(&mut self) {
+        self.clear_error();
+        self.saved_generation = self.saved_generation.wrapping_add(1);
+        super::bump_capabilities_change_epoch();
+    }
+
     pub(super) fn clear_error(&mut self) {
         self.failed = false;
         self.uncertain = false;
@@ -85,9 +91,7 @@ impl Shared {
             return false;
         };
         if speech_patch_confirmed(&patch, snapshot) {
-            self.failed = false;
-            self.uncertain = false;
-            self.saved_generation = self.saved_generation.wrapping_add(1);
+            self.confirm_save();
             true
         } else {
             false
@@ -247,11 +251,7 @@ impl Shared {
         let Reply::Patch { outcome, guard } = reply;
         match outcome {
             PatchOutcome::Applied(snapshot) => {
-                self.failed = false;
-                self.uncertain = false;
-                self.uncertain_patch = None;
-                self.needs_server_readback = false;
-                self.saved_generation = self.saved_generation.wrapping_add(1);
+                self.confirm_save();
                 effects.applied = Some((snapshot, guard));
             }
             PatchOutcome::Rejected => {

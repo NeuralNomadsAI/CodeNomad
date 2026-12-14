@@ -212,8 +212,8 @@ pub(crate) fn decode_recent_folders(
 ) -> Vec<(String, Option<u64>, Option<String>)> {
     rows.iter()
         .filter_map(|row| {
-            let path = row["path"].as_str()?.trim();
-            if path.is_empty() {
+            let path = row["path"].as_str()?;
+            if path.trim().is_empty() {
                 return None;
             }
             let name = row["projectName"]
@@ -366,8 +366,7 @@ pub(crate) fn take_pending_sidecar_open(
     s: &mut State,
 ) -> Option<(codenomad_client::sidecars::SideCar, Backend)> {
     let mut prefs = s.settings.shared.borrow_mut();
-    let pending = prefs.managed_sidecars_mut().take_pending_open()?;
-    let preview_allowed = crate::preview::SideCarPreview::isolated(&pending.backend)
+    let preview_allowed = prefs.managed_backend().is_some_and(|b| b.client.relayed())
         || s.settings.sidecar_host_support.sidecars_allowed(&prefs)
         || {
             #[cfg(any(target_arch = "wasm32", mobile, test))]
@@ -379,6 +378,10 @@ pub(crate) fn take_pending_sidecar_open(
                 false
             }
         };
+    if !preview_allowed && s.settings.sidecar_host_support.pending(&prefs) {
+        return None;
+    }
+    let pending = prefs.managed_sidecars_mut().take_pending_open()?;
     if !preview_allowed
         || prefs.authentication_required()
         || !prefs.can_retry()
@@ -436,8 +439,7 @@ pub(crate) fn can_pick_sidecar(s: &State) -> bool {
         .zip(prefs.sidecars_backend())
         .is_some_and(|(host, owner)| {
             host.client_id == owner.client_id
-                && (crate::preview::SideCarPreview::isolated(host)
-                    || s.settings.sidecar_host_support.sidecars_allowed(&prefs))
+                && s.settings.sidecar_host_support.sidecars_allowed(&prefs)
         })
 }
 
@@ -525,8 +527,15 @@ pub(crate) fn apply_sidecar_event(
     event: codenomad_client::transport::WorkspaceEvent,
 ) -> bool {
     let mut prefs = s.settings.shared.borrow_mut();
-    let prefs_owner = prefs.backend.as_ref().map(|b| b.client_id.as_str());
-    if source_owner.is_some() && prefs_owner != source_owner {
+    let session = s.transcript_display.messages.backend();
+    if let Some(source) = source_owner
+        && !prefs.backend.as_ref().is_some_and(|host| match session {
+            Some(session) => {
+                session.client_id == source && session.client.same_connection(&host.client)
+            }
+            None => host.client_id == source,
+        })
+    {
         return false;
     }
     let changed = prefs.sidecars.apply_event(event);
@@ -688,6 +697,19 @@ pub(crate) fn invalidate_device_requests(s: &State, backend: &Backend) {
     if prefs.device_approval.watches(backend) {
         prefs.device_approval.invalidate();
     }
+}
+
+pub(crate) fn invalidate_project_visibility(s: &State, source: &Backend) -> bool {
+    let mut prefs = s.settings.shared.borrow_mut();
+    if prefs
+        .provider_target
+        .as_ref()
+        .is_some_and(|target| target.backend().client.same_connection(&source.client))
+    {
+        prefs.invalidate_visibility();
+        return true;
+    }
+    false
 }
 
 pub(crate) fn match_shortcut<T>(
@@ -940,11 +962,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     }
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     if let Some((request, editor)) = s.settings.window.as_ref().and_then(|(_, _, request)| {
-        let editor = request.reopen.borrow_mut().take();
-        (editor.is_some()
-            || request.config_reopen.borrow().is_some()
-            || request.palette_reopen.borrow().is_some())
-        .then(|| (request.clone(), editor))
+        request
+            .has_reopen()
+            .then(|| (request.clone(), request.reopen.borrow_mut().take()))
     }) {
         launch_preferences(s, request, editor);
     }
@@ -1042,7 +1062,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             |(changes, stopped, generation)| (changes, stopped, Some(generation)),
         );
         if shared.provider_target.is_some() {
-            let backend = shared.backend.clone();
+            // The catalogue follows the project connection, including saved-server relays.
+            let backend = match s.screen.launcher() {
+                Some(launcher) => launcher.connection.clone(),
+                None => shared.backend.clone(),
+            };
             let old = shared
                 .provider_target
                 .as_ref()
@@ -1316,6 +1340,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let update = shared.notification_update.take();
     let startup_notice = shared.startup.take_notice();
     let sidecar_preview_events = shared.take_sidecar_preview_events();
+    let sidecars_changed = !sidecar_preview_events.is_empty();
     drop(shared);
     sync_window_filter(s);
     if let Some(owner) = expired_sidecar_owner {
@@ -1332,10 +1357,24 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     for (owner, event) in sidecar_preview_events {
         match event {
             codenomad_client::transport::WorkspaceEvent::SidecarUpdated(sidecar) => {
-                crate::preview::on_sidecar_updated(s, Some(&owner), &sidecar);
+                if owner.client.relayed() {
+                    crate::launcher::remote_sidecars::apply_change(
+                        s,
+                        &owner,
+                        &sidecar.id,
+                        Some(&sidecar),
+                        tx,
+                    );
+                } else {
+                    crate::preview::on_sidecar_updated(s, Some(&owner.client_id), &sidecar);
+                }
             }
             codenomad_client::transport::WorkspaceEvent::SidecarRemoved { id } => {
-                crate::preview::on_sidecar_removed(s, Some(&owner), &id);
+                if owner.client.relayed() {
+                    crate::launcher::remote_sidecars::apply_change(s, &owner, &id, None, tx);
+                } else {
+                    crate::preview::on_sidecar_removed(s, Some(&owner.client_id), &id);
+                }
             }
             _ => {}
         }
@@ -1433,6 +1472,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     s.settings.last_display = display;
     preferences_changed
         | revision_changed
+        | sidecars_changed
         | sidecar_support_changed
         | changed
         | startup_changed
@@ -1539,6 +1579,14 @@ fn poll_android_unconfirmed_startup(s: &mut State, locale: &'static str) -> bool
 
 pub(crate) fn queues_follow_ups(s: &State) -> bool {
     s.settings.shared.borrow().queues_follow_ups()
+}
+
+pub(crate) fn auto_expand_active_subsessions(s: &State) -> bool {
+    s.settings
+        .shared
+        .borrow()
+        .general_toggle(preferences::behavior::GeneralToggle::AutoExpandActiveSubsessions)
+        == Some(true)
 }
 
 pub(crate) fn show_provider_usage_credit_balance(s: &State) -> bool {

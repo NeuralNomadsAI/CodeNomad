@@ -2,7 +2,7 @@ use super::{
     Content, content,
     folding::Folding,
     source_text::{Snapshot, lf},
-    store::{Error, Key, Pending, SavedKey, Shared, Store, Writes, lock, version},
+    store::{Error, Key, Pending, PreviewFence, SavedKey, Shared, Store, Writes, lock, version},
 };
 use crate::{files::reader::Reader, platform};
 use codenomad_client::{Receiver, TryRecvError, Wake, backend::Backend, bounded, catalog::Project};
@@ -60,6 +60,7 @@ pub struct Editor {
     store: Store,
     writes: Writes,
     written: u64,
+    preview: Option<PreviewFence>,
     instance: String,
     project: Option<Project>,
     native_project: Option<Option<String>>,
@@ -92,6 +93,7 @@ impl Editor {
             store,
             writes,
             written,
+            preview: None,
             instance,
             project: None,
             native_project: None,
@@ -124,30 +126,24 @@ impl Editor {
         self.key.as_ref()
     }
     pub(crate) fn has_unsaved_edits(&self) -> bool {
-        self.draft.as_ref().is_some_and(|shared| {
-            let draft = lock(shared);
-            draft.dirty() || draft.pending.is_some() || draft.uncertain.is_some()
-        })
+        self.draft
+            .as_ref()
+            .is_some_and(|shared| lock(shared).retained())
     }
     pub(crate) fn clean_retained_bytes(
         &self,
         seen_drafts: &mut std::collections::HashSet<usize>,
     ) -> usize {
-        if self.has_unsaved_edits() {
-            return 0;
-        }
         let draft_bytes = self.draft.as_ref().map_or(0, |shared| {
-            // Count a shared clean Draft once across all tabs that view the same file.
+            // The store counts retained drafts; each tab still owns its edit and folds.
             if !seen_drafts.insert(std::sync::Arc::as_ptr(shared) as usize) {
                 return 0;
             }
             let draft = lock(shared);
-            draft.text.len().saturating_add(
-                draft
-                    .original
-                    .as_ref()
-                    .map_or(0, |snap| snap.text.len().saturating_add(snap.wire.len())),
-            )
+            if draft.retained() {
+                return 0;
+            }
+            draft.retained_bytes()
         });
         self.edit
             .text
@@ -164,13 +160,7 @@ impl Editor {
             if std::sync::Arc::strong_count(shared) > 1 {
                 return 0;
             }
-            let draft = lock(shared);
-            draft.text.len().saturating_add(
-                draft
-                    .original
-                    .as_ref()
-                    .map_or(0, |snap| snap.text.len().saturating_add(snap.wire.len())),
-            )
+            lock(shared).retained_bytes()
         });
         self.edit
             .text
@@ -187,10 +177,8 @@ impl Editor {
             return 0;
         }
         let folding = std::mem::take(self.folding.get_mut());
-        if let Some(shown) = &folding.projected {
-            self.position
-                .viewport
-                .before_projection(&shown.text, Some(&shown.lines));
+        if self.position.viewport.mounted() {
+            self.position = Position::new(Some(self.saved_position(&folding)));
         }
         self.edit = TextEdit::new("");
         if let Some(shared) = &self.draft {
@@ -341,9 +329,7 @@ impl Editor {
             .is_some_and(|draft| lock(draft).pending.is_some())
     }
     pub fn writing(&self) -> bool {
-        self.draft
-            .as_ref()
-            .is_some_and(|draft| matches!(lock(draft).pending, Some(Pending::Write(_))))
+        self.preview.as_ref().is_some_and(PreviewFence::blocked)
     }
     pub fn take_write(&mut self) -> bool {
         let written = *lock(&self.writes);
@@ -399,7 +385,7 @@ impl Editor {
                 && let Some(saved) = remembered.remove(index)
                 && saved.stamp == source_stamp(text)
             {
-                folding.restore(&saved.closed, text);
+                folding.restore(&saved.closed, text, self.pending_target);
             }
         }
         drop(folding);
@@ -500,19 +486,22 @@ impl Editor {
             directory,
             path,
         };
-        let saved_key = self
+        let project = self
             .backend
             .client
             .server_identity()
-            .zip(self.project.as_ref())
-            .zip(self.native_project.as_ref())
-            .map(|((server, project), native_project)| SavedKey {
+            .zip(self.project.as_ref().map(|project| project.path.as_str()));
+        self.preview = Some(self.store.preview_fence(&key, project));
+        let saved_key = match (project, &self.native_project) {
+            (Some((server, project)), Some(native_project)) => Some(SavedKey {
                 server: server.into(),
-                project: project.path.clone(),
+                project: project.into(),
                 native_project: native_project.clone(),
                 directory: key.directory.clone(),
                 path: key.path.clone(),
-            });
+            }),
+            _ => None,
+        };
         let draft = if self.project.is_some() && self.native_project.is_none() {
             Shared::default()
         } else {
@@ -531,6 +520,14 @@ impl Editor {
         self.draft = Some(draft);
         self.key = Some(key);
         self.saved_key = saved_key;
+    }
+    fn saved_position(&self, folding: &Folding) -> SavedPosition {
+        let viewport = &self.position.viewport;
+        let scroll = match &folding.projected {
+            Some(shown) => viewport.saved_projection(&shown.text, Some(&shown.lines)),
+            None => viewport.saved_scroll(&self.edit.text),
+        };
+        SavedPosition::capture(&self.edit, scroll)
     }
     pub fn close(&mut self) {
         self.cancel_check();
@@ -556,25 +553,14 @@ impl Editor {
                 && self.position.viewport.mounted()
                 && (self.project.is_none() || self.native_project.is_some())
             {
-                self.store.remember_position(
-                    key.clone(),
-                    SavedPosition::capture(
-                        &self.edit,
-                        folding.projected.as_ref().map_or_else(
-                            || self.position.viewport.saved_scroll(&self.edit.text),
-                            |shown| {
-                                self.position
-                                    .viewport
-                                    .saved_projection(&shown.text, Some(&shown.lines))
-                            },
-                        ),
-                    ),
-                );
+                self.store
+                    .remember_position(key.clone(), self.saved_position(&folding));
             }
             self.store.sync_saved(key, self.saved_key.as_ref(), draft);
         }
         self.key = None;
         self.saved_key = None;
+        self.preview = None;
         self.draft = None;
         self.receipt = 0;
         self.observed = None;
@@ -702,44 +688,50 @@ impl Editor {
         }
     }
     pub fn poll(&mut self, reader: &mut Reader) -> bool {
-        let mut project_changed = false;
+        let mut changed = false;
+        if let (Some(preview), Some(key)) = (&mut self.preview, &self.key)
+            && preview.take_invalidation()
+        {
+            // A peer may have completed an entire save between polls. Retire
+            // both an outstanding GET and any receipt awaiting project resolution.
+            reader.open(key.directory.clone(), key.path.clone());
+            (self.wake)();
+            changed = true;
+        }
         match self.project_read.as_ref().map(Receiver::try_recv) {
             Some(Ok(result)) => {
                 self.project_read = None;
                 self.project_error = result.is_err();
-                project_changed = true;
-                if let Ok(project) = result {
+                changed = true;
+                if let (Ok(project), Some(key)) = (result, self.key.clone()) {
+                    let pending_target = self.pending_target;
+                    self.close();
                     self.native_project = Some(project);
-                    if let Some(key) = self.key.clone() {
-                        let pending_target = self.pending_target;
-                        self.close();
-                        self.pending_target = pending_target;
-                        self.attach(key.directory, key.path);
-                    }
+                    self.pending_target = pending_target;
+                    self.attach(key.directory, key.path);
                 }
             }
             Some(Err(TryRecvError::Closed)) => {
                 self.project_read = None;
                 self.project_error = true;
-                project_changed = true;
+                changed = true;
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
         if !self.ready(reader) {
             if !self.active {
-                return project_changed;
+                return changed;
             }
             let Some(shared) = self.draft.clone() else {
-                return project_changed;
+                return changed;
             };
             let draft = lock(&shared);
-            return project_changed | self.sync_edit_from_draft(&draft);
+            return self.sync_edit_from_draft(&draft) || changed;
         }
         let Some(shared) = self.draft.clone() else {
-            return project_changed;
+            return changed;
         };
         let receipt = reader.receipt();
-        let mut changed = project_changed;
         if receipt.0 > self.receipt {
             self.receipt = receipt.0;
             changed = true;
@@ -758,15 +750,21 @@ impl Editor {
         }
         let draft = lock(&shared);
         changed |= self.sync_edit_from_draft(&draft);
-        if draft.original.is_some() || draft.recovered {
-            if self.position.restore_selection(&mut self.edit) {
-                if self.project.is_none() || self.native_project.is_some() {
-                    self.pending_target = None;
-                }
-                changed = true;
-            }
-        }
+        let has_text = draft.original.is_some() || draft.recovered;
         let observed = (draft.dirty(), draft.pending.is_some(), draft.error.clone());
+        drop(draft);
+        if has_text && self.position.restore_selection(&mut self.edit) {
+            if self.pending_target.is_some()
+                && let Some(key) = &self.key
+            {
+                // Restore folds while the link can still reveal its target.
+                drop(self.folding(&key.path));
+            }
+            if self.project.is_none() || self.native_project.is_some() {
+                self.pending_target = None;
+            }
+            changed = true;
+        }
         changed |= self.observed.as_ref() != Some(&observed);
         self.observed = Some(observed);
         changed
@@ -847,7 +845,12 @@ impl Editor {
                     draft.revision += 1;
                 }
             }
-            draft.uncertain = None;
+            if draft.uncertain.take().is_some() {
+                drop(draft);
+                if let Some(key) = &self.key {
+                    self.store.sync_saved(key, self.saved_key.as_ref(), shared);
+                }
+            }
         }
     }
 }

@@ -308,13 +308,7 @@ impl State {
         wake: Option<rune::Waker>,
         enabled: bool,
     ) {
-        if self.busy()
-            || self.read_flight.is_some()
-            || self.needs_reload
-            || self.status.is_none()
-            || self.status == Some(LoginStartState::Unavailable)
-            || !online
-        {
+        if !self.can_toggle(online) {
             return;
         }
         let (Some(backend), Some(wake)) = (backend.cloned(), wake) else {
@@ -363,6 +357,18 @@ impl State {
             || (self.pending_write_error.is_some() && self.read_flight.is_some())
     }
 
+    fn can_toggle(&self, online: bool) -> bool {
+        online
+            && !self.busy()
+            && self.read_flight.is_none()
+            && !self.needs_reload
+            && self.failure != Some(Failure::Read)
+            && matches!(
+                self.status,
+                Some(LoginStartState::On | LoginStartState::Off)
+            )
+    }
+
     #[cfg(test)]
     pub(super) fn view<S: 'static>(
         &self,
@@ -389,16 +395,10 @@ impl State {
         let title = t("settings.loginStart.title");
         let unavailable = self.status == Some(LoginStartState::Unavailable);
         let checked = self.status == Some(LoginStartState::On);
-        let disabled = self.busy()
-            || self.read_flight.is_some()
-            || self.needs_reload
-            || self.status.is_none()
-            || unavailable
-            || !online;
         let toggle_shared = shared.clone();
         let toggle_wake = wake.clone();
         let switch = rune_theme_codenomad::selection_controls::Switch::new(title, checked)
-            .disabled(disabled)
+            .disabled(!self.can_toggle(online))
             .on_toggle(move |s: &mut S| {
                 let prefs = toggle_shared.borrow();
                 access(s).toggle_login_start(&prefs, toggle_wake.clone(), !checked);
@@ -566,6 +566,49 @@ mod tests {
                 "timed out revalidating transport"
             );
         }
+    }
+
+    #[test]
+    fn audit_prefs_uncertain_login_change_waits_for_successful_readback() {
+        platform::block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}/", listener.local_addr().unwrap());
+            let backend = Backend::unauthenticated(&base).unwrap();
+            let (done, ready) = bounded(1);
+            let wake: rune::Waker = Arc::new(move || {
+                let _ = done.try_send(());
+            });
+            let transport = Some((backend.client_id.clone(), 1));
+            let (out, reply) = bounded(1);
+            let mut state = State {
+                authority: Some(backend.client_id.clone()),
+                transport_epoch: Some(1),
+                status: Some(LoginStartState::Off),
+                pending_write_error: Some(LoginStartError::Failed),
+                read_flight: Some((0, bounded(1).0, reply)),
+                ..State::default()
+            };
+            out.try_send(Err("readback unavailable".into())).unwrap();
+            state.poll_target(Some(&backend), transport.clone(), &wake);
+            assert_eq!(state.failure, Some(Failure::Read));
+            state.toggle_target(Some(&backend), true, Some(wake.clone()), true);
+            assert!(
+                state.write_flight.is_none(),
+                "the previous Off value is unconfirmed"
+            );
+            state.reload_target(Some(&backend), true, Some(&wake));
+            let retry = wait_for_request(&listener, "GET /api/opencode/login-start HTTP/1.1").await;
+            retry.reply(200, json!({"state": "on"})).await;
+            timeout(Duration::from_secs(3), ready.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            state.poll_target(Some(&backend), transport, &wake);
+            assert!(state.has_status_on());
+            assert_eq!(state.failure, None);
+            assert!(state.can_toggle(true));
+            assert!(!state.can_toggle(false));
+        });
     }
 
     #[test]

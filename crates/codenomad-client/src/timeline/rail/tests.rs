@@ -11,6 +11,7 @@ fn row(id: &str, seq: u64, kind: Kind) -> Entry {
         reasoning: 0,
         text: Some(0),
         tool_name: None,
+        tool_names: None,
         layout: None,
         omitted: None,
     }
@@ -67,11 +68,79 @@ fn projection_keeps_resident_order_and_never_reinstates_a_hidden_row() {
 }
 
 #[test]
+fn audit_chat_indexed_tools_keep_the_resident_names_and_ordinals() {
+    let index = [serde_json::from_value(json!({
+        "id":"tools","seq":1,"type":"assistant","tools":2,"reasoning":1,
+        "text":0,"toolName":"read","toolNames":["read","grep"],"layout":"XXR"
+    }))
+    .unwrap()];
+    let read = Marker {
+        message: "tools",
+        kind: Tool,
+        ordinal: 0,
+        continued: false,
+        omitted_before: false,
+        tool_name: Some("read"),
+    };
+    let grep = Marker {
+        ordinal: 1,
+        tool_name: Some("grep"),
+        ..read
+    };
+    let resident = [Resident {
+        message: "tools",
+        markers: &[read, grep],
+    }];
+    let before = project(&index, &resident, WindowPosition::Latest).unwrap();
+    let after = project(&index, &[], WindowPosition::Latest).unwrap();
+    assert_eq!(&after[..2], &before);
+}
+
+#[test]
+fn outline_tools_consume_only_visible_names_across_the_gap() {
+    let mut entry = json!({
+        "id":"gap","seq":1,"type":"assistant","tools":3,"reasoning":0,
+        "layout":"X-X","toolName":"read","toolNames":["read","grep"],
+        "omitted":{"reasoning":0,"text":0,"continues":false}
+    });
+    for (names, expected) in [
+        (json!(["read", "grep"]), [Some("read"), Some("grep")]),
+        (json!(["", "custom.🧪"]), [None, Some("custom.🧪")]),
+        (json!(["custom.🧪", ""]), [Some("custom.🧪"), None]),
+    ] {
+        entry["toolNames"] = names;
+        let index = [serde_json::from_value(entry.clone()).unwrap()];
+        let rail = project(&index, &[], WindowPosition::Latest).unwrap();
+        assert_eq!(
+            rail.iter()
+                .map(|m| (m.ordinal, m.tool_name))
+                .collect::<Vec<_>>(),
+            [(0, expected[0]), (2, expected[1])]
+        );
+    }
+}
+
+#[test]
+fn outline_tools_legacy_names_do_not_leak_into_later_markers() {
+    let mut legacy = row("old", 0, Kind::Assistant);
+    legacy.tools = 2;
+    for layout in [None, Some("XX")] {
+        legacy.layout = layout.map(str::to_owned);
+        for representative in [None, Some("read"), Some(" grep ")] {
+            legacy.tool_name = representative.map(str::to_owned);
+            let rail = project(std::slice::from_ref(&legacy), &[], WindowPosition::Latest).unwrap();
+            assert_eq!(rail[0].tool_name, representative);
+            assert_eq!(rail[1].tool_name, None);
+        }
+    }
+}
+
+#[test]
 fn omitted_runs_keep_the_native_anchor_ordinals() {
     for (skipped, ordinal, continued) in [(0, 0, true), (3, 3, false)] {
         let record = serde_json::from_value(json!({
             "id":"step","seq":33,"type":"assistant","tools":5,"reasoning":0,
-            "toolName":" read ","layout":"XT-TX",
+            "toolName":" read ","toolNames":[" read ","grep"],"layout":"XT-TX",
             "omitted":{"text":skipped,"reasoning":0,"continues":true}
         }))
         .unwrap();
@@ -88,7 +157,8 @@ fn omitted_runs_keep_the_native_anchor_ordinals() {
                 (Tool, 4, false, false)
             ]
         );
-        assert_eq!(rail[3].tool_name, Some("read"));
+        assert_eq!(rail[0].tool_name, Some(" read "));
+        assert_eq!(rail[3].tool_name, Some("grep"));
     }
 }
 

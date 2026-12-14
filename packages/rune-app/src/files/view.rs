@@ -246,19 +246,13 @@ pub(crate) fn attach_path_to_composer(
             }
             Err(_) => crate::composer::draft::Attachment::Path(normalized.clone()),
         };
-        let already = s
-            .composer
-            .draft
-            .attachments
+        use crate::composer::draft::Attachment::Project;
+        let attachments = &s.composer.draft.attachments;
+        let already = attachments
             .iter()
-            .any(|existing| match existing {
-                crate::composer::draft::Attachment::Project {
-                    path: p,
-                    directory: d,
-                    ..
-                } => *p == normalized && *d == folder,
-                crate::composer::draft::Attachment::Path(p) => *p == normalized,
-                _ => false,
+            .any(|existing| match (existing, &attachment) {
+                (Project { uri: a, .. }, Project { uri: b, .. }) => a == b,
+                _ => existing == &attachment,
             });
         if already {
             true

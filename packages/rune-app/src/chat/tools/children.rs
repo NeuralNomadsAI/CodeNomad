@@ -94,6 +94,10 @@ pub(super) struct ToolCopyKey {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum CopyKey {
+    Prompt {
+        id: String,
+        digest: [u8; 32],
+    },
     Report(ReportCopyKey),
     ToolSection(ToolCopyKey),
     Steps {
@@ -106,6 +110,7 @@ pub(super) enum CopyKey {
 impl CopyKey {
     fn touches_child(&self, id: &str) -> bool {
         match self {
+            Self::Prompt { .. } => false,
             Self::Report(k) => k.parent == id || k.child == id,
             Self::ToolSection(k) => k.child == id || k.parent.as_deref() == Some(id),
             Self::Steps { parent, child, .. } => child == id || parent.as_deref() == Some(id),
@@ -144,6 +149,8 @@ type Reports = Vec<ChildReport>;
 
 #[derive(Default, PartialEq)]
 struct Snapshot {
+    // Both counters matter: each replacement watch starts at revocation zero.
+    file_epoch: (u64, u64),
     steps: Steps,
     steps_truncated: bool,
     steps_incomplete: bool,
@@ -179,11 +186,8 @@ enum ReportCopy {
     Idle,
     Loading {
         key: CopyKey,
-        epoch: u64,
-        scope: Rc<()>,
+        guard: copy::CopyGuard,
         baseline: Rc<Cell<Option<u64>>>,
-        lease: Option<Weak<()>>,
-        revocation: CopyRevocation,
         _cancel: codenomad_client::Sender<()>,
         rx: Receiver<Option<String>>,
     },
@@ -197,7 +201,7 @@ enum ReportCopy {
     Ready {
         key: CopyKey,
         text: String,
-        revocation: CopyRevocation,
+        guard: copy::CopyGuard,
     },
     #[allow(dead_code)]
     Copied {
@@ -266,6 +270,10 @@ pub(crate) struct Children {
 }
 
 struct Watcher {
+    generation: u64,
+    settlement: Arc<codenomad_client::stream::ChildSettlement>,
+    #[cfg(test)]
+    _fixture_watch: Option<Receiver<()>>,
     _cancel: codenomad_client::Sender<()>,
     retry: codenomad_client::Sender<()>,
     result: Receiver<ChildUpdate>,
@@ -274,6 +282,7 @@ struct Watcher {
 enum WatchState {
     Active(Watcher),
     Dormant {
+        file_watch: Option<Arc<codenomad_client::stream::ChildSettlement>>,
         _cancel: codenomad_client::Sender<()>,
         wake: Receiver<bool>,
         pending_promote: bool,
@@ -288,6 +297,21 @@ struct Entry {
     generation: u64,
     load_error: bool,
     settled: bool,
+}
+
+impl Entry {
+    fn files_current(&self) -> bool {
+        match &self.watch {
+            WatchState::Active(watcher) => {
+                self.snapshot.file_epoch
+                    == (watcher.generation, watcher.settlement.revocation_gen())
+            }
+            WatchState::Dormant { file_watch, .. } => file_watch
+                .as_ref()
+                .is_some_and(|watch| watch.revocation_gen() == 0),
+            WatchState::Pending => false,
+        }
+    }
 }
 
 pub(super) fn bump_generation(counter: &mut u64) -> u64 {
@@ -411,12 +435,14 @@ impl Children {
             | ReportCopy::Ready { key: current, .. }
             | ReportCopy::Copied { key: current }
             | ReportCopy::Failed { key: current } => match current {
+                CopyKey::Prompt { .. } => false,
                 CopyKey::Report(k) => matches_card(&k.key),
                 CopyKey::ToolSection(k) => matches_card(&k.key),
                 CopyKey::Steps { key: k, .. } => matches_card(k),
             },
             #[cfg(target_arch = "wasm32")]
             ReportCopy::Confirming { key: current, .. } => match current {
+                CopyKey::Prompt { .. } => false,
                 CopyKey::Report(k) => matches_card(&k.key),
                 CopyKey::ToolSection(k) => matches_card(&k.key),
                 CopyKey::Steps { key: k, .. } => matches_card(k),
@@ -457,18 +483,31 @@ impl Children {
             .map_or(&[], |entry| entry.snapshot.steps.as_slice())
     }
 
+    fn verified_entry(&self, parent: Option<&str>, id: &str) -> Option<&Entry> {
+        let key = child_key(parent, id);
+        let entry = self.entries.get(&key)?;
+        if entry.load_error || self.unavailable.contains(&key) {
+            return None;
+        }
+        entry.files_current().then_some(entry)
+    }
+
+    pub(in crate::chat) fn verified_file_steps(
+        &self,
+        parent: Option<&str>,
+        id: &str,
+    ) -> Option<(&[(String, Arc<Tool>)], (u64, u64))> {
+        let snapshot = &self.verified_entry(parent, id)?.snapshot;
+        Some((&snapshot.steps, snapshot.file_epoch))
+    }
+
     pub(in crate::chat) fn verified_tool_state(
         &self,
         parent: Option<&str>,
         id: &str,
     ) -> ChildToolState<'_> {
-        let key = child_key(parent, id);
-        if self.unavailable.contains(&key) {
-            return ChildToolState::default();
-        }
-        self.entries
-            .get(&key)
-            .filter(|entry| !entry.load_error && !entry.snapshot.truncated_tool_images_overflow)
+        self.verified_entry(parent, id)
+            .filter(|entry| !entry.snapshot.truncated_tool_images_overflow)
             .map_or_else(ChildToolState::default, |entry| ChildToolState {
                 steps: entry.snapshot.steps.as_slice(),
                 truncated_images: entry.snapshot.truncated_tool_images.as_ref(),
@@ -534,20 +573,29 @@ impl Children {
     ) -> Rc<()> {
         let lease = Rc::default();
         let (out, result) = bounded(1);
+        let generation = self.next_generation();
+        let (dirty, settlement) = match &self.backend {
+            Some(backend) => backend.watch_child(child).expect("fixture child watch"),
+            None => (bounded(1).1, Arc::default()),
+        };
+        let mut snapshot = snapshot::snapshot(page);
+        snapshot.file_epoch = (generation, 0);
         out.try_send(ChildUpdate::Loaded {
-            snapshot: snapshot::snapshot(page),
+            snapshot,
             settled: true,
             unavailable: false,
         })
         .unwrap();
         let (cancel, _) = bounded(1);
         let (retry, _) = bounded(1);
-        let generation = self.next_generation();
         self.entries.insert(
             child_key(parent, child),
             Entry {
                 cards: HashMap::from([("test".into(), Rc::downgrade(&lease))]),
                 watch: WatchState::Active(Watcher {
+                    generation,
+                    settlement,
+                    _fixture_watch: Some(dirty),
                     _cancel: cancel,
                     retry,
                     result,

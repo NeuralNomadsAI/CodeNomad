@@ -128,7 +128,12 @@ pub(super) async fn load(
         .iter()
         .filter_map(|row| Some((row.id.clone(), *id_epochs.get(&row.id)?)))
         .collect();
-    Ok(Some((Sessions { rows, next: None }, proofs, children, owned_dirs)))
+    Ok(Some((
+        Sessions { rows, next: None },
+        proofs,
+        children,
+        owned_dirs,
+    )))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

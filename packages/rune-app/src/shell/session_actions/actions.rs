@@ -202,6 +202,13 @@ pub(crate) fn toggle_archive(s: &mut State, session_id: String, tx: &mut Tx) {
     tx.instant();
 }
 
+fn deletes_favorite(s: &State, session_id: &str) -> bool {
+    !s.session_actions.favorites.is_empty()
+        && collect_deleted_subtree(s, session_id)
+            .iter()
+            .any(|id| s.session_actions.favorites.contains(id))
+}
+
 pub(crate) fn request_delete(
     s: &mut State,
     session_id: String,
@@ -215,7 +222,7 @@ pub(crate) fn request_delete(
     let Some((backend, project, _)) = active_scope(s) else {
         return;
     };
-    let favorite_warning = s.session_actions.favorites.contains(&session_id);
+    let favorite_warning = deletes_favorite(s, &session_id);
     let scope = s.input_scope.clone();
     s.session_actions.delete_confirm = Some(Box::new(DeleteDialog {
         scope,
@@ -251,9 +258,7 @@ pub(crate) fn request_bulk_delete(
     if session_ids.is_empty() {
         return;
     }
-    let favorite_warning = session_ids
-        .iter()
-        .any(|id| s.session_actions.favorites.contains(id));
+    let favorite_warning = session_ids.iter().any(|id| deletes_favorite(s, id));
     let scope = s.input_scope.clone();
     s.session_actions.delete_confirm = Some(Box::new(DeleteDialog {
         scope,
@@ -550,6 +555,7 @@ pub(super) fn apply_deleted_session(
     workspace::forget_deleted_session_markers(s, &deleted_ids);
     for id in &deleted_ids {
         crate::launcher::clear_pending_warm_preview(s, Some(id));
+        workspace::recover_missing_session_draft(s, id);
     }
     let batch_done = s.session_actions.deleting.is_empty();
     let mut deleting_subtrees: HashSet<String> = s

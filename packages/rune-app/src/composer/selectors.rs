@@ -92,6 +92,7 @@ pub(super) fn effective_agent_id<'a>(s: &State, agent: &'a crate::agent::Ui) -> 
         .current_agent
         .as_deref()
         .filter(|id| !id.trim().is_empty())
+        .map(|value| codenomad_client::prompt_catalogue::resolve_agent_id(&agent.agents, value))
         .or_else(|| {
             agent
                 .selectable_agents_for(is_child)
@@ -131,12 +132,48 @@ pub(super) fn current_agent_labels(
     (value, primary, prefix)
 }
 
-fn active_agent_index(s: &State, agent: &crate::agent::Ui, items: &[SelectableAgent]) -> usize {
+fn highlight_agent(s: &mut State, index: usize, id: Option<&str>) {
+    s.composer.agent_picker = Some(index);
+    s.composer.agent_picker_id = id.map(str::to_owned);
+}
+
+fn highlighted_agent(s: &State, items: &[SelectableAgent]) -> Option<usize> {
+    let index = s.composer.agent_picker?;
+    let last = items.len().checked_sub(1)?;
+    Some(
+        s.composer
+            .agent_picker_id
+            .as_ref()
+            .and_then(|id| items.iter().position(|item| item.id == *id))
+            .unwrap_or(index.min(last)),
+    )
+}
+
+fn reset_agent_search(s: &mut State) {
+    s.composer.agent_search = TextEdit::new("");
+    let Some(agent) = s.agent.as_ref() else {
+        return;
+    };
+    let items = selectable_agents(s, agent);
     let current = effective_agent_id(s, agent);
-    items
+    let index = items
         .iter()
         .position(|item| current == Some(item.id.as_str()))
-        .unwrap_or(0)
+        .unwrap_or(0);
+    highlight_agent(s, index, items.get(index).map(|item| item.id.as_str()));
+}
+
+pub(super) fn picker_step(key: &Key, index: usize, len: usize, in_search: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match key {
+        Key::Down => Some((index + 1) % len),
+        Key::Up => Some((index + len - 1) % len),
+        Key::Home if !in_search => Some(0),
+        Key::End if !in_search => Some(len - 1),
+        _ => None,
+    }
 }
 
 fn has_selectable_agent(s: &State, agent: &crate::agent::Ui) -> bool {
@@ -279,87 +316,48 @@ pub(super) fn agent_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -
         s.composer.agent_search = TextEdit::new("");
         return false;
     }
+    let is_space = matches!(&event.key, Key::Text(ch) if ch == " ");
+    if s.composer.agent_picker.is_none() {
+        if matches!(event.key, Key::Enter | Key::Down | Key::Up) || is_space {
+            if !tx.key_repeat() {
+                open_agent_selector(s, tx);
+            }
+            return true;
+        }
+        return false;
+    }
     let Some(agent) = s.agent.as_ref() else {
         return false;
     };
     let items = filtered_agents(s, agent, &s.composer.agent_search.text);
-    let len = items.len();
-    let is_space = matches!(&event.key, Key::Text(ch) if ch == " ");
-    match s.composer.agent_picker {
-        None => {
-            if matches!(event.key, Key::Enter | Key::Down | Key::Up) || is_space {
-                if !tx.key_repeat() {
-                    let all = selectable_agents(s, agent);
-                    let initial = active_agent_index(s, agent, &all);
-                    s.composer.thinking_picker = None;
-                    s.composer.agent_search = TextEdit::new("");
-                    s.composer.agent_picker = Some(initial);
-                    if let Some(agent) = s.agent.as_mut() {
-                        agent.close_picker();
-                        agent.request_agents();
-                    }
-                    tx.focus("agent-search", true);
-                }
-                return true;
-            }
-            false
+    let commit = event.key == Key::Enter || is_space;
+    agent_list_key(s, &items, &event.key, false, commit, tx)
+}
+
+fn agent_list_key(
+    s: &mut State,
+    items: &[SelectableAgent],
+    key: &Key,
+    in_search: bool,
+    commit: bool,
+    tx: &mut Tx,
+) -> bool {
+    if *key == Key::Escape {
+        if !tx.key_repeat() {
+            close_agent_picker(s, true, true, tx);
         }
-        Some(active) => {
-            if len == 0 {
-                if event.key == Key::Escape {
-                    if !tx.key_repeat() {
-                        close_agent_picker(s, true, true, tx);
-                    }
-                    return true;
-                }
-                return false;
-            }
-            let current = active.min(len - 1);
-            match event.key {
-                Key::Down => {
-                    let next = (current + 1) % len;
-                    s.composer.agent_picker = Some(next);
-                    tx.scroll_into_view_in(
-                        "agent-list",
-                        format!("agent-option-{}", items[next].id),
-                    );
-                    true
-                }
-                Key::Up => {
-                    let next = (current + len - 1) % len;
-                    s.composer.agent_picker = Some(next);
-                    tx.scroll_into_view_in(
-                        "agent-list",
-                        format!("agent-option-{}", items[next].id),
-                    );
-                    true
-                }
-                Key::Home => {
-                    s.composer.agent_picker = Some(0);
-                    tx.scroll_into_view_in("agent-list", format!("agent-option-{}", items[0].id));
-                    true
-                }
-                Key::End => {
-                    let next = len - 1;
-                    s.composer.agent_picker = Some(next);
-                    tx.scroll_into_view_in(
-                        "agent-list",
-                        format!("agent-option-{}", items[next].id),
-                    );
-                    true
-                }
-                Key::Escape => {
-                    if !tx.key_repeat() {
-                        close_agent_picker(s, true, true, tx);
-                    }
-                    true
-                }
-                Key::Enter => commit_agent_choice(s, Some(items[current].id.clone()), true, tx),
-                _ if is_space => commit_agent_choice(s, Some(items[current].id.clone()), true, tx),
-                _ => false,
-            }
-        }
+        return true;
     }
+    let Some(current) = highlighted_agent(s, items) else {
+        return false;
+    };
+    if let Some(next) = picker_step(key, current, items.len(), in_search) {
+        let id = &items[next].id;
+        highlight_agent(s, next, Some(id));
+        tx.scroll_into_view_in("agent-list", format!("agent-option-{id}"));
+        return true;
+    }
+    commit && commit_agent_choice(s, Some(items[current].id.clone()), true, tx)
 }
 
 pub(super) fn agent_trigger(
@@ -389,23 +387,10 @@ pub(super) fn agent_trigger(
             compact,
         },
         screen::action_tx(&scope, |s, tx| {
-            if !agent_can_open(s) {
+            if s.composer.agent_picker.is_some() || !agent_can_open(s) {
                 close_agent_picker(s, false, false, tx);
-                return;
-            }
-            if s.composer.agent_picker.is_some() {
-                close_agent_picker(s, false, false, tx);
-            } else if let Some(agent) = s.agent.as_ref() {
-                let items = selectable_agents(s, agent);
-                let initial = active_agent_index(s, agent, &items);
-                if let Some(agent) = s.agent.as_mut() {
-                    agent.request_agents();
-                    agent.close_picker();
-                }
-                s.composer.thinking_picker = None;
-                s.composer.agent_search = TextEdit::new("");
-                s.composer.agent_picker = Some(initial);
-                tx.focus("agent-search", false);
+            } else {
+                open_agent_picker(s, false, tx);
             }
         }),
         move |s: &mut State, event, tx| {
@@ -416,10 +401,7 @@ pub(super) fn agent_trigger(
 
 pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
     let scope = s.input_scope.clone();
-    let Some(highlighted) = s.composer.agent_picker else {
-        return;
-    };
-    if !agent_menu_eligible(s) {
+    if s.composer.agent_picker.is_none() || !agent_menu_eligible(s) {
         return;
     }
     let Some(agent) = s.agent.as_ref() else {
@@ -428,7 +410,7 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
     let items = filtered_agents(s, agent, &s.composer.agent_search.text);
     let (_, label, _) = current_agent_labels(s, agent);
     let current_id = effective_agent_id(s, agent);
-    let active = (!items.is_empty()).then(|| highlighted.min(items.len() - 1));
+    let active = highlighted_agent(s, &items);
     let mut list = col().key("agent-items").full_width().separate(Space::Xxs);
     for (idx, item) in items.iter().enumerate() {
         let selected = current_id == Some(item.id.as_str());
@@ -436,6 +418,7 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
         let subtitle = (!item.description.trim().is_empty()).then_some(item.description.as_str());
         let badge = item.is_subagent.then(|| t("agentSelector.badge.subagent"));
         let chosen_id = item.id.clone();
+        let hover_id = item.id.clone();
         let press_scope = scope.clone();
         let hover_scope = scope.clone();
         list = list.child(model_picker::model_picker_row_with_badge(
@@ -454,7 +437,7 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
             },
             move |s: &mut State, inside, tx| {
                 if inside && s.current_scope(&hover_scope) && s.composer.agent_picker.is_some() {
-                    s.composer.agent_picker = Some(idx);
+                    highlight_agent(s, idx, Some(&hover_id));
                     tx.live_only();
                 }
             },
@@ -478,66 +461,20 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
             && text_mods
             && in_search_input
         {
-            s.composer.agent_picker = Some(0);
+            highlight_agent(s, 0, None);
             return false;
         }
         if event.mods != rune::Mods::default() {
             return false;
         }
-        match event.key {
-            Key::Escape => {
-                if !tx.key_repeat() {
-                    close_agent_picker(s, true, true, tx);
-                }
-                true
-            }
-            Key::Down if !key_choices.is_empty() => {
-                let next = s
-                    .composer
-                    .agent_picker
-                    .map_or(0, |cur| (cur + 1) % key_choices.len());
-                s.composer.agent_picker = Some(next);
-                if let Some(choice) = key_choices.get(next) {
-                    tx.scroll_into_view_in("agent-list", format!("agent-option-{}", choice.id));
-                }
-                true
-            }
-            Key::Up if !key_choices.is_empty() => {
-                let len = key_choices.len();
-                let next = s
-                    .composer
-                    .agent_picker
-                    .map_or(len - 1, |cur| (cur + len - 1) % len);
-                s.composer.agent_picker = Some(next);
-                if let Some(choice) = key_choices.get(next) {
-                    tx.scroll_into_view_in("agent-list", format!("agent-option-{}", choice.id));
-                }
-                true
-            }
-            Key::Home if !key_choices.is_empty() && !in_search_input => {
-                s.composer.agent_picker = Some(0);
-                if let Some(choice) = key_choices.first() {
-                    tx.scroll_into_view_in("agent-list", format!("agent-option-{}", choice.id));
-                }
-                true
-            }
-            Key::End if !key_choices.is_empty() && !in_search_input => {
-                let next = key_choices.len() - 1;
-                s.composer.agent_picker = Some(next);
-                if let Some(choice) = key_choices.get(next) {
-                    tx.scroll_into_view_in("agent-list", format!("agent-option-{}", choice.id));
-                }
-                true
-            }
-            Key::Enter if !key_choices.is_empty() && in_search_input => {
-                let idx = s
-                    .composer
-                    .agent_picker
-                    .map_or(0, |cur| cur.min(key_choices.len() - 1));
-                commit_agent_choice(s, Some(key_choices[idx].id.clone()), true, tx)
-            }
-            _ => false,
-        }
+        agent_list_key(
+            s,
+            &key_choices,
+            &event.key,
+            in_search_input,
+            in_search_input && event.key == Key::Enter,
+            tx,
+        )
     };
 
     let clear_scope = scope.clone();
@@ -550,12 +487,7 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
         screen::edit(&scope, screen::Editor::Agent),
         move |s: &mut State, tx| {
             if s.current_scope(&clear_scope) {
-                let initial = s.agent.as_ref().map_or(0, |agent| {
-                    let items = selectable_agents(s, agent);
-                    active_agent_index(s, agent, &items)
-                });
-                s.composer.agent_search = TextEdit::new("");
-                s.composer.agent_picker = Some(initial);
+                reset_agent_search(s);
                 tx.focus("agent-search", tx.focus_visible());
             }
         },
@@ -577,17 +509,16 @@ pub(crate) fn open_agent_selector(s: &mut State, tx: &mut Tx) {
         s.composer.agent_search = TextEdit::new("");
         return;
     }
-    if let Some(agent) = s.agent.as_ref() {
-        let items = selectable_agents(s, agent);
-        let initial = active_agent_index(s, agent, &items);
-        if let Some(agent) = s.agent.as_mut() {
-            agent.request_agents();
-            agent.close_picker();
-        }
+    open_agent_picker(s, true, tx);
+}
+
+fn open_agent_picker(s: &mut State, focus_visible: bool, tx: &mut Tx) {
+    reset_agent_search(s);
+    if let Some(agent) = s.agent.as_mut() {
+        agent.request_agents();
+        agent.close_picker();
         s.composer.thinking_picker = None;
-        s.composer.agent_search = TextEdit::new("");
-        s.composer.agent_picker = Some(initial);
-        tx.focus("agent-search", true);
+        tx.focus("agent-search", focus_visible);
     }
 }
 

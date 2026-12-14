@@ -155,6 +155,14 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                         session_id.as_deref(),
                     );
                     relayed = true;
+                } else if let codenomad_client::transport::WorkspaceEvent::PanelNotesChanged { id } =
+                    event
+                    && let crate::Screen::Launcher(launcher) = &s.screen
+                    && let Some(project) = launcher.project_backend()
+                {
+                    s.panel_scripts.attach(Some(&project));
+                    s.panel_scripts.notes_changed(id);
+                    relayed = true;
                 }
             }
         }

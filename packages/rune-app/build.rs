@@ -29,16 +29,22 @@ fn main() {
     // Windows opens no console for it. `test-support` builds stay console programs for probes
     // and captures that print. Configured via linker flags here to satisfy `rune-style-policy`
     // (which forbids `#![cfg_attr(...)]` in `packages/rune-app/src`).
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
-        && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none()
-    {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let production = std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none();
+        // Reserve the 2 MiB main-thread stack assumed by state_layout_tests in both builds.
         match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
             Ok("msvc") => {
-                println!("cargo::rustc-link-arg-bin=codenomad-rune=/SUBSYSTEM:WINDOWS");
-                println!("cargo::rustc-link-arg-bin=codenomad-rune=/ENTRY:mainCRTStartup");
+                println!("cargo::rustc-link-arg-bin=codenomad-rune=/STACK:2097152");
+                if production {
+                    println!("cargo::rustc-link-arg-bin=codenomad-rune=/SUBSYSTEM:WINDOWS");
+                    println!("cargo::rustc-link-arg-bin=codenomad-rune=/ENTRY:mainCRTStartup");
+                }
             }
             Ok("gnu") => {
-                println!("cargo::rustc-link-arg-bin=codenomad-rune=-Wl,--subsystem,windows");
+                println!("cargo::rustc-link-arg-bin=codenomad-rune=-Wl,--stack,2097152");
+                if production {
+                    println!("cargo::rustc-link-arg-bin=codenomad-rune=-Wl,--subsystem,windows");
+                }
             }
             _ => {}
         }

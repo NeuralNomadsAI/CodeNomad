@@ -10,7 +10,19 @@ impl Store {
                     .is_ok_and(|gate| (gate.restore == RestoreMode::Enabled) != policy.enabled))
     }
 
-    pub(crate) async fn apply_profile_policy(&self, policy: RestorePolicy) -> Result<ClearOutcome> {
+    // None means the unreadable preference recovered: reload this generation in place.
+    pub(crate) async fn apply_profile_policy(
+        &self,
+        policy: RestorePolicy,
+    ) -> Result<Option<ClearOutcome>> {
+        if policy.enabled && self.files.accepts_policy(&policy) {
+            let mut gate = self.gate.lock().map_err(|_| "state store unavailable")?;
+            if gate.restore != RestoreMode::Disabled {
+                gate.restore = RestoreMode::Enabled;
+                gate.frozen = false;
+                return Ok(None);
+            }
+        }
         let store = self.clone();
         tokio::task::spawn_blocking(move || {
             let outcome = Self::remove_startup_files(
@@ -24,7 +36,7 @@ impl Store {
             );
             let enabled = outcome.all_ok() && policy.enabled;
             if outcome.all_ok() {
-                store.files.accept_policy(policy)?;
+                store.files.accept_generation(policy.generation)?;
             }
             let mut gate = store.gate.lock().map_err(|_| "state store unavailable")?;
             gate.restore = if enabled {
@@ -33,7 +45,7 @@ impl Store {
                 RestoreMode::Disabled
             };
             gate.frozen = false;
-            Ok(outcome)
+            Ok(Some(outcome))
         })
         .await?
     }

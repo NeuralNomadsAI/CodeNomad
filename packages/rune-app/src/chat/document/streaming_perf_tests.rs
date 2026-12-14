@@ -11,6 +11,20 @@ use rune::{Env, Runtime};
 use serde_json::json;
 use std::{rc::Rc, sync::Arc};
 
+#[test]
+fn audit_chat_reveal_advances_when_two_windows_share_the_last_newline() {
+    let budget = PROSE_LIMIT + 10 * STEP;
+    let source = format!("{}\n{}", "a".repeat(budget - 1), "b".repeat(STEP + 1));
+    let (_, shown, hidden, more) = prefix_measured(&[&source], budget, source.len());
+    assert_eq!(hidden, STEP + 1);
+    assert!(
+        more > 0,
+        "{hidden} retained units left but no reveal action"
+    );
+    let (_, next, _, _) = prefix_measured(&[&source], budget + STEP, source.len());
+    assert_eq!(next, shown + more);
+}
+
 fn attach_bare_path_scope(s: &mut crate::State) {
     let mut bound = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     bound.workspace = "ws-perf".into();

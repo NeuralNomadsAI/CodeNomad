@@ -845,12 +845,17 @@ pub(super) fn exceeds_units(s: &str, limit: usize) -> bool {
     s.encode_utf16().nth(limit).is_some()
 }
 
+fn line_cut_floor(budget: usize) -> usize {
+    // A preferred newline must be beyond the previous reveal's entire budget.
+    budget - (budget / 10).min(STEP)
+}
+
 fn ascii_line_cut(s: &str, budget: usize) -> usize {
     let limit = budget.min(s.len());
     if limit == s.len() {
         return limit;
     }
-    let min = budget - budget / 10;
+    let min = line_cut_floor(budget);
     s.as_bytes()[min..limit]
         .iter()
         .rposition(|&b| b == b'\n')
@@ -873,7 +878,7 @@ fn end(parts: &[&str], budget: usize) -> (usize, usize) {
     let mut bytes = 0;
     let mut count = 0;
     let mut line = None;
-    let min = budget - budget / 10;
+    let min = line_cut_floor(budget);
     for c in parts.iter().flat_map(|s| s.chars()) {
         let next = count + c.len_utf16();
         if next > budget {
@@ -889,8 +894,8 @@ fn end(parts: &[&str], budget: usize) -> (usize, usize) {
 }
 
 fn end_pair(parts: &[&str], budget: usize, next_budget: usize) -> ((usize, usize), usize) {
-    let min_first = budget - budget / 10;
-    let min_next = next_budget - next_budget / 10;
+    let min_first = line_cut_floor(budget);
+    let min_next = line_cut_floor(next_budget);
     let mut bytes = 0;
     let mut count = 0;
     let mut first: Option<(usize, usize)> = None;

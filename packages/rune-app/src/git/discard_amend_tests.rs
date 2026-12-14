@@ -227,6 +227,122 @@ pub(super) fn dummy_backend() -> Backend {
 }
 
 #[test]
+fn git_ui_truncated_status_cannot_authorize_a_whole_index_commit() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let (wake, ready) = codenomad_client::bounded(1);
+        let mut state = make_state(
+            http.backend.clone(),
+            std::sync::Arc::new(move || {
+                let _ = wake.try_send(());
+            }),
+            Some("a".repeat(40)),
+            vec![modified("previous.rs", true, false)],
+            vec![],
+        );
+        let ui = state.git.owner.as_mut().unwrap();
+        ui.changes.draft = TextEdit::new("include a");
+        assert!(ui.can_commit());
+        ui.invalidate_index();
+        ui.demand();
+        let request = http.accept().await;
+        assert!(request.header.contains("/git-status"));
+        let body = br#"[{"path":"a.rs","stagedStatus":"modified","stagedAdditions":1,"stagedDeletions":0}]"#;
+        request
+            .send(
+                &format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     x-codenomad-git-status-truncated: 1\r\nx-codenomad-git-status-limit: 1\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                ),
+                body,
+            )
+            .await;
+        wait(ready.recv()).await.unwrap();
+        assert!(ui.poll_results());
+        assert!(!ui.can_commit(), "the index may also contain omitted files");
+        assert_eq!(
+            ui.changes.section(Section::Staged).next().unwrap().id.path,
+            "a.rs"
+        );
+        assert!(!ui.can_change_index());
+
+        ui.invalidate_index();
+        ui.demand();
+        assert!(!ui.can_change_index());
+        http.accept()
+            .await
+            .reply(200, serde_json::from_slice(body).unwrap())
+            .await;
+        wait(ready.recv()).await.unwrap();
+        assert!(ui.poll_results());
+        assert!(ui.can_commit(), "the same rows now cover the whole index");
+    });
+}
+
+#[test]
+fn git_ui_discard_reopened_after_an_unstage_hint_waits_for_the_deletion_warning() {
+    let path = "new.txt";
+    let mut state = make_state(
+        dummy_backend(),
+        std::sync::Arc::new(|| {}),
+        Some("a".repeat(40)),
+        vec![added_staged(path, true)],
+        vec![],
+    );
+    let ui = state.git.owner.as_mut().unwrap();
+    let id = Id {
+        section: Section::Unstaged,
+        path: path.into(),
+    };
+    ui.request_discard(&id, None);
+    assert!(ui.pending_discard_valid());
+    assert!(ui.pending_discard.as_ref().unwrap().deleted.is_empty());
+
+    // Another occurrence unstaged the addition. The same row now means delete.
+    ui.event(&codenomad_client::transport::WorkspaceEvent::FilesChanged {
+        workspace_id: ui.backend.workspace.clone(),
+        changes: vec![codenomad_client::transport::DirectoryChange {
+            directory: ui.tree().unwrap().directory.clone(),
+            path: ".".into(),
+        }],
+    });
+    ui.request_discard(&id, None);
+    assert!(
+        !ui.pending_discard_valid(),
+        "the old warning only covers edits"
+    );
+    // An older read finishes as the trailing refresh becomes due.
+    ui.requests.deliver_read(
+        Lane::Changes,
+        Ok(Value::Changes(
+            vec![added_staged(path, true)],
+            None,
+            ui.index_revision,
+        )),
+    );
+    ui.panel_reads_deferred = true;
+    ui.poll(6.0);
+    ui.request_discard(&id, None);
+    assert!(!ui.pending_discard_valid());
+    ui.requests.deliver_read(
+        Lane::Changes,
+        Ok(Value::Changes(
+            vec![untracked(path)],
+            None,
+            ui.index_revision,
+        )),
+    );
+    ui.request_discard(&id, None);
+    assert!(!ui.pending_discard_valid());
+    assert!(ui.poll_results());
+    ui.request_discard(&id, None);
+    assert!(ui.pending_discard_valid());
+    assert!(ui.pending_discard.as_ref().unwrap().deleted.contains(path));
+}
+
+#[test]
 fn staged_discard_warns_about_hidden_unstaged_edits_and_rechecks_the_scope() {
     let path = "sample.txt";
     let mut state = make_state(

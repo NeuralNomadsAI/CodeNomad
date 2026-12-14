@@ -381,9 +381,13 @@ fn poll_floating(state: &mut FloatingState, now: f64, tx: &mut Tx) -> bool {
                 let mut b = lock_bridge(&state.bridge);
                 for req in requests {
                     match req {
-                        Request::Prefill(text, done) => {
-                            b.prefills.push(text);
-                            done.complete("added");
+                        Request::Prefill(origin, text, done) => {
+                            if origin == b.session {
+                                b.prefills.push(text);
+                                done.complete("added");
+                            } else {
+                                done.complete("cancelled");
+                            }
                         }
                         Request::Show(session_id) => {
                             b.shows.push(session_id);
@@ -605,11 +609,11 @@ pub(super) fn poll_detached(
         }
         let alive = entry.is_alive();
         let mut b = lock_bridge(&entry.bridge);
-        if b.session != session
-            || b.locale != locale
-            || b.dark != dark
-            || b.prefs_revision != prefs_revision
-        {
+        let switched = b.session != session;
+        if switched {
+            b.prefills.clear();
+        }
+        if switched || b.locale != locale || b.dark != dark || b.prefs_revision != prefs_revision {
             b.session = session.clone();
             b.locale = locale;
             b.dark = dark;
@@ -740,6 +744,42 @@ mod tests {
         assert!(changed);
         assert!(!s.panel_scripts.is_detached("neuralnomads.usd"));
         assert_eq!(s.panel_scripts.active.as_deref(), Some("neuralnomads.usd"));
+    }
+
+    #[test]
+    fn floating_prefill_cannot_cross_a_session_switch_while_queued() {
+        let mut s = crate::init();
+        let mut tx = Tx::default();
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9898/").unwrap();
+        backend.workspace = "ws-1".into();
+        backend.session = "ses-1".into();
+        s.panel_scripts.attach(Some(&backend));
+        super::super::poll(&mut s, 0.0, &mut tx);
+        let mut pkg = sample_package("demo.calls");
+        pkg.permissions.push("composer.prefill".into());
+        let script = r#"
+            require("@codenomad").composer.prefill({text:"first"});
+            module.exports = { render() { return null; } };
+        "#;
+        s.panel_scripts
+            .start_for_test(&pkg, vec![("init.js".into(), script.into())], &s.wake);
+        s.panel_scripts.active = Some(pkg.id.clone());
+        detach_active(&mut s, &mut tx);
+
+        let mut floating = FloatingState::default();
+        floating.bridge = s.panel_scripts.detached[&pkg.id].bridge.clone();
+        floating.session_cell.replace(Some(backend.session.clone()));
+        floating.pending = s.panel_scripts.detach_payload(&pkg.id);
+        setup_floating(&mut floating, Arc::new(|| {}));
+        poll_floating(&mut floating, 0.1, &mut tx);
+        let queued = lock_bridge(&floating.bridge).prefills.len();
+        assert_eq!(queued, 1);
+
+        backend.session = "ses-2".into();
+        s.panel_scripts.bind(Some(&backend));
+        s.draft = rune::TextEdit::new("other draft");
+        super::super::poll(&mut s, 0.2, &mut tx);
+        assert_eq!(s.draft.text, "other draft");
     }
 
     #[test]

@@ -109,16 +109,24 @@ fn append_indexed<'a>(
 
 fn markers<'a>(entry: &'a Entry, out: &mut impl FnMut(Marker<'a>) -> Result<()>) -> Result<()> {
     use MarkerKind::*;
-    let marker = |kind, ordinal, continued, omitted_before| Marker {
+    // Omitted tools advance native ordinals, but consume no displayed name.
+    let mut names = entry.tool_names.as_deref().map(|names| names.iter());
+    let mut marker = |kind, ordinal, continued, omitted_before| Marker {
         message: &entry.id,
         kind,
         ordinal,
         continued,
         omitted_before,
-        tool_name: (kind == Tool)
-            .then(|| entry.tool_name.as_deref().map(str::trim))
-            .flatten()
-            .filter(|name| !name.is_empty()),
+        tool_name: if kind == Tool {
+            match &mut names {
+                Some(names) => names.next().map(|name| name.as_ref()),
+                None if ordinal == 0 => entry.tool_name.as_deref(),
+                None => None,
+            }
+            .filter(|name| !name.is_empty())
+        } else {
+            None
+        },
     };
     match entry.kind {
         Kind::User => out(marker(User, 0, false, false)),

@@ -1,6 +1,6 @@
 //! Bounded, read-only transcript annotations owned by the CodeNomad backend.
 use crate::{
-    backend::{Backend, read_json_limited},
+    backend::{Backend, OversizedResponse, read_json_limited},
     history::{Result, valid_id},
 };
 use serde::Deserialize;
@@ -100,13 +100,28 @@ impl Backend {
         {
             return Err("invalid permission receipt scope".into());
         }
+        match self.receipt_page(message, next, "16").await {
+            // Five 1 MiB records plus the envelope fit the 6 MiB read budget.
+            Err(error) if error.is::<OversizedResponse>() => {
+                self.receipt_page(message, next, "5").await
+            }
+            result => result,
+        }
+    }
+
+    async fn receipt_page(
+        &self,
+        message: Option<&str>,
+        next: Option<&str>,
+        limit: &str,
+    ) -> Result<ReceiptPage> {
         let mut request = self
             .client
             .get(format!(
                 "{}api/workspaces/{}/sessions/{}/permission-receipts",
                 self.base, self.workspace, self.session,
             ))
-            .query(&[("limit", "16")]);
+            .query(&[("limit", limit)]);
         request = if let Some(id) = message {
             request.query(&[("messageId", id)])
         } else {

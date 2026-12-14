@@ -526,35 +526,41 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
                         custom_invalid,
                         crate::screen::edit(&scope, crate::screen::Editor::Custom(id)),
                     ));
-                    if valid.is_empty()
-                        && field["required"] != true
-                        && d.custom.text.is_empty()
-                        && !d.is_dirty()
-                        && d.has_string_value
-                    {
-                        let id = identity.clone();
-                        let editor_key = agent_forms::custom_editor_key(key);
-                        let clear_label = t("sessionList.selection.clearLabel");
-                        let clear_accessible = format!("{field_name} · {clear_label}");
-                        children.push(form_controls::clear_choice_button(
-                            &agent_forms::clear_option_key(key),
-                            clear_label,
-                            &clear_accessible,
-                            locked,
-                            crate::screen::action_tx(&scope, move |s: &mut State, tx| {
-                                if let Some(d) = s
-                                    .agent
-                                    .as_mut()
-                                    .filter(|a| !a.forms_mutating())
-                                    .and_then(|a| a.drafts.get_mut(&id))
-                                {
-                                    d.clear_choice();
+                }
+                let clear_empty = allow_custom
+                    && valid.is_empty()
+                    && d.custom.text.is_empty()
+                    && !d.is_dirty()
+                    && d.has_string_value;
+                let clear_invalid = radio_invalid && (d.choice.is_some() || d.has_string_value);
+                if !required && (clear_empty || clear_invalid) {
+                    let id = identity.clone();
+                    let focus_key = d.choice.as_deref().map_or_else(
+                        || agent_forms::custom_editor_key(key),
+                        |choice| agent_forms::string_option_key(key, choice),
+                    );
+                    let clear_label = t("sessionList.selection.clearLabel");
+                    let clear_accessible = format!("{field_name} · {clear_label}");
+                    children.push(form_controls::clear_choice_button(
+                        &agent_forms::clear_option_key(key),
+                        clear_label,
+                        &clear_accessible,
+                        locked,
+                        crate::screen::action_tx(&scope, move |s: &mut State, tx| {
+                            if let Some(d) = s
+                                .agent
+                                .as_mut()
+                                .filter(|a| !a.forms_mutating())
+                                .and_then(|a| a.drafts.get_mut(&id))
+                            {
+                                d.clear_choice();
+                                if clear_empty {
                                     d.clear_server_rejected();
-                                    tx.focus(editor_key.clone(), tx.focus_visible());
                                 }
-                            }),
-                        ));
-                    }
+                                tx.focus(focus_key.clone(), tx.focus_visible());
+                            }
+                        }),
+                    ));
                 }
                 if let Some(msg) = &error_text {
                     children.push(form_controls::field_error(&error_key, msg));

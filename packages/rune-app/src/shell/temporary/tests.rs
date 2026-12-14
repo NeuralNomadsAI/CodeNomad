@@ -1642,6 +1642,57 @@ fn discard_404_protecting_in_memory_draft_clears_dead_binding() {
 }
 
 #[test]
+fn projects_deleted_stop_wins_over_failed_discard_reply() {
+    let server = MockServer::start(vec![MockReply {
+        status: "500 Internal Server Error",
+        body: "{}".into(),
+    }]);
+    let mut rt = connected_runtime(server.backend.clone());
+    open_fixture_tab(&mut rt, "ws-base", "/repo/base", false, vec![]);
+    rt.update(workspace::new_tab);
+    open_fixture_tab(&mut rt, "ws-gone", "/tmp/gone", true, vec![]);
+    let key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    rt.update(|s, tx| {
+        workspace::close(s, &key, tx);
+        assert!(s.temporary.discarding.is_some());
+        workspace::detach_stopped_temporary(s, "ws-gone", true, false, tx);
+    });
+    wait_until(&mut rt, |s| !s.temporary.in_flight());
+    assert!(!workspace::has_tab_key(&rt.state, &key));
+    assert!(!close_dialog_open(&rt.state));
+    assert!(
+        !server
+            .requests()
+            .iter()
+            .any(|(req, _)| req.starts_with("DELETE "))
+    );
+}
+
+#[test]
+fn projects_active_quiet_refusal_preserves_neighbour_modal() {
+    let server = MockServer::start(vec![MockReply {
+        status: "409 Conflict",
+        body: r#"{"error":"temporary_not_empty"}"#.into(),
+    }]);
+    let mut rt = connected_runtime(server.backend.clone());
+    open_fixture_tab(&mut rt, "ws-base", "/repo/base", false, vec![]);
+    rt.update(workspace::new_tab);
+    open_fixture_tab(&mut rt, "ws-temp", "/tmp/quiet", true, vec![]);
+    let key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    rt.update(|s, tx| {
+        workspace::close(s, &key, tx);
+        assert!(s.temporary.discarding.is_some());
+        command_palette::open(s, tx);
+        assert!(command_palette::is_open(s));
+    });
+    wait_until(&mut rt, |s| !s.temporary.in_flight());
+    assert!(command_palette::is_open(&rt.state));
+    assert!(!close_dialog_open(&rt.state));
+    assert_eq!(rt.state.workspace.as_ref().unwrap().active_key(), "tab-0");
+    assert!(workspace::has_tab_key(&rt.state, &key));
+}
+
+#[test]
 fn quiet_discard_busy_neighbour_and_inactive_explicit_refusal_focus() {
     let server = MockServer::start(vec![
         // 1. Quiet discard refusal while active neighbour is busy

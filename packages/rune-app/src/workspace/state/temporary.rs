@@ -264,10 +264,11 @@ pub(crate) fn restore_stashed(
     tx: &mut Tx,
 ) -> bool {
     if stashed.was_active {
-        // Cancel only a neighbour restore triggered when yielding to an unopened neighbour.
+        // A pending restore can itself block shortcuts while appearance loads.
         let _ = crate::launcher::cancel_pending_restore(s);
     }
-    let active_busy = s.status_permissions.settling()
+    let active_busy = crate::shell::shortcuts::modal_open(s)
+        || s.status_permissions.settling()
         || s.transcript_display.messages.pending()
         || s.screen.launcher().is_some_and(|l| l.pending)
         || s.composer.blocks_navigation()
@@ -665,6 +666,17 @@ pub(crate) fn detach_stopped_temporary(
 ) -> bool {
     capture(s);
     let keep_drafts = !(deleted && !temporary_retained);
+    let stopped = s.temporary.take_stopped(workspace_id);
+    let had_stashed = stopped.is_some();
+    if let Some(mut stashed) = stopped {
+        crate::shell::temporary::bump_reconcile_epoch(s);
+        if keep_drafts && stashed_has_in_memory_state(s, &stashed) {
+            stashed.clear_dead_binding();
+            restore_stashed(s, *stashed, false, tx);
+        } else {
+            finish_discarded(s, *stashed, keep_drafts, false, tx);
+        }
+    }
     let keys: Vec<String> = s
         .workspace
         .as_ref()
@@ -695,7 +707,7 @@ pub(crate) fn detach_stopped_temporary(
         })
         .unwrap_or_default();
     if keys.is_empty() {
-        return false;
+        return had_stashed;
     }
     crate::shell::blank_cleanup::abort_for_project(s, workspace_id);
     for tab_key in keys {

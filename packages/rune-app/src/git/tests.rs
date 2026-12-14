@@ -74,6 +74,50 @@ fn statuses(ui: &mut Ui, rows: Vec<Status>) {
 }
 
 #[test]
+fn git_ui_first_inventory_keeps_the_draft_typed_while_loading() {
+    let fixture = ui();
+    let inventory = fixture.inventory.unwrap();
+    let mut ui = Ui::new(
+        fixture.backend,
+        fixture.root,
+        Reads::default(),
+        std::sync::Arc::new(|| {}),
+    );
+    ui.mode = Mode::Changes;
+    ui.shown = true;
+    ui.online = true;
+    ui.changes.draft.replace_text("work in progress");
+    ui.accept(Lane::Worktrees, Value::Worktrees(inventory));
+    assert_eq!(ui.changes.draft.text, "work in progress");
+}
+
+#[test]
+fn git_ui_hiding_history_suspends_selected_commit_details_until_reopen() {
+    let mut ui = ui();
+    ui.mode = Mode::History;
+    ui.shown = true;
+    ui.online = true;
+    let head = ui.tree().unwrap().head.clone().unwrap();
+    ui.history.page = Some(Page {
+        head: Some(head.clone()),
+        commits: vec![Commit {
+            id: head.clone(),
+            subject: "first".into(),
+            author: "Dev".into(),
+            date: "2026-01-01T00:00:00Z".into(),
+            refs: String::new(),
+        }],
+        has_more: false,
+    });
+    ui.select_commit(head);
+    assert!(ui.requests.slot(Lane::Details).busy());
+    ui.show(false);
+    assert!(!ui.requests.slot(Lane::Details).busy());
+    ui.show(true);
+    assert!(ui.requests.slot(Lane::Details).busy());
+}
+
+#[test]
 fn checkout_switch_preserves_independent_drafts_and_settles_the_submitted_one() {
     let mut ui = ui();
     let root = ui.tree().unwrap().clone();

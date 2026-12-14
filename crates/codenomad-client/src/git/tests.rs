@@ -8,6 +8,7 @@ use std::{
 #[test]
 fn owned_routes_pin_history_and_submit_each_mutation_once() {
     let sha = "1".repeat(40);
+    let family: Vec<_> = (0..513).map(|i| format!("ses_{i:026}")).collect();
     let entries = [
         (
             "GET /api/workspaces/w/worktrees?fresh=true".to_owned(),
@@ -71,9 +72,9 @@ fn owned_routes_pin_history_and_submit_each_mutation_once() {
             json!({"data":[],"cursor":{}}),
         ),
         (
-            "POST /api/workspaces/w/sessions/child/worktree".into(),
+            format!("POST /api/workspaces/w/sessions/{}/worktree", family[512]),
             200,
-            json!({"rootSessionId":"root-session","sessionIds":["root-session","child"],"worktreeSlug":"link % #"}),
+            json!({"rootSessionId":family[0],"sessionIds":family,"worktreeSlug":"link % #"}),
         ),
     ];
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -130,7 +131,8 @@ fn owned_routes_pin_history_and_submit_each_mutation_once() {
             let root = &inventory.trees[0];
             let tree = &inventory.trees[1];
             let inventory = backend.git_status(tree, true).await.unwrap();
-            assert!(inventory[0].whitespace_only && inventory[0].staged.is_some());
+            assert!(!inventory.truncated);
+            assert!(inventory.rows[0].whitespace_only && inventory.rows[0].staged.is_some());
             assert!(
                 backend
                     .git_history(&tree.slug, Some((&sha, 50)))
@@ -177,11 +179,8 @@ fn owned_routes_pin_history_and_submit_each_mutation_once() {
                     .is_empty()
             );
             assert!(backend.place_session(&tree.slug).await.is_err());
-            backend.session = "child".into();
-            assert_eq!(
-                backend.place_session(&tree.slug).await.unwrap(),
-                ["root-session", "child"]
-            );
+            backend.session = family[512].clone();
+            assert_eq!(backend.place_session(&tree.slug).await.unwrap(), family);
         });
     server.join().unwrap();
 }

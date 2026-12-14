@@ -427,7 +427,9 @@ impl BrowserHistory {
             self.index = index;
             return true;
         }
-        if (can_forward || previously_could_forward)
+        // A real Forward step can exhaust the native history only at the journal's last entry.
+        let next_is_last = self.index + 2 == self.entries.len();
+        if (can_forward || (previously_could_forward && next_is_last))
             && self
                 .entries
                 .get(self.index + 1)
@@ -493,6 +495,26 @@ mod tests {
                 "must reject invalid url: {invalid}"
             );
         }
+    }
+
+    #[test]
+    fn visiting_the_next_url_as_a_new_branch_discards_later_pages() {
+        let mut history = BrowserHistory::new("a");
+        history.visit("b");
+        history.visit("c");
+        assert_eq!(history.back(), Some("b"));
+        assert_eq!(history.back(), Some("a"));
+
+        let mut traversal = history.clone();
+        assert!(traversal.reconcile_native_traversal("b", true, true));
+        assert_eq!(traversal.forward(), Some("c"));
+
+        // The guest followed a new link to B, so the browser has no forward entry.
+        if !history.reconcile_native_traversal("b", false, true) {
+            history.visit("b");
+        }
+        assert_eq!(history.current(), Some("b"));
+        assert_eq!(history.forward(), None);
     }
 
     #[test]

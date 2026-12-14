@@ -9301,3 +9301,109 @@ fn round32_optional_bad_pattern_zero_backref_reduced_iso_external_copy_key_cap_a
         );
     });
 }
+
+fn single_field_form(field: Value) -> Form {
+    Form {
+        id: "frm_input".into(),
+        title: "Input".into(),
+        fields: vec![field],
+        tool: None,
+        infer_websearch: false,
+        owner: Default::default(),
+    }
+}
+
+#[test]
+fn form_input_refresh_preserves_uncommitted_custom_order_and_duplicates() {
+    let mut form = single_field_form(json!({
+        "key": "tags", "type": "multiselect", "options": [], "custom": true
+    }));
+    let mut drafts = agent_forms::Drafts::new();
+    agent_forms::seed(std::slice::from_ref(&form), &mut drafts);
+    let d = drafts.get_mut(&(form.id.clone(), "tags".into())).unwrap();
+    d.custom_editor().insert("qa,prod,prod");
+    let expected = json!({"tags": ["qa", "prod", "prod"]});
+    assert_eq!(agent_forms::answer(&form, &drafts).unwrap(), expected);
+    form.fields[0]["options"] = json!([{"value": "prod", "label": "Production"}]);
+    agent_forms::seed(std::slice::from_ref(&form), &mut drafts);
+    assert_eq!(agent_forms::answer(&form, &drafts).unwrap(), expected);
+}
+
+#[test]
+fn form_input_revealing_declared_choices_preserves_default_multiplicity() {
+    let mut form = single_field_form(json!({
+        "key": "tags", "type": "multiselect", "hidden": true, "minItems": 2,
+        "options": [{"value": "x", "label": "X"}], "default": ["x", "x"]
+    }));
+    let mut drafts = agent_forms::Drafts::new();
+    for hidden in [true, false] {
+        form.fields[0]["hidden"] = json!(hidden);
+        agent_forms::seed(std::slice::from_ref(&form), &mut drafts);
+        assert_eq!(
+            agent_forms::answer(&form, &drafts),
+            Ok(json!({"tags": ["x", "x"]})),
+            "hidden={hidden}"
+        );
+    }
+}
+
+#[test]
+fn form_input_identical_refresh_keeps_rejected_hidden_answer_invalid() {
+    let form = single_field_form(json!({
+        "key": "code", "type": "string", "hidden": true, "required": true,
+        "pattern": "^a{257}$", "default": "x"
+    }));
+    let (mut state, rx) = state_with_form(form.clone());
+    let ui = state.agent.as_mut().unwrap();
+    ui.answer_form(&form.id);
+    let super::PendingJob::Act(_, generation) = rx.try_recv().unwrap() else {
+        panic!("expected form submission");
+    };
+    ui.handle_act_form_outcome(
+        crate::agent_api::FormReplyOutcome::ValidationRejected(Some(
+            "Form field does not match pattern: code".into(),
+        )),
+        generation,
+        true,
+    );
+    let snapshot = crate::agent_api::FormsSnapshot::complete(vec![form.clone()]);
+    ui.handle_act_form_snapshot(Some(snapshot.clone()), None, generation);
+    assert!(agent_forms::answer(&form, &ui.drafts).is_err());
+    ui.apply_forms(Some(snapshot), None);
+    assert!(agent_forms::answer(&form, &ui.drafts).is_err());
+}
+
+#[test]
+fn form_input_invalid_optional_radio_can_be_omitted() {
+    let form = single_field_form(json!({
+        "key": "choice", "type": "string", "minLength": 2, "default": "x",
+        "options": [{"value": "x", "label": "X"}]
+    }));
+    let (state, rx) = state_with_form(form);
+    let mut rt = Runtime::new(state, render_form, (420.0, 520.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    if has_state(find_node(&tree, "answer-question").unwrap(), "disabled") {
+        tap(&mut rt, &agent_forms::clear_option_key("choice"));
+    }
+    tap(&mut rt, "answer-question");
+    let super::PendingJob::Act(crate::agent_api::Action::Answer(_, answer, _, _), _) =
+        rx.try_recv().unwrap()
+    else {
+        panic!("expected form submission");
+    };
+    assert_eq!(answer, json!({}));
+}
+
+#[test]
+fn form_input_required_pattern_rejects_quantifier_without_atom() {
+    let mut form = single_field_form(json!({
+        "key": "code", "type": "string", "required": true, "default": "{2}x",
+        "pattern": r"\{2\}x"
+    }));
+    let mut drafts = agent_forms::Drafts::new();
+    agent_forms::seed(std::slice::from_ref(&form), &mut drafts);
+    assert!(agent_forms::answer(&form, &drafts).is_ok());
+    form.fields[0]["pattern"] = json!("{2}x");
+    assert!(agent_forms::answer(&form, &drafts).is_err());
+}

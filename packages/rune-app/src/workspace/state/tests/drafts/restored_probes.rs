@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn reopening_independent_closed_draft_schedules_absence_check() {
+    let mut s = draft_state();
+    s.reads = crate::platform::reads::Reads::with_shared_limit(0);
+    s.workspace
+        .as_mut()
+        .unwrap()
+        .fixture_push_closed(closed("ses_gone", "unsent"), false);
+    reopen(&mut s);
+
+    let conn = s.screen.launcher().unwrap().connection.clone().unwrap();
+    let entry = &s.workspace.as_ref().unwrap().entries[0];
+    assert!(entry.pending_drafts.contains("ses_gone"));
+    let project = entry.project.clone().unwrap();
+    check_restored_draft_sessions(&mut s, &conn, &project, &Default::default());
+
+    let ui = s.workspace.as_ref().unwrap();
+    assert!(
+        ui.restored_draft_in_flight
+            .iter()
+            .any(|(_, id, _)| id == "ses_gone")
+    );
+}
+
+#[test]
 fn startup_restored_draft_probes_end_to_end_http_and_cache_dedup() {
     let mut tx = rune::Tx::default();
 

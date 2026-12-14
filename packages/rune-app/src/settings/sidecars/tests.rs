@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+mod audit;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::strings::with_locale;
 #[cfg(not(target_arch = "wasm32"))]
@@ -20,7 +22,7 @@ struct Harness {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn selected_server_owns_sidecar_list_edits_and_preview() {
-    use crate::settings::opencode::remote::{ServerPicker, ServersSupport, Target};
+    use crate::settings::opencode::remote::{ServersSupport, Target};
     use serde_json::json;
     let server = crate::launcher::view::sidecars_tests::CrudMockServer::start(vec![json!({
         "id":"docs","name":"Remote Docs","port":4000,"kind":"port","status":"running",
@@ -44,19 +46,24 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
             layout::render(cx, |_| {
                 with_locale("en", || {
                     let mut layers = Vec::new();
-                    let body = h.section.target_view(
-                        &h.shared,
-                        ServersSupport::Usable,
-                        &mut layers,
-                        true,
-                        true,
-                        |h: &mut Harness| &mut h.section,
-                    );
+                    use rune_theme_codenomad::settings as chrome;
+                    let body = chrome::with_stacked(true, || {
+                        chrome::with_legacy_scale(|| {
+                            h.section.target_view(
+                                &h.shared,
+                                ServersSupport::Usable,
+                                &mut layers,
+                                true,
+                                true,
+                                |h: &mut Harness| &mut h.section,
+                            )
+                        })
+                    });
                     layout::with_overlays(body, layers)
                 })
             })
         },
-        (920.0, 900.0),
+        (360.0, 980.0),
         Env::new(true, 1.0),
     );
     let settle = |rt: &mut Runtime<Harness>| {
@@ -92,6 +99,21 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
     };
     settle(&mut rt);
     assert!(rt.find("sidecars-server-trigger").is_some());
+    let elements = rt.elements();
+    let endpoint = elements
+        .iter()
+        .find(|e| e.text.as_deref() == Some("https://127.0.0.1:4000"))
+        .unwrap()
+        .rect;
+    let preview = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("sidecar-open-preview-docs"))
+        .unwrap()
+        .rect;
+    assert!(
+        endpoint[1] + endpoint[3] <= preview[1],
+        "the endpoint must stay visible above the actions: {endpoint:?} {preview:?}"
+    );
     assert!(rt.find("sidecar-open-external-docs").is_none());
     assert!(rt.find("sidecars-direct-https-switch").is_none());
     let click = |rt: &mut Runtime<Harness>, key: &str| {
@@ -108,6 +130,31 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
         .unwrap();
     assert!(pending.backend.client.relayed());
     assert_eq!(pending.sidecar.name, "Remote Docs");
+    // The main window opened this tab through a separate admission of Studio.
+    let profile = shared.borrow().remote_servers().remove(0);
+    let tab_backend = crate::platform::block_on(
+        codenomad_client::settings::servers::admit_profile(&server.backend, &profile),
+    )
+    .unwrap();
+    assert_ne!(tab_backend.client_id, pending.backend.client_id);
+    let mut main = crate::init();
+    let mut launcher = crate::launcher::Launcher::fixture();
+    launcher.connection = Some(server.backend.clone());
+    launcher.server_id = Some("srv-crud".into());
+    main.screen = crate::Screen::Launcher(Box::new(launcher));
+    main.settings.shared = shared.clone();
+    let mut ui = crate::workspace::Ui::new();
+    ui.fixture_ready();
+    main.workspace = Some(ui);
+    let mut tx = rune::Tx::default();
+    assert!(crate::workspace::open_remote_sidecar_in_tab(
+        &mut main,
+        pending.sidecar,
+        tab_backend.clone(),
+        &mut tx,
+    ));
+    let key = crate::workspace::active_sidecar_tab_key(&main).unwrap();
+    crate::workspace::new_tab(&mut main, &mut tx);
     click(&mut rt, "sidecar-edit-docs");
     rt.update(|h, _| h.section.port = TextEdit::new("4500"));
     rt.frame(0.05);
@@ -118,6 +165,11 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
     assert!(server.requests.lock().unwrap().iter().any(
         |(method, path, _)| method == "PUT" && path == "/api/backends/studio/api/sidecars/docs"
     ));
+    crate::settings::poll(&mut main, &mut tx);
+    crate::workspace::select(&mut main, &key, &mut tx);
+    let preview = main.preview.active_sidecar.as_ref().unwrap();
+    assert_eq!(preview.backend.client_id, tab_backend.client_id);
+    assert_eq!(preview.sidecar.port, 4500);
     rt.update(|h, _| {
         let prefs = h.shared.borrow();
         let backend = prefs.managed_backend().unwrap();
@@ -145,6 +197,7 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
             .lock()
             .unwrap()
             .iter()
+            .filter(|(_, path, _)| path.contains("/api/sidecars"))
             .all(|(_, path, _)| path.starts_with("/api/backends/studio/"))
     );
     // A read that disagrees with a pending delete blocks only the originating server.
@@ -152,6 +205,7 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
         let mut prefs = shared.borrow_mut();
         let backend = prefs.managed_backend().unwrap();
         let write = UncertainSideCarWrite {
+            section: Rc::downgrade(&rt.state.section.instance),
             owner: crate::settings::ServerOwner::from_backend(backend),
             binding_epoch: prefs.binding_epoch(),
             is_form: false,
@@ -166,13 +220,13 @@ fn selected_server_owns_sidecar_list_edits_and_preview() {
         };
         prefs.managed_sidecars_mut().uncertain = Some(write);
     }
-    rt.state
-        .section
-        .choose(&mut shared.borrow_mut(), Target::Local);
+    click(&mut rt, "sidecars-server-trigger");
+    click(&mut rt, "option0");
     assert!(rt.state.section.server.is_local());
     assert!(!shared.borrow().managed_sidecars().mutation_blocked());
     assert!(shared.borrow().sidecar_warning_pending());
-    shared.borrow_mut().sidecar_request = Some(Target::Remote("studio".into()));
+    click(&mut rt, "sidecars-server-trigger");
+    click(&mut rt, "option1");
     settle(&mut rt);
     assert!(shared.borrow().managed_backend().unwrap().client.relayed());
     assert!(!shared.borrow().sidecar_warning_pending());
@@ -344,6 +398,14 @@ fn sse_event_before_initial_load_never_marks_sidecars_loaded() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn complete_read(items: Vec<SideCar>) -> LoadOutcome {
+    Ok(sidecars::Catalog {
+        items,
+        complete: true,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_read_settles_with_the_events_received_while_it_ran_and_lists_only_when_settled() {
     let sidecar = |id: &str| SideCar {
@@ -379,12 +441,9 @@ fn a_read_settles_with_the_events_received_while_it_ran_and_lists_only_when_sett
         None,
         "nothing is listed before a read settles"
     );
-    tx.try_send(LoadOutcome::Loaded(Ok(vec![
-        sidecar("docs"),
-        sidecar("api"),
-    ])))
-    .ok()
-    .unwrap();
+    tx.try_send(complete_read(vec![sidecar("docs"), sidecar("api")]))
+        .ok()
+        .unwrap();
     cache.poll(Some(&backend));
     assert_eq!(ids(&cache, &backend), Some(vec!["api".into()]));
 
@@ -398,7 +457,7 @@ fn a_read_settles_with_the_events_received_while_it_ran_and_lists_only_when_sett
     let mut older = sidecar("api");
     older.name = "before the edit".into();
     cache.apply_event(WorkspaceEvent::SidecarUpdated(older));
-    tx.try_send(LoadOutcome::Loaded(Ok(vec![sidecar("api")])))
+    tx.try_send(complete_read(vec![sidecar("api")]))
         .ok()
         .unwrap();
     cache.poll(Some(&backend));
@@ -412,9 +471,7 @@ fn a_read_settles_with_the_events_received_while_it_ran_and_lists_only_when_sett
 
     // A failed refresh lists nothing until the next successful one.
     let tx = read(&mut cache, 3);
-    tx.try_send(LoadOutcome::Loaded(Err("HTTP 401".into())))
-        .ok()
-        .unwrap();
+    tx.try_send(Err("HTTP 401".into())).ok().unwrap();
     cache.poll(Some(&backend));
     assert_eq!(ids(&cache, &backend), None);
 }
@@ -607,7 +664,7 @@ fn uncertain_sidecar_write_waits_for_post_mutation_read_and_preserves_newer_draf
 
     // Complete the older pre-mutation GET #1 with an empty list: uncertain write MUST NOT
     // settle against that older list.
-    let _ = old_tx.try_send(LoadOutcome::Loaded(Ok(Vec::new())));
+    let _ = old_tx.try_send(complete_read(Vec::new()));
     prefs.sidecars.poll(Some(&backend));
     assert_eq!(prefs.sidecars.ok_load_seq_for(&backend), Some(1));
 
@@ -764,7 +821,7 @@ fn sidecar_reconcile_fences_transport_drop_and_delete_preserves_newer_draft() {
         drop_generation: pre_drop_stamp.drop_generation,
         stream_drop_epoch: pre_drop_stamp.stream_drop_epoch,
     };
-    let _ = pre_tx.try_send(LoadOutcome::Loaded(Ok(Vec::new())));
+    let _ = pre_tx.try_send(complete_read(Vec::new()));
     // Polling SharedSideCars must discard the pre-drop GET response completely.
     prefs.sidecars.poll(Some(&backend));
     assert_eq!(

@@ -33,6 +33,15 @@ pub(in crate::chat) enum Conversation<'a> {
     None,
 }
 
+impl<'a> Conversation<'a> {
+    pub(in crate::chat) fn child_id(self) -> Option<&'a str> {
+        match self {
+            Self::Child { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct KnownPath {
     comparable: String,
@@ -90,6 +99,7 @@ struct Slot {
 
 pub(super) struct Plan {
     occurrences: HashMap<String, Vec<Option<Slot>>>,
+    child: Option<Rc<str>>,
     sentinel: Option<Image>,
     clip: ActiveClip,
     pub(super) stamp: Vec<(String, String, SlotStamp)>,
@@ -156,6 +166,7 @@ impl Plan {
     fn empty(clip: ActiveClip) -> Self {
         Self {
             occurrences: HashMap::new(),
+            child: None,
             sentinel: None,
             clip,
             stamp: Vec::new(),
@@ -249,6 +260,7 @@ impl Plan {
         let lookup_slots = slots.clone();
         let sentinel = self.sentinel;
         let clip = self.clip;
+        let child = self.child;
         let images = move |src: &str| {
             let slots = lookup_slots.borrow();
             let slot = slots.get(src)?.front()?;
@@ -291,6 +303,8 @@ impl Plan {
                 let layout_scope = scope.clone();
                 let layout_target = key.clone();
                 let layout_source = source.clone();
+                let child = child.clone();
+                let layout_child = child.clone();
                 let layout_mime = mime.clone();
                 let layout_lease = lease.clone();
                 let visible_drawn = drawn.clone();
@@ -314,6 +328,7 @@ impl Plan {
                                         &layout_target,
                                         &layout_source,
                                         &layout_mime,
+                                        layout_child.as_ref(),
                                         &layout_lease,
                                         &layout_drawn,
                                         &layout_clip,
@@ -332,6 +347,7 @@ impl Plan {
                                     &target,
                                     &source,
                                     &mime,
+                                    child.as_ref(),
                                     &lease,
                                     &visible_drawn,
                                     &visible_clip,
@@ -1300,6 +1316,7 @@ pub(super) fn prepare(
     let sentinel = s.transcript_display.pictures.blank_pixel(&s.wake);
     let mut plan = Plan {
         occurrences: HashMap::new(),
+        child: conversation.child_id().map(Rc::from),
         sentinel_ready: sentinel.is_some(),
         sentinel,
         clip,
@@ -1322,7 +1339,15 @@ pub(super) fn prepare(
                 .push(None);
             continue;
         };
-        let origin = matches!(matched.source, PictureSource::Http(_)).then_some(matched.origin);
+        let origin = match &matched.source {
+            PictureSource::Http(_) => Some(matched.origin),
+            PictureSource::Deferred(_) => conversation.child_id().map(|id| {
+                let mut stamp = DefaultHasher::new();
+                id.hash(&mut stamp);
+                stamp.finish()
+            }),
+            _ => None,
+        };
         let (key, lease, drawn, state) = s.transcript_display.pictures.local_slot_for(
             &format!("{group}-local-image-{index}"),
             &matched.source,

@@ -87,25 +87,22 @@ impl Outline {
     pub(super) fn has_complete_metadata(&self) -> bool {
         self.entries.iter().all(|entry| {
             (entry.tools == 0 || entry.tool_name.is_some())
+                && (entry.tools <= 1 || entry.tool_names.is_some())
                 && (entry.kind != super::Kind::Assistant
                     || (entry.text.is_some() && entry.layout.is_some()))
         })
     }
 
     pub fn saved_weight(&self) -> Option<usize> {
-        let meta = self.saved.as_ref()?;
-        Some(
-            self.entries
-                .iter()
-                .map(|e| {
-                    std::mem::size_of::<Entry>()
-                        + e.id.len()
-                        + e.layout.as_ref().map_or(0, String::len)
-                        + e.tool_name.as_ref().map_or(0, String::len)
-                })
-                .sum::<usize>()
-                + meta.checkpoints.len() * 112,
-        )
+        self.saved.as_ref().map(|_| self.weight())
+    }
+
+    pub fn weight(&self) -> usize {
+        self.entries.iter().map(Entry::weight).sum::<usize>()
+            + self
+                .saved
+                .as_ref()
+                .map_or(0, |meta| meta.checkpoints.len() * 112)
     }
 
     pub fn saved_for(&self, backend: &Backend, project: &str) -> bool {
@@ -338,6 +335,7 @@ mod tests {
                         tools: 1,
                         reasoning: 1,
                         tool_name: Some("read".into()),
+                        tool_names: None,
                         layout: Some(layout),
                         omitted: None,
                     }
@@ -363,6 +361,29 @@ mod tests {
                     .collect(),
             }),
         })
+    }
+
+    #[test]
+    fn audit_chat_a_single_name_for_two_tools_requires_fresh_projection() {
+        let mut saved = outline(1);
+        let entry = &mut Arc::get_mut(&mut saved).unwrap().entries[0];
+        entry.tools = 2;
+        entry.text = Some(0);
+        entry.layout = Some("XXR".into());
+        let bytes = encode_saved_outlines(&[saved]);
+        let mut restored = decode_saved_outlines(&bytes).pop().unwrap();
+        assert!(!restored.has_complete_metadata());
+        let before = restored.saved_weight().unwrap();
+        Arc::get_mut(&mut restored).unwrap().entries[0].tool_names =
+            Some(Box::new(["read".into(), "custom.🧪".into()]));
+        let bytes = encode_saved_outlines(&[restored.clone()]);
+        let named = decode_saved_outlines(&bytes).pop().unwrap();
+        assert!(named.has_complete_metadata());
+        assert!(named.same_saved_outline(&restored));
+        assert_eq!(
+            named.saved_weight().unwrap() - before,
+            2 * size_of::<Box<str>>() + "readcustom.🧪".len()
+        );
     }
 
     #[test]

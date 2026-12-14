@@ -1,6 +1,6 @@
 use super::super::catalogue::families::{exact_key, path_strictly_within};
 use super::super::strip::{entry_stopped, matches_launcher_host, same_tab_host};
-use super::super::{State, Tab, Tx, Ui};
+use super::super::{Entry, State, Tab, Tx, Ui};
 use super::hints::{
     apply_hints, entry_knows_root, observe_bound_tab, spawn_active_hydration,
     spawn_owned_dirs_fetch, spawn_parent_lookup, spawn_pending_hydration,
@@ -14,6 +14,23 @@ use crate::settings;
 use codenomad_client::TryRecvError;
 use std::collections::HashSet;
 
+pub(super) fn attested_server(entry: &Entry) -> Option<&str> {
+    let Tab::Workspace(saved) = &entry.saved else {
+        return None;
+    };
+    let client = &entry.binding.as_ref()?.client;
+    let server = client.server_identity()?;
+    (!client.attestation_revoked()
+        && !client.server_identity_mismatch()
+        && saved.server_id.as_deref().is_none_or(|id| id == server))
+    .then_some(server)
+}
+
+fn tracks_viewed(active: &Entry, other: &Entry, session: &str) -> bool {
+    other.idle_markers.tracks(session)
+        && attested_server(active).is_some_and(|id| attested_server(other) == Some(id))
+}
+
 pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     let keep_unseen = settings::keep_unseen_subagent_idle_status(s);
     let mut changed = false;
@@ -26,7 +43,11 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
         changed |= apply_hints(ui, s, generation, hints, now, keep_unseen);
     }
     let active_index = ui.active;
-    let viewing_chat = super::api::viewing_chat(s);
+    let viewed = ui
+        .entries
+        .get(active_index)
+        .and_then(|entry| super::api::viewed_in(s, entry))
+        .map(str::to_owned);
     let shared_conn = s.screen.launcher().and_then(|l| l.connection.clone());
     let auth_required = s
         .screen
@@ -59,28 +80,26 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             }
         }
     }
-    let mut viewed = None;
 
+    let mut refresh_parents = false;
     for index in 0..ui.entries.len() {
         let is_active = index == active_index;
         changed |= observe_bound_tab(&mut ui.entries[index], is_active, s, now, keep_unseen);
-        if is_active {
-            if let Some(agent) = s.agent.as_ref() {
-                changed |=
-                    ui.entries[index]
-                        .idle_markers
-                        .reconcile_agent_pending(agent, now, keep_unseen);
-            }
+        let entry = &mut ui.entries[index];
+        let agent = if is_active {
+            s.agent.as_ref()
         } else {
-            let entry = &mut ui.entries[index];
-            if let Some(agent) = entry
+            entry
                 .cache
                 .as_ref()
                 .and_then(crate::workspace::cache::Cache::agent)
-            {
-                changed |= entry
-                    .idle_markers
-                    .reconcile_agent_pending(agent, now, keep_unseen);
+        };
+        if let Some(agent) = agent {
+            changed |= entry
+                .idle_markers
+                .reconcile_agent_pending(agent, now, keep_unseen);
+            if agent.marker_refresh_pending() {
+                tx.wake_at(now);
             }
         }
         let (retry_changed, retry_deadline) =
@@ -95,6 +114,13 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             .clone()
             .or_else(|| shared_conn.clone());
         let entry_project = ui.entries[index].project.clone();
+        refresh_parents |= entry_project.as_ref().is_some_and(|p| {
+            ui.entries[index]
+                .idle_markers
+                .pending_hydration_workspace
+                .as_ref()
+                != Some(&p.id)
+        });
 
         // Drain `/api/session/active` hydration and launch initial/reconnect hydration when needed.
         if let Some(hydration) = ui.entries[index].idle_markers.active_hydration.take() {
@@ -195,13 +221,8 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                                 }
                             },
                         );
-                        if let (Some(conn), Some(proj)) = (conn_ref, proj_ref) {
-                            for sid in &applied_snapshot.ids {
-                                if let Some(dir) = conn.client.session_directory(&proj.id, sid) {
-                                    changed |= entry.idle_markers.set_directory(sid, dir);
-                                }
-                            }
-                        }
+                        // Active pages contain IDs only. Tab scope reads cached directories as
+                        // a fallback, keeping placement from live events authoritative.
                         entry.idle_markers.active_hydration_workspace =
                             Some(hydration.workspace_id);
                         if applied_snapshot.complete {
@@ -354,6 +375,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                 match hydration.reply.try_recv() {
                     Ok(snapshot) => {
                         if still_current {
+                            refresh_parents = true;
                             changed |= tracker.apply_pending_snapshot(
                                 &snapshot,
                                 hydration.started_at,
@@ -453,7 +475,32 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                 });
             match lookup.reply.try_recv() {
                 Ok(reply) => {
-                    if still_current {
+                    let newer = ui.entries[index]
+                        .idle_markers
+                        .sessions
+                        .get(&lookup.session_id)
+                        .is_some_and(|marker| {
+                            marker.activity_observed > lookup.started_at
+                                || marker.directory_observed > lookup.started_at
+                                || marker
+                                    .pending_forms
+                                    .values()
+                                    .chain(marker.pending_permissions.values())
+                                    .any(|&observed| observed > lookup.started_at)
+                        });
+                    if still_current
+                        && !(newer
+                            && matches!(
+                                reply.outcome,
+                                ParentLookupOutcome::ConfirmedAbsent
+                                    | ParentLookupOutcome::LocatedElsewhere
+                            ))
+                    {
+                        if matches!(reply.outcome, ParentLookupOutcome::ConfirmedAbsent) {
+                            ui.entries[index]
+                                .idle_markers
+                                .publish_deleted_queues(&lookup.session_id, lookup.started_at);
+                        }
                         if let Some((child, directory)) = reply.child
                             && let Some(conn) = entry_backend.as_ref()
                         {
@@ -461,17 +508,21 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                             let updated = child.updated;
                             conn.client
                                 .record_session_children(&lookup.workspace_id, [child]);
-                            conn.client.record_session_meta(
-                                &lookup.workspace_id,
-                                [(child_id, directory, updated)],
-                            );
+                            if !newer {
+                                conn.client.record_session_meta(
+                                    &lookup.workspace_id,
+                                    [(child_id, directory, updated)],
+                                );
+                            }
                         }
                         let mut keep_changed =
                             !matches!(reply.outcome, ParentLookupOutcome::TransientFailure);
                         if let Some(dir) = reply.directory {
-                            keep_changed |= ui.entries[index]
-                                .idle_markers
-                                .set_directory(&lookup.session_id, dir);
+                            keep_changed |= ui.entries[index].idle_markers.set_directory_at(
+                                &lookup.session_id,
+                                &dir,
+                                lookup.started_at,
+                            );
                         }
                         if let Some(retry_at) = ui.entries[index].idle_markers.apply_parent_outcome(
                             &lookup.session_id,
@@ -514,7 +565,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                     let Some(marker) = ui.entries[index].idle_markers.sessions.get(&next_id) else {
                         continue;
                     };
-                    if marker.parent_known {
+                    if !marker.needs_parent_lookup() {
                         continue;
                     }
                     if let Some(retry_at) = marker.parent_retry_after
@@ -539,18 +590,13 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             }
         }
 
-        if is_active && viewing_chat {
-            let active_session = match &ui.entries[index].saved {
-                Tab::Workspace(saved) => saved.active_session_id.clone(),
-                Tab::Blank | Tab::SideCar(_) => None,
-            };
-            if let Some(viewed_id) = active_session {
-                let known_root = entry_knows_root(&ui.entries[index], true, s, &viewed_id);
-                ui.entries[index]
-                    .idle_markers
-                    .mark_viewed(&viewed_id, keep_unseen, known_root);
-                viewed = Some(viewed_id);
-            }
+        if let Some(session) = viewed.as_deref()
+            && (is_active || tracks_viewed(&ui.entries[active_index], &ui.entries[index], session))
+        {
+            let known_root = entry_knows_root(&ui.entries[index], is_active, s, session);
+            changed |= ui.entries[index]
+                .idle_markers
+                .mark_viewed(session, keep_unseen, known_root);
         }
 
         // Drain and launch lightweight `/worktrees` fetch for `owned_directories` on any tab
@@ -563,6 +609,7 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
                 && ui.entries[index].idle_markers.owned_dirs_generation == fetch.generation;
             match fetch.reply.try_recv() {
                 Ok(Some(dirs)) if still_current => {
+                    refresh_parents = true;
                     ui.entries[index].owned_directories = Some((fetch.workspace_id, dirs));
                     ui.entries[index].idle_markers.owned_dirs_retry_after = None;
                     ui.entries[index].idle_markers.owned_dirs_retry_backoff = 0.0;
@@ -605,13 +652,12 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             && let (Some(backend), Some(project)) =
                 (owned_dirs_backend.as_ref(), entry_project.as_ref())
             && (in_nested_pair[index]
-                || ui.entries[index]
-                    .idle_markers
-                    .has_foreign_directory_marker(
-                        roots[index].as_ref(),
-                        Some(backend),
-                        Some(project.id.as_str()),
-                    ))
+                || !ui.entries[index].idle_markers.deferred_requests.is_empty()
+                || ui.entries[index].idle_markers.has_foreign_directory_marker(
+                    roots[index].as_ref(),
+                    Some(backend),
+                    Some(project.id.as_str()),
+                ))
         {
             if let Some(retry_at) = ui.entries[index].idle_markers.owned_dirs_retry_after
                 && now < retry_at
@@ -628,20 +674,76 @@ pub(in crate::workspace::state) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx
             }
         }
     }
-    if let Some(session) = viewed {
-        // Tabs on the same project track the same conversation: seen in one is seen in all.
-        for index in 0..ui.entries.len() {
-            if index != active_index && ui.entries[index].idle_markers.tracks(&session) {
-                let known_root = entry_knows_root(&ui.entries[index], false, s, &session);
-                changed |=
-                    ui.entries[index]
-                        .idle_markers
-                        .mark_viewed(&session, keep_unseen, known_root);
+    changed |= share_pending(&mut ui.entries, refresh_parents, now, keep_unseen);
+    changed |= refresh_idle_presentation_in(s, ui, now, tx);
+    changed
+}
+
+// Hydration is per occurrence, but a parent must still have the request after
+// the nested occurrence closes. Publish only to ancestors on the attested server.
+pub(in crate::workspace::state) fn share_pending(
+    entries: &mut [Entry],
+    refresh_parents: bool,
+    now: f64,
+    keep_unseen: bool,
+) -> bool {
+    let mut changed = false;
+    // Apply settlements before copying live requests, independently of tab order.
+    for index in 0..entries.len() {
+        let retired = std::mem::take(&mut entries[index].idle_markers.retired_requests);
+        let reads = std::mem::take(&mut entries[index].idle_markers.pending_reads);
+        if retired.is_empty() && reads.is_empty() {
+            continue;
+        }
+        let Some(server) = attested_server(&entries[index]).map(str::to_owned) else {
+            continue;
+        };
+        for (i, target) in entries.iter_mut().enumerate() {
+            if i == index {
+                continue;
+            }
+            if attested_server(target) == Some(&server) {
+                for (form, id) in &retired {
+                    changed |= target.idle_markers.retire_request(*form, id);
+                }
+                for read in &reads {
+                    changed |= target.idle_markers.apply_coverage(read, false);
+                }
+            } else if !target.idle_markers.deferred_requests.is_empty() {
+                target
+                    .idle_markers
+                    .prune_deferred(&server, &retired, &reads);
             }
         }
-        changed |= s.notifications.read_session(&session);
     }
-    changed |= refresh_idle_presentation_in(s, ui, now, tx);
+    for target in entries.iter_mut() {
+        if !target.idle_markers.deferred_requests.is_empty()
+            && target.catalogue.request.is_none()
+            && let Some(server) = attested_server(target).map(str::to_owned)
+        {
+            changed |= super::reconcile::publish_deferred(target, &server, now, keep_unseen);
+        }
+    }
+    for index in 0..entries.len() {
+        let (before, rest) = entries.split_at_mut(index);
+        let (source, after) = rest.split_first_mut().unwrap();
+        let publish = std::mem::take(&mut source.idle_markers.pending_changed);
+        if !publish && !refresh_parents {
+            continue;
+        }
+        let Some(server) = attested_server(source) else {
+            continue;
+        };
+        for target in before.iter_mut().chain(after) {
+            let restoring = target.project.is_none() && target.binding.is_none();
+            if (restoring || attested_server(target) == Some(server))
+                && same_tab_host(source, target)
+            {
+                changed |=
+                    super::reconcile::share_with_parent(source, target, server, now, keep_unseen);
+            }
+        }
+    }
     changed
 }
 

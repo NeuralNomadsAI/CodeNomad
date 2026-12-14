@@ -346,12 +346,16 @@ pub(super) fn follow_mission_conversation(s: &mut State, tx: &mut rune::Tx) {
     if !mission_owner(s).is_some_and(missions::Panel::has_pending_conversation) {
         return;
     }
-    let Some(launcher) = s.screen.launcher() else { return };
+    let Some(launcher) = s.screen.launcher() else {
+        return;
+    };
     let only_session = if launcher.pending {
         if s.screen.is_launcher() || s.phase == crate::Phase::Failed {
             return;
         }
-        let Some(id) = crate::workspace::active_session(s) else { return };
+        let Some(id) = crate::workspace::active_session(s) else {
+            return;
+        };
         Some(id.to_owned())
     } else {
         None
@@ -947,6 +951,11 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
             continue;
         }
         if matches!(event, WorkspaceEvent::UiPreferencesChanged) {
+            if active_detached
+                && let Some(source) = s.screen.launcher().and_then(|l| l.connection.as_ref())
+            {
+                delivered |= crate::settings::invalidate_project_visibility(s, source);
+            }
             if active_detached && s.git.owner.is_some() {
                 crate::git::event(s, event);
                 delivered = true;

@@ -215,7 +215,9 @@ struct Passage {
 struct Jump {
     scope: std::rc::Rc<()>,
     position: Option<String>,
-    result: codenomad_client::Receiver<Option<String>>,
+    manual_seq: u64,
+    steps: Vec<bool>,
+    result: codenomad_client::Receiver<Option<codenomad_client::timeline::Outline>>,
 }
 
 impl Default for Reading {
@@ -287,6 +289,10 @@ impl Reading {
         self.jump_manual_seq = self.scroll_state.get().manual_seq;
     }
 
+    pub(crate) fn cancel_user_lookup(&mut self) {
+        self.lookup = None;
+    }
+
     pub(super) fn active_jump(&self) -> Option<&str> {
         self.jump
             .as_deref()
@@ -307,7 +313,7 @@ impl Reading {
         self.scroll_state.get().pending_scroll_commit
     }
 
-    fn live_row_offset(&self, id: &str, history_top: f32) -> Option<f32> {
+    pub(super) fn live_row_offset(&self, id: &str, history_top: f32) -> Option<f32> {
         if !history_top.is_finite() {
             return None;
         }
@@ -318,6 +324,40 @@ impl Reading {
         }
         let rect = live.get();
         (rect[3] > 0.0 && rect[1].is_finite()).then_some(rect[1] - history_top)
+    }
+
+    pub(super) fn trims_passage(
+        &self,
+        id: &str,
+        resident: &[crate::history::Row],
+        page: &crate::history::Page,
+        [_, top, _, height]: [f32; 4],
+    ) -> bool {
+        if page.older.is_none() && page.newer.is_none() {
+            return false;
+        }
+        let position = |edge: &crate::history::Row| resident.iter().position(|r| r.id == edge.id);
+        let first = page.rows.first().and_then(position);
+        let last = page.rows.last().and_then(position);
+        if !page.rows.iter().any(|row| row.id == id) {
+            let current = resident.iter().position(|row| row.id == id);
+            return match (current, first, last) {
+                (Some(i), Some(start), _) if i < start => page.older.is_some(),
+                (Some(i), _, Some(end)) if i > end => page.newer.is_some(),
+                (_, Some(_), Some(_)) => false,
+                _ => true,
+            };
+        }
+        // A retained hit can still be clamped if the cut removes part of its drawn viewport.
+        let rows = self.live_rows.borrow();
+        let visible = |row: &crate::history::Row| {
+            rows.get(&row.id).is_some_and(|(alive, rect)| {
+                let [_, y, _, h] = rect.get();
+                alive.strong_count() > 0 && h > 0.0 && y < top + height && y + h > top
+            })
+        };
+        (page.older.is_some() && first.is_some_and(|i| resident[..i].iter().any(visible)))
+            || (page.newer.is_some() && last.is_some_and(|i| resident[i + 1..].iter().any(visible)))
     }
 
     pub(super) fn row_end_is_visible(&self, id: &str, [_, top, _, height]: [f32; 4]) -> bool {

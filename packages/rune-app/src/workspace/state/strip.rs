@@ -3,7 +3,7 @@ use super::idle_markers::{NestedLiveTab, TabScope};
 use super::{State, Tab, busy, close, close_blocked, new_tab, select};
 use crate::strings;
 use rune::El;
-use rune_theme_codenomad::tabs::TabKind;
+use rune_theme_codenomad::tabs::{Status, TabKind};
 use std::collections::HashSet;
 
 pub(super) fn same_tab_host(left: &super::Entry, right: &super::Entry) -> bool {
@@ -84,13 +84,7 @@ pub(super) fn build_tab_scope<'a>(
 ) -> TabScope<'a> {
     let entry = &entries[index];
     let project_root = entry.project_root().and_then(exact_key);
-    let owned_directories = entry.project.as_ref().and_then(|project| {
-        entry
-            .owned_directories
-            .as_ref()
-            .filter(|(id, _)| id == &project.id)
-            .map(|(_, dirs)| dirs)
-    });
+    let owned_directories = entry.current_owned_directories();
     let auth_required = s
         .screen
         .launcher()
@@ -130,16 +124,10 @@ pub(super) fn build_tab_scope<'a>(
             if same_project_id || (other_root.is_some() && other_root == project_root) {
                 continue;
             }
-            let other_owned = other.project.as_ref().and_then(|project| {
-                other
-                    .owned_directories
-                    .as_ref()
-                    .filter(|(id, _)| id == &project.id)
-                    .map(|(_, dirs)| dirs)
-            });
+            let other_owned = other.current_owned_directories();
             let other_root_nested = other_root.as_ref().is_some_and(&dir_strictly_nested);
-            let has_nested_owned = other_owned
-                .is_some_and(|dirs| dirs.iter().any(&dir_strictly_nested));
+            let has_nested_owned =
+                other_owned.is_some_and(|dirs| dirs.iter().any(&dir_strictly_nested));
             if !other_root_nested && !has_nested_owned {
                 continue;
             }
@@ -151,23 +139,18 @@ pub(super) fn build_tab_scope<'a>(
                 }
                 nested_open_tabs.push(dir);
             };
-            if let Some(or) = other_root {
-                push_nested(or);
+            if let Some(root) = &other_root {
+                push_nested(root.clone());
             }
             if let Some(dirs) = other_owned {
                 for od in dirs {
                     push_nested(od.clone());
                 }
             }
-            if !other_root_nested {
-                continue;
-            }
             let other_launcher_host = matches_launcher_host(other, s);
             let other_stopped = entry_stopped(other, j == active_index, s);
             let other_connected = if j == active_index {
-                s.screen
-                    .launcher()
-                    .is_some_and(|l| l.connection.is_some())
+                s.screen.launcher().is_some_and(|l| l.connection.is_some())
             } else {
                 other.binding.is_some()
             };
@@ -202,6 +185,8 @@ pub(super) fn build_tab_scope<'a>(
                     _ => (None, false),
                 };
                 nested_live_tabs.push(NestedLiveTab {
+                    project_root: other_root,
+                    owned_directories: other_owned,
                     tracker: &other.idle_markers,
                     active_session: other_active,
                     active_has_own_input,
@@ -328,29 +313,39 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         .enumerate()
         .map(|(index, (entry, (title, help, kind)))| {
             let scope = build_tab_scope(&ui.entries, index, ui.active, s, &empty_listed);
+            let status = if entry.idle_markers.any_needs_input_in_scope(&scope) {
+                Some(Status::Permission)
+            } else {
+                let (cached, agent) = if index == ui.active && !s.screen.is_launcher() {
+                    (
+                        super::super::cache::status(&s.phase, s.agent.as_ref()),
+                        s.agent.as_ref(),
+                    )
+                } else if let Some(cache) = &entry.cache {
+                    // The tracker reconciles parked activity against live events and reads.
+                    (
+                        cache
+                            .status()
+                            .filter(|status| !matches!(status, Status::Working)),
+                        cache.agent(),
+                    )
+                } else {
+                    (None, None)
+                };
+                cached
+                    .filter(|status| {
+                        !matches!(status, Status::Permission)
+                            || agent
+                                .is_some_and(|agent| entry.idle_markers.needs_cached_input(agent))
+                    })
+                    .or_else(|| fallback_status(entry, ui.clock, keep_unseen, &scope))
+            };
             rune_theme_codenomad::tabs::ProjectTab {
                 id: &entry.key,
                 title: title.as_str(),
                 help: *help,
                 kind: *kind,
-                status: if index == ui.active && !s.screen.is_launcher() {
-                    if entry.idle_markers.any_needs_input_in_scope(&scope) {
-                        Some(rune_theme_codenomad::tabs::Status::Permission)
-                    } else {
-                        super::super::cache::status(&s.phase, s.agent.as_ref())
-                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen, &scope))
-                    }
-                } else if let Some(cache) = &entry.cache {
-                    if entry.idle_markers.any_needs_input_in_scope(&scope) {
-                        Some(rune_theme_codenomad::tabs::Status::Permission)
-                    } else {
-                        cache
-                            .status()
-                            .or_else(|| fallback_status(entry, ui.clock, keep_unseen, &scope))
-                    }
-                } else {
-                    fallback_status(entry, ui.clock, keep_unseen, &scope)
-                },
+                status,
                 // `close` ignores presses while busy; hiding the button for that instant
                 // would flicker the whole strip on every session switch.
                 closable: !close_blocked(s, index),
@@ -539,6 +534,192 @@ fn tab_context(
 mod tests {
     use super::path_basename;
 
+    fn tab(id: &str, path: &str) -> super::super::Entry {
+        use super::super::{Tab, entry};
+        use crate::{backend::Backend, catalog::Project, workspace::Workspace};
+        let saved = Workspace {
+            backend_id: None,
+            server_id: None,
+            folder: path.into(),
+            project_name: None,
+            temporary: false,
+            occurrence: 0,
+            workspace_id: Some(id.into()),
+            active_session_id: None,
+            drafts: Default::default(),
+            attachment_drafts: Default::default(),
+            attachment_parts: Default::default(),
+            view: Default::default(),
+        };
+        let mut tab = entry(id.into(), Tab::Workspace(saved));
+        tab.project = Some(Project {
+            id: id.into(),
+            path: path.into(),
+            temporary: false,
+        });
+        tab.binding = Some(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+        tab
+    }
+
+    #[test]
+    fn nested_service_path_takes_over_only_while_it_shows_the_request() {
+        let s = crate::init();
+        let service = "/mnt/d/repo/sub";
+        let mut entries = [tab("sub", service), tab("parent", r"D:\repo")];
+        let paths = [service, r"D:\repo\sub"]
+            .into_iter()
+            .filter_map(super::exact_key)
+            .collect();
+        entries[0].owned_directories = Some(("sub".into(), paths));
+        let shows = |index, entries: &[super::super::Entry]| {
+            let empty = std::collections::HashSet::new();
+            let scope = super::build_tab_scope(entries, index, 1, &s, &empty);
+            entries[index].idle_markers.any_needs_input_in_scope(&scope)
+        };
+        for i in [1, 0] {
+            let tracker = &mut entries[i].idle_markers;
+            tracker.observe_permission_asked("session", "request".into(), Some(None), 1.0, true);
+            tracker.set_directory("session", service.into());
+            assert!(shows(i, &entries));
+        }
+        assert!(!shows(1, &entries));
+        entries[0].binding = None;
+        assert!(shows(1, &entries));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hydrated_request_survives_child_close_but_not_its_confirmed_answer() {
+        use super::super::{Ui, idle_markers};
+        use crate::{
+            agent,
+            agent_api::{Form, FormOwner, FormsSnapshot},
+            files::test_http::Http,
+        };
+        use codenomad_client::stream::pending_observation;
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let client = http.backend.clone();
+            let task = tokio::spawn(async move { client.attest_server().await });
+            http.accept()
+                .await
+                .reply(200, serde_json::json!({"apiContract":1,"serverId":"a"}))
+                .await;
+            assert_eq!(task.await.unwrap().unwrap(), "a");
+            let mut s = crate::init();
+            crate::gallery::shell::fixture(&mut s);
+            s.screen.launcher_mut().unwrap().authentication_required = true;
+            let mut ui = Ui::new();
+            ui.entries = vec![
+                tab("sub", "/parent/sub"),
+                tab("parent", "/parent"),
+                tab("other", "/parent"),
+            ];
+            for entry in &mut ui.entries[..2] {
+                entry.binding = Some(http.backend.clone());
+            }
+            let mut scan = FormsSnapshot::complete(vec![Form {
+                id: "q".into(),
+                owner: FormOwner::OtherSession("child".into()),
+                title: "Q".into(),
+                fields: vec![],
+                tool: None,
+                infer_websearch: false,
+            }]);
+            scan.external_item_directories
+                .push(("q".into(), "/parent/sub".into()));
+            let old = pending_observation();
+            ui.entries[0]
+                .idle_markers
+                .apply_pending_snapshot(&scan, old, 1.0, false);
+            idle_markers::poll(&mut s, &mut ui, 2.0, &mut rune::Tx::default());
+            ui.entries.remove(0);
+            assert!(ui.entries[0].idle_markers.has_pending_input_for("child"));
+            assert!(!ui.entries[1].idle_markers.has_pending_input_for("child"));
+            ui.entries[1]
+                .idle_markers
+                .apply_pending_snapshot(&scan, old, 2.0, false);
+            // Reopening allocates a fresh tracker. A scan can settle only the queues it read.
+            let mut reopened = tab("new", "/parent/sub");
+            reopened.binding = Some(http.backend.clone());
+            let mut empty = FormsSnapshot::complete(vec![]);
+            empty.scanned_global_directories.push("/parent/sub".into());
+            reopened
+                .idle_markers
+                .apply_pending_snapshot(&empty, pending_observation(), 2.1, false);
+            ui.entries.insert(0, reopened);
+            idle_markers::poll(&mut s, &mut ui, 2.2, &mut rune::Tx::default());
+            let parent = &mut ui.entries[1].idle_markers;
+            assert!(!parent.has_pending_input_for("child"));
+            parent.apply_pending_snapshot(&scan, old, 2.3, false);
+            assert!(!parent.has_pending_input_for("child"));
+            parent.apply_pending_snapshot(&scan, pending_observation(), 2.4, false);
+            assert!(parent.has_pending_input_for("child"));
+            let mut agent = agent::Ui::new(agent::Handle::test_for_session("child"));
+            agent.resolve_request(true, "q");
+            s.agent = Some(agent);
+            idle_markers::poll(&mut s, &mut ui, 3.0, &mut rune::Tx::default());
+            ui.entries.remove(0);
+            let parent = &mut ui.entries[0].idle_markers;
+            assert!(!parent.has_pending_input_for("child"));
+            parent.apply_pending_snapshot(&scan, old, 4.0, false);
+            assert!(!parent.has_pending_input_for("child"));
+            assert!(ui.entries[1].idle_markers.has_pending_input_for("child"));
+
+            // A linked Location may be discovered before either tab's inventory arrives.
+            for (path, dir) in [
+                ("/parent/sub", "/wt/sub"),
+                ("/wt/sub", "/wt/sub"),
+                ("/wt/sub", "/parent/sub"),
+            ] {
+                ui.entries[0].owned_directories = None;
+                let mut child = tab("linked", path);
+                child.binding = Some(http.backend.clone());
+                scan.forms[0].id = "linked-q".into();
+                scan.external_item_directories = vec![("linked-q".into(), dir.into())];
+                child
+                    .idle_markers
+                    .apply_pending_snapshot(&scan, pending_observation(), 5.0, false);
+                ui.entries.push(child);
+                idle_markers::share_pending(&mut ui.entries, true, 5.0, false);
+                ui.entries.pop();
+                assert!(!ui.entries[0].idle_markers.has_pending_input_for("child"));
+                ui.entries[0].owned_directories =
+                    Some(("parent".into(), [super::exact_key("/wt").unwrap()].into()));
+                idle_markers::share_pending(&mut ui.entries, true, 6.0, false);
+                assert!(ui.entries[0].idle_markers.has_pending_input_for("child"));
+                let mut covered = FormsSnapshot::complete(vec![]);
+                covered.scanned_global_directories.push(dir.into());
+                ui.entries[0].idle_markers.apply_pending_snapshot(
+                    &covered,
+                    pending_observation(),
+                    7.0,
+                    false,
+                );
+                assert!(!ui.entries[0].idle_markers.has_pending_input_for("child"));
+            }
+            // A saved parent may be adopted only after the child has closed.
+            let mut parent = tab("restoring", "/parent");
+            let project = parent.project.take();
+            parent.binding = None;
+            let mut child = tab("sub", "/parent/sub");
+            child.binding = Some(http.backend.clone());
+            scan.forms[0].id = "restore-q".into();
+            scan.external_item_directories = vec![("restore-q".into(), "/parent/sub".into())];
+            child
+                .idle_markers
+                .apply_pending_snapshot(&scan, pending_observation(), 8., false);
+            ui.entries = vec![parent, child];
+            idle_markers::share_pending(&mut ui.entries, true, 8., false);
+            ui.entries.pop();
+            assert!(!ui.entries[0].idle_markers.has_pending_input_for("child"));
+            ui.entries[0].project = project;
+            ui.entries[0].binding = Some(http.backend.clone());
+            idle_markers::share_pending(&mut ui.entries, true, 9., false);
+            assert!(ui.entries[0].idle_markers.has_pending_input_for("child"));
+        });
+    }
+
     #[test]
     fn path_basename_matches_solid_instance_label_across_platforms() {
         assert_eq!(
@@ -552,5 +733,51 @@ mod tests {
         assert_eq!(path_basename("/home/user/workspace/"), "workspace");
         assert_eq!(path_basename(r"\\server\share\repo"), "repo");
         assert_eq!(path_basename("/"), "/");
+    }
+
+    #[test]
+    fn crossed_worktrees_defer_only_to_the_closest_live_owner() {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut entries = [tab("parent", "/repo"), tab("sub", "/repo/sub")];
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = entries[0].binding.clone();
+        l.project = entries[0].project.clone();
+        l.listed_sessions.clear();
+        for (entry, wt) in entries.iter_mut().zip(["/repo/sub/wt", "/repo/sub/wt/sub"]) {
+            let project = entry.project.as_ref().unwrap();
+            let dirs = [project.path.as_str(), wt]
+                .into_iter()
+                .filter_map(super::exact_key)
+                .collect();
+            entry.owned_directories = Some((project.id.clone(), dirs));
+        }
+        let empty = std::collections::HashSet::new();
+        for (dir, owner) in [
+            ("/repo/sub/lib", 1),
+            ("/repo/sub/wt/lib", 0),
+            ("/repo/sub/wt/sub/lib", 1),
+            ("/repo/sub/wt", 0),
+            ("/repo/sub/wt/sub", 1),
+        ] {
+            for entry in &mut entries {
+                entry.idle_markers.observe_permission_asked(
+                    "session",
+                    "request".into(),
+                    Some(None),
+                    1.0,
+                    true,
+                );
+                entry.idle_markers.set_directory("session", dir.into());
+            }
+            for (i, entry) in entries.iter().enumerate() {
+                let scope = super::build_tab_scope(&entries, i, 0, &s, &empty);
+                assert_eq!(
+                    entry.idle_markers.any_needs_input_in_scope(&scope),
+                    i == owner,
+                    "{dir}: tab {i}"
+                );
+            }
+        }
     }
 }

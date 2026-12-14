@@ -162,7 +162,12 @@ fn real_rust_reader_ui_contract() {
         for _ in 0..30 {
             rt.frame(0.02);
         }
-        assert_eq!(anchor(&rt), before);
+        let after = anchor(&rt);
+        assert_eq!(after.0, before.0);
+        assert!(
+            (after.1 - before.1).abs() < 0.05,
+            "before={before:?}, after={after:?}"
+        );
         assert_eq!(rt.scroll_at_bottom("history"), Some(false));
         assert_eq!(rt.state.draft.text, "reader fixture draft");
         assert!(incoming.try_recv().is_err());

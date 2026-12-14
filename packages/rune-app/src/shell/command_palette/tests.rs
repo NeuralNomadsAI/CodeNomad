@@ -425,6 +425,27 @@ fn non_english_locale_filters_and_executes_localized_commands() {
 }
 
 #[test]
+fn debug_shell_palette_cannot_clear_departing_draft() {
+    let mut s = workspace_state(1);
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    s.screen.launcher_mut().unwrap().connection = Some(backend.clone());
+    settings::fixture_backend(&mut s, backend);
+    settings::fixture_appearance(&mut s, "codenomad-light", "codenomad-dark", "auto");
+    s.draft = TextEdit::new("draft A");
+    assert_eq!(item_disabled(&s, "clear-input"), Some(false));
+    s.screen.launcher_mut().unwrap().pending = true;
+    crate::launcher::fixture_pending_selection(&mut s, "second", "B");
+    let mut rt = runtime(s);
+    send_key(&mut rt, Key::Command('p'), primary_mods(true));
+    assert!(is_open(&rt.state));
+    rt.paste("clear input");
+    settle(&mut rt);
+    assert!(crate::launcher::pending_selection(&rt.state).is_some());
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.draft.text, "draft A");
+}
+
+#[test]
 fn scope_renewal_auth_trigger_attachments_floating_focus_and_rebound_nav_are_safe() {
     let mut rt = runtime(workspace_state(2));
     rt.state.draft = TextEdit::new("tab-0 draft");

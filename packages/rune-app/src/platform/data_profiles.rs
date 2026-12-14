@@ -599,6 +599,14 @@ fn tauri_scope_lock_dir(roots: &Roots, dir_name: &str) -> Option<PathBuf> {
 
 fn rune_scope_status(roots: &Roots, name: &str) -> ProfileStatus {
     #[cfg(not(mobile))]
+    if let Err(status) = presence::idle_windows(&roots.rune_state_root().join(name), false) {
+        return status;
+    }
+    rune_lock_status(roots, name)
+}
+
+fn rune_lock_status(roots: &Roots, name: &str) -> ProfileStatus {
+    #[cfg(not(mobile))]
     {
         let base = roots.rune_state_root();
         combine_status(
@@ -881,13 +889,17 @@ fn delete_in_roots(roots: &Roots, current_scope: Option<&str>, id: &str) -> Dele
     if existing.is_empty() {
         return DeleteOutcome::Missing;
     }
+    #[cfg(not(mobile))]
+    let Ok(_windows) = presence::idle_windows(&rune_root.join(dir_name), true) else {
+        return DeleteOutcome::InUse;
+    };
     let tauri_lock = tauri_scope_lock_dir(roots, dir_name);
     for (base, scopes, path) in &existing {
         // Re-verify non-symlink ancestors and idle immediately before each deletion.
         if !non_linked_dir(base) || !non_linked_dir(scopes) || !non_linked_dir(path) {
             return DeleteOutcome::Failed;
         }
-        if rune_scope_status(roots, dir_name) != ProfileStatus::Available
+        if rune_lock_status(roots, dir_name) != ProfileStatus::Available
             || existing
                 .iter()
                 .any(|(_, _, dir)| dir_in_use(dir) != ProfileStatus::Available)

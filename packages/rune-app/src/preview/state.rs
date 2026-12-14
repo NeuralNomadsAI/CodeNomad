@@ -65,6 +65,29 @@ impl SessionPreview {
         }
     }
 
+    /// Keep Back entries live only within the issuing connection and application origin.
+    pub(super) fn proxy_url_for(&self, backend: &Backend, target: &str) -> Option<String> {
+        use url::{Position::BeforePath, Url};
+
+        let issuer = self.proxy_backend.as_ref()?;
+        if issuer.base != backend.base || !issuer.client.same_connection(&backend.client) {
+            return None;
+        }
+        let current = Url::parse(&self.target_url).ok()?;
+        let next = Url::parse(target).ok()?;
+        if current[..BeforePath] != next[..BeforePath] {
+            return None;
+        }
+        let resolved = Url::parse(&self.resolved_url).ok()?;
+        let prefix = format!("/previews/{}", self.proxy_token.as_deref()?);
+        resolved.path().strip_prefix(&prefix)?.strip_prefix('/')?;
+        Some(format!(
+            "{}{prefix}{}",
+            &resolved[..BeforePath],
+            &next[BeforePath..]
+        ))
+    }
+
     /// The site a proxied preview's content address stands for.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(super) fn site(&self) -> Option<super::bridge::Site> {
@@ -171,6 +194,14 @@ impl SessionPreview {
     }
 }
 
+/// Split native notifications belong to one navigation. Only a source arriving
+/// first needs a provisional journal until the engine reports its history.
+#[derive(Clone)]
+pub(super) enum PendingSideCarEvent {
+    Source,
+    History(BrowserHistory),
+}
+
 #[derive(Clone)]
 pub(crate) struct SideCarPreview {
     pub(crate) sidecar: SideCar,
@@ -178,6 +209,7 @@ pub(crate) struct SideCarPreview {
     pub(crate) current_url: String,
     pub(crate) path_edit: TextEdit,
     pub(crate) history: BrowserHistory,
+    pub(super) pending_event: Option<PendingSideCarEvent>,
     pub(crate) native_can_back: bool,
     pub(crate) native_can_forward: bool,
     pub(crate) error: Option<String>,
@@ -216,6 +248,7 @@ impl SideCarPreview {
             backend,
             path_edit: TextEdit::new("/"),
             history: BrowserHistory::new(current_url.clone()),
+            pending_event: None,
             current_url,
             native_can_back: false,
             native_can_forward: false,
