@@ -538,3 +538,134 @@ fn web_save_exit_after_clear_unsuppresses_departure_and_enforces_released_marker
     ));
     assert!(quota_state.items.is_empty());
 }
+
+#[test]
+fn web_set_restore_enabled_keeps_open_drafts_only_after_disabled_purge_and_preserves_unopened_drafts()
+ {
+    let restore_keys = WebRestoreKeys {
+        state: "state",
+        released: "released",
+        file_drafts: "file-drafts",
+        outlines: "outlines",
+        restore_disabled: "restore-disabled",
+    };
+    let both_drafts = r#"[{"path":"open.rs","text":"open"},{"path":"unopened.rs","text":"saved"}]"#;
+    let open_only = br#"[{"path":"open.rs","text":"open"}]"#.to_vec();
+    let snapshot = br#"{"tabs":[{"kind":"workspace"}]}"#.to_vec();
+    let depart = |store: &mut MemoryWebStorage, restore, suppressed, pending: Option<&[u8]>| {
+        depart_web_state(
+            store,
+            WebDepartInput {
+                retain_records: false,
+                frozen: false,
+                restore,
+                snapshot_suppressed: suppressed,
+                snapshot: Some(&snapshot),
+                pending_file_drafts: Some(pending),
+                max_file_draft_bytes: 256 * 1024,
+                keys: test_web_keys(),
+            },
+        )
+    };
+
+    // Positive witness: enabling from Disabled succeeds after purging leftover startup keys,
+    // keeping staged open-editor drafts so pagehide persists them.
+    let mut store = MemoryWebStorage::default();
+    store.items.insert("restore-disabled".into(), "true".into());
+    store.items.insert("file-drafts".into(), both_drafts.into());
+    let mut restore = RestoreMode::Disabled;
+    let mut suppressed = false;
+    let mut staged = Vec::new();
+    let mut pending = Some(open_only.clone());
+    assert!(
+        set_web_restore_enabled(
+            &mut store,
+            restore_keys,
+            true,
+            WebRestoreState {
+                restore: &mut restore,
+                snapshot_suppressed: &mut suppressed,
+                staged_snapshot: &mut staged,
+                pending_file_drafts: &mut pending,
+            },
+        )
+        .unwrap()
+    );
+    assert_eq!(restore, RestoreMode::Enabled);
+    assert_eq!(pending.as_deref(), Some(open_only.as_slice()));
+    assert!(!store.items.contains_key("file-drafts"));
+    assert!(depart(&mut store, restore, suppressed, pending.as_deref()));
+    assert_eq!(
+        store.items.get("file-drafts").map(String::as_str),
+        Some(r#"[{"path":"open.rs","text":"open"}]"#)
+    );
+
+    // Counter-example 1: enabling from Unknown or Enabled must drop open-only staged drafts so
+    // pagehide does not overwrite FILE_DRAFTS and lose unopened drafts.
+    for initial in [RestoreMode::Unknown, RestoreMode::Enabled] {
+        let mut store = MemoryWebStorage::default();
+        store.items.insert("file-drafts".into(), both_drafts.into());
+        let mut restore = initial;
+        let mut suppressed = false;
+        let mut staged = snapshot.clone();
+        let mut pending = Some(open_only.clone());
+        assert!(
+            set_web_restore_enabled(
+                &mut store,
+                restore_keys,
+                true,
+                WebRestoreState {
+                    restore: &mut restore,
+                    snapshot_suppressed: &mut suppressed,
+                    staged_snapshot: &mut staged,
+                    pending_file_drafts: &mut pending,
+                },
+            )
+            .unwrap()
+        );
+        assert_eq!(restore, RestoreMode::Enabled);
+        assert!(pending.is_none());
+        assert!(depart(&mut store, restore, suppressed, pending.as_deref()));
+        assert_eq!(
+            store.items.get("file-drafts").map(String::as_str),
+            Some(both_drafts)
+        );
+    }
+
+    // Counter-example 2: failed disable or failed enable drops open-only staged drafts so
+    // pagehide preserves both open and unopened drafts already stored in FILE_DRAFTS.
+    for (initial, enabled, fail_key) in [
+        (RestoreMode::Enabled, false, "restore-disabled"),
+        (RestoreMode::Disabled, true, "file-drafts"),
+        (RestoreMode::Unknown, true, "restore-disabled"),
+    ] {
+        let mut store = MemoryWebStorage::default();
+        store.items.insert("file-drafts".into(), both_drafts.into());
+        store.fail_keys.insert(fail_key.into());
+        let mut restore = initial;
+        let mut suppressed = false;
+        let mut staged = snapshot.clone();
+        let mut pending = Some(open_only.clone());
+        assert!(
+            set_web_restore_enabled(
+                &mut store,
+                restore_keys,
+                enabled,
+                WebRestoreState {
+                    restore: &mut restore,
+                    snapshot_suppressed: &mut suppressed,
+                    staged_snapshot: &mut staged,
+                    pending_file_drafts: &mut pending,
+                },
+            )
+            .is_err()
+        );
+        assert_eq!(restore, initial);
+        assert!(pending.is_none());
+        let _ = depart(&mut store, restore, suppressed, pending.as_deref());
+        assert_eq!(
+            store.items.get("file-drafts").map(String::as_str),
+            Some(both_drafts)
+        );
+    }
+}

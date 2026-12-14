@@ -43,6 +43,81 @@ pub(crate) trait WebDepartStorage {
     fn remove_item(&mut self, key: &str) -> std::result::Result<(), ()>;
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Clone, Copy)]
+pub(crate) struct WebRestoreKeys<'a> {
+    pub state: &'a str,
+    pub released: &'a str,
+    pub file_drafts: &'a str,
+    pub outlines: &'a str,
+    pub restore_disabled: &'a str,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) struct WebRestoreState<'a> {
+    pub restore: &'a mut RestoreMode,
+    pub snapshot_suppressed: &'a mut bool,
+    pub staged_snapshot: &'a mut Vec<u8>,
+    pub pending_file_drafts: &'a mut Option<Vec<u8>>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn remove_web_startup_keys(
+    storage: &mut impl WebDepartStorage,
+    keys: WebRestoreKeys<'_>,
+) -> ClearOutcome {
+    let key_ok = storage.remove_item(keys.state).is_ok();
+    let released_ok = storage.remove_item(keys.released).is_ok();
+    let drafts_ok = storage.remove_item(keys.file_drafts).is_ok();
+    let outlines_ok = storage.remove_item(keys.outlines).is_ok();
+    ClearOutcome {
+        state_ok: key_ok && released_ok,
+        outlines_ok,
+        drafts_ok,
+    }
+}
+
+/// Applies `set_restore_enabled` to Web storage state.
+///
+/// Keeps `pending_file_drafts` (open editors staged by `begin_startup_mutation`) only after a
+/// successful `Disabled -> Enabled` transition that purged leftover keys; on failure, disable,
+/// or enable from `Unknown`/`Enabled`, clears the open-only subset so `pagehide` cannot overwrite
+/// `FILE_DRAFTS` and lose unopened drafts.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn set_web_restore_enabled(
+    storage: &mut impl WebDepartStorage,
+    keys: WebRestoreKeys<'_>,
+    enabled: bool,
+    state: WebRestoreState<'_>,
+) -> Result<bool> {
+    let prev = *state.restore;
+    let staged_drafts = state.pending_file_drafts.take();
+    if enabled {
+        // Only purge leftover startup keys when transitioning from a confirmed Disabled state;
+        // an unreadable/malformed preference must not erase user data on enable.
+        if prev == RestoreMode::Disabled && !remove_web_startup_keys(storage, keys).all_ok() {
+            return Err("startup state cleanup failed".into());
+        }
+        if storage.remove_item(keys.restore_disabled).is_err() {
+            return Err("state write failed".into());
+        }
+        *state.restore = RestoreMode::Enabled;
+        *state.snapshot_suppressed = false;
+        if prev == RestoreMode::Disabled {
+            *state.pending_file_drafts = staged_drafts;
+        }
+        Ok(true)
+    } else {
+        if storage.set_item(keys.restore_disabled, "true").is_err() {
+            return Err("state write failed".into());
+        }
+        *state.restore = RestoreMode::Disabled;
+        *state.snapshot_suppressed = false;
+        state.staged_snapshot.clear();
+        Ok(remove_web_startup_keys(storage, keys).all_ok())
+    }
+}
+
 /// Validates and writes a Web startup snapshot, clearing any stale `released` marker.
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn write_web_snapshot(

@@ -299,45 +299,41 @@ impl Store {
     pub fn stage_pending_file_drafts(&self, bytes: Option<Vec<u8>>) {
         *self.staged.pending_file_drafts.borrow_mut() = bytes;
     }
+    fn restore_keys() -> super::WebRestoreKeys<'static> {
+        super::WebRestoreKeys {
+            state: Self::KEY,
+            released: Self::RELEASED,
+            file_drafts: Self::FILE_DRAFTS,
+            outlines: Self::OUTLINES,
+            restore_disabled: Self::RESTORE_DISABLED,
+        }
+    }
     pub async fn set_restore_enabled(&self, enabled: bool) -> Result<bool> {
         self.staged.frozen.set(true);
         self.staged.bump_generation();
-        if enabled {
-            // Only purge leftover startup keys when transitioning from a confirmed Disabled state;
-            // an unreadable/malformed preference must not erase user data on enable.
-            if self.staged.restore.get() == RestoreMode::Disabled
-                && !self.remove_startup_keys().all_ok()
-            {
-                self.staged.frozen.set(false);
-                return Err("startup state cleanup failed".into());
-            }
-            if self.storage.remove_item(Self::RESTORE_DISABLED).is_err() {
-                self.staged.frozen.set(false);
-                return Err("state write failed".into());
-            }
-            self.staged.restore.set(RestoreMode::Enabled);
-            self.staged.snapshot_suppressed.set(false);
+        let mut storage = SessionStorage(&self.storage);
+        let mut restore = self.staged.restore.get();
+        let mut suppressed = self.staged.snapshot_suppressed.get();
+        let mut payload = self.staged.payload.borrow_mut();
+        let mut pending = self.staged.pending_file_drafts.borrow_mut();
+        let result = super::set_web_restore_enabled(
+            &mut storage,
+            Self::restore_keys(),
+            enabled,
+            super::WebRestoreState {
+                restore: &mut restore,
+                snapshot_suppressed: &mut suppressed,
+                staged_snapshot: &mut payload.0,
+                pending_file_drafts: &mut pending,
+            },
+        );
+        self.staged.restore.set(restore);
+        self.staged.snapshot_suppressed.set(suppressed);
+        if result.is_ok() {
             self.staged.bump_generation();
-            self.staged.frozen.set(false);
-            Ok(true)
-        } else {
-            if self
-                .storage
-                .set_item(Self::RESTORE_DISABLED, "true")
-                .is_err()
-            {
-                self.staged.frozen.set(false);
-                return Err("state write failed".into());
-            }
-            self.staged.restore.set(RestoreMode::Disabled);
-            self.staged.snapshot_suppressed.set(false);
-            self.staged.bump_generation();
-            self.staged.payload.borrow_mut().0.clear();
-            self.staged.pending_file_drafts.borrow_mut().take();
-            let cleanup_ok = self.remove_startup_keys().all_ok();
-            self.staged.frozen.set(false);
-            Ok(cleanup_ok)
         }
+        self.staged.frozen.set(false);
+        result
     }
     pub async fn clear_startup_state(&self) -> Result<ClearOutcome> {
         self.staged.frozen.set(true);
@@ -351,15 +347,7 @@ impl Store {
         Ok(outcome)
     }
     fn remove_startup_keys(&self) -> ClearOutcome {
-        let key_ok = self.storage.remove_item(Self::KEY).is_ok();
-        let released_ok = self.storage.remove_item(Self::RELEASED).is_ok();
-        let drafts_ok = self.storage.remove_item(Self::FILE_DRAFTS).is_ok();
-        let outlines_ok = self.storage.remove_item(Self::OUTLINES).is_ok();
-        ClearOutcome {
-            state_ok: key_ok && released_ok,
-            outlines_ok,
-            drafts_ok,
-        }
+        super::remove_web_startup_keys(&mut SessionStorage(&self.storage), Self::restore_keys())
     }
     pub async fn load_file_drafts(&self) -> Result<Option<Vec<u8>>> {
         let raw = self
