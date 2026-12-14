@@ -4,7 +4,8 @@ import { Agent } from "@opencode/schema/agent"
 import type { Goal } from "@opencode/schema/goal"
 import { Model } from "@opencode/schema/model"
 import { Predicate, Schema } from "effect"
-import { MISSION_GOAL_RESTART_REASON } from "./goal-observation"
+import { coordinatorView } from "./autonomy"
+import { beforeArming, lostRestartResume, MISSION_GOAL_RESTART_REASON } from "./goal-observation"
 import { formatPlaybookHint, getPlaybook, renderCoordinatorBrief } from "./playbooks"
 import {
   MISSION_V3_VERSION,

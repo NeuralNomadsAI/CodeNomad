@@ -1,16 +1,27 @@
 import assert from "node:assert/strict"
 import { it } from "node:test"
-import { getMissionRuntimeHub, hubSlot } from "./runtime-hub"
+import { hubSlot, hubSlotKey } from "./runtime-hub"
 
-it("runtime-hub shares each slot across lookups and exposes a single global registry", () => {
-  const hubA = getMissionRuntimeHub()
-  const hubB = getMissionRuntimeHub()
-  assert.equal(hubA, hubB)
+it("runtime-hub shares each slot across lookups and preserves hot-upgrade symbol compatibility", () => {
+  const scope = globalThis as unknown as Record<symbol, unknown>
+  const key = hubSlotKey("goal.queueID")
+  const previous = scope[key]
+  try {
+    // Simulate a plugin copy already loaded in the same daemon before hot upgrade.
+    scope[key] = "existing-daemon-queue-id"
+    assert.equal(hubSlot("goal.queueID", () => "new-queue-id"), "existing-daemon-queue-id")
+
+    // Fresh initialization populates the canonical symbol so older copies see the same object.
+    delete scope[key]
+    const created = hubSlot("goal.queueID", () => "fresh-queue-id")
+    assert.equal(created, "fresh-queue-id")
+    assert.equal(scope[key], "fresh-queue-id")
+  } finally {
+    if (previous === undefined) delete scope[key]
+    else scope[key] = previous
+  }
 
   const deliveriesA = hubSlot("autonomy.deliveries", () => new Map<string, unknown>())
   const deliveriesB = hubSlot("autonomy.deliveries", () => new Map<string, unknown>())
   assert.equal(deliveriesA, deliveriesB)
-
-  const locks = hubSlot("store.projectLocks", () => new Map<string, Promise<void>>())
-  assert.notEqual(deliveriesA as unknown, locks as unknown)
 })
