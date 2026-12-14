@@ -8,6 +8,13 @@ export type IdleTarget = {
   since: number
 }
 
+export type IdlePrior = {
+  observed: number
+  at: number
+  target?: IdleTarget
+  reconcileBusyAt?: number
+}
+
 export type IdleHandoff = {
   owned: boolean
   at: number
@@ -35,8 +42,8 @@ export function matchesIdleCapture(seen: MissionDocV3, doc: MissionDocV3, next?:
     && (sameTurn(seen, doc) || sameTurn(seen, next))
 }
 
-/** Verifies the restored Mission identity under lock before replaying a
- * captured idle or delegated single reconciliation. */
+/** Verifies the restored Mission identity before replaying a captured idle
+ * through `handleSessionIdle`. */
 export function matchesIdleTarget(mission: MissionDocV3 | undefined, target: IdleTarget): mission is MissionDocV3 {
   const last = mission?.runs.at(-1)
   const shell = last?.status === "running" && last.shell === true

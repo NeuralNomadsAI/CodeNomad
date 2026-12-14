@@ -292,23 +292,19 @@ for (const latestOwned of [false, true] as const) {
   })
 }
 
-for (const mode of ["decided", "replaced-execution", "abort-before-decision", "abort-second-admission", "abort-during-synthetic"] as const) {
-  it(`handles admission === "ended" peer replay without duplication or dropped takeover (${mode})`, async () => {
+for (const mode of ["decided", "replaced-execution", "ended-owned", "abort-second-admission", "abort-during-synthetic"] as const) {
+  it(`handles admission === "ended" single-owner handoff without duplication or dropped owned work (${mode})`, async () => {
     let now = 1_760_000_000_000
     let target = ""
     let goalCalls = 0
     let reachedGoal = false
     let reachedSecondGoal = false
-    let enteredReconcileRead = false
     let enteredSynthetic = false
-    let readsAfterGoal = 0
     let releaseGoal!: () => void
     let releaseSecondGoal!: () => void
-    let releaseReconcile!: () => void
     let disposed = false
     const goalGate = new Promise<void>(resolve => { releaseGoal = resolve })
     const secondGoalGate = new Promise<void>(resolve => { releaseSecondGoal = resolve })
-    const reconcileGate = new Promise<void>(resolve => { releaseReconcile = resolve })
 
     const first = await createMockPluginHarness({
       autonomous: true,
@@ -320,7 +316,7 @@ for (const mode of ["decided", "replaced-execution", "abort-before-decision", "a
         if (call === 1) {
           reachedGoal = true
           await goalGate
-        } else if (call === 2 && mode === "abort-second-admission") {
+        } else if (call === 2 && (mode === "abort-second-admission" || mode === "abort-during-synthetic")) {
           reachedSecondGoal = true
           await secondGoalGate
         }
@@ -348,37 +344,38 @@ for (const mode of ["decided", "replaced-execution", "abort-before-decision", "a
       const busyAt = ++now
       first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt) }
 
-      if (mode === "abort-before-decision" || mode === "replaced-execution") {
-        const get = first.ctx.session.get
-        Object.assign(first.ctx.session, {
-          get: (input: Parameters<typeof get>[0]) => {
-            if (input.sessionID === target && reachedGoal && ++readsAfterGoal === 2) {
-              if (mode === "replaced-execution") {
-                first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt + 50), idle: DateTime.makeUnsafe(busyAt + 60) }
-                return get(input)
-              }
-              enteredReconcileRead = true
-              return Effect.promise(() => reconcileGate).pipe(Effect.andThen(() => get(input)))
-            }
-            return get(input)
-          },
-        })
-      }
-
       const initialFirstPrompts = first.prompts.filter(p => p.sessionID === target).length
       const firstIdle = Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
       await waitUntil(() => reachedGoal)
 
-      // The shared execution finishes during admission while surviving peer B records a reentrant idle.
+      // The shared execution finishes during the first admission.
       first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt), idle: DateTime.makeUnsafe(busyAt + 10) }
-      await Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: [] }))
+      if (mode === "decided" || mode === "replaced-execution" || mode === "ended-owned") {
+        await Effect.runPromise(peer.idleHooks[0]!({
+          sessionID: target,
+          background: mode === "ended-owned" ? [{ sessionID: target }] : [],
+        }))
+        if (mode === "replaced-execution") {
+          const peerGet = peer.ctx.session.get
+          let replaced = false
+          Object.assign(peer.ctx.session, {
+            get: (input: Parameters<typeof peerGet>[0]) => {
+              if (!replaced && input.sessionID === target) {
+                replaced = true
+                first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt + 50), idle: DateTime.makeUnsafe(busyAt + 60) }
+              }
+              return peerGet(input)
+            },
+          })
+        }
+      }
       releaseGoal()
 
-      if (mode === "abort-before-decision" || mode === "abort-second-admission") {
-        await waitUntil(() => mode === "abort-before-decision" ? enteredReconcileRead : reachedSecondGoal)
+      if (mode === "abort-second-admission") {
+        await waitUntil(() => reachedSecondGoal)
+        await Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: [] }))
         await first.dispose()
         disposed = true
-        releaseReconcile()
         releaseSecondGoal()
         await firstIdle
         await waitUntil(() => peer.prompts.some(p => p.sessionID === target))
@@ -389,6 +386,9 @@ for (const mode of ["decided", "replaced-execution", "abort-before-decision", "a
         assert.equal(first.prompts.filter(p => p.sessionID === target).length, initialFirstPrompts)
         assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 1)
       } else if (mode === "abort-during-synthetic") {
+        await waitUntil(() => reachedSecondGoal)
+        await Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: [] }))
+        releaseSecondGoal()
         await waitUntil(() => enteredSynthetic)
         await first.dispose()
         disposed = true
@@ -401,29 +401,184 @@ for (const mode of ["decided", "replaced-execution", "abort-before-decision", "a
       } else if (mode === "replaced-execution") {
         await firstIdle
         await setImmediate()
+        await setImmediate()
         const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
         assert.equal(saved.autonomy.pendingPrompt, "Check")
         assert.equal(saved.autonomy.turns, 0)
         assert.equal(first.prompts.filter(p => p.sessionID === target).length, initialFirstPrompts)
         assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
+      } else if (mode === "ended-owned") {
+        await firstIdle
+        await waitUntil(() => (first.storageData.get(key) as { autonomy?: { backgroundAt?: number } } | undefined)?.autonomy?.backgroundAt !== undefined)
+        await setImmediate()
+        const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+        assert.equal(saved.autonomy.pendingPrompt, "Check")
+        assert.equal(saved.autonomy.turns, 0)
+        assert.ok(saved.autonomy.backgroundAt !== undefined)
+        assert.equal(first.prompts.filter(p => p.sessionID === target).length, initialFirstPrompts)
+        assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
       } else {
         await firstIdle
+        await waitUntil(() => (first.storageData.get(key) as { autonomy?: { pendingPrompt?: string } } | undefined)?.autonomy?.pendingPrompt === undefined)
         await setImmediate()
         const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
         assert.equal(saved.autonomy.pendingPrompt, undefined)
         assert.equal(saved.autonomy.turns, 0)
-        assert.equal(first.prompts.filter(p => p.sessionID === target).length, initialFirstPrompts + 1)
-        assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
+        const totalNewPrompts = (first.prompts.filter(p => p.sessionID === target).length - initialFirstPrompts)
+          + peer.prompts.filter(p => p.sessionID === target).length
+        assert.equal(totalNewPrompts, 1)
       }
     } finally {
       releaseGoal()
       releaseSecondGoal()
-      releaseReconcile()
       await peer.dispose()
       if (!disposed) await first.dispose()
     }
   })
 }
+
+for (const owned of [false, true]) {
+  it(`settles a failed ended execution without advancing or masking error with background work (owned: ${owned})`, async () => {
+    let now = 1_760_000_000_000
+    let target = ""
+    let reachedGoal = false
+    let releaseGoal!: () => void
+    const goalGate = new Promise<void>(resolve => { releaseGoal = resolve })
+
+    const first = await createMockPluginHarness({
+      autonomous: true,
+      skipStartupReconcile: true,
+      now: () => ++now,
+      beforeGoalRead: async sid => {
+        if (sid !== target || reachedGoal) return
+        reachedGoal = true
+        await goalGate
+      },
+    })
+    const peer = await createMockPluginHarness({
+      autonomous: true,
+      skipStartupReconcile: true,
+      now: () => ++now,
+      sessions: first.sessions,
+      storageData: first.storageData,
+      goals: first.goals,
+    })
+
+    try {
+      const mission = await first.callRpc("create", { title: "Root", objective: "Work" })
+      target = mission.sessionID
+      const key = missionDocKey(projectTokenFor(mission.projectID, mission.projectCanonical), mission.id)
+      const busyAt = ++now
+      first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt) }
+
+      const initialFirstPrompts = first.prompts.filter(p => p.sessionID === target).length
+      const firstIdle = Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
+      await waitUntil(() => reachedGoal)
+
+      // The shared execution fails during admission while peer B captures an idle (with or without owned background work).
+      const session = first.sessions.get(target)!
+      session.time = { busy: DateTime.makeUnsafe(busyAt), idle: DateTime.makeUnsafe(busyAt + 10) }
+      session.outcome = "failed"
+      await Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: owned ? [{ sessionID: target }] : [] }))
+      releaseGoal()
+      await firstIdle
+
+      await waitUntil(() => (first.storageData.get(key) as { status?: string } | undefined)?.status === "paused")
+      await setImmediate()
+      const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+      assert.equal(saved.status, "paused")
+      assert.equal(saved.autonomy.phase, "error")
+      assert.equal(saved.autonomy.backgroundAt, undefined)
+      assert.equal(saved.autonomy.turns, 0)
+      assert.equal(first.prompts.filter(p => p.sessionID === target).length, initialFirstPrompts)
+      assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
+    } finally {
+      releaseGoal()
+      await peer.dispose()
+      await first.dispose()
+    }
+  })
+}
+
+it("keeps the highest observed reentrant signal even when an earlier owner scan finishes later", async () => {
+  let now = 1_760_000_000_000
+  let target = ""
+  let reachedGoal = false
+  let delayPeerScan = false
+  let peerScanPaused = false
+  let releaseGoal!: () => void
+  let releasePeerScan!: () => void
+  let disposed = false
+  const goalGate = new Promise<void>(resolve => { releaseGoal = resolve })
+  const peerScanGate = new Promise<void>(resolve => { releasePeerScan = resolve })
+
+  const first = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    now: () => ++now,
+    beforeGoalRead: async sid => {
+      if (sid !== target || reachedGoal) return
+      reachedGoal = true
+      await goalGate
+    },
+  })
+  const peer = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    now: () => ++now,
+    sessions: first.sessions,
+    storageData: first.storageData,
+    goals: first.goals,
+  })
+
+  try {
+    const mission = await first.callRpc("create", { title: "Root", objective: "Work" })
+    target = mission.sessionID
+
+    const baseScan = peer.ctx.storage.scan
+    Object.assign(peer.ctx.storage, {
+      scan: (input: Parameters<typeof baseScan>[0]) => {
+        if (delayPeerScan && !peerScanPaused) {
+          peerScanPaused = true
+          return Effect.promise(() => peerScanGate).pipe(Effect.andThen(() => baseScan(input)))
+        }
+        return baseScan(input)
+      },
+    })
+
+    const firstIdle = Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
+    await waitUntil(() => reachedGoal)
+
+    // Older signal (smaller observed, owned=true) starts first but pauses in owner lookup.
+    delayPeerScan = true
+    const olderIdle = Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: [{ sessionID: target }] }))
+    await waitUntil(() => peerScanPaused)
+
+    // Newer signal (larger observed, owned=false) arrives on A and finishes capture first.
+    await Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
+
+    // Now the older owner scan completes after the newer capture; it must not overwrite the newer signal.
+    releasePeerScan()
+    await olderIdle
+
+    await first.dispose()
+    disposed = true
+    releaseGoal()
+    await firstIdle
+
+    await waitUntil(() => peer.prompts.some(p => p.sessionID === target))
+    await setImmediate()
+    const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+    assert.equal(saved.autonomy.turns, 1)
+    assert.equal(saved.autonomy.backgroundAt, undefined)
+    assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 1)
+  } finally {
+    releasePeerScan()
+    releaseGoal()
+    await peer.dispose()
+    if (!disposed) await first.dispose()
+  }
+})
 
 for (const stage of ["capture", "replay"] as const) {
   it(`refuses reentrant peer signal from a replaced pass (${stage})`, async () => {
