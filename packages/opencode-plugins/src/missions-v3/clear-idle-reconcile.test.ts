@@ -71,7 +71,10 @@ describe("scheduled root clear and deferred idle reconciliation", () => {
         const saved = (await store.get(mission.id))!
         assert.equal(injected, true)
         assert.equal(saved.parentID, null)
-        assert.equal(saved.status, kind === "recurring" ? "idle" : "completed")
+        // An enabled one-shot rule stays enabled after its pass (runtime-schedule.ts:200),
+        // so the Mission returns to idle while the run itself is completed.
+        assert.equal(saved.status, "idle")
+        assert.equal(saved.schedules[0]!.enabled, true)
         assert.equal(saved.runs[0]!.id, runID)
         assert.equal(saved.runs[0]!.status, "completed")
         assert.equal(saved.goal?.goalID, undefined)
@@ -96,14 +99,24 @@ describe("scheduled root clear and deferred idle reconciliation", () => {
           }, sid)
 
           if (phase === "readClearGoal" || phase === "confirmClear") {
-            const targetRead = phase === "readClearGoal" ? 1 : 2
+            const targetRead = phase === "readClearGoal" ? 1 : 3
             onGoalRead = async sessionID => {
-              if (injected || sessionID !== sid || ++reads !== targetRead) return
+              if (sessionID !== sid) return
+              const count = ++reads
+              if (phase === "confirmClear" && count === 1) {
+                await runtime.handleSessionIdle(sid, 0)
+                return
+              }
+              if (injected || count !== targetRead) return
               injected = true
               await submit()
               if (phase === "readClearGoal") await runtime.handleSessionIdle(sid, 0)
             }
           } else {
+            onGoalRead = async sessionID => {
+              if (sessionID !== sid || ++reads !== 1) return
+              await runtime.handleSessionIdle(sid, 0)
+            }
             const withRetry = store.withReadRetry.bind(store)
             store.withReadRetry = (retries?: 1 | 2) => {
               const retried = withRetry(retries)
@@ -151,6 +164,7 @@ describe("scheduled root clear and deferred idle reconciliation", () => {
       try {
         const personal = manualGoal(now())
         let injected = false
+        let idleQueued = false
         if (stage === "readClearGoal") {
           onGoalRead = async sessionID => {
             if (injected || sessionID !== sid) return
@@ -159,6 +173,11 @@ describe("scheduled root clear and deferred idle reconciliation", () => {
             await runtime.handleSessionIdle(sid, 0)
           }
         } else {
+          onGoalRead = async sessionID => {
+            if (idleQueued || sessionID !== sid) return
+            idleQueued = true
+            await runtime.handleSessionIdle(sid, 0)
+          }
           const get = h.ctx.session.get
           Object.assign(h.ctx.session, {
             get: (input: Parameters<typeof get>[0]) => get(input).pipe(Effect.tap(() => Effect.sync(() => {
@@ -181,6 +200,72 @@ describe("scheduled root clear and deferred idle reconciliation", () => {
         assert.equal(saved.goal?.goalID, issued.id)
         assert.deepEqual(h.goals.get(sid), personal)
         assert.equal(h.commands.length, 1)
+      } finally { await h.dispose() }
+    })
+  }
+
+  for (const reentry of ["none", "duplicate clear", "idle during recordClear"] as const) {
+    it(`does not close a scheduled root on pre-existing time.idle during direct clear (${reentry})`, async () => {
+      let onGoalRead: ((sessionID: string) => Promise<void>) | undefined
+      const { h, sid, store, runtime, mission, now } = await setupRoot("recurring", {
+        beforeGoalRead: async sessionID => { await onGoalRead?.(sessionID) },
+      })
+      try {
+        let reads = 0
+        let injected = false
+        const get = h.ctx.session.get
+        Object.assign(h.ctx.session, {
+          get: (input: Parameters<typeof get>[0]) => {
+            if (input.sessionID === sid) reads++
+            return get(input)
+          },
+        })
+        if (reentry === "duplicate clear") {
+          onGoalRead = async sessionID => {
+            if (injected || sessionID !== sid) return
+            injected = true
+            await runtime.handleGoalChanged(sid, null)
+          }
+        } else if (reentry === "idle during recordClear") {
+          const withRetry = store.withReadRetry.bind(store)
+          store.withReadRetry = (retries?: 1 | 2) => {
+            const retried = withRetry(retries)
+            const update = retried.update.bind(retried)
+            retried.update = async (missionID, expected, mutate, mode, worker) => {
+              const updated = await update(missionID, expected, mutate, mode, worker)
+              if (!injected && missionID === mission.id && updated.status === "running" && updated.goal && !updated.goal.goalID) {
+                injected = true
+                await runtime.handleSessionIdle(sid, 0)
+              }
+              return updated
+            }
+            return retried
+          }
+        }
+
+        h.goals.set(sid, null)
+        h.sessions.get(sid)!.time = { idle: DateTime.makeUnsafe(now()) }
+        await runtime.handleGoalChanged(sid, null)
+
+        const afterClear = (await store.get(mission.id))!
+        assert.equal(afterClear.goal?.goalID, undefined)
+        if (reentry === "idle during recordClear") {
+          assert.equal(injected, true)
+          assert.equal(afterClear.status, "idle")
+          assert.equal(afterClear.runs[0]!.status, "completed")
+          assert.equal(reads, 1)
+          return
+        }
+        if (reentry === "duplicate clear") assert.equal(injected, true)
+        assert.equal(reads, 0)
+        assert.equal(afterClear.status, "running")
+        assert.equal(afterClear.runs[0]!.status, "running")
+
+        await runtime.handleSessionIdle(sid, 0)
+        const afterIdle = (await store.get(mission.id))!
+        assert.equal(reads, 1)
+        assert.equal(afterIdle.status, "idle")
+        assert.equal(afterIdle.runs[0]!.status, "completed")
       } finally { await h.dispose() }
     })
   }
