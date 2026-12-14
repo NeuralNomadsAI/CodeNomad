@@ -17,6 +17,83 @@ import { openingDispatches, type MissionStoreV3 } from "./store"
 
 type RunSafe = <A>(effect: Effect.Effect<A, unknown>, fallback: A, signal?: AbortSignal) => Promise<A>
 
+export type OpeningDispatchFact = NonNullable<ReturnType<typeof openingDispatches.get>>
+export type OpeningIdleDecision = "record" | "context"
+export type OpeningSignalDecision = "verify" | "context"
+export type OpeningIdleSample = number | false | "unavailable" | { readonly busyAt: number }
+export type OpeningIdleOutcome =
+  | { readonly kind: "unproved" }
+  | { readonly kind: "unavailable" }
+  | { readonly kind: "record"; readonly start: number }
+  | { readonly kind: "reject" }
+
+/** Extract a dated delivery proof (`message.time.created`), distinct from an undated receipt or dispatch event. */
+export function datedOpeningProof(
+  ...sources: ReadonlyArray<{ readonly created?: number } | undefined>
+): number | undefined {
+  for (const source of sources) {
+    if (source?.created !== undefined) return source.created
+  }
+  return undefined
+}
+
+/** Monotonic dispatch fence: only a dated proof earlier than `dispatch.at` can claim a pre-dispatch observation. */
+export function fencedByOpeningDispatch(
+  observed: number,
+  dispatch: Pick<OpeningDispatchFact, "at" | "monotonicAt"> | undefined,
+  provedCreated: number | undefined,
+): boolean {
+  return dispatch?.monotonicAt !== undefined && observed < dispatch.monotonicAt
+    && !(provedCreated !== undefined && dispatch.at !== undefined && provedCreated < dispatch.at)
+}
+
+/** Decide whether an opening idle verifies session activity directly or must read session context first. */
+export function decideOpeningIdleAction(input: {
+  readonly dispatchAt?: number
+  readonly confirmed: boolean
+  readonly provedCreated?: number
+}): OpeningIdleDecision {
+  return input.dispatchAt !== undefined || input.confirmed || input.provedCreated !== undefined ? "record" : "context"
+}
+
+/** Decide whether a non-idle opening signal verifies session activity directly or must read session context first. */
+export function decideOpeningSignalAction(input: {
+  readonly dispatchAt?: number
+  readonly provedCreated?: number
+}): OpeningSignalDecision {
+  return input.dispatchAt !== undefined || input.provedCreated !== undefined ? "verify" : "context"
+}
+
+/** Decide whether a verified opening idle sample records activity, stays unproved/unavailable, or rejects stale work. */
+export function decideOpeningIdleOutcome(input: {
+  readonly idleAt: number
+  readonly idleObserved: number
+  readonly sample: OpeningIdleSample
+  readonly beforeDispatch?: Pick<OpeningDispatchFact, "at" | "monotonicAt">
+  readonly afterDispatch?: Pick<OpeningDispatchFact, "at" | "monotonicAt">
+  readonly provedCreated?: number
+  readonly latestBoundary: number
+}): OpeningIdleOutcome {
+  // The owner lookup may straddle a requeue in the same millisecond.
+  // Only a dated original message can claim the earlier observation.
+  if (
+    fencedByOpeningDispatch(input.idleObserved, input.beforeDispatch, input.provedCreated)
+    || fencedByOpeningDispatch(input.idleObserved, input.afterDispatch, input.provedCreated)
+  ) {
+    return { kind: "unproved" }
+  }
+  if (input.sample === "unavailable") return { kind: "unavailable" }
+  if (input.sample === false) return { kind: "reject" }
+  if (typeof input.sample === "object") {
+    const start = input.sample.busyAt
+    if (start < input.latestBoundary || input.idleAt < start) return { kind: "reject" }
+    return { kind: "record", start }
+  }
+  const start = input.provedCreated !== undefined ? input.latestBoundary : Math.max(input.sample, input.latestBoundary)
+  if (input.idleAt < start) return { kind: "reject" }
+  return { kind: "record", start }
+}
+
 // Positive proof can outlive the Location while storage is unavailable.
 export type OpeningAck = DeliveryOwner & Pick<MissionDocV3, "pendingInstruction" | "revision"> & {
   at?: number; created?: number; idle?: OpeningIdle; waitSince?: number
@@ -261,29 +338,45 @@ export class MissionOpeningTracker {
   }
 
   private async recordOpeningIdle(doc: MissionDocV3, read: OpeningRead, idle: OpeningIdle) {
-    const dispatch = openingDispatches.get(doc.pendingInstruction!.messageID)
-    if (!read.proof && dispatch?.at === undefined && !read.confirmed && read.openingSince === undefined) return
+    const messageID = doc.pendingInstruction!.messageID
+    const initialDispatch = openingDispatches.get(messageID)
+    const initialProof = datedOpeningProof(initialDispatch, read.proof, this.openingAck(doc))
+    if (!read.proof && initialDispatch?.at === undefined && initialProof === undefined && !read.confirmed && read.openingSince === undefined) return
     const boundary = read.confirmed
       ? this.openingStart(read.confirmed)
-      : Math.max(this.openingStart(doc, undefined, read.proof?.created), read.openingSince ?? 0)
+      : Math.max(this.openingStart(doc, undefined, initialProof), read.openingSince ?? 0)
     const sample = await this.verifiedOpeningStart(doc, boundary, false, false, undefined, read)
     if (this.signal?.aborted || read.idle !== idle) return
-    const start = typeof sample === "object" ? sample.busyAt : sample
-    // The owner lookup may straddle a requeue in the same millisecond.
-    // Only a dated original message can claim the earlier observation.
-    if (dispatch?.monotonicAt !== undefined && idle.observed < dispatch.monotonicAt
-      && !(dispatch.created !== undefined && dispatch.at !== undefined && dispatch.created < dispatch.at)) {
+    const afterDispatch = openingDispatches.get(messageID)
+    const ack = this.openingAck(doc)
+    const provedCreated = datedOpeningProof(afterDispatch, read.proof, ack, initialDispatch)
+    const busyAt = typeof sample === "object" ? sample.busyAt : undefined
+    const latestBoundary = read.confirmed
+      ? this.openingStart(read.confirmed, busyAt)
+      : doc.autonomy?.sharedBusyAt !== undefined || provedCreated !== undefined
+        ? this.openingStart(doc, busyAt, provedCreated)
+        : Math.max(boundary, this.openingStart(doc, busyAt), read.openingSince ?? 0)
+    const outcome = decideOpeningIdleOutcome({
+      idleAt: idle.at,
+      idleObserved: idle.observed,
+      sample,
+      beforeDispatch: initialDispatch,
+      afterDispatch,
+      provedCreated,
+      latestBoundary,
+    })
+    if (outcome.kind === "unproved") {
       if (read.unproved && read.unproved !== idle) read.unproved.discard(false)
       read.unproved = idle
       read.idle = undefined
       return
     }
-    if (start === "unavailable") {
-      idle.start = start
+    if (outcome.kind === "unavailable") {
+      idle.start = "unavailable"
       return
     }
-    if (start !== false && idle.at >= start) {
-      idle.start = start
+    if (outcome.kind === "record") {
+      idle.start = outcome.start
       if (read.confirmed) return
       const recorded = await idle.record(idle.pausedWait).catch(() => undefined)
       if (recorded === undefined) return
@@ -291,12 +384,14 @@ export class MissionOpeningTracker {
       if (recorded) {
         // backgroundAt dates the write. Keep the actual execution start
         // until a late creation timestamp can validate that wait.
-        read.waitSince = idle.owned && typeof sample === "object" ? sample.busyAt : undefined
-        const ack = this.openingAck(doc)
-        if (ack) ack.waitSince = read.waitSince
-        if (dispatch) {
-          dispatch.background = undefined
-          dispatch.idle = true
+        read.waitSince = idle.owned && busyAt !== undefined ? busyAt : undefined
+        const currentAck = this.openingAck(doc)
+        if (currentAck) currentAck.waitSince = read.waitSince
+        const liveDispatch = openingDispatches.get(messageID)
+        const latestProof = datedOpeningProof(liveDispatch, read.proof, currentAck, afterDispatch, initialDispatch)
+        if (liveDispatch && !fencedByOpeningDispatch(idle.observed, liveDispatch, latestProof)) {
+          liveDispatch.background = undefined
+          liveDispatch.idle = true
         }
       }
       if (read.idle === idle) {
@@ -364,7 +459,8 @@ export class MissionOpeningTracker {
     // A hook can even precede the initial context check. Until dispatch,
     // only a message already in the session can own that execution.
     const saved = doc.pendingInstruction
-    const dispatch = saved && openingDispatches.get(saved.messageID)
+    const initialDispatch = saved ? openingDispatches.get(saved.messageID) : undefined
+    let dispatch = initialDispatch
     let start = this.openingStart(doc)
     if (saved) {
       // Execution events and background work belong to the session even
@@ -391,9 +487,11 @@ export class MissionOpeningTracker {
             // Relay any authorized hook that joined our reservation while we waited.
             if (reserved?.idle && !reserved.result && reserved.checks === 1) {
               const read = reserved
+              dispatch = openingDispatches.get(saved.messageID)
               ack = this.openingAck(doc)
               const relayed = !!ack || doc.acknowledgedOpeningID === saved.messageID
-              if (relayed) read.proof = { created: read.proof?.created ?? ack?.created }
+              const relayedProof = datedOpeningProof(dispatch, read.proof, ack, initialDispatch)
+              if (relayed || relayedProof !== undefined) read.proof = { created: relayedProof }
               if (!this.signal?.aborted) {
                 if (ack?.idle) {
                   if (!read.idle || ack.idle.observed > read.idle.observed) read.idle = ack.idle
@@ -401,7 +499,11 @@ export class MissionOpeningTracker {
                 }
                 read.recorded = false
                 try {
-                  if (relayed && read.proof?.created !== undefined) await this.recordOpeningIdles(doc, read)
+                  if (decideOpeningIdleAction({
+                    dispatchAt: dispatch?.at,
+                    confirmed: Boolean(read.confirmed),
+                    provedCreated: read.proof?.created,
+                  }) === "record") await this.recordOpeningIdles(doc, read)
                   else await this.openingMessage(doc, saved)
                 } finally {
                   reserved = undefined
@@ -413,9 +515,10 @@ export class MissionOpeningTracker {
             return false
           }
           if (this.sameOpeningTurn(doc, owner.current)) doc = owner.current
+          dispatch = openingDispatches.get(saved.messageID)
           ack = this.openingAck(doc)
           recognized = !!ack || doc.acknowledgedOpeningID === saved.messageID
-          start = this.openingStart(doc)
+          start = this.openingStart(doc, undefined, datedOpeningProof(dispatch, undefined, ack, initialDispatch))
         }
         if (idle) {
           // A native read can await this hook in another Location. Register
@@ -430,7 +533,8 @@ export class MissionOpeningTracker {
             }
             ack.idle = undefined
           }
-          if (recognized) read.proof = { created: read.proof?.created ?? ack?.created }
+          const idleProof = datedOpeningProof(dispatch, read.proof, ack, initialDispatch)
+          if (recognized || idleProof !== undefined) read.proof = { created: idleProof }
           const otherChecks = (read.checks ?? 0) - (reserved === read ? 1 : 0)
           const joining = Boolean(read.result || read.verifying || otherChecks > 0 || (reserved !== read && read.idle))
           if (read.unproved && candidate.observed < read.unproved.observed) return false
@@ -451,7 +555,11 @@ export class MissionOpeningTracker {
           }
           let unresolved = false
           try {
-            if (dispatch?.at !== undefined || read.confirmed || (recognized && read.proof?.created !== undefined)) await this.recordOpeningIdles(doc, read)
+            if (decideOpeningIdleAction({
+              dispatchAt: dispatch?.at,
+              confirmed: Boolean(read.confirmed),
+              provedCreated: read.proof?.created,
+            }) === "record") await this.recordOpeningIdles(doc, read)
             else await this.openingMessage(doc, saved)
           } finally {
             unresolved = Boolean(read.idle)
@@ -464,10 +572,11 @@ export class MissionOpeningTracker {
           if (!read.restoring && read.proof && (candidate !== idle || unresolved || !read.recorded)) return "confirm" as const
           return read.recorded ? "recorded" as const : false
         }
-        if (dispatch?.at === undefined && ack?.created === undefined) {
+        const signalProof = datedOpeningProof(dispatch, undefined, ack, initialDispatch)
+        if (decideOpeningSignalAction({ dispatchAt: dispatch?.at, provedCreated: signalProof }) === "context") {
           const message = await this.openingMessage(doc, saved)
           if (message && message !== "unavailable") start = this.openingStart(doc, undefined, message.created)
-          else if (!recognized) return false
+          else if (!recognized && !openingDispatches.get(saved.messageID)?.confirmed) return false
         }
       } finally {
         if (reserved) this.finishOpeningCheck(key, reserved, doc)
