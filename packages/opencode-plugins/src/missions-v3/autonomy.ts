@@ -468,13 +468,13 @@ export class MissionAutonomy {
 
   // The prompt can await this hook during Resume. Merge just the wait
   // state under the project lock, without starting a turn before delivery.
-  async recordOpeningBackground(doc: MissionDocV3, background: boolean, pausedWait?: number) {
+  async recordOpeningBackground(doc: MissionDocV3, background: boolean, pausedWait?: number, owner?: DeliveryOwner) {
     const instruction = doc.pendingInstruction
     // A concurrent write may have installed a wait since the hook's snapshot.
     if (!instruction) return doc
     let recorded = false
     const updated = await this.store.update(doc.id, undefined, cur => {
-      if (!this.native.sameOpeningTurn(doc, cur, pausedWait)) return cur
+      if (!this.native.sameOpeningTurn(doc, cur, pausedWait, owner)) return cur
       const backgroundAt = background ? renewedBackgroundAt(cur.autonomy!, this.now()) : undefined
       recorded = true
       return { ...cur, autonomy: { ...cur.autonomy!, backgroundAt } }

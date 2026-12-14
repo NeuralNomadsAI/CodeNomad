@@ -130,6 +130,8 @@ export function retainOpeningProof(input: {
   openingStart: (doc: MissionDocV3, busyAt?: number, created?: number) => number
 }) {
   const { projectToken, doc, saved, read, initialAck, poppedIdle, owner, interrupted, openingStart } = input
+  const hadRetain = Boolean(read?.retainIdle)
+  if (read) read.retainIdle = undefined
   if (!doc.autonomy) return
   const dispatch = openingDispatches.get(saved.messageID)
   const currentAck = readOpeningAck(projectToken, doc) ?? initialAck
@@ -147,8 +149,10 @@ export function retainOpeningProof(input: {
     setWaitSince: Boolean(read && (read.waitSince !== undefined || read.recorded)),
     background,
   })
-  if (poppedIdle && read?.idle === poppedIdle) {
-    read.retainIdle = idle => writeOpeningAck(projectToken, doc, { at: dispatchAt, created, idle, owner })
+  if (read?.idle && (poppedIdle || hadRetain)) {
+    read.retainIdle = idle => {
+      if (readOpeningAck(projectToken, doc)) writeOpeningAck(projectToken, doc, { at: dispatchAt, created, idle, owner })
+    }
   }
 }
 

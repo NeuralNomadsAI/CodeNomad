@@ -181,20 +181,23 @@ export class MissionOpeningTracker {
 
   matchesOpeningCompletion(
     before: MissionDocV3, current: MissionDocV3, busyAt?: number,
-    options: { owned?: boolean; wait?: number; allowCleared?: boolean } = { wait: before.autonomy?.backgroundAt },
+    options: { owned?: boolean; wait?: number; allowCleared?: boolean; pausedWait?: number; owner?: DeliveryOwner } = { wait: before.autonomy?.backgroundAt },
   ) {
     const state = current.autonomy
     const waitMatches = options.owned
       || state?.backgroundAt === options.wait
       || (options.allowCleared && state?.backgroundAt === undefined)
+    const sameOwner = options.owner ? sameDeliveryOwner(current, options.owner) : this.sessions.sameCoordinator(before, current)
     return !!before.pendingInstruction && !current.pendingInstruction && current.status === "running"
-      && this.sessions.sameCoordinator(before, current) && activeRun(current)?.id === before.pendingInstruction.runID
+      && sameOwner && activeRun(current)?.id === before.pendingInstruction.runID
       && (state?.phase === "working" || state?.phase === "children") && state.turns === before.autonomy?.turns
       && waitMatches
       && busyAt !== undefined && busyAt >= this.openingStart(current)
       // Resume keeps the original execution. Fence only a boundary that
       // actually moved while this hook was checking its session.
-      && (state.since === before.autonomy.since || busyAt >= state.since)
+      && (state.since === before.autonomy.since || busyAt >= state.since
+        || (options.pausedWait !== undefined && state.backgroundAt === options.pausedWait
+          && current.acknowledgedOpeningID === before.pendingInstruction.messageID))
   }
 
   async openingMessage(doc: MissionDocV3, saved: NonNullable<MissionDocV3["pendingInstruction"]>, attested?: DeliveryOwner) {
@@ -209,7 +212,7 @@ export class MissionOpeningTracker {
       // the session. Publish the original boundary before confirmation.
       if (read.restoring && read.proof && doc.autonomy) {
         this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
-        if (read.proof.created !== undefined && attested) this.rememberOpening(doc, undefined, read.proof.created, undefined, attested)
+        if (attested) this.rememberOpening(doc, undefined, read.proof.created, undefined, attested)
       }
       return read.result
     }
@@ -251,7 +254,7 @@ export class MissionOpeningTracker {
       if (doc.autonomy) {
         if (read.restoring) {
           this.recognizeOpening(saved.messageID, proof.created, ack?.at)
-          if (proof.created !== undefined && attested) this.rememberOpening(doc, undefined, proof.created, undefined, attested)
+          if (attested) this.rememberOpening(doc, undefined, proof.created, undefined, attested)
         } else this.rememberOpening(doc, undefined, proof.created, undefined, attested)
       }
       if (read.unproved) {
@@ -425,6 +428,7 @@ export class MissionOpeningTracker {
       // while an ancestor blocks the next wake.
       const key = openingReadKey(this.store.projectToken, doc.id, saved)
       let ack = this.openingAck(doc)
+      if (idle?.owner) preserveInherited(idle.owner, dispatch?.inherited ?? ack?.inherited)
       let recognized = !!ack || doc.acknowledgedOpeningID === saved.messageID
       let reserved: OpeningRead | undefined
       try {
@@ -469,14 +473,16 @@ export class MissionOpeningTracker {
             }
             return false
           }
-          const ackOwner = ack ? { ...deliveryOwner(doc), inherited: ack.inherited } : undefined
+          const ackOwner = ack ? { ...deliveryOwner(doc), inherited: ack.inherited } : idle?.owner
           if (this.sameOpeningTurn(doc, owner.current, undefined, ackOwner)) {
             doc = owner.current
             attested = deliveryOwner(owner.current)
             preserveInherited(attested, owner.inherited)
+            if (idle?.owner) preserveInherited(idle.owner, owner.inherited)
           }
           dispatch = openingDispatches.get(saved.messageID)
           ack = this.openingAck(doc)
+          if (idle?.owner) preserveInherited(idle.owner, dispatch?.inherited ?? ack?.inherited)
           recognized = !!ack || doc.acknowledgedOpeningID === saved.messageID
           start = this.openingStart(doc, undefined, dispatch?.created ?? ack?.created ?? initialDispatch?.created)
         }
@@ -595,9 +601,10 @@ export class MissionOpeningTracker {
         !fencedByOpeningDispatch(read.idle.observed, dispatch, provedAt) &&
         (read.idle.owned || doc.autonomy?.backgroundAt !== undefined || dispatch.background)) {
         const owner = await this.store.assertCoordinator(doc).catch(() => undefined)
-        if (!owner || this.signal?.aborted || !this.sameOpeningTurn(doc, owner.current, undefined, attested)) return false
+        if (!owner || this.signal?.aborted || !this.sameOpeningTurn(doc, owner.current, undefined, attested ?? read.idle.owner)) return false
         attested = deliveryOwner(owner.current)
         preserveInherited(attested, owner.inherited)
+        if (read.idle.owner) preserveInherited(read.idle.owner, owner.inherited)
         if (read.idle !== verifying) return false
         const target = openingDispatches.get(saved.messageID)
         const targetProof = target?.created ?? current?.proof?.created ?? this.openingAck(doc)?.created ?? provedAt
@@ -609,6 +616,16 @@ export class MissionOpeningTracker {
       if (current?.result || current?.proof || current?.confirmed) return false
       const message = await this.openingMessage(doc, saved, attested)
       if (message === "unavailable") return "unavailable" as const
+      const existingAck = this.openingAck(doc)
+      if (message && !attested && doc.autonomy && !this.signal?.aborted
+        && (!existingAck || (message.created !== undefined && existingAck.created === undefined))) {
+        const owner = await this.store.assertCoordinator(doc).catch(() => undefined)
+        if (owner && !this.signal?.aborted && this.sameOpeningTurn(doc, owner.current, undefined, existingAck)) {
+          const verified = deliveryOwner(owner.current)
+          preserveInherited(verified, owner.inherited)
+          this.rememberOpening(owner.current, undefined, message.created, undefined, verified)
+        }
+      }
       if (message?.created === undefined || this.signal?.aborted) return false
       const original = this.openingStart(doc, undefined, message.created)
       if (activity < original) return false
