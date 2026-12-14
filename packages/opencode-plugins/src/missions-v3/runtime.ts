@@ -1,121 +1,55 @@
-import { isDeepStrictEqual } from "node:util"
 import type { Plugin } from "@opencode/plugin/effect"
 import type { Goal } from "@opencode/schema/goal"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
-import { MissionAutonomy, activeRun, coordinatorView, newPass, openingInstruction, pendingText, withPendingUsage } from "./autonomy"
-import {
-  canCheckChildWake, matchesChildWait, pauseForChildren, pendingChildRepair, reserveChildWait, sameChildWake, wakeForChildren,
-} from "./child-wait"
+import { MissionAutonomy, activeRun, coordinatorView, newPass, openingInstruction, pendingText } from "./autonomy"
+import { canCheckChildWake, matchesChildWait, pendingChildRepair } from "./child-wait"
 import type { EventEvaluatorDeps } from "./events"
-import { beforeArming, matchesArming } from "./goal-observation"
+import { beforeArming } from "./goal-observation"
 import { IdlePublication } from "./idle-publication"
 import { cleanupManagedSessions } from "./managed-sessions"
 import { movingCalendar, withRegistrationMove } from "./registration-batches"
 import {
-  assertProfilesFit, assertSchedulesFit, isRestartResumable, isRunningShellPass,
-  MISSION_SESSION_PERMISSIONS, MissionNativeBridge, buildOpeningPrompt, coordinatorMarkerID, defaultRunShell, executionCreateFields,
-  formatUpwardNotice, mapMissionStatusToNodeStatus, mapReportToNodeStatus, matchesRegistrationName,
-  firstLaunchStatus, lastPassOutcome, newScheduleGeneration, reactivatedSchedules, stripScheduleServerFields, type ArmGoalResult, type DueCaller, type MissionScheduleInput,
+  MissionCrudHandler, ownsParentPublication,
+  type CreateMissionInput, type ReportMissionInput, type TaskManageInput, type UpdateMissionInput,
+} from "./runtime-crud"
+import {
+  isRestartResumable, isRunningShellPass, MISSION_SESSION_PERMISSIONS, MissionNativeBridge,
+  buildOpeningPrompt, defaultRunShell, executionCreateFields, firstLaunchStatus, lastPassOutcome,
+  mapMissionStatusToNodeStatus, reactivatedSchedules, type ArmGoalResult, type DueCaller,
 } from "./runtime-helpers"
-import {
-  assertAvailable, assertControlReady, assertNoPendingStop, assertNotPausing, childInterrupts, childWaitChanged,
-  deferForTree, pendingResume,
-  lifecycleBusy, withGoalControl, withInstructionLock, withMissionDeletion, withMissionLifecycleLock,
-  withMissionTreeChange, withMissionTreeControl, type InstructionResult, type TreeReplay,
-} from "./runtime-locks"
-import { getPlaybook } from "./playbooks"
 import { MissionIdleHandler } from "./runtime-idle"
+import {
+  assertControlReady, assertNoPendingStop, childWaitChanged, deferForTree, withGoalControl,
+  withMissionDeletion, withMissionLifecycleLock, withMissionTreeControl, type TreeReplay,
+} from "./runtime-locks"
 import { pauseMissionTree } from "./runtime-pause"
+import { DEFAULT_RECONCILE_UNAVAILABLE_RETRIES, MissionReconciler } from "./runtime-reconcile"
 import {
-  DEFAULT_RECONCILE_RETRY_DELAY_MS, DEFAULT_RECONCILE_UNAVAILABLE_RETRIES, MissionReconciler, sleepWithSignal,
-  type Reconciliation, type ReleasedPass,
-} from "./runtime-reconcile"
-import { stopMissionTree } from "./runtime-stop"
-import {
-  deliverLaunch, isShellPass, launchBudgetSpent, nextPassPlan,
-  releaseDeferredTick, runScheduleTick, settleUndeliveredLaunch,
+  deliverLaunch, isShellPass, launchBudgetSpent, nextPassPlan, runScheduleTick,
   type ScheduleTickCaller, type ScheduleTickContext, type ScheduleTickResult,
 } from "./runtime-schedule"
+import { stopMissionTree } from "./runtime-stop"
+import { MissionWakeCoordinator } from "./runtime-wake"
 import {
-  MISSION_OBJECTIVE_MAX, MISSION_SUMMARY_MAX, MISSION_TITLE_MAX, MISSION_V3_VERSION,
-  beforeFirstPass, isTerminalMissionStatus, lastAdmittedRun, makeId, matchesDeferredTick, ownedByProject, passID, tickRuleKey, trimText,
-  type MissionControlAction, type MissionDocV3, type MissionExecutionV3, type MissionNodeStatus, type MissionNodeV3,
-  type MissionProfilesV3,
-  type MissionReportOutcome, type MissionReportV3, type MissionRunV3, type MissionScheduleV3,
-  type MissionStatus, type MissionTemplateId, type MissionTreeRollup,
+  MISSION_V3_VERSION, beforeFirstPass, lastAdmittedRun, makeId, ownedByProject, passID, trimText,
+  type MissionControlAction, type MissionDocV3, type MissionExecutionV3, type MissionNodeStatus,
+  type MissionReportV3, type MissionStatus, type MissionTreeRollup,
 } from "./schema"
-import {
-  MissionStoreError, MissionStoreV3, allowsChildAdmission, assertChildAdmission, findOwnerInDocs,
-  releasedWork, reportOrder, requireRevision, suspendedCalendar, uniqueSubMissionNodeKey, unlinkChild,
-} from "./store"
+import { MissionStoreError, MissionStoreV3, allowsChildAdmission, releasedWork, requireRevision, unlinkChild } from "./store"
 
 export {
   MISSION_CONTEXT_MAX_BYTES, MISSION_GOAL_RESTART_REASON, MISSION_MAX_RESTART_RESUMES,
   MISSION_SESSION_PERMISSIONS, MISSION_TICK_CODE, buildGoalObjective,
 } from "./runtime-helpers"
+export type { CreateMissionInput, ReportMissionInput, TaskManageInput, UpdateMissionInput } from "./runtime-crud"
 export type { ScheduleTickResult } from "./runtime-schedule"
 
 export interface MissionChangedEvent {
   readonly missionID: string
   readonly rootID: string
   readonly revision: number
-}
-
-export interface CreateMissionInput {
-  readonly tokenBudget?: number
-  readonly parentID?: string | null
-  readonly title: string
-  readonly objective: string
-  readonly notes?: string
-  readonly template?: MissionTemplateId
-  readonly schedules?: readonly (MissionScheduleV3 | MissionScheduleInput)[]
-  readonly profiles?: MissionProfilesV3
-  readonly sessionID?: string
-  readonly start?: boolean
-  readonly autoReport?: boolean
-}
-
-export interface UpdateMissionInput {
-  readonly scheduleEnabled?: boolean
-  readonly missionID: string
-  readonly expectedRevision?: number
-  readonly parentID?: string | null
-  readonly title?: string
-  readonly objective?: string
-  readonly notes?: string
-  readonly template?: MissionTemplateId
-  readonly schedules?: readonly (MissionScheduleV3 | MissionScheduleInput)[]
-  readonly profiles?: MissionProfilesV3
-}
-
-export interface TaskManageInput {
-  readonly missionID: string
-  readonly action: "create" | "update" | "interrupt"
-  readonly key: string
-  readonly title?: string
-  readonly brief?: string
-  readonly role?: string
-  readonly blockedBy?: readonly string[]
-  readonly status?: MissionNodeStatus
-  readonly sessionID?: string
-  readonly summary?: string
-}
-
-export interface ReportMissionInput {
-  readonly callerSessionID: string
-  readonly waitForChildren?: boolean
-  readonly workerTaskID?: string
-  readonly workerOrder?: number
-  readonly missionID?: string
-  readonly taskKey?: string
-  readonly outcome: MissionReportOutcome
-  readonly summary: string
-  readonly evidence?: readonly string[]
-  readonly next?: readonly string[]
-  /** The role's structured deliverable (its playbook report contract). */
-  readonly artifact?: unknown
 }
 
 export interface MissionRuntimeOptions {
@@ -134,26 +68,9 @@ export interface ReconcileStartupOptions {
   readonly maxUnavailableRetries?: number
 }
 
-
-interface ReportTarget {
-  id: string
-  waitRevision?: number
-  runID?: string
-  coordinator?: string
-  task?: { id: string; sessionID?: string; order: number | "evidence" }
-}
-
-/** Only publish the initiating operation while it still owns the parent link.
- * A replayed report can change that link without ending the pass (blocked). */
-function ownsParentPublication(before: MissionDocV3, after: MissionDocV3) {
-  return after.status === "running" && after.sessionID === before.sessionID && passID(after) === passID(before)
-    && before.coordinatorReportID === after.coordinatorReportID
-}
-
 function awaitedChildren(doc: MissionDocV3) {
   return doc.status === "running" && doc.autonomy?.phase === "children" ? doc.autonomy.waiting : undefined
 }
-
 
 export class MissionRuntimeV3 {
   readonly autonomy: MissionAutonomy
@@ -164,9 +81,10 @@ export class MissionRuntimeV3 {
   private readonly signal?: AbortSignal
   private readonly armedInThisProcess = new Set<string>()
   private readonly deliveryParents = new Map<string, string>()
-  private readonly wakeRetries = new Map<string, MissionDocV3["goal"]>()
   private readonly reconciler: MissionReconciler
   private readonly idleHandler: MissionIdleHandler
+  private readonly wake: MissionWakeCoordinator
+  private readonly crud: MissionCrudHandler
 
   constructor(
     private readonly ctx: Plugin.Context,
@@ -207,10 +125,10 @@ export class MissionRuntimeV3 {
       ensureCalendarCoordinator: (doc, status) => this.ensureCalendarCoordinator(doc, status),
       reconcileCalendarLink: (before, child) => this.reconcileCalendarLink(before, child),
       syncParentNode: (child, ts, opts) => this.syncParentNode(child, ts, opts),
-      recheckInstruction: (doc, trigger) => this.recheckInstruction(doc, trigger),
-      recheckDeferredTicks: (doc, opts) => this.recheckDeferredTicks(doc, opts),
-      recheckReleasedPass: (doc, restart) => this.recheckReleasedPass(doc, restart),
-      recheckAutonomousParent: parentID => this.recheckAutonomousParent(parentID),
+      recheckInstruction: (doc, trigger) => this.wake.recheckInstruction(doc, trigger),
+      recheckDeferredTicks: (doc, opts) => this.wake.recheckDeferredTicks(doc, opts),
+      recheckReleasedPass: (doc, restart) => this.wake.recheckReleasedPass(doc, restart),
+      recheckAutonomousParent: parentID => this.wake.recheckAutonomousParent(parentID),
       controlMission: (id, action, opts) => this.controlMission(id, action, opts),
     })
     this.idleHandler = new MissionIdleHandler({
@@ -221,8 +139,44 @@ export class MissionRuntimeV3 {
       idlePublication: this.idlePublication,
       now: this.now,
       isAborted: () => this.isAborted(),
-      recheckInstruction: (doc, trigger) => this.recheckInstruction(doc, trigger),
+      recheckInstruction: (doc, trigger) => this.wake.recheckInstruction(doc, trigger),
     }, this.reconciler)
+    this.wake = new MissionWakeCoordinator({
+      store: this.store,
+      native: this.native,
+      autonomy: this.autonomy,
+      reconciler: this.reconciler,
+      deliveryParents: this.deliveryParents,
+      signal: this.signal,
+      now: this.now,
+      get passContext() { return runtime.passContext },
+      isAborted: () => this.isAborted(),
+      emit: (doc, before) => this.emit(doc, before),
+      syncParentNode: (child, ts, opts) => this.syncParentNode(child, ts, opts),
+      scheduleContext: scheduleID => this.scheduleContext(scheduleID),
+    })
+    this.crud = new MissionCrudHandler({
+      ctx: this.ctx,
+      store: this.store,
+      native: this.native,
+      autonomy: this.autonomy,
+      wake: this.wake,
+      armedInThisProcess: this.armedInThisProcess,
+      driver: this.options.driver,
+      now: this.now,
+      get passContext() { return runtime.passContext },
+      isAborted: () => this.isAborted(),
+      emit: (doc, before) => this.emit(doc, before),
+      createMissionSession: (id, rootID, parentID, title, directory, execution) =>
+        this.createMissionSession(id, rootID, parentID, title, directory, execution),
+      resolveCalendarCoordinator: (doc, previous) => this.resolveCalendarCoordinator(doc, previous),
+      reconcileCalendarLink: (before, child) => this.reconcileCalendarLink(before, child),
+      syncParentNode: (child, ts, opts) => this.syncParentNode(child, ts, opts),
+      updateParentNode: (child, ts, change, replay, store, passSummary) =>
+        this.updateParentNode(child, ts, change, replay, store, passSummary),
+      deliverOpening: launch => this.deliverOpening(launch),
+      controlMission: (id, action, opts) => this.controlMission(id, action, opts),
+    })
   }
 
   private isAborted(): boolean {
@@ -239,7 +193,7 @@ export class MissionRuntimeV3 {
     if (opening && doc.autonomy && !doc.pendingInstruction && allowsChildAdmission(doc)
       && doc.sessionID === opening.sessionID && passID(doc) === opening.runID
       && doc.nodes.some(n => n.kind === "mission")) {
-      void this.reconciler.retryReconciliation(() => this.recheckOpeningChildren(doc)).catch(() => undefined)
+      void this.reconciler.retryReconciliation(() => this.wake.recheckOpeningChildren(doc)).catch(() => undefined)
     }
     this.options.onChanged?.({ missionID: doc.id, rootID: doc.rootID, revision: doc.revision })
   }
@@ -389,12 +343,12 @@ export class MissionRuntimeV3 {
     if (parent?.autonomy && child.status !== "running") {
       // An inline availability check already owns the parent's decision.
       // Only a deferred check needs to queue another wake after publication.
-      if (!options.inline) await this.checkAutonomousParent(parent)
+      if (!options.inline) await this.wake.checkAutonomousParent(parent)
     } else if (settled && parent?.goal?.childResult === child.id) {
-      void this.wakeParent(parent).catch(() => undefined)
+      void this.wake.wakeParent(parent).catch(() => undefined)
     } else if (parent && (child.status === "paused" || child.status === "stopped")) {
       // A retried control may be publishing an already committed departure.
-      this.recheckChildWait(parent)
+      this.wake.recheckChildWait(parent)
     }
   }
 
@@ -435,116 +389,8 @@ export class MissionRuntimeV3 {
     return updated
   }
 
-  async createMission(input: CreateMissionInput): Promise<MissionDocV3> {
-    const ts = this.now()
-    const parentID = input.parentID ?? null
-    const parent = parentID ? await this.store.get(parentID) : undefined
-    if (parentID && !parent) throw new MissionStoreError("not-found", `Parent mission ${parentID} not found`)
-    if (parent) assertNoPendingStop(parent)
-    assertProfilesFit(input.profiles, input.template ?? "custom")
-    assertSchedulesFit(input.schedules)
-    if (input.tokenBudget !== undefined && (input.sessionID || !Number.isSafeInteger(input.tokenBudget) || input.tokenBudget <= 0)) {
-      throw new MissionStoreError("invalid", "Expected a positive token budget")
-    }
-    let adoptedMarkerID: string | undefined
-    if (input.sessionID !== undefined) {
-      if (!input.sessionID.trim()) {
-        throw new MissionStoreError("invalid", "Session ID cannot be empty")
-      }
-      // The Mission switches its coordinator's agent and model: only this project's conversations can be adopted.
-      const info = await this.native.runSafe(
-        this.ctx.session.get({ sessionID: Session.ID.make(input.sessionID) }).pipe(Effect.map(v => v as Session.Info | undefined)), undefined)
-      if (!info || info.id !== input.sessionID || !ownedByProject(info.projectID, info.location?.directory, this.store.projectID, this.store.projectCanonical)) {
-        throw new MissionStoreError("invalid", `Session ${input.sessionID} is not a conversation of this project`)
-      }
-      // A coordinator must be a root conversation: a subagent conversation could not delegate its tasks.
-      if (info.parentID) throw new MissionStoreError("invalid", `Session ${input.sessionID} is a subagent conversation`)
-      const existingOwner = await this.store.findOwnerBySessionID(input.sessionID)
-      if (existingOwner) {
-        throw new MissionStoreError(
-          "conflict",
-          existingOwner.node
-            ? `Session ${input.sessionID} is already owned by ${existingOwner.node.kind} ${existingOwner.node.key} in mission ${existingOwner.mission.id}`
-            : `Session ${input.sessionID} is already owned by mission ${existingOwner.mission.id}`,
-        )
-      }
-      const marker = info.metadata?.["codenomad.mission"]
-      if (marker !== undefined) {
-        adoptedMarkerID = coordinatorMarkerID(marker)
-        if (!adoptedMarkerID) throw new MissionStoreError("conflict", "Invalid Mission coordinator marker")
-      }
-    }
-
-    const id = makeId("msn")
-    const rootID = parent ? parent.rootID : id
-    const title = trimText(input.title, MISSION_TITLE_MAX)
-    const objective = trimText(input.objective, MISSION_OBJECTIVE_MAX)
-    const schedules: MissionScheduleV3[] = (input.schedules ?? []).map(item => {
-      const clean = stripScheduleServerFields(item)
-      return { ...clean, id: clean.id || makeId("sch") }
-    })
-    const hasSchedules = schedules.some(s => s.enabled)
-    const shouldStart = input.start ?? !hasSchedules
-    const initialStatus: MissionStatus = shouldStart ? "running" : hasSchedules ? "idle" : "draft"
-    if (parent && initialStatus !== "draft") assertChildAdmission(parent)
-
-    const sessionID = input.sessionID
-      ?? await this.createMissionSession(id, rootID, parentID, title, undefined, input.profiles?.coordinator)
-
-    const runs: MissionRunV3[] = shouldStart
-      ? [{ id: makeId("run"), trigger: parent ? "parent" : "manual", status: "running", startedAt: ts }]
-      : []
-
-    const created = await this.native.withLaunchLock(id, async begin => {
-      let doc = await withMissionTreeChange(this.store, id, parentID, async () => {
-        const child = await this.store.create({
-          version: MISSION_V3_VERSION, id, projectID: this.store.projectID, projectCanonical: this.store.projectCanonical,
-          parentID, rootID, title, objective, ...(input.notes ? { notes: input.notes } : {}),
-          template: input.template ?? "custom", status: initialStatus, sessionID, adoptedMarkerID,
-          ...(input.profiles ? { profiles: input.profiles } : {}),
-          ...(!input.sessionID && this.options.driver !== "native" ? { autonomy: begin(runs[0]?.id, ts, input.tokenBudget) } : {}),
-          autoReport: input.autoReport ?? (parentID !== null),
-          nodes: [], schedules, runs, reports: [], revision: 1, createdAt: ts, updatedAt: ts,
-        }).catch(async error => {
-          if (error instanceof MissionStoreError) throw error
-          const saved = await this.store.get(id)
-          if (saved?.sessionID === sessionID && saved.parentID === parentID) return saved
-          throw error
-        })
-        if (parent) {
-          const linked = await this.store.update(parent.id, undefined, cur => ({
-            ...cur,
-            nodes: [...cur.nodes, {
-              id: makeId("nod"), key: uniqueSubMissionNodeKey(cur.nodes, id), kind: "mission", title,
-              brief: trimText(objective, 240), status: mapMissionStatusToNodeStatus(initialStatus), blockedBy: [],
-              childMissionID: id, sessionID, createdAt: ts, updatedAt: ts,
-            }],
-          })).catch(async error => {
-            // A rejected write may already have landed. Never undo a confirmed attachment.
-            const saved = await this.store.get(parent.id)
-            if (saved?.nodes.some(n => n.kind === "mission" && n.childMissionID === id)) return saved
-            await this.store.remove(id)
-            throw error
-          })
-          this.emit(linked)
-        }
-        return child
-      }).catch(async error => {
-        if (!input.sessionID && !await this.store.get(id)) await this.native.removeSession(sessionID)
-        throw error
-      })
-
-      // This Mission ID has just been allocated: it cannot own any prior registrations.
-      doc = await this.native.syncAutomations(doc, [])
-      if (doc.status !== initialStatus || (doc.parentID && firstLaunchStatus(doc) === "failed")) {
-        await this.syncParentNode(doc, this.now())
-      }
-      const launch = shouldStart ? await this.native.armGoal(doc) : { mission: doc, armed: false, changed: false }
-      if (launch.armed && launch.mission.status === "running") this.armedInThisProcess.add(doc.id)
-      this.emit(launch.mission)
-      return launch
-    })
-    return shouldStart ? this.deliverOpening(created) : created.mission
+  createMission(input: CreateMissionInput): Promise<MissionDocV3> {
+    return this.crud.createMission(input)
   }
 
   private async deliverOpening(launch: ArmGoalResult): Promise<MissionDocV3> {
@@ -555,801 +401,24 @@ export class MissionRuntimeV3 {
     return (await this.store.get(started.id)) ?? started
   }
 
-  async updateMission(input: UpdateMissionInput): Promise<MissionDocV3> {
-    return withMissionLifecycleLock(this.store.projectToken, input.missionID, async () => {
-      const edit = (cur: MissionDocV3): MissionDocV3 => {
-        if (input.profiles !== undefined || input.template !== undefined) {
-          assertProfilesFit(input.profiles ?? cur.profiles, input.template ?? cur.template)
-        }
-        assertSchedulesFit(input.schedules)
-        let schedules = cur.schedules
-        if (input.schedules !== undefined) {
-          const prevById = new Map(cur.schedules.map(s => [s.id, s]))
-          schedules = input.schedules.map(raw => {
-            const clean = stripScheduleServerFields(raw)
-            const id = clean.id || makeId("sch")
-            const prev = prevById.get(id)
-            if (!prev) return { ...clean, id, generation: newScheduleGeneration() }
-            const conditionsChanged = JSON.stringify(prev.conditions ?? []) !== JSON.stringify(clean.conditions ?? [])
-            const triggerChanged = !isDeepStrictEqual(prev.trigger, clean.trigger)
-            const retained = !triggerChanged && matchesRegistrationName(prev, clean.name) && prev.enabled === clean.enabled
-            const newOneShot = clean.trigger.type === "at" && triggerChanged
-            return {
-              ...clean,
-              id,
-              generation: retained ? prev.generation : newScheduleGeneration(),
-              ...(retained && prev.automationID ? { automationID: prev.automationID } : {}),
-              ...(!triggerChanged && prev.oneShotDueAt !== undefined ? { oneShotDueAt: prev.oneShotDueAt } : {}),
-              ...(!conditionsChanged && prev.checkpoints ? { checkpoints: prev.checkpoints } : {}),
-              ...(!newOneShot && prev.lastTickAt !== undefined ? { lastTickAt: prev.lastTickAt } : {}),
-              ...(!newOneShot && prev.lastRunID !== undefined ? { lastRunID: prev.lastRunID } : {}),
-              ...(!newOneShot && prev.lastOutcome !== undefined ? { lastOutcome: prev.lastOutcome } : {}),
-            }
-          })
-        }
-        assertNoPendingStop(cur)
-        let status = cur.status
-        const inProgress = status === "running" || cur.runs.some(r => r.status === "running")
-        if (input.scheduleEnabled !== undefined) {
-          const removingPaused = !input.scheduleEnabled && status === "paused" && cur.schedules.length && !schedules.length
-          if ((!removingPaused && !schedules.some(s => s.enabled)) || inProgress) {
-            throw new MissionStoreError("invalid", "Use Mission controls during an active pass")
-          }
-          status = input.scheduleEnabled ? "idle" : "paused"
-        } else if (cur.schedules.length && !schedules.length && !inProgress
-          && (status === "idle" || status === "paused" || (status === "failed" && beforeFirstPass(cur)))) {
-          const last = lastAdmittedRun(cur)?.status
-          status = last === "completed" || last === "failed" || last === "stopped" ? last : "draft"
-        }
-        const parentID = input.parentID === undefined ? cur.parentID : input.parentID
-        const autoReport = parentID === cur.parentID ? cur.autoReport : parentID !== null && (cur.parentID === null || cur.autoReport)
-        // Existing receipts include the display name. Rebind only that field
-        // on a verified receipt; pruning still checks the entire saved rule.
-        const deferredTicks = cur.deferredTicks?.map(tick => {
-          const old = cur.schedules.find(s => s.id === tick.scheduleID)
-          const rule = schedules.find(s => s.id === tick.scheduleID)
-          if (!old || !rule || old.name === rule.name || !matchesRegistrationName(old, rule.name)
-            || !matchesDeferredTick(cur, old, tick)) return tick
-          return { ...tick, ruleKey: tickRuleKey({ ...old, name: rule.name }) }
-        })
-        return {
-          ...cur, status, schedules, parentID, autoReport, deferredTicks,
-          // A failed registration can be the sole evidence of suspension.
-          // Keep that evidence before replacing or disabling the rule.
-          calendarSuspended: suspendedCalendar(cur) || (cur.status !== "paused" && input.scheduleEnabled === false) || undefined,
-          ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
-          ...(input.objective !== undefined ? { objective: trimText(input.objective, MISSION_OBJECTIVE_MAX) } : {}),
-          ...(input.notes !== undefined ? { notes: input.notes } : {}),
-          ...(input.template !== undefined ? { template: input.template } : {}),
-          ...(input.profiles !== undefined ? { profiles: input.profiles } : {}),
-        }
-      }
-      let calendar: Awaited<ReturnType<MissionNativeBridge["planCalendarMove"]>>
-      const commit = (mutate: (cur: MissionDocV3) => MissionDocV3, revision?: number, validateOnly = false) => this.store.updateWithReparent(
-        input.missionID, revision, mutate,
-        (child, existing, parent, ts) => ({
-          id: existing?.id ?? makeId("nod"),
-          key: existing?.key ?? uniqueSubMissionNodeKey(parent.nodes, child.id),
-          kind: "mission",
-          title: child.title,
-          brief: trimText(child.objective, 240),
-          status: firstLaunchStatus(child, calendar?.remaining) ?? mapMissionStatusToNodeStatus(child.status),
-          blockedBy: existing ? [...existing.blockedBy] : [],
-          childMissionID: child.id,
-          ...(child.sessionID ? { sessionID: child.sessionID } : {}),
-          summary: child.autoReport ? child.summary ?? existing?.summary : undefined,
-          createdAt: existing?.createdAt ?? ts,
-          updatedAt: ts,
-        }),
-        id => !!pendingResume(this.store.projectToken, id),
-        validateOnly,
-        calendar?.settle,
-      )
-      const save = (mutate: (cur: MissionDocV3) => MissionDocV3, revision?: number) => input.parentID === undefined
-        ? commit(mutate, revision)
-        : withMissionTreeChange(this.store, input.missionID, input.parentID, () => commit(mutate, revision))
-      const persist = async () => {
-        const calendarEdit = input.schedules !== undefined || input.scheduleEnabled !== undefined
-        if (!calendarEdit && !input.parentID) return save(edit, input.expectedRevision)
-        const current = requireRevision(input.missionID, await this.store.get(input.missionID), input.expectedRevision)
-        if (!calendarEdit) {
-          calendar = await this.native.planCalendarMove(current)
-          return save(edit, current.revision)
-        }
-        const proposed = edit(current)
-        const { doc: plan } = await commit(() => proposed, current.revision, true)
-        const candidate = await this.resolveCalendarCoordinator({ ...proposed, rootID: plan.rootID }, current)
-        return this.native.saveScheduleEdit(current, candidate, (doc, plan) => {
-          calendar = plan
-          return save(() => doc, current.revision)
-        }, async restored => {
-          this.emit(await this.reconcileCalendarLink(current, restored))
-        })
-      }
-      const { doc, changedDocs, waiting } = await persist()
-      for (const changed of changedDocs) {
-        this.emit(changed)
-        if (changed.id !== doc.parentID && !changed.autonomy) this.recheckChildWait(changed)
-        if (changed.autonomy?.waiting?.includes(doc.id)) await this.checkAutonomousParent(changed)
-      }
-      if (doc.parentID && !changedDocs.some(d => d.id === doc.parentID)
-        && (input.schedules !== undefined || input.scheduleEnabled !== undefined)) {
-        const parent = await this.store.get(doc.parentID, true)
-        if (parent?.autonomy) await this.checkAutonomousParent(parent)
-      }
-      for (const released of waiting) this.recheckBranch(released)
-      this.emit(doc)
-      return doc
-    })
+  updateMission(input: UpdateMissionInput): Promise<MissionDocV3> {
+    return this.crud.updateMission(input)
   }
 
-  async manageTask(input: TaskManageInput): Promise<MissionDocV3> {
-    const ts = this.now()
-    const mission = await this.store.get(input.missionID)
-    if (!mission) throw new MissionStoreError("not-found", `Mission ${input.missionID} not found`)
-    assertAvailable(this.store.projectToken, mission.id)
-    assertNotPausing(this.store.projectToken, mission.id)
-    assertNoPendingStop(mission)
-    if (mission.status === "stopped" && input.status === "running") {
-      throw new MissionStoreError("conflict", `Mission ${mission.id} is stopped`)
-    }
-
-    if (input.action === "interrupt") {
-      const target = mission.nodes.find(n => n.key === input.key && n.kind === "task")
-      if (!target) throw new MissionStoreError("not-found", `Task ${input.key} not found`)
-      const sid = target.sessionID
-      const cancel = () => this.store.update(mission.id, undefined, cur => {
-        const task = cur.nodes.find(n => n.kind === "task" && n.id === target.id)
-        if (!task || task.sessionID !== target.sessionID || task.status !== target.status
-          || cur.workerOrder?.[task.id] !== mission.workerOrder?.[task.id]) {
-          throw new MissionStoreError("conflict", `Task ${input.key} changed during interruption`)
-        }
-        return { ...cur, nodes: cur.nodes.map(n => n === task ? { ...n, status: "cancelled", updatedAt: this.now() } : n) }
-      })
-      const updated = sid ? await this.store.withControlSessions([mission], async owns => {
-        if (!owns(mission, sid) || !await this.native.interruptAssignedSession(sid, mission)) {
-          throw new MissionStoreError("conflict", `Task ${input.key} changed or could not be interrupted`)
-        }
-        return cancel()
-      }, target) : await cancel()
-      this.emit(updated)
-      return updated
-    }
-
-    const updated = await this.store.updateTask(mission.id, mission.revision, input, cur => {
-      assertNotPausing(this.store.projectToken, mission.id)
-      if (input.action === "create") {
-        if (cur.nodes.some(n => n.key === input.key)) throw new MissionStoreError("already-exists", `Node key ${input.key} already exists`)
-        const blockedBy = [...(input.blockedBy ?? [])]
-        const status = input.status ?? (blockedBy.length > 0 ? "pending" : "ready")
-        const nextNode: MissionNodeV3 = {
-          id: makeId("nod"), key: input.key, kind: "task", title: trimText(input.title ?? input.key, MISSION_TITLE_MAX),
-          brief: input.brief ?? "", role: input.role ?? getPlaybook(cur.template).roles[0]!, status,
-          blockedBy, ...(input.sessionID ? { sessionID: input.sessionID } : {}),
-          ...(input.summary ? { summary: trimText(input.summary, MISSION_SUMMARY_MAX), summaryStatus: status } : {}), createdAt: ts, updatedAt: ts,
-        }
-        return { ...cur, nodes: [...cur.nodes, nextNode] }
-      }
-      const task = cur.nodes.find(n => n.key === input.key && n.kind === "task")
-      if (!task) throw new MissionStoreError("not-found", `Task ${input.key} not found`)
-      // A cancelled task never comes back: its replacement is a new task.
-      if (task.status === "cancelled" && input.status !== undefined && input.status !== "cancelled") {
-        throw new MissionStoreError("invalid", `Task ${input.key} is cancelled; create a replacement task instead`)
-      }
-      return {
-        ...cur,
-        nodes: cur.nodes.map(n => n.key !== input.key || n.kind !== "task" ? n : {
-          ...n,
-          ...(input.title !== undefined ? { title: trimText(input.title, MISSION_TITLE_MAX) } : {}),
-          ...(input.brief !== undefined ? { brief: input.brief } : {}),
-          ...(input.role !== undefined ? { role: input.role } : {}),
-          ...(input.blockedBy !== undefined ? { blockedBy: [...input.blockedBy] } : {}),
-          ...(input.status !== undefined ? { status: input.status } : {}),
-          ...(input.sessionID !== undefined ? { sessionID: input.sessionID } : {}),
-          ...(input.summary !== undefined ? { summary: trimText(input.summary, MISSION_SUMMARY_MAX), summaryStatus: input.status ?? n.status } : {}),
-          updatedAt: ts,
-        }),
-      }
-    })
-    this.emit(updated)
-    return updated
+  manageTask(input: TaskManageInput): Promise<MissionDocV3> {
+    return this.crud.manageTask(input)
   }
 
-  async report(input: ReportMissionInput): Promise<{ mission: MissionDocV3; report: MissionReportV3; notifiedParent: boolean }> {
-    const ts = this.now()
-    let owner: { mission: MissionDocV3; node?: MissionNodeV3 } | undefined
-    if (input.missionID !== undefined) {
-      const mission = await this.store.get(input.missionID)
-      if (mission) owner = findOwnerInDocs([mission], input.callerSessionID) ?? { mission }
-    } else {
-      owner = await this.store.findOwnerBySessionID(input.callerSessionID)
-    }
-    if (!owner?.mission) throw new MissionStoreError("not-found", "No Mission associated with caller session")
-
-    const targetMission = owner.mission
-    const taskKey = input.taskKey ?? (owner.node?.kind === "task" ? owner.node.key : undefined)
-    if (input.waitForChildren && (input.outcome !== "progress" || taskKey !== undefined || targetMission.sessionID !== input.callerSessionID)) {
-      throw new MissionStoreError("invalid", "Only the coordinator can wait on a Mission progress report")
-    }
-    if (taskKey === undefined && targetMission.sessionID && input.callerSessionID !== targetMission.sessionID) {
-      const callerOwner = await this.store.findOwnerBySessionID(input.callerSessionID)
-      if (callerOwner?.node?.kind === "task") {
-        throw new MissionStoreError("invalid", "Task worker sessions cannot submit Mission-level reports")
-      }
-    }
-    const task = taskKey === undefined ? undefined : targetMission.nodes.find(n => n.kind === "task" && n.key === taskKey)
-    if (taskKey !== undefined && !task) {
-      throw new MissionStoreError("not-found", `Task ${taskKey} not found in mission ${targetMission.id}`)
-    }
-    // The coordinator owns the record of a cancellation even after the worker moves on.
-    const evidence = task?.status === "cancelled" && input.taskKey !== undefined
-      && input.callerSessionID === targetMission.sessionID && input.workerTaskID === undefined
-    const order = evidence ? "evidence" : task ? reportOrder(targetMission, task.id) : 0
-    if (typeof order === "object" || (input.workerOrder !== undefined && input.workerOrder !== order)
-      || (input.workerTaskID !== undefined && (task?.id !== input.workerTaskID || task.sessionID !== input.callerSessionID))) {
-      throw new MissionStoreError("conflict", `Task ${taskKey} changed during reporting`)
-    }
-    const reportEntry: MissionReportV3 = {
-      id: makeId("rpt"), ...(taskKey ? { nodeKey: taskKey } : {}), sessionID: input.callerSessionID,
-      outcome: input.outcome, summary: trimText(input.summary, MISSION_SUMMARY_MAX),
-      evidence: [...(input.evidence ?? [])], next: [...(input.next ?? [])], createdAt: ts,
-      ...(input.artifact !== undefined ? { artifact: input.artifact } : {}),
-    }
-
-    // The pass is already settled. Cleanup may be waiting for this callback
-    // while holding the lifecycle lock for the next launch.
-    if (!task && targetMission.status !== "running" && !pendingResume(this.store.projectToken, targetMission.id)) {
-      assertAvailable(this.store.projectToken, targetMission.id)
-      if (targetMission.autonomy) throw new MissionStoreError("invalid", "Mission is not running")
-      const mission = await this.store.update(targetMission.id, undefined, cur => ({
-        ...cur, reports: [...cur.reports, reportEntry],
-      }), "confirm")
-      this.emit(mission)
-      return { mission, report: reportEntry, notifiedParent: false }
-    }
-
-    return this.applyReport({
-      id: targetMission.id, runID: passID(targetMission), coordinator: targetMission.sessionID,
-      waitRevision: input.waitForChildren ? targetMission.revision : undefined,
-      task: task && { id: task.id, sessionID: task.sessionID, order },
-    }, reportEntry)
+  report(input: ReportMissionInput): Promise<{ mission: MissionDocV3; report: MissionReportV3; notifiedParent: boolean }> {
+    return this.crud.report(input)
   }
 
-  private async applyReport(
-    target: ReportTarget, reportEntry: MissionReportV3,
-    recovery?: TreeReplay,
-  ): Promise<{ mission: MissionDocV3; report: MissionReportV3; notifiedParent: boolean }> {
-    const { createdAt: ts, nodeKey: taskKey, outcome, sessionID: caller } = reportEntry
-    const { projectToken } = this.store
-    const { id } = target
-    assertAvailable(projectToken, id)
-    const isFinal = outcome === "completed" || outcome === "failed"
-    const checkCompletion = (doc: MissionDocV3) => {
-      if (doc.autonomy && outcome === "completed" && doc.nodes.some(n => !["completed", "cancelled", "failed"].includes(n.status))) {
-        throw new MissionStoreError("invalid", "Resolve open tasks and sub-Missions before completing the Mission")
-      }
-    }
-    const append = (cur: MissionDocV3) => recovery ? cur : { ...cur, reports: [...cur.reports, reportEntry] }
-    const samePass = (doc: MissionDocV3) => doc.sessionID === target.coordinator && passID(doc) === target.runID
-    const assigned = (doc: MissionDocV3) => doc.nodes.find(n => n.kind === "task" && n.key === taskKey
-      && n.id === target.task?.id && n.sessionID === target.task.sessionID)
-    const record = async () => {
-      let deferred = false
-      let recorded = false
-      const worker = target.task?.sessionID && target.task.sessionID !== target.coordinator && target.task.order !== "evidence"
-        ? { id: target.task.id, sessionID: target.task.sessionID, order: target.task.order, byCoordinator: caller === target.coordinator }
-        : undefined
-      const write = this.store.update(id, undefined, cur => {
-        recorded = true
-        const task = taskKey === undefined ? undefined : assigned(cur)
-        if (taskKey !== undefined && (!task || !samePass(cur) || (target.task?.order === "evidence" && task.status !== "cancelled"))) {
-          throw new MissionStoreError("conflict", `Task ${taskKey} changed during reporting`)
-        }
-        // Cleanup belongs to the coordinator. An assigned worker can still
-        // finish its own task, but progress cannot restart a settled pass.
-        // A V2 finish can survive without a run receipt.
-        const run = activeRun(cur) ?? cur.runs.at(-1)
-        const evidenceOnly = task?.status === "cancelled" || (task && typeof cur.workerOrder?.[task.id] === "object")
-          || !!cur.pendingStopSessionIDs || cur.status === "stopped"
-          || (outcome === "progress" && (run ? run.status !== "running" : isTerminalMissionStatus(cur.status)))
-        if (!task && samePass(cur) && pendingResume(projectToken, id)) checkCompletion(cur)
-        // Both kinds of report take their FIFO position inside the same storage lock.
-        deferred = !evidenceOnly && !recovery && deferForTree(projectToken, id, async replay => {
-          if (!await confirmed) return
-          const current = await this.store.get(id, true)
-          if (!current || current.pendingStopSessionIDs || current.status === "stopped" || !samePass(current)
-            || (taskKey !== undefined && !assigned(current))) return
-          await this.applyReport(target, reportEntry, replay)
-        }, task ? "task" : isFinal && samePass(cur) ? "final" : undefined)
-        if (!task) return append(cur)
-        // Deferred evidence becomes a result only when its guarded replay updates the task.
-        reportEntry = { ...reportEntry, late: evidenceOnly || deferred }
-        if (reportEntry.late) return append(cur)
-        const status = mapReportToNodeStatus(outcome)
-        return {
-          ...cur,
-          reports: recovery
-            ? cur.reports.map(r => r.id === reportEntry.id ? { ...r, late: false } : r)
-            : [...cur.reports, reportEntry],
-          nodes: cur.nodes.map(n => n === task && n.kind === "task"
-            ? { ...n, status, summaryStatus: status, summary: reportEntry.summary, updatedAt: ts } : n),
-        }
-      }, recovery ? "retry" : "confirm", worker)
-      const confirmed = write.then(() => true, () => false)
-      const updated = await write
-      // Stale replay skips the mutation under the project lock. Its evidence is already stored.
-      if (recorded) this.emit(updated)
-      return { updated, deferred: deferred || !recorded }
-    }
-    if (taskKey !== undefined) {
-      const { updated, deferred } = await record()
-      const task = updated.nodes.find(n => n.key === taskKey)!
-      const notifiedParent = !deferred && !reportEntry.late && !isShellPass(updated) && caller !== updated.sessionID
-        && await this.native.notifyMission(updated, formatUpwardNotice("Task", task.title, reportEntry), recovery)
-      return { mission: updated, report: reportEntry, notifiedParent }
-    }
-
-    let blocked = false
-    const { updated, parent } = await withMissionLifecycleLock(projectToken, id, async () => {
-      const fresh = requireRevision(id, await this.store.get(id, !!recovery))
-      // Keep late evidence without settling another pass or overriding a control action.
-      if (fresh.status !== "running" || isShellPass(fresh) || !samePass(fresh)) {
-        const updated = recovery ? fresh : await this.store.update(fresh.id, undefined, append, "confirm")
-        this.emit(updated)
-        return { updated, parent: undefined }
-      }
-      if (!this.autonomy.terminalDecision(fresh)) throw new MissionStoreError("conflict", "Mission token budget exhausted")
-      const hasSchedules = fresh.schedules.some(s => s.enabled)
-      // A programmed Mission's launch, completed or failed, returns it to idle for the next launch.
-      const nextStatus: MissionStatus = !isFinal ? fresh.status : hasSchedules ? "idle" : outcome
-      const pendingGoalClear = !fresh.autonomy && isFinal && recovery && this.native.pendingGoalClear(fresh, recovery)
-      const requested = target.waitRevision === fresh.revision && !recovery
-      const wait = requested && !fresh.autonomy ? await reserveChildWait(this.passContext, fresh) : undefined
-
-      let next = await this.store.update(fresh.id, undefined, cur => {
-        cur = withPendingUsage(projectToken, cur)
-        checkCompletion(cur)
-        return {
-          ...append(cur), status: nextStatus, summary: reportEntry.summary, coordinatorReportID: reportEntry.id,
-          ...(cur.autonomy && isFinal ? { autonomy: { ...cur.autonomy, phase: "finished" as const } } : {}),
-          ...(cur.autonomy && outcome === "blocked" ? { status: "paused" as const, autonomy: { ...cur.autonomy, phase: "blocked" as const } } : {}),
-          ...(isFinal ? { reportedRunID: target.runID } : {}),
-          ...(wait && cur.revision === fresh.revision ? { goal: { ...cur.goal!, childWait: wait, childResult: undefined } } : {}),
-          ...(isFinal && cur.goal?.childWait ? { goal: { ...cur.goal, childWait: undefined } } : {}),
-          ...(pendingGoalClear ? { pendingGoalClear } : {}),
-          runs: isFinal ? cur.runs.map(run =>
-            run.id === target.runID && run.status === "running"
-              ? { ...run, status: outcome, endedAt: ts, summary: reportEntry.summary }
-              : run,
-          ) : cur.runs,
-        }
-      }, recovery ? "retry" : "confirm")
-      blocked = next.status === "paused" && next.autonomy?.phase === "blocked"
-      if (next.autonomy && next.status === "paused") next = await this.autonomy.pauseWorkers(next)
-      if (wait && next.goal?.childWait) {
-        const waiting = next
-        const paused = await pauseForChildren(this.passContext, next, this.now)
-        next = (await this.wakeParentLocked(paused)).mission
-        if (!ownsParentPublication(waiting, next)) return { updated: next, parent: undefined }
-      }
-      if (isFinal) {
-        this.native.cancelPrompts(next.id)
-        this.armedInThisProcess.delete(next.id)
-        if (next.pendingGoalClear) next = await this.native.finishGoalClear(next).catch(() => next)
-        else if (!recovery) next = await this.native.clearGoal(next, undefined, true)
-        next = await this.native.reconcileAutomations(next)
-      }
-      this.emit(next, fresh)
-      const checkingChildren = requested && !!next.autonomy
-      if (checkingChildren) {
-        // Verification publishes its own link repairs, even if nobody can
-        // advance. Return the resulting plan without re-emitting the report.
-        const reported = next
-        next = await this.autonomy.reportWait(reported)
-        if (!ownsParentPublication(reported, next)) return { updated: next, parent: undefined }
-      }
-      const parent = await this.updateParentNode(next, ts, {
-        status: mapReportToNodeStatus(outcome), ...(next.autoReport ? { summary: reportEntry.summary } : {}),
-      }, blocked || !!recovery || checkingChildren)
-      return { updated: next, parent }
-    }, { replay: recovery, duringControl: async () => {
-      // Keep the reservation until the queued write can register its effect.
-      const pending = record()
-      const registered = pending.then(() => undefined, () => undefined)
-      deferForTree(projectToken, id, () => registered)
-      const { updated } = await pending
-      return { updated, parent: undefined }
-    } }).finally(async () => {
-      // The committed block owns its cascade even if parent publication fails.
-      if (!blocked) return
-      if (!recovery) await this.controlMission(id, "pause")
-      else {
-        // A replay still owns the resume reservation. Wait outside it and
-        // guard the cascade against a newer pass or a subsequent resume.
-        const resume = pendingResume(projectToken, id)
-        if (resume) void resume.then(async () => {
-          const current = await this.store.get(id, true)
-          if (this.isAborted() || current?.status !== "paused" || current.autonomy?.phase !== "blocked"
-            || !samePass(current) || current.coordinatorReportID !== reportEntry.id) return
-          await this.controlMission(id, "pause", { expectedRevision: current.revision })
-        }).catch(error => console.warn("Mission pause cascade failed", error))
-      }
-    })
-    if (parent?.autonomy) {
-      const delivered = isFinal || blocked || !recovery ? await this.checkAutonomousParent(parent) : false
-      return { mission: updated, report: reportEntry, notifiedParent: updated.autoReport && delivered }
-    }
-    const notifiedParent = updated.autoReport && !!parent && !isShellPass(parent)
-      && (parent.goal?.childWait
-        ? await this.wakeParent(parent, recovery).catch(() => false)
-        : await this.native.notifyMission(parent, formatUpwardNotice("Sub-mission", updated.title, reportEntry), recovery))
-    return { mission: updated, report: reportEntry, notifiedParent }
+  interruptChildWait(sessionID: string, created: number, handled?: Promise<void>, directory?: string) {
+    return this.wake.interruptChildWait(sessionID, created, handled, directory)
   }
 
-  private async checkAutonomousParent(parent: MissionDocV3) {
-    if (parent.status !== "running" || parent.autonomy?.phase !== "children" || this.isAborted()) return false
-    // A tree reservation may be waiting for this child to return.
-    if (deferForTree(this.store.projectToken, parent.id, async () => {
-      setImmediate(() => void this.autonomy.childChanged(parent.id).catch(() => undefined))
-    })) return false
-    if (lifecycleBusy(this.store.projectToken, parent.id)) {
-      void this.autonomy.childChanged(parent.id).catch(() => undefined)
-      return false
-    }
-    return this.autonomy.childChanged(parent.id)
-  }
-
-  /** Let the child mutation return before taking the parent's lifecycle lock.
-   * A removed link can never deliver a report or another tool event. */
-  private recheckChildWait(parent: MissionDocV3) {
-    if (parent.autonomy) {
-      void this.checkAutonomousParent(parent).catch(() => undefined)
-      return
-    }
-    if (!canCheckChildWake(parent.goal?.childWait)) return
-    setImmediate(() => {
-      if (!this.isAborted()) void this.wakeParent(parent).catch(() => undefined)
-    })
-  }
-
-  private async recheckOpeningChildren(parent: MissionDocV3): Promise<Reconciliation> {
-    // Only retry the inventory, never the confirmed delivery.
-    const store = this.store.withReadRetry()
-    const docs = await store.list().catch(() => undefined)
-    if (!docs) return "unavailable"
-    const current = docs.find(d => d.id === parent.id)
-    if (this.isAborted() || !current || !allowsChildAdmission(current) || !this.native.sameCoordinator(parent, current)) return "noop"
-    const samePass = passID(current) === passID(parent)
-    // The inventory may only become readable after new links or passes
-    // have been created. Follow the branches present at publication.
-    const linked = new Set(parent.nodes.flatMap(node => node.kind === "mission" ? [node.childMissionID] : []))
-    const descendants = await store.descendantsOf(parent.id, docs.filter(doc =>
-      doc.createdAt <= parent.updatedAt && (doc.parentID !== parent.id || linked.has(doc.id))))
-    for (const child of releasedWork(descendants)) {
-      if ((activeRun(child)?.startedAt ?? 0) > parent.updatedAt) continue
-      // Across a restart only the descendant's own receipts and waits
-      // survive. An idle observation alone belongs to the old release.
-      if (!samePass && child.autonomy && !child.pendingInstruction && !child.deferredTicks?.length
-        && child.autonomy.phase !== "children" && child.autonomy.phase !== "quota") continue
-      this.recheckBranch(child)
-    }
-    return "reconciled"
-  }
-
-  private recheckInstruction(doc: MissionDocV3, trigger?: Goal.State | "release" | "confirm") {
-    const instruction = doc.pendingInstruction
-    const activation = typeof trigger === "object" ? trigger : undefined
-    if (!instruction || (activation && (activation.status !== "active" || !doc.goal || !matchesArming(activation, doc.goal)))) return
-    const mode = typeof trigger === "string" ? trigger : "recover"
-    const check = async (replay?: TreeReplay, deadline?: number, attempt = 0): Promise<InstructionResult> => {
-      if (this.isAborted()) return
-      const result = await this.native.restoreInstruction(doc, replay, saved => {
-        if (!this.isAborted()) this.emit(saved, doc)
-      }, restore, mode, "retry")
-      if (!result) return
-      if (deadline !== undefined && !result.delivered) return "waiting"
-      if (result.unconfirmed) return "unconfirmed"
-      // The retry and its delivery proof belong to the message, even if
-      // this reader unloaded during the receipt write.
-      if (result.unavailable && attempt < DEFAULT_RECONCILE_UNAVAILABLE_RETRIES) return "unavailable"
-      if (this.isAborted()) return result.delivered ? { delivered: result.delivered } : undefined
-      const blocked = result.blocked ?? result.unavailable
-      if (blocked?.autonomy) {
-        const ctx = result.readFailed ? { ...this.passContext, ...this.native.failedDelivery(doc.id) } : this.passContext
-        await settleUndeliveredLaunch(ctx, blocked, this.now, replay, "blocked")
-      }
-      if (result.refused) await settleUndeliveredLaunch(this.passContext, result.refused, this.now, replay)
-      if (result.delivered) this.recheckBranch(result.delivered)
-    }
-    const restore = (replay?: TreeReplay): Promise<void> => withInstructionLock(this.store.projectToken, doc.id, instruction,
-      (deadline, attempt) => check(replay, deadline, attempt), {
-        read: attempt => check(undefined, undefined, attempt), signal: this.signal, delay: DEFAULT_RECONCILE_RETRY_DELAY_MS,
-        project: this.store.projectToken, mission: doc.id,
-        takeOver: delivered => {
-          if (delivered.id !== doc.id || !this.native.sameCoordinator(doc, delivered)
-            || delivered.runs.at(-1)?.id !== instruction.runID || delivered.autonomy?.turns !== doc.autonomy?.turns) return false
-          this.emit(delivered, doc)
-          this.recheckBranch(delivered)
-          return true
-        },
-      })
-    // Resume can precede activation. The prompt may await the very signal
-    // confirming the queued command, so keep it out of that signal's drain.
-    if (!activation && deferForTree(this.store.projectToken, doc.id, restore)) return
-    setImmediate(() => {
-      if (!this.isAborted()) void restore().catch(() => undefined)
-    })
-  }
-
-  /** Descendants can leave Pause only after the parent has accepted its
-   * opening. Use the tree's replay token: an opening can itself await Resume. */
-  private async resumeOpening(doc: MissionDocV3, before: MissionDocV3, replay: TreeReplay) {
-    const instruction = doc.pendingInstruction!
-    let settled = false
-    let delivered: MissionDocV3 | undefined
-    const restore = async (deadline?: number, attempt = 0) => {
-      if (this.isAborted()) return
-      const mode = before.status === "running" || before.gracefulPause ? "release" : "recover"
-      for (;;) {
-        const result = await this.native.restoreInstruction(doc, replay, saved => this.emit(saved),
-          async () => this.recheckInstruction(doc), mode, "rollback")
-        if (this.isAborted() && !result?.delivered) return
-        // Take over the existing publication window while the tree waits.
-        // An early read can confirm the opening but cannot shorten the wait.
-        if (deadline !== undefined && result && !result.delivered) {
-          if (!await sleepWithSignal(deadline - Date.now(), this.signal)) return
-          deadline = undefined
-          continue
-        }
-        if (result?.unconfirmed || (result?.unavailable && attempt++ < DEFAULT_RECONCILE_UNAVAILABLE_RETRIES)) {
-          if (!await sleepWithSignal(DEFAULT_RECONCILE_RETRY_DELAY_MS, this.signal)) return
-          continue
-        }
-        if (result?.delivered) {
-          delivered = result.delivered
-          this.recheckBranch(delivered)
-        } else {
-          settled = await settleUndeliveredLaunch(this.passContext, doc, this.now, replay, result?.refused ? undefined : "blocked")
-        }
-        return
-      }
-    }
-    const rollback = async (store: MissionStoreV3) => {
-      const restored = await store.update(doc.id, undefined, cur => {
-        if (!this.native.sameOpeningTurn(doc, cur)) {
-          throw new MissionStoreError("conflict", "Mission pass changed")
-        }
-        // A requeue can reach the session before Resume loses its reply.
-        // Roll back the control state, retaining that new delivery boundary.
-        const autonomy = before.autonomy && cur.autonomy!.openingSince !== doc.autonomy!.openingSince
-          ? { ...before.autonomy, openingSince: cur.autonomy!.openingSince } : before.autonomy
-        return { ...cur, status: "paused", autonomy, schedules: before.schedules,
-          calendarSuspended: before.calendarSuspended, gracefulPause: before.gracefulPause }
-      }, "retry")
-      if (before.status !== "running") return this.emit(restored)
-      // The pause is committed even if withdrawing a registration fails.
-      let synced = restored
-      try { synced = await this.native.syncAutomations(restored, undefined, "retry") }
-      finally {
-        this.emit(synced)
-        await this.syncParentNode(synced, this.now(), { committed: true })
-      }
-    }
-    // Pause while the message lock still owns the dispatch. The store
-    // carries its boundary into the restored receipt on every pause path.
-    let acquired = false
-    await withInstructionLock(this.store.projectToken, doc.id, instruction, async (deadline, attempt) => {
-      acquired = true
-      let store = this.store
-      try { await restore(deadline, attempt) }
-      catch (error) {
-        // Both point reads may have failed. The exact-key fallback is for rollback only.
-        store = this.store.forFailedDelivery(doc.id)
-        throw error
-      } finally {
-        if (!delivered && !settled) await rollback(store)
-      }
-    })
-    if (!acquired) await rollback(this.store)
-    if (!delivered) throw new MissionStoreError("conflict", `Mission ${doc.id} could not resume`)
-    return delivered
-  }
-
-  private recheckDeferredTicks(doc: MissionDocV3, options?: ReconcileStartupOptions) {
-    if (this.isAborted()) return
-    for (const tick of doc.deferredTicks ?? []) {
-      const ctx = this.scheduleContext(tick.scheduleID)
-      void this.reconciler.retryReconciliation(() => releaseDeferredTick(ctx, doc.id, tick), {
-        retries: options?.maxUnavailableRetries, delay: options?.retryDelayMs,
-      }).catch(() => undefined)
-    }
-  }
-
-  private recheckBranch(doc: MissionDocV3, resumedRoot?: string) {
-    // Take the tick lock only after releasing the branch's lifecycle lock.
-    if (doc.deferredTicks?.length) setImmediate(() => this.recheckDeferredTicks(doc))
-    this.recheckInstruction(doc, "release")
-    if (doc.status !== "running" || doc.id === resumedRoot) return
-    if (doc.autonomy) this.recheckAutonomousPass(doc)
-    else this.recheckReleasedPass(doc)
-  }
-
-  private recheckAutonomousPass(doc: MissionDocV3, rejectedInterrupt = false) {
-    if (!doc.autonomy || doc.pendingInstruction) return
-    let expected = doc.autonomy
-    const check = () => withMissionLifecycleLock<Reconciliation>(this.store.projectToken, doc.id, async () => {
-      // Check the resolved event owner, but keep the stored pin for delivery and receipt repair.
-      const current = rejectedInterrupt
-        ? await this.store.eventCoordinator({ id: doc.id }, (owner, stored) => this.native.sameCoordinator(doc, owner) ? stored : undefined)
-        : await this.store.get(doc.id, true)
-      if (this.isAborted() || !current?.autonomy || current.status !== "running" || current.pendingInstruction
-        || current.sessionID !== doc.sessionID || activeRun(current)?.id !== activeRun(doc)?.id || isShellPass(current)) return "noop"
-      // Release or a peer interruption can observe the provisional turn
-      // before a denied admission restores its receipt under this lock.
-      const state = current.autonomy
-      if (expected.phase === "working" && state.turns + 1 === expected.turns && state.since <= expected.since) expected = state
-      if (state.since !== expected.since || state.turns !== expected.turns) return "noop"
-      if (expected.phase === "children" && (state.phase !== "children" || !isDeepStrictEqual(state.waiting, expected.waiting))) return "noop"
-      if (rejectedInterrupt && (state.phase !== "children" || expected.phase !== "children"
-        || !isDeepStrictEqual(state.waiting, expected.waiting))) return "noop"
-      const result = await this.autonomy.reconcile(current)
-      return result === "unavailable" ? result : "noop"
-    }, "after-control")
-    setImmediate(() => void this.reconciler.retryReconciliation(check).catch(() => undefined))
-  }
-
-  /** Recheck a released receipt or the exact restart event whose final
-   * verification was invalidated before the ancestor move committed. */
-  private recheckReleasedPass(doc: MissionDocV3, restart?: Goal.State) {
-    const wait = doc.goal?.childWait
-    if (!restart && wait && !wait.queuedIn && !wait.resumeWindow && wait.resumeAt === undefined) return this.recheckChildWait(doc)
-    if (!doc.sessionID || !doc.goal || (!doc.goal.goalID && !doc.goal.blockedRestart && !restart)) return
-    const { id, sessionID, goal } = doc
-    if (wait ? !canCheckChildWake(wait) : !goal.childResult && !goal.blockedRestart && !restart) return
-    const released: ReleasedPass = { wait, restart }
-    const check = () => withMissionLifecycleLock<Reconciliation>(this.store.projectToken, id, async () => {
-      const current = await this.store.get(id, true)
-      if (this.isAborted() || current?.status !== "running" || current.sessionID !== sessionID
-        || activeRun(current)?.id !== activeRun(doc)?.id || current.goal?.goalID !== goal.goalID
-        || current.goal?.childResult !== goal.childResult
-        || !(released.wait ? sameChildWake(released.wait, current.goal?.childWait) : isDeepStrictEqual(current.goal, goal))) return "noop"
-      const { result } = await withGoalControl(this.store, current, () => this.reconciler.reconcileGoalLocked(current, released))
-      return result
-    }, "after-control")
-    setImmediate(() => {
-      if (!this.isAborted()) void this.reconciler.retryReconciliation(check, { attempted: !!restart }).catch(() => undefined)
-    })
-  }
-
-  private async wakeParentLocked(parent: MissionDocV3, retries = DEFAULT_RECONCILE_UNAVAILABLE_RETRIES) {
-    const wake = await wakeForChildren(this.passContext, parent, this.now)
-    if (wake.outcome === "unavailable" && retries > 0 && canCheckChildWake(wake.mission.goal?.childWait)) {
-      // A refused command may already have saved an activation or a readback window.
-      void this.retryChildWake(wake.mission, retries - 1).catch(() => undefined)
-    }
-    return wake
-  }
-
-  // Release the lifecycle lock and any replay reservation between reads.
-  // A report and its tool completion can encounter the same outage.
-  private async retryChildWake({ id, goal }: MissionDocV3, retries: number) {
-    if (!goal || isDeepStrictEqual(this.wakeRetries.get(id), goal)) return
-    this.wakeRetries.set(id, goal)
-    const ready = await sleepWithSignal(DEFAULT_RECONCILE_RETRY_DELAY_MS, this.signal)
-    if (this.wakeRetries.get(id) !== goal) return
-    this.wakeRetries.delete(id)
-    if (ready) await this.wakeParent({ id, goal }, undefined, retries)
-  }
-
-  private wakeParent(parent: Pick<MissionDocV3, "id" | "goal">, recovery?: TreeReplay, retries?: number): Promise<boolean> {
-    const wait = parent.goal?.childWait
-    const { projectToken } = this.store
-    if (this.isAborted() || !canCheckChildWake(wait)) return Promise.resolve(false)
-    return withMissionLifecycleLock(projectToken, parent.id, async () => {
-      const current = await this.store.get(parent.id, true)
-      if (this.isAborted() || !current || current.goal?.goalID !== parent.goal?.goalID
-        || !sameChildWake(wait, current.goal?.childWait)) return false
-      if (parent.goal?.childResult !== current.goal?.childResult) return false
-      const resumed = await this.wakeParentLocked(current, retries)
-      if (resumed.mission.revision !== current.revision) this.emit(resumed.mission)
-      return resumed.outcome === "queued" || resumed.outcome === "active"
-    }, { replay: recovery, duringControl: async () => {
-      deferForTree(projectToken, parent.id, replay => this.wakeParent(parent, replay, retries))
-      return false
-    } })
-  }
-
-  async interruptChildWait(sessionID: string, created: number, handled?: Promise<void>, directory?: string) {
-    const event = { projectToken: this.store.projectToken, sessionID, created }
-    childInterrupts.add(event)
-    let rejected: MissionDocV3 | undefined
-    try { rejected = await this.persistChildInterrupt(sessionID, created, directory) }
-    finally {
-      // The autonomous handler can be queued behind the very wake being revoked.
-      await handled
-      childInterrupts.delete(event)
-    }
-    // The provisional interruption could have suppressed the last link
-    // change. Only the original wait may take over after verification fails.
-    if (!rejected || this.isAborted()) return
-    if (rejected.autonomy) return this.recheckAutonomousPass(rejected, true)
-    const current = await this.store.eventCoordinator({ id: rejected.id })
-    if (current?.status !== "running" || !this.native.sameCoordinator(rejected, current)
-      || current.runs.at(-1)?.id !== rejected.runs.at(-1)?.id) return
-    if (current.goal?.goalID !== rejected.goal?.goalID || !sameChildWake(rejected.goal?.childWait, current.goal?.childWait)) return
-    this.recheckChildWait(current)
-  }
-
-  private async persistChildInterrupt(sessionID: string, created: number, directory?: string) {
-    const owner = await this.store.eventCoordinator({ sessionID })
-    const wait = owner?.goal?.childWait
-    if (!owner || this.isAborted() || (!wait && !(directory && owner.autonomy))) return
-    if (directory && !await this.native.ownsEventSession(sessionID, owner, directory)) return owner
-    if (directory && owner.autonomy) {
-      await this.autonomy.applyEvent(owner, created, "interrupt")
-      return
-    }
-    if (!wait) return
-    const parentID = await withMissionLifecycleLock(this.store.projectToken, owner.id, async () => {
-      const doc = await this.store.eventCoordinator({ id: owner.id })
-      const current = doc?.goal?.childWait
-      if (!doc || this.isAborted() || current?.sessionID !== sessionID || current.runID !== wait.runID || current.interrupted
-        || activeRun(doc)?.id !== wait.runID || doc.goal?.goalID !== owner.goal?.goalID
-        || !this.native.sameCoordinator(owner, doc)
-        || created < (current.pausedAt ?? current.pauseWindow?.from ?? 0)) return
-      this.emit(await this.store.update(doc.id, undefined, cur => ({
-        ...cur, goal: { ...cur.goal!, childWait: { ...current, interrupted: true } },
-      }), "retry"))
-      return doc.parentID
-    }, "after-control")
-    if (parentID) await this.recheckAutonomousParent(parentID)
-  }
-
-  private async recheckAutonomousParent(parentID: string) {
-    const parent = await this.store.withReadRetry(2).get(parentID)
-    if (parent?.autonomy) await this.checkAutonomousParent(parent)
-  }
-
-  /** An execution retaining its pre-reload tool table can still commit the
-   * result after startup, but only the live Location can dispatch its wake. */
-  async recoverChildDelivery(sessionID: string, directory?: string) {
-    const id = this.deliveryParents.get(sessionID)
-    if (!id || this.isAborted()) return
-    const parent = await this.store.get(id, true)
-    if (!parent || parent.status !== "running") return
-    // Migrated launches can share a session. The current wait, rather
-    // than link order, identifies the child whose delivery can be repaired.
-    const waiting = parent.autonomy?.phase === "children" ? parent.autonomy.waiting : undefined
-    const result = !parent.autonomy && canCheckChildWake(parent.goal?.childWait) ? parent.goal?.childResult : undefined
-    const link = parent.nodes.find(n => n.kind === "mission" && n.sessionID === sessionID
-      && (waiting ? waiting.includes(n.childMissionID) : n.childMissionID === result))
-    if (link?.kind !== "mission") return
-    const child = await this.store.eventCoordinator({ id: link.childMissionID })
-    if (child?.sessionID !== sessionID || child.parentID !== id) return
-    if (directory) {
-      if (!await this.native.ownsEventSession(sessionID, child, directory)) return
-      // The native read can outlive a move, a new pass or a different wait.
-      const current = await this.store.eventCoordinator({ id: child.id })
-      const latest = await this.store.get(id, true)
-      if (this.isAborted() || current?.sessionID !== sessionID || current.parentID !== id
-        || passID(current) !== passID(child) || !this.native.sameCoordinator(child, current)
-        || current.coordinatorReportID !== child.coordinatorReportID
-        || latest?.status !== "running" || latest.sessionID !== parent.sessionID || activeRun(latest)?.id !== activeRun(parent)?.id
-        || !latest.nodes.some(n => n.kind === "mission" && n.id === link.id && n.childMissionID === child.id && n.sessionID === sessionID)) return
-      if (parent.autonomy) {
-        if (latest.autonomy?.phase !== "children" || latest.autonomy.turns !== parent.autonomy.turns
-          || latest.autonomy.since !== parent.autonomy.since || !latest.autonomy.waiting?.includes(child.id)) return
-      } else if (latest.goal?.childResult !== child.id || latest.goal.goalID !== parent.goal?.goalID
-        || !sameChildWake(parent.goal?.childWait, latest.goal.childWait)) return
-    }
-    if (child.goal?.issued && !child.goal.openingOnly && child.goal.goalID && !activeRun(child)) {
-      await withMissionLifecycleLock(this.store.projectToken, child.id, async () => {
-        const fresh = await this.store.get(child.id)
-        if (fresh?.revision === child.revision) await this.native.clearGoal(child, child.goal?.goalID)
-      }).catch(() => undefined)
-    }
-    if (parent.autonomy) await this.checkAutonomousParent(parent)
-    else await this.wakeParent(parent)
+  recoverChildDelivery(sessionID: string, directory?: string) {
+    return this.wake.recoverChildDelivery(sessionID, directory)
   }
 
   private scheduleContext(scheduleID: string): ScheduleTickContext {
@@ -1380,12 +449,12 @@ export class MissionRuntimeV3 {
           const live = await this.native.readGoal(sessionID)
           if (live === "unavailable") {
             if (canCheckChildWake(doc.goal?.childWait)) {
-              void this.retryChildWake(doc, DEFAULT_RECONCILE_UNAVAILABLE_RETRIES - 1).catch(() => undefined)
+              void this.wake.retryChildWake(doc, DEFAULT_RECONCILE_UNAVAILABLE_RETRIES - 1).catch(() => undefined)
             }
             return
           }
           if (matchesChildWait(doc, live) || (pendingChildRepair(doc, live) && !beforeArming(coordinatorView(doc), live))) {
-            const resumed = await this.wakeParentLocked(doc)
+            const resumed = await this.wake.wakeParentLocked(doc)
             if (resumed.mission.revision !== doc.revision) this.emit(resumed.mission)
           } else if (live && isRestartResumable(doc, live)) {
             await this.reconciler.applyGoalChangeLocked(doc, live)
@@ -1445,7 +514,7 @@ export class MissionRuntimeV3 {
             ...cur, nodes: unlinkChild(cur, target.id, this.now()),
           }), "retry")
           this.emit(updated)
-          this.recheckChildWait(updated)
+          this.wake.recheckChildWait(updated)
         }
       }
       // Only committed one-time deletions can authorize best-effort cleanup. Missing proof keeps the conversation.
@@ -1492,7 +561,7 @@ export class MissionRuntimeV3 {
         continue
       }
       if (latest.status !== "paused") {
-        if (replay && openings.has(latest.id)) await this.resumeOpening(latest, latest, replay)
+        if (replay && openings.has(latest.id)) await this.wake.resumeOpening(latest, latest, replay)
         continue
       }
       if (isShellPass(latest) && !isRunningShellPass(latest)) {
@@ -1532,7 +601,7 @@ export class MissionRuntimeV3 {
         this.autonomy.track(updated)
         // A revoked opening has its own message identity and original text.
         if (updated.pendingInstruction && replay) {
-          updated = await this.resumeOpening(updated, latest, replay)
+          updated = await this.wake.resumeOpening(updated, latest, replay)
         } else if (!updated.pendingInstruction && !await this.native.resumeAutonomous(updated)) {
           updated = await this.store.update(updated.id, undefined, cur => ({
             ...cur, status: "paused", autonomy: this.isAborted() ? latest.autonomy : { ...cur.autonomy!, phase: "error" },
@@ -1551,7 +620,7 @@ export class MissionRuntimeV3 {
     // An earlier attempt may already have reactivated the calendar
     // before a sibling failed. Inspect the reserved branch on success.
     for (const doc of releasedWork(tree, openings)) {
-      if (!stopped.has(doc.id)) this.recheckBranch(doc, missionID)
+      if (!stopped.has(doc.id)) this.wake.recheckBranch(doc, missionID)
     }
   }
 
@@ -1598,7 +667,7 @@ export class MissionRuntimeV3 {
         }
         throw error
       })
-      for (const descendant of waiting) this.recheckBranch(descendant)
+      for (const descendant of waiting) this.wake.recheckBranch(descendant)
       const started = await this.native.syncAutomations(doc, liveRules)
       const armed = await this.native.armGoal(started)
       if (armed.armed && armed.mission.status === "running") this.armedInThisProcess.add(started.id)
@@ -1622,7 +691,7 @@ export class MissionRuntimeV3 {
       store: this.store, native: this.native, signal: this.signal,
       terminalDecision: (doc: MissionDocV3) => this.autonomy.terminalDecision(doc),
       emit: (doc: MissionDocV3, before?: MissionDocV3) => this.emit(doc, before),
-      recheckInstruction: (doc: MissionDocV3) => this.recheckInstruction(doc),
+      recheckInstruction: (doc: MissionDocV3) => this.wake.recheckInstruction(doc),
       syncParentNode: (doc: MissionDocV3, ts: number, summary?: string) => this.syncParentNode(doc, ts, { summary }),
       confirmIdle: (doc: MissionDocV3, goal: Goal.State | null, busyAt: number, startedAt: number) =>
         this.idlePublication.defer(coordinatorView(doc), goal?.id, busyAt, startedAt),
