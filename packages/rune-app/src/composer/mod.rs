@@ -20,6 +20,8 @@ pub(crate) mod live_voice;
 mod live_voice_tests;
 mod long_paste;
 pub(crate) mod menu;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod mock_http;
 mod model_picker;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod p95_composer_tests;

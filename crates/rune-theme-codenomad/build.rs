@@ -6,8 +6,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Debug galleries can exceed the default 1 MiB main stack. Match the Windows app.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
-            Ok("msvc") => println!("cargo::rustc-link-arg-examples=/STACK:2097152"),
-            Ok("gnu") => println!("cargo::rustc-link-arg-examples=-Wl,--stack,2097152"),
+            Ok("msvc") => println!("cargo::rustc-link-arg-examples=/STACK:8388608"),
+            Ok("gnu") => println!("cargo::rustc-link-arg-examples=-Wl,--stack,8388608"),
             _ => {}
         }
     }
