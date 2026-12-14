@@ -1,4 +1,7 @@
-use super::{MAX_BYTES, native::Files, suppress_unbacked_warning_for};
+use super::{
+    MAX_BYTES, RestoreMode, WebDepartInput, WebDepartKeys, WebDepartStorage, depart_web_state,
+    native::Files, save_web_exit_state, suppress_unbacked_warning_for,
+};
 
 #[test]
 fn diagnostic_storage_blob_repair_depends_on_length() {
@@ -383,4 +386,151 @@ fn unbacked_warning_suppresses_android_trial_headless_and_qualification_only() {
         Some("stable")
     ));
     assert!(!suppress_unbacked_warning_for(false, false, &[], None));
+}
+
+#[derive(Default)]
+struct MemoryWebStorage {
+    items: std::collections::BTreeMap<String, String>,
+    fail_keys: std::collections::BTreeSet<String>,
+}
+
+impl WebDepartStorage for MemoryWebStorage {
+    fn set_item(&mut self, key: &str, value: &str) -> std::result::Result<(), ()> {
+        if self.fail_keys.contains(key) {
+            return Err(());
+        }
+        self.items.insert(key.to_owned(), value.to_owned());
+        Ok(())
+    }
+
+    fn remove_item(&mut self, key: &str) -> std::result::Result<(), ()> {
+        if self.fail_keys.contains(key) {
+            return Err(());
+        }
+        self.items.remove(key);
+        Ok(())
+    }
+}
+
+#[test]
+fn web_save_exit_after_clear_unsuppresses_departure_and_enforces_released_marker() {
+    let keys = || WebDepartKeys {
+        state: "state",
+        file_drafts: "file-drafts",
+        released: "released",
+    };
+    let final_snapshot = br#"{"tabs":[{"kind":"workspace"}]}"#.to_vec();
+
+    // Positive witness: a post-Clear exit save clears snapshot suppression so departure writes
+    // the released marker before releasing server records.
+    let mut store = MemoryWebStorage::default();
+    store.items.insert("released".to_owned(), "1".to_owned());
+    let mut staged = Vec::new();
+    let mut suppressed = true;
+    save_web_exit_state(
+        &mut store,
+        "state",
+        "released",
+        final_snapshot.clone(),
+        &mut staged,
+        &mut suppressed,
+    )
+    .unwrap();
+    assert!(!suppressed);
+    assert_eq!(staged, final_snapshot);
+    assert!(!store.items.contains_key("released"));
+    assert!(depart_web_state(
+        &mut store,
+        WebDepartInput {
+            retain_records: false,
+            frozen: false,
+            restore: RestoreMode::Enabled,
+            snapshot_suppressed: suppressed,
+            snapshot: Some(&staged),
+            pending_file_drafts: Some(None),
+            max_file_draft_bytes: 256 * 1024,
+            keys: keys(),
+        },
+    ));
+    assert_eq!(
+        store.items.get("state").map(String::as_str),
+        Some(r#"{"tabs":[{"kind":"workspace"}]}"#)
+    );
+    assert_eq!(store.items.get("released").map(String::as_str), Some("1"));
+
+    // Counter-example 1: if writing the released marker fails quota after a post-Clear exit save,
+    // departure must retain server records instead of taking the suppressed short-circuit.
+    let mut quota_release = MemoryWebStorage::default();
+    let mut staged = Vec::new();
+    let mut suppressed = true;
+    save_web_exit_state(
+        &mut quota_release,
+        "state",
+        "released",
+        final_snapshot.clone(),
+        &mut staged,
+        &mut suppressed,
+    )
+    .unwrap();
+    quota_release.fail_keys.insert("released".to_owned());
+    assert!(!depart_web_state(
+        &mut quota_release,
+        WebDepartInput {
+            retain_records: false,
+            frozen: false,
+            restore: RestoreMode::Enabled,
+            snapshot_suppressed: suppressed,
+            snapshot: Some(&staged),
+            pending_file_drafts: Some(None),
+            max_file_draft_bytes: 256 * 1024,
+            keys: keys(),
+        },
+    ));
+    assert!(!quota_release.items.contains_key("released"));
+
+    // Counter-example 2: a quota error or empty payload during exit save leaves suppression and
+    // staged bytes untouched, and retain_on_exit keeps server records intact.
+    let mut quota_state = MemoryWebStorage::default();
+    quota_state.fail_keys.insert("state".to_owned());
+    let mut staged = Vec::new();
+    let mut suppressed = true;
+    assert!(
+        save_web_exit_state(
+            &mut quota_state,
+            "state",
+            "released",
+            final_snapshot,
+            &mut staged,
+            &mut suppressed,
+        )
+        .is_err()
+    );
+    assert!(suppressed);
+    assert!(staged.is_empty());
+    assert!(
+        save_web_exit_state(
+            &mut quota_state,
+            "state",
+            "released",
+            Vec::new(),
+            &mut staged,
+            &mut suppressed,
+        )
+        .is_err()
+    );
+    assert!(suppressed);
+    assert!(!depart_web_state(
+        &mut quota_state,
+        WebDepartInput {
+            retain_records: true,
+            frozen: false,
+            restore: RestoreMode::Enabled,
+            snapshot_suppressed: suppressed,
+            snapshot: Some(&staged),
+            pending_file_drafts: Some(None),
+            max_file_draft_bytes: 256 * 1024,
+            keys: keys(),
+        },
+    ));
+    assert!(quota_state.items.is_empty());
 }

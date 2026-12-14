@@ -40,6 +40,36 @@ pub(crate) enum RestoreMode {
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) trait WebDepartStorage {
     fn set_item(&mut self, key: &str, value: &str) -> std::result::Result<(), ()>;
+    fn remove_item(&mut self, key: &str) -> std::result::Result<(), ()>;
+}
+
+/// Persists the final Web snapshot on exit and clears post-Clear suppression so `pagehide`
+/// requires the `released` marker before releasing server workspace records.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn save_web_exit_state(
+    storage: &mut impl WebDepartStorage,
+    state_key: &str,
+    released_key: &str,
+    bytes: Vec<u8>,
+    staged_snapshot: &mut Vec<u8>,
+    snapshot_suppressed: &mut bool,
+) -> Result<()> {
+    if bytes.is_empty() {
+        return Err("snapshot not saved".into());
+    }
+    if bytes.len() > MAX_BYTES {
+        return Err("state too large".into());
+    }
+    let value = std::str::from_utf8(&bytes)?;
+    storage
+        .set_item(state_key, value)
+        .map_err(|_| "state write failed")?;
+    storage
+        .remove_item(released_key)
+        .map_err(|_| "state write failed")?;
+    *staged_snapshot = bytes;
+    *snapshot_suppressed = false;
+    Ok(())
 }
 
 #[cfg(any(target_arch = "wasm32", test))]

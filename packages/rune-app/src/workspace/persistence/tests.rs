@@ -591,6 +591,14 @@ impl WebDepartStorage for MemoryWebStorage {
         self.items.insert(key.to_owned(), value.to_owned());
         Ok(())
     }
+
+    fn remove_item(&mut self, key: &str) -> std::result::Result<(), ()> {
+        if self.fail_keys.contains(key) {
+            return Err(());
+        }
+        self.items.remove(key);
+        Ok(())
+    }
 }
 
 fn test_web_keys() -> WebDepartKeys<'static> {

@@ -52,6 +52,16 @@ pub struct Store {
     _listener: std::rc::Rc<BrowserListener>,
     mission_seen_retry: std::rc::Rc<std::cell::RefCell<crate::mission_seen::PendingSeen>>,
 }
+struct SessionStorage<'a>(&'a web_sys::Storage);
+impl super::WebDepartStorage for SessionStorage<'_> {
+    fn set_item(&mut self, key: &str, value: &str) -> std::result::Result<(), ()> {
+        self.0.set_item(key, value).map_err(|_| ())
+    }
+    fn remove_item(&mut self, key: &str) -> std::result::Result<(), ()> {
+        self.0.remove_item(key).map_err(|_| ())
+    }
+}
+
 struct BrowserStage {
     window: web_sys::Window,
     storage: web_sys::Storage,
@@ -97,12 +107,6 @@ impl BrowserStage {
                     ),
                 },
             );
-        }
-        struct SessionStorage<'a>(&'a web_sys::Storage);
-        impl super::WebDepartStorage for SessionStorage<'_> {
-            fn set_item(&mut self, key: &str, value: &str) -> std::result::Result<(), ()> {
-                self.0.set_item(key, value).map_err(|_| ())
-            }
         }
         let pending = self.pending_file_drafts.try_borrow();
         let current = self.payload.try_borrow();
@@ -298,7 +302,6 @@ impl Store {
     pub async fn set_restore_enabled(&self, enabled: bool) -> Result<bool> {
         self.staged.frozen.set(true);
         self.staged.bump_generation();
-        self.staged.pending_file_drafts.borrow_mut().take();
         if enabled {
             // Only purge leftover startup keys when transitioning from a confirmed Disabled state;
             // an unreadable/malformed preference must not erase user data on enable.
@@ -330,6 +333,7 @@ impl Store {
             self.staged.snapshot_suppressed.set(false);
             self.staged.bump_generation();
             self.staged.payload.borrow_mut().0.clear();
+            self.staged.pending_file_drafts.borrow_mut().take();
             let cleanup_ok = self.remove_startup_keys().all_ok();
             self.staged.frozen.set(false);
             Ok(cleanup_ok)
@@ -491,9 +495,25 @@ impl Store {
         self.staged.depart();
     }
     pub fn save_exit(&self, bytes: Vec<u8>) -> Result<()> {
-        self.save_now(&bytes)?;
-        self.staged.payload.borrow_mut().0 = bytes;
-        Ok(())
+        if self.staged.admit().is_none() {
+            return Err("snapshot not saved".into());
+        }
+        if self.staged.departing.get() {
+            return Err("window departing".into());
+        }
+        let mut storage = SessionStorage(&self.storage);
+        let mut payload = self.staged.payload.borrow_mut();
+        let mut suppressed = self.staged.snapshot_suppressed.get();
+        let result = super::save_web_exit_state(
+            &mut storage,
+            Self::KEY,
+            Self::RELEASED,
+            bytes,
+            &mut payload.0,
+            &mut suppressed,
+        );
+        self.staged.snapshot_suppressed.set(suppressed);
+        result
     }
     pub fn retain_on_exit(&self) {
         self.staged.retain_records.set(true);
