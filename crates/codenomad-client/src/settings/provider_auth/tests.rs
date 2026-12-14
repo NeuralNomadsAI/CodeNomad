@@ -3,6 +3,9 @@ use super::{
     parse::{parse_account_selection, parse_catalog, parse_form_fields},
     *,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::backend::Backend;
+use serde_json::json;
 
 #[test]
 fn audit_prefs_unknown_primary_connection_never_promotes_a_saved_account() {

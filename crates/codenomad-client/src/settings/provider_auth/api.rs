@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     backend::{Backend, read_json},
-    history::{Result, valid_id},
+    history::valid_id,
 };
 use serde_json::{Map, Value, json};
 
@@ -22,7 +22,7 @@ pub async fn load_catalog(
     let base = format!("{}workspaces/{workspace}/instance/api", backend.base);
     let location = if let Some(session) = session {
         Some(
-            super::session_directory(backend, workspace, session)
+            super::super::session_directory(backend, workspace, session)
                 .await
                 .map_err(|_| AuthError::Failed)?,
         )
@@ -93,15 +93,15 @@ pub async fn load_catalog(
         .filter(|(_, row)| needs_selection(row))
         .map(|(idx, row)| (idx, row.id.clone()))
         .collect();
-    if !pending.is_empty() && super::providers::accounts_available(backend).await {
+    if !pending.is_empty() && super::super::providers::accounts_available(backend).await {
         let dir = received.as_str();
-        let selections = super::providers::run_bounded(
+        let selections = super::super::providers::run_bounded(
             pending.into_iter().map(|(idx, integration)| async move {
                 let selection =
                     fetch_account_selection(backend, workspace, &integration, dir).await;
                 (idx, selection)
             }),
-            super::providers::ACCOUNT_LOOKUP_CONCURRENCY,
+            super::super::providers::ACCOUNT_LOOKUP_CONCURRENCY,
         )
         .await;
         for (idx, selection) in selections {
