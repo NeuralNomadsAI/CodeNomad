@@ -358,7 +358,7 @@ pub fn count_label(text: impl Into<String>) -> El {
     let t = tokens(layout::dark());
     rune::text(text.into())
         .role("status")
-        .text_role(crate::TextRole::Small)
+        .font(t.text(crate::TextRole::Small).features("'tnum' 1"))
         .color(t.color("text-muted"))
         .shrink()
 }
@@ -380,6 +380,7 @@ pub fn nav_button<S: 'static>(
         .disabled(disabled)
         .on_press_tx(press)
         .build()
+        .keeps_text_selection()
 }
 
 pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f32) -> El {

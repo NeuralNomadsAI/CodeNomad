@@ -746,11 +746,13 @@ fn reader_content(s: &State) -> El {
             }
             if key.key == rune::Key::Escape
                 && key.mods == rune::Mods::default()
-                && s.files
-                    .as_ref()
-                    .is_some_and(|ui| ui.presentation.search.open)
+                && s.files.as_ref().is_some_and(|ui| {
+                    ui.presentation.search.open && !ui.presentation.search.query.is_composing()
+                })
             {
-                key_close_search(s, tx);
+                if !tx.key_repeat() {
+                    key_close_search(s, tx);
+                }
                 return true;
             }
             false

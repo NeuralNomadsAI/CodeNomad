@@ -406,13 +406,19 @@ pub(super) fn retry_selected(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn close_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.key == Key::Escape && state(s).open {
-        if std::mem::take(&mut state(s).scope_open) {
-            return true;
+    if event.key == Key::Escape
+        && event.mods == rune::Mods::default()
+        && state(s).open
+        && !state(s).query.is_composing()
+    {
+        if !tx.key_repeat() {
+            if std::mem::take(&mut state(s).scope_open) {
+                return true;
+            }
+            let target = view::return_focus_key(s);
+            close(s);
+            tx.focus(target, true);
         }
-        let target = view::return_focus_key(s);
-        close(s);
-        tx.focus(target, true);
         return true;
     }
     false

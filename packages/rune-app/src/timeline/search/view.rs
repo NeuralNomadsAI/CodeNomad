@@ -176,6 +176,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
     let input = layout::hinted_field(&model.query, t("messageSection.search.placeholder"))
         .label(t("messageSection.search.ariaLabel"))
         .input_mode(rune::InputMode::Search)
+        .autofill(rune::Autofill::Off)
         .on_edit({
             let scope = scope.clone();
             move |s: &mut State| {
@@ -264,7 +265,9 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
         .status_opt(status_el)
         .navigation(prev_btn, next_btn)
         .bottom_border_if(has_body, "border-base")
-        .build();
+        .build()
+        .role("search")
+        .label_static(t("messageSection.search.ariaLabel"));
     let body_scroll = model.body_scroll.0.clone();
     let mut frame = crate::chat::reading::track_other_scroller_hover(
         search::body(has_body)
@@ -574,6 +577,17 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                     }
                     false
                 }
+            })
+            .on_key_up(move |s: &mut State, event, tx| {
+                if !s.current_scope(&scope) || super::state(s).query.is_composing() {
+                    return false;
+                }
+                if event.key == rune::Key::Escape && event.mods == rune::Mods::default() {
+                    return true;
+                }
+                tx.focus_within(super::FIELD)
+                    && (crate::settings::matches_shortcut(s, "search-prev-result", event, tx)
+                        || crate::settings::matches_shortcut(s, "search-next-result", event, tx))
             })
             .child(toolbar)
             .child(search_bar)
