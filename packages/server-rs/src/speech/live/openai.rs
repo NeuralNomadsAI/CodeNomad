@@ -33,7 +33,7 @@ impl VoiceProviderProtocol {
                 "audio": {
                     "input": {
                         "format": format,
-                        "transcription": { "model": "gpt-4o-mini-transcribe" },
+                        "transcription": { "model": "gpt-transcribe" },
                         "turn_detection": { "type": "server_vad", "create_response": true, "interrupt_response": true },
                     },
                     "output": { "format": format, "voice": voice },

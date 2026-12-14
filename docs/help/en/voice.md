@@ -16,9 +16,9 @@ The backend can also use `OPENAI_API_KEY` and `OPENAI_BASE_URL` for shared defau
 
 | Setting | Meaning / default |
 | --- | --- |
-| Base URL | OpenAI-compatible API root, default `https://api.openai.com/v1`. Input uses `audio/transcriptions`; output uses `audio/speech`. |
-| Transcription model / Input model | Model accepted by the STT endpoint; default `gpt-4o-mini-transcribe`. |
-| Speech model / Output model | Model accepted by the TTS endpoint; default `gpt-4o-mini-tts`. |
+| Base URL | OpenAI-compatible API root, default `https://api.openai.com/v1`. Input uses `audio/transcriptions`; output uses `realtime` (WebSocket, WAV) for `gpt-realtime-*` models and `audio/speech` for other TTS models. |
+| Transcription model / Input model | Model accepted by the STT endpoint; default `gpt-transcribe`. |
+| Speech model / Output model | Model accepted by the TTS endpoint; default `gpt-realtime-2.1-mini`. |
 | Default voice | Provider voice identifier; default `alloy`. It is not an OS voice picker. |
 | Streaming | Default. Begins playback as audio arrives, when provider and browser support the selected format. |
 | Buffered | Waits for the complete audio response before playing. |

@@ -16,9 +16,9 @@
 
 | 设置 | 含义 / 默认值 |
 | --- | --- |
-| 基础 URL | 兼容 OpenAI 的 API 根地址，默认 `https://api.openai.com/v1`。输入使用 `audio/transcriptions`；输出使用 `audio/speech`。 |
-| 转写模型 / 输入模型 | STT 端点接受的模型；默认 `gpt-4o-mini-transcribe`。 |
-| 语音模型 / 输出模型 | TTS 端点接受的模型；默认 `gpt-4o-mini-tts`。 |
+| 基础 URL | 兼容 OpenAI 的 API 根地址，默认 `https://api.openai.com/v1`。输入使用 `audio/transcriptions`；输出对 `gpt-realtime-*` 模型使用 `realtime`（WebSocket、WAV），对其他 TTS 模型使用 `audio/speech`。 |
+| 转写模型 / 输入模型 | STT 端点接受的模型；默认 `gpt-transcribe`。 |
+| 语音模型 / 输出模型 | TTS 端点接受的模型；默认 `gpt-realtime-2.1-mini`。 |
 | 默认语音 | 提供商语音标识符；默认 `alloy`。不是操作系统语音选择器。 |
 | 流式 | 默认值。提供商和浏览器支持所选格式时，音频到达即开始播放。 |
 | 缓冲后播放 | 等待完整音频响应后播放。 |

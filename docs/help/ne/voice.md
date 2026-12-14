@@ -16,9 +16,9 @@ backend ले साझा default का लागि `OPENAI_API_KEY` र `OP
 
 | सेटिङ | अर्थ / default |
 | --- | --- |
-| Base URL | OpenAI-compatible API root, default `https://api.openai.com/v1`। input ले `audio/transcriptions`; output ले `audio/speech` प्रयोग गर्छ। |
-| Transcription model / Input model | STT endpoint ले स्वीकार्ने model; default `gpt-4o-mini-transcribe`। |
-| Speech model / Output model | TTS endpoint ले स्वीकार्ने model; default `gpt-4o-mini-tts`। |
+| Base URL | OpenAI-compatible API root, default `https://api.openai.com/v1`। input ले `audio/transcriptions`; output ले `gpt-realtime-*` models का लागि `realtime` (WebSocket, WAV) र अन्य TTS models का लागि `audio/speech` प्रयोग गर्छ। |
+| Transcription model / Input model | STT endpoint ले स्वीकार्ने model; default `gpt-transcribe`। |
+| Speech model / Output model | TTS endpoint ले स्वीकार्ने model; default `gpt-realtime-2.1-mini`। |
 | Default voice | प्रदायक voice identifier; default `alloy`। OS voice picker होइन। |
 | Streaming | पूर्वनिर्धारित। provider र browser ले चयनित format समर्थन गर्दा audio आउनासाथ playback सुरु हुन्छ। |
 | Buffered | बजाउनुअघि पूरा audio response पर्खन्छ। |
