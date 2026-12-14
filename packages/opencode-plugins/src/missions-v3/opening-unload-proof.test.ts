@@ -404,7 +404,7 @@ for (const matchingPin of [true, false] as const) {
           pinned = true
           const cur = s.doc()
           const targetParent = matchingPin ? s.root.sessionID : "sess_other_parent"
-          s.storageData.set(s.key, { ...cur, revision: cur.revision + 1, parentID: null, nativeParentSessionID: targetParent } as unknown as Schema.Json)
+          s.storageData.set(s.key, { ...cur, revision: cur.revision + 1, parentID: null, rootID: cur.id, autoReport: false, nativeParentSessionID: targetParent } as unknown as Schema.Json)
         }))),
       })
       await runtimeFor(a2, s.m, now, a2Controller.signal).reconcileStartup({ missionIDs: [s.m.id] })
@@ -746,7 +746,7 @@ for (const matchingPin of [true, false] as const) {
           pinned = true
           const cur = s.doc()
           const targetParent = matchingPin ? s.root.sessionID : "sess_other_parent"
-          s.storageData.set(s.key, { ...cur, revision: cur.revision + 1, parentID: null, nativeParentSessionID: targetParent } as unknown as Schema.Json)
+          s.storageData.set(s.key, { ...cur, revision: cur.revision + 1, parentID: null, rootID: cur.id, autoReport: false, nativeParentSessionID: targetParent } as unknown as Schema.Json)
         },
       })
       const aPrompt = a.ctx.session.prompt

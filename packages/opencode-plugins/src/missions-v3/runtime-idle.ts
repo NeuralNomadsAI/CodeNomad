@@ -5,6 +5,7 @@ import { Effect } from "effect"
 import { type MissionAutonomy, activeRun, deliveryOwner, pendingText, sameDeliveryOwner } from "./autonomy"
 import { matchesIdleTarget, type IdlePrior, type IdleTarget } from "./idle-handoff"
 import { type IdlePublication } from "./idle-publication"
+import { preserveInherited } from "./opening-ack"
 import {
   type MissionNativeBridge, projectMissionLinks, projectMissionSummary, projectParentLinks, renderDescendantContext, renderMissionContext,
 } from "./runtime-helpers"
@@ -140,6 +141,7 @@ export class MissionIdleHandler {
       const finishCheck = owner.mission.autonomy ? order.beginCheck() : undefined
       let adopted = false, replaying = false, verifiedBusy: number | undefined
       const idleOwner = owner.mission.autonomy ? deliveryOwner(owner.mission) : undefined
+      if (idleOwner) preserveInherited(idleOwner, prior?.opening?.owner?.inherited)
       const settle = async (
         opening: boolean | { busyAt: number } | "recorded" | "unavailable" | undefined,
         verifiedStart?: number, replay?: { wait?: number; allowCleared?: boolean },
@@ -160,18 +162,22 @@ export class MissionIdleHandler {
           if (!order.current() || mission.autonomy.turns !== owner.mission.autonomy?.turns) return
           if (verifiedStart !== undefined) {
             if (!this.host.native.matchesOpeningCompletion(owner.mission, mission, verifiedStart, {
-              owned, wait: replay?.wait, allowCleared: replay?.allowCleared, owner: idle.owner,
+              owned, wait: replay?.wait, allowCleared: replay?.allowCleared,
+              pausedWait: idle.pausedWait, owner: idle.owner,
             })) return
             if (order.later().length) return "deferred"
             order.accept()
-          } else if (mission.autonomy.since !== owner.mission.autonomy.since) return
-          if (prior?.opening && !mission.pendingInstruction) {
-            const start = verifiedBusy ?? (typeof opening === "object" ? opening.busyAt : this.host.native.openingStart(mission))
-            if (start === Infinity || at < start) return
-            if (!this.host.native.matchesOpeningCompletion(prior.opening.doc, mission, start, {
-              owned, wait: prior.opening.wait, pausedWait: prior.target?.pausedWait, owner: prior.opening.owner,
+          } else if (prior?.opening && !mission.pendingInstruction) {
+            const busyAt = verifiedBusy ?? (typeof opening === "object" ? opening.busyAt : undefined)
+            if (busyAt === undefined || at < busyAt) return
+            if (!owner.mission.pendingInstruction && mission.autonomy.since !== owner.mission.autonomy.since) return
+            const clearedByConfirm = prior.opening.wait !== undefined && mission.autonomy.backgroundAt === undefined
+              && prior.target?.pausedWait === undefined
+            if (!this.host.native.matchesOpeningCompletion(prior.opening.doc, mission, busyAt, {
+              owned, wait: prior.opening.wait, allowCleared: clearedByConfirm,
+              pausedWait: prior.target?.pausedWait, owner: prior.opening.owner,
             })) return
-          }
+          } else if (mission.autonomy.since !== owner.mission.autonomy.since) return
           // A hook can observe admission before the lifecycle lock is released.
           const start = this.host.native.openingStart(mission)
           if (start === Infinity || (prior?.target && at < start)) return
@@ -206,7 +212,7 @@ export class MissionIdleHandler {
         })
       }
       const idle: OpeningIdle = {
-        at, observed, owned, owner: idleOwner,
+        at, observed, owned, owner: idleOwner, pausedWait: prior?.target?.pausedWait,
         adopt: () => {
           if (adopted) return
           adopted = true

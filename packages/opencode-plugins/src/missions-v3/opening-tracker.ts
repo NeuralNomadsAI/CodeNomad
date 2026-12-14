@@ -196,8 +196,8 @@ export class MissionOpeningTracker {
       // Resume keeps the original execution. Fence only a boundary that
       // actually moved while this hook was checking its session.
       && (state.since === before.autonomy.since || busyAt >= state.since
-        || (options.pausedWait !== undefined && state.backgroundAt === options.pausedWait
-          && current.acknowledgedOpeningID === before.pendingInstruction.messageID))
+        || (options.pausedWait !== undefined && (state.backgroundAt === options.pausedWait
+          || (options.allowCleared && state.backgroundAt === undefined))))
   }
 
   async openingMessage(doc: MissionDocV3, saved: NonNullable<MissionDocV3["pendingInstruction"]>, attested?: DeliveryOwner) {
@@ -620,7 +620,13 @@ export class MissionOpeningTracker {
       if (message && !attested && doc.autonomy && !this.signal?.aborted
         && (!existingAck || (message.created !== undefined && existingAck.created === undefined))) {
         const owner = await this.store.assertCoordinator(doc).catch(() => undefined)
-        if (owner && !this.signal?.aborted && this.sameOpeningTurn(doc, owner.current, undefined, existingAck)) {
+        const idleOwner = read?.idle?.owner && sameDeliveryOwner(doc, read.idle.owner) ? read.idle.owner : undefined
+        const expectedOwner = { ...(existingAck ?? idleOwner ?? deliveryOwner(doc)) }
+        preserveInherited(
+          expectedOwner,
+          dispatch?.inherited ?? openingDispatches.get(saved.messageID)?.inherited ?? existingAck?.inherited ?? idleOwner?.inherited,
+        )
+        if (owner && !this.signal?.aborted && this.sameOpeningTurn(doc, owner.current, undefined, expectedOwner)) {
           const verified = deliveryOwner(owner.current)
           preserveInherited(verified, owner.inherited)
           this.rememberOpening(owner.current, undefined, message.created, undefined, verified)
