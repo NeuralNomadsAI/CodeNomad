@@ -427,12 +427,14 @@ export class MissionAutonomy {
   private async canAdvance(parentID: string, child: MissionDocV3, status: string, newWait = false) {
     // A published failure releases the current wait. A later request can
     // discover a registration that has become visible again.
-    const check = calendarCheck(this.store.projectToken, parentID, child)
-    const pendingDeferred = !newWait && check.pending
-    const reopen = (newWait || pendingDeferred) && status === "failed" && firstLaunchStatus(child) === "ready"
+    const track = calendarCheck(this.store.projectToken, parentID, child, this.signal, retry => {
+      void this.childChanged(parentID, retry ? child.id : undefined).catch(() => undefined)
+    })
+    const reopen = (newWait || !track) && status === "failed" && firstLaunchStatus(child) === "ready"
     if (!reopen && !["pending", "ready", "running"].includes(status)) return false
     if (child.status === "idle") {
-      if (pendingDeferred) return true
+      // Join once per Location so another reader can finish if the first unloads.
+      if (!track) return true
       let confirmed = false
       return this.native.hasFutureLaunch(child, async (checked, remaining, deferred) => {
         if (checked !== child) this.emit(checked)
@@ -443,11 +445,7 @@ export class MissionAutonomy {
           await this.syncParent({ ...checked, status: lastPassOutcome(checked) ?? "failed" }, undefined, { remaining, inline: !deferred })
         }
         confirmed = remaining
-      }, false, reopen ? done => {
-        void check.track(done).then(() => {
-          if (!confirmed && !this.signal?.aborted) void this.childChanged(parentID).catch(() => undefined)
-        })
-      } : undefined)
+      }, false, reopen ? done => track(done, () => confirmed) : undefined)
     }
     if (child.status !== "running") return false
     if (activeRun(child)?.shell) return isRunningShellPass(child) || this.native.hasFutureLaunch(child)
@@ -557,16 +555,16 @@ export class MissionAutonomy {
       : "Continue the Mission from its current plan. Record task outcomes and finish with tools.mission.report."), proposed, sharedBusyAt, priorBackgroundAt)
   }
 
-  async childChanged(parentID: string) {
+  async childChanged(parentID: string, reopen?: string) {
     return withMissionLifecycleLock(this.store.projectToken, parentID, async () => {
       const doc = await this.store.withReadRetry(2).get(parentID)
       if (doc?.status !== "running" || doc.autonomy?.phase !== "children") return false
-      const resumed = await this.checkChildren(doc)
+      const resumed = await this.checkChildren(doc, false, reopen)
       return resumed?.status === "running" && resumed.autonomy?.phase === "working"
     })
   }
 
-  private async checkChildren(doc: MissionDocV3, reporting = false): Promise<MissionDocV3 | undefined> {
+  private async checkChildren(doc: MissionDocV3, reporting = false, reopen?: string): Promise<MissionDocV3 | undefined> {
     // Recognition rechecks this wait after clearing the opening receipt.
     if (doc.pendingInstruction) return
     if (unconfirmedUsage(this.store.projectToken, doc)) {
@@ -582,7 +580,7 @@ export class MissionAutonomy {
     for (const id of doc.autonomy!.waiting ?? []) {
       const child = await this.store.get(id)
       const node = doc.nodes.find(n => n.kind === "mission" && n.childMissionID === id)
-      if (child?.parentID === doc.id && node && child.sessionID === node.sessionID && await this.canAdvance(doc.id, child, node.status)) continue
+      if (child?.parentID === doc.id && node && child.sessionID === node.sessionID && await this.canAdvance(doc.id, child, node.status, id === reopen)) continue
       released = true
       break
     }

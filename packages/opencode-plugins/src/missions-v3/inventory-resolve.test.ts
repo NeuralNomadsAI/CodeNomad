@@ -138,8 +138,8 @@ for (const ruleKind of ["every", "future at"] as const) {
   })
 }
 
-for (const present of [true, false]) {
-  it(`inventory-resolve: deferred reopen check keeps waiting until confirmed (present: ${present})`, async () => {
+for (const present of [true, false]) for (const unload of [false, true]) {
+  it(`inventory-resolve: deferred reopen check keeps waiting until confirmed (present: ${present}, unload: ${unload})`, async () => {
     const now = 1_760_000_000_000
     const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now: () => now })
     try {
@@ -169,21 +169,23 @@ for (const present of [true, false]) {
       assert.equal(wait.waitingForChildren, true)
       // Another Location can observe the parent while this one waits for the child's lock.
       try {
-        assert.equal(await runtimeFor(h, p).autonomy.childChanged(p.id), false)
+        const peer = new MissionRuntimeV3(h.ctx, harnessStore(h, p), { now: () => now })
+        assert.equal(await peer.autonomy.childChanged(p.id), false)
         const mid = (await h.callRpc("document", { missionID: p.id })).mission
         assert.deepEqual([mid.autonomy.phase, mid.autonomy.turns, mid.nodes[0].status], ["children", 0, "failed"])
         assert.equal(h.prompts.filter(row => row.sessionID === p.sessionID).length, promptsBefore)
+        if (unload) await h.dispose()
       } finally { releaseLock() }
 
       await holding
       if (present) {
         await waitUntil(() => (h.storageData.get(pKey) as any)?.nodes?.[0]?.status === "ready", 600)
-        const after = (await h.callRpc("document", { missionID: p.id })).mission
+        const after = h.storageData.get(pKey) as any
         assert.deepEqual([after.autonomy.phase, after.autonomy.turns, after.nodes[0].status], ["children", 0, "ready"])
         assert.equal(h.prompts.filter(row => row.sessionID === p.sessionID).length, promptsBefore)
       } else {
         await waitUntil(() => (h.storageData.get(pKey) as any)?.autonomy?.turns === 1, 600)
-        const after = (await h.callRpc("document", { missionID: p.id })).mission
+        const after = h.storageData.get(pKey) as any
         assert.deepEqual([after.autonomy.phase, after.autonomy.turns, after.nodes[0].status], ["working", 1, "failed"])
         assert.equal(h.prompts.filter(row => row.sessionID === p.sessionID).length, promptsBefore + 1)
       }

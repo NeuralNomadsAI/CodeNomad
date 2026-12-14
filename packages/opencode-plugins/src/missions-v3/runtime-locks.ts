@@ -1,4 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
+import { createCalendarChecks } from "./calendar-checks"
 import { beforeArming, confirmsCreation, contradictedReadback, goalReadback, matchesArming, matchesDispatch, type GoalArming } from "./goal-observation"
 import { hubSlot } from "./runtime-hub"
 import { MissionStoreError, openingDispatches, requireRevision, type MissionStoreV3 } from "./store"
@@ -117,7 +118,7 @@ function createLocks() {
     instructionLock: createKeyedLock(),
     instructionRetries: new Map<string, InstructionRetry>(),
     instructionConfirming: new Map<string, Promise<unknown>>(),
-    calendarChecks: new Map<string, number>(),
+    calendarChecks: createCalendarChecks(),
     deleting: new Set<string>(), controls: new Map<string, Control>(),
     activeShellRuns: new Map<string, string>(),
     pendingPrompts: new Map<string, Set<AbortController & { hold?: (until: Promise<void>) => void }>>(),
@@ -136,22 +137,7 @@ const idleOrders = locks.idleOrders ??= new Map()
 const instructionLock = locks.instructionLock ??= createKeyedLock()
 const instructionRetries = locks.instructionRetries ??= new Map()
 const instructionConfirming = locks.instructionConfirming ??= new Map()
-const calendarChecks = locks.calendarChecks ??= new Map()
-
-export function calendarCheck(project: string, parent: string, child: MissionDocV3) {
-  const key = JSON.stringify([project, parent, child.id, child.sessionID])
-  return {
-    pending: calendarChecks.has(key),
-    async track(done: Promise<unknown>) {
-      calendarChecks.set(key, (calendarChecks.get(key) ?? 0) + 1)
-      try { await done } finally {
-        const remaining = calendarChecks.get(key)! - 1
-        if (remaining) calendarChecks.set(key, remaining)
-        else calendarChecks.delete(key)
-      }
-    },
-  }
-}
+export const calendarCheck = locks.calendarChecks ??= createCalendarChecks()
 
 export function nextObservation() {
   return (locks.observation = (locks.observation ?? 0) + 1)

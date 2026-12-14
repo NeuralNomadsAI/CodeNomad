@@ -167,7 +167,7 @@ export class MissionWakeCoordinator {
         }
         if (result?.delivered) {
           delivered = result.delivered
-          if (!result.confirmed) this.recheckBranch(delivered)
+          this.recheckBranch(delivered)
         } else {
           settled = await settleUndeliveredLaunch(this.host.passContext, doc, this.host.now, replay, result?.refused ? undefined : "blocked")
         }
