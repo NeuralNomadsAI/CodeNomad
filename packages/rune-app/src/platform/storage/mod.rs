@@ -43,6 +43,26 @@ pub(crate) trait WebDepartStorage {
     fn remove_item(&mut self, key: &str) -> std::result::Result<(), ()>;
 }
 
+/// Validates and writes a Web startup snapshot, clearing any stale `released` marker.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn write_web_snapshot(
+    storage: &mut impl WebDepartStorage,
+    state_key: &str,
+    released_key: &str,
+    bytes: &[u8],
+) -> Result<()> {
+    if bytes.len() > MAX_BYTES {
+        return Err("state too large".into());
+    }
+    let value = std::str::from_utf8(bytes)?;
+    storage
+        .set_item(state_key, value)
+        .map_err(|_| "state write failed")?;
+    storage
+        .remove_item(released_key)
+        .map_err(|_| "state write failed".into())
+}
+
 /// Persists the final Web snapshot on exit and clears post-Clear suppression so `pagehide`
 /// requires the `released` marker before releasing server workspace records.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -57,16 +77,7 @@ pub(crate) fn save_web_exit_state(
     if bytes.is_empty() {
         return Err("snapshot not saved".into());
     }
-    if bytes.len() > MAX_BYTES {
-        return Err("state too large".into());
-    }
-    let value = std::str::from_utf8(&bytes)?;
-    storage
-        .set_item(state_key, value)
-        .map_err(|_| "state write failed")?;
-    storage
-        .remove_item(released_key)
-        .map_err(|_| "state write failed")?;
+    write_web_snapshot(storage, state_key, released_key, &bytes)?;
     *staged_snapshot = bytes;
     *snapshot_suppressed = false;
     Ok(())
@@ -246,4 +257,4 @@ pub fn unix_millis() -> u64 {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests;
+pub(crate) mod tests;

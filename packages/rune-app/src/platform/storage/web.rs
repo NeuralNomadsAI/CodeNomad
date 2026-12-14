@@ -458,16 +458,8 @@ impl Store {
         if self.staged.departing.get() {
             return Err("window departing".into());
         }
-        if bytes.len() > MAX_BYTES {
-            return Err("state too large".into());
-        }
-        let value = std::str::from_utf8(bytes)?;
-        self.storage
-            .set_item(Self::KEY, value)
-            .map_err(|_| "state write failed")?;
-        self.storage
-            .remove_item(Self::RELEASED)
-            .map_err(|_| "state write failed".into())
+        let mut storage = SessionStorage(&self.storage);
+        super::write_web_snapshot(&mut storage, Self::KEY, Self::RELEASED, bytes)
     }
     pub fn renew_departures(&self, renew: impl Fn(&mut Backend)) {
         for (backend, _) in &mut self.staged.payload.borrow_mut().1 {

@@ -389,9 +389,9 @@ fn unbacked_warning_suppresses_android_trial_headless_and_qualification_only() {
 }
 
 #[derive(Default)]
-struct MemoryWebStorage {
-    items: std::collections::BTreeMap<String, String>,
-    fail_keys: std::collections::BTreeSet<String>,
+pub(crate) struct MemoryWebStorage {
+    pub(crate) items: std::collections::BTreeMap<String, String>,
+    pub(crate) fail_keys: std::collections::BTreeSet<String>,
 }
 
 impl WebDepartStorage for MemoryWebStorage {
@@ -412,13 +412,17 @@ impl WebDepartStorage for MemoryWebStorage {
     }
 }
 
-#[test]
-fn web_save_exit_after_clear_unsuppresses_departure_and_enforces_released_marker() {
-    let keys = || WebDepartKeys {
+pub(crate) fn test_web_keys() -> WebDepartKeys<'static> {
+    WebDepartKeys {
         state: "state",
         file_drafts: "file-drafts",
         released: "released",
-    };
+    }
+}
+
+#[test]
+fn web_save_exit_after_clear_unsuppresses_departure_and_enforces_released_marker() {
+    let keys = test_web_keys;
     let final_snapshot = br#"{"tabs":[{"kind":"workspace"}]}"#.to_vec();
 
     // Positive witness: a post-Clear exit save clears snapshot suppression so departure writes
