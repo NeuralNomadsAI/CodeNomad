@@ -1,5 +1,17 @@
 use super::*;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn extend_client_state(seen: &mut SolidSeen, scope: &str, bytes: &[u8]) {
+    crate::panel_layout::visit_layouts(bytes, |layout| {
+        for (key, value) in layout {
+            if let Some(value) = value.as_str() {
+                seen.add(scope, key, value);
+            }
+        }
+        false
+    });
+}
+
 #[test]
 fn reads_the_solid_first_observation_timestamp() {
     assert_eq!(parse_solid_baseline("m5d4ruo0"), Some(1_735_689_600_000));
@@ -12,7 +24,8 @@ fn imports_solid_mission_watermarks_and_exact_task_versions() {
     let scope = solid_suffix(&json!([r"D:\Rune 📱", "project"]).to_string());
     assert_eq!(scope, "oua8oc"); // Solid hashes JavaScript UTF-16 code units.
     let mut solid = SolidSeen::default();
-    solid.extend_client_state(
+    extend_client_state(
+        &mut solid,
         &scope,
         br#"{
           "version":3,"activeWindowId":"right",
@@ -29,7 +42,8 @@ fn imports_solid_mission_watermarks_and_exact_task_versions() {
           }
         }"#,
     );
-    solid.extend_client_state(
+    extend_client_state(
+        &mut solid,
         &scope,
         br#"{"layout":{"mission-tasks-seen-oua8oc-5ctfpu":"m:"}}"#,
     );

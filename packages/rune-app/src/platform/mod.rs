@@ -362,22 +362,6 @@ pub fn setting(key: &str) -> Option<String> {
 pub fn setting(_: &str) -> Option<String> {
     None
 }
-pub fn locale() -> String {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        setting("RUNE_LOCALE")
-            .or_else(sys_locale::get_locale)
-            .unwrap_or_else(|| "en".into())
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        web_sys::window()
-            .and_then(|w| w.location().search().ok())
-            .and_then(|query| web_sys::UrlSearchParams::new_with_str(&query).ok())
-            .and_then(|query| query.get("locale"))
-            .unwrap_or_else(|| "fr".into())
-    }
-}
 pub fn web_origin() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {

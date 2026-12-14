@@ -181,7 +181,7 @@ pub(crate) fn target(s: &State) -> Option<Backend> {
         || s.stream_offline
         || s.phase.reconnecting()
         || s.phase == crate::Phase::Failed
-        || crate::chat::reader::placement_pending(s)
+        || s.placement_pending()
     {
         return None;
     }
@@ -330,8 +330,7 @@ pub(super) fn docked_target(
     accepts: impl Fn(&Backend) -> bool,
 ) -> Option<(Backend, String)> {
     if super::detached::is_detached(s, session)
-        || (super::active_session_id(s).as_deref() == Some(session)
-            && crate::chat::reader::placement_pending(s))
+        || (super::active_session_id(s).as_deref() == Some(session) && s.placement_pending())
     {
         return None;
     }
