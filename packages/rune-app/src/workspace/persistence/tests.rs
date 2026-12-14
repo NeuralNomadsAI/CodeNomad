@@ -574,32 +574,9 @@ fn native_file_draft_write_failure_stays_dirty_without_automatic_retries() {
 }
 
 use crate::platform::storage::{
-    RestoreMode, WebDepartInput, WebDepartKeys, WebDepartStorage, depart_web_state,
+    RestoreMode, WebDepartInput, depart_web_state,
+    tests::{MemoryWebStorage, test_web_keys},
 };
-
-#[derive(Default)]
-struct MemoryWebStorage {
-    items: std::collections::BTreeMap<String, String>,
-    fail_keys: std::collections::BTreeSet<String>,
-}
-
-impl WebDepartStorage for MemoryWebStorage {
-    fn set_item(&mut self, key: &str, value: &str) -> std::result::Result<(), ()> {
-        if self.fail_keys.contains(key) {
-            return Err(());
-        }
-        self.items.insert(key.to_owned(), value.to_owned());
-        Ok(())
-    }
-}
-
-fn test_web_keys() -> WebDepartKeys<'static> {
-    WebDepartKeys {
-        state: "state",
-        file_drafts: "file-drafts",
-        released: "released",
-    }
-}
 
 #[test]
 fn web_pagehide_keeps_records_when_session_storage_quota_fails_after_clear() {
