@@ -1,5 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
-import { beforeArming, confirmsCreation, contradictedReadback, goalReadback, matchesArming, matchesDispatch, type GoalArming } from "./goal-observation"
+import { beforeArming, confirmsCreation, contradictedReadback, goalReadback, matchesArming, matchesDispatch, observedPassID, type GoalArming } from "./goal-observation"
 import { hubSlot } from "./runtime-hub"
 import { MissionStoreError, openingDispatches, requireRevision, type MissionStoreV3 } from "./store"
 import { MISSION_MAX_NODES, MISSION_MAX_REPORTS, isTerminalMissionStatus, passID, type MissionDocV3 } from "./schema"
@@ -414,7 +414,7 @@ export function deferCoordinatorSignal(
   if (!control || control.sessionID !== doc.sessionID) return
   if (control.coordinatorRunID === undefined
     ? control.runID !== doc.runs.at(-1)?.id
-    : control.coordinatorRunID !== passID(doc)) return
+    : control.coordinatorRunID !== observedPassID(doc)) return
   const dispatch = control.arming
   const proof = control.creation
   // The first subscriber may have pinned a replacement before the receipt
@@ -610,7 +610,7 @@ async function withReservation<T>(
     for (const doc of tree) {
       controls.set(`${projectToken}:${doc.id}`, {
         action, terminal: isTerminalMissionStatus(doc.status), sessionID: doc.sessionID,
-        runID: doc.runs.at(-1)?.id, coordinatorRunID: passID(doc),
+        runID: doc.runs.at(-1)?.id, coordinatorRunID: observedPassID(doc),
         finished, reports, signals, replay, limit, pendingReports, drainReports,
       })
     }

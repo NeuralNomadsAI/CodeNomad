@@ -1,11 +1,17 @@
 import { randomUUID } from "node:crypto"
 import type { Goal } from "@opencode/schema/goal"
 import { hubSlot } from "./runtime-hub"
-import { activeRun, passID, stableToken, type MissionDocV3, type MissionRunV3 } from "./schema"
+import { activeRun, lastAdmittedRun, passID, stableToken, type MissionDocV3, type MissionRunV3 } from "./schema"
 
 // Queued commands survive a Location reload, but not a daemon restart.
 export const queueID = hubSlot("goal.queueID", () => randomUUID())
 export const MISSION_GOAL_RESTART_REASON = "The server restarted while the goal was active"
+
+/** Replayed reports can close the coordinator before a deferred signal drains.
+ * A command started earlier can append its result on either side of that close. */
+export function observedPassID(doc: MissionDocV3) {
+  return (activeRun(doc) ?? lastAdmittedRun(doc))?.id
+}
 
 /** The native pause predates dispatch. Only its exact receipt can identify
  * the command that disappeared when the service lost its queue. */

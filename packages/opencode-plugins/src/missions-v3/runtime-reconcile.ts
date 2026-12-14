@@ -5,7 +5,7 @@ import { type MissionAutonomy, activeRun } from "./autonomy"
 import {
   confirmChildDelivery, matchesChildWait, pendingChildRepair, restartedChildWake, wakeForChildren,
 } from "./child-wait"
-import { beforeArming, confirmsCreation, contradictedReadback, lostRestartResume, matchesArming, pendingActivation, withoutOwnership } from "./goal-observation"
+import { beforeArming, confirmsCreation, contradictedReadback, lostRestartResume, matchesArming, observedPassID, pendingActivation, withoutOwnership } from "./goal-observation"
 import { type IdlePublication, type IdleCheck, type IdleResult } from "./idle-publication"
 import {
   isRestartResumable, isRunningShellPass, issuedGoal,
@@ -19,7 +19,6 @@ import {
   isScheduledPass, isShellPass, settleIdlePassLocked,
 } from "./runtime-schedule"
 import {
-  passID,
   type MissionControlAction, type MissionDocV3,
 } from "./schema"
 import { MissionAncestorConflict, MissionStoreError, type MissionStoreV3 } from "./store"
@@ -115,7 +114,7 @@ export class MissionReconciler {
     if (!owner || owner.node || owner.mission.autonomy || this.host.isAborted()) return
     await withMissionLifecycleLock(store.projectToken, owner.mission.id, async () => {
       const current = await store.get(owner.mission.id)
-      if (!current || current.sessionID !== sessionID || passID(current) !== passID(owner.mission)) return
+      if (!current || current.sessionID !== sessionID || observedPassID(current) !== observedPassID(owner.mission)) return
       if (goal && contradictedReadback(current, goal)) return this.revokeReadback(current.id, goal)
       // An absent goal alone cannot confirm a queued command has run.
       if (!goal && current.goal?.armingAt !== undefined) return
@@ -166,7 +165,7 @@ export class MissionReconciler {
         if (binding.event && pendingActivation(observed)) {
           const latest = await this.host.store.get(id, true)
           if (!current() || this.host.isAborted() || latest?.sessionID !== sessionID
-            || passID(latest) !== passID(observed)) return
+            || observedPassID(latest) !== observedPassID(observed)) return
           // A passive read can bind a different ID while this event is queued.
           if (contradictedReadback(latest, binding.event)) return this.revokeReadback(id, binding.event)
           const closed = !activeRun(latest)
@@ -183,7 +182,7 @@ export class MissionReconciler {
         if ((command === "pause" || command === "interrupt") && live?.status !== "complete") return
         const doc = await this.host.store.get(id, true)
         if (this.host.isAborted() || !current() || doc?.sessionID !== sessionID
-          || passID(doc) !== passID(observed)) return
+          || observedPassID(doc) !== observedPassID(observed)) return
         const { goalID, activation, cleared } = binding
         if (directClear && !cleared && ((!idle && live) || !this.sameGoalReceipt(observed, doc))) return
         // A final report has already settled the pass. A confirmed clear
@@ -230,7 +229,7 @@ export class MissionReconciler {
 
   private sameGoalReceipt(before: MissionDocV3, after: MissionDocV3) {
     return this.host.native.sameCoordinator(before, after) && before.status === after.status
-      && passID(before) === passID(after) && isDeepStrictEqual(before.goal, after.goal)
+      && observedPassID(before) === observedPassID(after) && isDeepStrictEqual(before.goal, after.goal)
   }
 
   private async readClearGoal(sessionID: string, current: () => boolean = () => true) {

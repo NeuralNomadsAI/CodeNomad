@@ -27,6 +27,13 @@ it("a late command result neither steals the coordinator's signal nor admits an 
       signal(mixed, "stale", run.startedAt - 1)
       signal(other, "unrelated", run.startedAt + 2)
     })
-    assert.deepEqual(received, ["current"])
+    const closed: MissionDocV3 = {
+      ...mixed, status: "completed", reportedRunID: run.id,
+      runs: [{ ...run, status: "completed", endedAt: run.startedAt + 2 }, command],
+    }
+    await withGoalControl(store, mixed, async () => {
+      deferCoordinatorSignal(store.projectToken, closed, null, async () => { received.push("closed") })
+    })
+    assert.deepEqual(received, ["current", "closed"])
   } finally { await h.dispose() }
 })
