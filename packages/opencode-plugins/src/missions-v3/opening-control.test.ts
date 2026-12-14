@@ -2964,7 +2964,7 @@ function delayOwnerScan(h: MockHarness) {
 
 for (const owned of [true, false]) for (const overlap of owned ? [true, false] : [true, false, "graceful", "renewal", "stale renewal"]) {
   it(`delivery: idle crossing opening confirmation (owned: ${owned}, overlap: ${overlap})`, async () => {
-    let time = Date.now(), onGoal: (() => Promise<void>) | undefined
+    let time = Date.now(), onGoal: (() => Promise<void>) | undefined, finish: (() => void) | undefined
     const now = () => ++time
     const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now,
       beforeGoalRead: async () => { await onGoal?.() } })
@@ -2974,21 +2974,21 @@ for (const owned of [true, false]) for (const overlap of owned ? [true, false] :
       if (overlap === "graceful") await h.callRpc("control", { missionID: current().id, action: "pause", graceful: true })
       const session = h.sessions.get(sid)!
       session.time = { busy: session.time?.busy ?? DateTime.makeUnsafe(now()), idle: DateTime.makeUnsafe(now()) }
-      let hook: Promise<void> | undefined, hookActive = false, confirmed = false
+      let hook: Promise<void> | undefined, hookActive = false, confirmed = false, held = false
       const crossing = overlap === "renewal" || overlap === "stale renewal"
-      let release!: () => void, checking = false, finish!: () => void
+      let release!: () => void, checking = false
       const gate = new Promise<void>(resolve => { release = resolve })
       const hold = new Promise<void>(resolve => { finish = resolve })
       const baseGet = h.ctx.session.get
       Object.assign(h.ctx.session, {
         get: (input: Parameters<typeof baseGet>[0]) => {
-          if (owned && hookActive) confirmed = !current().pendingInstruction
+          if (hookActive) confirmed ||= !current().pendingInstruction
+          if (crossing && hookActive && confirmed && !held) { held = true; return Effect.promise(() => hold).pipe(Effect.andThen(baseGet(input))) }
           return baseGet(input)
         },
         context: () => {
-          if (hookActive) confirmed = !current().pendingInstruction
-          const messages = Effect.succeed([{ type: "user", id: saved.messageID, time: { created: DateTime.makeUnsafe(created) } }])
-          return crossing && hookActive ? Effect.promise(() => hold).pipe(Effect.andThen(messages)) : messages
+          if (hookActive) confirmed ||= !current().pendingInstruction
+          return Effect.succeed([{ type: "user", id: saved.messageID, time: { created: DateTime.makeUnsafe(created) } }])
         },
       })
       onGoal = async () => {
@@ -2999,7 +2999,7 @@ for (const owned of [true, false]) for (const overlap of owned ? [true, false] :
         if (!overlap) await hook
       }
       await resume()
-      await waitUntil(() => !current().pendingInstruction, 600)
+      await waitUntil(() => !current().pendingInstruction && (!crossing || held), 600)
       if (crossing) {
         const { get } = h.ctx.session
         Object.assign(h.ctx.session, { get: (input: Parameters<typeof get>[0]) => {
@@ -3011,11 +3011,11 @@ for (const owned of [true, false]) for (const overlap of owned ? [true, false] :
         const renewal = Effect.runPromise(h.idleHooks[0]!({ sessionID: sid, background: [{ sessionID: sid }] }))
         try {
           await waitUntil(() => checking)
-          finish()
+          finish?.()
           await hook
           await nextTurn()
           assert.deepEqual([current().autonomy.turns, h.prompts.length], [0, 1])
-        } finally { finish(); release() }
+        } finally { finish?.(); release() }
         await renewal
       }
       await hook
@@ -3029,7 +3029,7 @@ for (const owned of [true, false]) for (const overlap of owned ? [true, false] :
         [waiting, Number(!waiting), waiting ? 1 : 2])
       if (waiting) await peer.handleSessionIdle(sid, 0)
       assert.deepEqual([current().autonomy.turns, h.prompts.length], [1, 2])
-    } finally { await h.dispose() }
+    } finally { finish?.(); await h.dispose() }
   })
 }
 

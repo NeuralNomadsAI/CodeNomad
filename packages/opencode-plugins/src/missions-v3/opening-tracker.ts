@@ -605,13 +605,14 @@ export class MissionOpeningTracker {
     if (saved && activity !== undefined && activity < boundary) {
       const dispatch = openingDispatches.get(saved.messageID)
       if (read?.idle && dispatch && busyAt !== undefined &&
+        !fencedByOpeningDispatch(read.idle.observed, dispatch, provedAt) &&
         (read.idle.owned || doc.autonomy?.backgroundAt !== undefined || dispatch.background)) {
         const owner = await this.store.assertCoordinator(doc).catch(() => undefined)
         if (!owner || this.signal?.aborted || !this.sameOpeningTurn(doc, owner.current)) return false
         if (read.idle !== verifying) return false
         const target = openingDispatches.get(saved.messageID)
         const targetProof = target?.created ?? current?.proof?.created ?? this.openingAck(doc)?.created ?? provedAt
-        if (target && (target === dispatch || !fencedByOpeningDispatch(read.idle.observed, target, targetProof))) {
+        if (target && !fencedByOpeningDispatch(read.idle.observed, target, targetProof)) {
           target.background = { busyAt, at: read.idle.owned ? read.idle.at : undefined }
         }
       }
