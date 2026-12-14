@@ -58,7 +58,6 @@ pub(super) fn conflict(message: &str) -> Error {
 pub(super) fn missing() -> Error {
     error(Status::NOT_FOUND, "Worktree not found")
 }
-pub(crate) use crate::diagnostics::AUTOMATION_OWNERSHIP_PROBE;
 
 #[track_caller]
 pub(super) fn native_error() -> Error {

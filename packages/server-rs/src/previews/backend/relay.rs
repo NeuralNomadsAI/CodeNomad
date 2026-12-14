@@ -204,6 +204,12 @@ fn after_id<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     (!id.is_empty()).then_some(rest)
 }
 
+fn session_instance_tail(path: &str) -> Option<&str> {
+    let rest = after_id(path, "/workspaces/")?.strip_prefix("instance/api/session/")?;
+    let (session, tail) = rest.split_once('/')?;
+    (!matches!(session, "" | "active" | "global")).then_some(tail.strip_suffix('/').unwrap_or(tail))
+}
+
 pub(super) fn relay_request(
     client: &reqwest::Client,
     method: &Method,
@@ -215,10 +221,20 @@ pub(super) fn relay_request(
     use crate::sessions::history::{OUTLINE_TOOLS_HEADER, wants_outline_tools};
 
     const CALENDAR_MISSION: &str = "x-codenomad-calendar-mission";
+    const PERMISSION_DIFF: &str = "x-codenomad-permission-diff";
+    const PERMISSION_REVIEW: &str = "x-codenomad-permission-review";
     let route = after_id(target.path(), "/api/workspaces/");
+    let instance_tail = session_instance_tail(target.path());
     let outline = method == Method::POST && route == Some("session-history/outline") && wants_outline_tools(headers);
     let calendar = method == Method::GET && route == Some("missions/calendars");
     let recent_patch = method == Method::PATCH && target.path() == UI_STATE;
+    let permission_summary = method == Method::GET && instance_tail == Some("permission");
+    let permission_reply = method == Method::POST
+        && instance_tail.is_some_and(|tail| {
+            tail.strip_prefix("permission/")
+                .and_then(|rest| rest.strip_suffix("/reply"))
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+        });
     let mut request = client.request(method.clone(), target).header(EXPECTED_SERVER, server);
     if recent_patch {
         for value in headers.get_all(RECENT_FOLDERS_REVISION) {
@@ -230,6 +246,19 @@ pub(super) fn relay_request(
     }
     if calendar && let Some(value) = headers.get(CALENDAR_MISSION) {
         request = request.header(CALENDAR_MISSION, value);
+    }
+    if permission_summary {
+        let mut diffs = headers.get_all(PERMISSION_DIFF).into_iter();
+        if diffs.next().is_some_and(|value| value == "summary-v1") && diffs.next().is_none() {
+            request = request.header(PERMISSION_DIFF, "summary-v1");
+        }
+    }
+    if permission_reply {
+        for name in [PERMISSION_REVIEW, PERMISSION_DIFF] {
+            if let Some(value) = headers.get(name) {
+                request = request.header(name, value);
+            }
+        }
     }
     for name in [
         "accept",
@@ -710,3 +739,7 @@ pub(super) async fn browse(State(app): State<Shared>, Path(id): Path<String>, re
         r = tokio::time::timeout(Duration::from_secs(45),action) => r.ok().flatten().unwrap_or_else(refused),
     }
 }
+
+#[cfg(test)]
+#[path = "relay_tests.rs"]
+mod relay_tests;

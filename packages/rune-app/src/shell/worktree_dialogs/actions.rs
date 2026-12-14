@@ -1,7 +1,6 @@
 use super::{
-    Creation, CreationReply, PASSIVE_INVENTORY_RETRY_CAP, active_scope, close_create, close_delete,
-    handle_unauthorized, refresh_after_mutation, revoke_missing_delete_target, scope_key,
-    start_inventory_read,
+    Creation, CreationReply, PASSIVE_INVENTORY_RETRY_CAP, active_scope, handle_unauthorized,
+    refresh_after_mutation, revoke_missing_delete_target, scope_key, start_inventory_read,
 };
 use crate::{
     State, launcher, platform,
