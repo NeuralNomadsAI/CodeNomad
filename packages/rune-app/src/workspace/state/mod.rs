@@ -101,7 +101,6 @@ pub(crate) use notification::{
 };
 #[cfg(target_arch = "wasm32")]
 pub(crate) use observation::poll_cached_notifications;
-pub(crate) use polling::event_workspace_id;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use panel_state::set_files_tab;
 pub use panel_state::{
@@ -115,6 +114,7 @@ pub(crate) use panel_state::{
     restore_mission_reader_focus, retry_stale_mission_follow, right_panel_tab, set_detached_online,
     set_right_panel_tab, stop_unlisted_detached, suspend_missions,
 };
+pub(crate) use polling::event_workspace_id;
 pub use polling::{file_draft_status, poll, poll_file_drafts, status};
 pub use strip::strip;
 
