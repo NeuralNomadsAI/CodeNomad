@@ -27,13 +27,13 @@ use uuid::Uuid;
 use crate::{App, Error, Shared, error, shared::fastify, unavailable};
 use document::{Doc, Location, Unreadable, merge, owner};
 pub(crate) use normalize::check_memory_patch;
+#[cfg(test)]
+use normalize::sanitize_server;
 pub(crate) use normalize::server_log_level;
 use normalize::{
     assert_voice_conversation_patch, check_conversation_default, host_only, normalize_config, normalize_server,
     speech_pairing,
 };
-#[cfg(test)]
-use normalize::sanitize_server;
 use patches::{apply_secure_env_vars_mask, preserve_legacy_transcript_defaults, strip_new_object_nulls};
 pub(crate) use publish::publish_with_order;
 use publish::{publish, sanitized};

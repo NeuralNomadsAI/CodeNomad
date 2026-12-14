@@ -2,6 +2,7 @@
 //! locations and sessions.
 #[cfg(test)]
 mod account_tests;
+mod account_validation;
 pub(crate) mod active_sessions;
 mod admission;
 #[cfg(test)]
@@ -15,6 +16,7 @@ mod mutation;
 #[cfg(test)]
 mod p95_contracts_tests;
 mod prepare;
+mod project_list;
 mod request;
 mod session_list;
 #[cfg(test)]

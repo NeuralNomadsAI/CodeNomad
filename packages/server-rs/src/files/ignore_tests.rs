@@ -101,7 +101,9 @@ async fn respect_gitignore_preference_filters_workspace_listing_and_search() {
 
     // Default (`respectGitignore` unset -> false): gitignored files and folders stay visible.
     let before_list = client.get(&files_url).send().await.unwrap().json::<Vec<Value>>().await.unwrap();
-    let names = |rows: &[Value]| -> Vec<&str> { rows.iter().filter_map(|r| r["name"].as_str()).collect() };
+    fn names(rows: &[Value]) -> Vec<&str> {
+        rows.iter().filter_map(|r| r["name"].as_str()).collect()
+    }
     assert!(names(&before_list).contains(&"ignored_dir"));
     assert!(names(&before_list).contains(&"debug.log"));
     assert!(names(&before_list).contains(&".env"));
