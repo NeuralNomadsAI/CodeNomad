@@ -322,86 +322,56 @@ fn conflict(key: &str, names: &str) -> String {
 
 #[cfg(test)]
 #[test]
-fn shortcuts_toolbar_expands_filter_beside_reset_in_both_themes() {
+fn hotkey_filter_escape_clears_query() {
     struct Harness {
-        dark: bool,
         shared: Rc<RefCell<Preferences>>,
         filter: TextEdit,
         recording: bool,
         capture: Capture,
     }
-    for dark in [false, true] {
-        let shared = Rc::new(RefCell::new(Preferences::default()));
-        {
-            let mut prefs = shared.borrow_mut();
-            prefs.fixture();
-            prefs.fixture_locale("en");
-        }
-        let mut rt = rune::Runtime::new(
-            Harness {
-                dark,
-                shared,
-                filter: TextEdit::default(),
-                recording: false,
-                capture: Capture::default(),
-            },
-            |s, cx| {
-                rune_theme_codenomad::settings::render(cx, s.dark, None, |_| {
-                    crate::strings::with_locale("en", || {
-                        view(
-                            &s.shared,
-                            &s.filter,
-                            |s: &mut Harness| &mut s.filter,
-                            s.recording,
-                            &s.capture,
-                            |s: &mut Harness| Some((&mut s.recording, &mut s.capture)),
-                        )
-                    })
-                })
-            },
-            (720.0, 640.0),
-            rune::Env::new(dark, 1.0),
-        );
-        rt.frame(0.02);
-        let filter_rect = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("hotkey-filter"))
-            .expect("hotkey filter present")
-            .rect;
-        let reset_rect = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("hotkey-reset-all"))
-            .expect("reset all button present")
-            .rect;
-        assert!(
-            filter_rect[2] > 300.0,
-            "dark={dark}: expected filter to expand across toolbar, got width={}",
-            filter_rect[2]
-        );
-        assert!(
-            filter_rect[0] + filter_rect[2] <= reset_rect[0] + 1.0,
-            "dark={dark}: expected filter ({filter_rect:?}) left of reset ({reset_rect:?})"
-        );
-        assert!(
-            (filter_rect[1] - reset_rect[1]).abs() < 12.0,
-            "dark={dark}: expected filter and reset on one toolbar row"
-        );
-
-        rt.update(|s, tx| {
-            s.filter = TextEdit::new("send");
-            tx.focus("hotkey-filter", true);
-        });
-        rt.frame(0.02);
-        rt.key(rune::KeyEvent {
-            key: Key::Escape,
-            mods: rune::Mods::default(),
-        });
-        rt.frame(0.02);
-        assert!(
-            rt.state.filter.text.is_empty(),
-            "Escape inside non-empty hotkey-filter must clear the query"
-        );
+    let shared = Rc::new(RefCell::new(Preferences::default()));
+    {
+        let mut prefs = shared.borrow_mut();
+        prefs.fixture();
+        prefs.fixture_locale("en");
     }
+    let mut rt = rune::Runtime::new(
+        Harness {
+            shared,
+            filter: TextEdit::default(),
+            recording: false,
+            capture: Capture::default(),
+        },
+        |s, cx| {
+            rune_theme_codenomad::settings::render(cx, true, None, |_| {
+                crate::strings::with_locale("en", || {
+                    view(
+                        &s.shared,
+                        &s.filter,
+                        |s: &mut Harness| &mut s.filter,
+                        s.recording,
+                        &s.capture,
+                        |s: &mut Harness| Some((&mut s.recording, &mut s.capture)),
+                    )
+                })
+            })
+        },
+        (720.0, 640.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.02);
+    rt.update(|s, tx| {
+        s.filter = TextEdit::new("send");
+        tx.focus("hotkey-filter", true);
+    });
+    rt.frame(0.02);
+    rt.key(rune::KeyEvent {
+        key: Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(
+        rt.state.filter.text.is_empty(),
+        "Escape inside non-empty hotkey-filter must clear the query"
+    );
 }

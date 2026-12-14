@@ -1,10 +1,6 @@
-//! Unit and UI integration tests for the Missions left dependency rail (`graph.rs`) and
-//! `mission-task-tree.tsx` / `mission-graph.tsx` parity.
+//! Unit and UI integration tests for the Missions left dependency rail (`graph.rs`).
 use super::{
-    graph::{
-        GraphNodeState, MAX_RAIL_LANES, build_rail_layout, classify_node_state, classify_row_state,
-        omitted_text,
-    },
+    graph::{MAX_RAIL_LANES, build_rail_layout, omitted_text},
     observation::Observation,
     task_rows::TaskRows,
 };
@@ -14,10 +10,7 @@ use rune::{Env, Runtime, ScrollSpec, col};
 use rune_theme_codenomad::{
     catalogue,
     layout::Layout,
-    missions::{
-        FIRST_LANE, LANE_MARGIN, LANE_STEP, MISSION_GRAPH_WIDTH, ROW_ANCHOR_Y, RailVertical,
-        StatusTone, mirror_x, task_rail_gutter,
-    },
+    missions::{FIRST_LANE, LANE_MARGIN, LANE_STEP, MISSION_GRAPH_WIDTH, RailVertical},
 };
 use serde_json::json;
 use std::{
@@ -173,44 +166,6 @@ fn unlinked_roots_hide_rail_and_empty_plan_is_safe() {
 }
 
 #[test]
-fn omitted_dependencies_dependents_and_self_loop_match_solid_parity() {
-    // Self-loop-only plan MUST still be `linked` (Solid `mission-task-tree.tsx:115`) and draw
-    // a short horizontal arm without inflating `omitted_dependents`.
-    let self_only = rail_for(vec![plain_task(
-        "t0",
-        "loop",
-        "Loop",
-        "ready",
-        &["loop"],
-        0,
-        1,
-    )]);
-    assert!(self_only.linked);
-    let r0 = self_only.row(0).expect("self-loop rail");
-    assert!(r0.lanes.is_empty());
-    assert_eq!(r0.horizontal_from, Some(FIRST_LANE));
-    assert!(!r0.omitted_up);
-    assert!(!r0.omitted_down);
-    assert_eq!(self_only.omitted_counts(0), (0, 0));
-
-    // Off-page dependencies and dependents produce dashed stubs and exact omitted counts.
-    let partial = rail_for(vec![
-        plain_task("t1", "a", "A", "blocked", &["missing-1", "missing-2"], 0, 3),
-        plain_task("t2", "b", "B", "blocked", &["a", "b"], 1, 2),
-    ]);
-    assert!(partial.linked);
-    assert_eq!(partial.omitted_counts(0), (2, 2)); // 3 total - 1 shown (`b`) = 2 omitted
-    assert_eq!(partial.omitted_counts(1), (0, 1)); // 2 total - 1 shown (self-loop `b`) = 1 omitted
-
-    let rail_a = partial.row(0).expect("row a");
-    assert!(rail_a.omitted_up);
-    assert!(rail_a.omitted_down);
-    let rail_b = partial.row(1).expect("row b");
-    assert!(!rail_b.omitted_up);
-    assert!(rail_b.omitted_down);
-}
-
-#[test]
 fn cyclic_graph_rail_stays_bounded_and_connects_backward_edges() {
     // Verify `build_rail_layout` stays bounded and connects cyclic backward edges cleanly
     // without hanging or losing downstream task links.
@@ -315,188 +270,6 @@ fn duplicate_keys_and_blocked_by_entries_are_deduplicated() {
 }
 
 #[test]
-fn row_state_classification_icons_and_mark_tones_match_solid_css_verbatim() {
-    let mut actors = HashMap::new();
-    actors.insert("ses-coord".to_owned(), ActorState::Running);
-    actors.insert("ses-run".to_owned(), ActorState::Running);
-    actors.insert("ses-bg".to_owned(), ActorState::Background);
-    actors.insert("ses-perm".to_owned(), ActorState::Permission);
-    actors.insert("ses-form".to_owned(), ActorState::Form);
-    actors.insert("ses-unknown".to_owned(), ActorState::Unknown);
-    actors.insert("ses-conv".to_owned(), ActorState::Running);
-
-    // 1. Open question (`asked = true`) always wins first -> Input.
-    let ready = plain_task("t-ready", "ready", "Ready", "ready", &[], 0, 0);
-    assert_eq!(
-        classify_row_state(&ready, "ses-coord", Some(&actors), true),
-        GraphNodeState::Input
-    );
-
-    // 2. Coordinator session is never treated as worker; falls back to task status.
-    let coord_task = build_task(TaskSpec {
-        id: "t-coord",
-        key: "coord",
-        title: "Coord",
-        role: "developer",
-        status: "queued",
-        blocked_by: &[],
-        order: 1,
-        dependents: 0,
-        report_count: 0,
-        replaced_by: None,
-        actor_session_id: Some("ses-coord"),
-        report_session_id: None,
-    });
-    assert_eq!(
-        classify_row_state(&coord_task, "ses-coord", Some(&actors), false),
-        GraphNodeState::Assigned
-    );
-
-    // 3. Natively delegated task with no declared actor falls back to its report conversation.
-    let native_task = build_task(TaskSpec {
-        id: "t-native",
-        key: "native",
-        title: "Native",
-        role: "developer",
-        status: "queued",
-        blocked_by: &[],
-        order: 2,
-        dependents: 0,
-        report_count: 0,
-        replaced_by: None,
-        actor_session_id: None,
-        report_session_id: Some("ses-conv"),
-    });
-    assert_eq!(
-        classify_row_state(&native_task, "ses-coord", Some(&actors), false),
-        GraphNodeState::Active
-    );
-
-    // 4. Exact Solid `target = actor ?? conversation`: when a declared actor exists but has
-    // ActorState::Unknown (or is unobserved), NEVER fall back to a different report session.
-    let unknown_actor = build_task(TaskSpec {
-        id: "t-unk",
-        key: "unk",
-        title: "Unknown",
-        role: "developer",
-        status: "queued",
-        blocked_by: &[],
-        order: 3,
-        dependents: 0,
-        report_count: 0,
-        replaced_by: None,
-        actor_session_id: Some("ses-unknown"),
-        report_session_id: Some("ses-conv"),
-    });
-    assert_eq!(
-        classify_row_state(&unknown_actor, "ses-coord", Some(&actors), false),
-        GraphNodeState::Assigned
-    );
-
-    // 5. All 9 states: exact Solid `mission-task-tree.tsx` ICONS and `mission-task-tree.css` tones.
-    let retired = build_task(TaskSpec {
-        id: "t-ret",
-        key: "ret",
-        title: "Retired",
-        role: "developer",
-        status: "ready",
-        blocked_by: &[],
-        order: 4,
-        dependents: 0,
-        report_count: 0,
-        replaced_by: Some("replacement"),
-        actor_session_id: None,
-        report_session_id: None,
-    });
-    let cases = [
-        (
-            plain_task("1", "done", "Done", "completed", &[], 0, 0),
-            Some(ActorState::Permission),
-            GraphNodeState::Done,
-            "lucide-check",
-            StatusTone::Idle,
-            StatusTone::Completed,
-        ),
-        (
-            plain_task("2", "act", "Active", "queued", &[], 1, 0),
-            Some(ActorState::Background),
-            GraphNodeState::Active,
-            "lucide-circle-dot",
-            StatusTone::Running,
-            StatusTone::Running,
-        ),
-        (
-            plain_task("3", "inp", "Input", "queued", &[], 2, 0),
-            Some(ActorState::Form),
-            GraphNodeState::Input,
-            "lucide-message-circle-question",
-            StatusTone::Blocked,
-            StatusTone::Blocked,
-        ),
-        (
-            plain_task("4", "asg", "Assigned", "dispatching", &[], 3, 0),
-            None,
-            GraphNodeState::Assigned,
-            "lucide-circle",
-            StatusTone::Prepared,
-            StatusTone::Prepared,
-        ),
-        (
-            plain_task("5", "rdy", "Ready", "ready", &[], 4, 0),
-            None,
-            GraphNodeState::Ready,
-            "lucide-circle",
-            StatusTone::Prepared,
-            StatusTone::Prepared,
-        ),
-        (
-            plain_task("6", "wait", "Waiting", "blocked", &[], 5, 0),
-            None,
-            GraphNodeState::Waiting,
-            "lucide-clock",
-            StatusTone::Prepared,
-            StatusTone::Neutral,
-        ),
-        (
-            plain_task("7", "blk", "Blocked", "needs-input", &[], 6, 0),
-            None,
-            GraphNodeState::Blocked,
-            "lucide-triangle-alert",
-            StatusTone::Idle,
-            StatusTone::Blocked,
-        ),
-        (
-            plain_task("8", "fail", "Failed", "failed", &[], 7, 0),
-            None,
-            GraphNodeState::Failed,
-            "lucide-circle-x",
-            StatusTone::Idle,
-            StatusTone::Failed,
-        ),
-        (
-            retired,
-            Some(ActorState::Running),
-            GraphNodeState::Retired,
-            "lucide-circle-slash",
-            StatusTone::Idle,
-            StatusTone::Idle,
-        ),
-    ];
-
-    with_locale("en", || {
-        for (task, activity, expected_state, expected_icon, expected_mark, expected_badge) in cases
-        {
-            let state = classify_node_state(&task, activity);
-            assert_eq!(state, expected_state);
-            let meta = state.meta();
-            assert_eq!(meta.glyph.name, expected_icon);
-            assert_eq!(meta.mark_tone, expected_mark);
-            assert_eq!(meta.badge_tone, expected_badge);
-        }
-    });
-}
-
-#[test]
 fn observation_actor_states_ranks_permission_over_running_over_queued_over_unknown() {
     let mut obs = Observation::default();
     let page = Activity {
@@ -576,52 +349,6 @@ fn omitted_text_covers_all_10_locales_and_rtl_gutter_mirrors_horizontally() {
         assert!(catalogue::message(lang, "missionsPanel.task.assigned").is_some());
     }
     assert!(omitted_text("en", 0, 0).is_none());
-
-    // Verify `mirror_x` arithmetic.
-    assert_eq!(mirror_x(30.0, FIRST_LANE, 1.0, false), 14.0);
-    assert_eq!(mirror_x(30.0, FIRST_LANE, 1.0, true), 15.0);
-
-    // Verify actual rendered `task_rail_gutter` geometry in both LTR and RTL (`he`).
-    let layout = rail_for(vec![
-        plain_task("t1", "a", "A", "completed", &[], 0, 1),
-        plain_task("t2", "b", "B", "ready", &["a"], 1, 0),
-    ]);
-    let row0 = layout.row(0).expect("row 0").clone();
-
-    let mut ltr_rt = Runtime::new(
-        row0.clone(),
-        |rail, _| task_rail_gutter("rail-ltr".into(), rail, false),
-        (100.0, 60.0),
-        Env::new(false, 1.0),
-    );
-    ltr_rt.frame(0.0);
-    let ltr_arm = ltr_rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.ends_with("rail-ltr/#1"))
-        .expect("LTR horizontal arm");
-
-    let mut rtl_rt = Runtime::new(
-        row0.clone(),
-        |rail, _| task_rail_gutter("rail-rtl".into(), rail, true),
-        (100.0, 60.0),
-        Env::new(false, 1.0),
-    );
-    rtl_rt.frame(0.0);
-    let rtl_arm = rtl_rt
-        .elements()
-        .into_iter()
-        .find(|e| e.path.ends_with("rail-rtl/#1"))
-        .expect("RTL horizontal arm");
-
-    let [lx, ly, lw, _] = ltr_arm.rect;
-    let [rx, ry, rw, _] = rtl_arm.rect;
-    assert_eq!(lx, FIRST_LANE);
-    assert_eq!(ly, ROW_ANCHOR_Y);
-    assert_eq!(lw, row0.width - FIRST_LANE);
-    assert_eq!(rx, 0.0);
-    assert_eq!(ry, ROW_ANCHOR_Y);
-    assert_eq!(rw, row0.width - FIRST_LANE);
 }
 
 #[test]

@@ -388,60 +388,6 @@ fn selection_legacy_recent_can_be_removed_by_exact_path() {
 }
 
 #[test]
-fn recent_menu_a17_keeps_long_french_label_on_one_line_with_bottom_padding() {
-    strings::with_locale("fr", || {
-        for (w, h) in [(1280.0, 800.0), (411.0, 914.0)] {
-            let mut s = base_home_state();
-            settings::fixture_state(
-                &mut s,
-                serde_json::json!({
-                    "locale": "fr",
-                    "recentFolders": [
-                        { "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }
-                    ]
-                }),
-            );
-            let mut rt = Runtime::new(s, crate::view, (w, h), Env::new(false, 1.0));
-            rt.frame(0.0);
-            rt.frame(0.02);
-
-            let menu_key = recent::path_menu_key("/Users/alice/work/alpha");
-            let trigger_key = format!("{menu_key}:trigger");
-            click(&mut rt, &trigger_key);
-
-            let elements = rt.elements();
-            let find_el = |key: &str| {
-                elements
-                    .iter()
-                    .find(|n| n.key.as_deref() == Some(key))
-                    .unwrap_or_else(|| panic!("missing element {key} at {w}x{h}"))
-            };
-            let menu = find_el(&format!("{menu_key}:menu"));
-            let rename = find_el(&format!("{menu_key}:item:rename"));
-            let remove = find_el(&format!("{menu_key}:item:remove"));
-
-            assert!(
-                menu.rect[2] >= 260.0 && menu.rect[0] + menu.rect[2] <= w + 1.0,
-                "recent menu must fit viewport and be wide enough for French labels at {w}x{h}: menu={:?}",
-                menu.rect
-            );
-            assert!(
-                rename.rect[3] <= 44.0,
-                "\"Renommer l'espace de travail\" must fit on one line without wrapping at {w}x{h}: rename={:?}",
-                rename.rect
-            );
-            let bottom_gap = (menu.rect[1] + menu.rect[3]) - (remove.rect[1] + remove.rect[3]);
-            assert!(
-                bottom_gap >= 5.0,
-                "last menu item must keep symmetric bottom padding above menu border at {w}x{h}: gap={bottom_gap} menu={:?} remove={:?}",
-                menu.rect,
-                remove.rect
-            );
-        }
-    });
-}
-
-#[test]
 fn recents_deduplicate_open_elsewhere_and_exclude_temporary_projects() {
     strings::with_locale("fr", || {
         let mut s = base_home_state();

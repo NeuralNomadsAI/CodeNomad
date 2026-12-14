@@ -103,23 +103,6 @@ impl Picker {
         }));
     }
 
-    #[cfg(test)]
-    pub(crate) fn fixture_open(&mut self, slash: bool, entries: Vec<Item>) {
-        self.current = Some((
-            if slash {
-                Query::Command(0..1)
-            } else {
-                Query::Mention(0..1)
-            },
-            String::new(),
-        ));
-        self.entries = entries;
-        self.selected = 0;
-        self.selection_moved = false;
-        self.reveal.set(Reveal::Idle);
-        self.gate.invalidate();
-    }
-
     pub fn bind(&mut self, backend: Backend) {
         if self.skip_initial_command_refresh
             && self

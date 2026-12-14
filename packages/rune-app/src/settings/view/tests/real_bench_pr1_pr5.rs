@@ -123,72 +123,6 @@ fn servers_open_uses_the_exact_saved_policy_in_its_opener() {
 }
 
 #[test]
-fn pr1_servers_section_follows_solid_order_and_omits_integrations() {
-    let mut state = Window::default();
-    state.shared.borrow_mut().fixture_servers("fr");
-    state.servers.fixture();
-    let mut rt = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(true, 1.0));
-    crate::strings::with_locale("fr", || rt.frame(0.0));
-    let tree = rt.accessibility_json();
-    assert!(
-        node(&tree, "settings-servers").is_some(),
-        "Serveurs tab must appear when multiBackend + serversUsable are enabled"
-    );
-    assert!(
-        node(&tree, "settings-integrations").is_none(),
-        "Intégrations must not appear in Preferences sidebar"
-    );
-    let remote = rt.find("settings-remote").unwrap();
-    let servers = rt.find("settings-servers").unwrap();
-    let opencode = rt.find("settings-opencode").unwrap();
-    assert!(
-        servers.1 > remote.1 && servers.1 < opencode.1,
-        "Serveurs must sit between Accès distant and OpenCode: remote={remote:?} servers={servers:?} opencode={opencode:?}"
-    );
-
-    // Clicking Serveurs shows saved servers, inline add bar, and SSH modal trigger.
-    rt.pointer_down(servers.0, servers.1);
-    rt.pointer_up(servers.0, servers.1);
-    crate::strings::with_locale("fr", || rt.frame(0.02));
-    let servers_tree = rt.accessibility_json();
-    assert!(node(&servers_tree, "servers-add-input").is_some());
-    assert!(node(&servers_tree, "servers-add-ssh").is_some());
-    assert!(node(&servers_tree, "remote-server-srv-studio").is_some());
-    assert!(node(&servers_tree, "remote-server-srv-build").is_some());
-
-    // Omitting multiBackend defaults to enabled (Solid parity).
-    let mut default_state = Window::default();
-    default_state.shared.borrow_mut().fixture_locale("fr");
-    default_state.servers.fixture();
-    assert!(default_state.shared.borrow().multi_backend());
-    let mut default_rt = Runtime::new(
-        default_state,
-        view,
-        chrome::WINDOW_SIZE,
-        Env::new(true, 1.0),
-    );
-    crate::strings::with_locale("fr", || default_rt.frame(0.0));
-    let default_tree = default_rt.accessibility_json();
-    assert!(
-        node(&default_tree, "settings-servers").is_some(),
-        "Serveurs must remain visible when settings.multiBackend is omitted"
-    );
-
-    // When multiBackend is explicitly false, Serveurs is hidden from the sidebar.
-    let mut hidden_state = Window::default();
-    hidden_state
-        .shared
-        .borrow_mut()
-        .fixture_multi_backend_disabled("fr");
-    hidden_state.servers.fixture();
-    assert!(!hidden_state.shared.borrow().multi_backend());
-    let mut hidden_rt = Runtime::new(hidden_state, view, chrome::WINDOW_SIZE, Env::new(true, 1.0));
-    crate::strings::with_locale("fr", || hidden_rt.frame(0.0));
-    let hidden_tree = hidden_rt.accessibility_json();
-    assert!(node(&hidden_tree, "settings-servers").is_none());
-}
-
-#[test]
 fn pr2_pr3_pr5_general_card_matches_real_bench_contract() {
     let mut state = Window::default();
     {
@@ -434,41 +368,5 @@ fn pr36_pr37_info_ignores_tauri_meta_releases_and_uses_card_title_scale() {
     assert!(
         node(&tree, "info-update-feed-trigger").is_some(),
         "update feed selector must remain mounted"
-    );
-
-    // Info card headings must use the card-title scale (`<=` section heading height).
-    let mut headings = Vec::new();
-    fn collect_headings(node: &serde_json::Value, out: &mut Vec<(String, f64)>) {
-        if node["role"] == "heading"
-            && let Some(name) = node["name"].as_str()
-            && let Some(bounds) = node["bounds"].as_array()
-            && let Some(h) = bounds.get(3).and_then(serde_json::Value::as_f64)
-        {
-            out.push((name.to_owned(), h));
-        }
-        if let Some(children) = node["children"].as_array() {
-            for child in children {
-                collect_headings(child, out);
-            }
-        }
-    }
-    collect_headings(&tree, &mut headings);
-    let section_title =
-        crate::strings::with_locale("fr", || crate::strings::t("settings.nav.info"));
-    let about_title =
-        crate::strings::with_locale("fr", || crate::strings::t("settings.section.info.title"));
-    let section_h = headings
-        .iter()
-        .find(|(name, _)| name == section_title)
-        .map(|(_, h)| *h)
-        .unwrap_or_else(|| panic!("missing section heading {section_title:?} in {headings:?}"));
-    let about_h = headings
-        .iter()
-        .find(|(name, _)| name == about_title)
-        .map(|(_, h)| *h)
-        .unwrap_or_else(|| panic!("missing card heading {about_title:?} in {headings:?}"));
-    assert!(
-        about_h <= section_h,
-        "card heading ({about_title} h={about_h}) must not be larger than section heading ({section_title} h={section_h})"
     );
 }

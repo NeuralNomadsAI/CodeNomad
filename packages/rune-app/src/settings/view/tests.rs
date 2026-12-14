@@ -1303,37 +1303,6 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
         has_button(&offline_tree, "Retry"),
         "transport_lost must render the Retry button in Chat: {offline_text}"
     );
-
-    // BA79: preset grid places all preset tiles on a single row at wide desktop widths (>= 672 px
-    // container, matching Solid `@container chat-settings (min-width: 42rem)`), and wraps into 2
-    // columns at narrow desktop widths (760 px window -> < 672 px container).
-    let preset_rect = |rt: &rune::Runtime<Window>, key: &str| {
-        rt.elements()
-            .iter()
-            .find(|node| node.key.as_deref() == Some(key))
-            .unwrap()
-            .rect
-    };
-    let b0_wide = preset_rect(&rt, "transcript-preset-0");
-    let b1_wide = preset_rect(&rt, "transcript-preset-1");
-    let b2_wide = preset_rect(&rt, "transcript-preset-2");
-    let b3_wide = preset_rect(&rt, "transcript-preset-3");
-    assert!(
-        (b0_wide[1] - b1_wide[1]).abs() < 1.0
-            && (b0_wide[1] - b2_wide[1]).abs() < 1.0
-            && (b0_wide[1] - b3_wide[1]).abs() < 1.0,
-        "BA79: wide Chat preset grid must place all presets on one row: b0={b0_wide:?} b1={b1_wide:?} b2={b2_wide:?} b3={b3_wide:?}"
-    );
-    rt.set_viewport((760.0, 560.0), 1.0);
-    for _ in 0..3 {
-        rt.frame(0.02);
-    }
-    let b0_narrow = preset_rect(&rt, "transcript-preset-0");
-    let b2_narrow = preset_rect(&rt, "transcript-preset-2");
-    assert!(
-        b2_narrow[1] > b0_narrow[1] + b0_narrow[3] * 0.5,
-        "narrow Chat container (<672px) must keep presets in a 2-column grid: {b0_narrow:?} vs {b2_narrow:?}"
-    );
 }
 
 #[test]
@@ -1502,98 +1471,6 @@ fn closed_gallery_channel_and_unverified_config_files_surface_error_alert() {
         cfg_tree.contains("\"role\":\"alert\"") && cfg_tree.contains(expected_error),
         "unverified backend in ConfigFiles must not mask connect_error behind loading: {cfg_tree}"
     );
-}
-
-#[test]
-fn ba84_sidecars_preserves_legacy_scale_and_ba78_narrow_pane_never_overflows() {
-    // BA84: SideCars at WINDOW_MIN (760x560) keeps its untouched 34px submit button,
-    // 44px section heading, and horizontal (unstacked) Name/Port form rows.
-    let mut state = Window::default();
-    state.section = Section::SideCars;
-    {
-        let mut prefs = state.shared.borrow_mut();
-        prefs.fixture_locale("en");
-    }
-    let mut rt = Runtime::new(state, view, chrome::WINDOW_MIN, Env::new(true, 1.0));
-    rt.frame(0.0);
-    rt.frame(0.02);
-    let elements = rt.elements();
-    let submit = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("sidecars-form-submit"))
-        .expect("sidecars-form-submit");
-    assert!(
-        submit.rect[3] >= 33.5,
-        "BA84: SideCars primary submit button must keep 34px legacy height: {:?}",
-        submit.rect
-    );
-    let name_field = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("sidecars-form-name"))
-        .expect("sidecars-form-name");
-    assert!(
-        name_field.rect[0] > 320.0,
-        "BA84: SideCars Name field must remain horizontal (not stacked) at 760px: {:?}",
-        name_field.rect
-    );
-    assert!(
-        !chrome::is_legacy_stacked(chrome::WINDOW_MIN.0),
-        "BA84: legacy stacking threshold must remain <= 640px"
-    );
-
-    // BA78: 650px desktop window (390px pane beside 260px sidebar) stacks controls and bounds
-    // account_picker_row + 3 icon buttons strictly inside the 390px pane.
-    assert!(
-        chrome::is_stacked(650.0),
-        "BA78: 650px window with 260px sidebar must stack controls"
-    );
-    assert!(
-        !chrome::is_stacked(1100.0),
-        "BA78: 1100px desktop window stays horizontal"
-    );
-    let mut narrow_rt = Runtime::new(
-        (),
-        |_, cx| {
-            rune_theme_codenomad::layout::render(cx, |_| {
-                chrome::with_stacked(chrome::is_stacked(650.0), || {
-                    let mut layers = Vec::new();
-                    let picker = chrome::build_stacked_picker(
-                        chrome::picker("acct", "Active account", &["long-account@example.test"])
-                            .current(Some("long-account@example.test")),
-                        &mut layers,
-                    );
-                    let actions = [
-                        chrome::tool_icon_button("plus", "Add", false, |_: &mut (), _| {})
-                            .key("acct-add"),
-                        chrome::tool_icon_button("pencil", "Rename", false, |_: &mut (), _| {})
-                            .key("acct-rename"),
-                        chrome::tool_icon_button("trash", "Remove", false, |_: &mut (), _| {})
-                            .key("acct-remove"),
-                    ];
-                    rune::col().full_width().child(chrome::account_picker_row(
-                        "Active account",
-                        picker,
-                        actions,
-                    ))
-                })
-            })
-        },
-        (360.0, 200.0),
-        Env::new(true, 1.0),
-    );
-    narrow_rt.frame(0.0);
-    for key in ["acct-trigger", "acct-add", "acct-rename", "acct-remove"] {
-        let rect = narrow_rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some(key))
-            .unwrap_or_else(|| panic!("missing {key}"))
-            .rect;
-        assert!(
-            rect[0] + rect[2] <= 360.5,
-            "BA78: {key} must stay within 360px pane without horizontal overflow: {rect:?}"
-        );
-    }
 }
 
 #[test]

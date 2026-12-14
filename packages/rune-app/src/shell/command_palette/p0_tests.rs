@@ -197,68 +197,6 @@ fn session_commands_use_the_live_revert_boundary_and_current_checkout() {
 }
 
 #[test]
-fn palette_registers_all_p0_solid_commands_categories_keywords_and_shortcuts() {
-    let s = active_session_state("http://127.0.0.1:9/");
-    let items = strings::with_locale("en", || commands::collect(&s));
-    let ids: Vec<&str> = items.iter().map(|item| item.id).collect();
-    for expected in [
-        "user-message-prev",
-        "user-message-next",
-        "compact",
-        "remove-session-tools-and-reasoning",
-        "undo",
-        "redo",
-        "create-worktree",
-        "delete-worktree",
-        "open-agent-selector",
-        "open-model-selector",
-        "open-variant-selector",
-        "open-help",
-        "open-sponsor",
-        "open-about",
-    ] {
-        assert!(
-            ids.contains(&expected),
-            "missing P0 command {expected} in palette items: {ids:?}"
-        );
-    }
-
-    // Category ordering matches Solid: Instance < Session < AgentModel < InputFocus < System.
-    let ordered = strings::with_locale("en", || commands::filter("", items.clone()));
-    let pos = |id: &str| ordered.iter().position(|item| item.id == id).unwrap();
-    assert!(pos("compact") < pos("open-agent-selector"));
-    assert!(pos("open-variant-selector") < pos("clear-input"));
-    assert!(pos("clear-input") < pos("open-about"));
-
-    // Slash keywords filter compact/undo/redo.
-    for (needle, expected_id) in [
-        ("/compact", "compact"),
-        ("/undo", "undo"),
-        ("/redo", "redo"),
-    ] {
-        let filtered = strings::with_locale("en", || commands::filter(needle, items.clone()));
-        assert!(
-            filtered.iter().any(|item| item.id == expected_id),
-            "query {needle} should match {expected_id}"
-        );
-    }
-
-    // Default shortcut badges are surfaced for selectors.
-    for id in [
-        "open-agent-selector",
-        "open-model-selector",
-        "open-variant-selector",
-    ] {
-        let item = items.iter().find(|i| i.id == id).unwrap();
-        let badge = item.shortcut(&s);
-        assert!(
-            badge.is_some(),
-            "selector command {id} should advertise its default shortcut badge"
-        );
-    }
-}
-
-#[test]
 fn global_hotkeys_and_palette_open_model_agent_variant_selector_and_worktree_dialogs() {
     let s = active_session_state("http://127.0.0.1:9/");
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));

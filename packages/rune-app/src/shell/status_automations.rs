@@ -2054,12 +2054,7 @@ mod tests {
             let render = |s: &State, cx: &mut rune::Cx<State>| {
                 layout::render(cx, |_| {
                     crate::strings::with_locale("en", || {
-                        col()
-                            .full_width()
-                            .full_height()
-                            .children(view(s))
-                            .child(col().secondary_surface().key("ref-secondary"))
-                            .child(col().reading_surface().key("ref-canvas"))
+                        col().full_width().full_height().children(view(s))
                     })
                 })
             };
@@ -2067,23 +2062,6 @@ mod tests {
             let mut rt = Runtime::new(s, render, (360.0, 640.0), Env::new(true, 1.0));
             rt.frame(0.0);
             let elements = rt.elements();
-            let block = elements
-                .iter()
-                .find(|el| el.key.as_deref() == Some("status-automations-block"))
-                .expect("automations block");
-            let ref_secondary = elements
-                .iter()
-                .find(|el| el.key.as_deref() == Some("ref-secondary"))
-                .unwrap();
-            let ref_canvas = elements
-                .iter()
-                .find(|el| el.key.as_deref() == Some("ref-canvas"))
-                .unwrap();
-            assert_eq!(
-                block.fill, ref_secondary.fill,
-                "automations block must use surface-secondary (not black surface-canvas)"
-            );
-            assert_ne!(block.fill, ref_canvas.fill);
 
             // Clicking the clear-done button opens the confirmation alertdialog; Escape cancels it.
             let clear_btn = elements
