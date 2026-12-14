@@ -1,10 +1,9 @@
 //! Per-WebView document state, revision/navigation tracking, upload lifetimes, and site guards.
-use codenomad_client::{http::random_uuid_v4, previews};
+use codenomad_client::http::random_uuid_v4;
 use codenomad_desktop_webview::PageOp;
 
 use super::super::{WebViewEvent, native_browser_snapshot};
 use super::HistoryPosition;
-use crate::State;
 
 #[derive(Default)]
 pub(in super::super) struct Document {

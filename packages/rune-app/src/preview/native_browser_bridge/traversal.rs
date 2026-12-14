@@ -1,7 +1,8 @@
 use super::{
-    Duration, Instant, NavKind, Navigation, PageOp, PlatformHost, Receiver, Tx, Value, Wake,
+    Duration, Instant, NavKind, Navigation, PageOp, PlatformHost, Receiver, Value, Wake,
     WebViewError, bounded,
 };
+use rune::Tx;
 
 impl Navigation {
     pub(super) fn step(&mut self, host: &PlatformHost, wake: &Wake) -> Step {

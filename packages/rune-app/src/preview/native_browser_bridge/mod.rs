@@ -9,6 +9,7 @@ mod traversal;
 pub(super) use document::Document;
 pub(super) use poll::poll;
 
+use poll::allows_workspace;
 use std::{
     collections::HashMap,
     sync::{
@@ -17,7 +18,7 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use traversal::{Step, Traversal};
+use traversal::Traversal;
 
 use codenomad_client::{Receiver, Sender, Wake, bounded};
 use codenomad_desktop_webview::{PageOp, WebViewError};
