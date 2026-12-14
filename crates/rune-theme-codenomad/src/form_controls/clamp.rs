@@ -16,27 +16,6 @@ fn utf16_prefix_byte_len(s: &str, max_units: usize) -> usize {
     s.len()
 }
 
-/// Byte prefix of `s` whose post-`TextEdit::sanitize` (`\r\n` -> `\n`) UTF-16 length stays within
-/// `max_units`, stopping before a `\r\n` pair if the `\n` itself would cross the limit.
-pub(super) fn utf16_normalized_paste_prefix_byte_len(s: &str, max_units: usize) -> usize {
-    let mut units = 0usize;
-    let mut chars = s.char_indices().peekable();
-    while let Some((idx, ch)) = chars.next() {
-        if ch == '\r' && chars.peek().is_some_and(|&(_, next)| next == '\n') {
-            if units + 1 > max_units {
-                return idx;
-            }
-            continue;
-        }
-        let len = ch.len_utf16();
-        if units + len > max_units {
-            return idx;
-        }
-        units += len;
-    }
-    s.len()
-}
-
 fn normalize_and_cap_utf16(s: &str, max_units: usize) -> String {
     let mut out = String::new();
     let mut units = 0usize;
@@ -66,7 +45,7 @@ fn floor_char_boundary(s: &str, idx: usize) -> usize {
     end
 }
 
-pub(super) fn safe_edit_range(edit: &rune::TextEdit) -> (usize, usize) {
+fn safe_edit_range(edit: &rune::TextEdit) -> (usize, usize) {
     let (a, b) = edit.range();
     let start = floor_char_boundary(&edit.text, a);
     let end = floor_char_boundary(&edit.text, b).max(start);

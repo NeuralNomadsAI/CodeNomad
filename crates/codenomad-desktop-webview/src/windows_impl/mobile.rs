@@ -37,15 +37,27 @@ impl Mobile {
         state: &Rc<RefCell<Self>>,
         view: &ICoreWebView2,
         profile: Option<Profile>,
-    ) {
-        {
-            let mut s = state.borrow_mut();
-            if s.desired == profile {
-                return;
-            }
-            s.desired = profile;
+    ) -> bool {
+        if state.borrow_mut().begin(profile) {
+            Self::apply(state, view);
         }
-        Self::apply(state, view);
+        // The geometry cache can skip future calls only after the CDP sequence completes.
+        let s = state.borrow();
+        !s.closed && !s.busy && !s.failed && s.applied == profile
+    }
+
+    fn begin(&mut self, profile: Option<Profile>) -> bool {
+        self.desired = profile;
+        if self.closed || self.busy || (!self.failed && self.applied == profile) {
+            return false;
+        }
+        self.busy = true;
+        true
+    }
+
+    fn apply_latest(state: &Rc<RefCell<Self>>, view: &ICoreWebView2) {
+        let desired = state.borrow().desired;
+        Self::request(state, view, desired);
     }
 
     pub(super) fn close(&mut self) {
@@ -55,11 +67,7 @@ impl Mobile {
 
     fn apply(state: &Rc<RefCell<Self>>, view: &ICoreWebView2) {
         let (desired, reset, resize_only) = {
-            let mut s = state.borrow_mut();
-            if s.closed || s.busy || (!s.failed && s.desired == s.applied) {
-                return;
-            }
-            s.busy = true;
+            let s = state.borrow();
             let resize_only = !s.failed
                 && s.desired
                     .zip(s.applied)
@@ -158,7 +166,7 @@ impl Mobile {
                 // This callback runs on the controller's STA and only touches its own view.
                 let _ = unsafe { view.Reload() };
             }
-            Self::apply(state, view);
+            Self::apply_latest(state, view);
             return;
         };
         let method: Vec<_> = method.encode_utf16().chain([0]).collect();
@@ -198,9 +206,27 @@ impl Mobile {
         if let Some(done) = startup {
             done(false);
         } else if superseded {
-            Self::apply(state, view);
+            Self::apply_latest(state, view);
         }
     }
+}
+
+#[test]
+fn failed_profile_can_be_requested_again_without_resizing() {
+    let profile = Some(Profile {
+        size: [390, 844],
+        scale: 1.0,
+    });
+    let mut mobile = Mobile::default();
+    assert!(mobile.begin(profile));
+    assert!(!mobile.begin(profile));
+    mobile.busy = false;
+    mobile.failed = true;
+    assert!(mobile.begin(profile));
+    mobile.busy = false;
+    mobile.failed = false;
+    mobile.applied = profile;
+    assert!(!mobile.begin(profile));
 }
 
 fn version(view: &ICoreWebView2) -> Option<String> {

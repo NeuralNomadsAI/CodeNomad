@@ -311,34 +311,17 @@ pub(crate) fn contrast_ratio(fg: rune::Color, bg: rune::Color) -> f32 {
     let l2 = linear_luminance(bg);
     (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
 }
-fn readable_on(bg: rune::Color, candidates: &[rune::Color]) -> rune::Color {
-    if let Some(&color) = candidates
-        .iter()
-        .find(|&&color| contrast_ratio(color, bg) >= 4.5)
-    {
-        return color;
-    }
+pub(crate) fn readable_on(bg: rune::Color, candidates: &[rune::Color]) -> rune::Color {
     candidates
         .iter()
         .copied()
-        .max_by(|a, b| {
-            contrast_ratio(*a, bg)
-                .partial_cmp(&contrast_ratio(*b, bg))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
-        .unwrap_or(rune::Color::WHITE)
+        .chain([rune::Color::WHITE])
+        .find(|&color| contrast_ratio(color, bg) >= 4.5)
+        .unwrap_or(rune::Color::BLACK)
 }
-fn shell_send_colors(t: &crate::Tokens) -> (rune::Color, rune::Color) {
+pub(crate) fn shell_send_colors(t: &crate::Tokens) -> (rune::Color, rune::Color) {
     let fill = t.color("status-success");
-    let ink = readable_on(
-        fill,
-        &[
-            t.color("text-inverted"),
-            t.color("text-primary"),
-            rune::Color::WHITE,
-            rune::Color::BLACK,
-        ],
-    );
+    let ink = readable_on(fill, &[t.color("text-inverted"), t.color("text-primary")]);
     (fill, ink)
 }
 fn shell_status_ink(t: &crate::Tokens) -> rune::Color {

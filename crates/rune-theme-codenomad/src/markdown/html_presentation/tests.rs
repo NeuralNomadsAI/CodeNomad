@@ -115,6 +115,86 @@ fn rejected_fragments_keep_late_nested_tags_and_excess_table_columns() {
 }
 
 #[test]
+fn html_code_keeps_literal_math() {
+    for source in [
+        "`$x^2$`",
+        "<code>$x^2$</code>",
+        "<KBD class='key'>$x^2$</KBD>",
+    ] {
+        let input = format!("{source} and $y^2$");
+        let value = literal_breaks(&input);
+        let parsed = events(&value);
+        assert_eq!(plain(&parsed), "$x^2$ and y²");
+        assert!(
+            parsed
+                .iter()
+                .any(|e| matches!(e, Event::Code(code) if code.as_ref() == "$x^2$")),
+            "{source} => {parsed:?}"
+        );
+    }
+    let value = literal_breaks("<code>\n$$\nx^2\n$$\n</code>");
+    assert_eq!(plain(&events(&value)).trim(), "$$ x^2 $$");
+}
+
+#[test]
+fn nested_keyboard_tags_keep_math_literal_until_the_outer_close() {
+    let value = literal_breaks("<kbd><kbd>Ctrl</kbd> $x^2$</kbd> and $y^2$");
+    assert_eq!(plain(&events(&value)), "Ctrl $x^2$ and y²");
+}
+
+#[test]
+fn display_math_delimiters_preserve_html_code() {
+    let value = literal_breaks("$$\n<code>x^2</code>\n$$");
+    let parsed = events(&value);
+    assert_eq!(plain(&parsed), "$$x^2$$");
+    assert!(
+        parsed
+            .iter()
+            .any(|e| matches!(e, Event::Code(code) if code.as_ref() == "x^2"))
+    );
+}
+
+#[test]
+fn html_code_preserves_prose_and_next_display_math() {
+    use pulldown_cmark::CodeBlockKind::Fenced;
+
+    for source in [
+        "Texte\n$$\ny^2\n$$",
+        "$$\n<code>x^2</code>\n$$\nTexte\n$$\ny^2\n$$",
+    ] {
+        let value = literal_breaks(source);
+        assert!(
+            parse(&value)
+                .iter()
+                .any(|block| matches!(block, Block::Para(p) if p.text.contains("Texte"))),
+            "{value}"
+        );
+        assert!(
+            events(&value).windows(2).any(|pair| matches!(
+                pair,
+                [Event::Start(Tag::CodeBlock(Fenced(info))), Event::Text(body)]
+                    if info.as_ref() == "math" && body.trim() == "y²"
+            )),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn paragraph_display_delimiters_are_consumed_once() {
+    use crate::markdown::normalize::literal_breaks_with_images_uncached;
+
+    let source = "$$\n<code>x^2</code>\n\n$$\nTexte\n$$\n\ny^2\n$$";
+    let value = literal_breaks_with_images_uncached(source, false, &|_, _| None);
+    assert!(
+        parse(&value)
+            .iter()
+            .any(|block| matches!(block, Block::Para(p) if p.text.contains("Texte")))
+    );
+    assert_eq!(plain(&events(&value)).trim(), "$$x^2$$Textey²");
+}
+
+#[test]
 fn decoded_code_entities_cannot_break_out_into_markdown() {
     let code = literal_breaks("`<kbd>Ctrl</kbd>`");
     assert_eq!(plain(&events(&code)), "<kbd>Ctrl</kbd>");

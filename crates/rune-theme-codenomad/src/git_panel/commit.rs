@@ -65,7 +65,6 @@ pub fn discard_confirmation<S: 'static>(
     on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
     on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    const MAX_VISIBLE_PATHS: usize = 8;
     let is_dark = dark();
     let t = tokens(is_dark);
     let border = t.metric("gitContext", "borderBottomWidth").px();
@@ -85,9 +84,37 @@ pub fn discard_confirmation<S: 'static>(
         .key(DISCARD_CONFIRM)
         .on_press_tx(on_confirm)
         .build();
-    let small = t.text(TextRole::Small);
-    let mut path_list = col()
+    let font = t.text(TextRole::Small).mono();
+    let paths = paths.to_vec();
+    let rows = col()
         .full_width()
+        .separate(Space::Xs)
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            paths.len(),
+            font.line_px(),
+            |_: &S, i| format!("discard-path-{i}").into(),
+            move |_, i| {
+                text(&paths[i])
+                    .full_width()
+                    .font(font)
+                    .color(t.color("text-primary"))
+                    .literal_direction()
+                    .wrap_anywhere()
+            },
+        );
+    let path_list = col()
+        .key("git-discard-paths")
+        .role("region")
+        .label(scope)
+        .focusable(true)
+        .full_width()
+        .shrink()
+        .min_h(0.0)
+        .max_h(9.0 * (font.line_px() + t.space(Space::Xs).px()) + 2.0 * t.space(Space::Sm).px())
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
         .pad(Space::Sm)
         .separate(Space::Xs)
         .fill(t.color("surface-inset"))
@@ -97,25 +124,15 @@ pub fn discard_confirmation<S: 'static>(
             text(scope)
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted"))
-                .truncate()
+                .wrap_anywhere()
                 .content_direction(),
-        );
-    for path in paths.iter().take(MAX_VISIBLE_PATHS) {
-        path_list = path_list.child(
-            text(path)
-                .font(small.mono())
-                .color(t.color("text-primary"))
-                .truncate()
-                .literal_direction(),
-        );
-    }
-    if paths.len() > MAX_VISIBLE_PATHS {
-        path_list = path_list.child(
-            text(format!("+{}", paths.len() - MAX_VISIBLE_PATHS))
-                .font(small.mono())
-                .color(t.color("text-muted")),
-        );
-    }
+        )
+        .child(rows);
+    let path_list = crate::list_row::apply_focus_ring(
+        path_list,
+        is_dark,
+        crate::list_row::RowFocusRing::Default,
+    );
     let header = row()
         .full_width()
         .center_y()
@@ -131,6 +148,8 @@ pub fn discard_confirmation<S: 'static>(
         );
     let body = col()
         .full_width()
+        .shrink()
+        .min_h(0.0)
         .pad(Space::Md)
         .separate(Space::Md)
         .child(
@@ -139,7 +158,7 @@ pub fn discard_confirmation<S: 'static>(
                 .color(t.color("text-secondary"))
                 .wrap(),
         )
-        .child(path_list)
+        .child(crate::layout::thin_scroll_bar(path_list))
         .child(crate::button::confirm_footer(cancel_btn, confirm_btn));
     let card = col()
         .key(DISCARD_DIALOG)
@@ -147,6 +166,8 @@ pub fn discard_confirmation<S: 'static>(
         .label(title)
         .full_width()
         .max_w(420.0)
+        .shrink()
+        .min_h(0.0)
         .fill(t.color("surface-overlay"))
         .border(border, t.color("border-base"))
         .border_layout()

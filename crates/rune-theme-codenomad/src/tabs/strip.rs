@@ -282,7 +282,7 @@ pub(super) fn strip_inner<S: 'static>(
         .on_key(move |s, event, tx| {
             let current_idx = tx
                 .focused()
-                .and_then(|key| key.strip_prefix("t-"))
+                .and_then(|key| key.strip_prefix("t-").or_else(|| key.strip_prefix("c-")))
                 .and_then(|id| ids.iter().position(|entry| entry == id))
                 .unwrap_or(active_index);
             match scroll::resolve_tab_key(

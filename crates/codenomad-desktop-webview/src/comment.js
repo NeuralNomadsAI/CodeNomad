@@ -2,6 +2,7 @@
     const key = "__codenomadPreviewComment";
     if (!window[key]) {
         let selection = null;
+        const truncate = (value, limit) => value?.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "");
         const click = event => {
             if (!event.isTrusted || !(event.target instanceof Element)) return;
             event.preventDefault();
@@ -16,10 +17,10 @@
                 url: location.href,
                 pagePath: location.pathname + location.search + location.hash,
                 tagName: element.localName,
-                text: element.textContent?.trim().slice(0, 120),
-                role: element.getAttribute("role")?.slice(0, 128),
-                ariaLabel: element.getAttribute("aria-label")?.slice(0, 256),
-                selector: parts.join(" > ").slice(0, 512),
+                text: truncate(element.textContent?.trim(), 120),
+                role: truncate(element.getAttribute("role"), 128),
+                ariaLabel: truncate(element.getAttribute("aria-label"), 256),
+                selector: truncate(parts.join(" > "), 512),
             };
         };
         const style = document.createElement("style");

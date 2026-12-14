@@ -339,3 +339,180 @@ fn zero_depth_clamps_accessibility_level_to_one() {
     let item = find_treeitem(&tree).expect("tree-item node");
     assert_eq!(item["level"], 1);
 }
+
+#[test]
+fn deep_short_name_keeps_the_actions_that_fit_inline() {
+    use crate::{
+        action_menu::{Item, Menu},
+        file_row_actions as actions,
+    };
+    use std::rc::Rc;
+
+    let mut preview = Item::new("preview", "Preview", |_: &mut (), _| {});
+    preview.checked = Some(false);
+    let copy = Item::new("copy", "Copy path", |_: &mut (), _| {});
+    let items = actions::Actions::new(Menu::new(
+        "files",
+        "Actions",
+        vec![Rc::new(preview), Rc::new(copy)],
+    ));
+    let width = actions::natural_width(&items);
+    let mut rt = Runtime::new(
+        (actions::State::default(), width),
+        |&(_, width), _| {
+            rune::col().w_full().child(row(
+                false,
+                false,
+                Row {
+                    label: "a.rs",
+                    depth: 14,
+                    selected: false,
+                    expanded: None,
+                    icon: &icons::FILE_CODE,
+                    busy: false,
+                    actions: Some(rune::el().key("inline").size(width, 24.0)),
+                },
+            ))
+        },
+        (260.0, 80.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let [x, _, w, _] = rt.presented("inline").unwrap().0;
+    let label = rt.presented("label").unwrap().0;
+    let name_width = rune::text::measure_with(
+        "a.rs",
+        &[],
+        row_label_style(tokens(false)),
+        None,
+        rune::text::RichLayoutOptions::new(),
+    )
+    .0;
+    assert!(x + w <= 260.0 && label[2] >= name_width);
+    let required = action_budget("a.rs", 14, false, width, false);
+    rt.update(|(strip, _), tx| {
+        actions::sync(
+            strip,
+            &items,
+            false,
+            actions::Budget {
+                available: 260.0,
+                required,
+            },
+            tx,
+        );
+    });
+    assert!(
+        !rt.state.0.compact(),
+        "inline fits at 260px but budget requires {required}px"
+    );
+}
+
+#[test]
+fn deep_file_keeps_name_and_compact_actions_inside_viewport() {
+    use crate::{
+        action_menu::{Item, Menu, State},
+        file_row_actions as actions,
+    };
+    use std::rc::Rc;
+
+    struct Scene {
+        depth: u32,
+        rtl: bool,
+        actions: Rc<actions::Actions<Scene>>,
+        strip: actions::State,
+        menus: State<Scene>,
+    }
+    const WIDTH: f32 = 260.0;
+    const NAME: &str = "long-workspace-filename-that-requires-overflow.rs";
+    for depth in [1, 14] {
+        for rtl in [false, true] {
+            let mut eye = Item::new("preview", "Preview", |_: &mut Scene, _| {});
+            eye.checked = Some(false);
+            eye.icon = Some(Rc::new(|| action_glyph(&icons::EYE)));
+            let copy = Item::new("copy", "Copy path", |_: &mut Scene, _| {});
+            let actions = Rc::new(actions::Actions::new(Menu::new(
+                "files",
+                "Actions",
+                vec![Rc::new(eye), Rc::new(copy)],
+            )));
+            let mut rt = Runtime::new(
+                Scene {
+                    depth,
+                    rtl,
+                    actions,
+                    strip: Default::default(),
+                    menus: Default::default(),
+                },
+                |s, cx| {
+                    crate::layout::render(cx, |_| {
+                        let (buttons, _) = actions::view(
+                            &s.strip,
+                            |s: &mut Scene, _| Some(&mut s.strip),
+                            &s.menus,
+                            |s| Some(&mut s.menus),
+                            s.actions.clone(),
+                            actions::Visibility {
+                                coarse_pointer: true,
+                                focus_within: false,
+                            },
+                            WIDTH,
+                        );
+                        let file = row(
+                            false,
+                            s.rtl,
+                            Row {
+                                label: NAME,
+                                depth: s.depth,
+                                selected: false,
+                                expanded: None,
+                                icon: &icons::FILE_CODE,
+                                busy: false,
+                                actions: Some(buttons),
+                            },
+                        );
+                        crate::document_reader::viewport(
+                            rune::col().w_full().role("tree").child(file),
+                            true,
+                        )
+                    })
+                },
+                (WIDTH, 80.0),
+                Env::new(false, 1.0),
+            );
+            rt.update(|s, tx| {
+                let required = action_budget(
+                    NAME,
+                    s.depth as usize,
+                    false,
+                    actions::natural_width(&s.actions),
+                    s.rtl,
+                );
+                actions::sync(
+                    &mut s.strip,
+                    &s.actions,
+                    false,
+                    actions::Budget {
+                        available: WIDTH,
+                        required,
+                    },
+                    tx,
+                );
+            });
+            rt.frame(0.0);
+            assert!(rt.state.strip.compact());
+            let elements = rt.elements();
+            for key in ["label", "files:pinned:preview", "files:trigger"] {
+                let [x, _, w, _] = elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap()
+                    .rect;
+                assert!(
+                    x >= -0.5 && w > 0.0 && x + w <= WIDTH + 0.5,
+                    "{key} at depth={depth} rtl={rtl}: x={x}, width={w}"
+                );
+            }
+        }
+    }
+}

@@ -92,6 +92,24 @@ pub enum PluginStateTone {
     Warning,
 }
 
+impl PluginStateTone {
+    pub fn line(self, line: &str) -> El {
+        let t = tokens(layout::dark());
+        let color = match self {
+            Self::Info => t.color("text-muted"),
+            Self::Action => t.color("accent-primary"),
+            Self::Warning => t.color("status-warning"),
+        };
+        text(line)
+            .text_role(TextRole::Small)
+            .color(color)
+            .truncate()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+    }
+}
+
 /// Solid-faithful plugin row with human display name, optional version, compact `…` menu button,
 /// aligned activation switches under GLOBAL/PROJECT, and optional runtime state subtitle underneath.
 #[allow(clippy::too_many_arguments)]
@@ -105,7 +123,7 @@ pub fn plugin_control_row(
     overflow_trigger: El,
     global_switch: Option<El>,
     project_switch: Option<El>,
-    state_line: Option<(&str, PluginStateTone)>,
+    state_line: Option<El>,
 ) -> El {
     let t = tokens(layout::dark());
     // Matches Solid `.plugin-control-name` (`text-xs font-medium` -> `--font-size-xs` 11px,
@@ -148,7 +166,7 @@ pub fn plugin_control_row(
         .child(row().w(SCOPE_COL_WIDTH).center().children(global_switch))
         .child(row().w(SCOPE_COL_WIDTH).center().children(project_switch));
 
-    let mut card = col()
+    col()
         .key(row_key)
         .full_width()
         .min_h(33.0)
@@ -162,28 +180,8 @@ pub fn plugin_control_row(
         .help(details)
         .description(details)
         .child(top)
-        .children(badge.map(|badge| row().full_width().child(badge)));
-
-    if let Some((line, tone)) = state_line {
-        let color = match tone {
-            PluginStateTone::Info => t.color("text-muted"),
-            PluginStateTone::Action => t.color("accent-primary"),
-            PluginStateTone::Warning => t.color("status-warning"),
-        };
-        card = card.child(
-            row().full_width().pt(2.0).child(
-                text(line)
-                    .text_role(TextRole::Small)
-                    .color(color)
-                    .truncate()
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0),
-            ),
-        );
-    }
-
-    card
+        .children(badge.map(|badge| row().full_width().child(badge)))
+        .children(state_line.map(|line| row().full_width().pt(2.0).child(line)))
 }
 
 pub fn plugin_action<S: 'static>(

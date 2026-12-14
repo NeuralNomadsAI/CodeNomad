@@ -156,11 +156,12 @@ pub fn surface<S: 'static>(
     let min_w = max_w.map_or(min_w, |max_w| min_w.min(max_w));
     let pad_x = t.metric("actionMenu", "paddingLeft").px();
     let pad_y = t.metric("actionMenu", "paddingTop").px().max(5.0);
-    let content = rune::col()
+    let mut content = rune::col()
         .focusable(true)
         .tab_index(-1)
         .focus_return(trigger_key)
         .min_w(min_w)
+        .min_h(0.0)
         .px(pad_x)
         .py(pad_y)
         .border(
@@ -169,13 +170,11 @@ pub fn surface<S: 'static>(
         )
         .border_layout()
         .radius(t.metric("actionMenu", "borderRadius").px())
-        .fill(t.color("surface-overlay"));
-    let content = match max_w {
-        Some(max_w) => content.max_w(max_w).children(rows),
-        None => content
-            .min_h(0.0)
-            .child(popover::fit_scroll(rune::col().children(rows)).hover_scrollbar()),
-    };
+        .fill(t.color("surface-overlay"))
+        .child(popover::fit_scroll(rune::col().children(rows)).hover_scrollbar());
+    if let Some(max_w) = max_w {
+        content = content.max_w(max_w);
+    }
     let content = rune_kit::headless::Listbox::new(key)
         .as_menu()
         .label(label)

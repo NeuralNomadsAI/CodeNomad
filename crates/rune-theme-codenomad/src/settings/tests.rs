@@ -1,6 +1,43 @@
 use super::{choices::PICKER_WIDTH, *};
 use crate::layout::{self, Layout};
 use rune::{Cx, El, col, el, text};
+use serde_json::Value;
+
+fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+    if tree["key"] == key {
+        return Some(tree);
+    }
+    tree["children"]
+        .as_array()?
+        .iter()
+        .find_map(|child| node(child, key))
+}
+
+#[test]
+fn collapsed_disclosure_announces_count_with_label() {
+    let mut rt = rune::Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                disclosure_with_meta(
+                    "Variables",
+                    Some("(2 variables)"),
+                    None,
+                    None,
+                    false,
+                    el(),
+                    |_: &mut ()| {},
+                )
+            })
+        },
+        (320.0, 80.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let trigger = node(&tree, "trigger").unwrap();
+    assert_eq!(trigger["name"], "Variables (2 variables)");
+}
 
 #[test]
 fn stepping_picker_steps_while_closed_and_opens_with_alt_down() {
@@ -205,17 +242,8 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
         rt
     }
 
-    fn bounds(tree: &serde_json::Value, key: &str) -> [f64; 4] {
-        fn find<'a>(n: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-            if n.get("key").and_then(|v| v.as_str()) == Some(key) {
-                return Some(n);
-            }
-            n.get("children")?
-                .as_array()?
-                .iter()
-                .find_map(|c| find(c, key))
-        }
-        let arr = find(tree, key).expect("node")["bounds"].as_array().unwrap();
+    fn bounds(tree: &Value, key: &str) -> [f64; 4] {
+        let arr = node(tree, key).expect("node")["bounds"].as_array().unwrap();
         [
             arr[0].as_f64().unwrap(),
             arr[1].as_f64().unwrap(),
@@ -566,7 +594,7 @@ fn checkbox_table_stacks_columns_below_category_within_narrow_viewport() {
         |_, cx| {
             layout::render(cx, |_| {
                 with_stacked(true, || {
-                    col()
+                    let table = col()
                         .w(312.0)
                         .child(checkbox_table_header_with_info(
                             "Category",
@@ -583,7 +611,8 @@ fn checkbox_table_stacks_columns_below_category_within_narrow_viewport() {
                                 el().size(20.0, 20.0).key("cell-1"),
                                 el().size(20.0, 20.0).key("cell-2"),
                             ],
-                        ))
+                        ));
+                    col().child(table)
                 })
             })
         },

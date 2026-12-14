@@ -31,6 +31,7 @@ const PCM_RATE: u32 = 16_000;
 const RECORD_LIMIT: Duration = Duration::from_secs(120);
 const MAX_PCM_BYTES: usize = RECORD_LIMIT.as_secs() as usize * PCM_RATE as usize * 2;
 const BUFFER_COUNT: usize = 4;
+const HEADER_SIZE: u32 = std::mem::size_of::<WAVEHDR>() as u32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordControl {
@@ -74,7 +75,7 @@ impl RawWaveHdr {
 impl Drop for RawWaveHdr {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: callers always reset, unprepare, and close the winmm handle before dropping.
+            // SAFETY: callers only drop headers once WinMM has relinquished them.
             unsafe {
                 drop(Box::from_raw(self.0));
             }
@@ -128,6 +129,34 @@ fn pcm_wave_format(sample_rate: u32, channels: u16) -> WAVEFORMATEX {
         nBlockAlign: block_align,
         wBitsPerSample: 16,
         cbSize: 0,
+    }
+}
+
+fn close_input(
+    handle: HWAVEIN,
+    event: OwnedEvent,
+    headers: Vec<RawWaveHdr>,
+    buffers: Vec<Box<[u8]>>,
+    prepared: usize,
+) -> Result<(), ()> {
+    // SAFETY: all prepared headers and their backing buffers remain live through close.
+    unsafe {
+        let _ = waveInStop(handle);
+        let reset = waveInReset(handle) == MMSYSERR_NOERROR;
+        let mut released = true;
+        for hdr in headers.iter().take(prepared) {
+            released &=
+                waveInUnprepareHeader(handle, hdr.as_ptr(), HEADER_SIZE) == MMSYSERR_NOERROR;
+        }
+        if waveInClose(handle) != MMSYSERR_NOERROR {
+            // A driver refusing both release and close may still write to the buffers.
+            if !released {
+                std::mem::forget((headers, buffers));
+            }
+            std::mem::forget(event);
+            return Err(());
+        }
+        if reset && released { Ok(()) } else { Err(()) }
     }
 }
 
@@ -206,17 +235,14 @@ pub fn record_pcm16_mono(
     let mut setup_ok = true;
     for (idx, hdr) in headers.iter().enumerate() {
         // SAFETY: `hdr` and its pinned `lpData` buffer stay heap-pinned at stable addresses until unprepare + close.
-        let rc = unsafe {
-            waveInPrepareHeader(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32)
-        };
+        let rc = unsafe { waveInPrepareHeader(handle, hdr.as_ptr(), HEADER_SIZE) };
         if rc != MMSYSERR_NOERROR {
             setup_ok = false;
             break;
         }
         prepared += 1;
         // SAFETY: `hdr` was just prepared against `handle`.
-        let rc =
-            unsafe { waveInAddBuffer(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32) };
+        let rc = unsafe { waveInAddBuffer(handle, hdr.as_ptr(), HEADER_SIZE) };
         if rc != MMSYSERR_NOERROR {
             setup_ok = false;
             break;
@@ -257,14 +283,14 @@ pub fn record_pcm16_mono(
                 }
                 if requeue && pcm.len() < byte_limit {
                     // SAFETY: buffer is no longer in use (`WHDR_DONE` set) and still prepared.
-                    let rc = unsafe {
-                        waveInAddBuffer(handle, raw, std::mem::size_of::<WAVEHDR>() as u32)
-                    };
-                    if rc == MMSYSERR_NOERROR {
-                        queued.push_back(idx);
+                    let rc = unsafe { waveInAddBuffer(handle, raw, HEADER_SIZE) };
+                    if rc != MMSYSERR_NOERROR {
+                        return Err(RecordError::Failed);
                     }
+                    queued.push_back(idx);
                 }
             }
+            Ok(())
         };
 
     let result = if !setup_ok {
@@ -278,39 +304,27 @@ pub fn record_pcm16_mono(
             started();
             let deadline = Instant::now() + RECORD_LIMIT;
             let mut pcm = Vec::with_capacity(byte_limit.min(actual_rate as usize * 2 * 10));
-            let mut cancelled = false;
-            let mut finishing = false;
-
             loop {
-                match control() {
-                    RecordControl::Cancel => {
-                        cancelled = true;
-                        break;
-                    }
-                    RecordControl::Finish => {
-                        finishing = true;
-                        // SAFETY: stopping + resetting flushes partially recorded buffers with `WHDR_DONE`.
-                        unsafe {
-                            let _ = waveInStop(handle);
-                            let _ = waveInReset(handle);
-                        }
-                    }
-                    RecordControl::Record => {}
+                let command = control();
+                if command == RecordControl::Cancel {
+                    break Err(RecordError::Cancelled);
                 }
-
-                let keep_going = !finishing && Instant::now() < deadline;
-                drain_done(&headers, &mut queued, &mut pcm, keep_going);
-
-                if finishing || pcm.len() >= byte_limit || Instant::now() >= deadline {
-                    if !finishing {
-                        // SAFETY: flush any in-flight partial buffer before reading final samples.
-                        unsafe {
-                            let _ = waveInStop(handle);
-                            let _ = waveInReset(handle);
-                        }
-                        drain_done(&headers, &mut queued, &mut pcm, false);
+                let finishing = command == RecordControl::Finish || Instant::now() >= deadline;
+                if finishing {
+                    // SAFETY: flush in-flight partial samples before the final drain.
+                    if unsafe { waveInReset(handle) } != MMSYSERR_NOERROR {
+                        break Err(RecordError::Failed);
                     }
-                    break;
+                }
+                if let Err(err) = drain_done(&headers, &mut queued, &mut pcm, !finishing) {
+                    break Err(err);
+                }
+                if finishing || pcm.len() >= byte_limit {
+                    break if pcm.is_empty() {
+                        Err(RecordError::Empty)
+                    } else {
+                        Ok((pcm, actual_rate))
+                    };
                 }
 
                 // SAFETY: wait briefly for a buffer completion or poll `control()` every 25 ms.
@@ -318,29 +332,39 @@ pub fn record_pcm16_mono(
                     WaitForSingleObject(event.0, 25);
                 }
             }
-
-            if cancelled {
-                Err(RecordError::Cancelled)
-            } else if pcm.is_empty() {
-                Err(RecordError::Empty)
-            } else {
-                Ok((pcm, actual_rate))
-            }
         }
     };
 
-    // SAFETY: always reset, unprepare every prepared header, and close the device before dropping buffers.
-    unsafe {
-        let _ = waveInStop(handle);
-        let _ = waveInReset(handle);
-        for hdr in headers.iter().take(prepared) {
-            let _ =
-                waveInUnprepareHeader(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32);
+    close_input(handle, event, headers, buffers, prepared).map_err(|()| RecordError::Failed)?;
+    result
+}
+
+fn close_output(
+    handle: HWAVEOUT,
+    event: OwnedEvent,
+    prepared: impl IntoIterator<Item = (RawWaveHdr, Box<[u8]>)>,
+) -> Result<(), ()> {
+    // SAFETY: the event and all outstanding buffers are live during reset.
+    let reset = unsafe { waveOutReset(handle) } == MMSYSERR_NOERROR;
+    let mut result = if reset { Ok(()) } else { Err(()) };
+    for (hdr, buf) in prepared {
+        // SAFETY: reset or WHDR_DONE returns this buffer to us. A refusal on one
+        // header must not prevent releasing the others.
+        let released = unsafe {
+            (reset || hdr.is_done())
+                && waveOutUnprepareHeader(handle, hdr.as_ptr(), HEADER_SIZE) == MMSYSERR_NOERROR
+        };
+        if !released {
+            // WinMM may still reference both allocations.
+            std::mem::forget((hdr, buf));
+            result = Err(());
         }
-        let _ = waveInClose(handle);
     }
-    drop(headers);
-    drop(buffers);
+    // SAFETY: keep the callback target alive if the device remains open.
+    if unsafe { waveOutClose(handle) } != MMSYSERR_NOERROR {
+        std::mem::forget(event);
+        return Err(());
+    }
     result
 }
 
@@ -394,65 +418,35 @@ pub fn play_pcm16(
         reserved: 0,
     });
 
-    // SAFETY: `hdr` and `owned` stay pinned until after `waveOutUnprepareHeader` and `waveOutClose`.
-    let prep_rc = unsafe {
-        waveOutPrepareHeader(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32)
-    };
-    let result = if prep_rc != MMSYSERR_NOERROR {
+    // SAFETY: `close_output` keeps the header and data pinned until WinMM releases them.
+    let prepared =
+        unsafe { waveOutPrepareHeader(handle, hdr.as_ptr(), HEADER_SIZE) } == MMSYSERR_NOERROR;
+    // SAFETY: only submit a successfully prepared header.
+    let result = if !prepared
+        || unsafe { waveOutWrite(handle, hdr.as_ptr(), HEADER_SIZE) } != MMSYSERR_NOERROR
+    {
         Err(())
     } else {
-        // SAFETY: `hdr` was successfully prepared.
-        let write_rc =
-            unsafe { waveOutWrite(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32) };
-        if write_rc != MMSYSERR_NOERROR {
-            Err(())
-        } else {
-            let expected_secs = aligned_len as f64 / (f64::from(sample_rate) * frame_bytes as f64);
-            let deadline = Instant::now()
-                + Duration::from_secs_f64(expected_secs.max(0.0))
-                + Duration::from_secs(10);
-            let mut timed_out = false;
-            loop {
-                if cancelled() {
-                    // SAFETY: immediately halts playback and marks `hdr` done.
-                    unsafe {
-                        let _ = waveOutReset(handle);
-                    }
-                    break;
-                }
-                // SAFETY: `hdr` is live and `is_done()` uses volatile read + Acquire fence.
-                if unsafe { hdr.is_done() } {
-                    break;
-                }
-                if Instant::now() >= deadline {
-                    timed_out = true;
-                    // SAFETY: abort stalled driver buffer on deadline expiry.
-                    unsafe {
-                        let _ = waveOutReset(handle);
-                    }
-                    break;
-                }
-                // SAFETY: wait for playback completion or poll cancellation every 25 ms.
-                unsafe {
-                    WaitForSingleObject(event.0, 25);
-                }
+        let expected_secs = aligned_len as f64 / (f64::from(sample_rate) * frame_bytes as f64);
+        let deadline = Instant::now()
+            + Duration::from_secs_f64(expected_secs.max(0.0))
+            + Duration::from_secs(10);
+        loop {
+            // SAFETY: `hdr` remains live until close_output handles completion or cancellation.
+            if cancelled() || unsafe { hdr.is_done() } {
+                break Ok(());
             }
-            if timed_out { Err(()) } else { Ok(()) }
+            if Instant::now() >= deadline {
+                break Err(());
+            }
+            // SAFETY: wait for playback completion or poll cancellation every 25 ms.
+            unsafe {
+                WaitForSingleObject(event.0, 25);
+            }
         }
     };
 
-    // SAFETY: ensure playback stopped and header unprepared before freeing `owned`.
-    unsafe {
-        let _ = waveOutReset(handle);
-        if prep_rc == MMSYSERR_NOERROR {
-            let _ =
-                waveOutUnprepareHeader(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32);
-        }
-        let _ = waveOutClose(handle);
-    }
-    drop(hdr);
-    drop(owned);
-    result
+    close_output(handle, event, prepared.then_some((hdr, owned))).and(result)
 }
 
 fn wide_null(s: &str) -> Vec<u16> {
@@ -651,18 +645,13 @@ pub fn stream_pcm16_mono_input(
     let mut setup_ok = true;
     for (idx, hdr) in headers.iter().enumerate() {
         // SAFETY: `hdr` and its pinned buffer live until after unprepare + close.
-        if unsafe {
-            waveInPrepareHeader(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32)
-        } != MMSYSERR_NOERROR
-        {
+        if unsafe { waveInPrepareHeader(handle, hdr.as_ptr(), HEADER_SIZE) } != MMSYSERR_NOERROR {
             setup_ok = false;
             break;
         }
         prepared += 1;
         // SAFETY: `hdr` was just prepared against `handle`.
-        if unsafe { waveInAddBuffer(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32) }
-            != MMSYSERR_NOERROR
-        {
+        if unsafe { waveInAddBuffer(handle, hdr.as_ptr(), HEADER_SIZE) } != MMSYSERR_NOERROR {
             setup_ok = false;
             break;
         }
@@ -673,8 +662,7 @@ pub fn stream_pcm16_mono_input(
     let result = if !setup_ok || unsafe { waveInStart(handle) } != MMSYSERR_NOERROR {
         Err(())
     } else {
-        let mut keep_going = true;
-        while keep_going {
+        'capture: loop {
             while let Some(&idx) = queued.front() {
                 let hdr = &headers[idx];
                 // SAFETY: `hdr` is live and `is_done` uses volatile read + Acquire fence.
@@ -696,8 +684,7 @@ pub fn stream_pcm16_mono_input(
                         std::slice::from_raw_parts(data.cast::<u8>(), recorded)
                     };
                     if !on_chunk(slice) {
-                        keep_going = false;
-                        break;
+                        break 'capture Ok(());
                     }
                 }
                 // SAFETY: header is owned by us before requeue.
@@ -705,40 +692,23 @@ pub fn stream_pcm16_mono_input(
                     ptr::write_volatile(ptr::addr_of_mut!((*raw).dwBytesRecorded), 0);
                 }
                 // SAFETY: buffer is still prepared and no longer in use.
-                if unsafe { waveInAddBuffer(handle, raw, std::mem::size_of::<WAVEHDR>() as u32) }
-                    == MMSYSERR_NOERROR
-                {
-                    queued.push_back(idx);
+                if unsafe { waveInAddBuffer(handle, raw, HEADER_SIZE) } != MMSYSERR_NOERROR {
+                    break 'capture Err(());
                 }
-            }
-            if !keep_going {
-                break;
+                queued.push_back(idx);
             }
             // Also allow cancellation when idle by invoking `on_chunk(&[])`.
             if !on_chunk(&[]) {
-                break;
+                break Ok(());
             }
             // SAFETY: wait for next completed buffer or poll every 20 ms.
             unsafe {
                 WaitForSingleObject(event.0, 20);
             }
         }
-        Ok(())
     };
 
-    // SAFETY: always reset, unprepare every header, and close before dropping buffers.
-    unsafe {
-        let _ = waveInStop(handle);
-        let _ = waveInReset(handle);
-        for hdr in headers.iter().take(prepared) {
-            let _ =
-                waveInUnprepareHeader(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32);
-        }
-        let _ = waveInClose(handle);
-    }
-    drop(headers);
-    drop(buffers);
-    result
+    close_input(handle, event, headers, buffers, prepared).and(result)
 }
 
 /// Streams queued mono signed 16-bit LE PCM chunks to the default Windows audio output at
@@ -774,37 +744,32 @@ pub fn stream_pcm16_mono_output(
 
     let mut inflight: VecDeque<(RawWaveHdr, Box<[u8]>)> = VecDeque::new();
     let mut playing = false;
-    let mut drain_completed = |handle: HWAVEOUT,
-                               inflight: &mut VecDeque<(RawWaveHdr, Box<[u8]>)>,
-                               force: bool,
-                               count_played: bool| {
-        while let Some((hdr, _)) = inflight.front() {
+    let mut drain = |inflight: &mut VecDeque<(RawWaveHdr, Box<[u8]>)>, reset: bool| {
+        // SAFETY: only a successful reset returns all pending buffers to us.
+        if reset && unsafe { waveOutReset(handle) } != MMSYSERR_NOERROR {
+            return Err(());
+        }
+        while let Some((hdr, buf)) = inflight.front() {
             // SAFETY: `hdr` is live and prepared against `handle`.
-            let done = unsafe { hdr.is_done() };
-            if !force && !done {
+            if !reset && !unsafe { hdr.is_done() } {
                 break;
             }
-            if let Some((hdr, buf)) = inflight.pop_front() {
-                let len = buf.len();
-                // SAFETY: `hdr` is done (or `waveOutReset` has completed).
-                unsafe {
-                    let _ = waveOutUnprepareHeader(
-                        handle,
-                        hdr.as_ptr(),
-                        std::mem::size_of::<WAVEHDR>() as u32,
-                    );
-                }
-                if count_played && done {
-                    on_played(len);
-                }
-                drop(hdr);
-                drop(buf);
+            // SAFETY: keep both allocations in the queue until WinMM releases the header.
+            if unsafe { waveOutUnprepareHeader(handle, hdr.as_ptr(), HEADER_SIZE) }
+                != MMSYSERR_NOERROR
+            {
+                return Err(());
             }
+            if !reset {
+                on_played(buf.len());
+            }
+            inflight.pop_front();
         }
+        Ok(())
     };
 
-    loop {
-        drain_completed(handle, &mut inflight, false, true);
+    let result = (|| loop {
+        drain(&mut inflight, false)?;
         let mut closing = false;
         loop {
             match next_cmd() {
@@ -826,44 +791,21 @@ pub fn stream_pcm16_mono_output(
                         reserved: 0,
                     });
                     // SAFETY: `hdr` and `owned` stay pinned inside `inflight` until unprepared.
-                    let prep = unsafe {
-                        waveOutPrepareHeader(
-                            handle,
-                            hdr.as_ptr(),
-                            std::mem::size_of::<WAVEHDR>() as u32,
-                        )
-                    };
-                    if prep == MMSYSERR_NOERROR {
-                        // SAFETY: `hdr` was just prepared.
-                        let write = unsafe {
-                            waveOutWrite(
-                                handle,
-                                hdr.as_ptr(),
-                                std::mem::size_of::<WAVEHDR>() as u32,
-                            )
-                        };
-                        if write == MMSYSERR_NOERROR {
-                            inflight.push_back((hdr, owned));
-                        } else {
-                            // SAFETY: unprepare failed write before dropping buffer.
-                            unsafe {
-                                let _ = waveOutUnprepareHeader(
-                                    handle,
-                                    hdr.as_ptr(),
-                                    std::mem::size_of::<WAVEHDR>() as u32,
-                                );
-                            }
-                        }
+                    let raw = hdr.as_ptr();
+                    if unsafe { waveOutPrepareHeader(handle, raw, HEADER_SIZE) } != MMSYSERR_NOERROR
+                    {
+                        return Err(());
+                    }
+                    inflight.push_back((hdr, owned));
+                    // SAFETY: even a rejected write needs its prepared header unprepared.
+                    if unsafe { waveOutWrite(handle, raw, HEADER_SIZE) } != MMSYSERR_NOERROR {
+                        return Err(());
                     }
                 }
                 OutputStreamCmd::Flush => {
                     // Reclaim buffers that actually finished playing before resetting the driver.
-                    drain_completed(handle, &mut inflight, false, true);
-                    // SAFETY: immediately stops audio playback and marks remaining queued buffers done.
-                    unsafe {
-                        let _ = waveOutReset(handle);
-                    }
-                    drain_completed(handle, &mut inflight, true, false);
+                    drain(&mut inflight, false)?;
+                    drain(&mut inflight, true)?;
                 }
                 OutputStreamCmd::Idle => break,
                 OutputStreamCmd::Close => {
@@ -878,26 +820,17 @@ pub fn stream_pcm16_mono_output(
             on_playing(playing);
         }
         if closing {
-            break;
+            return drain(&mut inflight, false);
         }
         // SAFETY: wait for driver completion or poll commands every 15 ms.
         unsafe {
             WaitForSingleObject(event.0, 15);
         }
-    }
+    })();
 
-    drain_completed(handle, &mut inflight, false, true);
-    // SAFETY: reset, unprepare any remaining headers, and close before freeing buffers.
-    unsafe {
-        let _ = waveOutReset(handle);
-    }
-    drain_completed(handle, &mut inflight, true, false);
+    let cleanup = close_output(handle, event, inflight);
     if playing {
         on_playing(false);
     }
-    // SAFETY: all headers are unprepared and dropped.
-    unsafe {
-        let _ = waveOutClose(handle);
-    }
-    Ok(())
+    result.and(cleanup)
 }

@@ -140,6 +140,51 @@ fn focused(rt: &Runtime<App>) -> Option<String> {
         .and_then(|e| e.key)
 }
 #[test]
+fn short_menu_scrolls_to_last_action() {
+    for viewport_width in [None, Some(360.0)] {
+        let mut rt = Runtime::new(
+            viewport_width,
+            |width, cx| {
+                layout::render(cx, |_| {
+                    let trigger = MenuTrigger::compact("Actions")
+                        .build(true, Some("menu"))
+                        .key("trigger");
+                    let items = (0..6).map(|i| {
+                        Item::new(
+                            &format!("action-{i}"),
+                            "Action",
+                            |_: &mut Option<f32>, _| {},
+                        )
+                    });
+                    let menu = surface(
+                        "menu".into(),
+                        "Actions",
+                        "trigger",
+                        SurfaceOptions {
+                            viewport_width: *width,
+                            ..Default::default()
+                        },
+                        controlled_rows(items, false),
+                        |_: &mut Option<f32>, _| panic!("wheel dismissed menu"),
+                    );
+                    layout::with_overlays(rune::col().pt(50.0).child(trigger), vec![menu])
+                })
+            },
+            (360.0, 140.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let (x, y) = rt.find("menu").unwrap();
+        assert!(rt.find("action-5").unwrap().1 > 140.0);
+        rt.wheel(x, y, -240.0);
+        rt.frame(0.2);
+        rt.frame(0.4);
+        let [_, top, _, height] = rt.presented("action-5").unwrap().0;
+        assert!(top >= 0.0 && top + height <= 140.0, "{viewport_width:?}");
+    }
+}
+
+#[test]
 fn pointer_opened_container_admits_the_first_keyboard_arrow() {
     let mut rt = runtime();
     tap(&mut rt, "actions:trigger");

@@ -335,7 +335,9 @@ pub fn status_section_header_with_extra<S: 'static>(
     } else {
         (20.0, 24.0)
     };
-    let grip = crate::icon_button::IconButton::<S>::action(&GRIP_VERTICAL, grip_label)
+    let grip_name = format!("{title} · {grip_label}");
+    let grip = crate::icon_button::IconButton::<S>::action(&GRIP_VERTICAL, grip_name)
+        .help(grip_label)
         .key(grip_key)
         .dimensions(grip_w, grip_h)
         .icon_size(12.0)

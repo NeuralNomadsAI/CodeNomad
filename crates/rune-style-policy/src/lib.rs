@@ -1,7 +1,8 @@
 //! Conservative AST boundary: application code composes semantic theme components.
 //! Raw style APIs are forbidden independently of the expression supplying their values.
-use proc_macro2::Span;
+use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use syn::{
+    ext::IdentExt,
     visit::{self, Visit},
     *,
 };
@@ -11,6 +12,61 @@ const PINNED_BUILDERS: &str = "above absolute advance_in align anchor_rect ancho
 const TYPES: &str = "Color TextStyle Style Shadow Spring GrowthSpec Insets Edges Corners Gradient Border Kit Theme Dimension";
 const ADDITIONAL_VISUAL: &str = "focus_ring focus_ring_for focus_within_ring focus_visible_within_ring focus_highlight focus_fill focus_border focus_within_flat no_focus_ring effect effect_bleed effect_backdrop effect_applies_opacity effect_data grid_caret drag_threshold help_above help_side help_delay help_anchor text_help text_helps by_line dir_by_paragraph pill pills pill_with_image pill_image pill_inline_image trailing_on_last_line field_menu inline inline_icon inline_image bind_path ride_trailing ride_bottom scroll_edge_fade scroll_fade scroll_margin virtualize virtual_overscan virtual_sticky_headers svg load_mime anchored_in window_resize ime_option_as_alt_mode ime_purpose hover_tracks_bounds frame_motion transition_motion enter_in_instant instant_entrances matched_motion matched_in_place loop_times span_box span_boxes overline overlines line_fill line_fills elide_middle elide_middle_with elide_head link_cursor no_disabled_cursor align_y set_align_y text_indent set_text_indent text_geometry text_stroke set_text_stroke text_shadow text_shadows add_text_shadow clear_text_shadows text_gradient set_text_gradient caret_color caret_blink caret_style code_block_style code_line_numbers code_padding code_spacing code_line_number_color code_gutter_divider pixels_wrap pixels_tile pixels_tint image_filter hover_fill press_fill hover_border press_border press_offset cutout_circles press_motion token_hover_motion hover_motion_curves token_press_motion press_motion_curves auto_fit_columns set_auto_fit_columns auto_fill_columns set_auto_fill_columns grid_columns grid_place paint_contained_self highlight_texts virtual_items hover_group_pointer group_focus_within group_motion group_fill group_border on_edge_drag shape_with shape_with_rev web_image web_image_fit icon_stroke_scale icon_anim_fps icon_playback icon_progress live_icon_progress drag_ghost_offset text_byte_order shadow_sequence line_widget shader conceal replace_range replace_ranges span_family span_families span_feature span_features span_features_css span_style span_styles font_features virtual_cols virtual_grid virtual_grid_cols hover_brightness press_brightness conic_gradient brightness brightness_motion text_case_range text_case_ranges mono_tab_columns set_mono_tab_columns line_height_mode set_line_height_mode span_line_height_mode line_layouts set_line_layouts double_underline double_underlines double_strike double_strikes span_baseline_offset span_baseline_offsets text_columns text_columns_with set_text_columns truncate_middle_with set_truncate_middle_with clip_in_scroll span_y_of child_exit_motion slant anchored_backdrop effect_fallback effect_fallback_border field_menu_handler drag_preview_handler live_shape shape_with_live virtual_rows_erased virtual_cols_erased virtual_grid_erased virtual_row_heights_erased virtual_row_estimates virtual_row_estimates_erased child_exit_opacity_motion long_press_delay items_baseline self_baseline transition_opacity_motion scroll_snap_type set_scroll_snap_type scroll_snap_align set_scroll_snap_align scroll_snap_align_xy set_scroll_snap_align_xy scroll_snap_stop set_scroll_snap_stop scroll_padding set_scroll_padding scroll_padding_sides set_scroll_padding_sides scroll_snap_margin set_scroll_snap_margin scroll_snap_margin_sides set_scroll_snap_margin_sides stick_bottom_stop_at set_stick_bottom_stop_at sticky_right hover_scale group_scale click_slop scale_xy skew_xy transform_matrix scale_mode live_scale_screen non_scaling_strokes screen_text mask_linear set_mask_linear mask_fade_x mask_fade_y clear_mask equal_rows set_equal_rows auto_fit_rows set_auto_fit_rows auto_fill_rows set_auto_fill_rows set_grid_columns grid_rows set_grid_rows align_content set_align_content justify_items justify_self grid_auto_flow set_grid_auto_flow motion_blur clear_motion_blur live_motion_blur live_motion_blur_affine overlay_target portal escape_band text_decoration text_decorations reveal_unit reveal_graphemes live_text_reflow blend_mode color_matrix grayscale saturate contrast sepia invert hue_rotate dot_cycle rotate_y rotate_y_motion perspective live_rotate_y shadow_outside clip_x clip_fade_x clip_fade_x_edges clip_fade_x_linear clip_y clip_fade_while_moving exit_delay pixel_snap_offset spans_shared rich_shared hover_radius group_radius rich_certified spans_certified color_spans_shared native_view retained_layer image_menu";
 const FOCUS_VISUAL: &str = "focus_ring focus_ring_for focus_ring_radius focus_within_ring focus_within_ring_except focus_visible_within_ring focus_ring_always no_focus_ring";
+fn ident_name(ident: &Ident) -> String {
+    ident.unraw().to_string()
+}
+fn path_names(path: &Path) -> Vec<String> {
+    path.segments.iter().map(|s| ident_name(&s.ident)).collect()
+}
+fn is_ident(path: &Path, name: &str) -> bool {
+    path.get_ident().is_some_and(|id| id.unraw() == name)
+}
+fn wasm_bindgen_attr(
+    attrs: &[Attribute],
+    parse: fn(parse::ParseStream) -> Result<bool>,
+) -> Option<usize> {
+    attrs.iter().position(|attr| {
+        let Meta::List(list) = &attr.meta else {
+            return false;
+        };
+        matches!(attr.style, AttrStyle::Outer)
+            && is_ident(&list.path, "wasm_bindgen")
+            && matches!(list.delimiter, MacroDelimiter::Paren(_))
+            && list.parse_args_with(parse).unwrap_or(false)
+    })
+}
+fn inline_js(input: parse::ParseStream) -> Result<bool> {
+    let key = input.parse::<Ident>()?;
+    input.parse::<Token![=]>()?;
+    let js = input.parse::<LitStr>()?;
+    Ok(key == "inline_js" && js.suffix().is_empty())
+}
+fn catch_js_name(input: parse::ParseStream) -> Result<bool> {
+    let catch = input.parse::<Ident>()?;
+    input.parse::<Token![,]>()?;
+    let key = input.parse::<Ident>()?;
+    input.parse::<Token![=]>()?;
+    input.parse::<Ident>()?;
+    Ok(catch == "catch" && key == "js_name")
+}
+fn unraw_cfg(tokens: TokenStream) -> TokenStream {
+    tokens
+        .into_iter()
+        .map(|token| match token {
+            TokenTree::Ident(id) => TokenTree::Ident(id.unraw()),
+            TokenTree::Group(g) => {
+                TokenTree::Group(Group::new(g.delimiter(), unraw_cfg(g.stream())))
+            }
+            other => other,
+        })
+        .collect()
+}
+fn mentions_app_spec(path: &Path) -> bool {
+    path.segments.iter().any(|s| s.ident.unraw() == "AppSpec")
+}
+fn visual_field(member: &Ident) -> bool {
+    ["size", "min_size", "families", "fonts"].contains(&ident_name(member).as_str())
+}
 fn forbidden(name: &str) -> bool {
     METHODS
         .split_whitespace()
@@ -207,7 +263,7 @@ impl Policy {
     fn check_import(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
         match tree {
             UseTree::Path(p) => {
-                prefix.push(p.ident.to_string());
+                prefix.push(ident_name(&p.ident));
                 self.check_import(&p.tree, prefix);
                 prefix.pop();
             }
@@ -217,24 +273,24 @@ impl Policy {
                 }
             }
             UseTree::Name(n) => {
-                let local_contrast = n.ident == "contrast"
+                let name = ident_name(&n.ident);
+                let local_contrast = name == "contrast"
                     && prefix
                         .first()
                         .is_some_and(|root| ["super", "self", "crate"].contains(&root.as_str()));
-                if forbidden(&n.ident.to_string()) && !local_contrast {
-                    self.reject(n.ident.span(), &n.ident.to_string());
+                if forbidden(&name) && !local_contrast {
+                    self.reject(n.ident.span(), &name);
                 }
-                prefix.push(n.ident.to_string());
+                prefix.push(name);
                 self.check_external_path(prefix, n.ident.span());
                 prefix.pop();
             }
             UseTree::Rename(n) => {
-                if forbidden(&n.ident.to_string())
-                    || ["rune", "rune_kit", "AppSpec"].contains(&n.ident.to_string().as_str())
-                {
-                    self.reject(n.ident.span(), &n.ident.to_string());
+                let name = ident_name(&n.ident);
+                if forbidden(&name) || ["rune", "rune_kit", "AppSpec"].contains(&name.as_str()) {
+                    self.reject(n.ident.span(), &name);
                 }
-                prefix.push(n.ident.to_string());
+                prefix.push(name);
                 self.check_external_path(prefix, n.ident.span());
                 prefix.pop();
             }
@@ -249,14 +305,14 @@ impl Policy {
     }
     fn check_attribute_meta(&mut self, meta: &Meta) {
         let path = meta.path();
-        let name = path.segments.last().unwrap().ident.to_string();
+        let name = ident_name(&path.segments.last().unwrap().ident);
         if name == "derive" {
             let Meta::List(list) = meta else {
                 self.reject(path.segments[0].ident.span(), "unreviewed derive macro");
                 return;
             };
             let parsed = list.parse_nested_meta(|nested| {
-                let n = nested.path.segments.last().unwrap().ident.to_string();
+                let n = ident_name(&nested.path.segments.last().unwrap().ident);
                 if ![
                     "Clone",
                     "Copy",
@@ -300,8 +356,8 @@ impl Policy {
             }
         } else if !["cfg", "test", "ignore", "allow", "deny", "forbid", "doc"]
             .contains(&name.as_str())
-            && !path.is_ident("link")
-            && !path.is_ident("repr")
+            && !is_ident(path, "link")
+            && !is_ident(path, "repr")
         {
             self.reject(path.segments[0].ident.span(), "unreviewed attribute macro");
         }
@@ -310,19 +366,14 @@ impl Policy {
 impl<'ast> Visit<'ast> for Policy {
     fn visit_expr_field(&mut self, node: &'ast ExprField) {
         if let Member::Named(member) = &node.member {
-            if ["size", "min_size", "families", "fonts"].contains(&member.to_string().as_str()) {
+            if visual_field(member) {
                 self.reject(member.span(), "application visual configuration access");
             }
         }
         visit::visit_expr_field(self, node);
     }
     fn visit_pat_struct(&mut self, node: &'ast PatStruct) {
-        if node
-            .path
-            .segments
-            .iter()
-            .any(|segment| segment.ident == "AppSpec")
-        {
+        if mentions_app_spec(&node.path) {
             self.reject(
                 node.path.segments[0].ident.span(),
                 "application visual configuration pattern",
@@ -331,7 +382,7 @@ impl<'ast> Visit<'ast> for Policy {
         visit::visit_pat_struct(self, node);
     }
     fn visit_path(&mut self, node: &'ast Path) {
-        let names: Vec<_> = node.segments.iter().map(|s| s.ident.to_string()).collect();
+        let names = path_names(node);
         if let Some(first) = node.segments.first() {
             self.check_external_path(&names, first.ident.span());
         }
@@ -346,7 +397,7 @@ impl<'ast> Visit<'ast> for Policy {
     }
     fn visit_item_type(&mut self, node: &'ast ItemType) {
         if let Type::Path(path) = node.ty.as_ref() {
-            if path.path.segments.iter().any(|s| s.ident == "AppSpec") {
+            if mentions_app_spec(&path.path) {
                 self.reject(node.ident.span(), "AppSpec type alias");
             }
         }
@@ -355,8 +406,7 @@ impl<'ast> Visit<'ast> for Policy {
     fn visit_expr_assign(&mut self, node: &'ast ExprAssign) {
         if let Expr::Field(field) = node.left.as_ref() {
             if let Member::Named(member) = &field.member {
-                if ["size", "min_size", "families", "fonts"].contains(&member.to_string().as_str())
-                {
+                if visual_field(member) {
                     self.reject(member.span(), "application visual configuration mutation");
                 }
             }
@@ -364,14 +414,35 @@ impl<'ast> Visit<'ast> for Policy {
         visit::visit_expr_assign(self, node);
     }
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
-        let qualification = node.ident == "probes" && node.content.is_none() && node.attrs.len() == 2
+        let qualification = node.ident.unraw() == "probes" && node.content.is_none() && node.attrs.len() == 2
             && node.attrs.iter().any(|a| matches!(&a.meta, Meta::List(m)
-                if m.path.is_ident("cfg") && m.tokens.to_string() == "all (feature = \"test-support\" , not (target_arch = \"wasm32\"))"))
+                if is_ident(&m.path, "cfg") && unraw_cfg(m.tokens.clone()).to_string() == "all (feature = \"test-support\" , not (target_arch = \"wasm32\"))"))
             && node.attrs.iter().any(|a| matches!(&a.meta, Meta::NameValue(m)
-                if m.path.is_ident("path") && matches!(&m.value, Expr::Lit(e)
+                if is_ident(&m.path, "path") && matches!(&m.value, Expr::Lit(e)
                     if matches!(&e.lit, Lit::Str(s) if s.value() == "../tests/probes/mod.rs"))));
         if !qualification {
             visit::visit_item_mod(self, node);
+        }
+    }
+    fn visit_item_foreign_mod(&mut self, node: &'ast ItemForeignMod) {
+        if let Some(abi) = &node.abi.name
+            && abi.value() == "C"
+            && abi.suffix().is_empty()
+            && let Some(index) = wasm_bindgen_attr(&node.attrs, inline_js)
+        {
+            // Visit everything except one reviewed binding per declaration.
+            let mut block = node.clone();
+            block.attrs.remove(index);
+            for item in &mut block.items {
+                if let ForeignItem::Fn(function) = item
+                    && let Some(index) = wasm_bindgen_attr(&function.attrs, catch_js_name)
+                {
+                    function.attrs.remove(index);
+                }
+            }
+            visit::visit_item_foreign_mod(self, &block);
+        } else {
+            visit::visit_item_foreign_mod(self, node);
         }
     }
     fn visit_attribute(&mut self, node: &'ast Attribute) {
@@ -380,8 +451,10 @@ impl<'ast> Visit<'ast> for Policy {
     fn visit_expr_struct(&mut self, node: &'ast ExprStruct) {
         for field in &node.fields {
             if let Member::Named(member) = &field.member {
-                if ["families", "fonts", "min_size"].contains(&member.to_string().as_str())
-                    || (node.path.segments.last().unwrap().ident == "AppSpec" && member == "size")
+                let name = ident_name(member);
+                if ["families", "fonts", "min_size"].contains(&name.as_str())
+                    || (name == "size"
+                        && node.path.segments.last().unwrap().ident.unraw() == "AppSpec")
                 {
                     self.reject(member.span(), "application visual configuration field");
                 }
@@ -390,27 +463,22 @@ impl<'ast> Visit<'ast> for Policy {
         visit::visit_expr_struct(self, node);
     }
     fn visit_expr_path(&mut self, node: &'ast ExprPath) {
-        let names: Vec<_> = node
-            .path
-            .segments
-            .iter()
-            .map(|s| s.ident.to_string())
-            .collect();
+        let names = path_names(&node.path);
         if names.windows(2).any(|pair| pair == ["AppSpec", "new"]) {
             self.reject(node.path.segments[0].ident.span(), "AppSpec::new");
         }
         let web_origin = names == ["web_sys", "Location", "origin"]
             || names == ["web_sys", "MessageEvent", "origin"];
         if names.len() > 1 && !web_origin {
-            let last = node.path.segments.last().unwrap();
-            if forbidden(&last.ident.to_string()) {
-                self.reject(last.ident.span(), &last.ident.to_string());
+            let last = names.last().unwrap();
+            if forbidden(last) {
+                self.reject(node.path.segments.last().unwrap().ident.span(), last);
             }
         }
         visit::visit_expr_path(self, node);
     }
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
-        let method = node.method.to_string();
+        let method = ident_name(&node.method);
         let allowed_arity = (method == "contrast" && node.args.is_empty())
             || (method == "truncate" && node.args.len() == 1);
         if forbidden(&method) && !allowed_arity {
@@ -422,16 +490,15 @@ impl<'ast> Visit<'ast> for Policy {
         // Type names remain reserved. Bare local values may share builder names
         // (pagination cursor, callback w); method calls and qualified paths are
         // checked by their own visitors.
-        if TYPES
-            .split_whitespace()
-            .any(|name| name == node.ident.to_string())
-        {
-            self.reject(node.ident.span(), &node.ident.to_string());
+        let name = ident_name(&node.ident);
+        if TYPES.split_whitespace().any(|ty| ty == name) {
+            self.reject(node.ident.span(), &name);
         }
         visit::visit_path_segment(self, node);
     }
     fn visit_macro(&mut self, node: &'ast Macro) {
-        let name = node.path.segments.last().unwrap().ident.to_string();
+        let path = path_names(&node.path);
+        let name = path.last().unwrap();
         // Only macros whose expansion cannot construct application styles are admitted.
         // Token arguments are parsed as expressions, so nested style calls remain checked.
         let allowed = [
@@ -458,12 +525,6 @@ impl<'ast> Visit<'ast> for Policy {
             "cfg",
             "unreachable",
         ];
-        let path: Vec<_> = node
-            .path
-            .segments
-            .iter()
-            .map(|s| s.ident.to_string())
-            .collect();
         let pin = path == ["std", "pin", "pin"] || path == ["core", "pin", "pin"];
         // The Android entry point: it exports a function that calls the named one.
         let entry = path == ["rune", "android_main"];
@@ -496,12 +557,14 @@ fn inspect_tokens(policy: &mut Policy, stream: proc_macro2::TokenStream) {
         let next_access = matches!(&token, proc_macro2::TokenTree::Punct(p) if p.as_char() == '.')
             || (colon && next_colon);
         match token {
-            proc_macro2::TokenTree::Ident(i)
-                if (access && forbidden(&i.to_string()))
-                    || TYPES.split_whitespace().any(|name| name == i.to_string())
-                    || i == "AppSpec" =>
-            {
-                policy.reject(i.span(), &i.to_string())
+            proc_macro2::TokenTree::Ident(i) => {
+                let name = ident_name(&i);
+                if (access && forbidden(&name))
+                    || TYPES.split_whitespace().any(|ty| ty == name)
+                    || name == "AppSpec"
+                {
+                    policy.reject(i.span(), &name);
+                }
             }
             proc_macro2::TokenTree::Group(g) => inspect_tokens(policy, g.stream()),
             _ => {}
@@ -597,6 +660,25 @@ mod tests {
         }
     }
     #[test]
+    fn raw_identifiers_preserve_style_diagnostics() {
+        for source in [
+            "fn v() { el.r#padding(8.); }",
+            "fn v() { rune::El::r#padding(el, 8.); }",
+            "fn v() { matches!(x, Some(_) if el.r#padding(8.)); }",
+            "use r#rune_kit::Button as B;",
+            "type Window = r#AppSpec<()>;",
+            "fn v() { spec.r#size = dims; }",
+            "fn v() { let _ = r#Color::default(); }",
+            "use rune::r#El; fn v() { rows.r#truncate(10); r#vec![1]; }",
+        ] {
+            assert_eq!(
+                check(source).unwrap(),
+                check(&source.replace("r#", "")).unwrap(),
+                "{source}"
+            );
+        }
+    }
+    #[test]
     fn rejects_set_keyboard_inset() {
         for source in [
             "fn v(rt: &mut rune::Runtime<()>) { rt.set_keyboard_inset(240.); }",
@@ -669,6 +751,30 @@ mod tests {
         }
     }
     #[test]
+    fn inline_js_bindings_are_scoped_to_their_foreign_block() {
+        let binding = r#"#[wasm_bindgen(inline_js = "export async function readKey() {}")]
+            extern "C" {
+                #[wasm_bindgen(catch, js_name = readKey)]
+                async fn read_key() -> Result<JsValue, JsValue>;
+            }"#;
+        assert_eq!(check(binding).unwrap(), []);
+        for invalid in [
+            binding.replace("extern \"C\"", "extern \"system\""),
+            binding.replace(
+                "\"export async function readKey() {}\"",
+                "include_str!(\"x\")",
+            ),
+            binding.replace("wasm_bindgen(catch", "other::wasm_bindgen(catch"),
+            binding.replace("catch,", "catch, extra,"),
+            binding.replace("= readKey", "= module::readKey"),
+            binding.replace("async fn", "#[unknown] async fn"),
+            binding.replace("read_key()", "read_key(ink: rune::Color)"),
+            format!("{binding} extern \"C\" {{ #[wasm_bindgen(catch, js_name = x)] fn x(); }}"),
+        ] {
+            assert!(!check(&invalid).unwrap().is_empty(), "accepted {invalid}");
+        }
+    }
+    #[test]
     fn native_notification_apis_keep_the_style_boundary() {
         for source in [
             "fn f() { rune::Taskbar::new().badge(2, description).progress(rune::TaskbarProgress::Busy); }",
@@ -691,8 +797,14 @@ mod tests {
     fn qualification_path_requires_exact_native_feature_gate() {
         let source = "#[cfg(all(feature = \"test-support\", not(target_arch = \"wasm32\")))] #[path = \"../tests/probes/mod.rs\"] mod probes;";
         assert!(check(source).unwrap().is_empty());
+        for name in ["feature", "all", "not", "target_arch"] {
+            let raw = source.replace(name, &format!("r#{name}"));
+            assert!(check(&raw).unwrap().is_empty(), "{raw}");
+        }
         for invalid in [
             source.replace("test-support", "other"),
+            source.replace("test-support", "r#test-support"),
+            source.replace("wasm32", "r#wasm32"),
             source.replace("not(target_arch", "any(target_arch"),
             source.replace("tests/probes", "src/bypass"),
             source.replace("mod probes", "mod other"),
@@ -1080,10 +1192,10 @@ mod tests {
             for item in file.items {
                 if let Item::Impl(item) = item {
                     if let Type::Path(path) = item.self_ty.as_ref() {
-                        let is_el = path.path.is_ident("El")
+                        let is_el = is_ident(&path.path, "El")
                             || (path.path.segments.len() == 2
                                 && path.path.segments[0].ident == "crate"
-                                && path.path.segments[1].ident == "El");
+                                && path.path.segments[1].ident.unraw() == "El");
                         if !is_el {
                             continue;
                         }
@@ -1095,7 +1207,7 @@ mod tests {
                             if !matches!(method.vis, Visibility::Public(_)) {
                                 continue;
                             }
-                            let ident = method.sig.ident.to_string();
+                            let ident = ident_name(&method.sig.ident);
                             if !forbidden(&ident)
                                 && !semantic.contains(&ident.as_str())
                                 && !ident.starts_with("on_")

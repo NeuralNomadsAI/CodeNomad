@@ -75,15 +75,9 @@ pub fn in_place_update_supported(current_version: &str) -> bool {
     #[cfg(target_os = "linux")]
     {
         let _ = current_version;
-        let Some(raw) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) else {
-            return false;
-        };
-        let path = PathBuf::from(raw);
-        let Ok(valid) = super::archive::validate_linux_appimage_target(&path) else {
-            return false;
-        };
-        valid
-            .parent()
+        current_appimage()
+            .as_deref()
+            .and_then(|path| path.parent())
             .is_some_and(super::archive::directory_is_writable)
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
@@ -91,6 +85,36 @@ pub fn in_place_update_supported(current_version: &str) -> bool {
         let _ = current_version;
         false
     }
+}
+
+#[cfg(target_os = "linux")]
+fn current_appimage() -> Option<PathBuf> {
+    mounted_appimage(
+        &std::env::current_exe().ok()?,
+        &PathBuf::from(std::env::var_os("APPDIR")?),
+        &PathBuf::from(std::env::var_os("APPIMAGE")?),
+    )
+}
+
+// An AppImage terminal can pass its own APPIMAGE and APPDIR to an unpacked build.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn mounted_appimage(
+    exe: &std::path::Path,
+    appdir: &std::path::Path,
+    image: &std::path::Path,
+) -> Option<PathBuf> {
+    if !appdir.is_absolute()
+        || appdir
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+    {
+        return None;
+    }
+    let mount = fs::canonicalize(appdir).ok()?;
+    if !mount.is_dir() || !fs::canonicalize(exe).ok()?.starts_with(&mount) {
+        return None;
+    }
+    super::archive::validate_linux_appimage_target(image).ok()
 }
 
 /// Default temporary staging root under the OS temp folder.
@@ -563,6 +587,10 @@ pub fn prepare_install(
             &extract_dir,
             super::archive::DEFAULT_MAX_UNPACKED_BYTES,
         )?;
+        if let Err(error) = validate_macos_install_bundle(&extracted_app) {
+            let _ = fs::remove_dir_all(&extract_dir);
+            return Err(error);
+        }
         Ok(PreparedInstall {
             stage_directory: staged.stage_directory.clone(),
             plan: PreparedInstallPlan::Macos {
@@ -588,17 +616,12 @@ pub fn prepare_install(
                 reason: "Linux updater artifact must have .AppImage extension".into(),
             });
         }
-        let target_raw = match options.install_root.clone() {
-            Some(explicit) => explicit,
-            None => PathBuf::from(
-                std::env::var_os("APPIMAGE")
-                    .filter(|v| !v.is_empty())
-                    .ok_or_else(|| UpdateError::InvalidInstallOption {
-                        reason: "APPIMAGE environment variable is unset".into(),
-                    })?,
-            ),
+        let target_appimage = match &options.install_root {
+            Some(explicit) => super::archive::validate_linux_appimage_target(explicit)?,
+            None => current_appimage().ok_or_else(|| UpdateError::InvalidInstallOption {
+                reason: "running executable does not belong to a valid AppImage".into(),
+            })?,
         };
-        let target_appimage = super::archive::validate_linux_appimage_target(&target_raw)?;
         let temp_sibling = super::archive::stage_file_replacement_sibling(
             &staged.artifact_path,
             &target_appimage,
@@ -626,6 +649,29 @@ pub fn prepare_install(
             ),
         })
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn validate_macos_install_bundle(app: &Path) -> Result<(), UpdateError> {
+    for (path, _required_mode) in [
+        ("Contents/Info.plist", 0o400),
+        ("Contents/MacOS/codenomad-rune", 0o500),
+        ("Contents/MacOS/codenomad-rs", 0o500),
+    ] {
+        let valid = fs::symlink_metadata(app.join(path)).is_ok_and(|meta| {
+            #[cfg(unix)]
+            if std::os::unix::fs::MetadataExt::mode(&meta) & _required_mode != _required_mode {
+                return false;
+            }
+            meta.is_file() && meta.len() > 0
+        });
+        if !valid {
+            return Err(UpdateError::InvalidInstallOption {
+                reason: format!("missing or invalid macOS bundle file: {path}"),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Executes the minimal post-shutdown install handoff prepared by [`prepare_install`].

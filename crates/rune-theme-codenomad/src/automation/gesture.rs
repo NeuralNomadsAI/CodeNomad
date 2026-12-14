@@ -123,7 +123,7 @@ pub fn advance_live_job_with_mode<S: 'static>(
                         ));
                     }
                     // An anonymous path identifies a slot, not an element, across a view commit.
-                    let anonymous = if to.key.is_none() || to.key_ambiguous {
+                    let anonymous = if to.slot_name.is_some() {
                         let name = element_name(target).filter(|name| {
                             !name.is_empty()
                                 && elements

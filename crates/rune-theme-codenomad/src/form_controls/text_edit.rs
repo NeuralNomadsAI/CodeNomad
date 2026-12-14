@@ -1,7 +1,6 @@
 use super::{
     clamp::{
         MAX_FORM_EDITOR_UTF16, build_bounded_text_edit, clamp_text_edit_utf16, edit_exceeds_cap,
-        safe_edit_range, utf16_normalized_paste_prefix_byte_len,
     },
     contrast::{
         composite_linear, composite_srgb, contrasting_color, effective_backgrounds,
@@ -274,92 +273,28 @@ fn form_text_field_inner<S: 'static>(
     }
     if !disabled {
         let access = std::rc::Rc::new(on_edit);
-        let edit_access = std::rc::Rc::clone(&access);
-        let key_access = std::rc::Rc::clone(&access);
-        let paste_access = std::rc::Rc::clone(&access);
-        let change_access = std::rc::Rc::clone(&access);
+        let edit_access = access.clone();
+        let change_access = access.clone();
         input = input
+            .input_budget(rune::InputBudget::utf16_user(max_utf16))
             .on_edit(move |s: &mut S| edit_access(s))
-            .on_input_key(move |s: &mut S, ev, _| {
-                if ev.mods.ctrl || ev.mods.cmd {
-                    return false;
-                }
-                let incoming: &str = match &ev.key {
-                    rune::Key::Text(t) if !ev.mods.alt && !t.is_empty() => t.as_str(),
-                    rune::Key::Enter if !compact && (ev.mods.shift || ev.mods.alt) => "\n",
-                    rune::Key::Enter if compact => return true,
-                    _ => return false,
-                };
-                let edit = key_access(s);
-                clamp_text_edit_utf16(edit, max_utf16);
-                let (sel_start, sel_end) = safe_edit_range(edit);
-                let kept_utf16 = edit.text[..sel_start].encode_utf16().count()
-                    + edit.text[sel_end..].encode_utf16().count();
-                let remaining = max_utf16.saturating_sub(kept_utf16);
-                let prefix_len = utf16_normalized_paste_prefix_byte_len(incoming, remaining);
-                if prefix_len == incoming.len() {
-                    return false;
-                }
-                if prefix_len > 0 {
-                    edit.insert(&incoming[..prefix_len]);
-                } else if sel_start != sel_end {
-                    edit.insert("");
-                }
-                true
-            })
-            .on_input_paste(move |s: &mut S, content, _| {
-                let raw = content.text();
-                if raw.is_empty() {
-                    return false;
-                }
-                let flattened: std::borrow::Cow<'_, str> =
-                    if compact && (raw.contains('\n') || raw.contains('\r')) {
-                        let mut out = String::with_capacity(raw.len());
-                        let mut chars = raw.chars().peekable();
-                        while let Some(ch) = chars.next() {
-                            if ch == '\r' {
-                                if chars.peek() == Some(&'\n') {
-                                    chars.next();
-                                }
-                                out.push(' ');
-                            } else if ch == '\n' {
-                                out.push(' ');
-                            } else {
-                                out.push(ch);
-                            }
-                        }
-                        std::borrow::Cow::Owned(out)
-                    } else {
-                        std::borrow::Cow::Borrowed(raw)
-                    };
-                let sanitized = flattened.as_ref();
-                let edit = paste_access(s);
-                clamp_text_edit_utf16(edit, max_utf16);
-                let (sel_start, sel_end) = safe_edit_range(edit);
-                let kept_utf16 = edit.text[..sel_start].encode_utf16().count()
-                    + edit.text[sel_end..].encode_utf16().count();
-                let remaining = max_utf16.saturating_sub(kept_utf16);
-                let prefix_len = utf16_normalized_paste_prefix_byte_len(sanitized, remaining);
-                let needs_override = compact && matches!(flattened, std::borrow::Cow::Owned(_));
-                if !needs_override && prefix_len == sanitized.len() {
-                    return false;
-                }
-                if prefix_len > 0 {
-                    edit.paste(&sanitized[..prefix_len]);
-                } else if sel_start != sel_end {
-                    edit.insert("");
-                }
-                true
-            })
-            // Pinned Rune 4918969 routes native Ime::Commit directly to TextEdit::ime with no
-            // pre-commit hook on text_input (App::on_ime only runs when no text_input has focus).
-            // Browser replacements are bounded in capture phase before bridge.js reads the DOM
-            // textarea; here clamp_text_edit_utf16 immediately drops any oversized native commit's
-            // text, blocks, and undo history in the same event turn (upgrade path: add
-            // on_input_ime or TextEdit max-length enforcement in Rune).
             .on_input_change(move |s: &mut S, _| {
                 clamp_text_edit_utf16(change_access(s), max_utf16);
             });
+        if compact {
+            input = input
+                .on_input_key(|_: &mut S, ev, _| {
+                    ev.key == rune::Key::Enter && !ev.mods.ctrl && !ev.mods.cmd
+                })
+                .on_input_paste(move |s: &mut S, content, _| {
+                    let raw = content.text();
+                    if !raw.contains(['\r', '\n']) {
+                        return false;
+                    }
+                    access(s).paste(&raw.replace("\r\n", " ").replace(['\r', '\n'], " "));
+                    true
+                });
+        }
     }
     let fm = crate::kit::field_metrics(dark);
     let viewport = rune::auto_grow(input, 1, 1);

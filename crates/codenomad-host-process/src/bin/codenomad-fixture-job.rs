@@ -169,16 +169,23 @@ fn write_pid_file(path: &PathBuf, pid: u32) -> io::Result<()> {
         .write(true)
         .create_new(true)
         .open(&tmp_path)?;
-    writeln!(file, "CODENOMAD_FIXTURE_PID={pid}")?;
-    file.sync_all()?;
+    let written = writeln!(file, "CODENOMAD_FIXTURE_PID={pid}").and_then(|()| file.sync_all());
     drop(file);
-    std::fs::rename(&tmp_path, path)
+    let result = written.and_then(|()| std::fs::rename(&tmp_path, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp_path);
+    }
+    result
 }
 
-fn report_pid(pid: u32, pid_file: Option<&PathBuf>, #[cfg(unix)] pid_fd: Option<libc::c_int>) {
+fn report_pid(
+    pid: u32,
+    pid_file: Option<&PathBuf>,
+    #[cfg(unix)] pid_fd: Option<libc::c_int>,
+) -> io::Result<()> {
     if let Some(path) = pid_file {
-        let _ = write_pid_file(path, pid);
-        return;
+        return write_pid_file(path, pid)
+            .map_err(|error| io::Error::new(error.kind(), format!("--pid-file: {error}")));
     }
     #[cfg(unix)]
     if let Some(fd) = pid_fd {
@@ -197,11 +204,12 @@ fn report_pid(pid: u32, pid_file: Option<&PathBuf>, #[cfg(unix)] pid_fd: Option<
         unsafe {
             libc::close(fd);
         }
-        return;
+        return Ok(());
     }
     let mut stderr = io::stderr().lock();
     let _ = writeln!(stderr, "CODENOMAD_FIXTURE_PID={pid}");
     let _ = stderr.flush();
+    Ok(())
 }
 
 fn json_escape(value: &str) -> String {
@@ -704,20 +712,18 @@ fn run() -> io::Result<i32> {
         "CODENOMAD_FIXTURE_GRACE_MS",
         (grace_ms / 4).max(50).to_string(),
     );
+    let started = |pid| {
+        report_pid(
+            pid,
+            pid_file.as_ref(),
+            #[cfg(unix)]
+            pid_fd,
+        )
+    };
     let mut child = if inherit_console {
-        OwnedProcess::spawn_inherited_console(&mut command, |pid| {
-            #[cfg(unix)]
-            report_pid(pid, pid_file.as_ref(), pid_fd);
-            #[cfg(not(unix))]
-            report_pid(pid, pid_file.as_ref());
-        })?
+        OwnedProcess::spawn_inherited_console(&mut command, started)?
     } else {
-        OwnedProcess::spawn_inherited(&mut command, |pid| {
-            #[cfg(unix)]
-            report_pid(pid, pid_file.as_ref(), pid_fd);
-            #[cfg(not(unix))]
-            report_pid(pid, pid_file.as_ref());
-        })?
+        OwnedProcess::spawn_inherited(&mut command, started)?
     };
     #[cfg(target_os = "linux")]
     child.track_subreaper();

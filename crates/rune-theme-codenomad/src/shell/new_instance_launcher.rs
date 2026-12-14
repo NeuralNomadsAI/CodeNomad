@@ -211,7 +211,8 @@ pub fn recent_row<S: 'static>(
     let mut primary = crate::list_row::apply_focus_ring(
         row()
             .key(key)
-            .role("button")
+            .role("option")
+            .focus_selected(selected)
             .label(a11y_label)
             .help(help)
             .disabled(disabled)
@@ -251,11 +252,7 @@ pub fn recent_row<S: 'static>(
     }
 
     let mut line = crate::list_row::apply_divider(
-        row()
-            .role("listitem")
-            .full_width()
-            .center_y()
-            .child(primary),
+        row().full_width().center_y().child(primary),
         dark,
         crate::list_row::RowDivider::Subtle,
     );
@@ -294,6 +291,49 @@ pub fn trailing_meta(relative_time: Option<&str>, open_elsewhere: Option<&str>) 
 mod tests {
     use super::*;
     use rune::{Env, Runtime, TextEdit};
+
+    #[test]
+    fn recent_list_exposes_the_highlighted_option() {
+        let mut rt = Runtime::new(
+            "Alpha",
+            |s, cx| {
+                layout::render(cx, |_| {
+                    col()
+                        .role("listbox")
+                        .children(["Alpha", "Beta"].map(|name| {
+                            recent_row::<&str>(
+                                name.into(),
+                                &FOLDER,
+                                name,
+                                None,
+                                "/tmp",
+                                true,
+                                name,
+                                name,
+                                name == *s,
+                                false,
+                                None,
+                                |_, _, _| {},
+                                |_, _| {},
+                                |_, _| {},
+                            )
+                        }))
+                })
+            },
+            (800.0, 600.0),
+            Env::new(false, 1.0),
+        );
+        for selected in ["Alpha", "Beta"] {
+            rt.update(|s, _| *s = selected);
+            rt.frame(0.016);
+            let nodes: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
+            for name in ["Alpha", "Beta"] {
+                let item = nodes.iter().find(|e| e["t"] == name).unwrap();
+                assert_eq!(item["o"], "option");
+                assert_eq!(item["se"], name == selected);
+            }
+        }
+    }
 
     #[test]
     fn sidecar_icon_temporary_button_surface_and_listbox_role_match_contract() {

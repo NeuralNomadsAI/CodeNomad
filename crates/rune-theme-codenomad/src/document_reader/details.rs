@@ -474,15 +474,31 @@ impl<'a> LinkReferences<'a> {
 }
 
 pub(super) fn image_sources(source: &str, collect: &mut impl FnMut(&str)) {
-    // The full parse still sees blocks outside disclosures and documents without them.
-    collect(source);
-    fn bodies(source: &str, items: &[Details], collect: &mut impl FnMut(&str)) {
-        for item in items {
-            collect(&source[item.body..item.close]);
-            bodies(source, &item.children, collect);
-        }
+    let items = parse(source);
+    if items.is_empty() {
+        return collect(source);
     }
-    bodies(source, &parse(source), collect);
+    // Parse the same sections as render, including closed and nested disclosures.
+    fn sections(
+        mut from: usize,
+        to: usize,
+        items: &[Details],
+        visit: &mut impl FnMut(usize, usize),
+    ) {
+        for item in items {
+            visit(from, item.start);
+            sections(item.body, item.close, &item.children, visit);
+            from = item.end;
+        }
+        visit(from, to);
+    }
+    let references = LinkReferences::new(source, &items);
+    sections(0, source.len(), &items, &mut |from, to| {
+        let part = &source[from..to];
+        if part.contains("![") {
+            collect(&references.section(&normalize_literal_closers(part)));
+        }
+    });
 }
 
 #[cfg(test)]
@@ -628,6 +644,22 @@ mod tests {
         assert!(Parser::new(&normalized).any(|event| matches!(
             event, Event::Code(code) if code.as_ref() == "this </details> text"
         )));
+    }
+
+    #[test]
+    fn disclosure_discovers_externally_defined_image() {
+        let url = "https://example.test/x.png";
+        let source = format!(
+            "<details open>\n<summary>Photo</summary>\n![x][p]\n</details>\n\n[p]: {url}\n"
+        );
+        assert_eq!(super::super::markdown_image_sources(&source), [url]);
+        let nested = format!(
+            "[p]: {url}\n\n<details>\n<details>\n![x][p]\n</details>\n</details>\n![other](y.png)"
+        );
+        assert_eq!(
+            super::super::markdown_image_sources(&nested),
+            [url, "y.png"]
+        );
     }
 
     #[test]

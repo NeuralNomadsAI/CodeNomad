@@ -385,6 +385,13 @@ define_class!(
                 .object()
                 .and_then(|o| o.downcast::<NSWindow>().ok())
             {
+                if let Some(inner) = self.ivars().inner.upgrade()
+                    && let Ok(mut state) = inner.try_borrow_mut()
+                {
+                    state.disposed = true;
+                }
+                // Close descendants now, before the opener prunes this window on a later open.
+                drop(self.ivars().popups.take());
                 window.setContentView(None);
             }
         }
@@ -671,9 +678,50 @@ fn select_data_store(
     }
 }
 
+#[derive(Default)]
+struct ObservedLocation {
+    url: Option<String>,
+    history: Option<(bool, bool)>,
+}
+
+impl ObservedLocation {
+    fn sync(&mut self, events: &mut Vec<WebViewEvent>, url: String, history: (bool, bool)) {
+        // Delegate callbacks may already have delivered part or all of this snapshot.
+        for event in events.iter() {
+            match event {
+                WebViewEvent::SourceChanged(url) => self.url = Some(url.clone()),
+                WebViewEvent::NavigationCompleted {
+                    can_go_back,
+                    can_go_forward,
+                    ..
+                }
+                | WebViewEvent::HistoryChanged {
+                    can_go_back,
+                    can_go_forward,
+                } => {
+                    self.history = Some((*can_go_back, *can_go_forward));
+                }
+                _ => {}
+            }
+        }
+        if self.url.as_ref() != Some(&url) {
+            self.url = Some(url.clone());
+            events.push(WebViewEvent::SourceChanged(url));
+        }
+        if self.history.replace(history) != Some(history) {
+            events.push(WebViewEvent::HistoryChanged {
+                can_go_back: history.0,
+                can_go_forward: history.1,
+            });
+        }
+    }
+}
+
 pub(crate) struct PlatformWebView {
     mobile: Option<[u32; 2]>,
-    observed_location: Option<String>,
+    history:
+        RefCell<crate::webkit_history::History<Retained<objc2_web_kit::WKBackForwardListItem>>>,
+    observed_location: ObservedLocation,
     inner: Rc<RefCell<Inner>>,
     webview: Option<Retained<WKWebView>>,
     // Strong reference kept alive because `WKWebView`'s delegate properties are weak.
@@ -687,7 +735,6 @@ impl PlatformWebView {
         expected_document: Option<&str>,
         callback: crate::SnapshotCallback,
     ) -> Result<(), WebViewError> {
-        let script = crate::page::webkit_script(&op, expected_document)?;
         let mtm = MainThreadMarker::new().ok_or(WebViewError::RuntimeInitFailed)?;
         let state = self
             .inner
@@ -701,6 +748,30 @@ impl PlatformWebView {
             .webview
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
+        let (script, callback) = if let crate::PageOp::History { capture } = op {
+            // SAFETY: live main-thread WKWebView. Retain the items for identity comparison.
+            let items = unsafe {
+                let list = view.backForwardList();
+                [-1, 0, 1].map(|offset| list.itemAtIndex(offset))
+            };
+            let snapshot = self.history.borrow_mut().snapshot(
+                capture,
+                items,
+                |a, b| Retained::as_ptr(a) == Retained::as_ptr(b),
+                // SAFETY: this item belongs to the main-thread WebKit list.
+                |item| {
+                    unsafe { item.URL() }
+                        .absoluteString()
+                        .map(|url| url.to_string())
+                },
+            );
+            crate::webkit_history::with_witness(snapshot, callback)
+        } else {
+            (
+                crate::page::webkit_script(&op, expected_document)?,
+                callback,
+            )
+        };
         let world = unsafe {
             objc2_web_kit::WKContentWorld::worldWithName(ns_string!("codenomad-browser"), mtm)
         };
@@ -824,14 +895,28 @@ impl PlatformWebView {
         let wk_config = unsafe { WKWebViewConfiguration::new(mtm) };
         unsafe {
             wk_config.setWebsiteDataStore(&store);
-            if inner.borrow().direct {
-                let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                    mtm.alloc(),
-                    &NSString::from_str(include_str!("webkit-popup.js")),
-                    WKUserScriptInjectionTime::AtDocumentStart,
-                    false,
-                );
-                wk_config.userContentController().addUserScript(&script);
+            if config.kind == ViewKind::WebPreview {
+                // The controller retains the script and its isolated world for this view.
+                let world = WKContentWorld::worldWithName(ns_string!("codenomad-browser"), mtm);
+                let script =
+                    WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                        mtm.alloc::<WKUserScript>(),
+                        &NSString::from_str(crate::webkit_history::SCRIPT),
+                        WKUserScriptInjectionTime::AtDocumentStart,
+                        false,
+                        &world,
+                    );
+                let controller = wk_config.userContentController();
+                controller.addUserScript(&script);
+                if inner.borrow().direct {
+                    let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                        mtm.alloc(),
+                        &NSString::from_str(include_str!("webkit-popup.js")),
+                        WKUserScriptInjectionTime::AtDocumentStart,
+                        false,
+                    );
+                    controller.addUserScript(&script);
+                }
             }
             let prefs = wk_config.preferences();
             #[allow(deprecated)]
@@ -914,7 +999,8 @@ impl PlatformWebView {
 
         Ok(Self {
             mobile: config.initial_mobile,
-            observed_location: None,
+            observed_location: ObservedLocation::default(),
+            history: RefCell::default(),
             inner,
             webview: Some(webview),
             _delegate: Some(delegate),
@@ -1103,7 +1189,8 @@ impl PlatformWebView {
         }
         Ok(Self {
             mobile: None,
-            observed_location: None,
+            observed_location: ObservedLocation::default(),
+            history: RefCell::default(),
             inner,
             webview: Some(webview),
             _delegate: Some(delegate),
@@ -1161,6 +1248,27 @@ impl PlatformWebView {
         load_url_on_webview(&webview, url)
     }
 
+    pub(crate) fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {
+        let view = self
+            .webview
+            .as_ref()
+            .ok_or(WebViewError::RuntimeInitFailed)?;
+        // SAFETY: this live view owns the list and both items on the main thread.
+        let list = unsafe { view.backForwardList() };
+        let target = self
+            .history
+            .borrow()
+            .destination(
+                forward,
+                |offset| unsafe { list.itemAtIndex(offset as isize) },
+                |a, b| Retained::as_ptr(a) == Retained::as_ptr(b),
+            )
+            .ok_or(WebViewError::NavigationFailed)?;
+        // SAFETY: the retained item comes from this live main-thread WKWebView.
+        let _ = unsafe { view.goToBackForwardListItem(&target) };
+        Ok(())
+    }
+
     pub(crate) fn go_back(&mut self) {
         if let Some(webview) = self.webview.clone() {
             // SAFETY: live main-thread `WKWebView`; no RefCell borrow held.
@@ -1196,19 +1304,9 @@ impl PlatformWebView {
             .unwrap_or_default();
         if let Some(view) = &self.webview
             && let Some(url) = webview_url_string(view)
-            && self.observed_location.as_ref() != Some(&url)
         {
-            self.observed_location = Some(url.clone());
-            if !events.iter().any(
-                |event| matches!(event, WebViewEvent::SourceChanged(current) if current == &url),
-            ) {
-                events.push(WebViewEvent::SourceChanged(url));
-                let (can_go_back, can_go_forward) = read_history_flags(view);
-                events.push(WebViewEvent::HistoryChanged {
-                    can_go_back,
-                    can_go_forward,
-                });
-            }
+            self.observed_location
+                .sync(&mut events, url, read_history_flags(view));
         }
         events
     }
@@ -1242,6 +1340,36 @@ impl Drop for PlatformWebView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_url_history_changes_are_reported_once() {
+        let mut observed = ObservedLocation::default();
+        let url = "https://example.test/";
+        let mut events = vec![
+            WebViewEvent::SourceChanged(url.into()),
+            WebViewEvent::NavigationCompleted {
+                success: true,
+                can_go_back: false,
+                can_go_forward: false,
+            },
+        ];
+        observed.sync(&mut events, url.into(), (false, false));
+        assert_eq!(events.len(), 2);
+        for (can_go_back, can_go_forward) in [(true, false), (false, true)] {
+            events.clear();
+            observed.sync(&mut events, url.into(), (can_go_back, can_go_forward));
+            assert_eq!(
+                events,
+                [WebViewEvent::HistoryChanged {
+                    can_go_back,
+                    can_go_forward
+                }]
+            );
+            events.clear();
+            observed.sync(&mut events, url.into(), (can_go_back, can_go_forward));
+            assert!(events.is_empty());
+        }
+    }
 
     #[test]
     fn appkit_frame_flips_y_for_non_flipped_superview_and_scales_hidpi() {

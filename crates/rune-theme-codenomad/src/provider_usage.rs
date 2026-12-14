@@ -111,6 +111,7 @@ pub fn reading(
             .border(1.0, t.color("border-base").alpha(0.5))
             .border_layout()
             .role("progressbar")
+            .range_value(clamped, 0.0, 100.0)
             .label(name);
         if ratio > 0.0 {
             track = track.child(
@@ -152,6 +153,7 @@ pub fn compact_quota_bar(label: &str, percent: f64, value_text: &str) -> El {
         .border(1.0, t.color("border-base").alpha(0.5))
         .border_layout()
         .role("progressbar")
+        .range_value(clamped, 0.0, 100.0)
         .label(label);
     if ratio > 0.0 {
         track = track.child(
@@ -181,6 +183,44 @@ pub fn compact_quota_bar(label: &str, percent: f64, value_text: &str) -> El {
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted")),
         )
+}
+
+#[cfg(test)]
+#[test]
+fn quota_bars_announce_percentage() {
+    use serde_json::{Value, json};
+
+    fn meters<'a>(tree: &'a Value, found: &mut Vec<&'a Value>) {
+        if tree["role"] == "progress-indicator" {
+            found.push(&tree["range"]);
+        }
+        for child in tree["children"].as_array().into_iter().flatten() {
+            meters(child, found);
+        }
+    }
+    let mut rt = rune::Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .child(reading(
+                        "Plan",
+                        "$35.75 / $100".into(),
+                        None,
+                        Some(("Usage".into(), 64.25)),
+                    ))
+                    .child(compact_quota_bar("Compact", 64.25, "64%"))
+            })
+        },
+        (320.0, 160.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let mut bars = Vec::new();
+    meters(&tree, &mut bars);
+    let expected = json!([64.25, 0.0, 100.0, null]);
+    assert_eq!(bars, [&expected; 2]);
 }
 
 #[cfg(test)]

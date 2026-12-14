@@ -7,7 +7,7 @@
 use super::{
     AttachProbe, AttachState, SecondLaunch,
     activation::{ACK_LIMIT, CAPABILITY, acknowledgement, parse_acknowledgement, usable_token},
-    format_attach_line, parse_attach_response,
+    dispatch_focus, format_attach_line, parse_attach_response,
 };
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
@@ -264,7 +264,9 @@ fn serve_client(
         let Some(token) = parse_acknowledgement(&ack) else {
             return;
         };
-        on_focus(token.map(str::to_owned));
+        if !dispatch_focus(focus_existing, || on_focus(token.map(str::to_owned))) {
+            return;
+        }
         let _ = stream.write_all(b"DONE\n");
         let mut eof = [0u8; 4];
         let _ = stream.read(&mut eof);

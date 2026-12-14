@@ -1019,7 +1019,21 @@ pub fn rewrite_markdown<'a>(
         if range.start < cursor {
             continue;
         }
-        out.push_str(&source[cursor..range.start]);
+        let gap = &source[cursor..range.start];
+        // A new `[` after an unescaped `!` would turn the link into an image.
+        if let Some(prefix) = gap.strip_suffix('!')
+            && prefix
+                .bytes()
+                .rev()
+                .take_while(|&b| b == b'\\')
+                .count()
+                .is_multiple_of(2)
+        {
+            out.push_str(prefix);
+            out.push_str("\\!");
+        } else {
+            out.push_str(gap);
+        }
         out.push_str(&replacement);
         cursor = range.end;
     }
@@ -1390,6 +1404,26 @@ mod tests {
             inline_code_candidate("前端-v2/run-测试").map(|p| p.href),
             Some("前端-v2/run-测试".into())
         );
+    }
+
+    #[test]
+    fn bang_before_verified_path_keeps_text_and_link() {
+        let source = r"!README.md !`README.md` \!README.md \\!README.md";
+        let rewritten = rewrite_markdown(source, &|href, _| {
+            (href == "README.md").then(|| href.to_owned())
+        });
+        let mut visible = String::new();
+        let mut links = Vec::new();
+        for event in Parser::new_ext(&rewritten, markdown_options()) {
+            match event {
+                Event::Start(Tag::Image { .. }) => panic!("unexpected image: {rewritten}"),
+                Event::Start(Tag::Link { dest_url, .. }) => links.push(dest_url.into_string()),
+                Event::Text(text) | Event::Code(text) => visible.push_str(&text),
+                _ => {}
+            }
+        }
+        assert_eq!(visible, r"!README.md !README.md !README.md \!README.md");
+        assert_eq!(links, ["README.md"; 4]);
     }
 
     #[test]

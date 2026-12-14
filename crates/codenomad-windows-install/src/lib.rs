@@ -144,11 +144,49 @@ fn register_in(p: &Product, root: &Path, link_dirs: &[PathBuf]) -> Result<(), St
     let links = links(p, link_dirs);
     check_links(p, root, &links)?;
     let workdir = folders::profile().unwrap_or_else(|| root.to_path_buf());
-    for link in &links {
-        shortcut::create(link, &exe, &p.id, &p.name, &workdir)?;
-    }
-    registry::write_entry(p, root, size_kb(root))
+    register_links(
+        &links,
+        |link| shortcut::create(link, &exe, &p.id, &p.name, &workdir),
+        || registry::write_entry(p, root, size_kb(root)),
+    )
 }
+
+fn register_links(
+    links: &[PathBuf],
+    create: impl Fn(&Path) -> Result<(), String>,
+    write_entry: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let mut saved = Vec::new();
+    let result = (|| {
+        for link in links {
+            let previous = match std::fs::read(link) {
+                Ok(bytes) => Some(bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("{}: {e}", link.display())),
+            };
+            // A failed IPersistFile::Save can itself leave a partial file.
+            saved.push((link, previous));
+            create(link)?;
+        }
+        write_entry()
+    })();
+    result.map_err(|mut why| {
+        for (link, previous) in saved.into_iter().rev() {
+            let restored = match previous {
+                Some(bytes) => std::fs::write(link, bytes),
+                None => std::fs::remove_file(link).or_else(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound => Ok(()),
+                    _ => Err(e),
+                }),
+            };
+            if let Err(e) = restored {
+                why.push_str(&format!("; couldn't restore {}: {e}", link.display()));
+            }
+        }
+        why
+    })
+}
+
 /// After an update put a new version in `root`: its version and size in Apps & features. Does
 /// nothing when `root` is not `p`'s registered install.
 pub fn refresh(p: &Product, root: &Path) -> Result<(), String> {

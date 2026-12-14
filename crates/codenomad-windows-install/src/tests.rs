@@ -88,6 +88,34 @@ fn entry_string(p: &Product, name: &str) -> Option<String> {
 }
 
 #[test]
+fn registration_failure_restores_shortcuts() {
+    let dir = std::env::temp_dir().join(format!("registration-links-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let links = [dir.join("start.lnk"), dir.join("desktop.lnk")];
+    std::fs::write(&links[0], b"old").unwrap();
+    for fail_on_link in [true, false] {
+        let result = register_links(
+            &links,
+            |link| {
+                std::fs::write(link, b"new").unwrap();
+                if fail_on_link && link == links[1] {
+                    return Err("shortcut".into());
+                }
+                Ok(())
+            },
+            || Err("entry".into()),
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            if fail_on_link { "shortcut" } else { "entry" }
+        );
+        assert_eq!(std::fs::read(&links[0]).unwrap(), b"old");
+        assert!(!links[1].exists());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn register_writes_the_shortcut_and_the_entry_and_unregister_takes_them_away() {
     let s = Scratch::new();
     let exe = s.root().join(EXE);
@@ -266,8 +294,20 @@ fn only_an_install_folder_can_be_removed() {
 
 #[test]
 fn the_install_folder_goes_once_nothing_holds_it_and_its_siblings_stay() {
-    let s = Scratch::new();
-    let root = s.dir.join("Code & Nomad ^ 100% !ok! (x)");
+    let dir = std::env::temp_dir().join(format!("uninstall-folders-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let name = "Code & Nomad ^ 100% !ok! (x)";
+    let root = dir.join(name);
+    let siblings = [
+        dir.join("other"),
+        dir.join(format!(".{name}.old-20261212")),
+        dir.join(format!(".{name}.old-manual")),
+        dir.join(format!(".{name}.setup-1234")),
+    ];
+    for sibling in &siblings {
+        std::fs::create_dir(sibling).unwrap();
+        std::fs::write(sibling.join("keep.txt"), b"saved").unwrap();
+    }
     std::fs::create_dir_all(root.join("nested")).unwrap();
     std::fs::write(root.join(EXE), b"").unwrap();
     // Opened without sharing, as Windows holds a running program's file.
@@ -277,7 +317,7 @@ fn the_install_folder_goes_once_nothing_holds_it_and_its_siblings_stay() {
         .open(root.join(EXE))
         .unwrap();
 
-    uninstall::remove_after_exit(&root).unwrap();
+    uninstall::remove(&root, || {}).unwrap();
     std::thread::sleep(Duration::from_secs(1));
     assert!(root.join(EXE).exists(), "a held file stays");
     drop(held);
@@ -287,12 +327,20 @@ fn the_install_folder_goes_once_nothing_holds_it_and_its_siblings_stay() {
         !root.exists()
     });
     assert!(gone);
-    assert!(s.root().join(EXE).is_file() && s.dir.join("links").is_dir());
+    for sibling in &siblings {
+        assert_eq!(
+            std::fs::read(sibling.join("keep.txt")).as_deref().ok(),
+            Some(b"saved".as_slice()),
+            "{}",
+            sibling.display()
+        );
+    }
 
     // A folder installed there afterwards is not the command's to delete.
     std::fs::create_dir_all(&root).unwrap();
     std::thread::sleep(Duration::from_secs(4));
     assert!(root.is_dir());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

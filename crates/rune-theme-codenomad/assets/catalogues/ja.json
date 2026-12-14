@@ -1505,7 +1505,7 @@
   "missions.scheduling.criterionHours": "条件 {number} の時間数",
   "missions.scheduling.criterionKind": "条件 {number} の種類",
   "missions.scheduling.criterionMinutes": "条件 {number} の分数",
-  "missions.scheduling.criterionMonthDay": "条件 {number} の日付",
+  "missions.scheduling.criterionMonthDay": "条件 {number} の実行日（毎月1～31日）",
   "missions.scheduling.criterionSource": "条件 {number} のソース",
   "missions.scheduling.criterionTime": "条件 {number} の時刻",
   "missions.scheduling.cron": "cron 式",

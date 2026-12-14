@@ -12,6 +12,7 @@ mod tests;
 pub use channel::LiveChannel;
 use channel::{ArmedReadback, PendingScreenshotRequest};
 pub use gesture::{advance_live_job, advance_live_job_with_mode};
+pub use hit_test::canonical_role;
 pub use offscreen::AutomationCompositor;
 pub use popup::missing_option_error;
 pub use screenshot::{encode_png_bytes, pixels_to_rgba8};
@@ -38,7 +39,8 @@ pub struct LiveTarget {
     pub ref_id: String,
     pub role: String,
     pub key: Option<String>,
-    pub key_ambiguous: bool,
+    /// Full accessible name (even when empty) for anonymous or repeated keys.
+    pub slot_name: Option<String>,
     pub disabled: bool,
     pub bounds: Option<[f32; 4]>,
     pub in_modal: bool,

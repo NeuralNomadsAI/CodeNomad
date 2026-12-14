@@ -37,11 +37,21 @@ pub(crate) fn codenomad_markdown_style(
     code_block_border: rune::Color,
     highlight: bool,
 ) -> Box<MarkdownStyle> {
+    markdown_style_on(kit, dark, code_block_border, highlight, "surface-canvas")
+}
+
+fn markdown_style_on(
+    kit: &rune_kit::Kit,
+    dark: bool,
+    code_block_border: rune::Color,
+    highlight: bool,
+    surface: &str,
+) -> Box<MarkdownStyle> {
     let style = codenomad_markdown_headings(kit, dark);
     let style = codenomad_markdown_margins(style);
     let style = codenomad_markdown_code(style, dark, code_block_border);
     let style = codenomad_markdown_blocks(style, dark);
-    codenomad_markdown_links(style, kit, dark, highlight)
+    codenomad_markdown_links(style, kit, dark, highlight, surface)
 }
 
 pub(crate) fn codenomad_syntax_theme(kit: &rune_kit::Kit, dark: bool) -> syntax::SyntaxTheme {
@@ -168,8 +178,18 @@ fn codenomad_markdown_links(
     kit: &rune_kit::Kit,
     dark: bool,
     highlight: bool,
+    surface: &str,
 ) -> Box<MarkdownStyle> {
     let t = tokens(dark);
+    let bg = t.color(surface);
+    let accent = t.color("accent-primary");
+    let hover = t.color("accent-hover");
+    let link = crate::layout::readable_on(bg, &[accent, hover, t.color("text-primary")]);
+    let underline = if link == accent {
+        rune::Color::TRANSPARENT
+    } else {
+        link
+    };
     // Rune's table rules are half-point hairlines; a stronger divider keeps the
     // grid legible against the canvas in both appearances.
     let table_rule = t.color("border-divider");
@@ -182,9 +202,9 @@ fn codenomad_markdown_links(
         (*style)
             .strong_weight(t.number("font-weight-regular").px())
             .strong_color(t.color("message-assistant-border"))
-            .link(t.color("accent-primary"))
-            .link_hover(t.color("accent-hover"))
-            .link_underline(rune::Color::TRANSPARENT)
+            .link(link)
+            .link_hover(crate::layout::readable_on(bg, &[hover, link]))
+            .link_underline(underline)
             .task_checkbox(
                 14.0,
                 0.0,
@@ -224,7 +244,12 @@ pub(crate) fn blockquote_frame(
 
 #[inline(never)]
 pub(crate) fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> Box<MarkdownStyle> {
-    let style = codenomad_markdown_style(kit, dark, rune::Color::TRANSPARENT, highlight);
+    let accent = PROSE_ACCENT.with(std::cell::Cell::get);
+    let surface = match accent {
+        ProseAccent::Assistant => "message-assistant-bg",
+        ProseAccent::User => "message-user-bg",
+    };
+    let style = markdown_style_on(kit, dark, rune::Color::TRANSPARENT, highlight, surface);
     // Thread messages match Solid's `* { margin: 0 }` on `<p>` so consecutive paragraphs in
     // one message advance by one line (~20 px) without a blank gap, leaving `codenomad_markdown_style`
     // (Markdown file preview) untouched.
@@ -240,7 +265,7 @@ pub(crate) fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> B
             .list(24.0, 4.0)
             .table_outline(None),
     );
-    match PROSE_ACCENT.with(std::cell::Cell::get) {
+    match accent {
         ProseAccent::Assistant => style,
         ProseAccent::User => {
             let user = tokens(dark).color("message-user-border");

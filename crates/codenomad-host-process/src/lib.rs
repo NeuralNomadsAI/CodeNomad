@@ -157,14 +157,17 @@ impl OwnedProcess {
     }
 
     /// Start a fixture in the launcher's working directory, environment and stdio.
-    pub fn spawn_inherited(command: &mut Command, started: impl FnOnce(u32)) -> io::Result<Self> {
+    pub fn spawn_inherited(
+        command: &mut Command,
+        started: impl FnOnce(u32) -> io::Result<()>,
+    ) -> io::Result<Self> {
         Self::spawn_inherited_with_console(command, false, started)
     }
 
     /// Start a fixture attached to the launcher's console (e.g. a headless ConPTY).
     pub fn spawn_inherited_console(
         command: &mut Command,
-        started: impl FnOnce(u32),
+        started: impl FnOnce(u32) -> io::Result<()>,
     ) -> io::Result<Self> {
         Self::spawn_inherited_with_console(command, true, started)
     }
@@ -172,7 +175,7 @@ impl OwnedProcess {
     fn spawn_inherited_with_console(
         command: &mut Command,
         inherit_console: bool,
-        started: impl FnOnce(u32),
+        started: impl FnOnce(u32) -> io::Result<()>,
     ) -> io::Result<Self> {
         #[cfg(windows)]
         return windows::launch(command, Some(Box::new(started)), inherit_console);
@@ -180,7 +183,7 @@ impl OwnedProcess {
         {
             let _ = inherit_console;
             let process = Self::spawn_unix(command)?;
-            started(process.id());
+            started(process.id())?;
             Ok(process)
         }
     }

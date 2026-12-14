@@ -1023,6 +1023,35 @@ fn macos_bundle_extraction_and_atomic_swap_validate_paths_and_reject_escapes() {
 }
 
 #[test]
+fn macos_install_requires_plist_and_both_executables() {
+    use super::stage::validate_macos_install_bundle as validate;
+
+    let root = temp_dir("macos-install");
+    let contents = root.join("Contents");
+    let binaries = contents.join("MacOS");
+    fs::create_dir_all(&binaries).unwrap();
+    assert!(validate(&root).is_err());
+    let plist = contents.join("Info.plist");
+    fs::write(&plist, b"<plist/>").unwrap();
+    for name in ["codenomad-rune", "codenomad-rs"] {
+        assert!(validate(&root).is_err());
+        let exe = binaries.join(name);
+        fs::write(&exe, b"binary").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&exe, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(validate(&root).is_err());
+            fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    validate(&root).unwrap();
+    fs::write(&plist, b"").unwrap();
+    assert!(validate(&root).is_err());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn linux_appimage_validation_and_atomic_replacement_work() {
     let root = temp_dir("linux-appimage");
     let target = root.join("CodeNomad-Rune.AppImage");
@@ -1030,10 +1059,27 @@ fn linux_appimage_validation_and_atomic_replacement_work() {
     fs::write(&target, b"old-appimage").unwrap();
     fs::write(&staged, b"new-appimage-v2").unwrap();
 
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(validate_linux_appimage_target(&target).is_err());
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     assert_eq!(validate_linux_appimage_target(&target).unwrap(), target);
     assert!(validate_linux_appimage_target(Path::new("relative.AppImage")).is_err());
     assert!(validate_linux_appimage_target(&root).is_err());
     assert!(validate_linux_appimage_target(&root.join("missing.AppImage")).is_err());
+
+    let mount = root.join("mount");
+    fs::create_dir(&mount).unwrap();
+    let exe = mount.join("codenomad-rune");
+    fs::write(&exe, b"app").unwrap();
+    assert_eq!(
+        super::stage::mounted_appimage(&exe, &mount, &target),
+        Some(target.clone())
+    );
+    assert!(super::stage::mounted_appimage(&staged, &mount, &target).is_none());
 
     replace_file_atomically(&staged, &target).expect("atomic file replace");
     assert_eq!(fs::read(&target).unwrap(), b"new-appimage-v2");

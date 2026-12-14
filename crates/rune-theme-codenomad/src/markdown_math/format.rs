@@ -273,7 +273,9 @@ fn needs_parens(s: &str) -> bool {
         match ch {
             '(' | '[' => depth += 1,
             ')' | ']' => depth = depth.saturating_sub(1),
-            ' ' | '+' | '-' | '=' if depth == 0 => return true,
+            ' ' | '+' | '-' | '=' | '/' | '*' | '×' | '·' | '÷' | '∗' if depth == 0 => {
+                return true;
+            }
             _ => {}
         }
     }

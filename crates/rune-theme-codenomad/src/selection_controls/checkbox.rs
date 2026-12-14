@@ -154,7 +154,11 @@ impl Checkbox {
         self
     }
 
-    pub fn build(self) -> El {
+    fn interactive(&self) -> bool {
+        !self.disabled && !self.locked
+    }
+
+    pub fn build(mut self) -> El {
         let dark = layout::dark();
         let t = tokens(dark);
         let k = kit(dark);
@@ -337,7 +341,7 @@ impl Checkbox {
                     .center_y()
                     .separate(Space::Sm)
                     .child(indicator);
-                if let Some(content) = self.custom_content {
+                if let Some(content) = self.custom_content.take() {
                     r = r.child(k.disabled_dim(content, self.disabled));
                 }
                 if touch {
@@ -350,15 +354,21 @@ impl Checkbox {
         if self.inset_ring {
             visual = k.focus_ring(visual, 1.0, -1.0);
         }
-        if self.row_hover && interactive {
+        if self.row_hover && self.interactive() {
             visual = visual.hover(t.color("surface-hover-overlay"));
         }
-        visual = visual.motion(Spring::NONE).cursor(if interactive {
+        visual = visual.motion(Spring::NONE).cursor(if self.interactive() {
             Cursor::Pointer
         } else {
             Cursor::Default
         });
 
+        self.build_with_visual(visual)
+    }
+
+    /// Apply checkbox semantics and activation to a visual with its own indicator and focus ring.
+    pub(crate) fn build_with_visual(self, visual: El) -> El {
+        let interactive = self.interactive();
         let mut cb = headless::Checkbox::new(self.checked, visual)
             .indeterminate(self.indeterminate)
             .label(self.label)

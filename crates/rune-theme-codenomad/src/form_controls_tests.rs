@@ -6,6 +6,96 @@ use rune::{
 };
 use serde_json::Value;
 
+fn full_editor(start: usize, end: usize) -> Runtime<rune::TextEdit> {
+    let mut edit = rune::TextEdit::default();
+    edit.paste("abcd");
+    edit.focused = true;
+    edit.set_selection(start, end);
+    let mut rt = Runtime::new(
+        edit,
+        |edit, cx| {
+            layout::render(cx, |_| {
+                bounded_textarea::<rune::TextEdit>("reason", edit, "Reason", "", false, 4, |s| s)
+            })
+        },
+        (240.0, 80.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn ime_commit_at_cap_preserves_suffix_and_undo_history() {
+    let mut rt = full_editor(1, 1);
+    rt.ime(rune::Ime::Commit("XY".into()));
+    rt.frame(0.0);
+    assert_eq!(rt.state.text, "abcd");
+    assert_eq!(rt.state.range(), (1, 1));
+
+    rt.state.set_selection(1, 2);
+    rt.ime(rune::Ime::Commit("XY".into()));
+    rt.frame(0.0);
+    assert_eq!(rt.state.text, "aXcd");
+    rt.state.undo();
+    assert_eq!(rt.state.text, "abcd");
+    rt.state.undo();
+    assert_eq!(rt.state.text, "");
+}
+
+#[test]
+fn astral_paste_without_room_preserves_selection() {
+    let mut rt = full_editor(1, 2);
+    rt.paste("😀");
+    rt.frame(0.0);
+    assert_eq!(rt.state.text, "abcd");
+    assert_eq!(rt.state.range(), (1, 2));
+    assert_eq!(rt.state.history_len(), (1, 0));
+}
+
+#[test]
+fn compact_paste_flattens_line_breaks_within_utf16_budget_and_keeps_suffix() {
+    let expected = "A B C D😀z";
+    let prefix = "x".repeat(MAX_FORM_EDITOR_UTF16 - expected.encode_utf16().count());
+    let mut edit = rune::TextEdit::new(format!("{prefix}z"));
+    edit.focused = true;
+    edit.set_caret(prefix.len());
+    let mut rt = Runtime::new(
+        edit,
+        |edit, cx| {
+            layout::render(cx, |_| {
+                form_text_input::<rune::TextEdit>(
+                    "other",
+                    edit,
+                    "Other",
+                    "",
+                    None,
+                    false,
+                    false,
+                    false,
+                    |s| s,
+                )
+            })
+        },
+        (240.0, 80.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.paste("A\r\nB\nC\rD😀!");
+    rt.frame(0.0);
+    assert_eq!(rt.state.text.strip_prefix(&prefix), Some(expected));
+}
+
+#[test]
+fn astral_key_without_room_preserves_selection() {
+    let mut rt = full_editor(1, 2);
+    rt.key(KeyEvent::from(Key::Text("😀".into())));
+    rt.frame(0.0);
+    assert_eq!(rt.state.text, "abcd");
+    assert_eq!(rt.state.range(), (1, 2));
+    assert_eq!(rt.state.history_len(), (1, 0));
+}
+
 fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
     if tree["key"] == key {
         return Some(tree);

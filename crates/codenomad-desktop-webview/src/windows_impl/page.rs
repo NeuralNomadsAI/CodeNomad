@@ -57,7 +57,7 @@ fn cdp_call(op: &PageOp) -> Result<(&'static str, Value), WebViewError> {
             "Runtime.releaseObjectGroup",
             json!({ "objectGroup": OBJECT_GROUP }),
         )),
-        PageOp::History => Ok(("Page.getNavigationHistory", json!({}))),
+        PageOp::History { .. } => Ok(("Page.getNavigationHistory", json!({}))),
         PageOp::Resolve { node } => Ok((
             "DOM.resolveNode",
             json!({ "backendNodeId": node, "objectGroup": OBJECT_GROUP }),
@@ -237,21 +237,28 @@ fn normalize_result(op: &PageOp, raw: Value) -> Value {
                 "disabled": attr("disabled").is_some(),
             })
         }
-        PageOp::History => {
+        PageOp::History { .. } => {
             let entries = raw["entries"]
                 .as_array()
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let index = raw["currentIndex"].as_i64().unwrap_or(-1);
-            let title = usize::try_from(index)
-                .ok()
-                .and_then(|idx| entries.get(idx))
+            let index = raw["currentIndex"]
+                .as_u64()
+                .and_then(|i| usize::try_from(i).ok())
+                .filter(|&i| i < entries.len());
+            let entry = |offset| entries.get(index?.checked_add_signed(offset)?);
+            let id = |offset| entry(offset)?["id"].as_i64();
+            let title = entry(0)
                 .and_then(|entry| entry["title"].as_str())
                 .unwrap_or("");
             json!({
+                "back": id(-1),
+                "current": id(0),
+                "forward": id(1),
+                "url": entry(0).and_then(|item| item["url"].as_str()),
                 "title": title.chars().take(2_048).collect::<String>(),
-                "canGoBack": index > 0,
-                "canGoForward": index >= 0 && (index as usize) + 1 < entries.len(),
+                "canGoBack": entry(-1).is_some(),
+                "canGoForward": entry(1).is_some(),
             })
         }
         _ => raw,
@@ -440,6 +447,40 @@ pub(super) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_exposes_only_the_adjacent_ids_even_with_matching_urls_and_titles() {
+        let entries =
+            [4, 6, 7, 8].map(|id| json!({"id":id, "url":"https://same.test/", "title":"Same"}));
+        let history = normalize_result(
+            &PageOp::History { capture: true },
+            json!({"currentIndex":2, "entries":entries}),
+        );
+        assert_eq!(
+            history,
+            json!({
+                "back":6, "current":7, "forward":8,
+                "url":"https://same.test/",
+                "title":"Same", "canGoBack":true, "canGoForward":true,
+            })
+        );
+    }
+
+    #[test]
+    fn history_keeps_the_reverse_id_after_popstate_rewrites_the_destination() {
+        let other = normalize_result(
+            &PageOp::History { capture: false },
+            json!({
+                "currentIndex": 0, "entries": [
+                    {"url":"https://same.test/#section", "id":6},
+                    {"url":"https://same.test/", "id":7}
+                ],
+            }),
+        );
+        assert_eq!(other["current"], 6);
+        assert_eq!(other["forward"], 7);
+        assert_eq!(other["url"], "https://same.test/#section");
+    }
 
     #[test]
     fn file_input_operations_use_the_exact_backend_node_and_paths() {

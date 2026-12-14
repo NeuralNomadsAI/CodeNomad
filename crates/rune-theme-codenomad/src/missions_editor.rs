@@ -142,5 +142,5 @@ pub fn playbook_chip<S: 'static>(
         .padding(t.space(Space::Xs).px(), t.space(Space::Xxs).px())
         .font(style)
         .help(tooltip)
-        .build_button(tooltip, false, None, false, press)
+        .build_button(label, false, None, false, press)
 }

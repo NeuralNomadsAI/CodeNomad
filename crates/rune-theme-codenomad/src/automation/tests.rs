@@ -1,6 +1,138 @@
 use super::{gesture::plan_pointer_steps, *};
 use rune::{Color, Compositor, Cx, El, Env, Runtime, el};
 
+fn native_node<'a>(
+    node: &'a serde_json::Value,
+    field: &str,
+    value: &str,
+) -> Option<&'a serde_json::Value> {
+    if node[field] == value {
+        return Some(node);
+    }
+    node["children"]
+        .as_array()?
+        .iter()
+        .find_map(|child| native_node(child, field, value))
+}
+
+fn inspected_target(tree: &serde_json::Value, key: &str) -> LiveTarget {
+    let node = native_node(tree, "key", key).unwrap_or_else(|| panic!("missing {key}: {tree}"));
+    LiveTarget {
+        ref_id: key.into(),
+        key: Some(key.into()),
+        role: canonical_role(node["role"].as_str().unwrap()).into(),
+        slot_name: None,
+        disabled: false,
+        bounds: None,
+        in_modal: false,
+    }
+}
+
+#[test]
+fn hover_resolves_the_unkeyed_search_preview_age_and_worktree() {
+    use crate::{layout, timeline::search};
+
+    let mut rt = Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                search::preview(
+                    "Session",
+                    Some("main"),
+                    Some("2d".into()),
+                    layout::button("Open", false, |_: &mut ()| {}),
+                    search::preview_blocks(),
+                )
+            })
+        },
+        (480.0, 180.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    for name in ["main", "2d"] {
+        let node = native_node(&tree, "name", name).unwrap();
+        assert_eq!(node["role"], "label");
+        let target = LiveTarget {
+            ref_id: name.into(),
+            role: canonical_role(node["role"].as_str().unwrap()).into(),
+            key: None,
+            slot_name: Some(name.into()),
+            bounds: Some(serde_json::from_value(node["bounds"].clone()).unwrap()),
+            disabled: false,
+            in_modal: false,
+        };
+        let hover = LivePointerAction::Hover { target };
+        plan_pointer_steps(&rt, &hover, &mut VecDeque::new()).unwrap();
+    }
+}
+
+#[test]
+fn drag_accepts_native_splitters_for_panel_and_composer_resize() {
+    use crate::{composer::ResizeGesture, shell::Resize};
+
+    #[derive(Default, Debug)]
+    struct State {
+        moved: bool,
+        ended: bool,
+    }
+    fn view(_: &State, cx: &mut Cx<State>) -> El {
+        crate::layout::render(cx, |_| {
+            let panel = crate::shell::panel_grip(
+                "panel-grip",
+                "Resize panel",
+                true,
+                false,
+                false,
+                100.0,
+                40.0,
+                300.0,
+                |s: &mut State, event, _| match event {
+                    Resize::Set(w) => s.moved |= w > 100.0,
+                    Resize::End => s.ended = true,
+                    _ => {}
+                },
+            );
+            let composer = crate::composer::resize_handle(
+                "Resize composer",
+                false,
+                false,
+                |s: &mut State, event, _, _| match event {
+                    ResizeGesture::Move { dy } => s.moved |= dy < 0.0,
+                    ResizeGesture::Up { cancelled } => s.ended = !cancelled,
+                    _ => {}
+                },
+                |_, _, _| false,
+            );
+            rune::row()
+                .child(el().size(100.0, 160.0).child(panel))
+                .child(
+                    rune::col()
+                        .child(crate::layout::button("Target", false, |_: &mut State| {}).key("to"))
+                        .child(el().h(60.0))
+                        .child(el().size(160.0, 60.0).child(composer)),
+                )
+        })
+    }
+    for key in ["panel-grip", "composer-resize-handle"] {
+        let mut rt = Runtime::new(State::default(), view, (320.0, 200.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        let from = inspected_target(&tree, key);
+        assert_eq!(from.role, "splitter", "{key}");
+        let to = inspected_target(&tree, "to");
+        let (tx, _rx) = mpsc::sync_channel(1);
+        let mut job = LiveJob::new(
+            LiveCommand::Pointer(LivePointerAction::Drag { from, to }),
+            tx,
+        );
+        while advance_live_job(&mut rt, &mut job).unwrap().is_none() {
+            rt.frame(0.01);
+        }
+        assert!(rt.state.moved && rt.state.ended, "{key}: {:?}", rt.state);
+    }
+}
+
 #[test]
 fn a_drag_can_aim_past_the_unzoomed_edge_when_zoomed_out() {
     let mut rt = Runtime::new(
@@ -20,7 +152,7 @@ fn a_drag_can_aim_past_the_unzoomed_edge_when_zoomed_out() {
         ref_id: key.into(),
         role: "button".into(),
         key: Some(key.into()),
-        key_ambiguous: false,
+        slot_name: None,
         disabled: false,
         bounds: None,
         in_modal: false,
@@ -51,7 +183,7 @@ fn caption_buttons_use_the_same_hit_testing_as_other_controls() {
             ref_id: "e1".into(),
             role: "button".into(),
             key: Some(key.into()),
-            key_ambiguous: false,
+            slot_name: None,
             disabled: false,
             bounds: None,
             in_modal: false,
@@ -110,7 +242,7 @@ fn drag_follows_a_target_that_reflows_and_cancels_if_it_disappears() {
         ref_id: key.into(),
         role: "button".into(),
         key: Some(key.into()),
-        key_ambiguous: false,
+        slot_name: None,
         disabled: false,
         bounds: None,
         in_modal: false,
@@ -143,6 +275,7 @@ fn drag_follows_a_target_that_reflows_and_cancels_if_it_disappears() {
         };
         if anonymous {
             to.key = None;
+            to.slot_name = Some("Destination".into());
             to.bounds = Some(destination(&rt));
         }
         channel
@@ -289,6 +422,225 @@ fn live_channel_idle_flags_cancel_and_gpu_release_behave_safely() {
 }
 
 #[test]
+fn click_refuses_a_replacement_at_the_same_bounds() {
+    for replace in [false, true] {
+        let mut rt = Runtime::new(
+            ("A", None),
+            |&(key, _), _| {
+                rune::col().child(
+                    el().key(key)
+                        .role("button")
+                        .label(key)
+                        .size(100.0, 40.0)
+                        .on_press(move |s: &mut (&'static str, Option<&'static str>)| {
+                            s.1 = Some(key);
+                        }),
+                )
+            },
+            (200.0, 100.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let bounds = rt.presented("A").unwrap().0;
+        let target = LiveTarget {
+            ref_id: "e1".into(),
+            role: "button".into(),
+            key: Some("A".into()),
+            slot_name: None,
+            disabled: false,
+            bounds: Some(bounds),
+            in_modal: false,
+        };
+        let (tx, rx) = mpsc::sync_channel(1);
+        let channel = Arc::new(LiveChannel::new());
+        let mut compositor = AutomationCompositor::new(channel.clone(), || false, |_| {}, || {});
+        let click = LivePointerAction::Click {
+            target,
+            right_button: false,
+        };
+        channel
+            .install_job(LiveJob::new(LiveCommand::Pointer(click), tx))
+            .unwrap();
+        if replace {
+            rt.update(|s, tx| {
+                s.0 = "B";
+                tx.instant();
+            });
+        }
+        while channel.has_live_work() {
+            compositor.offscreen_wake(&mut rt, None).unwrap();
+            compositor.offscreen_wake_finished(&rt);
+        }
+        let result = rx.try_recv().unwrap();
+        assert_eq!(rt.presented(rt.state.0).unwrap().0, bounds);
+        if replace {
+            assert!(result.unwrap_err().contains("no longer in the page"));
+            assert_eq!(rt.state.1, None);
+        } else {
+            assert_eq!(result, Ok(LiveOutcome::Done));
+            assert_eq!(rt.state.1, Some("A"));
+        }
+    }
+}
+
+#[test]
+fn click_refuses_a_renamed_anonymous_or_duplicate_key_button() {
+    type State = (bool, &'static str, Option<&'static str>);
+    fn view(&(duplicate, name, _): &State, _: &mut Cx<State>) -> El {
+        let button = |label: &'static str| {
+            let button = el()
+                .role("button")
+                .label(label)
+                .size(100.0, 40.0)
+                .on_press(move |s: &mut State| s.2 = Some(label));
+            if duplicate {
+                button.key("action")
+            } else {
+                button
+            }
+        };
+        rune::col()
+            .child(rune::row().child(button("Other")))
+            .child(rune::row().child(button(name)))
+    }
+
+    for duplicate in [false, true] {
+        for current in ["Action \n A", "Action B"] {
+            let mut rt = Runtime::new(
+                (duplicate, "Action A", None),
+                view,
+                (200.0, 100.0),
+                Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            let inspected = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.label.as_deref() == Some("Action A"))
+                .unwrap();
+            let target = LiveTarget {
+                ref_id: "e1".into(),
+                role: inspected.role.into(),
+                key: inspected.key,
+                slot_name: inspected.label,
+                disabled: false,
+                bounds: Some(inspected.rect),
+                in_modal: false,
+            };
+            let (tx, rx) = mpsc::sync_channel(1);
+            let channel = Arc::new(LiveChannel::new());
+            let mut compositor =
+                AutomationCompositor::new(channel.clone(), || false, |_| {}, || {});
+            let click = LivePointerAction::Click {
+                target,
+                right_button: false,
+            };
+            channel
+                .install_job(LiveJob::new(LiveCommand::Pointer(click), tx))
+                .unwrap();
+            rt.update(|s, tx| {
+                s.1 = current;
+                tx.instant();
+            });
+            while channel.has_live_work() {
+                compositor.offscreen_wake(&mut rt, None).unwrap();
+                compositor.offscreen_wake_finished(&rt);
+            }
+            let result = rx.try_recv().unwrap();
+            if current == "Action B" {
+                assert!(result.unwrap_err().contains("no longer in the page"));
+                assert_eq!(rt.state.2, None);
+            } else {
+                assert_eq!(result, Ok(LiveOutcome::Done));
+                assert_eq!(rt.state.2, Some(current));
+            }
+        }
+    }
+}
+
+#[test]
+fn click_requires_a_unique_live_match_for_the_inspected_target() {
+    let mut rt = Runtime::new(
+        "anonymous",
+        |&scene, _| {
+            let button = || {
+                el().role("button")
+                    .size(100.0, 40.0)
+                    .on_press(|_: &mut &'static str| {})
+            };
+            let root = rune::col();
+            match scene {
+                "anonymous" => root.child(button()),
+                "keyed" => root.child(button().key("B")),
+                "moved" => root.child(el().h(28.0)).child(button().key("B")),
+                "default" => root.child(button().key("B").role("default-button")),
+                "keyed-link" => root.child(button().key("B").role("link")),
+                "keyed-image" => root.child(button().key("B").role("img")),
+                "different-role" => root.child(button().role("link")),
+                "ambiguous" => root.child(button().child(button())),
+                "duplicate-key" => root
+                    .child(rune::row().child(button().key("B")))
+                    .child(rune::row().child(button().key("B"))),
+                "mixed-roles" => root
+                    .child(rune::row().child(button().key("B")))
+                    .child(rune::row().child(button().key("B").role("link"))),
+                _ => root,
+            }
+        },
+        (200.0, 100.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let mut target = LiveTarget {
+        ref_id: "e1".into(),
+        role: "button".into(),
+        key: None,
+        slot_name: Some(String::new()),
+        disabled: false,
+        bounds: Some(
+            rt.elements()
+                .into_iter()
+                .find(|e| e.role == "button")
+                .unwrap()
+                .rect,
+        ),
+        in_modal: false,
+    };
+    let mut can_click = |scene: &'static str, target: &LiveTarget| {
+        rt.update(|s, tx| {
+            *s = scene;
+            tx.instant();
+        });
+        rt.frame(0.0);
+        let click = LivePointerAction::Click {
+            target: target.clone(),
+            right_button: false,
+        };
+        plan_pointer_steps(&rt, &click, &mut VecDeque::new()).is_ok()
+    };
+    assert!(can_click("anonymous", &target));
+    let mut accepted: Vec<_> = ["keyed", "different-role", "missing", "ambiguous"]
+        .into_iter()
+        .filter(|scene| can_click(*scene, &target))
+        .collect();
+    target.key = Some("B".into());
+    target.slot_name = None;
+    for scene in ["keyed", "moved", "default"] {
+        assert!(can_click(scene, &target), "{scene}");
+    }
+    for scene in ["keyed-link", "duplicate-key", "mixed-roles"] {
+        if can_click(scene, &target) {
+            accepted.push(scene);
+        }
+    }
+    target.role = "link".into();
+    assert!(can_click("keyed-link", &target));
+    target.role = "image".into();
+    assert!(can_click("keyed-image", &target));
+    assert!(accepted.is_empty(), "accepted stale targets: {accepted:?}");
+}
+
+#[test]
 fn cancelling_mid_click_releases_pressed_pointer_without_running_late_steps() {
     #[derive(Default)]
     struct ClickState {
@@ -323,7 +675,7 @@ fn cancelling_mid_click_releases_pressed_pointer_without_running_late_steps() {
                 ref_id: "e1".into(),
                 role: "button".into(),
                 key: Some("btn".into()),
-                key_ambiguous: false,
+                slot_name: None,
                 disabled: false,
                 bounds: Some([0.0, 0.0, 100.0, 40.0]),
                 in_modal: false,
@@ -403,7 +755,7 @@ fn cancelling_mid_drag_uses_cancel_pointer_and_live_mode_refuses_host_popup_menu
         ref_id: "e1".into(),
         role: "button".into(),
         key: Some("drag".into()),
-        key_ambiguous: false,
+        slot_name: None,
         disabled: false,
         bounds: Some([0.0, 0.0, 100.0, 40.0]),
         in_modal: false,
@@ -412,7 +764,7 @@ fn cancelling_mid_drag_uses_cancel_pointer_and_live_mode_refuses_host_popup_menu
         ref_id: "e2".into(),
         role: "region".into(),
         key: Some("drop".into()),
-        key_ambiguous: false,
+        slot_name: None,
         disabled: false,
         bounds: Some([150.0, 0.0, 80.0, 40.0]),
         in_modal: false,

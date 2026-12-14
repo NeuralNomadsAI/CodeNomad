@@ -879,24 +879,6 @@ pub fn stop_button<S: 'static>(
     button.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
-fn srgb_channel(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn linear_luminance(c: rune::Color) -> f32 {
-    0.2126 * srgb_channel(c.r) + 0.7152 * srgb_channel(c.g) + 0.0722 * srgb_channel(c.b)
-}
-
-fn contrast_ratio(a: rune::Color, b: rune::Color) -> f32 {
-    let l1 = linear_luminance(a);
-    let l2 = linear_luminance(b);
-    (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
-}
-
 /// Square Send icon button (`▶` in `--accent-primary`, or `>_` in `--status-success` for shell mode).
 pub fn send_button<S: 'static>(
     label: &str,
@@ -908,21 +890,9 @@ pub fn send_button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let kit = &*crate::kit(dark);
     let h = bar_height();
     let (fill, hover_fill, icon, icon_size, ink) = if shell_mode {
-        let fill = t.color("status-success");
-        let on_accent = t.color("text-on-accent");
-        let primary = t.color("text-primary");
-        let inverted = t.color("text-inverted");
-        let ink = [on_accent, inverted, primary]
-            .into_iter()
-            .max_by(|a, b| {
-                contrast_ratio(*a, fill)
-                    .partial_cmp(&contrast_ratio(*b, fill))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .unwrap_or(on_accent);
+        let (fill, ink) = layout::shell_send_colors(t);
         (fill, fill, &icons::SHELL_PROMPT, 15.0, ink)
     } else {
         (
@@ -959,7 +929,7 @@ pub fn send_button<S: 'static>(
             .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
             .on_key(icon_action_key(action));
     }
-    button.focus_ring(1.0, -1.0, kit.c.border_focus)
+    button.focus_ring(2.0, -2.0, ink)
 }
 
 /// Flat inline worktree trigger matching the composer footer strip (`CO3`/`CO4`).

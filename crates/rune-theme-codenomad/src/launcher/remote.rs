@@ -81,6 +81,7 @@ pub fn source_row<S: 'static>(
     }
     let primary_el = primary
         .build_for(dark_mode)
+        .checked(current)
         .press_fill(t.color("menu-item-selected-bg"))
         .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
     let Some(control) = trailing else {
@@ -179,6 +180,132 @@ mod tests {
     use super::*;
     use crate::launcher::SERVER;
     use rune::{Env, Runtime};
+    use serde_json::Value;
+
+    fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+        if tree["key"] == key {
+            return Some(tree);
+        }
+        tree["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| node(child, key))
+    }
+
+    #[test]
+    fn source_button_announces_active_state_after_selection() {
+        let mut rt = Runtime::new(
+            false,
+            |&active, cx| {
+                crate::layout::render(cx, |_| {
+                    source_row(
+                        "studio",
+                        &SERVER,
+                        "Studio",
+                        None,
+                        None,
+                        active,
+                        None,
+                        false,
+                        |s: &mut bool, _| *s = true,
+                    )
+                })
+            },
+            (320.0, 60.0),
+            Env::new(false, 1.0),
+        );
+        let has_state = |tree: &Value, state: &str| {
+            node(tree, "studio").unwrap()["states"]
+                .as_array()
+                .is_some_and(|states| states.iter().any(|v| v == state))
+        };
+        rt.frame(0.0);
+        assert!(has_state(&rt.accessibility_json(), "unchecked"));
+        rt.click("studio");
+        rt.frame(0.02);
+        assert!(has_state(&rt.accessibility_json(), "checked"));
+    }
+
+    #[test]
+    fn recent_row_and_open_badge_are_independent_buttons() {
+        use crate::launcher::{open_badge_button, recent_row};
+        use rune::{Key, KeyEvent};
+        let mut rt = Runtime::new(
+            [0usize; 2],
+            |_, cx| {
+                crate::layout::render(cx, |_| {
+                    let badge = open_badge_button(
+                        "switch",
+                        "OUVERT",
+                        "Activer Alpha",
+                        "Activer Alpha",
+                        false,
+                        |s: &mut [usize; 2], _| s[1] += 1,
+                    );
+                    recent_row(
+                        "open",
+                        &FOLDER,
+                        "Alpha",
+                        None,
+                        "/alpha",
+                        true,
+                        None,
+                        Some(badge),
+                        None,
+                        rune::el(),
+                        "Ouvrir Alpha",
+                        false,
+                        |s: &mut [usize; 2], _| s[0] += 1,
+                    )
+                })
+            },
+            (360.0, 100.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        let mirror: Vec<Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
+        for (target, name, expected) in [
+            ("open", "Ouvrir Alpha", [1, 0]),
+            ("switch", "Activer Alpha", [1, 1]),
+        ] {
+            let button = node(&tree, target).unwrap();
+            assert_eq!(button["name"], name);
+            assert_eq!(button["role"], "button");
+            let actions = button["actions"].as_array().unwrap();
+            for action in ["focus", "click"] {
+                assert!(actions.iter().any(|a| a == action), "{button}");
+            }
+            assert!(
+                mirror.iter().any(|item| {
+                    item["k"] == "button" && item["t"] == name && item["dis"] != true
+                }),
+                "missing Web button: {name}"
+            );
+            for key in [Key::Tab, Key::Enter] {
+                let event = KeyEvent {
+                    key,
+                    mods: Default::default(),
+                };
+                rt.key(event.clone());
+                rt.key_up(event);
+                rt.frame(0.02);
+            }
+            rt.update(|_, tx| assert_eq!(tx.focused(), Some(target)));
+            assert_eq!(rt.state, expected, "{target}");
+        }
+        for (target, expected) in [
+            ("open-name", [2, 1]),
+            ("switch", [2, 2]),
+            ("open-path", [3, 2]),
+        ] {
+            let (x, y) = rt.find(target).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            assert_eq!(rt.state, expected, "{target}");
+        }
+    }
 
     #[test]
     fn source_row_places_primary_and_folder_action_on_one_line() {

@@ -605,6 +605,124 @@ fn streaming_trailing_whitespace_display_math_matches_uncached() {
 }
 
 #[test]
+fn streaming_display_math_across_fenced_code() {
+    assert_stream_math_parity("$$\n```txt\nx\n```\n\n$$\nTexte\n$$\ny^2\n$$");
+}
+
+#[test]
+fn streaming_display_math_across_html_code() {
+    assert_stream_math_parity("$$\n<code>x^2</code>\n\n$$\nTexte\n$$\ny^2\n$$");
+    assert_stream_math_parity("$$\n<code>\n$$\n</code>\n\n$$\nTexte\n$$\ny^2\n$$");
+}
+
+fn assert_stream_math_parity(doc: &str) {
+    clear_prefix_cache();
+    let doc = format!("{doc}\n\nTail");
+    assert_prefix_parity(&doc);
+    assert!(prefix_cache_stats().prefix_hits > 0);
+}
+
+fn assert_prefix_parity(doc: &str) {
+    for end in char_step_offsets(doc, 1) {
+        let prefix = &doc[..end];
+        assert_eq!(
+            literal_breaks(prefix),
+            literal_breaks_with_images_uncached(prefix, false, &|_, _| None),
+            "{prefix:?}"
+        );
+    }
+}
+
+#[test]
+fn mixed_display_math_preserves_intervening_prose_and_single_line_formulas() {
+    let doc = "$$x^2\n$$\n\nTexte\n\n$$z^2$$\n\n$$\ny^2$$";
+    clear_prefix_cache();
+    for streaming in [false, true] {
+        let (elements, frames, _) = render_prose_snapshot(doc, streaming, &[]);
+        let formulas: Vec<_> = frames
+            .iter()
+            .filter(|frame| frame.language.as_deref() == Some("math"))
+            .map(|frame| frame.source.trim())
+            .collect();
+        assert_eq!(formulas, ["x²", "z²", "y²"]);
+        assert!(
+            elements
+                .iter()
+                .any(|el| el.text.as_deref() == Some("Texte"))
+        );
+    }
+}
+
+#[test]
+fn mixed_display_math_delimiter_matrix() {
+    use pulldown_cmark::Parser;
+
+    let expected = "```math\nx²\n```\n\nTexte\n\n```math\ny²\n```";
+    for x in ["$$x^2$$", "$$x^2\n$$", "$$\nx^2$$", "$$\nx^2\n$$"] {
+        for y in ["$$y^2$$", "$$y^2\n$$", "$$\ny^2$$", "$$\ny^2\n$$"] {
+            let doc = format!("{x}\n\nTexte\n\n{y}");
+            assert_stream_math_parity(&doc);
+            let full = literal_breaks_with_images_uncached(&doc, false, &|_, _| None);
+            assert!(
+                Parser::new(&full).eq(Parser::new(expected)),
+                "{doc:?} => {full:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn protected_mixed_display_math_delimiter_matrix() {
+    use pulldown_cmark::Parser;
+
+    for code in ["<code>x^2</code>", "`x^2`"] {
+        for (before, after) in [("", ""), ("", "\n"), ("\n", ""), ("\n", "\n")] {
+            let x = format!("$${before}{code}{after}$$");
+            let literal = x.replace(code, "`x^2`").replace('\n', "  \n");
+            let expected = format!("{literal}\n\nTexte\n\n```math\ny²\n```");
+            for y in ["$$y^2$$", "$$y^2\n$$", "$$\ny^2$$", "$$\ny^2\n$$"] {
+                let doc = format!("{x}\n\nTexte\n\n{y}");
+                assert_stream_math_parity(&doc);
+                let full = literal_breaks_with_images_uncached(&doc, false, &|_, _| None);
+                assert!(
+                    Parser::new(&full).eq(Parser::new(&expected)),
+                    "{doc:?} => {full:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn protected_images_and_links_keep_prose_and_next_formula() {
+    use pulldown_cmark::Parser;
+
+    for code in [
+        "`![x](a)`",
+        "<code>![x](a)</code>",
+        "<code><https://example.test></code>",
+        "![x](a)",
+        "[x](https://example.test/$$)",
+        "<https://example.test>",
+    ] {
+        let pair = format!("$${code}\n$$");
+        let doc = format!("{pair}\n\nTexte\n\n$$\ny^2$$");
+        let literal = literal_breaks_with_images_uncached(&pair, false, &|_, _| None);
+        let expected = format!("{literal}\n\nTexte\n\n```math\ny²\n```");
+        clear_prefix_cache();
+        assert_prefix_parity(&doc);
+        let full = literal_breaks_with_images_uncached(&doc, false, &|_, _| None);
+        assert!(
+            Parser::new(&full).eq(Parser::new(&expected)),
+            "{doc:?} => {full:?}"
+        );
+        if code.contains("![") && !code.starts_with("![") {
+            assert!(Parser::new(&literal).eq(Parser::new("$$`![x](a)`  \n$$")));
+        }
+    }
+}
+
+#[test]
 fn streaming_bare_path_rewriting_preserves_prefix_cache_locality_and_equivalence() {
     clear_prefix_cache();
     let doc = concat!(

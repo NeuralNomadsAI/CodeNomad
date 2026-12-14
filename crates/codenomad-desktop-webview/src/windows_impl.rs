@@ -119,6 +119,7 @@ struct Inner {
     last_visible: Option<bool>,
     current_origin: Option<String>,
     navigation: Option<u64>,
+    history_pending: bool,
     diagnostics: diagnostics::Buffer,
     events: VecDeque<WebViewEvent>,
     wake: Wake,
@@ -355,6 +356,13 @@ impl PlatformWebView {
             if state.is_disposed() || state.kind != ViewKind::WebPreview {
                 return Err(WebViewError::RuntimeInitFailed);
             }
+            // Chromium can report the pending index even for a cancelled traverse.
+            // Only WebView2's own HistoryChanged releases the post-command CDP read.
+            if matches!(op, crate::PageOp::History { capture: false }) && state.history_pending {
+                drop(state);
+                callback(Ok(r#"{"pending":true}"#.into()));
+                return Ok(());
+            }
             state
                 .webview
                 .clone()
@@ -464,6 +472,7 @@ impl PlatformWebView {
             last_visible: Some(false),
             current_origin: None,
             navigation: None,
+            history_pending: false,
             diagnostics: diagnostics::Buffer::new(),
             events: VecDeque::new(),
             wake,
@@ -510,6 +519,7 @@ impl PlatformWebView {
             last_visible: Some(false),
             current_origin: initial_origin,
             navigation: None,
+            history_pending: false,
             diagnostics: diagnostics::Buffer::new(),
             events: VecDeque::new(),
             wake,
@@ -673,8 +683,7 @@ impl PlatformWebView {
             &self.mobile,
             &view,
             size.map(|size| mobile::Profile { size, scale: zoom }),
-        );
-        true
+        )
     }
 
     pub(crate) fn read_preview_comment(
@@ -714,6 +723,33 @@ impl PlatformWebView {
 
     pub(crate) fn navigate(&mut self, url: &str) -> Result<(), WebViewError> {
         apply_navigate(&self.inner, url)
+    }
+
+    pub(crate) fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {
+        let view = {
+            let mut state = self
+                .inner
+                .try_borrow_mut()
+                .map_err(|_| WebViewError::RuntimeInitFailed)?;
+            if state.is_disposed() || state.kind != ViewKind::WebPreview {
+                return Err(WebViewError::RuntimeInitFailed);
+            }
+            let view = state
+                .webview
+                .clone()
+                .ok_or(WebViewError::RuntimeInitFailed)?;
+            state.history_pending = true;
+            view
+        };
+        // SAFETY: live STA pointer, no state borrow crosses this COM call.
+        unsafe {
+            if forward {
+                view.GoForward()
+            } else {
+                view.GoBack()
+            }
+        }
+        .map_err(|_| WebViewError::NavigationFailed)
     }
 
     pub(crate) fn go_back(&mut self) {
@@ -1133,6 +1169,7 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                 && let Ok(mut guard) = inner.try_borrow_mut()
                 && !guard.is_disposed()
             {
+                guard.history_pending = false;
                 guard.push_event(WebViewEvent::HistoryChanged {
                     can_go_back,
                     can_go_forward,
@@ -1328,11 +1365,42 @@ mod tests {
             last_visible: None,
             current_origin: None,
             navigation: None,
+            history_pending: false,
             diagnostics: diagnostics::Buffer::new(),
             events: VecDeque::new(),
             wake: std::sync::Arc::new(|| {}),
         }));
         (inner, disposed)
+    }
+
+    #[test]
+    fn a_synthetic_location_update_does_not_release_the_pending_cdp_index() {
+        let (inner, disposed) = test_inner();
+        let host = PlatformWebView {
+            inner: inner.clone(),
+            disposed,
+            mobile: Rc::default(),
+            comment_world: Rc::default(),
+        };
+        inner.borrow_mut().history_pending = true;
+        inner.borrow_mut().push_event(WebViewEvent::HistoryChanged {
+            can_go_back: true,
+            can_go_forward: true,
+        });
+        let received = Rc::new(Cell::new(false));
+        let tick = received.clone();
+        host.page_op(
+            crate::PageOp::History { capture: false },
+            None,
+            Box::new(move |result| {
+                let position: serde_json::Value = serde_json::from_str(&result.unwrap()).unwrap();
+                assert_eq!(position["pending"], true);
+                assert!(position["current"].is_null());
+                tick.set(true);
+            }),
+        )
+        .unwrap();
+        assert!(received.get());
     }
 
     #[test]

@@ -64,7 +64,7 @@ impl Process {
 
 pub(crate) fn launch(
     command: &Command,
-    started: Option<Box<dyn FnOnce(u32) + '_>>,
+    started: Option<Box<dyn FnOnce(u32) -> io::Result<()> + '_>>,
     inherit_console: bool,
 ) -> io::Result<OwnedProcess> {
     let family = Family::new()?;
@@ -90,7 +90,7 @@ pub(crate) fn launch(
         | if inherit { CREATE_SUSPENDED } else { 0 };
     let (mut child, thread) = create(command, inherit, &family, &handles, flags)?;
     if let Some(started) = started {
-        started(child.id());
+        started(child.id())?;
         // SAFETY: this is the initial thread of the already job-owned child.
         if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
             return Err(io::Error::last_os_error());

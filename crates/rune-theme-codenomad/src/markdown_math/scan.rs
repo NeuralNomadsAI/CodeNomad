@@ -1,59 +1,129 @@
-use super::{Replacement, fenced_math_block, format_math_multiline};
-use pulldown_cmark::{Event, Options, Parser, Tag};
+use super::{DisplayScan, Replacement, fenced_math_block, format_math_multiline};
 use std::ops::Range;
 
-pub(super) fn standalone_display_blocks(source: &str, options: Options) -> Vec<Replacement> {
-    if !source.contains("$$") && !source.contains("\\[") {
-        return Vec::new();
-    }
-    let code: Vec<_> = Parser::new_ext(source, options)
-        .into_offset_iter()
-        .filter_map(|(event, range)| {
-            matches!(event, Event::Start(Tag::CodeBlock(_))).then_some(range)
-        })
-        .collect();
-    let mut blocks = Vec::new();
-    let mut opener: Option<(usize, usize, &str)> = None;
-    let mut offset = 0;
-    for line in source.split_inclusive('\n') {
-        let start = offset;
-        offset += line.len();
-        let candidate = code.partition_point(|range| range.end <= start);
-        if code
-            .get(candidate)
-            .is_some_and(|range| range.start < offset)
-        {
-            opener = None;
-            continue;
-        }
-        let delimiter = line.trim();
-        if let Some((block_start, body_start, closer)) = opener {
-            if delimiter == closer {
-                opener = None;
-                let rendered = format_math_multiline(&source[body_start..start]);
-                if !rendered.is_empty() {
-                    let mut content = fenced_math_block(&rendered);
-                    if offset < source.len() || line.ends_with('\n') {
-                        content.push('\n');
-                    }
-                    blocks.push(Replacement {
-                        range: block_start..offset,
-                        content,
-                    });
-                }
-            }
-        } else if matches!(line.trim_end(), "$$" | "\\[") {
-            let closer = if delimiter == "$$" { "$$" } else { "\\]" };
-            opener = Some((start, offset, closer));
-        }
-    }
-    blocks
+struct Pair {
+    range: Range<usize>,
+    // Protected content makes a pair literal, but still consumes both delimiters.
+    body: Option<Range<usize>>,
 }
 
-pub(super) fn display_block_lines(source: &str, range: Range<usize>) -> Option<Vec<Range<usize>>> {
-    let start = range.start;
-    let end = range.end;
-    let whole = source.get(start..end)?.trim();
+#[derive(Default)]
+pub(crate) struct DisplayPairs {
+    closed: Vec<Pair>,
+    open: Option<usize>,
+}
+
+impl DisplayScan {
+    pub(crate) fn pairs(self, source: &str) -> DisplayPairs {
+        let mut pairs = DisplayPairs::default();
+        if !source.contains("$$") && !source.contains("\\[") {
+            return pairs;
+        }
+        let mut opener = None;
+        let mut offset = 0;
+        let mut protected = self.protected.iter().peekable();
+        let mut paragraphs = self
+            .paragraphs
+            .into_iter()
+            .filter_map(|range| display_paragraph(source, range, &self.protected))
+            .peekable();
+        let mut literal = false;
+        for line in source.split_inclusive('\n') {
+            let start = offset;
+            offset += line.len();
+            // A paragraph owns its delimiter lines unless an earlier opener closes
+            // over it. Keep candidates provisional until that opener finds a match.
+            if let Some(paragraph) = paragraphs.next_if(|p| p.range.start < offset) {
+                pairs.closed.push(paragraph);
+            }
+            if opener.is_none() && pairs.closed.last().is_some_and(|p| start < p.range.end) {
+                continue;
+            }
+            while protected.next_if(|range| range.end <= start).is_some() {}
+            if protected.peek().is_some_and(|range| range.start < offset) {
+                literal = true;
+                continue;
+            }
+            if let Some((block_start, body_start, closer, confirmed)) = opener {
+                if line.trim() == closer {
+                    opener = None;
+                    pairs.closed.truncate(confirmed);
+                    pairs.closed.push(Pair {
+                        range: block_start..offset,
+                        body: (!literal).then_some(body_start..start),
+                    });
+                }
+            } else if matches!(line.trim_end(), "$$" | "\\[") {
+                let closer = if line.trim_end() == "$$" { "$$" } else { "\\]" };
+                opener = Some((start, offset, closer, pairs.closed.len()));
+                literal = false;
+            }
+        }
+        pairs.open = opener.map(|(start, ..)| start);
+        pairs
+    }
+}
+
+impl DisplayPairs {
+    pub(crate) fn crosses(&self, split: usize) -> bool {
+        self.open.is_some_and(|start| start < split)
+            || self
+                .pairs_after(split)
+                .first()
+                .is_some_and(|pair| pair.range.start < split)
+    }
+
+    fn pairs_after(&self, start: usize) -> &[Pair] {
+        let index = self.closed.partition_point(|pair| pair.range.end <= start);
+        &self.closed[index..]
+    }
+
+    pub(super) fn scan_inline(
+        &self,
+        source: &str,
+        mut run: Range<usize>,
+        opaque: &[Range<usize>],
+        out: &mut Vec<Range<usize>>,
+    ) {
+        // A single CommonMark run can straddle several display pairs.
+        for pair in self.pairs_after(run.start) {
+            if pair.range.start >= run.end {
+                break;
+            }
+            if run.start < pair.range.start {
+                scan_inline_run(source, run.start..pair.range.start, opaque, out);
+            }
+            run.start = pair.range.end;
+        }
+        if !run.is_empty() {
+            scan_inline_run(source, run, opaque, out);
+        }
+    }
+
+    pub(super) fn render(self, source: &str) -> Vec<Replacement> {
+        let mut blocks = Vec::new();
+        for Pair { range, body } in self.closed {
+            let Some(body) = body else { continue };
+            let rendered = format_math_multiline(&source[body]);
+            if !rendered.is_empty() {
+                let mut content = fenced_math_block(&rendered);
+                if source[..range.end].ends_with('\n') {
+                    content.push('\n');
+                }
+                blocks.push(Replacement { range, content });
+            }
+        }
+        blocks
+    }
+}
+
+fn display_paragraph(
+    source: &str,
+    range: Range<usize>,
+    protected: &[Range<usize>],
+) -> Option<Pair> {
+    let raw = source.get(range.clone())?;
+    let whole = raw.trim();
     let (open, close) = if whole.starts_with("$$") && whole.ends_with("$$") && whole.len() > 4 {
         ("$$", "$$")
     } else if whole.starts_with("\\[") && whole.ends_with("\\]") && whole.len() > 4 {
@@ -62,31 +132,34 @@ pub(super) fn display_block_lines(source: &str, range: Range<usize>) -> Option<V
         return None;
     };
 
-    // Reject single-line paragraphs with two separate `$$...$$` spans like `$$a$$ and $$b$$`.
     let inner = whole.strip_prefix(open)?.strip_suffix(close)?;
-    if open == "$$" && inner.contains("$$") {
-        return None;
-    }
-    if open == "\\[" && inner.contains("\\]") {
-        return None;
-    }
     if inner.trim().is_empty() {
         return None;
     }
 
-    let inner_start = start + (source[start..end].find(open)? + open.len());
-    let inner_end = inner_start + inner.len();
-    let mut lines = Vec::new();
-    let mut cursor = inner_start;
-    for line in source[inner_start..inner_end].split('\n') {
-        let next = cursor + line.len();
-        lines.push(cursor..next);
-        cursor = (next + 1).min(inner_end);
+    let start = range.start + raw.find(open)? + open.len();
+    let end = start + inner.len();
+    // Protected content may contain delimiter text, but cannot supply either delimiter.
+    let mut cursor = start;
+    for span in &protected[protected.partition_point(|span| span.end <= range.start)..] {
+        if span.start >= range.end {
+            break;
+        }
+        if span.start < cursor || span.end > end || source[cursor..span.start].contains(close) {
+            return None;
+        }
+        cursor = span.end;
     }
-    Some(lines)
+    if source[cursor..end].contains(close) {
+        return None;
+    }
+    Some(Pair {
+        range,
+        body: (cursor == start).then_some(start..end),
+    })
 }
 
-pub(super) fn scan_inline_run(
+fn scan_inline_run(
     src: &str,
     run: Range<usize>,
     opaque: &[Range<usize>],

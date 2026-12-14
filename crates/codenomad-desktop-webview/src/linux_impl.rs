@@ -35,6 +35,8 @@ struct Inner {
     disposed: bool,
     allow_next_offline_load: bool,
     load_failed: bool,
+    history_flags: (bool, bool),
+    popup_pump: Rc<popup::Pump>,
     allowed_sidecar_scope: Option<(String, String)>,
     current_origin: Option<String>,
     pending_initial_url: Option<String>,
@@ -47,6 +49,18 @@ struct Inner {
 
 impl Inner {
     fn push_event(&mut self, event: WebViewEvent) {
+        if let WebViewEvent::HistoryChanged {
+            can_go_back,
+            can_go_forward,
+        }
+        | WebViewEvent::NavigationCompleted {
+            can_go_back,
+            can_go_forward,
+            ..
+        } = event
+        {
+            self.history_flags = (can_go_back, can_go_forward);
+        }
         crate::queue_event(&mut self.events, event);
         (self.wake)();
     }
@@ -69,6 +83,7 @@ struct X11Host {
 
 pub(crate) struct PlatformWebView {
     mobile: Option<[u32; 2]>,
+    history: RefCell<crate::webkit_history::History<webkit2gtk::BackForwardListItem>>,
     inner: Rc<RefCell<Inner>>,
     webview: Option<WebView>,
     x11: Option<X11Host>,
@@ -103,7 +118,6 @@ impl PlatformWebView {
         expected_document: Option<&str>,
         callback: crate::SnapshotCallback,
     ) -> Result<(), WebViewError> {
-        let script = crate::page::webkit_script(&op, expected_document)?;
         let state = self
             .inner
             .try_borrow()
@@ -116,6 +130,25 @@ impl PlatformWebView {
             .webview
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
+        let (script, callback) = if let crate::PageOp::History { capture } = op {
+            use webkit2gtk::{BackForwardListExt, BackForwardListItemExt};
+            let list = view
+                .back_forward_list()
+                .ok_or(WebViewError::NavigationFailed)?;
+            let items = [-1, 0, 1].map(|offset| list.nth_item(offset));
+            let snapshot =
+                self.history
+                    .borrow_mut()
+                    .snapshot(capture, items, PartialEq::eq, |item| {
+                        item.uri().map(|uri| uri.to_string())
+                    });
+            crate::webkit_history::with_witness(snapshot, callback)
+        } else {
+            (
+                crate::page::webkit_script(&op, expected_document)?,
+                callback,
+            )
+        };
         view.run_javascript_in_world(
             &script,
             "codenomad-browser",
@@ -239,11 +272,25 @@ impl PlatformWebView {
             .build();
 
         let webview = WebView::with_context(&web_context);
-        if config.kind == ViewKind::WebPreview
-            && !config.restricted
-            && config.allowed_path_prefix.is_none()
-        {
-            popup::install_feature_fallback(&webview);
+        if config.kind == ViewKind::WebPreview {
+            use webkit2gtk::{
+                UserContentInjectedFrames, UserContentManagerExt, UserScript,
+                UserScriptInjectionTime,
+            };
+            let manager = webview
+                .user_content_manager()
+                .ok_or(WebViewError::RuntimeInitFailed)?;
+            manager.add_script(&UserScript::for_world(
+                crate::webkit_history::SCRIPT,
+                UserContentInjectedFrames::AllFrames,
+                UserScriptInjectionTime::Start,
+                "codenomad-browser",
+                &[],
+                &[],
+            ));
+            if !config.restricted && config.allowed_path_prefix.is_none() {
+                popup::install_feature_fallback(&webview, &manager);
+            }
         }
         // Remote previews behave like local ones; only offline documents stay locked down.
         let locked = config.restricted && config.kind == ViewKind::OfflineHtml;
@@ -281,6 +328,8 @@ impl PlatformWebView {
             disposed: false,
             allow_next_offline_load: false,
             load_failed: false,
+            history_flags: (false, false),
+            popup_pump: Rc::default(),
             allowed_sidecar_scope,
             current_origin: initial_origin,
             pending_initial_url: Some(config.initial_url.clone()),
@@ -354,6 +403,7 @@ impl PlatformWebView {
                 gtk_window,
             }),
             _web_context: Some(web_context),
+            history: RefCell::default(),
         })
     }
 
@@ -548,6 +598,8 @@ impl PlatformWebView {
             disposed: false,
             allow_next_offline_load: true,
             load_failed: false,
+            history_flags: (false, false),
+            popup_pump: Rc::default(),
             allowed_sidecar_scope: None,
             current_origin: None,
             pending_initial_url: None,
@@ -575,6 +627,7 @@ impl PlatformWebView {
                 gtk_window,
             }),
             _web_context: Some(web_context),
+            history: RefCell::default(),
         })
     }
 
@@ -627,6 +680,24 @@ impl PlatformWebView {
         Ok(())
     }
 
+    pub(crate) fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {
+        use webkit2gtk::BackForwardListExt;
+        let view = self
+            .webview
+            .as_ref()
+            .ok_or(WebViewError::RuntimeInitFailed)?;
+        let list = view
+            .back_forward_list()
+            .ok_or(WebViewError::NavigationFailed)?;
+        let target = self
+            .history
+            .borrow()
+            .destination(forward, |offset| list.nth_item(offset), PartialEq::eq)
+            .ok_or(WebViewError::NavigationFailed)?;
+        view.go_to_back_forward_list_item(&target);
+        Ok(())
+    }
+
     pub(crate) fn go_back(&mut self) {
         if let Some(webview) = &self.webview {
             webview.go_back();
@@ -645,8 +716,26 @@ impl PlatformWebView {
         }
     }
 
+    pub(crate) fn needs_popup_pump(&self) -> bool {
+        let state = self.inner.borrow();
+        !state.disposed && state.popup_pump.active()
+    }
+
     pub(crate) fn poll_events(&mut self) -> Vec<WebViewEvent> {
         pump_glib_nonblocking(64);
+        // A same-URL pushState or traversal can change the bounds without notify::uri.
+        if let Some(view) = &self.webview {
+            let flags = (view.can_go_back(), view.can_go_forward());
+            if let Ok(mut state) = self.inner.try_borrow_mut()
+                && !state.disposed
+                && state.history_flags != flags
+            {
+                state.push_event(WebViewEvent::HistoryChanged {
+                    can_go_back: flags.0,
+                    can_go_forward: flags.1,
+                });
+            }
+        }
         self.inner
             .try_borrow_mut()
             .map(|mut g| g.events.drain(..).collect())

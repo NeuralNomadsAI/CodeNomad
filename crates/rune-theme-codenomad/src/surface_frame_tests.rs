@@ -3,7 +3,11 @@ use crate::{
     card::{Card, CardBorder, CardPadding},
     icons, info_trigger, layout, missions, provider_usage,
     section_header::{HeaderScale, SectionHeader},
-    settings, status_panel, tokens, web_preview,
+    settings,
+    shell::notices::sidebar::{
+        SessionBadgeKind, SessionRowSlots, session_row, session_status_pill,
+    },
+    status_panel, tokens, web_preview,
     window_control::CloseKind,
     window_frame::{HeaderSurface, UtilityHeader, WindowElevation, WindowFrame, centered_backdrop},
 };
@@ -343,4 +347,239 @@ fn centered_backdrop_and_migrated_cards_preserve_roles_and_surfaces() {
     assert_eq!(remote_card.fill, t.color("surface-inset"));
     assert_eq!(remote_card.radius, 0.0);
     assert_eq!(remote_card.border_color, Some(t.color("border-base")));
+}
+
+type Scene = (&'static crate::palettes::Palette, fn() -> El);
+
+fn palette(id: &str) -> &'static crate::palettes::Palette {
+    crate::palettes::built_in()
+        .iter()
+        .find(|p| p.id == id)
+        .unwrap()
+}
+
+fn scene(palette: &'static crate::palettes::Palette, build: fn() -> El) -> Runtime<Scene> {
+    let mut rt = Runtime::new(
+        (palette, build),
+        |&(palette, build), cx| {
+            settings::render(cx, palette.dark, Some(palette.into()), |_| {
+                col()
+                    .w_full()
+                    .h_full()
+                    .fill(tokens(palette.dark).color("surface-secondary"))
+                    .child(build())
+            })
+        },
+        (320.0, 64.0),
+        Env::new(palette.dark, 1.0),
+    );
+    rt.frame(1.0);
+    rt
+}
+
+fn pixels(rt: &Runtime<Scene>) -> Vec<u8> {
+    use rune::render::cpu_boot;
+    let scene = cpu_boot::Scene::new(
+        &rt.instances,
+        &rt.text.atlas,
+        &rt.images,
+        (320, 64),
+        rt.clear_color(),
+    )
+    .fade_stops(rt.fade_stops())
+    .srgb_blend(rt.srgb_blend())
+    .font_smoothing(rt.font_smoothing())
+    .degraded(true);
+    let mut pixels = vec![0; 320 * 64 * 4];
+    cpu_boot::paint(&scene, &mut cpu_boot::Target::new(&mut pixels, 320, 64), 2).unwrap();
+    pixels
+}
+
+fn peak_contrast(a: &[u8], b: &[u8], [x, y, w, h]: [f32; 4]) -> f64 {
+    let rgb = |p: &[u8]| [p[2], p[1], p[0]];
+    let mut peak = 1.0_f64;
+    for row in y.floor() as usize..(y + h).ceil().min(64.0) as usize {
+        for col in x.floor() as usize..(x + w).ceil().min(320.0) as usize {
+            let i = (row * 320 + col) * 4;
+            peak = peak.max(crate::palettes::contrast_ratio(rgb(&a[i..]), rgb(&b[i..])));
+        }
+    }
+    peak
+}
+
+// Erase glyphs to compare their ink with the composited background beneath them.
+fn assert_readable(mut rt: Runtime<Scene>, rect: [f32; 4]) {
+    let painted = pixels(&rt);
+    rt.instances
+        .retain(|i| i.params[1] != rune::render::KIND_GLYPH);
+    let ratio = peak_contrast(&painted, &pixels(&rt), rect);
+    assert!(
+        ratio >= 4.5,
+        "{}: text contrast {ratio:.2}:1",
+        rt.state.0.id
+    );
+}
+
+#[test]
+fn assistant_markdown_link_contrasts_with_the_message_card() {
+    let rt = scene(palette("parchment"), || {
+        crate::transcript::assistant_content_card(None).child(crate::markdown::prose::<Scene>(
+            "[Documentation](https://example.test)",
+            false,
+            false,
+            true,
+            None,
+            |_, _, _| {},
+            |_, _, _, _| {},
+            |_| None,
+            |_, _| false,
+            |el, _| el,
+            |el, _| el,
+        ))
+    });
+    assert_readable(rt, [0.0, 0.0, 320.0, 64.0]);
+}
+
+fn badge_row(kind: SessionBadgeKind, label: &'static str, selected: bool) -> El {
+    let clearable = matches!(kind, SessionBadgeKind::Interrupted | SessionBadgeKind::Idle);
+    let badge = session_status_pill::<Scene>(
+        "badge",
+        kind,
+        label,
+        None,
+        Some("Clear"),
+        if clearable {
+            Some(std::rc::Rc::new(|_, _| {}))
+        } else {
+            None
+        },
+    );
+    session_row::<Scene>(
+        "row",
+        "Session",
+        selected,
+        false,
+        false,
+        true,
+        false,
+        false,
+        SessionRowSlots {
+            status_pill: Some((badge, label.into())),
+            status_clearable: clearable,
+            ..Default::default()
+        },
+        |_, _| {},
+    )
+}
+
+fn assert_badge_readable(rt: Runtime<Scene>, label: &str) {
+    let rect = rt
+        .elements()
+        .iter()
+        .find(|e| e.text.as_deref() == Some(label))
+        .unwrap()
+        .rect;
+    assert_readable(rt, rect);
+}
+
+#[test]
+fn compacting_badge_stays_readable_on_a_selected_session() {
+    let rt = scene(palette("porcelain"), || {
+        badge_row(SessionBadgeKind::Compacting, "Compacting", true)
+    });
+    assert_badge_readable(rt, "COMPACTING");
+}
+
+fn sage_high_contrast() -> &'static crate::palettes::Palette {
+    let base = palette("sage");
+    crate::palettes::increased_contrast(Some(base), base.dark).unwrap()
+}
+
+#[test]
+fn interrupted_badge_is_readable_on_an_unselected_docked_row() {
+    let rt = scene(sage_high_contrast(), || {
+        badge_row(SessionBadgeKind::Interrupted, "Interrupted", false)
+    });
+    assert_badge_readable(rt, "INTERRUPTED");
+}
+
+#[test]
+fn interrupted_badge_is_readable_on_an_unselected_floating_row() {
+    let rt = scene(sage_high_contrast(), || {
+        col()
+            .w_full()
+            .fill(tokens(layout::dark()).color("surface-canvas"))
+            .child(badge_row(
+                SessionBadgeKind::Interrupted,
+                "Interrupted",
+                false,
+            ))
+    });
+    assert_badge_readable(rt, "INTERRUPTED");
+}
+
+#[test]
+fn idle_badge_is_readable_when_hovered() {
+    let mut rt = scene(palette("sage"), || {
+        badge_row(SessionBadgeKind::Idle, "Idle", false)
+    });
+    let (x, y) = rt.find("badge").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(2.0);
+    assert_badge_readable(rt, "IDLE");
+}
+
+fn send(shell: bool) -> El {
+    rune::row()
+        .padding(8.0)
+        .child(crate::composer::send_button::<Scene>(
+            "Send",
+            None,
+            String::new(),
+            shell,
+            false,
+            |_, _| {},
+        ))
+}
+
+#[test]
+fn send_has_visible_keyboard_focus() {
+    let mut rt = scene(palette("porcelain"), || send(false));
+    let rest = pixels(&rt);
+    let tab = KeyEvent {
+        key: Key::Tab,
+        mods: Mods::default(),
+    };
+    rt.key(tab.clone());
+    rt.key_up(tab);
+    rt.frame(1.0);
+    let button = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("send"))
+        .unwrap();
+    assert!(button.focused, "Send did not receive Tab focus");
+    let focused = pixels(&rt);
+    let ratio = peak_contrast(&rest, &focused, button.rect);
+    assert!(ratio >= 3.0, "Send focus contrast {ratio:.2}:1");
+}
+
+#[test]
+fn shell_send_icon_contrasts_with_its_high_contrast_fill() {
+    let base = palette("parchment");
+    let high = crate::palettes::increased_contrast(Some(base), base.dark).unwrap();
+    let rt = scene(high, || send(true));
+    let elements = rt.elements();
+    let button = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("send"))
+        .unwrap();
+    let prefix = format!("{}/", button.path);
+    let ink = elements
+        .iter()
+        .filter(|e| e.path.starts_with(&prefix))
+        .find_map(|e| e.text_color)
+        .expect("Shell icon");
+    let ratio = layout::contrast_ratio(ink, button.fill);
+    assert!(ratio >= 4.5, "Shell Send contrast {ratio:.2}:1");
 }

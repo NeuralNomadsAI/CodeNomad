@@ -5,6 +5,7 @@ use crate::{
     tokens,
 };
 use rune::{El, Icon, TextStyle, icon, row, text};
+pub use rune_kit::image_zoom::{CLOSE_KEY as PREVIEW_CLOSE_KEY, ImageZoom, StageZoom};
 
 pub fn picture(
     image: Option<&rune::Image>,
@@ -117,8 +118,8 @@ pub fn picture_preview<S: 'static>(
     label: &str,
     locale: &str,
     return_focus: &str,
-    zoom: &rune_kit::image_zoom::ImageZoom,
-    lens: impl for<'a> Fn(&'a mut S) -> &'a mut rune_kit::image_zoom::ImageZoom + 'static,
+    zoom: &ImageZoom,
+    lens: impl for<'a> Fn(&'a mut S) -> &'a mut ImageZoom + 'static,
     reduced_motion: bool,
     close: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> Option<El> {

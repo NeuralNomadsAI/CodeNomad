@@ -155,8 +155,9 @@ pub fn disclosure_with_meta<S: 'static>(
                 .color(tokens(layout::dark()).color("text-muted")),
         );
     }
+    let trigger_label = count.map(|count| format!("{label} {count}"));
     disclosure_group(
-        label,
+        trigger_label.as_deref().unwrap_or(label),
         open,
         trigger_inner,
         body,

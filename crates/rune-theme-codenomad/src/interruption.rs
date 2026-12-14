@@ -229,12 +229,15 @@ pub fn session_layout_with_height<S>(
         0.0
     };
     let restore_h = if has_restore {
-        measured(cx, "restore-message-history", control)
+        // Either or both rows can be mounted; estimate one control until measured.
+        let recovery = measured(cx, "queued-edit-recovery", 0.0);
+        let fallback = if recovery > 0.0 { 0.0 } else { control };
+        recovery + measured(cx, "restore-message-history", fallback)
     } else {
         0.0
     };
     let restore_error_h = if has_restore_error {
-        measured(cx, "message-action-error", line)
+        measured(cx, "queued-prompt-error", line)
     } else {
         0.0
     };
@@ -281,7 +284,8 @@ pub fn session_layout_with_height<S>(
         0.0
     };
     let chrome = match (
-        cx.layout_size("session-composer")
+        cx.layout_size("composer-with-voice")
+            .or_else(|| cx.layout_size("session-composer"))
             .and_then(|size| finite_positive(size[1])),
         cx.layout_size("composer")
             .and_then(|size| finite_positive(size[1])),
@@ -794,6 +798,117 @@ fn dock_bound(session: f32, window: f32, minimum: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_chat_keeps_send_reachable_with_queue_notices_or_classic_voice() {
+        use crate::{composer, live_voice, timeline};
+        type Scene = &'static str;
+        fn noop(_: &mut Scene, _: &mut rune::Tx) {}
+        const SIZE: (f32, f32) = (208.0, 105.0);
+        fn view(&extra: &Scene, cx: &mut Cx<Scene>) -> El {
+            layout::render(cx, |cx| {
+                let t = |key| crate::catalogue::message("de", key).unwrap();
+                let recovery = extra == "queued-edit-recovery";
+                let error = extra == "queued-prompt-error";
+                let bounds =
+                    session_layout(cx, false, false, false, false, recovery, error, None, None);
+                let mut stack = session_surface(bounds);
+                if recovery {
+                    let edit = t("promptQueue.actions.edit");
+                    let actions = [
+                        edit,
+                        t("messageItem.actions.copy"),
+                        t("promptQueue.actions.cancelEdit"),
+                    ]
+                    .map(|label| layout::button_tx(label, false, noop));
+                    stack = stack.child(
+                        rune::col()
+                            .key(extra)
+                            .w_full()
+                            .separate(Space::Xs)
+                            .child(crate::form_controls::field_description(&format!(
+                                "{edit} · Draft"
+                            )))
+                            .child(layout::action_row().children(actions)),
+                    );
+                } else if error {
+                    stack = stack.child(
+                        crate::feedback::inline_error(t("promptQueue.error.message")).key(extra),
+                    );
+                }
+                let viewport =
+                    layout::thin_scroll_bar(history(bounds).child(rune::text("Message")));
+                let conversation = timeline::conversation(bounds)
+                    .child(timeline::transcript_lane_with_controls(viewport, None));
+                let editor = layout::composer_field(
+                    layout::composer_input(&rune::TextEdit::new("Draft"), ""),
+                    bounds,
+                    false,
+                    |_, _| {},
+                    None,
+                    None,
+                )
+                .key("composer");
+                let send = composer::send_button("Send", None, "Send".into(), false, false, noop);
+                let body = composer::container_base("Prompt")
+                    .child(composer::editor_slot_focusable(editor, false, false, noop))
+                    .child(composer::footer_bar(composer::context_row(), send));
+                let voice = (extra == "voice").then(|| {
+                    live_voice::classic_bar(
+                        live_voice::ClassicBarProps {
+                            title: t("voice.command.conversation"),
+                            status: t("voice.live.status.listening"),
+                            pause_or_resume_label: "Pause",
+                            stop_label: "Stop",
+                            disable_label: "Close",
+                            paused: false,
+                            has_active_playback: false,
+                            compact: true,
+                        },
+                        noop,
+                        noop,
+                        noop,
+                    )
+                });
+                let stack = stack
+                    .child(timeline::panel(bounds, None, conversation))
+                    .child(live_voice::stack_above_composer(voice, body));
+                timeline::session_with_rail(stack, None)
+            })
+        }
+
+        let mut rt = rune::Runtime::new("", view, SIZE, rune::Env::default());
+        for state in [
+            "",
+            "queued-edit-recovery",
+            "",
+            "queued-prompt-error",
+            "",
+            "voice",
+        ] {
+            for _ in 0..5 {
+                rt.update(|s, tx| {
+                    *s = state;
+                    tx.instant();
+                });
+                rt.frame(0.016);
+            }
+            rt.update(|_, tx| tx.scroll_to_bottom_instant("session-stack"));
+            rt.frame(0.016);
+            let elements = rt.elements();
+            let send = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some("send"))
+                .unwrap();
+            let [_, y, _, h] = send.visible;
+            assert!(
+                send.rect[3] > 0.0 && h >= send.rect[3] - 0.5 && y >= -0.5 && y + h <= SIZE.1 + 0.5,
+                "{state}: Send {:?}, visible {:?}",
+                send.rect,
+                send.visible
+            );
+        }
+    }
 
     #[test]
     fn web_preview_makes_a_short_session_scroll_before_the_guest_disappears() {
