@@ -39,3 +39,240 @@ fn a_filter_reply_needs_known_edges_and_a_measured_passage_before_reuse() {
         assert!(!reading.trims_passage("hit", &resident, &page, bounds));
     }
 }
+
+#[test]
+fn local_first_at_offset_zero_keeps_top_authority_without_waiting_for_scroll_commit() {
+    use super::{Bookmark, ScrollObserved};
+    use crate::chat::reader::{self, Reader, Reconcile};
+
+    let mut s = crate::init();
+    s.show_chat();
+    s.phase = crate::Phase::Ready;
+    s.can_older = false;
+    s.messages = vec![row("first"), row("middle"), row("last")];
+    s.tool_diff_preferences
+        .history_bounds
+        .set([0.0, 100.0, 500.0, 300.0]);
+    let (mut reader, _lane) = Reader::open();
+    reader.install(false);
+    reader.resume_watching(
+        Bookmark::Message {
+            id: "last".into(),
+            offset: 0.0,
+        },
+        s.transcript_display.reading(),
+    );
+    s.reader = Some(reader);
+
+    let (_alive_first, first_rect) = s.transcript_display.reading().live_row_handle("first");
+    first_rect.set([0.0, 100.0, 500.0, 120.0]);
+    let (_alive_last, last_rect) = s.transcript_display.reading().live_row_handle("last");
+    last_rect.set([0.0, 700.0, 500.0, 120.0]);
+
+    // Positive witness: viewport is already settled at offset 0.0, so scroll_to_instant(0, 0)
+    // emits no offset callback. First must claim top ownership immediately without leaving
+    // pending_scroll_commit or ignore_manual_once stuck.
+    s.transcript_display
+        .reading()
+        .scroll_state
+        .set(ScrollObserved {
+            offset: 0.0,
+            prev_offset: 0.0,
+            max: 600.0,
+            viewport_w: 500.0,
+            viewport_h: 300.0,
+            seq: 2,
+            ..ScrollObserved::default()
+        });
+    let mut tx = rune::Tx::default();
+    assert!(reader::oldest(&mut s, &mut tx));
+    assert!(!s.transcript_display.reading().pending_scroll_commit());
+    assert!(
+        !s.transcript_display
+            .reading()
+            .scroll_state
+            .get()
+            .ignore_manual_once
+    );
+
+    let page = Page {
+        rows: s.messages.clone(),
+        older: None,
+        newer: None,
+        running: false,
+        user_file_references: false,
+    };
+    assert!(matches!(
+        reader::reconcile_bookmark_for_sync(&mut s, &page),
+        Reconcile::Keep
+    ));
+    assert_eq!(
+        s.reader.as_ref().unwrap().bookmark(),
+        &Bookmark::Message {
+            id: "first".into(),
+            offset: 0.0,
+        }
+    );
+
+    // Counter-proof: when scrolled away from top, First still marks pending_scroll_commit
+    // and ignore_manual_once so stale live_rows are not adopted before the scroll commits.
+    let mut moved = s.transcript_display.reading().scroll_state.get();
+    moved.offset = 240.0;
+    s.transcript_display.reading().scroll_state.set(moved);
+    s.reader.as_mut().unwrap().resume_watching(
+        Bookmark::Message {
+            id: "last".into(),
+            offset: 0.0,
+        },
+        s.transcript_display.reading(),
+    );
+    assert!(reader::oldest(&mut s, &mut tx));
+    assert!(s.transcript_display.reading().pending_scroll_commit());
+    assert!(
+        s.transcript_display
+            .reading()
+            .scroll_state
+            .get()
+            .ignore_manual_once
+    );
+    assert!(matches!(
+        reader::reconcile_bookmark_for_sync(&mut s, &page),
+        Reconcile::Keep
+    ));
+    assert!(s.reader.as_ref().unwrap().awaiting_manual_probe());
+    assert_eq!(
+        s.reader.as_ref().unwrap().bookmark(),
+        &Bookmark::Message {
+            id: "last".into(),
+            offset: 0.0,
+        }
+    );
+}
+
+#[test]
+fn filter_change_during_resuming_oldest_keeps_oldest_without_refetching() {
+    use super::Bookmark;
+    use crate::chat::reader::{self, Reader, Reconcile};
+    use codenomad_client::recovery::demand::Target;
+
+    let mut s = crate::init();
+    s.show_chat();
+    s.phase = crate::Phase::Ready;
+    s.can_older = true;
+    s.messages = vec![row("old"), row("cur")];
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    s.transcript_display.messages.seed_backend(backend);
+    let (mut reader, lane) = Reader::open();
+    reader.install(false);
+    reader.resume_watching(Bookmark::Latest, s.transcript_display.reading());
+    s.reader = Some(reader);
+
+    let mut tx = rune::Tx::default();
+    assert!(reader::oldest(&mut s, &mut tx));
+    assert_eq!(lane.demand.current().target, Some(Target::Oldest));
+
+    reader::refresh_for_filter_change(&mut s);
+    assert_eq!(lane.demand.current().target, Some(Target::Oldest));
+
+    let oldest_page = Page {
+        rows: vec![row("oldest-0"), row("oldest-1")],
+        older: None,
+        newer: Some("newer".into()),
+        running: false,
+        user_file_references: false,
+    };
+    assert!(matches!(
+        reader::reconcile_bookmark_for_sync(&mut s, &oldest_page),
+        Reconcile::Keep
+    ));
+    assert_eq!(
+        s.reader.as_ref().unwrap().bookmark(),
+        &Bookmark::Message {
+            id: "oldest-0".into(),
+            offset: 0.0,
+        }
+    );
+}
+
+#[test]
+fn cancel_jump_preserves_centered_search_position_until_manual_scroll() {
+    use super::Bookmark;
+    use crate::{
+        chat::{
+            reader::{self, Reader},
+            search_hit::SearchHit,
+        },
+        timeline::Timeline,
+    };
+    use codenomad_client::search::{Hit, Kind};
+
+    let mut s = crate::init();
+    s.show_chat();
+    s.phase = crate::Phase::Ready;
+    s.messages = vec![row("row-0")];
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    s.transcript_display.messages.seed_backend(backend);
+    s.tool_diff_preferences
+        .history_bounds
+        .set([0.0, 100.0, 500.0, 300.0]);
+    let (_alive, rect) = s.transcript_display.reading().live_row_handle("row-0");
+    rect.set([0.0, -140.0, 500.0, 800.0]);
+    let (mut reader, _lane) = Reader::open();
+    reader.install(false);
+    s.reader = Some(reader);
+
+    let hit = SearchHit::new(
+        &Hit {
+            session: "s".into(),
+            message: "row-0".into(),
+            role: "user".into(),
+            part: 0,
+            kind: Kind::Text,
+            excerpt: "row-0".into(),
+        },
+        "row-0",
+        false,
+    );
+    let hit_id = hit.id;
+    s.transcript_display.search_highlight = Some(hit);
+
+    let mut tx = rune::Tx::default();
+    Timeline::fixture_seek_message(&mut s, "row-0", &mut tx);
+    reader::refresh_for_filter_change(&mut s);
+    assert!(s.transcript_display.timeline.resuming_search(hit_id));
+    assert_eq!(
+        s.reader.as_ref().unwrap().bookmark(),
+        &Bookmark::Message {
+            id: "row-0".into(),
+            offset: 0.0,
+        }
+    );
+
+    // Positive witness: cancelling the jump before ReaderSync (e.g., reconnect or outline
+    // invalidation) without a manual scroll preserves the live centered row offset.
+    crate::timeline::cancel_jump(&mut s);
+    assert!(!s.transcript_display.timeline.resuming_search(hit_id));
+    assert_eq!(
+        s.reader.as_ref().unwrap().bookmark(),
+        &Bookmark::Message {
+            id: "row-0".into(),
+            offset: -240.0,
+        }
+    );
+
+    // Counter-proof: after a manual scroll during the pending filter resume, cancel_jump
+    // must not overwrite the bookmark with the old centered row offset.
+    s.reader.as_mut().unwrap().install(false);
+    Timeline::fixture_seek_message(&mut s, "row-0", &mut tx);
+    reader::refresh_for_filter_change(&mut s);
+    assert!(s.transcript_display.timeline.resuming_search(hit_id));
+    s.transcript_display.reading().bump_manual_scroll();
+    crate::timeline::cancel_jump(&mut s);
+    assert_eq!(
+        s.reader.as_ref().unwrap().bookmark(),
+        &Bookmark::Message {
+            id: "row-0".into(),
+            offset: 0.0,
+        }
+    );
+}

@@ -471,7 +471,12 @@ impl Reading {
         self.scroll_state.set(cur);
     }
 
-    fn bump_manual_scroll(&self) {
+    pub(super) fn at_top_settled(&self) -> bool {
+        let cur = self.scroll_state.get();
+        cur.seq > 0 && cur.offset <= 0.5 && !cur.pending_scroll_commit
+    }
+
+    pub(super) fn bump_manual_scroll(&self) {
         let mut cur = self.scroll_state.get();
         cur.manual_seq += 1;
         cur.ignore_remount_bottom = false;
@@ -508,7 +513,9 @@ impl Reading {
         self.resize_anchor = None;
         self.frame_restore = None;
         self.end_wheel_gesture();
-        self.note_programmatic_scroll();
+        if !self.at_top_settled() {
+            self.note_programmatic_scroll();
+        }
     }
 
     pub(super) fn hold(&mut self, message: String) {
