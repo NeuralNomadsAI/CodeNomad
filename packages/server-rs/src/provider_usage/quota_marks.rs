@@ -739,10 +739,9 @@ impl QuotaMarks {
         (failed_at - UNOBSERVED_STEP_MS, None)
     }
 
-    pub(super) fn manual_change_after_step(&self, session_id: &str) -> bool {
-        self.steps
-            .get(&session_id.to_owned())
-            .is_some_and(|step| step.after_seq.map_or(self.manual_at >= step.at, |sequence| self.manual_seq > sequence))
+    pub(super) fn manual_change_after_step(&self, session_id: &str, failed_at: f64) -> bool {
+        let (at, sequence) = self.retry_step_for(session_id, failed_at);
+        sequence.map_or(self.manual_at >= at, |seq| self.manual_seq > seq)
     }
 }
 

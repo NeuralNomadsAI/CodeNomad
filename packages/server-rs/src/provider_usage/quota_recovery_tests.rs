@@ -605,12 +605,19 @@ async fn manual_switch_invalidates_queued_and_late_failures_but_not_a_new_attemp
         result = &mut retry => panic!("retry ignored the occupied gate: {result}"),
         _ = std::future::ready(()) => {}
     }
-    drop(service.manual_fence(&h.endpoint).await);
+    let switch = service.manual_fence(&h.endpoint).await;
+    state.inner.lock().unwrap().marks.step_started("ses_during", crate::shared::now_ms() as f64, None, None);
+    drop(switch);
     drop(gate);
     assert_eq!(retry.await["decision"], "keep");
-    let late = decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http());
-    assert_eq!(late.await["decision"], "keep");
-    state.inner.lock().unwrap().marks.retry_started("ses_switch", step, None, None);
+    let mut native_retry = failure.clone();
+    native_retry["proposed"] = json!({"retry":true,"delay":1000});
+    for id in ["ses_switch", "ses_during", "ses_unobserved"] {
+        let late =
+            decide_retry(&h.app, &h.endpoint, id, &h.session_record(id), &native_retry, h.app.provider_usage.http())
+                .await;
+        assert_eq!(late["decision"], "keep");
+    }
     let retry = decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http());
     assert_eq!(retry.await["decision"], "retry");
 }

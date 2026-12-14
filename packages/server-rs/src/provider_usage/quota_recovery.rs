@@ -325,7 +325,7 @@ pub(super) async fn decide_retry(
     let state = service.connection_state(endpoint);
     let epoch = {
         let inner = state.inner.lock().unwrap();
-        if inner.manual != 0 || inner.marks.manual_change_after_step(session_id) {
+        if inner.manual != 0 {
             return keep();
         }
         inner.epoch
@@ -335,12 +335,15 @@ pub(super) async fn decide_retry(
 
     let work = async {
         let _gate = state.gate.lock().await;
-        if !current_authority() {
+        if !app.native.current(endpoint) {
             return keep();
         }
         let (step_started_at, step_after_seq) = {
             let inner = state.inner.lock().unwrap();
-            inner.marks.retry_step_for(session_id, now_ms() as f64)
+            if inner.epoch != epoch || inner.marks.manual_change_after_step(session_id, started as f64) {
+                return keep();
+            }
+            inner.marks.retry_step_for(session_id, started as f64)
         };
         // A retry on a rotated account advances this session's switch watermark, so the switch
         // that produced it is not read again as another session's switch on the next failure.
@@ -605,7 +608,15 @@ pub(super) async fn decide_retry(
         schedule_retry(session_id, confirmed_exhausted, earliest_reset, resolved, error_reset, started, now_ms())
     };
 
-    tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or_else(|_| keep())
+    let decision = tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or_else(|_| keep());
+    // A native retry can run within the same step, without another step-start event.
+    if decision["decision"] == "keep" && body["proposed"]["retry"] == true {
+        let mut inner = state.inner.lock().unwrap();
+        if inner.manual == 0 && inner.marks.manual_change_after_step(session_id, started as f64) {
+            inner.marks.retry_started(session_id, now_ms() as f64, Some(provider_id.into()), Some(model_id.into()));
+        }
+    }
+    decision
 }
 
 pub(super) fn schedule_retry(
