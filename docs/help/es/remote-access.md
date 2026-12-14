@@ -122,7 +122,7 @@ El editor del servidor tiene la casilla **Omitir la verificación TLS**. El camp
 
 En la barra de pestañas, un servidor identifica un proyecto remoto y un globo terráqueo identifica un SideCar.
 
-Los campos de dirección del servidor y de búsqueda permanecen encima de sus listas al desplazarte. **SideCars** se mantiene al pie de **Explorar**, debajo del separador.
+En **Explorar**, el nombre y el icono del dispositivo seleccionado usan el color de acento del tema. Los campos de dirección del servidor y de búsqueda permanecen encima de sus listas al desplazarte. **SideCars** se mantiene al pie de la columna, debajo del separador.
 
 En una pestaña vacía, **Explorar** mantiene visibles **Este equipo** y tus servidores guardados. Para vincular uno nuevo, pega su enlace en **Dirección o enlace del servidor**. Selecciona un servidor guardado para cambiar **Pestañas recientes** a ese servidor; si hace falta iniciar sesión o aprobar el dispositivo, los controles aparecen integrados en **Pestañas recientes**. Una vez conectado, vuelve a hacer clic en el servidor activo, elige su botón **Buscar una carpeta** o pulsa `Ctrl+O` para abrir **Ir a una carpeta**, navega y elige **Abrir**.
 
