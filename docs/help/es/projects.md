@@ -23,7 +23,7 @@ La acción para cambiar de pestaña también selecciona una pestaña que espera 
 ## Usar el menú Nueva pestaña {#new-instance-launcher}
 
 Selecciona el pequeño triángulo en la esquina de `+`, mantén pulsado `+` o haz clic derecho sobre él. Con el foco en `+`, usa **Alt+Down**, **Shift+F10** o la tecla Menú.
-Tab permite buscar, las flechas y Enter seleccionan y Escape devuelve el foco a `+`.
+Usa Tab para ir a la búsqueda. Pasa el puntero por una fila o usa las flechas para resaltarla. Enter abre el resultado resaltado o el primero si no hay ninguno resaltado. Escape devuelve el foco a `+`.
 
 Selecciona por su nombre un SideCar en ejecución en el lanzador para abrirlo en una pestaña nueva.
 

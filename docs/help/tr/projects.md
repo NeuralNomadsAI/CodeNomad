@@ -24,7 +24,7 @@ Açık sekmeye geçme eylemi sunucusunu bekleyen sekmeyi de seçer ve başlangı
 ## Yeni sekme menüsünü kullanın {#new-instance-launcher}
 
 `+` düğmesinin köşesindeki küçük üçgeni seçin veya `+` düğmesine uzun basın ya da sağ tıklayın. Klavye odağı oradayken **Alt+Down**, **Shift+F10** veya Menü tuşunu kullanın.
-Tab aramayı açar, oklar ve Enter seçim yapar, Escape odağı `+` düğmesine döndürür.
+Tab ile arama alanına geçin. Bir satırı vurgulamak için işaretçiyi üzerine getirin veya ok tuşlarını kullanın. Enter vurgulanan sonucu, vurgulanan sonuç yoksa ilk sonucu açar. Escape odağı `+` düğmesine döndürür.
 
 Çalışan bir SideCar’ı yeni sekmede açmak için başlatıcıda adını seçin.
 

@@ -165,11 +165,18 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
                 false,
                 trailing,
                 move |s: &mut State, hovered, _| {
-                    if hovered
-                        && s.current_scope(&hover_scope)
-                        && !s.shell.new_instance_launcher.ignore_pointer_hover
-                    {
-                        s.shell.new_instance_launcher.selected_key = Some(hover_key.clone());
+                    if !s.current_scope(&hover_scope) {
+                        return;
+                    }
+                    let menu = &mut s.shell.new_instance_launcher;
+                    if menu.ignore_pointer_hover {
+                        return;
+                    }
+                    if hovered {
+                        menu.selected_key = Some(hover_key.clone());
+                    } else if menu.selected_key.as_ref() == Some(&hover_key) {
+                        menu.selected_key = None;
+                        menu.last_pointer_pos = None;
                     }
                 },
                 move |s: &mut State, pos| {
