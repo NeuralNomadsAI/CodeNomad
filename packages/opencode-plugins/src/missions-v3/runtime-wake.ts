@@ -46,17 +46,18 @@ export class MissionWakeCoordinator {
 
   constructor(private readonly host: MissionWakeHost) {}
 
-  async checkAutonomousParent(parent: MissionDocV3) {
+  async checkAutonomousParent(parent: MissionDocV3, failed?: MissionDocV3) {
     if (parent.status !== "running" || parent.autonomy?.phase !== "children" || this.host.isAborted()) return false
+    const check = () => this.host.autonomy.childChanged(parent.id, failed && { parentRevision: parent.revision, child: failed })
     // A tree reservation may be waiting for this child to return.
     if (deferForTree(this.host.store.projectToken, parent.id, async () => {
-      setImmediate(() => void this.host.autonomy.childChanged(parent.id).catch(() => undefined))
+      setImmediate(() => void check().catch(() => undefined))
     })) return false
     if (lifecycleBusy(this.host.store.projectToken, parent.id)) {
-      void this.host.autonomy.childChanged(parent.id).catch(() => undefined)
+      void check().catch(() => undefined)
       return false
     }
-    return this.host.autonomy.childChanged(parent.id)
+    return check()
   }
 
   /** Let the child mutation return before taking the parent's lifecycle lock.

@@ -544,16 +544,16 @@ export class MissionAutonomy {
       : "Continue the Mission from its current plan. Record task outcomes and finish with tools.mission.report."), proposed, sharedBusyAt, priorBackgroundAt)
   }
 
-  async childChanged(parentID: string) {
+  async childChanged(parentID: string, failure?: { parentRevision: number; child: MissionDocV3 }) {
     return withMissionLifecycleLock(this.store.projectToken, parentID, async () => {
       const doc = await this.store.withReadRetry(2).get(parentID)
       if (doc?.status !== "running" || doc.autonomy?.phase !== "children") return false
-      const resumed = await this.checkChildren(doc)
+      const resumed = await this.checkChildren(doc, false, failure?.parentRevision === doc.revision ? failure.child : undefined)
       return resumed?.status === "running" && resumed.autonomy?.phase === "working"
     })
   }
 
-  private async checkChildren(doc: MissionDocV3, reporting = false): Promise<MissionDocV3 | undefined> {
+  private async checkChildren(doc: MissionDocV3, reporting = false, failed?: MissionDocV3): Promise<MissionDocV3 | undefined> {
     // Recognition rechecks this wait after clearing the opening receipt.
     if (doc.pendingInstruction) return
     if (unconfirmedUsage(this.store.projectToken, doc)) {
@@ -569,7 +569,9 @@ export class MissionAutonomy {
     for (const id of doc.autonomy!.waiting ?? []) {
       const child = await this.store.get(id)
       const node = doc.nodes.find(n => n.kind === "mission" && n.childMissionID === id)
-      if (child?.parentID === doc.id && node && child.sessionID === node.sessionID && await this.canAdvance(doc.id, child, node.status)) continue
+      const absent = failed?.id === id && failed.revision === child?.revision && node?.status === "failed"
+      if (!absent && child?.parentID === doc.id && node && child.sessionID === node.sessionID
+        && await this.canAdvance(doc.id, child, node.status)) continue
       released = true
       break
     }

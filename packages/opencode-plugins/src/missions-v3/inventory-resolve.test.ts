@@ -210,6 +210,27 @@ for (const present of [true, false]) for (const mode of ["normal", "unload", "ed
   })
 }
 
+it("inventory-resolve: published absence releases a wait before the child lock drains", async () => {
+  const { h, create, read } = await setup()
+  try {
+    const parent = await create()
+    const child = await h.callRpc("create", { ...brief, parentID: parent.id, start: false,
+      schedules: [{ ...calendarRule, trigger: { type: "at", at: "in 1 minute" } }] })
+    const wait = await h.callTool("mission_report", { outcome: "progress", summary: "Wait", waitForChildren: true }, parent.sessionID)
+    assert.equal(wait.waitingForChildren, true)
+    const key = [...h.storageData.keys()].find(k => k.endsWith(`/${child.id}`))!
+    const raw = h.storageData.get(key) as any
+    // An inherited countdown must retain its ID even after confirmed absence.
+    h.storageData.set(key, { ...raw, schedules: raw.schedules.map(({ oneShotDueAt: _, ...s }: any) => s) })
+    const id = child.schedules[0].automationID
+    assert.ok(h.automations.delete(id))
+    await runtimeFor(h, child).reconcileStartup({ missionIDs: [child.id] })
+    const after = await read(parent.id)
+    assert.deepEqual([after.nodes[0].status, after.autonomy.phase, after.autonomy.turns], ["failed", "working", 1])
+    assert.equal((await read(child.id)).schedules[0].automationID, id)
+  } finally { await h.dispose() }
+})
+
 it("inventory-resolve: stale budget pause does not re-pause a resumed Mission", async () => {
   const { h, read } = await setup()
   try {

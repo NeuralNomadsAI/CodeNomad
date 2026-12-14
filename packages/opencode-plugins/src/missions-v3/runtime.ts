@@ -320,9 +320,14 @@ export class MissionRuntimeV3 {
     // Both compensation and startup own the child's lifecycle lock. Retire
     // missing due receipts before publishing, even if a sibling can launch.
     let current = child
-    const registered = child.status === "idle" && await this.native.hasFutureLaunch(child, async checked => {
-      current = checked
-    }, true)
+    let registered: boolean | undefined
+    if (child.status === "idle") {
+      await this.native.hasFutureLaunch(child, async (checked, remaining) => {
+        current = checked
+        registered = remaining
+      }, true)
+      if (registered === undefined) return current
+    }
     if (before.status !== current.status || firstLaunchStatus(current)) {
       await this.syncParentNode(current, this.now(), { committed: true, registered, reconcileResult: true })
     }
@@ -345,9 +350,9 @@ export class MissionRuntimeV3 {
     // A scheduled pass can settle at idle without a coordinator report.
     // Release the child lock independently of the parent's lifecycle lock.
     if (parent?.autonomy && child.status !== "running") {
-      // An inline availability check already owns the parent's decision.
-      // Only a deferred check needs to queue another wake after publication.
-      if (!options.inline) await this.wake.checkAutonomousParent(parent)
+      // The publisher can still hold the child's lock. Carry confirmed
+      // absence into this wait instead of consulting the inventory again.
+      if (!options.inline) await this.wake.checkAutonomousParent(parent, status === "failed" ? child : undefined)
     } else if (settled && parent?.goal?.childResult === child.id) {
       void this.wake.wakeParent(parent).catch(() => undefined)
     } else if (parent && (child.status === "paused" || child.status === "stopped")) {
@@ -371,7 +376,10 @@ export class MissionRuntimeV3 {
     if (!parent || !link) return
     const first = beforeFirstPass(child)
     if (first && link.sessionID === child.sessionID
-      && (link.status === change.status || (link.status === "pending" && change.status === "ready"))) return
+      && (link.status === change.status || (link.status === "pending" && change.status === "ready"))) {
+      if (link.status === "failed" && parent.autonomy?.waiting?.includes(child.id)) return parent
+      return
+    }
     const betweenPasses = (child.status === "idle" || child.status === "paused")
       && child.runs.at(-1)?.status !== "running" && change.summary === undefined && !settled
     const updated = await store.update(parent.id, undefined, cur => ({
