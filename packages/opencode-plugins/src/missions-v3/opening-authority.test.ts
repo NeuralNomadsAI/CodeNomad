@@ -1,10 +1,6 @@
 import assert from "node:assert/strict"
 import { it } from "node:test"
 import { DateTime, Effect } from "effect"
-import {
-  datedOpeningProof, decideOpeningIdleAction, decideOpeningIdleOutcome,
-  decideOpeningSignalAction, fencedByOpeningDispatch,
-} from "./opening-tracker"
 import { nextObservation } from "./runtime-locks"
 import { MissionRuntimeV3 } from "./runtime"
 import { missionDocKey } from "./schema"
@@ -35,73 +31,6 @@ async function suspendedOpening(h: MockHarness, now: () => number) {
   Object.assign(h.ctx.session, { prompt, context: () => Effect.succeed([]) })
   return { root, m, sid, store, peer, saved, current, disposePeer: () => controller.abort() }
 }
-
-it("opening authority: pure decisions separate receipt, dated proof, and dispatch event", () => {
-  // Undated receipt without dispatch must still read context; a dispatch event verifies directly.
-  assert.equal(decideOpeningIdleAction({ dispatchAt: undefined, confirmed: false, provedCreated: undefined }), "context")
-  assert.equal(decideOpeningIdleAction({ dispatchAt: 200, confirmed: false, provedCreated: undefined }), "record")
-  assert.equal(decideOpeningIdleAction({ dispatchAt: undefined, confirmed: true, provedCreated: undefined }), "record")
-  assert.equal(decideOpeningIdleAction({ dispatchAt: undefined, confirmed: false, provedCreated: 150 }), "record")
-
-  assert.equal(decideOpeningSignalAction({ dispatchAt: undefined, provedCreated: undefined }), "context")
-  assert.equal(decideOpeningSignalAction({ dispatchAt: 200, provedCreated: undefined }), "verify")
-  assert.equal(decideOpeningSignalAction({ dispatchAt: undefined, provedCreated: 150 }), "verify")
-
-  // Monotonic fence distinguishes a dated proof earlier than dispatch from an undated receipt or later date.
-  assert.equal(datedOpeningProof(undefined, { created: undefined }, { created: 120 }, { created: 180 }), 120)
-  assert.equal(fencedByOpeningDispatch(10, { at: 200, monotonicAt: 20 }, undefined), true)
-  assert.equal(fencedByOpeningDispatch(10, { at: 200, monotonicAt: 20 }, 200), true)
-  assert.equal(fencedByOpeningDispatch(10, { at: 200, monotonicAt: 20 }, 199), false)
-  assert.equal(fencedByOpeningDispatch(20, { at: 200, monotonicAt: 20 }, undefined), false)
-
-  // Replacement dispatch during verifiedOpeningStart fences pre-requeue observations.
-  assert.deepEqual(
-    decideOpeningIdleOutcome({
-      idleAt: 250, idleObserved: 15, sample: { busyAt: 210 },
-      beforeDispatch: { at: 200 },
-      afterDispatch: { at: 200, monotonicAt: 20 },
-      provedCreated: undefined,
-      latestBoundary: 200,
-    }),
-    { kind: "unproved" },
-  )
-
-  // Deletion of the dispatch during verifiedOpeningStart still honors the prior monotonic fence.
-  assert.deepEqual(
-    decideOpeningIdleOutcome({
-      idleAt: 250, idleObserved: 15, sample: { busyAt: 210 },
-      beforeDispatch: { at: 200, monotonicAt: 20 },
-      afterDispatch: undefined,
-      provedCreated: undefined,
-      latestBoundary: 200,
-    }),
-    { kind: "unproved" },
-  )
-
-  // Dated earlier proof survives dispatch replacement and authorizes recording.
-  assert.deepEqual(
-    decideOpeningIdleOutcome({
-      idleAt: 250, idleObserved: 15, sample: { busyAt: 190 },
-      beforeDispatch: { at: 200, monotonicAt: 20 },
-      afterDispatch: { at: 300, monotonicAt: 30 },
-      provedCreated: 180,
-      latestBoundary: 180,
-    }),
-    { kind: "record", start: 190 },
-  )
-
-  // Execution predating a raised boundary after dispatch replacement is rejected.
-  assert.deepEqual(
-    decideOpeningIdleOutcome({
-      idleAt: 350, idleObserved: 35, sample: { busyAt: 250 },
-      beforeDispatch: { at: 200, monotonicAt: 20 },
-      afterDispatch: { at: 300, monotonicAt: 30 },
-      provedCreated: undefined,
-      latestBoundary: 300,
-    }),
-    { kind: "reject" },
-  )
-})
 
 for (const mode of ["post-dispatch", "pre-dispatch"] as const) {
   it(`opening authority: refreshes dispatch after assertCoordinator for non-idle signals (${mode})`, async () => {
@@ -219,8 +148,8 @@ for (const mode of ["joined-post-dispatch", "stale-pre-dispatch"] as const) {
   })
 }
 
-for (const mode of ["fenced-without-proof", "dated-earlier-proof"] as const) {
-  it(`opening authority: handles dispatch replacement during verifiedOpeningStart (${mode})`, async () => {
+for (const mode of ["fenced-without-proof", "deleted-keeps-fence", "dated-earlier-proof"] as const) {
+  it(`opening authority: handles dispatch change during verifiedOpeningStart (${mode})`, async () => {
     let time = Date.now(), freeze = false
     const now = () => (freeze ? time : ++time)
     const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
@@ -234,9 +163,11 @@ for (const mode of ["fenced-without-proof", "dated-earlier-proof"] as const) {
       const createdAt = now()
       const busyAt = now()
       const initialAt = now()
-      const initial: { at: number; created?: number; idle?: boolean } = mode === "dated-earlier-proof"
+      const initial: { at: number; monotonicAt?: number; created?: number; idle?: boolean } = mode === "dated-earlier-proof"
         ? { at: initialAt, created: createdAt }
-        : { at: initialAt }
+        : mode === "deleted-keeps-fence"
+          ? { at: initialAt, monotonicAt: nextObservation() + 1000 }
+          : { at: initialAt }
       let replacement: { at: number; monotonicAt: number; idle?: boolean } | undefined
       openingDispatches.set(messageID, initial)
       h.sessions.get(sid)!.time = {
@@ -247,27 +178,36 @@ for (const mode of ["fenced-without-proof", "dated-earlier-proof"] as const) {
         get: (i: Parameters<typeof get>[0]) => {
           if (i.sessionID !== sid) return get(i)
           Object.assign(h.ctx.session, { get })
-          replacement = {
-            at: mode === "dated-earlier-proof" ? now() : initialAt,
-            monotonicAt: nextObservation(),
+          if (mode === "deleted-keeps-fence") {
+            openingDispatches.delete(messageID)
+          } else {
+            replacement = {
+              at: mode === "dated-earlier-proof" ? now() : initialAt,
+              monotonicAt: nextObservation(),
+            }
+            openingDispatches.set(messageID, replacement)
           }
-          openingDispatches.set(messageID, replacement)
           return get(i)
         },
       })
 
-      if (mode === "fenced-without-proof") freeze = true
+      if (mode !== "dated-earlier-proof") freeze = true
       await peer.handleSessionIdle(sid, 1)
       freeze = false
 
-      assert.ok(replacement !== undefined)
       assert.equal(initial.idle, undefined)
       if (mode === "dated-earlier-proof") {
+        assert.ok(replacement !== undefined)
         assert.ok(current().autonomy.backgroundAt !== undefined)
         assert.equal(replacement.idle, true)
       } else {
+        if (mode === "fenced-without-proof") {
+          assert.ok(replacement !== undefined)
+          assert.equal(replacement.idle, undefined)
+        } else {
+          assert.equal(openingDispatches.has(messageID), false)
+        }
         assert.equal(current().autonomy.backgroundAt, undefined)
-        assert.equal(replacement.idle, undefined)
       }
     } finally {
       disposePeer?.()
