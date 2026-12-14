@@ -80,3 +80,56 @@ test("Rune release builds Windows first, Android second, and uploads every platf
     assert.equal(raw.includes(13), false, `${rel} must use LF line endings`)
   }
 })
+
+test("manual prereleases default to fast builds while scheduled nightlies and stable releases keep full dist profiles", () => {
+  const devRelease = workflow("dev-release.yml")
+  assert.equal(devRelease.on.workflow_dispatch.inputs.fast_build.default, true)
+  assert.equal(devRelease.on.workflow_dispatch.inputs.fast_build.type, "boolean")
+  assert.equal(
+    devRelease.jobs.prerelease.with.fast_build,
+    "${{ github.event_name == 'workflow_dispatch' && inputs.fast_build == true }}",
+  )
+
+  const reusable = workflow("reusable-release.yml")
+  assert.equal(reusable.on.workflow_call.inputs.fast_build.default, false)
+  assert.equal(
+    reusable.jobs["rune-release"].with.fast_build,
+    "${{ inputs.prerelease && inputs.fast_build }}",
+  )
+
+  const runeRelease = workflow("reusable-rune-release.yml")
+  assert.equal(runeRelease.on.workflow_call.inputs.fast_build.default, false)
+  const expectedExpr = "${{ inputs.channel != 'stable' && inputs.fast_build == true }}"
+
+  const webStep = runeRelease.jobs["build-rune-web"].steps.find((s) => s.id === "bundle")
+  assert.equal(webStep.env.FAST_BUILD, expectedExpr)
+  assert.match(webStep.run, /CARGO_PROFILE_WASM_DIST_LTO=off/)
+  assert.match(webStep.run, /CARGO_PROFILE_WASM_DIST_CODEGEN_UNITS=16/)
+
+  const winJob = runeRelease.jobs["build-rune-windows"]
+  assert.equal(winJob.env.FAST_BUILD, expectedExpr)
+  const winBuild = winJob.steps.find((s) => /Build codenomad-rs and codenomad-rune/.test(s.name))
+  assert.match(winBuild.run, /\$env:FAST_BUILD -eq 'true'/)
+  assert.match(winBuild.run, /\$env:CARGO_PROFILE_DIST_LTO = "off"/)
+  assert.match(winBuild.run, /\$env:CARGO_PROFILE_DIST_CODEGEN_UNITS = "16"/)
+  assert.match(winBuild.run, /\$env:FAST_BUILD -ne 'true'.*windows-dist\.toml/)
+  const winPkg = winJob.steps.find((s) => s.id === "package")
+  assert.match(winPkg.run, /\$env:CARGO_PROFILE_DIST_LTO = "off"/)
+  assert.match(winPkg.run, /\$env:CARGO_PROFILE_DIST_CODEGEN_UNITS = "16"/)
+
+  for (const id of [
+    "build-rune-macos-arm64",
+    "build-rune-macos-x64",
+    "build-rune-linux-x64",
+    "build-rune-linux-arm64",
+    "build-rune-ios",
+    "build-rune-android",
+  ]) {
+    const step = runeRelease.jobs[id].steps.find((s) => s.run && s.run.includes("--profile dist"))
+    assert.ok(step, id)
+    assert.equal(step.env.FAST_BUILD, expectedExpr, id)
+    assert.match(step.run, /if \[\[ "\$FAST_BUILD" == true \]\]; then/, id)
+    assert.match(step.run, /CARGO_PROFILE_DIST_LTO=off/, id)
+    assert.match(step.run, /CARGO_PROFILE_DIST_CODEGEN_UNITS=16/, id)
+  }
+})

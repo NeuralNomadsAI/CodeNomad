@@ -11,6 +11,11 @@ on:
         required: false
         default: false
         type: boolean
+      fast_build:
+        description: "Disable LTO, use 16 codegen units, and skip the size-tuned Windows profile for a faster manual prerelease"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   actions: read
@@ -121,5 +126,6 @@ jobs:
       ref: ${{ needs.gate.outputs.dev_sha }}
       version_suffix: ${{ needs.gate.outputs.version_suffix }}
       prerelease: true
+      fast_build: ${{ github.event_name == 'workflow_dispatch' && inputs.fast_build == true }}
       windows_signing_policy: ${{ inputs.signpath_test_signing && 'test-signing' || '' }}
     secrets: inherit
