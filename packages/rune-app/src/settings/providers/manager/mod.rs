@@ -6,8 +6,6 @@ mod poll;
 mod view;
 
 use crate::{backend::Backend, settings::ExternalLink, strings::t};
-#[cfg(test)]
-use codenomad_client::bounded;
 use codenomad_client::{
     Receiver, Sender,
     settings::provider_auth::{
@@ -24,10 +22,6 @@ use std::{
 pub(super) use view::{unique_labels, unique_labels_stable};
 
 const POLL_INTERVAL_S: f64 = 1.0;
-#[cfg(test)]
-pub(super) const SEARCH_INPUT_MODE: rune::InputMode = rune::InputMode::Search;
-#[cfg(test)]
-pub(super) const SEARCH_AUTOFILL: rune::Autofill = rune::Autofill::Off;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PickerId {
@@ -450,15 +444,6 @@ impl Manager {
     #[cfg(test)]
     pub(super) fn poll_flight_active(&self) -> bool {
         self.poll_flight.is_some()
-    }
-
-    #[cfg(test)]
-    pub(super) fn set_loading_for_test(&mut self, loading: bool) {
-        self.flight = loading.then(|| {
-            let (cancel, _) = bounded(1);
-            let (_, rx) = bounded(1);
-            (cancel, rx)
-        });
     }
 
     #[cfg(test)]
