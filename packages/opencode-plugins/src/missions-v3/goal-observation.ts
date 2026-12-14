@@ -19,13 +19,10 @@ export function observedPass(doc: MissionDocV3) {
   if (active) return active
   const latest = lastAdmittedRun(doc)
   if (!latest || latest.id === doc.reportedRunID || !command(doc, latest)) return latest
-  // A command cannot own a Goal. A coordinator admitted in the same millisecond
-  // still owns its observations even when the command appended its receipt last.
-  for (let i = doc.runs.length - 1; i >= 0; i--) {
-    const run = doc.runs[i]!
-    if (run.startedAt === latest.startedAt && run.status !== "skipped" && !command(doc, run)) return run
-  }
-  return latest
+  // A concurrent command cannot own a Goal. A command admitted after
+  // the coordinator closed still fences that coordinator's observations.
+  const coordinator = lastAdmittedRun({ ...doc, runs: doc.runs.filter(run => !command(doc, run)) })
+  return coordinator && latest.startedAt <= (coordinator.endedAt ?? coordinator.startedAt) ? coordinator : latest
 }
 
 export function observedPassID(doc: MissionDocV3) {
@@ -194,7 +191,7 @@ export function confirmsCreation(doc: MissionDocV3, event: Goal.State) {
 /** Dispatch and native activation are distinct. Neither completion nor
  * clearing moves this boundary forward, and delayed events cannot lower it. */
 export function executionStart(mission: MissionDocV3) {
-  return Math.max(activeRun(mission)?.startedAt ?? 0,
+  return Math.max(observedPass(mission)?.startedAt ?? 0,
     mission.goal?.dispatchedAt ?? 0, mission.goal?.activatedAt ?? 0)
 }
 

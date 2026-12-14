@@ -34,6 +34,7 @@ it("a late command result neither steals the coordinator's signal nor admits an 
     }
     await withGoalControl(store, mixed, async () => {
       deferCoordinatorSignal(store.projectToken, closed, null, async () => { received.push("closed") })
+      signal(closed, "stale after close", run.startedAt - 1)
     })
     assert.deepEqual(received, ["current", "closed"])
     const at = run.startedAt
@@ -45,5 +46,10 @@ it("a late command result neither steals the coordinator's signal nor admits an 
     assert.equal(observedPassID(tied), run.id)
     assert.equal(confirmsCreation(tied, { ...event, updatedAt: at + 1 }), true)
     assert.equal(confirmsCreation(tied, { ...event, updatedAt: at + 3 }), false)
+    const withCommand = (startedAt: number) => ({
+      ...tied, runs: [closed.runs[0]!, { ...tied.runs[1]!, startedAt }],
+    })
+    assert.equal(observedPassID(withCommand(at + 1)), run.id)
+    assert.equal(observedPassID(withCommand(at + 3)), command.id)
   } finally { await h.dispose() }
 })
