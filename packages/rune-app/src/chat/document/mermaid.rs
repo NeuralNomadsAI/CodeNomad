@@ -23,16 +23,17 @@ pub(super) fn frame(
     copy: El,
 ) -> El {
     let dark = layout::dark();
+    let body_key = format!("{key}-diagram-body");
     let diagram = if matches!(state, Fence::Incomplete) || source_only {
         None
     } else if source.encode_utf16().take(50_001).count() > 50_000 {
         Some(Err(document_reader::MermaidFallback::Failed))
     } else if let Fence::Streaming { line_ended } = state {
         Some(document_reader::streaming_mermaid(
-            dark, source, &key, line_ended,
+            dark, source, &body_key, line_ended,
         ))
     } else {
-        Some(document_reader::mermaid(dark, source))
+        Some(document_reader::mermaid(dark, source, &body_key))
     };
     let preview = matches!(diagram, Some(Ok(_)));
     let mut actions = Vec::new();
@@ -65,7 +66,7 @@ pub(super) fn frame(
             .children(failed.then(|| text(t("markdown.mermaid.failed"))))
             .child(card)
     };
-    transcript::code_block_frame(Some("mermaid"), actions, body).key(key)
+    transcript::code_block_frame(Some("mermaid"), actions, body.key(body_key)).key(key)
 }
 
 #[cfg(test)]
