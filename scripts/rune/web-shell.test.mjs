@@ -29,3 +29,25 @@ test('web boot theme uses both generated appearances and refuses CSS injection',
   invalid.strings.light['surface-canvas'] = 'red;}body{display:none'
   assert.throws(() => themeCss(invalid), /Unsafe CSS token/)
 })
+test('web theme CSS stays in exact sync with web-shell.css', async () => {
+  const [themeRaw, shellCss] = await Promise.all([
+    readFile(new URL('../../crates/rune-theme-codenomad/assets/theme.json', import.meta.url), 'utf8'),
+    readFile(new URL('../../crates/rune-theme-codenomad/assets/web-shell.css', import.meta.url), 'utf8'),
+  ])
+  const theme = JSON.parse(themeRaw)
+  const css = themeCss(theme)
+  const used = new Set([...shellCss.matchAll(/var\((--[a-zA-Z0-9_-]+)\)/g)].map(match => match[1]))
+  const [rootBlock, darkBlock] = css.trim().split('\n')
+  const definedIn = block => [...block.matchAll(/(--[a-zA-Z0-9_-]+):/g)].map(match => match[1])
+  const rootDefined = definedIn(rootBlock)
+  const darkDefined = definedIn(darkBlock)
+  const defined = new Set([...rootDefined, ...darkDefined])
+
+  assert.deepEqual([...defined].sort(), [...used].sort())
+  assert.deepEqual([...rootDefined].sort(), [...used].sort())
+  assert.deepEqual(
+    [...darkDefined].sort(),
+    Object.keys(theme.strings.dark).map(key => `--${key}`).sort(),
+  )
+  assert(!defined.has('--font-family-mono'))
+})

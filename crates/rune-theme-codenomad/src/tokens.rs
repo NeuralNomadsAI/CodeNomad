@@ -107,8 +107,10 @@ impl Tokens {
         )
     }
     pub fn string(&self, name: &str) -> &'static str {
-        document()["strings"][self.mode()][name]
+        let strings = &document()["strings"];
+        strings[self.mode()][name]
             .as_str()
+            .or_else(|| strings["shared"][name].as_str())
             .unwrap_or_else(|| panic!("No generated CSS token {name}"))
     }
     pub fn metric(&self, component: &str, property: &str) -> Dimension {
@@ -227,5 +229,35 @@ impl Tokens {
                 .parse()
                 .expect("CSS duration")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strings_resolve_mode_overrides_and_shared_tokens() {
+        let strings = &document()["strings"];
+        for dark in [false, true] {
+            let t = tokens(dark);
+            for section in [t.mode(), "shared"] {
+                for key in strings[section].as_object().unwrap().keys() {
+                    assert!(!t.string(key).is_empty(), "empty string token {key}");
+                }
+            }
+        }
+        assert_eq!(
+            tokens(false).string("font-family-sans"),
+            tokens(true).string("font-family-sans")
+        );
+        assert_eq!(
+            tokens(false).string("font-family-mono"),
+            tokens(true).string("font-family-mono")
+        );
+        assert_ne!(
+            tokens(false).string("surface-canvas"),
+            tokens(true).string("surface-canvas")
+        );
     }
 }
