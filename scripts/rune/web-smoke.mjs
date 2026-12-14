@@ -933,7 +933,10 @@ try {
         assert(canvas.width <= width + 1 && canvas.height <= height + 1, 'Canvas must follow the supplied viewport')
         const snapshot = await page.locator('body').ariaSnapshot()
         if(values.connected)assert(snapshot.includes('Existing answer'),'The mirror must include the last reply')
-        else assert(snapshot.includes(messages['rune.latest']), 'Latest control must appear in the real accessibility mirror')
+        else {
+          assert(snapshot.includes(messages['rune.latest']), 'Latest control must appear in the real accessibility mirror')
+          assert(snapshot.includes('Synthetic message 9998'), 'Synthetic transcript content must appear in the real accessibility mirror')
+        }
         await writePrivateFile(path.join(out, `${name}-${colorScheme}.aria.yml`), snapshot, outputRootReal)
         if(!values.connected)await page.waitForLoadState('networkidle', {timeout: 30_000})
         const png = await page.screenshot({scale:'css'})

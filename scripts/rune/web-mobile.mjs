@@ -258,10 +258,20 @@ export async function mobileInteraction(page, labels, imagePage, theme) {
   async function glyphMatch(baseline, reference, candidate, startX=0, align=0){
     return imagePage.evaluate(async ([baseline,reference,candidate,startX,align])=>{
       const [a,b,c]=await globalThis.__codenomadReadPngs([baseline,reference,candidate])
+      const counts=new Map()
+      let bgKey=0,bgCount=0
+      for(let i=0;i<b.pixels.length;i+=4){
+        const key=(b.pixels[i]<<16)|(b.pixels[i+1]<<8)|b.pixels[i+2]
+        const n=(counts.get(key)??0)+1
+        counts.set(key,n)
+        if(n>bgCount){bgCount=n;bgKey=key}
+      }
+      const bg=[(bgKey>>16)&255,(bgKey>>8)&255,bgKey&255]
       const glyphs=[]
       for(let i=0;i<a.pixels.length;i+=4){
         const x=i/4%a.width,y=Math.floor(i/4/a.width)
         if(x<startX)continue
+        if(![0,1,2].some(k=>Math.abs(b.pixels[i+k]-bg[k])>28))continue
         if(![0,1,2].some(k=>Math.abs(a.pixels[i+k]-b.pixels[i+k])>28))continue
         glyphs.push({i,x,y})
       }
@@ -272,6 +282,7 @@ export async function mobileInteraction(page, labels, imagePage, theme) {
           if(x+dx<0||x+dx>=c.width||y+dy<0||y+dy>=c.height)continue
           const at=((y+dy)*c.width+x+dx)*4
           if(![0,1,2].every(k=>Math.abs(c.pixels[at+k]-b.pixels[i+k])<=36)||
+             ![0,1,2].some(k=>Math.abs(c.pixels[at+k]-bg[k])>20)||
              ![0,1,2].some(k=>Math.abs(c.pixels[at+k]-a.pixels[i+k])>20))continue
           minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y)
           matched++
