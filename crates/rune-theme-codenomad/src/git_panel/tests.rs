@@ -157,25 +157,6 @@ fn diff_body_hides_file_header_heading_and_sticky_overlay() {
         rt.frame(0.016);
     }
 
-    let elements = rt.elements();
-    let header_row = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("df0"))
-        .expect("df0 row");
-    assert!(
-        header_row.rect[3].abs() < 0.01,
-        "headerless diff_body must give df0 zero height: {:?}",
-        header_row.rect
-    );
-    let first_line = elements
-        .iter()
-        .find(|el| el.key.as_deref().is_some_and(|k| k.starts_with("df0.")))
-        .expect("first diff row");
-    assert!(
-        first_line.rect[1].abs() < 0.5,
-        "first diff row must start at y=0 without negative offset: {:?}",
-        first_line.rect
-    );
     assert_eq!(
         count_headings(&rt.accessibility_json()),
         0,

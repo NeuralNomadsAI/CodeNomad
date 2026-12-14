@@ -211,3 +211,132 @@ fn icon_label_action_maps_stop_to_stop_square_not_info() {
     );
     assert_ne!(actions::icon_label_glyph("stop").name, icons::INFO.name);
 }
+
+#[test]
+fn setting_row_checkbox_toggles_by_click_space_and_enter_and_ignores_disabled() {
+    #[derive(Default)]
+    struct ToggleState {
+        toggled: usize,
+        disabled_toggled: usize,
+    }
+    let mut rt = rune::Runtime::new(
+        ToggleState::default(),
+        |s, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .w(380.0)
+                    .child(
+                        crate::selection_controls::Checkbox::setting_row(
+                            "Enabled setting",
+                            s.toggled % 2 == 0,
+                        )
+                        .on_toggle(|s: &mut ToggleState| s.toggled += 1)
+                        .build()
+                        .key("enabled-check"),
+                    )
+                    .child(
+                        crate::selection_controls::Checkbox::setting_row("Disabled setting", false)
+                            .disabled(true)
+                            .on_toggle(|s: &mut ToggleState| s.disabled_toggled += 1)
+                            .build()
+                            .key("disabled-check"),
+                    )
+            })
+        },
+        (380.0, 200.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(rt.accessibility_json().to_string().contains("\"checked\""));
+
+    let (x, y) = rt.find("enabled-check").expect("enabled-check");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert_eq!(rt.state.toggled, 1);
+
+    rt.update(|_, tx| tx.focus("enabled-check", true));
+    rt.frame(0.02);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text(" ".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert_eq!(rt.state.toggled, 2);
+
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert_eq!(rt.state.toggled, 3);
+
+    let (dx, dy) = rt.find("disabled-check").expect("disabled-check");
+    rt.pointer_down(dx, dy);
+    rt.pointer_up(dx, dy);
+    rt.frame(0.02);
+    assert_eq!(rt.state.disabled_toggled, 0);
+}
+
+#[test]
+fn remote_address_disclosure_toggles_by_click_and_enter() {
+    let mut rt = rune::Runtime::new(
+        false,
+        |expanded, cx| {
+            layout::render(cx, |_| {
+                remote_address_disclosure_toggle(
+                    "other-addrs",
+                    "Other addresses (3)",
+                    *expanded,
+                    |s: &mut bool| *s = !*s,
+                )
+            })
+        },
+        (400.0, 120.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(!rt.state);
+    rt.click("other-addrs");
+    rt.frame(0.0);
+    assert!(rt.state);
+    rt.update(|_, tx| tx.focus("other-addrs", true));
+    rt.frame(0.0);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.0);
+    assert!(!rt.state);
+}
+
+#[test]
+fn auth_dialog_close_button_invokes_on_dismiss() {
+    #[derive(Default)]
+    struct Dismissed(bool);
+    let mut rt = rune::Runtime::new(
+        Dismissed::default(),
+        |_, cx| {
+            layout::render(cx, |_| {
+                authentication_dialog_with_dismiss(
+                    "Sign in",
+                    Some("https://home.example.test"),
+                    [el().h(80.0).w_full()],
+                    None,
+                    [primary_action("Sign in", false, |_: &mut Dismissed| {})],
+                    Some(|s: &mut Dismissed| s.0 = true),
+                )
+            })
+        },
+        (360.0, 420.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let (x, y) = rt
+        .find("direct-recovery-close")
+        .expect("direct-recovery-close header button");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(rt.state.0, "header close button must invoke on_dismiss");
+}

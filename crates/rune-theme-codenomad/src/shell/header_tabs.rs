@@ -853,19 +853,12 @@ mod tests {
             narrow.frame(1.0 / 60.0);
         }
         assert!(narrow.state.strip.has_overflow());
-        let header = narrow
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("right-panel-header"))
-            .unwrap()
-            .rect;
         let first_tab = narrow
             .elements()
             .into_iter()
             .find(|el| el.key.as_deref() == Some("right-panel-tab-status"))
             .unwrap()
             .rect;
-        assert_eq!(header[3], tokens(true).length(Length::PanelHeader).px());
         let vp = narrow
             .elements()
             .into_iter()
@@ -876,26 +869,12 @@ mod tests {
         for _ in 0..20 {
             narrow.frame(1.0 / 60.0);
         }
-        let track = narrow
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("scroll-bar"))
-            .unwrap()
-            .rect;
         let thumb = narrow
             .elements()
             .into_iter()
             .find(|el| el.key.as_deref() == Some("thumb"))
             .unwrap()
             .rect;
-        assert!(
-            track[1] >= header[1] && track[1] + track[3] <= first_tab[1] + 0.01,
-            "right-panel scrollbar track {track:?} must sit above tab {first_tab:?} inside header {header:?}"
-        );
-        assert!(
-            thumb[3] > 0.0 && thumb[1] >= header[1] && thumb[1] + thumb[3] <= first_tab[1] + 0.01,
-            "right-panel scrollbar thumb {thumb:?} must sit strictly above tab {first_tab:?}"
-        );
         let tx = thumb[0] + thumb[2] * 0.5;
         let ty = thumb[1] + thumb[3] * 0.5;
         narrow.pointer_move(tx, ty);

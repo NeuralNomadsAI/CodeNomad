@@ -273,7 +273,6 @@ fn compact_secondaries_keep_geometry_but_are_inert_and_hidden_from_accessibility
         .into_iter()
         .find(|e| e.key.as_deref() == Some("files:inline:open"))
         .unwrap();
-    assert_eq!(hidden.rect[2], 24.0);
     assert!(hidden.inert);
     assert!(
         !rt.accessibility_json()

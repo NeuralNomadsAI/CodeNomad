@@ -231,3 +231,107 @@ fn direction_and_words_follow_the_catalogue() {
         );
     }
 }
+
+#[test]
+fn touch_bar_actions_dispatch_separately() {
+    fn phone(s: &App, cx: &mut Cx<App>) -> El {
+        layout::render(cx, |_| {
+            let actions = [
+                ("settings", BarAction::Settings),
+                ("chat", BarAction::Conversation),
+            ]
+            .map(|(key, action)| {
+                action
+                    .button(true, key, move |s: &mut App| s.closed.push(key.into()))
+                    .key(key)
+            });
+            let bell =
+                crate::shell::notices::bell("bell", None, false, true, false, |s: &mut App, _| {
+                    s.closed.push("bell".into())
+                });
+            strip_view(s, true, actions.into_iter().chain([bell]))
+        })
+    }
+    let mut rt = rune::Runtime::new(
+        App {
+            active: "a".into(),
+            closed: vec![],
+            new: 0,
+            locale: "fr",
+        },
+        phone,
+        (390.0, 844.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    for key in [
+        "project-tabs-new",
+        "settings",
+        "chat",
+        crate::shell::notices::ANCHOR,
+    ] {
+        let point = rt.find(key).unwrap();
+        tap(&mut rt, point);
+    }
+    assert_eq!(rt.state.new, 1);
+    assert_eq!(rt.state.closed, ["settings", "chat", "bell"]);
+}
+
+#[test]
+fn bar_actions_activate_by_pointer_and_enter() {
+    fn render_bar(s: &App, cx: &mut Cx<App>) -> El {
+        catalogue::with_locale(s.locale, || {
+            layout::render(cx, |_| {
+                let settings_label = catalogue::message(s.locale, "settings.title").unwrap();
+                let bell_label = catalogue::message(s.locale, "toastHistory.title").unwrap();
+                let remote_label =
+                    catalogue::message(s.locale, "instanceTabs.remote.ariaLabel").unwrap();
+                let remote_help =
+                    catalogue::message(s.locale, "instanceTabs.remote.title").unwrap();
+                let settings = BarAction::Settings
+                    .button(false, settings_label, |s: &mut App| {
+                        s.closed.push("settings".into());
+                    })
+                    .key("open-preferences");
+                let bell = crate::shell::notices::bell(
+                    bell_label,
+                    None,
+                    s.closed.iter().any(|k| k == "bell"),
+                    false,
+                    false,
+                    |s: &mut App, _| s.closed.push("bell".into()),
+                );
+                let remote = BarAction::Remote
+                    .button_tx(false, remote_label, remote_help, |s: &mut App, _| {
+                        s.closed.push("remote".into())
+                    })
+                    .key("open-remote-control");
+                strip_view(s, false, [settings, bell, remote])
+            })
+        })
+    }
+    let mut rt = rune::Runtime::new(
+        App {
+            active: "a".into(),
+            closed: vec![],
+            new: 0,
+            locale: "en",
+        },
+        render_bar,
+        (900.0, 120.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let settings_pt = rt.find("open-preferences").unwrap();
+    tap(&mut rt, settings_pt);
+    let bell_pt = rt.find(crate::shell::notices::ANCHOR).unwrap();
+    tap(&mut rt, bell_pt);
+    rt.update(|_, tx| tx.focus("open-remote-control", true));
+    rt.frame(1.0 / 60.0);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.closed, ["settings", "bell", "remote"]);
+}
