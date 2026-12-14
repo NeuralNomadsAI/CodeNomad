@@ -1,10 +1,12 @@
 //! Per-lane FIFO queues, memory/job backpressure budget and placement-change ingress tracking.
 use std::{
     collections::{HashMap, VecDeque},
+    future::poll_fn,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
+    task::Poll,
     time::{Duration, Instant},
 };
 
@@ -210,6 +212,24 @@ impl Lanes {
         tokio::spawn(self.clone().drain(app.clone(), routes.clone(), key));
         true
     }
+
+    pub(super) async fn run_before_deadline(&self, received_at: Instant, work: impl Future<Output = ()>) -> bool {
+        let deadline = tokio::time::Instant::from_std(received_at) + ROUTING_TIMEOUT;
+        let mut timed = std::pin::pin!(tokio::time::timeout_at(deadline, work));
+        // Timeout polls work first. Fence every resume, including a wake with both sides ready.
+        let completed = poll_fn(|cx| {
+            if tokio::time::Instant::now() >= deadline {
+                return Poll::Ready(false);
+            }
+            timed.as_mut().poll(cx).map(|result| result.is_ok())
+        })
+        .await;
+        if !completed {
+            self.failed.cancel();
+        }
+        completed
+    }
+
     async fn drain(self: Arc<Self>, app: Shared, routes: Arc<Routes>, key: String) {
         loop {
             let job = {
@@ -220,7 +240,6 @@ impl Lanes {
                 };
                 job
             };
-            let timeout = ROUTING_TIMEOUT.saturating_sub(job.received_at.elapsed());
             let received_at = job.received_at;
             let trace = crate::bench::fixture_route_tracing().then(|| {
                 let (stage, kind, located) = job.work.trace_label();
@@ -232,7 +251,7 @@ impl Lanes {
                     self.jobs.fetch_sub(1, Relaxed);
                     return;
                 }
-                done = tokio::time::timeout(timeout, async {
+                done = self.run_before_deadline(received_at, async {
                     match job.work {
                         JobWork::Route { lane_key, event, raw_event, endpoint, received, generation, app_generation } => {
                             route_with_raw(
@@ -283,7 +302,7 @@ impl Lanes {
                 }) => done,
             };
             self.jobs.fetch_sub(1, Relaxed);
-            if done.is_err() {
+            if !done {
                 if let Some((started, event)) = trace {
                     crate::bench::route_trace(format_args!(
                         "lane-failure timeout lane={:?} event={event:?} queued_ms={} running_ms={}",
@@ -292,7 +311,7 @@ impl Lanes {
                         started.elapsed().as_millis()
                     ));
                 }
-                return self.failed.cancel();
+                return;
             }
         }
     }

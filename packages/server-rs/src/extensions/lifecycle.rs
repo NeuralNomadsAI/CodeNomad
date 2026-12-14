@@ -13,11 +13,14 @@
 //! (`memory: true`), and desktop automation (`automation: true`); rewritten
 //! only when they change and otherwise renewed every two seconds.
 
-use crate::{App, Shared, extensions::provision, extensions::readiness::Owner};
+use crate::{
+    App, Shared,
+    extensions::{artifact, provision, readiness::Owner},
+};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
-    fs,
+    fs, io,
     sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
@@ -288,7 +291,7 @@ async fn connection_at(
         Ok(paths) => {
             let known = STATE.lock().unwrap().installations.iter().position(|i| i.paths.config == paths.config);
             match known {
-                Some(index) => Ok((index, false)),
+                Some(index) => renew_installation(index).await.map(|()| (index, false)),
                 None => {
                     if endpoint.is_some_and(|ep| !app.native.current(ep))
                         || stop.is_some_and(CancellationToken::is_cancelled)
@@ -452,26 +455,64 @@ async fn connection_at(
     write_status(snapshot).await;
 }
 
+/// Recover a missing lease at the same name so the readiness owner stays bound to it.
+fn renew_lease(installed: &provision::Installed, written: &str) -> io::Result<()> {
+    installed.check_presence(true)?;
+    let lease = &installed.lease;
+    crate::bench::checked_fixture_path(lease)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    match opts.open(lease) {
+        Ok(file) if artifact::names(&file, lease) => file.set_modified(std::time::SystemTime::now()),
+        Ok(_) => Err(io::Error::other("Invalid plugin lease")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if fs::symlink_metadata(lease).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+                artifact::write_replacing(lease, written.as_bytes())
+            } else {
+                Err(e)
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Reconnect can precede the next heartbeat. Restore the retained leases before
+/// advertising readiness, serialized with content rewrites and shutdown.
+async fn renew_installation(index: usize) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let _io = LEASE_IO.write().unwrap();
+        let leases: Vec<_> = {
+            let state = STATE.lock().unwrap();
+            let installation =
+                state.installations.get(index).filter(|_| state.active).ok_or("Plugin lifecycle stopping")?;
+            installation.features.iter().cloned().zip(installation.written.iter().cloned()).collect()
+        };
+        for (installed, written) in leases {
+            renew_lease(&installed, &written).map_err(|e| format!("Failed to renew plugin lease: {e}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// `DesktopPluginLifecycle.sync`: compute desired lease content and rewrite/renew off-thread
 /// with non-blocking POSIX opens so a replaced FIFO on `config.yaml` or a lease file can never
 /// stall the Tokio thread or worker pool.
 async fn sync(app: &Shared, renew: bool) {
-    let plan: Vec<(usize, usize, &'static str, std::path::PathBuf, String, bool, bool)> = {
+    let plan = {
         let state = STATE.lock().unwrap();
         let mut jobs = Vec::new();
         for (inst_idx, installation) in state.installations.iter().enumerate() {
             let check_ready_window = installation.since.elapsed() <= READY_WAIT;
             for (feat_idx, feature) in installation.features.iter().enumerate() {
                 let check_ready = check_ready_window && !installation.ready[feat_idx];
-                jobs.push((
-                    inst_idx,
-                    feat_idx,
-                    feature.feature,
-                    feature.lease.clone(),
-                    installation.written[feat_idx].clone(),
-                    renew,
-                    check_ready,
-                ));
+                jobs.push((inst_idx, feat_idx, feature.clone(), installation.written[feat_idx].clone(), check_ready));
             }
         }
         jobs
@@ -482,10 +523,11 @@ async fn sync(app: &Shared, renew: bool) {
     let sync_app = app.clone();
     let results = tokio::task::spawn_blocking(move || {
         let mut out = Vec::with_capacity(plan.len());
-        for (inst_idx, feat_idx, feature_name, lease, prev_written, do_renew, check_ready) in plan {
-            let wanted = content(&sync_app, feature_name);
+        for (inst_idx, feat_idx, installed, prev_written, check_ready) in plan {
+            let lease = &installed.lease;
+            let wanted = content(&sync_app, installed.feature);
             let rewrite = (wanted != prev_written).then_some(wanted);
-            if rewrite.is_none() && !do_renew && !check_ready {
+            if rewrite.is_none() && !renew && !check_ready {
                 continue;
             }
             let written = {
@@ -493,36 +535,27 @@ async fn sync(app: &Shared, renew: bool) {
                 let still_registered = {
                     let state = STATE.lock().unwrap();
                     state.active
-                        && state.installations.iter().any(|inst| inst.features.iter().any(|f| f.lease == lease))
+                        && state.installations.iter().any(|inst| inst.features.iter().any(|f| &f.lease == lease))
                 };
                 if !still_registered {
                     continue;
                 }
                 if let Some(wanted) = rewrite {
-                    crate::extensions::artifact::write_replacing(&lease, wanted.as_bytes()).is_ok().then_some(wanted)
+                    installed
+                        .check_presence(true)
+                        .and_then(|()| artifact::write_replacing(lease, wanted.as_bytes()))
+                        .is_ok()
+                        .then_some(wanted)
                 } else {
-                    if do_renew {
-                        let now = std::time::SystemTime::now();
-                        let mut opts = fs::OpenOptions::new();
-                        opts.write(true);
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::OpenOptionsExt;
-                            opts.custom_flags(libc::O_NONBLOCK);
-                        }
-                        // The reference ignores a failed renewal; the lease simply expires.
-                        if let Ok(file) = opts.open(&lease)
-                            && file.metadata().is_ok_and(|meta| meta.is_file())
-                        {
-                            let _ = file.set_modified(now);
-                        }
+                    if renew {
+                        let _ = renew_lease(&installed, &prev_written);
                     }
                     None
                 }
             };
-            let became_ready = check_ready && provision::ready_marker(&lease).exists();
+            let became_ready = check_ready && provision::ready_marker(lease).exists();
             if written.is_some() || became_ready {
-                out.push((inst_idx, feat_idx, lease, written, became_ready));
+                out.push((inst_idx, feat_idx, installed.lease, written, became_ready));
             }
         }
         out

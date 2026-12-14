@@ -782,6 +782,31 @@ pub fn destination(file: &Path) -> io::Result<PathBuf> {
     }
 }
 
+/// Lock a stable sibling of the resolved target: publishing a new YAML file replaces its inode.
+pub(super) fn lock_for_write(file: &Path) -> io::Result<fs::File> {
+    let path = destination(file)?.with_added_extension("lock");
+    let path = crate::bench::checked_fixture_path(&path)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let lock = options.open(path)?;
+    // Synchronous handlers can absorb a short overlapping commit, never a suspended writer.
+    let deadline = Instant::now() + Duration::from_millis(250);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 type Yaml = serde_norway::Value;
 
 /// `value` as YAML whose mappings keep the key order of `template` (the document on disk), new keys

@@ -361,6 +361,17 @@ impl<'a> Scanner<'a> {
     }
 }
 
+/// The first non-trivia token at or after `offset`.
+pub(super) fn next_token(text: &[u16], offset: i64) -> (Kind, i64) {
+    let mut s = Scanner::new(text);
+    s.set_position(offset.max(0) as usize);
+    let mut kind = s.scan();
+    while kind.trivia() {
+        kind = s.scan();
+    }
+    (kind, s.offset() as i64)
+}
+
 pub use crate::subagent_depth::jsonc_value::{J, quote, stringify};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

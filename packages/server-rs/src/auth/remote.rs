@@ -45,6 +45,7 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("GET",r"^/api/workspaces/[^/]+/missions/[^/]+/admission$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/creation/[A-Za-z0-9_-]+$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/calendars$"),
+    ("POST",r"^/api/workspaces/[^/]+/missions/calendars/[A-Za-z0-9_-]{3,100}/(?:pause|resume)$"),
     ("POST",r"^/api/workspaces/[^/]+/missions(?:/v3(?:/msn_[a-z0-9_-]+/control)?|/panel-page|/msn_[a-z0-9_-]+/(?:control|recover))?$"),
     ("GET PUT DELETE",r"^/api/storage/instances/[^/]+$"),
     ("PATCH",r"^/api/storage/(?:state/ui|config/[^/]+)$"),
@@ -711,6 +712,27 @@ mod tests {
         assert!(admitted("PATCH", "/api/workspaces/ws-1/missions/v3/msn_abc123"));
         assert!(admitted("DELETE", "/api/workspaces/ws-1/missions/v3/msn_abc123"));
         assert!(admitted("POST", "/api/workspaces/ws-1/missions/v3/msn_abc123/control"));
+    }
+
+    #[test]
+    fn remote_catalog_limits_mission_calendar_controls_to_pause_and_resume_posts() {
+        let calendars = "/api/workspaces/ws-1/missions/calendars";
+        for id in ["cal_Ab-12", "msn_abc123", "a-b", &"x".repeat(100)] {
+            for action in ["pause", "resume"] {
+                let path = format!("{calendars}/{id}/{action}");
+                assert!(in_catalog(&Method::POST, &path), "POST {path}");
+                for method in [Method::GET, Method::HEAD, Method::PUT, Method::PATCH, Method::DELETE] {
+                    assert!(!in_catalog(&method, &path), "{method} {path}");
+                }
+            }
+        }
+        for tail in ["", "/cal_1", "/cal_1/run", "/cal_1/pause/", "/cal_1/resume/extra", "/ab/pause", "/a.b/resume"] {
+            assert!(!in_catalog(&Method::POST, &format!("{calendars}{tail}")), "POST {calendars}{tail}");
+        }
+        assert!(!in_catalog(&Method::POST, &format!("{calendars}/{}/pause", "x".repeat(101))));
+        for method in [Method::PUT, Method::DELETE] {
+            assert!(!in_catalog(&method, &format!("{calendars}/cal_1")));
+        }
     }
 
     #[test]

@@ -17,8 +17,10 @@ function Write-Log([string]$Message) { [Console]::Error.WriteLine("$([DateTime]:
 # Atomic text replacement (pointers, env files).
 function Set-Text([string]$Path, [string]$Text) {
   $temporary = "$Path.$([guid]::NewGuid()).tmp"
-  [IO.File]::WriteAllText($temporary, $Text)
-  [IO.File]::Move($temporary, $Path, $true)  # MoveFileEx(REPLACE_EXISTING): readers see old or new
+  try {
+    [IO.File]::WriteAllText($temporary, $Text)
+    [IO.File]::Move($temporary, $Path, $true)  # MoveFileEx(REPLACE_EXISTING): readers see old or new
+  } finally { [IO.File]::Delete($temporary) }
 }
 
 function Read-Env([string]$Path) {
@@ -30,8 +32,8 @@ function Read-Env([string]$Path) {
   }
   $values
 }
-function Write-Env([string]$Path, $Values) {
-  Set-Text $Path ((($Values.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join "`n") + "`n")
+function Format-Env($Values) {
+  (($Values.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join "`n") + "`n"
 }
 
 $script:Me = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -166,11 +168,23 @@ function Install-Release($Layout, [string]$Dir) {
 }
 # Local rollback target: accepted on this installation and unchanged since.
 function Test-StagedRelease($Layout, [string]$Dir) { Invoke-Trust $Layout 'staged' $Dir -NoReleases }
+function Assert-RollbackTarget($Layout, [string]$Target) {
+  if (!$Target -or $Target -eq (Get-Pointer $Layout 'current')) { throw 'no previous release to roll back to' }
+  $dir = Join-Path $Layout.Releases $Target
+  if (!(Test-Path -LiteralPath (Join-Path $dir 'codenomad-rs.exe') -PathType Leaf)) { throw "previous release $Target is missing" }
+  if ((Test-StagedRelease $Layout $dir) -cne $Target) { throw "previous release $Target does not verify" }
+}
 function Get-Pointer($Layout, [string]$Name) {
   $file = Join-Path $Layout.Root "$Name.txt"
   if (Test-Path $file) { ([IO.File]::ReadAllText($file)).Trim() } else { $null }
 }
 function Set-Pointer($Layout, [string]$Name, [string]$Version) { Set-Text (Join-Path $Layout.Root "$Name.txt") $Version }
+
+function Get-ServiceCli($Layout) {
+  $version = [IO.File]::ReadAllText((Join-Path $Layout.OpenCode 'current.txt')).Trim()
+  if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'invalid OpenCode version' }
+  Join-Path $Layout.OpenCode "$version\opencode.exe"
+}
 
 function Get-Pid($Layout, [string]$Name) {
   $file = Join-Path $Layout.Run "$Name.pid"

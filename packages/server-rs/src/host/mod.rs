@@ -227,8 +227,7 @@ fn read_stdin_loop<R: BufRead, F: FnMut(&str)>(
     }
 }
 
-/// `CODENOMAD_SHUTDOWN_STATUS:complete` and exit 0, or `:incomplete` and the process stays for the
-/// host's process-tree enforcement, as the reference holds after failed cleanup.
+/// Only a native parent can enforce process-tree cleanup after an incomplete drain.
 pub fn finish(complete: bool) -> ! {
     if complete {
         log_file::info("app", "Shutdown complete");
@@ -237,6 +236,9 @@ pub fn finish(complete: bool) -> ! {
     }
     log_file::error("app", "Shutdown incomplete");
     line("CODENOMAD_SHUTDOWN_STATUS:incomplete");
+    if !native_parent::available() {
+        std::process::exit(1);
+    }
     loop {
         std::thread::park();
     }
@@ -249,6 +251,38 @@ mod tests {
         net::{Ipv4Addr, Ipv6Addr},
         time::Duration,
     };
+
+    #[tokio::test]
+    async fn regression_boot_b2_standalone_exits_after_incomplete_cleanup() {
+        const CHILD: &str = "CNRS_TEST_BOOT_FINISH";
+        if let Ok(status) = std::env::var(CHILD) {
+            assert!(!native_parent::available());
+            finish(status == "complete");
+        }
+        // finish() exits the process. Re-enter only this test, without starting the server.
+        for expected in ["complete", "incomplete"] {
+            let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", "host::tests::regression_boot_b2_standalone_exits_after_incomplete_cleanup"])
+                .env_remove("CODENOMAD_NATIVE_PARENT")
+                .env(CHILD, expected)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .kill_on_drop(true);
+            #[cfg(windows)]
+            command.creation_flags(0x0800_0000);
+            let mut child = command.spawn().unwrap();
+            let exit = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            if exit.is_err() {
+                child.kill().await.unwrap();
+            }
+            let out = child.wait_with_output().await.unwrap();
+            let receipt = format!("CODENOMAD_SHUTDOWN_STATUS:{expected}");
+            assert!(String::from_utf8_lossy(&out.stdout).contains(&receipt));
+            assert!(exit.is_ok(), "{receipt} emitted but standalone process still running after 2s");
+            assert_eq!(out.status.success(), expected == "complete");
+        }
+    }
 
     #[tokio::test]
     async fn ipv6_wildcard_dual_stack_accepts_both_ipv6_and_ipv4() {

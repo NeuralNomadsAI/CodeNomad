@@ -14,7 +14,9 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use super::{
     Context, Endpoint, google, plans,
-    quota_marks::{EventDedupe, MAX_PENDING, QuotaFailure, QuotaMarks, parse_quota_failure},
+    quota_marks::{
+        COPILOT_WINDOWS, EventDedupe, FailureKind, Limit, MAX_PENDING, QuotaFailure, QuotaMarks, parse_quota_failure,
+    },
     shared::*,
     special, subscriptions,
 };
@@ -104,48 +106,141 @@ pub(super) struct ReadOutcome {
     pub reset_at: Option<u64>,
 }
 
+/// Keep each independently reported window until its own recovery or reset.
+pub(super) struct QuotaRead {
+    pub outcome: ReadOutcome,
+    windows: Vec<(Limit, ReadOutcome, bool)>,
+}
+
+impl QuotaRead {
+    fn new(outcome: ReadOutcome) -> Self {
+        Self { outcome, windows: Vec::new() }
+    }
+
+    fn observe(&mut self, limit: Limit, window: Option<&Value>, now: u64, applies: bool) {
+        let Some(window) = window else { return };
+        let reading = window_outcome(window, now);
+        if reading.state == ReadState::Unknown {
+            return;
+        }
+        if applies {
+            if reading.state == ReadState::Exhausted {
+                self.outcome.state = ReadState::Exhausted;
+                self.outcome.reset_at = self.outcome.reset_at.max(reading.reset_at);
+            } else if limit != Limit::Chat && self.outcome.state == ReadState::Unknown {
+                // Copilot chat can block a send, but only premium qualifies a candidate.
+                self.outcome.state = ReadState::Available;
+            }
+        }
+        self.windows.push((limit, reading, applies));
+    }
+
+    pub(super) fn limits_in(&self, state: ReadState) -> Vec<Limit> {
+        self.windows
+            .iter()
+            .filter(|(_, read, applies)| *applies && read.state == state)
+            .map(|(limit, ..)| limit.clone())
+            .collect()
+    }
+
+    pub(super) fn reconcile(
+        mut self,
+        state: &ConnectionState,
+        epoch: u64,
+        integration: &str,
+        id: &str,
+        scope: &str,
+    ) -> ReadOutcome {
+        let mut inner = state.inner.lock().unwrap();
+        if inner.manual > 0 || inner.epoch != epoch {
+            return self.outcome;
+        }
+        let marks = &mut inner.marks;
+        if !matches!(integration, "anthropic" | "github-copilot") {
+            if self.outcome.state == ReadState::Available {
+                marks.clear(integration, id, scope);
+            }
+            return self.outcome;
+        }
+        let now = now_ms();
+        let hint = marks.scope_hint(integration, id, scope, now);
+        let mut available_shared = 0;
+        // Register exhausted families before resolving available model overrides, in either wire order.
+        self.windows.sort_by_key(|(_, reading, _)| reading.state != ReadState::Exhausted);
+        for (limit, reading, applies) in self.windows {
+            if reading.state == ReadState::Exhausted {
+                marks.mark_until(integration, id, limit, reading.reset_at, hint.filter(|_| applies), now);
+            } else {
+                match limit {
+                    Limit::Session | Limit::Weekly => available_shared += 1,
+                    Limit::ModelWeekly(key) => {
+                        if applies {
+                            marks.clear_exact(integration, id, Limit::Scope(scope.to_owned()));
+                        }
+                        marks.model_available(integration, id, key, now);
+                        continue;
+                    }
+                    Limit::Premium => marks.clear_exact(integration, id, Limit::Scope(String::new())),
+                    _ => {}
+                }
+                marks.clear_exact(integration, id, limit);
+            }
+        }
+        // A specific full window now accounts for the failure. Do not revive the generic
+        // deadline after this window resets. Budgets have independent keys.
+        if self.outcome.state == ReadState::Exhausted || available_shared == 2 {
+            marks.clear_exact(integration, id, Limit::Scope(scope.to_owned()));
+        }
+        if self.outcome.state != ReadState::Rejected
+            && let Some(mark) = marks.blocking(integration, id, scope, now)
+        {
+            self.outcome.state = ReadState::Exhausted;
+            // blocking() selects the most specific live model before combining independent limits.
+            self.outcome.reset_at = mark.reset_at;
+        }
+        self.outcome
+    }
+}
+
 pub(super) fn definite_rejection(status: u16) -> bool {
     (400..500).contains(&status) && status != 408 && status != 429
 }
 
+const UNKNOWN: ReadOutcome = ReadOutcome { state: ReadState::Unknown, reset_at: None };
+
 /// Past reset snapshots and empty/non-numeric usage are not availability evidence.
-pub(super) fn quota_outcome(windows: &Fields, now: u64) -> ReadOutcome {
-    let relevant: Vec<&Value> = windows
-        .iter()
-        .filter(|(label, window)| {
-            window["windowSeconds"].as_f64().is_some_and(|s| s.is_finite() && s > 0.0)
-                || label.as_str() == "monthly"
-                || label.as_str() == "monthly-code"
-        })
-        .map(|(_, window)| window)
-        .collect();
-    if relevant.is_empty()
-        || relevant.iter().any(|window| {
-            let used = window["usedPercent"].as_f64();
-            let reset = window["resetAt"].as_f64();
-            used.is_none_or(|n| !n.is_finite()) || reset.is_some_and(|r| !r.is_finite() || r <= now as f64)
-        })
-    {
-        return ReadOutcome { state: ReadState::Unknown, reset_at: None };
+fn window_outcome(window: &Value, now: u64) -> ReadOutcome {
+    let Some(used) = window["usedPercent"].as_f64().filter(|n| n.is_finite()) else { return UNKNOWN };
+    let reset = window["resetAt"].as_f64();
+    if reset.is_some_and(|r| !r.is_finite() || r <= now as f64) {
+        return UNKNOWN;
     }
-    let mut exhausted = false;
-    let mut latest_reset: Option<u64> = None;
-    for window in relevant {
-        if window["usedPercent"].as_f64().is_some_and(|n| n >= 100.0) {
-            exhausted = true;
-            if let Some(reset) = window["resetAt"].as_f64().filter(|r| r.is_finite() && *r > now as f64) {
-                let ts = reset.round() as u64;
-                latest_reset = Some(latest_reset.map_or(ts, |prev| prev.max(ts)));
-            }
-        }
-    }
-    if exhausted {
-        ReadOutcome { state: ReadState::Exhausted, reset_at: latest_reset }
+    if used >= 100.0 {
+        ReadOutcome { state: ReadState::Exhausted, reset_at: reset.map(|r| r.round() as u64) }
     } else {
         ReadOutcome { state: ReadState::Available, reset_at: None }
     }
 }
 
+pub(super) fn quota_outcome(windows: &Fields, now: u64) -> ReadOutcome {
+    let mut outcome = UNKNOWN;
+    for (label, window) in windows {
+        if !window["windowSeconds"].as_f64().is_some_and(|s| s.is_finite() && s > 0.0)
+            && !matches!(label.as_str(), "monthly" | "monthly-code")
+        {
+            continue;
+        }
+        let reading = window_outcome(window, now);
+        if reading.state == ReadState::Unknown {
+            return UNKNOWN;
+        }
+        if outcome.state == ReadState::Unknown || reading.state == ReadState::Exhausted {
+            outcome.state = reading.state;
+            outcome.reset_at = outcome.reset_at.max(reading.reset_at);
+        }
+    }
+    outcome
+}
 #[cfg(test)]
 pub(super) fn quota_state(windows: &Fields, now: u64) -> ReadState {
     quota_outcome(windows, now).state
@@ -205,10 +300,32 @@ pub(super) struct SelectionCredential {
 }
 
 impl SelectionCredential {
+    pub(super) fn readable(&self) -> bool {
+        !matches!(&self.kind, CredentialKind::Usage { integration_id: "github-copilot", projected }
+            if projected.get("enterpriseUrl").is_some())
+    }
+
     pub(super) fn quota_scope(&self, model_id: Option<&str>) -> String {
         match &self.kind {
             CredentialKind::Google { method_id, .. } => google::quota_scope(Some(method_id.as_str()), model_id),
+            CredentialKind::Usage { integration_id: "anthropic", .. } => {
+                model_id.map(super::model_key).unwrap_or_default()
+            }
             _ => String::new(),
+        }
+    }
+
+    pub(super) fn failure_limit(&self, scope: &str, kind: FailureKind) -> Limit {
+        match (&self.kind, kind) {
+            (CredentialKind::Usage { integration_id: "anthropic", .. }, FailureKind::AccountBudget) => {
+                Limit::Budget(String::new())
+            }
+            (CredentialKind::Usage { integration_id: "anthropic", .. }, FailureKind::ModelBudget) => {
+                Limit::Budget(scope.to_owned())
+            }
+            (CredentialKind::Usage { integration_id: "github-copilot", .. }, FailureKind::Chat) => Limit::Chat,
+            (CredentialKind::Usage { integration_id: "github-copilot", .. }, FailureKind::Premium) => Limit::Premium,
+            _ => Limit::Scope(scope.to_owned()),
         }
     }
 }
@@ -217,7 +334,7 @@ enum CredentialKind {
     Codex { access: String, account_id: String },
     Go { projected: Value },
     Google { method_id: String, projected: Value },
-    Usage { integration_id: &'static str, projected: Value, readable: bool },
+    Usage { integration_id: &'static str, projected: Value },
 }
 
 pub(super) fn display_email(email: &str) -> bool {
@@ -387,12 +504,7 @@ pub(super) fn build_credential(spec: &AdapterSpec, entry: &Value, now: u64) -> O
     let cred_kind = if matches!(spec.integration_id, "opencode-go" | "opencode") {
         CredentialKind::Go { projected }
     } else {
-        let readable = if spec.integration_id == "github-copilot" {
-            value["metadata"].get("enterpriseUrl").is_none()
-        } else {
-            true
-        };
-        CredentialKind::Usage { integration_id: spec.integration_id, projected, readable }
+        CredentialKind::Usage { integration_id: spec.integration_id, projected }
     };
 
     Some(SelectionCredential { identity, login: email, kind: cred_kind })
@@ -403,7 +515,7 @@ pub(super) async fn read_credential_quota(
     cred: &SelectionCredential,
     http: &Http,
     model_id: Option<&str>,
-) -> ReadOutcome {
+) -> QuotaRead {
     let result: Result<Fields, Failed> = match &cred.kind {
         CredentialKind::Codex { access, account_id } => {
             let auth = format!("Bearer {access}");
@@ -430,62 +542,86 @@ pub(super) async fn read_credential_quota(
                 .await
                 .map(|usage| google::select_windows(&usage, Some(method_id.as_str()), model_id))
         }
-        CredentialKind::Usage { integration_id, projected, readable } => {
-            if !readable {
+        CredentialKind::Usage { integration_id, projected } => {
+            if !cred.readable() {
                 Err(FAILED)
             } else {
-                read_usage_selection(integration_id, projected, http).await.map(|u| u.windows)
+                match read_usage_selection(integration_id, projected, http, model_id).await {
+                    Ok(read) => return read,
+                    Err(err) => Err(err),
+                }
             }
         }
     };
     let after = now_ms();
-    match result {
+    let selected = match result {
         Ok(windows) => quota_outcome(&windows, after),
         Err(failed) => ReadOutcome {
             state: if failed.status.is_some_and(definite_rejection) { ReadState::Rejected } else { ReadState::Unknown },
             reset_at: None,
         },
-    }
+    };
+    QuotaRead::new(selected)
 }
 
-async fn read_usage_selection(integration_id: &'static str, projected: &Value, http: &Http) -> Quota {
+async fn read_usage_selection(
+    integration_id: &'static str,
+    projected: &Value,
+    http: &Http,
+    model_id: Option<&str>,
+) -> Result<QuotaRead, Failed> {
     let auth = json!({ integration_id: projected });
     let provider = super::resolve(integration_id).ok_or(FAILED)?;
+    let mut read = QuotaRead::new(UNKNOWN);
+    match integration_id {
+        "anthropic" => {
+            let usage = subscriptions::claude_fresh(&auth, http).await?;
+            let now = now_ms();
+            let scope = model_id.map(super::model_key).unwrap_or_default();
+            read.observe(Limit::Session, usage.windows.get("5h"), now, true);
+            read.observe(Limit::Weekly, usage.windows.get("7d"), now, true);
+            let selected = super::selected_model(&usage.models, &scope).map(|(id, _)| id);
+            for (id, windows) in &usage.models {
+                let key = super::model_window_key(id);
+                if !key.is_empty() {
+                    read.observe(Limit::ModelWeekly(key), windows.get("7d"), now, selected == Some(id));
+                }
+            }
+            return Ok(read);
+        }
+        "github-copilot" => {
+            let usage = subscriptions::copilot(provider, &auth, http).await?;
+            let now = now_ms();
+            for (name, limit) in COPILOT_WINDOWS {
+                read.observe(limit, usage.windows.get(name), now, true);
+            }
+            return Ok(read);
+        }
+        _ => {}
+    }
     let ctx = Context { integration: Some(integration_id.to_owned()), status: "available", ..Default::default() };
-    let usage = match integration_id {
-        "anthropic" => subscriptions::claude_fresh(&auth, http).await?,
-        "github-copilot" => subscriptions::copilot(provider, &auth, http).await?,
-        _ => plans::read(provider, &ctx, &auth, http).await?,
-    };
+    let usage = plans::read(provider, &ctx, &auth, http).await?;
     let windows = match integration_id {
-        "anthropic" => usage.windows,
-        "github-copilot" => select_windows(&usage.windows, &[], &[], Some(30.0 * DAY), true),
-        "zai-coding-plan" | "zhipuai-coding-plan" => select_windows(&usage.windows, &["mcp-tools"], &[], None, false),
-        "kimi-for-coding" => select_windows(&usage.windows, &[], &[("weekly", 7.0 * DAY)], None, false),
+        "zai-coding-plan" | "zhipuai-coding-plan" => select_windows(&usage.windows, &["mcp-tools"], &[]),
+        "kimi-for-coding" => select_windows(&usage.windows, &[], &[("weekly", WEEK)]),
         "minimax-coding-plan" | "minimax-cn-coding-plan" => {
-            select_windows(&usage.windows, &[], &[("5h", 5.0 * HOUR), ("weekly", 7.0 * DAY)], None, false)
+            select_windows(&usage.windows, &[], &[("5h", FIVE_HOURS), ("weekly", WEEK)])
         }
         _ => usage.windows,
     };
-    Ok(windows.into())
+    Ok(QuotaRead::new(quota_outcome(&windows, now_ms())))
 }
 
-fn select_windows(
-    source: &Fields,
-    drop: &[&str],
-    defaults: &[(&str, f64)],
-    fallback_seconds: Option<f64>,
-    drop_unmeasured: bool,
-) -> Fields {
+fn select_windows(source: &Fields, drop: &[&str], defaults: &[(&str, f64)]) -> Fields {
     let mut result = Fields::new();
     for (label, window) in source {
-        if drop.contains(&label.as_str()) || (drop_unmeasured && window["usedPercent"].is_null()) {
+        if drop.contains(&label.as_str()) {
             continue;
         }
         let mut entry = window.clone();
         let has_seconds = entry["windowSeconds"].as_f64().is_some_and(|s| s.is_finite() && s > 0.0);
         if !has_seconds {
-            let fallback = defaults.iter().find(|(k, _)| *k == label.as_str()).map(|(_, s)| *s).or(fallback_seconds);
+            let fallback = defaults.iter().find(|(k, _)| *k == label.as_str()).map(|(_, s)| *s);
             entry["windowSeconds"] = json!(fallback);
         }
         result.insert(label.clone(), entry);
@@ -728,6 +864,7 @@ impl AccountService {
         }
         let Some(active_cred) = active_credential(app, endpoint, spec, selected_id).await else { return false };
         let scope = active_cred.quota_scope(model_id);
+        let limit = active_cred.failure_limit(&scope, failure.kind);
         let identity = active_cred.identity;
         let is_fenced = || {
             let inner = state.inner.lock().unwrap();
@@ -761,10 +898,10 @@ impl AccountService {
         {
             return false;
         }
-        inner.marks.mark_until(
+        inner.marks.mark_failure(
             integration_id,
             selected_id,
-            &scope,
+            limit,
             failure.reset_at,
             failure.limit_name.as_deref(),
             now_ms(),
@@ -882,9 +1019,14 @@ where
         };
         let Some(current) = build_credential(spec, current_entry, now_ms()) else { return Ok(()) };
         let current_scope = current.quota_scope(Some(model_id));
-        let current_read = read_credential_quota(&app.provider_usage, &current, http, Some(model_id)).await;
+        let current_read = read_credential_quota(&app.provider_usage, &current, http, Some(model_id)).await.reconcile(
+            &state,
+            epoch,
+            integration_id,
+            selected_id,
+            &current_scope,
+        );
         if current_read.state == ReadState::Available {
-            state.inner.lock().unwrap().marks.clear(integration_id, selected_id, &current_scope);
             return Ok(());
         }
         let current_marked =
@@ -916,12 +1058,15 @@ where
             };
             let Some(cred) = build_credential(spec, entry, now_ms()) else { continue };
             let candidate_scope = cred.quota_scope(Some(model_id));
-            let read = read_credential_quota(&app.provider_usage, &cred, http, Some(model_id)).await;
+            let read = read_credential_quota(&app.provider_usage, &cred, http, Some(model_id)).await.reconcile(
+                &state,
+                epoch,
+                integration_id,
+                candidate_id,
+                &candidate_scope,
+            );
             let acceptable = match read.state {
-                ReadState::Available => {
-                    state.inner.lock().unwrap().marks.clear(integration_id, candidate_id, &candidate_scope);
-                    true
-                }
+                ReadState::Available => true,
                 ReadState::Unknown if spec.reactive => {
                     !state.inner.lock().unwrap().marks.has(integration_id, candidate_id, &candidate_scope, now_ms())
                 }

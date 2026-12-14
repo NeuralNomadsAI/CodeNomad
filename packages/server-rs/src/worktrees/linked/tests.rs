@@ -232,6 +232,69 @@ async fn clean_never_runs_submodule_filter_driver() {
 
 #[tokio::test]
 async fn create_completes_when_caller_disconnects_mid_flight() {
+    create_fixture(CreateCase::Disconnect).await;
+}
+
+#[tokio::test]
+async fn workspace_close_after_native_creation_leaves_no_detached_checkout() {
+    create_fixture(CreateCase::Close).await;
+}
+
+#[tokio::test]
+async fn review_files_create_preserves_concurrently_attached_branch_at_same_head() {
+    create_fixture(CreateCase::Attached("concurrent")).await;
+}
+
+#[tokio::test]
+async fn review_files_create_accepts_requested_branch_attached_by_start_command() {
+    create_fixture(CreateCase::Attached("feature-detached")).await;
+}
+
+#[tokio::test]
+async fn create_accepts_requested_branch_attached_after_detached_inventory() {
+    create_fixture(CreateCase::AfterInventory { advance: false }).await;
+}
+
+#[tokio::test]
+async fn create_rejects_requested_branch_advanced_after_detached_inventory() {
+    create_fixture(CreateCase::AfterInventory { advance: true }).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn review_files_create_distinguishes_literal_backslash_from_nested_path() {
+    create_fixture(CreateCase::Backslash).await;
+}
+
+enum CreateCase {
+    Disconnect,
+    Close,
+    Attached(&'static str),
+    AfterInventory {
+        advance: bool,
+    },
+    #[cfg(unix)]
+    Backslash,
+}
+
+fn run_git(cwd: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git").arg("-C").arg(cwd).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+tokio::task_local! { static ADVANCE_AFTER_ATTACH: bool; }
+
+pub(super) fn start_after_inventory(checkout: &Path) {
+    let _ = ADVANCE_AFTER_ATTACH.try_with(|advance| {
+        run_git(checkout, &["switch", "-c", "feature-detached"]);
+        if *advance {
+            run_git(checkout, &["commit", "--allow-empty", "-m", "advance"]);
+        }
+    });
+}
+
+async fn create_fixture(case: CreateCase) {
     use axum::response::IntoResponse;
     use std::sync::Arc;
     use uuid::Uuid;
@@ -241,19 +304,20 @@ async fn create_completes_when_caller_disconnects_mid_flight() {
     let main_dir = dir.join("main");
     std::fs::create_dir_all(&main_dir).unwrap();
 
-    let run_git = |cwd: &Path, args: &[&str]| {
-        let out = std::process::Command::new("git").arg("-C").arg(cwd).args(args).output().unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
-    };
-
     run_git(&main_dir, &["init", "-q", "-b", "main"]);
     run_git(&main_dir, &["config", "user.name", "test"]);
     run_git(&main_dir, &["config", "user.email", "test@example.com"]);
-    std::fs::write(main_dir.join("README.md"), "hello\n").unwrap();
+    let main_canon = dunce::canonicalize(&main_dir).unwrap();
+    let (opened, tracked) = match case {
+        #[cfg(unix)]
+        CreateCase::Backslash => (main_canon.join(r"pkg\app"), main_canon.join("pkg/app")),
+        _ => (main_canon.clone(), main_canon.clone()),
+    };
+    std::fs::create_dir_all(&opened).unwrap();
+    std::fs::create_dir_all(&tracked).unwrap();
+    std::fs::write(tracked.join("README.md"), "hello\n").unwrap();
     run_git(&main_dir, &["add", "."]);
     run_git(&main_dir, &["commit", "-q", "-m", "init"]);
-    let main_canon = dunce::canonicalize(&main_dir).unwrap();
 
     struct CreateFixture {
         root: PathBuf,
@@ -331,6 +395,17 @@ async fn create_completes_when_caller_disconnects_mid_flight() {
                         *fixture.created.lock().unwrap() = Some(checkout_canon.clone());
                         Json(json!({"directory": checkout_canon})).into_response()
                     }
+                    (Method::DELETE, "/api/worktree") => {
+                        let payload: Value = serde_json::from_slice(&body).unwrap();
+                        let directory = payload["directory"].as_str().unwrap();
+                        assert_eq!(payload["force"], false);
+                        let out = crate::git::command(&fixture.root, &["worktree", "remove", directory])
+                            .output()
+                            .await
+                            .unwrap();
+                        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+                        Status::NO_CONTENT.into_response()
+                    }
                     _ => Status::NOT_IMPLEMENTED.into_response(),
                 }
             }
@@ -374,7 +449,7 @@ async fn create_completes_when_caller_disconnects_mid_flight() {
     let ws = Workspace {
         id: ws_id,
         request_id: None,
-        path: main_canon.clone(),
+        path: opened.clone(),
         name: None,
         status: "ready",
         proxy_path: format!("/workspaces/{ws_id}/instance"),
@@ -382,23 +457,82 @@ async fn create_completes_when_caller_disconnects_mid_flight() {
         binary_label: String::new(),
         created_at: String::new(),
         updated_at: String::new(),
-        location: json!({"directory": main_canon, "project": {"id": "prj_create_disconnect", "directory": main_canon, "canonical": main_canon}}),
+        location: json!({"directory": opened, "project": {"id": "prj_create_disconnect", "directory": main_canon, "canonical": main_canon}}),
         temporary: None,
     };
     app.inner.lock().unwrap().workspaces.push(ws);
     let sub = app.events.subscribe();
 
-    let caller = tokio::spawn(create(
-        State(app.clone()),
-        Route(ws_id.to_string()),
-        Json(Create { slug: "feature-detached".into(), branch: None, from_slug: None }),
-    ));
+    let caller = if let CreateCase::AfterInventory { advance } = case {
+        tokio::spawn(ADVANCE_AFTER_ATTACH.scope(
+            advance,
+            create::create_owned(app.clone(), ws_id.to_string(), "feature-detached".into(), None, None),
+        ))
+    } else {
+        tokio::spawn(create(
+            State(app.clone()),
+            Route(ws_id.to_string()),
+            Json(Create { slug: "feature-detached".into(), branch: None, from_slug: None }),
+        ))
+    };
+
+    #[cfg(unix)]
+    if matches!(case, CreateCase::Backslash) {
+        after_post_release.notify_one();
+        let result = caller.await.unwrap();
+        http.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(fixture.created.lock().unwrap().is_none(), "created checkout for a different folder: {result:?}");
+        assert_eq!(result.unwrap_err().1["code"], "nested_folder_unavailable");
+        return;
+    }
 
     tokio::time::timeout(Duration::from_secs(15), after_post_reached.notified())
         .await
         .expect("create should reach post-POST inventory read");
     let checkout = fixture.created.lock().unwrap().clone().expect("POST /api/worktree must have run");
     assert!(run_git(&checkout, &["branch", "--show-current"]).is_empty(), "checkout starts detached");
+
+    if matches!(case, CreateCase::Attached(_) | CreateCase::AfterInventory { .. }) {
+        let rev = run_git(&checkout, &["rev-parse", "HEAD"]);
+        let attached = if let CreateCase::Attached(branch) = case {
+            run_git(&checkout, &["switch", "-c", branch]);
+            branch
+        } else {
+            "feature-detached"
+        };
+        after_post_release.notify_one();
+        let result = caller.await.unwrap();
+        let branch = checkout.exists().then(|| run_git(&checkout, &["branch", "--show-current"]));
+        let head = checkout.exists().then(|| run_git(&checkout, &["rev-parse", "HEAD"]));
+        http.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(branch.as_deref(), Some(attached), "changed an already attached checkout: {result:?}");
+        let advanced = matches!(case, CreateCase::AfterInventory { advance: true });
+        assert_eq!(head.as_ref() != Some(&rev), advanced, "unexpected checkout revision: {head:?}");
+        if advanced {
+            assert!(result.is_err(), "accepted a different commit: {result:?}");
+        } else if attached == "feature-detached" {
+            let (status, row) = result.unwrap();
+            assert_eq!(status, Status::CREATED);
+            assert_eq!(row["branch"], attached);
+            assert_eq!(row["head"], rev);
+        } else {
+            assert_eq!(result.unwrap_err().0, Status::CONFLICT);
+        }
+        return;
+    }
+
+    if matches!(case, CreateCase::Close) {
+        app.remove(&mut app.inner.lock().unwrap(), 0, true);
+        after_post_release.notify_one();
+        let result = caller.await.unwrap();
+        let settled = !checkout.exists() || run_git(&checkout, &["branch", "--show-current"]) == "feature-detached";
+        http.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(settled, "workspace close left the new worktree detached: {result:?}");
+        return;
+    }
 
     // Simulate an HTTP client disconnect mid-flight by dropping the handler future.
     caller.abort();

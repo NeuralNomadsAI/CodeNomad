@@ -21,7 +21,7 @@ use axum::{
     http::{StatusCode as Status, header},
     response::{IntoResponse, Response},
 };
-use cache::{BUSY_MESSAGE, Cache, Entry, Failure};
+use cache::{BUSY_MESSAGE, Cache, Entry, Failure, LinkedRoots};
 use chrono::{DateTime, SecondsFormat};
 use std::{
     path::{Path, PathBuf},
@@ -38,6 +38,11 @@ const IGNORED_DIRECTORIES: [&str; 11] =
     [".git", ".hg", ".svn", "node_modules", "dist", "build", ".next", ".nuxt", ".turbo", ".cache", "coverage"];
 
 static CACHE: LazyLock<Cache> = LazyLock::new(Cache::default);
+
+pub(crate) fn file_saved(path: &Path, target: &Path) {
+    use crate::files::paths::under;
+    CACHE.invalidate(|root| under(root, path) || under(root, target));
+}
 
 pub async fn route(
     State(app): State<Shared>,
@@ -101,17 +106,12 @@ async fn search(
         Some(entries) => entries,
         None => {
             let (scan_root, query) = (root.clone(), q.to_owned());
-            let build = async move {
-                tokio::task::spawn_blocking(move || collect(&scan_root, &query, kind)).await.map_err(|e| e.to_string())
+            let build = move |links| async move {
+                tokio::task::spawn_blocking(move || collect(&scan_root, &query, kind, &links))
+                    .await
+                    .map_err(|e| e.to_string())
             };
-            match cache.refresh(&root, &scope, owners, None, build).await {
-                Ok(entries) => entries,
-                Err(Failure::Busy) => return Err(Failure::Busy),
-                Err(failure) => {
-                    cache.clear(Some(&root));
-                    return Err(failure);
-                }
-            }
+            cache.refresh(&root, &scope, owners, None, build).await?
         }
     };
     let candidates: Vec<(&Entry, String)> =
@@ -140,9 +140,9 @@ impl Branch {
 }
 
 /// `normalizeDirectoryIdentity(realpath(dir))`.
-fn identity(dir: &Path) -> Option<String> {
-    let real = dunce::canonicalize(dir).ok()?.to_string_lossy().into_owned();
-    Some(if cfg!(windows) { real.to_lowercase() } else { real })
+fn identity(real: &Path) -> String {
+    let path = real.to_string_lossy();
+    if cfg!(windows) { path.to_lowercase() } else { path.into_owned() }
 }
 
 fn is_ignored_dir(name: &str) -> bool {
@@ -193,14 +193,17 @@ fn read_names(dir: &Path) -> Option<Vec<(std::ffi::OsString, DirEntryKind)>> {
 }
 
 /// `collectCandidates`: depth-first from the end of the queue, pre-filtered by `fuzzysort.single`.
-fn collect(root: &Path, query: &str, filter: &str) -> Vec<Entry> {
+fn collect(root: &Path, query: &str, filter: &str, links: &LinkedRoots) -> Vec<Entry> {
     let prepared = fuzzy::search(query);
-    let mut queue: Vec<(String, Option<Rc<Branch>>)> = vec![(String::new(), None)];
+    let mut queue = vec![(String::new(), None, true)];
     let mut entries = Vec::new();
     while entries.len() < MAX_CANDIDATES {
-        let Some((relative_dir, ancestors)) = queue.pop() else { break };
-        let absolute_dir = if relative_dir.is_empty() { root.to_path_buf() } else { root.join(&relative_dir) };
-        let Some(real) = identity(&absolute_dir) else { continue };
+        let Some((relative_dir, ancestors, linked)) = queue.pop() else { break };
+        let Ok(absolute_dir) = dunce::canonicalize(root.join(&relative_dir)) else { continue };
+        if linked && !absolute_dir.starts_with(root) {
+            links.record(&absolute_dir);
+        }
+        let real = identity(&absolute_dir);
         if Branch::contains(ancestors.as_ref(), &real) {
             continue;
         }
@@ -213,40 +216,45 @@ fn collect(root: &Path, query: &str, filter: &str) -> Vec<Entry> {
             if matches!(entry_kind, DirEntryKind::Dir(_)) && ignored {
                 continue;
             }
+            let linked = matches!(entry_kind, DirEntryKind::Follow);
             let (is_dir, meta_opt) = match entry_kind {
                 DirEntryKind::Dir(meta) => (true, meta),
                 DirEntryKind::File(meta) => (false, meta),
-                DirEntryKind::Follow => {
-                    let Ok(meta) = std::fs::metadata(absolute_dir.join(&os_name)) else { continue };
-                    (meta.is_dir(), Some(meta))
-                }
+                DirEntryKind::Follow => match std::fs::metadata(absolute_dir.join(&os_name)) {
+                    Ok(meta) => (meta.is_dir(), Some(meta)),
+                    // A matching dangling file link still depends on a future PUT.
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => (false, None),
+                    Err(_) => continue,
+                },
             };
-            let relative = if relative_dir.is_empty() { name.to_owned() } else { format!("{relative_dir}/{name}") };
+            // Only the separators we insert are structural; keep each directory entry verbatim.
+            let path = if relative_dir.is_empty() { name.to_owned() } else { format!("{relative_dir}/{name}") };
             if is_dir && !ignored {
-                queue.push((relative.clone(), Some(branch.clone())));
+                queue.push((path.clone(), Some(branch.clone()), linked));
             }
             let kind = if is_dir { "directory" } else { "file" };
             if !(filter == "all" || kind == filter) {
                 continue;
             }
-            let path = if !relative.is_empty()
-                && !relative.contains('\\')
-                && !relative.starts_with("./")
-                && !relative.starts_with('/')
-            {
-                relative
-            } else {
-                normalize_relative(&relative)
-            };
             if !fuzzy::matches(&prepared, &path) {
                 continue;
             }
-            let Some(meta) = meta_opt.or_else(|| std::fs::metadata(absolute_dir.join(&os_name)).ok()) else {
-                continue;
+            let meta = if linked && !is_dir {
+                // Only matching file links need a separate target and a post-registration stat.
+                let Ok(real) = crate::files::links::write_target(absolute_dir.join(&os_name), true, false) else {
+                    continue;
+                };
+                if !real.starts_with(root) {
+                    links.record(&real);
+                }
+                std::fs::metadata(real).ok()
+            } else {
+                meta_opt.or_else(|| std::fs::metadata(absolute_dir.join(&os_name)).ok())
             };
+            let Some(meta) = meta else { continue };
             entries.push(Entry {
                 name: name.to_owned(),
-                absolute_path: resolve(root, if path == "." { "" } else { &path }),
+                absolute_path: resolve(root, &path),
                 path,
                 kind,
                 size: (!is_dir).then(|| meta.len()),
@@ -258,38 +266,6 @@ fn collect(root: &Path, query: &str, filter: &str) -> Vec<Entry> {
         }
     }
     entries
-}
-
-/// `normalizeRelativeEntryPath`.
-fn normalize_relative(relative: &str) -> String {
-    if relative.is_empty() {
-        return ".".into();
-    }
-    let normalized = collapse_backslash_runs(relative);
-    let mut normalized = normalized.as_str();
-    if normalized.starts_with("./") {
-        normalized = normalized[1..].trim_start_matches('/');
-    }
-    let normalized = normalized.trim_start_matches('/');
-    if normalized.is_empty() { ".".into() } else { normalized.to_owned() }
-}
-
-/// `relativePath.replace(/\\+/g, "/")`.
-fn collapse_backslash_runs(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut in_run = false;
-    for c in text.chars() {
-        if c == '\\' {
-            if !in_run {
-                out.push('/');
-            }
-            in_run = true;
-        } else {
-            out.push(c);
-            in_run = false;
-        }
-    }
-    out
 }
 
 /// `path.resolve(root, relative)` for an absolute local root.
@@ -375,7 +351,7 @@ mod tests {
         link_dir(&cyclic, &cyclic.join("cycle"));
         let cache = Cache::default();
         assert!(search(&cache, cyclic.clone(), "not-present", None, "all", true, vec![]).await.unwrap().is_empty());
-        let cycles = collect(&cyclic, "cycle", "all");
+        let cycles = collect(&cyclic, "cycle", "all", &LinkedRoots::default());
         assert_eq!(
             cycles.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
             ["cycle"],
@@ -423,7 +399,5 @@ mod tests {
         assert_eq!(iso(at(1_700_000_000_000, 499_200)), "2023-11-14T22:13:20.000Z");
         assert_eq!(iso(at(1_700_000_000_000, 600_000)), "2023-11-14T22:13:20.001Z");
         assert_eq!(iso(at(1_700_000_000_999, 600_000)), "2023-11-14T22:13:21.000Z");
-        assert_eq!(normalize_relative("\\\\a\\\\b\\c"), "a/b/c");
-        assert_eq!(normalize_relative("./x"), "x");
     }
 }

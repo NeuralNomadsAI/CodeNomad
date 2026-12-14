@@ -189,7 +189,8 @@ async fn create(
     if let Err(e) = principal.live() {
         return e.into_response();
     }
-    if dunce::canonicalize(&path).ok().as_ref() != Some(&path) {
+    let temporary = app.temporary_workspaces.as_ref().filter(|reg| reg.has(&path));
+    if dunce::canonicalize(&path).ok().as_ref() != Some(&path) || !path.is_dir() {
         return bad_request("Workspace folder changed during opening".into());
     }
     let mut store = app.inner.lock().unwrap();
@@ -203,7 +204,8 @@ async fn create(
         return cancelled();
     }
     let id = Uuid::new_v4();
-    let temporary = app.temporary_workspaces.as_ref().is_some_and(|t| t.has(&path)).then_some(true);
+    // Keep can unregister the verified folder before we acquire the workspace lock.
+    let temporary = temporary.and_then(|reg| reg.lookup(&path.to_string_lossy())).map(|_| true);
     let current_binary = app.current_binary();
     let mut workspace = Workspace {
         id,

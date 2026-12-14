@@ -15,10 +15,32 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path as FsPath, sync::atomic::Ordering::Relaxed, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::Path as FsPath,
+    sync::{Mutex, atomic::Ordering::Relaxed},
+    time::Duration,
+};
 
 type Entries = BTreeMap<String, Vec<String>>;
 type Store = BTreeMap<String, Entries>;
+// Keep reads out of the gap between the state.yaml rename and its revision increment.
+static SNAPSHOT_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Debug)]
+struct Snapshot {
+    records: Store,
+    revision: u64,
+}
+
+impl std::ops::Deref for Snapshot {
+    type Target = Store;
+
+    fn deref(&self) -> &Store {
+        &self.records
+    }
+}
+
 const OWNER: &str = "sessionFavorites";
 const LEGACY_FILE: &str = "session-favorites.json";
 const MAX_FILE: usize = 8 * 1024 * 1024;
@@ -124,7 +146,12 @@ fn read_legacy_json(path: &FsPath) -> Result<Option<(Store, bool)>, Status> {
     }
     Ok(Some((state, is_symlink)))
 }
-fn read(app: &App) -> Result<Store, Status> {
+fn read(app: &App) -> Result<Snapshot, Status> {
+    let _guard = SNAPSHOT_LOCK.lock().unwrap();
+    let records = read_store(app)?;
+    Ok(Snapshot { records, revision: app.favorite_revision.load(Relaxed) })
+}
+fn read_store(app: &App) -> Result<Store, Status> {
     if let Some(state) = read_state_yaml(&app.settings.location.state)? {
         return Ok(state);
     }
@@ -175,7 +202,8 @@ fn patch_favorites(
     app: &App,
     patch: Value,
     mut check_before: impl FnMut(&Store) -> Result<(), Failure>,
-) -> Result<Store, Status> {
+) -> Result<Snapshot, Status> {
+    let _guard = SNAPSHOT_LOCK.lock().unwrap();
     let saved = crate::settings::patch_owner_checked(
         app,
         Kind::State,
@@ -197,13 +225,13 @@ fn patch_favorites(
         Failure::Conflict => Status::CONFLICT,
         _ => Status::SERVICE_UNAVAILABLE,
     })?;
-    parse_owner_value(Some(&saved))
+    let records = parse_owner_value(Some(&saved))?;
+    Ok(Snapshot { records, revision: app.favorite_revision.load(Relaxed) })
 }
-fn display(app: &App, state: &Store, key: &str, cached: bool) -> Response {
+fn display(app: &App, state: &Snapshot, key: &str, cached: bool) -> Response {
     let records: BTreeMap<_, [String; 0]> =
         state.get(key).into_iter().flat_map(|rows| rows.keys().map(|id| (id, []))).collect();
-    let out =
-        Json(json!({"records":records,"source":app.favorite_source,"revision":app.favorite_revision.load(Relaxed)}));
+    let out = Json(json!({"records":records,"source":app.favorite_source,"revision":state.revision}));
     if cached { ([(header::CACHE_CONTROL, "no-store")], out).into_response() } else { out.into_response() }
 }
 
@@ -219,46 +247,51 @@ pub async fn list(
 ) -> Result<Response, Status> {
     let workspace = app.workspace(&id).map_err(|_| Status::NOT_FOUND)?;
     let key = key(&workspace);
-    let store = read(&app)?;
+    let mut store = read(&app)?;
+    let response = display(&app, &store, &key, true);
     if query.reconcile.as_deref() == Some("1")
-        && let Some(entries) = store.get(&key).filter(|x| !x.is_empty())
+        && let Some(targets) = store.records.remove(&key).filter(|x| !x.is_empty())
+        && let Some(endpoint) = app.native.endpoint()
+        && let Ok(permit) = app.favorite_scan.clone().try_acquire_owned()
     {
-        // One bounded scan across the prototype. Duplicate reads remain usable
-        // while it runs; only authenticated exact 404s can remove an entry.
-        if let Ok(permit) = app.favorite_scan.clone().try_acquire_owned() {
-            let targets = entries.keys().cloned().collect::<Vec<_>>();
-            let revision = app.favorite_revision.load(Relaxed);
-            let (app, id, key) = (app.clone(), id.clone(), key.clone());
-            tokio::spawn(async move {
-                let _permit = permit;
-                let mut absent = Vec::new();
-                let scan = async {
-                    for session in targets {
-                        if app.workspace(&id).is_err() {
-                            break;
-                        }
-                        if crate::opencode::session_record(&app, &session)
-                            .await
-                            .is_err_and(|(status, _)| status == Status::NOT_FOUND)
-                        {
-                            absent.push(session);
-                        }
+        let revision = store.revision;
+        tokio::spawn(async move {
+            let _permit = permit;
+            let mut deletions = serde_json::Map::new();
+            let scan = async {
+                for session in targets.keys() {
+                    if app.workspace(&id).is_err() || !app.native.current(&endpoint) {
+                        break;
                     }
-                };
-                tokio::select! {
-                    _=principal.0.cancelled()=>return,
-                    _=tokio::time::timeout(Duration::from_secs(6),scan)=>{}
+                    if crate::opencode::session_record_with_timeout_at(&app, &endpoint, session, Duration::from_secs(4))
+                        .await
+                        .is_err_and(|(status, _)| status == Status::NOT_FOUND)
+                    {
+                        deletions.insert(session.clone(), Value::Null);
+                    }
                 }
-                if absent.is_empty() || app.workspace(&id).is_err() || app.favorite_revision.load(Relaxed) != revision {
-                    return;
+            };
+            tokio::select! {
+                _=principal.0.cancelled()=>return,
+                _=tokio::time::timeout(Duration::from_secs(6),scan)=>{}
+            }
+            if deletions.is_empty() {
+                return;
+            }
+            let _ = patch_favorites(&app, json!({ &key: deletions }), |current| {
+                if principal.0.is_cancelled()
+                    || app.workspace(&id).is_err()
+                    || !app.native.current(&endpoint)
+                    || app.favorite_revision.load(Relaxed) != revision
+                    || current.get(&key) != Some(&targets)
+                {
+                    return Err(Failure::Conflict);
                 }
-                let deletions: serde_json::Map<String, Value> =
-                    absent.into_iter().map(|target| (target, Value::Null)).collect();
-                let _ = patch_favorites(&app, json!({ key: deletions }), |_| Ok(()));
+                Ok(())
             });
-        }
+        });
     }
-    Ok(display(&app, &store, &key, true))
+    Ok(response)
 }
 
 #[derive(Deserialize)]
@@ -343,7 +376,7 @@ pub fn deleted(app: &App, event: &Value) {
     let Some(target) = event["data"]["sessionID"].as_str().filter(|s| id_ok(s)) else { return };
     let Ok(state) = read(app) else { return };
     let mut patch = serde_json::Map::new();
-    for (scope, entries) in &state {
+    for (scope, entries) in state.iter() {
         let mut removed = serde_json::Map::new();
         for (id, parents) in entries {
             if id == target || parents.iter().any(|parent| parent == target) {
@@ -394,6 +427,103 @@ mod tests {
             None,
             crate::files::watch::Watches::new(tx),
         ))
+    }
+
+    #[tokio::test]
+    async fn reconcile_ignores_a_typed_404_from_a_retired_connection() {
+        use axum::{Router, routing::get};
+        use std::sync::Arc;
+        use tokio::{net::TcpListener, sync::Notify, time::timeout};
+
+        let dir = dunce::canonicalize(crate::shared::test_dir("favorites-retired")).unwrap();
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let old = Router::new().route(
+            "/api/session/ses_a",
+            get({
+                let started = started.clone();
+                let release = release.clone();
+                move || {
+                    let (started, release) = (started.clone(), release.clone());
+                    async move {
+                        started.notify_one();
+                        release.notified().await;
+                        (Status::NOT_FOUND, Json(json!({"_tag":"SessionNotFoundError","sessionID":"ses_a"})))
+                    }
+                }
+            }),
+        );
+        let current = Router::new().route("/api/session/ses_a", get(|| async { Json(json!({"data":{"id":"ses_a"}})) }));
+        let old_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let new_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let old_addr = old_listener.local_addr().unwrap();
+        let new_addr = new_listener.local_addr().unwrap();
+        let old_server = tokio::spawn(async move { axum::serve(old_listener, old).await.unwrap() });
+        let new_server = tokio::spawn(async move { axum::serve(new_listener, current).await.unwrap() });
+        let app = test_app(&dir, crate::opencode::Native::test_connection(old_addr));
+        let wid = uuid::Uuid::new_v4();
+        app.inner.lock().unwrap().workspaces.push(Workspace {
+            id: wid,
+            request_id: None,
+            path: dir.clone(),
+            name: None,
+            status: "ready",
+            proxy_path: format!("/workspaces/{wid}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({"directory":dir}),
+            temporary: None,
+        });
+        let scope = key_for_path(&dir);
+        for retire in [false, true] {
+            patch_favorites(&app, json!({ &scope: { "ses_a": ["ses_parent"] } }), |_| Ok(())).unwrap();
+            let before = app.favorite_revision.load(Relaxed);
+            let _ = list(
+                State(app.clone()),
+                Extension(Principal(tokio_util::sync::CancellationToken::new())),
+                Path(wid.to_string()),
+                Query(ReadQuery { reconcile: Some("1".into()) }),
+            )
+            .await
+            .unwrap();
+            timeout(Duration::from_secs(3), started.notified()).await.unwrap();
+            if retire {
+                app.native.replace_test_endpoint(new_addr);
+                assert_eq!(crate::opencode::session_record(&app, "ses_a").await.unwrap()["id"], "ses_a");
+            }
+            release.notify_one();
+            let _finished = timeout(Duration::from_secs(7), app.favorite_scan.acquire()).await.unwrap().unwrap();
+            let protected = (is_protected(&app, "ses_a"), is_protected(&app, "ses_parent"));
+            let writes = app.favorite_revision.load(Relaxed) - before;
+            assert_eq!((protected, writes), ((retire, retire), u64::from(!retire)), "retired={retire}");
+        }
+        old_server.abort();
+        new_server.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn stale_list_keeps_the_revision_of_its_own_records() {
+        async fn body(response: Response) -> Value {
+            serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 4096).await.unwrap()).unwrap()
+        }
+        let dir = dunce::canonicalize(crate::shared::test_dir("favorites-delayed-list")).unwrap();
+        let app = test_app(&dir, crate::opencode::Native::test_connection("127.0.0.1:1".parse().unwrap()));
+        let scope = key_for_path(&dir);
+        patch_favorites(&app, json!({ &scope: { "ses_a": [] } }), |_| Ok(())).unwrap();
+        let snapshot = read(&app).unwrap();
+        let before = body(display(&app, &snapshot, &scope, true)).await;
+        // A second window commits between list's read and serialization.
+        let saved = patch_favorites(&app, json!({ &scope: { "ses_b": [] } }), |_| Ok(())).unwrap();
+        let delayed = body(display(&app, &snapshot, &scope, true)).await;
+        let fresh = body(display(&app, &saved, &scope, false)).await;
+        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(delayed["records"], json!({"ses_a":[]}));
+        assert_eq!(fresh["records"], json!({"ses_a":[], "ses_b":[]}));
+        assert_eq!(delayed["source"], fresh["source"]);
+        assert_eq!(delayed["revision"], before["revision"], "delayed={delayed}, fresh={fresh}");
     }
 
     #[test]

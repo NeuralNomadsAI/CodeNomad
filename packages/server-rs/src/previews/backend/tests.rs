@@ -196,6 +196,10 @@ async fn pinned_profile_pairs_and_refuses_a_replacement_leaf_on_relay() {
         .get(format!("http://127.0.0.1:{}{}", content.port().unwrap(), content.path()))
         .header(header::HOST, &content[url::Position::BeforeHost..url::Position::AfterPort]);
     assert_eq!(preview_request.try_clone().unwrap().send().await.unwrap().text().await.unwrap(), "pinned content");
+    let from_guest = |origin: &str| preview_request.try_clone().unwrap().header(header::ORIGIN, origin);
+    let isolated = from_guest(&content.origin().ascii_serialization()).send().await.unwrap();
+    assert_eq!(isolated.status(), Status::OK);
+    assert_eq!(from_guest("null").send().await.unwrap().status(), Status::NOT_FOUND);
     rotate.send(replacement).unwrap();
     assert!(!preview_request.send().await.unwrap().status().is_success());
     app.previews.remote.close();
@@ -392,8 +396,23 @@ fn relay_app(directory: std::path::PathBuf, settings: crate::settings::Settings,
     ))
 }
 
+fn ssh_relay_app(directory: &std::path::Path, port: u16, peer: std::net::SocketAddr) -> (crate::Shared, Value) {
+    let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+        directory.join("config.yaml").to_str().unwrap(),
+    ));
+    let expected = json!({"baseUrl":"http://far.example:9987","skipTlsVerify":false,"ssh":{"host":"fixture"}});
+    let profile = json!({"id":"build","baseUrl":expected["baseUrl"],"ssh":expected["ssh"]});
+    assert!(settings.patch(Kind::State, "ui", &json!({"remoteServers":[profile]})).is_ok());
+    let app = relay_app(directory.to_owned(), settings, port);
+    let dest = saved_origin(&app, "build").unwrap();
+    let forward = Arc::new(ssh::tests::fixture(dest.origin.clone(), "ready", Some(peer)));
+    app.previews.owners.tunnels.lock().unwrap().insert("build".into(), (dest, forward));
+    (app, expected)
+}
+
 #[tokio::test]
 async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
+    const REVISION: &str = "x-codenomad-recent-folders-revision";
     use axum::{
         Extension, Json, Router,
         body::{Body, to_bytes},
@@ -429,9 +448,10 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
         )
         .route(
             "/api/storage/state/ui",
-            patch({
+            get(|| async { ([(REVISION, "snapshot")], Json(json!({}))) }).patch({
                 let received = seen.clone();
-                move |Json(body): Json<Value>| {
+                move |headers: HeaderMap, Json(body): Json<Value>| {
+                    assert_eq!(headers[REVISION], "snapshot");
                     received.lock().unwrap().push(("state/ui".into(), body.clone()));
                     async move { Json(body) }
                 }
@@ -456,16 +476,7 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
     let peer_task = tokio::spawn(async move { axum::serve(peer, upstream).await.unwrap() });
 
     let directory = crate::shared::test_dir("ssh-relay-config");
-    let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
-        directory.join("config.yaml").to_str().unwrap(),
-    ));
-    let expected = json!({"baseUrl":"http://far.example:9987","skipTlsVerify":false,"ssh":{"host":"fixture"}});
-    let profile = json!({"id":"build","baseUrl":expected["baseUrl"],"ssh":expected["ssh"]});
-    assert!(settings.patch(Kind::State, "ui", &json!({"remoteServers":[profile]})).is_ok());
-    let app = relay_app(directory.clone(), settings, 0);
-    let dest = saved_origin(&app, "build").unwrap();
-    let forward = Arc::new(ssh::tests::fixture(dest.origin.clone(), "ready", Some(peer_addr)));
-    app.previews.owners.tunnels.lock().unwrap().insert("build".into(), (dest, forward));
+    let (app, expected) = ssh_relay_app(&directory, 0, peer_addr);
     let host = routes().layer(Extension(crate::auth::Principal(CancellationToken::new()))).with_state(app.clone());
     let connect = Request::post("/api/remote-servers/build/connect")
         .header(header::HOST, "127.0.0.1:9090")
@@ -492,6 +503,13 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
     let memory = json!({"memoryEnabled":false});
     let log_level = json!({"logLevel":"INFO"});
     let recent = json!({"recentFolders":[]});
+    let read = Request::get("/api/backends/build/api/storage/state/ui?authoritative=1")
+        .header(header::ORIGIN, origin)
+        .header(PROOF, &proof)
+        .body(Body::empty())
+        .unwrap();
+    let snapshot = remote.call(read).await.unwrap();
+    assert_eq!(snapshot.headers()[REVISION], "snapshot");
     for (opted_in, target_path, body, status) in [
         (false, "/api/storage/config/ui", locale.clone(), Status::OK),
         (false, "/api/storage/config/server", memory.clone(), Status::FORBIDDEN),
@@ -524,12 +542,15 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
     ] {
         let flag = opted_in.then_some(true);
         assert!(app.settings.patch(Kind::Config, "ui", &json!({"settings":{"multiBackend":flag}})).is_ok());
-        let request = Request::patch(format!("/api/backends/build{target_path}"))
+        let mut request = Request::patch(format!("/api/backends/build{target_path}"))
             .header(header::ORIGIN, origin)
             .header(header::CONTENT_TYPE, "application/json")
             .header(PROOF, &proof)
             .body(Body::from(body.to_string()))
             .unwrap();
+        if body == recent {
+            request.headers_mut().insert(REVISION, snapshot.headers()[REVISION].clone());
+        }
         let before = seen.lock().unwrap().len();
         let response = remote.call(request).await.unwrap();
         assert_eq!(response.status(), status, "{target_path} {body}");
@@ -586,6 +607,120 @@ async fn remote_memory_relay_checks_writes_and_projects_large_replies() {
     assert!(app.previews.close().await);
     peer_task.abort();
     let _ = std::fs::remove_dir_all(directory);
+}
+
+#[tokio::test]
+async fn saved_relay_scopes_calendar_selection_and_git_truncation_to_their_gets() {
+    use axum::{Json, Router, http::Uri, routing::get};
+    const CALENDAR: &str = "/api/workspaces/fixture/missions/calendars";
+    const STATUS: &str = "/api/workspaces/fixture/worktrees/root/git-status";
+    const MISSION: &str = "x-codenomad-calendar-mission";
+    const TRUNCATED: &str = "x-codenomad-git-status-truncated";
+    const LIMIT: &str = "x-codenomad-git-status-limit";
+
+    let (sent, mut seen) = tokio::sync::mpsc::unbounded_channel();
+    let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer_addr = peer.local_addr().unwrap();
+    let upstream = Router::new()
+        .route("/api/meta", get(|| async { Json(json!({"serverId":"fake-ssh","capabilities":[]})) }))
+        .route("/api/auth/status", get(|| async { Json(json!({"authenticated":true})) }))
+        .fallback(move |uri: Uri, headers: HeaderMap| {
+            assert!(!headers.contains_key("x-codenomad-calendar-other"));
+            sent.send(headers.get(MISSION).cloned()).unwrap();
+            async move {
+                let mut reply = HeaderMap::new();
+                reply.insert("x-codenomad-git-status-other", "private".parse().unwrap());
+                if uri != STATUS {
+                    reply.insert(TRUNCATED, "1".parse().unwrap());
+                    reply.insert(LIMIT, "8192".parse().unwrap());
+                }
+                (reply, Json(json!([])))
+            }
+        });
+    let peer_task = tokio::spawn(async move { axum::serve(peer, upstream).await.unwrap() });
+
+    let directory = crate::shared::test_dir("relay-inventories");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (app, expected) = ssh_relay_app(&directory, address.port(), peer_addr);
+    let host =
+        routes().layer(axum::middleware::from_fn_with_state(app.clone(), crate::auth::admit)).with_state(app.clone());
+    let task = tokio::spawn(async move { axum::serve(listener, host).await.unwrap() });
+    let base = format!("http://{address}");
+    let client = Client::builder().no_proxy().timeout(Duration::from_secs(10)).build().unwrap();
+    let connected = client
+        .post(format!("{base}/api/remote-servers/build/connect"))
+        .header(header::ORIGIN, &base)
+        .json(&json!({"expected":expected}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(connected.status(), Status::OK);
+    let relay = format!("{base}/api/backends/build");
+    let get = |path: &str| client.get(format!("{relay}{path}")).header(PROOF, &connected.headers()[PROOF]);
+    let target = URL_SAFE_NO_PAD.encode("msn_root");
+    for request in [
+        get(CALENDAR),
+        get(STATUS).header(MISSION, &target),
+        get("/api/workspaces/fixture/missions/creation/git-status").header(MISSION, &target),
+        get("/workspaces/fixture/instance/api/missions/calendars").header(MISSION, &target),
+        client.head(format!("{relay}{CALENDAR}")).header(PROOF, &connected.headers()[PROOF]).header(MISSION, &target),
+        client.head(format!("{relay}{STATUS}?hideWhitespace=1")).header(PROOF, &connected.headers()[PROOF]),
+    ] {
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), Status::OK);
+        assert_eq!(seen.try_recv().unwrap(), None);
+        assert!(!response.headers().contains_key(TRUNCATED));
+        assert!(!response.headers().contains_key(LIMIT));
+    }
+    let calendar =
+        get(CALENDAR).header(MISSION, &target).header("x-codenomad-calendar-other", "private").send().await.unwrap();
+    assert_eq!(calendar.status(), Status::OK);
+    let selection = seen.try_recv().unwrap();
+    let git = get(&format!("{STATUS}?hideWhitespace=1")).send().await.unwrap();
+    assert_eq!(git.status(), Status::OK);
+    assert!(!git.headers().contains_key("x-codenomad-git-status-other"));
+    let field = |name| git.headers().get(name).map(|v| v.to_str().unwrap());
+    let actual = (selection.as_ref().map(|v| v.to_str().unwrap()), field(TRUNCATED), field(LIMIT));
+    assert!(app.previews.close().await);
+    task.abort();
+    peer_task.abort();
+    let _ = std::fs::remove_dir_all(directory);
+    assert_eq!(actual, (Some(target.as_str()), Some("1"), Some("8192")));
+}
+
+#[test]
+fn outline_tools_relay_forwards_only_one_supported_option_on_outline_posts() {
+    use axum::http::Method;
+    const HEADER: &str = "x-codenomad-outline-tools";
+    const OUTLINE: &str = "/api/workspaces/fixture/session-history/outline";
+    let client = Client::builder().no_proxy().build().unwrap();
+    let origin = Url::parse("https://saved.example.test").unwrap();
+    let forwarded = |method: Method, path: &str, values: &[&str]| {
+        let mut headers = HeaderMap::new();
+        for value in values {
+            headers.append(HEADER, value.parse().unwrap());
+        }
+        headers.insert("x-codenomad-outline-other", "1".parse().unwrap());
+        let target = origin.join(path).unwrap();
+        let request =
+            super::relay::relay_request(&client, &method, target, "fixture", &headers, false).build().unwrap();
+        assert!(!request.headers().contains_key("x-codenomad-outline-other"));
+        request.headers().get_all(HEADER).iter().map(|v| v.to_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(forwarded(Method::POST, OUTLINE, &["1"]), ["1"]);
+    for values in [&[][..], &["2"], &["1", "1"], &["1", "2"], &["1, 1"]] {
+        assert!(forwarded(Method::POST, OUTLINE, values).is_empty());
+    }
+    assert!(forwarded(Method::GET, OUTLINE, &["1"]).is_empty());
+    for path in [
+        "/api/workspaces/fixture/session-history/outlinePreview",
+        "/api/workspaces/fixture/session-history/window",
+        "/api/workspaces/fixture/extra/session-history/outline",
+        "/api/workspaces//session-history/outline",
+    ] {
+        assert!(forwarded(Method::POST, path, &["1"]).is_empty());
+    }
 }
 
 #[tokio::test]
@@ -803,15 +938,21 @@ fn queued_operations_keep_their_revocable_destination_generation() {
         ssh: Some("a".into()),
     };
     let b = Destination { origin: Url::parse("http://b.test/").unwrap(), ..a.clone() };
-    let first = lane.admit(&a).unwrap();
-    let queued = lane.admit(&a).unwrap();
-    lane.revoke(|target| target == &b);
+    let staged = lane.admit(None).unwrap();
+    lane.revoke(|target| target == Some(&a));
+    assert!(staged.is_cancelled());
+    let first = lane.admit(Some(&a)).unwrap();
+    let queued = lane.admit(Some(&a)).unwrap();
+    lane.revoke(|target| target == Some(&b));
     assert!(first.is_cancelled() && queued.is_cancelled());
-    let fresh = lane.admit(&a).unwrap();
+    let removed = lane.admit(Some(&a)).unwrap();
+    lane.revoke(|target| target.is_none());
+    assert!(removed.is_cancelled());
+    let fresh = lane.admit(None).unwrap();
     let forgetting = lane.forget();
-    assert!(fresh.is_cancelled() && lane.admit(&a).is_none());
+    assert!(fresh.is_cancelled() && lane.admit(Some(&a)).is_none());
     drop(forgetting);
-    assert!(!lane.admit(&a).unwrap().is_cancelled());
+    assert!(!lane.admit(Some(&a)).unwrap().is_cancelled());
 }
 
 #[test]
@@ -864,6 +1005,15 @@ fn detach_cancels_existing_transfers_only() {
 
 #[tokio::test]
 async fn first_staged_pairing_succeeds_on_fresh_state_without_poisoning_credentials() {
+    first_staged_pairing(false).await;
+}
+
+#[tokio::test]
+async fn first_staged_pairing_survives_reconciliation_during_exchange() {
+    first_staged_pairing(true).await;
+}
+
+async fn first_staged_pairing(reconcile_during_exchange: bool) {
     use axum::{
         Json, Router,
         routing::{get, post},
@@ -884,14 +1034,19 @@ async fn first_staged_pairing_succeeds_on_fresh_state_without_poisoning_credenti
     let target = format!("https://{}", peer.local_addr().unwrap());
     let code = "c".repeat(32);
     let credential = "d".repeat(43);
+    let sweep = Arc::new(Mutex::new(None::<crate::Shared>));
     let upstream = Router::new()
         .route(
             "/api/remote-control/server-pair",
             post({
                 let code = code.clone();
                 let credential = credential.clone();
+                let sweep = sweep.clone();
                 move |Json(body): Json<Value>| async move {
                     let status = if body["code"] == code { Status::OK } else { Status::UNAUTHORIZED };
+                    if let Some(app) = sweep.lock().unwrap().take() {
+                        app.previews.owners.reconcile(&app);
+                    }
                     (status, Json(json!({"credential": credential})))
                 }
             }),
@@ -923,6 +1078,9 @@ async fn first_staged_pairing_succeeds_on_fresh_state_without_poisoning_credenti
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let app = relay_app(directory.clone(), settings, address.port());
+        if reconcile_during_exchange {
+            *sweep.lock().unwrap() = Some(app.clone());
+        }
         let router = routes()
             .layer(axum::middleware::from_fn_with_state(app.clone(), crate::auth::admit))
             .with_state(app.clone());
@@ -939,17 +1097,19 @@ async fn first_staged_pairing_succeeds_on_fresh_state_without_poisoning_credenti
             .send()
             .await
             .expect(label);
-        assert_eq!(response.status(), Status::OK, "{label}");
+        let status = response.status();
         assert!(app.previews.owners.credentials.lock().is_ok(), "{label}: credentials lock must not poison");
-        let saved = saved_origin(&app, "first").expect(label);
-        assert_eq!(saved.origin.origin().ascii_serialization(), target, "{label}");
-        assert_eq!(saved.tls_pin.as_ref().map(|p| p.as_str()), Some(pin.as_str()), "{label}");
+        let saved = saved_origin(&app, "first");
         app.previews.owners.reconcile(&app);
         assert!(app.previews.close().await);
         host.abort();
         let _ = host.await;
         drop(app);
         let _ = std::fs::remove_dir_all(directory);
+        assert_eq!(status, Status::OK, "{label}");
+        let saved = saved.expect(label);
+        assert_eq!(saved.origin.origin().ascii_serialization(), target, "{label}");
+        assert_eq!(saved.tls_pin.as_ref().map(|p| p.as_str()), Some(pin.as_str()), "{label}");
     }
     tls.abort();
     let _ = tls.await;

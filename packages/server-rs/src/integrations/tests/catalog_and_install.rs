@@ -544,6 +544,62 @@ async fn post_install_enforces_catalog_scope_duplicates_validation_and_post_writ
 }
 
 #[tokio::test]
+async fn audit_prefs_slow_statuses_keep_inventory_within_client_deadline() {
+    // At four concurrent RPCs, 12 stalled calls take 24s; a fourth full wave would take 32s.
+    for (slow, ready) in [(12, 0), (13, 0), (13, 1)] {
+        check_slow_inventory(slow, ready).await;
+    }
+}
+
+async fn check_slow_inventory(slow: usize, ready: usize) {
+    let h = Harness::new().await;
+    let entries: Vec<_> = (0..slow + ready).map(|i| entry(&format!("app{i}"), "api")).collect();
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    {
+        let mut mock = h.mock.lock().unwrap();
+        mock.runtime = entries
+            .iter()
+            .map(
+                |e| json!({"id":e.plugin, "source":{"type":"package","target":e.package}, "state":{"status":"active"}}),
+            )
+            .collect();
+        for e in &entries {
+            mock.rpc_outputs
+                .insert((e.rpc.clone(), "status".into()), (Status::OK, json!({"output": ok_status(&e.id, &e.family)})));
+        }
+        mock.hang_rpc = Some(("status".into(), entered.clone(), release.clone()));
+    }
+    h.app.integration_catalog.seed_for_test(IntegrationCatalog { integrations: entries }).await;
+    // Same deadline as the client GET (codenomad-client/src/http/mod.rs).
+    let request = h.client.get(h.url("")).query(&[("directory", h.dir())]).timeout(Duration::from_secs(30));
+    let read = tokio::spawn(request.send());
+    if ready == 1 {
+        release.notify_one();
+    }
+    // Keep real time for loopback I/O so Tokio cannot auto-advance past a pending response.
+    for wave in 1..=3 {
+        let expected = 4 * wave + ready;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while h.mock.lock().unwrap().rpc_calls.len() < expected {
+                entered.notified().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(h.mock.lock().unwrap().rpc_calls.len(), expected);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_millis(8100)).await;
+        tokio::time::resume();
+    }
+    let body = read.await.unwrap().expect("inventory lost to slow status RPCs").json::<Value>().await.unwrap();
+    let items = body["integrations"].as_array().unwrap();
+    assert_eq!(items.len(), slow + ready);
+    assert_eq!(items.iter().filter(|item| item["state"] == "unknown").count(), slow);
+    assert_eq!(items.iter().filter(|item| item["state"] == "ok").count(), ready);
+}
+
+#[tokio::test]
 async fn recognition_handles_alias_git_and_timeout_status() {
     let h = Harness::new().await;
     let dir = h.dir();

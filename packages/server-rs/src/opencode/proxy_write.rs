@@ -16,11 +16,18 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{Error, not_found, opencode::upstream_error, worktrees::fence::Entered};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WriteKind {
+    Input,
+    Mutation,
+    Generation,
+}
+
 pub(super) struct ObserverGuards {
     pub principal: CancellationToken,
     pub retired: Pin<Box<dyn Future<Output = ()> + Send>>,
     pub closed: Pin<Box<dyn Future<Output = ()> + Send>>,
-    pub send_input: bool,
+    pub kind: WriteKind,
 }
 
 #[cfg(test)]
@@ -30,7 +37,7 @@ impl ObserverGuards {
             principal,
             retired: Box::pin(std::future::pending()),
             closed: Box::pin(std::future::pending()),
-            send_input: false,
+            kind: WriteKind::Mutation,
         }
     }
 }
@@ -67,6 +74,7 @@ pub(super) async fn forward<F: Future<Output = Result<Response, Error>> + Send +
     let observer = detached.clone().drop_guard();
     let gate = DispatchGate::new();
     let worker_gate = gate.clone();
+    let kind = guards.kind;
     let (head, response) = oneshot::channel();
     tokio::spawn(async move {
         let (_permit, _rules, _cleanup) = (permit, rules, cleanup);
@@ -94,7 +102,10 @@ pub(super) async fn forward<F: Future<Output = Result<Response, Error>> + Send +
         tokio::select! {
             _ = &mut task => {},
             _ = detached.cancelled() => {
-                let _ = tokio::time::timeout(Duration::from_secs(60), task).await;
+                // Side generation has no durable result to settle after its window closes.
+                if kind != WriteKind::Generation {
+                    let _ = tokio::time::timeout(Duration::from_secs(60), task).await;
+                }
             }
         }
     });
@@ -107,13 +118,13 @@ pub(super) async fn forward<F: Future<Output = Result<Response, Error>> + Send +
             return Err(crate::auth::unauthorized());
         }
         _ = &mut guards.retired => {
-            if gate.abort_before_send() && guards.send_input {
+            if gate.abort_before_send() && kind == WriteKind::Input {
                 return Ok(crate::opencode::proxy::before_dispatch_error(crate::opencode::pre_dispatch_unavailable()));
             }
             return Err(upstream_error());
         }
         _ = &mut guards.closed => {
-            if gate.abort_before_send() && guards.send_input {
+            if gate.abort_before_send() && kind == WriteKind::Input {
                 return Ok(crate::opencode::proxy::before_dispatch_error(not_found()));
             }
             return Err(not_found());
@@ -270,7 +281,7 @@ mod tests {
             closed: Box::pin(async move {
                 let _ = close_rx.await;
             }),
-            send_input: false,
+            kind: WriteKind::Mutation,
         };
         let mut req =
             tokio::spawn(forward(fence::enter(&dirs_ws).unwrap(), None, None, guards, |_, gate| async move {
@@ -300,7 +311,7 @@ mod tests {
                 let _ = retire_rx.await;
             }),
             closed: Box::pin(std::future::pending()),
-            send_input: false,
+            kind: WriteKind::Mutation,
         };
         let mut req =
             tokio::spawn(forward(fence::enter(&dirs_ret).unwrap(), None, None, guards, |_, gate| async move {
@@ -337,7 +348,7 @@ mod tests {
                 let _ = retire_rx.await;
             }),
             closed: Box::pin(std::future::pending()),
-            send_input: true,
+            kind: WriteKind::Input,
         };
         let handle =
             tokio::spawn(forward(fence::enter(&dirs_ret).unwrap(), None, None, guards, |_, gate| async move {
@@ -366,7 +377,7 @@ mod tests {
             closed: Box::pin(async move {
                 let _ = close_rx.await;
             }),
-            send_input: true,
+            kind: WriteKind::Input,
         };
         let handle = tokio::spawn(forward(fence::enter(&dirs_ws).unwrap(), None, None, guards, |_, gate| async move {
             entered.send(()).unwrap();
@@ -393,7 +404,7 @@ mod tests {
                 let _ = retire_rx.await;
             }),
             closed: Box::pin(std::future::pending()),
-            send_input: true,
+            kind: WriteKind::Input,
         };
         let handle_after =
             tokio::spawn(forward(fence::enter(&dirs_after).unwrap(), None, None, guards, |_, gate| async move {

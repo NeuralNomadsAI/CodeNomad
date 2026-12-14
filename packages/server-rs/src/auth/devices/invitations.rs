@@ -140,6 +140,9 @@ pub(crate) async fn revoke(app: &Shared, name: String, with_devices: bool) -> Re
         for id in &removed {
             app.previews.revoke_device(*id);
         }
+        if !removed.is_empty() {
+            approval::changed(&app);
+        }
         Ok(json!({"revokedDevices": removed.len()}))
     })
     .await

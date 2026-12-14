@@ -14,7 +14,7 @@ use axum::http::{Method, StatusCode as Status};
 use futures_util::future::join_all;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::Semaphore;
+use tokio::{sync::Semaphore, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -40,6 +40,8 @@ use super::{
 };
 
 pub(crate) const INTEGRATION_STATUS_TIMEOUT: Duration = Duration::from_secs(8);
+// Leave time for final ownership checks and delivery within the client's 30s GET deadline.
+const INVENTORY_STATUS_BUDGET: Duration = Duration::from_secs(24);
 const INTEGRATION_STATUS_CONCURRENCY: usize = 4;
 const STATUS_RPC_MAX_BYTES: usize = 256 * 1024;
 const RPC_ERROR_MAX_BYTES: usize = 64 * 1024;
@@ -199,6 +201,7 @@ async fn read_inner(
     reuse_catalog: bool,
     #[cfg(test)] on_status_headers: Option<Arc<tokio::sync::Notify>>,
 ) -> Result<IntegrationsResponse, Fail> {
+    let status_deadline = Instant::now() + INVENTORY_STATUS_BUDGET;
     let ((snapshot, workspace, endpoint, pin), catalog) =
         tokio::try_join!(engine::read_bound(app, workspace_id, location, principal, None), async {
             let catalog = if reuse_catalog {
@@ -237,6 +240,9 @@ async fn read_inner(
                     Err(_) => return StatusRead::Aborted,
                 },
             };
+            if Instant::now() >= status_deadline {
+                return StatusRead::State(IntegrationRuntimeState::Unknown);
+            }
             // Re-verify connection, principal, and location authority right after acquiring the
             // semaphore permit so queued RPCs never dispatch after authority revocation.
             if assert_current(app, &endpoint, &workspace, principal).is_err()
@@ -251,7 +257,7 @@ async fn read_inner(
                 &dir,
                 recognition,
                 principal,
-                timeout,
+                status_deadline.min(Instant::now() + timeout),
                 #[cfg(test)]
                 on_status_headers.as_deref(),
             )
@@ -430,7 +436,7 @@ async fn read_json_cancellable(
     response: reqwest::Response,
     max_bytes: usize,
     principal: Option<&CancellationToken>,
-    deadline: tokio::time::Instant,
+    deadline: Instant,
 ) -> Result<Value, BodyReadErr> {
     let read = tokio::time::timeout_at(deadline, crate::opencode::read_json(response, max_bytes));
     match principal {
@@ -455,13 +461,16 @@ async fn read_one_status(
     directory: &str,
     recognition: &IntegrationRecognition,
     principal: Option<&CancellationToken>,
-    timeout: Duration,
+    deadline: Instant,
     #[cfg(test)] on_status_headers: Option<&tokio::sync::Notify>,
 ) -> StatusRead {
     let Ok(url) = endpoint.url.join(&format!("/api/rpc/{}/status", recognition.entry.rpc)) else {
         return StatusRead::State(IntegrationRuntimeState::Unknown);
     };
-    let deadline = tokio::time::Instant::now() + timeout;
+    let timeout = deadline.saturating_duration_since(Instant::now());
+    if timeout.is_zero() {
+        return StatusRead::State(IntegrationRuntimeState::Unknown);
+    }
     let send = app
         .native
         .client

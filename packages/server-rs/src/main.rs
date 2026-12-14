@@ -64,9 +64,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         std::process::exit(host::upgrade::command(options).await);
     }
-    let launch = if host::cli::serves(&args) {
+    let (launch, from_config) = if host::cli::serves(&args) {
         match host::cli::parse(&args) {
-            Ok(host::cli::Command::Serve(launch)) => *launch,
+            Ok(host::cli::Command::Serve(launch)) => (*launch, false),
+            Ok(host::cli::Command::ServeFromConfig(launch)) => (*launch, true),
             Ok(host::cli::Command::Pair(location, operation)) => {
                 if let Err(message) = remote_control::cli_pair::command(&location, operation).await {
                     eprintln!("error: {message}");
@@ -82,11 +83,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     } else {
-        bench::positional(&args)?
+        (bench::positional(&args)?, false)
     };
     let serve = launch.serve;
     host::log_file::init(&launch);
-    let complete = match run(launch).await {
+    let complete = match run(launch, from_config).await {
         Ok(complete) => complete,
         Err(err) => {
             host::log_file::error("app", &format!("CLI server crashed err={err}"));
@@ -101,7 +102,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Serves until a stop request; true when every listener and task stopped cleanly.
-async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
+async fn run(mut launch: host::Launch, from_config: bool) -> Result<bool, Box<dyn std::error::Error>> {
     let allowed_origins = config::allowed_origins()?;
     if launch.serve {
         config::set_serve();
@@ -125,8 +126,6 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     if !launch.serve && config::service_record_named() {
         return Err("CNRS_OPENCODE_SERVICE_FILE is not supported: run the install again".into());
     }
-    let listener = launch.http.listen().await?;
-    let port = listener.local_addr()?.port();
     let (identity, data) = (launch.identity.as_deref(), launch.data);
     fs::create_dir_all(&data)?;
     data_owner::protect(&data)?;
@@ -152,12 +151,22 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
             false
         }
     };
+    let settings = host::cli::open_settings(launch.settings, &mut launch.https, from_config)?;
+    let host = launch.https.as_ref().map_or(launch.http.ip, |https| https.bind.ip);
+    host::log_file::info("app", &format!("Binding server host={host}"));
+    // Reserve fixed ports before an ephemeral bind (including fallback from a busy default).
+    let https_first = launch.https.as_ref().is_some_and(|tls| !tls.bind.fallback && tls.bind.port != 0);
+    let http = if https_first { None } else { Some(launch.http.listen().await?) };
     let tls = match launch.https {
         Some(settings) => Some(auth::tls::Listener::open(settings, &allowed_origins).await?),
         None => None,
     };
+    let listener = match http {
+        Some(listener) => listener,
+        None => launch.http.listen().await?,
+    };
+    let port = listener.local_addr()?.port();
     let devices = Some(auth::devices::open(&data, tls.as_ref())?);
-    let settings = settings::Settings::open(launch.settings)?;
     let server_id = if identity_ok {
         match settings.server_id() {
             Ok(id) => Some(id),
@@ -247,13 +256,15 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     let browser_holds = tokio::spawn(native_browser::Holds::run(state.clone(), shutdown.clone()));
     tokio::spawn(files::watch::run(state.clone(), watch_rx, shutdown.clone()));
     let remote_url = tls.as_ref().map(|tls| tls.origin.clone());
+    let remote_bundle = launch.ui.remote_bundle();
+    let rune_ui = matches!(remote_bundle, Some(host::ui::RemoteBundle::Rune(_)));
     let remote_router = routes
         .clone()
         .merge(auth::remote_routes())
         .merge(sidecars::proxy::routes(Arc::new(host::ui::Source::Absent)))
-        .fallback(|| async { unavailable() })
+        .fallback(move |req| async move { host::ui::remote_fallback(rune_ui, req) })
         .layer(from_fn(panic_guard::catch))
-        .layer(from_fn_with_state((state.clone(), launch.ui.remote_bundle()), auth::remote::admit))
+        .layer(from_fn_with_state((state.clone(), remote_bundle), auth::remote::admit))
         .layer(from_fn(bench::refusal_trace))
         .with_state(state.clone());
     state.remote_control.attach_router(remote_router.clone());
@@ -317,7 +328,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     let rc_shutdown = shutdown.clone();
     let remote_control_shutdown = tokio::spawn(async move {
         rc_shutdown.cancelled().await;
-        rc_state.remote_control.shutdown(&rc_state).await;
+        rc_state.remote_control.shutdown(&rc_state).await
     });
     let served = shared::serve_local(listener, local, done, move || {
         // Event streams end, as `closeSseClients` does, so the drain can finish.
@@ -332,16 +343,14 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers
     // to finish within their own contractual deadlines before tearing down plugin leases and
     // removing the bridge registration (TS `http-server.ts:243-273`, `index.ts:753-768`, `shutdown.ts:130-146`).
-    let (remote, _, bridge_ok, previews_ok) = tokio::join!(
+    let (remote, remote_control_ok, bridge_ok, previews_ok) = tokio::join!(
         async {
             match remote {
                 Some(task) => task.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string())),
                 None => Ok(()),
             }
         },
-        async {
-            let _ = remote_control_shutdown.await;
-        },
+        async { matches!(remote_control_shutdown.await, Ok(true)) },
         async {
             match bridge {
                 Some(task) => matches!(task.await, Ok(Ok(()))),
@@ -396,6 +405,9 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     if !launch.serve {
         served?;
         remote?;
+        if !remote_control_ok {
+            return Err("Remote Control shutdown incomplete".into());
+        }
         if !bridge_ok {
             return Err("automation bridge shutdown drain timed out".into());
         }
@@ -407,5 +419,5 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         }
         return Ok(true);
     }
-    Ok(served.is_ok() && remote.is_ok() && bridge_ok && plugins_ok && previews_ok)
+    Ok(served.is_ok() && remote.is_ok() && remote_control_ok && bridge_ok && plugins_ok && previews_ok)
 }

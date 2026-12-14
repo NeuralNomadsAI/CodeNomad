@@ -25,6 +25,7 @@ use crate::{
     subagent_depth::{
         Fail, Target,
         document::{self as doc, Document},
+        fs,
         jsonc::{self, J},
         rules,
     },
@@ -34,6 +35,7 @@ const INVALID_REQUEST: &str = "Invalid image settings request";
 const GENERIC_UNAVAILABLE: &str = "Image settings are unavailable";
 const GENERATION_KEYS: [&str; 2] = ["experimental", "image_generate"];
 const MEDIA_STORAGE_KEYS: [&str; 2] = ["experimental", "media_blob"];
+const CONFIG_CHANGED: Fail = fail(Status::CONFLICT, "OpenCode configuration changed; refresh before saving");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Capability {
@@ -182,14 +184,19 @@ fn override_of(winner: Option<&Value>, target: &str) -> Option<Value> {
     if rules::path_of(entry).is_some_and(|p| rules::same_layer(p, target)) { None } else { Some(located(entry)) }
 }
 
-fn deciding_project<'a>(winner: Option<&Value>, documents: &'a [(Target, Document)]) -> Option<&'a (Target, Document)> {
-    let project = documents.iter().find(|(t, _)| t.project)?;
-    let winner_path = rules::path_of(winner?)?;
-    rules::same_layer(winner_path, &project.0.path).then_some(project)
+fn document_entries(entries: &[Value]) -> impl Iterator<Item = &Value> {
+    entries.iter().filter(|e| e["type"] == "document").rev()
 }
 
-fn document_entries(entries: &[Value]) -> Vec<&Value> {
-    entries.iter().filter(|e| e["type"] == "document").rev().collect()
+fn media_layer<'a>(
+    entries: &'a [Value],
+    mut targets: impl Iterator<Item = &'a Target>,
+) -> (Option<&'a Value>, Option<&'a Target>) {
+    let winner = document_entries(entries).find(|entry| entry["info"].get("experimental").is_some());
+    let project = winner
+        .and_then(rules::path_of)
+        .and_then(|path| targets.find(|t| t.project && rules::same_layer(path, &t.path)));
+    (winner, project)
 }
 
 struct ImageContext {
@@ -264,12 +271,11 @@ pub(super) async fn read(
 ) -> Result<Value, Fail> {
     let ctx = context(app, workspace_id, directory, endpoint, principal).await?;
     let global = ctx.documents.iter().find(|(t, _)| !t.project);
-    let settings = document_entries(&ctx.entries);
 
     let generation = if ctx.capability.generation
         && let Some((global_target, global_doc)) = global
     {
-        let winner = settings.iter().copied().find(|entry| {
+        let winner = document_entries(&ctx.entries).find(|entry| {
             entry.get("info").and_then(|i| i.get("experimental")).and_then(|e| e.get("image_generate")).is_some()
         });
         let overridden = override_of(winner, &global_target.path);
@@ -292,9 +298,7 @@ pub(super) async fn read(
     let media_storage = if ctx.capability.media_storage
         && let Some((global_target, global_doc)) = global
     {
-        let winner =
-            settings.iter().copied().find(|entry| entry.get("info").and_then(|i| i.get("experimental")).is_some());
-        let project = deciding_project(winner, &ctx.documents);
+        let (winner, project) = media_layer(&ctx.entries, ctx.documents.iter().map(|(t, _)| t));
         let overridden = if project.is_some() { None } else { override_of(winner, &global_target.path) };
         let global_enabled = doc::read(global_doc, &MEDIA_STORAGE_KEYS).map_err(raw)? == Some(J::Bool(true));
         let effective_enabled = winner.and_then(|entry| entry.get("info")?.get("experimental")?.get("media_blob"))
@@ -303,7 +307,7 @@ pub(super) async fn read(
             "global": global_enabled,
             "effective": effective_enabled,
         });
-        if let Some((project_target, _)) = project {
+        if let Some(project_target) = project {
             group["project"] = json!({ "path": project_target.path });
         } else if let Some(ov) = overridden {
             group["override"] = ov;
@@ -337,6 +341,13 @@ pub(super) async fn read(
     Ok(out)
 }
 
+fn edit_project_storage(document: &Document, requested: &str, value: J) -> Result<jsonc::Text, Fail> {
+    if document.requested != requested || doc::read(document, &["experimental"]).map_err(mapped)?.is_none() {
+        return Err(CONFIG_CHANGED);
+    }
+    doc::edit_setting(document, &MEDIA_STORAGE_KEYS, Some(value)).map_err(mapped)
+}
+
 async fn update(
     app: &Shared,
     workspace_id: &str,
@@ -357,8 +368,14 @@ async fn update(
         Change::MediaStorage(b) => J::Bool(*b),
     };
 
-    let acquired = ctx.documents.iter().find(|(t, _)| !t.project).map(|(t, d)| (t.path.clone(), d.requested.clone()));
-    let entries_for_mask = ctx.entries.clone();
+    let (global, _) = ctx.documents.iter().find(|(t, _)| !t.project).ok_or(CONFIG_CHANGED)?;
+    let global = global.clone();
+    let project_requested = if is_generation {
+        None
+    } else {
+        media_layer(&ctx.entries, ctx.documents.iter().map(|(t, _)| t)).1.map(|t| t.io.clone())
+    };
+    let expected_project = project_requested.clone();
     edit_config_document(
         app,
         workspace_id,
@@ -366,16 +383,36 @@ async fn update(
         Scope::Global,
         Some(ctx.endpoint.clone()),
         principal.clone(),
-        move |document| {
-            let Some((acquired_path, acquired_requested)) = acquired else {
-                return Err(fail(Status::CONFLICT, "OpenCode configuration changed; refresh before saving"));
-            };
-            if document.requested != acquired_requested {
-                return Err(fail(Status::CONFLICT, "OpenCode configuration changed; refresh before saving"));
+        move |document, current| {
+            if document.requested != global.io {
+                return Err(CONFIG_CHANGED);
             }
             let has_experimental = doc::read(document, &["experimental"]).map_err(mapped)?.is_some();
-            if !has_experimental && rules::masked_by(&entries_for_mask, &acquired_path).is_some() {
+            if !has_experimental && rules::masked_by(&current.entries, &global.path).is_some() {
                 return Err(fail(Status::CONFLICT, "Saving would hide inherited experimental OpenCode settings"));
+            }
+            if !is_generation {
+                let (_, project) = media_layer(&current.entries, current.targets.iter());
+                if project.map(|t| &t.io) != expected_project.as_ref() {
+                    return Err(CONFIG_CHANGED);
+                }
+                if let Some(path) = expected_project {
+                    // Preflight both edits before publishing Global; Project gets its own fresh read and lock below.
+                    let project = fs::load(&path).map_err(mapped)?;
+                    let updated = edit_project_storage(&project, &path, value.clone())?;
+                    fs::prepare(&project, &updated).map_err(mapped)?;
+                } else if let Some(target) = current.targets.iter().find(|t| t.project) {
+                    // Both native reads can lag a new Project block that masks Global storage.
+                    let project = fs::load(&target.io).map_err(mapped)?;
+                    if doc::read(&project, &["experimental"]).map_err(mapped)?.is_some()
+                        && !document_entries(&current.entries).any(|entry| {
+                            rules::path_of(entry).is_some_and(|path| rules::same_layer(path, &target.path))
+                                && entry["info"].get("experimental").is_some()
+                        })
+                    {
+                        return Err(CONFIG_CHANGED);
+                    }
+                }
             }
             doc::edit_setting(document, &keys, Some(value)).map_err(mapped)
         },
@@ -383,15 +420,9 @@ async fn update(
     .await?;
     assert_current(app, &ctx.endpoint, &ctx.workspace, principal.as_ref())?;
 
-    let Change::MediaStorage(media_storage) = change else {
+    let (Change::MediaStorage(media_storage), Some(project_requested)) = (change, project_requested) else {
         return Ok(());
     };
-    let settings = document_entries(&ctx.entries);
-    let winner = settings.iter().copied().find(|entry| entry.get("info").and_then(|i| i.get("experimental")).is_some());
-    let Some((_, project_doc)) = deciding_project(winner, &ctx.documents) else {
-        return Ok(());
-    };
-    let project_requested = project_doc.requested.clone();
     edit_config_document(
         app,
         workspace_id,
@@ -399,15 +430,11 @@ async fn update(
         Scope::Project,
         Some(ctx.endpoint.clone()),
         principal.clone(),
-        move |document| {
-            if document.requested != project_requested {
-                return Err(fail(Status::CONFLICT, "OpenCode configuration changed; refresh before saving"));
+        move |document, current| {
+            if media_layer(&current.entries, current.targets.iter()).1.is_none() {
+                return Err(CONFIG_CHANGED);
             }
-            let has_experimental = doc::read(document, &["experimental"]).map_err(mapped)?.is_some();
-            if !has_experimental {
-                return Err(fail(Status::CONFLICT, "OpenCode configuration changed; refresh before saving"));
-            }
-            doc::edit_setting(document, &MEDIA_STORAGE_KEYS, Some(J::Bool(media_storage))).map_err(mapped)
+            edit_project_storage(document, &project_requested, J::Bool(media_storage))
         },
     )
     .await?;

@@ -95,10 +95,10 @@ impl TunnelSession for FakeTunnel {
         self.closed_rx.lock().unwrap().take()
     }
 
-    fn close(&self) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+    fn close(&self) -> Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
         self.closed_flag.store(true, Ordering::SeqCst);
         *self.state.lock().unwrap() = TunnelState::Stopped;
-        Box::pin(async {})
+        Box::pin(async { true })
     }
 }
 
@@ -554,7 +554,7 @@ impl TunnelSession for ClosingSpy {
     fn take_closed(&self) -> Option<oneshot::Receiver<Option<String>>> {
         self.inner.take_closed()
     }
-    fn close(&self) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+    fn close(&self) -> Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
         self.flag.0.store(true, Ordering::SeqCst);
         self.flag.1.store(true, Ordering::SeqCst);
         self.inner.close()
@@ -586,21 +586,25 @@ async fn unexpected_tunnel_drop_sets_error_preserves_starts_on_launch_and_resume
     let tx = drop_tx_slot.lock().unwrap().take().unwrap();
     tx.send(Some("bridge attach failed: bad_token".into())).unwrap();
 
-    // Wait briefly for the watcher task to process the drop.
-    for _ in 0..50 {
-        let st = auth::devices::status(State(app.clone()), None).await.0;
-        if st["state"] == "error" {
-            break;
+    // The watcher reports the error before closing ingress and releasing the lease.
+    let owner = dir.join("remote-control.owner");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while auth::devices::status(State(app.clone()), None).await.0["state"] != "error" {
+            tokio::task::yield_now().await;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+        while app.remote_control.ingress_port().is_some() || owner.try_exists().unwrap() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("tunnel drop must report an error, close ingress and release the lease");
     let after_drop = auth::devices::status(State(app.clone()), None).await.0;
     assert_eq!(after_drop["state"], "error");
     assert_eq!(after_drop["enabled"], false);
     assert_eq!(after_drop["startsOnLaunch"], true, "unexpected drop keeps startsOnLaunch");
     assert_eq!(after_drop["error"], "bridge attach failed: bad_token");
     assert!(app.remote_control.ingress_port().is_none());
-    assert!(!dir.join("remote-control.owner").exists(), "lease released on drop");
+    assert!(!owner.try_exists().unwrap(), "lease released on drop");
 
     // Next backend launch with same data dir resumes automatically when lease is free.
     let app2 = build_test_app(&dir, vec![], false);
@@ -764,7 +768,7 @@ async fn opentunnel_adapter_rejects_invalid_api_url_and_surfaces_ready_fatal_att
             None,
         )
         .await;
-        let bad_err = bad.err().expect("invalid URL must error");
+        let bad_err = bad.err().expect("invalid URL must error").message;
         assert!(bad_err.contains("Invalid CODENOMAD_REMOTE_CONTROL_API URL"), "{raw}: {bad_err}");
         assert!(!bad_err.contains("supersecret"), "error must never echo raw credentials");
     }
@@ -828,7 +832,8 @@ async fn opentunnel_adapter_rejects_invalid_api_url_and_surfaces_ready_fatal_att
     )
     .await;
     let fatal_err = fatal_res.err().expect("fatal attach must fail via Tunnel::ready()");
-    assert!(fatal_err.contains("bad_token"), "expected bad_token attach error, got: {fatal_err}");
+    assert!(fatal_err.message.contains("bad_token"), "expected bad_token attach error, got: {fatal_err:?}");
+    assert!(fatal_err.close_confirmed);
     assert_eq!(origin_seen.lock().unwrap().as_deref(), Some("https://codenomad-test01.mock.opentunnel.test"));
     fatal_server.abort();
 
@@ -850,7 +855,7 @@ async fn opentunnel_adapter_rejects_invalid_api_url_and_surfaces_ready_fatal_att
     assert_eq!(session.state(), TunnelState::Connected);
     assert_eq!(session.hostname(), "codenomad-test01.mock.opentunnel.test");
     assert!(!bridge_closed.load(Ordering::SeqCst));
-    session.close().await;
+    assert!(session.close().await);
     // Wait briefly for the loopback TCP FIN to be observed by the mock bridge task.
     for _ in 0..50 {
         if bridge_closed.load(Ordering::SeqCst) {
@@ -944,7 +949,7 @@ async fn overlapping_start_waits_for_active_tunnel_close_and_lease_release_follo
         fn take_closed(&self) -> Option<oneshot::Receiver<Option<String>>> {
             self.inner.take_closed()
         }
-        fn close(&self) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        fn close(&self) -> Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
             let entered = self.entered.clone();
             let release = self.release.clone();
             let finished = self.finished.clone();
@@ -952,6 +957,7 @@ async fn overlapping_start_waits_for_active_tunnel_close_and_lease_release_follo
                 entered.notify_one();
                 release.notified().await;
                 finished.store(true, Ordering::SeqCst);
+                true
             })
         }
     }
@@ -1389,12 +1395,13 @@ async fn start_timeout_during_slow_stop_still_releases_lease_when_stop_finishes(
         fn take_closed(&self) -> Option<oneshot::Receiver<Option<String>>> {
             None
         }
-        fn close(&self) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        fn close(&self) -> Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
             let started = self.close_started.clone();
             let allow = self.allow_close.clone();
             Box::pin(async move {
                 started.notify_waiters();
                 allow.notified().await;
+                true
             })
         }
     }
@@ -1705,6 +1712,277 @@ async fn cancel_during_slow_start_waits_for_rollback_and_dropped_start_releases_
     contender.release();
 
     app.remote_control.shutdown(&app).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn regression_remote_cancel_before_lease_reports_failed_rollback() {
+    cancel_at_lease(false, ShutdownOrder::NoShutdown, true).await;
+}
+
+#[tokio::test]
+async fn regression_remote_cancel_during_lease_reports_failed_rollback() {
+    cancel_at_lease(true, ShutdownOrder::NoShutdown, true).await;
+}
+
+#[tokio::test]
+async fn regression_remote_shutdown_honors_cancel_before_lease() {
+    for fail_write in [false, true] {
+        cancel_at_lease(false, ShutdownOrder::AfterCancel, fail_write).await;
+        cancel_at_lease(false, ShutdownOrder::BeforeCancel, fail_write).await;
+    }
+}
+
+#[tokio::test]
+async fn regression_remote_shutdown_honors_cancel_during_lease() {
+    for fail_write in [false, true] {
+        cancel_at_lease(true, ShutdownOrder::AfterCancel, fail_write).await;
+        cancel_at_lease(true, ShutdownOrder::BeforeCancel, fail_write).await;
+    }
+}
+
+#[tokio::test]
+async fn regression_remote_shutdown_honors_cancel_during_lease_release() {
+    for fail_write in [false, true] {
+        cancel_at_lease(true, ShutdownOrder::CancelDuringRelease, fail_write).await;
+    }
+}
+
+#[tokio::test]
+async fn regression_remote_shutdown_preserves_resume_without_cancel_during_lease_release() {
+    cancel_at_lease(true, ShutdownOrder::NoCancel, false).await;
+}
+
+#[tokio::test]
+async fn regression_remote_delegated_release_only_honors_cancel_received_before_start_finishes() {
+    for cancel_early in [true, false] {
+        let dir = crate::shared::test_dir("rc-delegated-release");
+        let app = build_test_app(&dir, vec![], false);
+        app.remote_control.set_opener(Arc::new(|_| Box::pin(async { Err("unexpected open".into()) })));
+        let mut lease = OwnerLease::new(&dir);
+        let entered = Arc::new(Notify::new());
+        let resume = CancellationToken::new();
+        lease.release_gate = Some((entered.clone(), resume.clone()));
+        app.remote_control.set_lease(lease.clone());
+        let file_lock = lease.lock_mutex_file_for_test().unwrap();
+        let id = Uuid::new_v4();
+        let start = tokio::spawn({
+            let app = app.clone();
+            async move { app.remote_control.start(&app, Some(id)).await }
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while app.remote_control.lease_io.try_lock().is_ok() {
+                tokio::task::yield_now().await;
+            }
+            // Hold shutdown behind a prior close until Start has handed off the lease and returned.
+            let (prior, rx) = tokio::sync::watch::channel(false);
+            app.remote_control.state.lock().unwrap().register_closing(rx);
+            let mut drain = std::pin::pin!(app.remote_control.shutdown(&app));
+            assert!(futures_util::poll!(&mut drain).is_pending());
+            let mut cancel = std::pin::pin!(app.remote_control.stop_requested(&app, Some(id)));
+            if cancel_early {
+                assert!(futures_util::poll!(&mut cancel).is_pending());
+            }
+            drop(file_lock);
+            assert!(start.await.unwrap().is_err());
+            assert!(lease.is_owner());
+            prior.send(true).unwrap();
+            entered.notified().await;
+            let status = cancel.await.unwrap();
+            assert_eq!(status["startsOnLaunch"], !cancel_early);
+            resume.cancel();
+            assert!(drain.await);
+        })
+        .await
+        .unwrap();
+        assert!(!lease.is_owner());
+        let saved = auth::devices::open_for_test(&dir, String::new(), vec![]);
+        assert_eq!(saved.lock().unwrap().starts_on_launch(), !cancel_early);
+        app.remote_control.attach_router(Router::new());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[derive(PartialEq)]
+enum ShutdownOrder {
+    NoShutdown,
+    BeforeCancel,
+    AfterCancel,
+    CancelDuringRelease,
+    NoCancel,
+}
+
+async fn cancel_at_lease(acquiring: bool, shutdown: ShutdownOrder, fail_write: bool) {
+    let dir = crate::shared::test_dir("rc-cancel-rollback");
+    let app = build_test_app(&dir, vec![], false);
+    app.remote_control.set_opener(Arc::new(|_| Box::pin(async { Err("unexpected open".into()) })));
+    let mut lease = OwnerLease::new(&dir);
+    if matches!(shutdown, ShutdownOrder::CancelDuringRelease | ShutdownOrder::NoCancel) {
+        lease.release_gate = Some((Arc::new(Notify::new()), CancellationToken::new()));
+        app.remote_control.set_lease(lease.clone());
+    }
+    let mut file_lock = acquiring.then(|| lease.lock_mutex_file_for_test().unwrap());
+    let io_gate = (!acquiring).then(|| app.remote_control.lease_io.try_lock().unwrap());
+    let id = Uuid::new_v4();
+    let start = tokio::spawn({
+        let app = app.clone();
+        async move { app.remote_control.start(&app, Some(id)).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while app.remote_control.status(&app, true)["startsOnLaunch"] != true
+            || (acquiring && app.remote_control.lease_io.try_lock().is_ok())
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Fail only the rollback's registry lock; leave the saved launch choice readable.
+    let lock = dir.join("remote-control-devices.json.lock");
+    if fail_write {
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+    }
+    let mut headers = HeaderMap::new();
+    headers.insert(super::START_REQUEST_HEADER, id.to_string().parse().unwrap());
+    let mut cancel = std::pin::pin!(super::cancel_route(State(app.clone()), headers));
+    let mut drain = std::pin::pin!(app.remote_control.shutdown(&app));
+    if shutdown == ShutdownOrder::BeforeCancel || lease.release_gate.is_some() {
+        assert!(futures_util::poll!(&mut drain).is_pending());
+    }
+    if let Some((entered, resume)) = &lease.release_gate {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            // Let shutdown drain ingress first so Start owns the acquired lease's release.
+            while app.remote_control.state.lock().unwrap().closing.is_some() {
+                tokio::task::yield_now().await;
+            }
+            drop(file_lock.take());
+            entered.notified().await;
+        })
+        .await
+        .unwrap();
+        assert!(lease.is_owner());
+        if shutdown == ShutdownOrder::NoCancel {
+            resume.cancel();
+            assert!(tokio::time::timeout(Duration::from_secs(5), drain).await.unwrap());
+            assert!(start.await.unwrap().is_err());
+            assert!(!lease.is_owner());
+            assert!(auth::devices::open_for_test(&dir, String::new(), vec![]).lock().unwrap().starts_on_launch());
+            app.remote_control.attach_router(Router::new());
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+    }
+    assert!(futures_util::poll!(&mut cancel).is_pending());
+    if let Some((_, resume)) = &lease.release_gate {
+        resume.cancel();
+    }
+    if shutdown == ShutdownOrder::AfterCancel {
+        assert!(futures_util::poll!(&mut drain).is_pending());
+    }
+    drop(io_gate);
+    drop(file_lock);
+    let response = tokio::time::timeout(Duration::from_secs(5), async {
+        if shutdown != ShutdownOrder::NoShutdown {
+            let (response, complete) = tokio::join!(cancel, drain);
+            assert_eq!(complete, !fail_write);
+            response
+        } else {
+            cancel.await
+        }
+    })
+    .await
+    .unwrap();
+    let (code, body) = response_json(response).await;
+    assert!(start.await.unwrap().is_err());
+    let status = app.remote_control.status(&app, true);
+    assert_eq!(status["enabled"], false);
+    assert_eq!(status["startsOnLaunch"], fail_write);
+    assert!(!lease.is_owner());
+    let saved = || auth::devices::open_for_test(&dir, String::new(), vec![]).lock().unwrap().starts_on_launch();
+    if !fail_write {
+        assert_eq!(code, Status::OK);
+        assert_eq!(body["startsOnLaunch"], false);
+        assert!(!saved());
+        app.remote_control.attach_router(Router::new());
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    std::fs::remove_dir(&lock).unwrap();
+    assert!(saved());
+    let unrelated = app.remote_control.stop_requested(&app, Some(Uuid::new_v4())).await.unwrap();
+    assert_eq!(unrelated, status);
+    assert!(saved());
+    let retry = app.remote_control.stop_requested(&app, acquiring.then_some(id)).await.unwrap();
+    assert_eq!(retry["state"], "stopped");
+    assert!(retry.get("error").is_none());
+    assert_eq!(retry["startsOnLaunch"], false);
+    assert!(!saved());
+    app.remote_control.attach_router(Router::new());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(code, Status::SERVICE_UNAVAILABLE, "cancel: {body}; persisted startsOnLaunch=true; retry cleared it");
+    assert_eq!(status["state"], "error", "Stop must remain available for retry");
+    assert!(status["error"].is_string());
+}
+
+#[tokio::test]
+async fn regression_remote_shutdown_distinguishes_incomplete_drain() {
+    let dir = crate::shared::test_dir("rc-incomplete-drain");
+    let app = build_test_app(&dir, vec![], false);
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    app.remote_control.set_opener(Arc::new({
+        let entered = entered.clone();
+        let release = release.clone();
+        move |req| {
+            let entered = entered.clone();
+            let release = release.clone();
+            Box::pin(async move {
+                entered.notify_one();
+                req.cancel.cancelled().await;
+                release.notified().await;
+                Err("cancelled".into())
+            })
+        }
+    }));
+    let start = tokio::spawn({
+        let app = app.clone();
+        async move { app.remote_control.start_at_launch(&app).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), entered.notified()).await.unwrap();
+    let drain = || app.remote_control.shutdown(&app);
+    let lease = OwnerLease::new(&dir);
+    tokio::time::pause();
+    let before = tokio::time::Instant::now();
+    let incomplete = tokio::time::timeout(Duration::from_secs(20), drain()).await.unwrap();
+    let elapsed = before.elapsed();
+    tokio::time::resume();
+    assert!(elapsed >= Duration::from_secs(15));
+    assert!(lease.is_owner());
+    assert!(app.remote_control.ingress_port().is_some());
+
+    release.notify_one();
+    assert!(start.await.unwrap().is_err());
+    let complete = tokio::time::timeout(Duration::from_secs(5), drain()).await.unwrap();
+    assert!(!lease.is_owner());
+    assert!(app.remote_control.ingress_port().is_none());
+    app.remote_control.attach_router(Router::new());
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!incomplete, "shutdown after {elapsed:?} with lease and ingress still held");
+    assert!(complete);
+}
+
+#[tokio::test]
+async fn regression_remote_shutdown_requires_confirmation_from_prior_close() {
+    let dir = crate::shared::test_dir("rc-lost-close");
+    let app = build_test_app(&dir, vec![], false);
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    app.remote_control.state.lock().unwrap().register_closing(rx);
+    drop(tx);
+    assert!(!app.remote_control.shutdown(&app).await);
+    app.remote_control.attach_router(Router::new());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

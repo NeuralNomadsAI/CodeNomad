@@ -170,7 +170,7 @@ async fn reload_at(app: &Shared, endpoint: &std::sync::Arc<daemon::Endpoint>) ->
 async fn activate(app: &Shared, binary: &str, action: Action) -> Result<Value, String> {
     if action == Action::Reload && crate::bench::isolated_opencode() {
         // The fixture owns this attested endpoint. Reload needs no authority to discover, start or stop a service.
-        let endpoint = app.native.acquire(Instant::now() + daemon::TIMEOUT).await.map_err(|e| e.to_string())?;
+        let endpoint = app.native.endpoint().ok_or("OpenCode fixture endpoint is missing")?;
         if !admission::inspect(&app.native.client, &endpoint).await.map_err(|e| e.to_string())?.reload {
             return Err("OpenCode does not expose configuration reload".into());
         }
@@ -181,8 +181,7 @@ async fn activate(app: &Shared, binary: &str, action: Action) -> Result<Value, S
     let installed_version = update::read_current_version(binary).await?;
     let lifecycle =
         app.native.lifecycle_for(binary).ok_or_else(|| "OpenCode service lifecycle unavailable".to_owned())?;
-    // Match TS `setupServiceOptions`: validate and freeze profile startup environment once for the whole action.
-    let startup_env = launch::daemon_environment_from_config(lifecycle.config_path.as_deref())?;
+    let generation = app.native.inner.generation.load(Ordering::SeqCst);
     let previous = lifecycle.discover(Instant::now() + daemon::TIMEOUT).await?;
     if (previous.is_none() || restart) && admission::below_minimum(&installed_version) {
         return Err(
@@ -205,28 +204,23 @@ async fn activate(app: &Shared, binary: &str, action: Action) -> Result<Value, S
         if !capabilities.reload {
             return Err("OpenCode does not expose configuration reload".into());
         }
+        // Reconfirm the inspected service without retiring the connection or authorizing a start.
+        let confirmed = lifecycle.discover(Instant::now() + daemon::TIMEOUT).await?;
         assert_current(app, binary).await?;
-        let endpoint =
-            app.native.reconnect(app, binary, Instant::now() + daemon::TIMEOUT).await.map_err(|e| e.to_string())?;
-        assert_current(app, binary).await?;
-        if !app.native.current(&endpoint) {
+        if app.native.binary().as_deref() != Some(binary) || confirmed.as_ref() != Some(&prev) {
             return Err("OpenCode connection changed during reload".into());
         }
-        if *endpoint != prev {
-            let reconnected_caps =
-                admission::inspect(&app.native.client, &endpoint).await.map_err(|e| e.to_string())?;
-            if !reconnected_caps.reload {
-                return Err("OpenCode does not expose configuration reload".into());
-            }
-            if !app.native.current(&endpoint) {
-                return Err("OpenCode connection changed during reload".into());
-            }
+        let endpoint = app.native.attach_discovered(generation, prev, capabilities).map_err(|e| e.to_string())?;
+        if confirmed.as_ref() != Some(endpoint.as_ref()) {
+            return Err("OpenCode connection changed during reload".into());
         }
         reload_at(app, &endpoint).await?;
         assert_current(app, binary).await?;
         return Ok(update::status_value(app, false).await);
     }
 
+    // Freeze the startup environment before stopping a running service.
+    let startup_env = launch::daemon_environment_from_config(lifecycle.config_path.as_deref())?;
     let endpoint = if restart && previous.is_some() {
         lifecycle.restart_with_env(&startup_env, Instant::now() + daemon::TIMEOUT).await?
     } else if let Some(prev) = previous {

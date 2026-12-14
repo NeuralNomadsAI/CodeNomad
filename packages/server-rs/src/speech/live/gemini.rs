@@ -254,6 +254,10 @@ impl VoiceProviderProtocol {
             let msg = if thinking {
                 json!({ "type": "turn-complete", "thinking": true })
             } else {
+                // Advance the untimed fallback while keeping offsets for late fragments.
+                if self.gemini_utterances.get(&self.gemini_input_seq).is_some_and(|input| input.text) {
+                    self.start_gemini_input(None, actions);
+                }
                 json!({ "type": "turn-complete" })
             };
             actions.push(ProtocolAction::EmitClient(msg));

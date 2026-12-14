@@ -354,6 +354,27 @@ async fn advertised_force_removal_requires_explicit_consent_and_an_owned_worktre
 }
 
 #[tokio::test]
+async fn force_removal_refuses_a_checkout_replaced_before_confirmation() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("force-stale-confirmation").await;
+    let checkout = h.checkout.to_str().unwrap();
+    let displayed =
+        super::http_read(&h.app, &h.ws, super::ReadMode::Fresh).await.unwrap().snapshot.catalogue().unwrap();
+    let slug = displayed.by_registered(checkout).unwrap().slug.clone();
+    let original = h.dir.join("original-checkout");
+    git_fixture(&h.root, &["worktree", "move", checkout, original.to_str().unwrap()]).await;
+    git_fixture(&h.root, &["worktree", "add", "--quiet", "-b", "replacement", checkout]).await;
+    let uncommitted = h.checkout.join("keep.txt");
+    std::fs::write(&uncommitted, "belongs to the new checkout").unwrap();
+
+    // The dialog still holds the slug returned for the original checkout.
+    let result = remove_owned(h.app.clone(), h.id.to_string(), slug, true, Principal(CancellationToken::new())).await;
+    assert!(uncommitted.exists(), "stale confirmation discarded the replacement's changes: {result:?}");
+    assert!(result.is_err());
+    assert!(!h.trace.lock().unwrap().iter().any(|line| line == "native DELETE /api/worktree"));
+}
+
+#[tokio::test]
 async fn force_removal_refuses_a_checkout_replaced_while_waiting_for_topology() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("force-replacement").await;

@@ -34,7 +34,6 @@ pub(super) struct Tab<'a> {
     open_window: Option<Option<Uuid>>,
     details: Value,
     diagnostics: Diagnostics,
-    diagnostics_tab: String,
 }
 
 pub(super) struct Claim(String, Option<u64>);
@@ -56,7 +55,6 @@ impl<'a> Tab<'a> {
             open_window: None,
             details: Value::Null,
             diagnostics: Diagnostics::default(),
-            diagnostics_tab: String::new(),
         }
     }
 
@@ -119,6 +117,8 @@ impl<'a> Tab<'a> {
             || self.target.is_some() && self.window != window
         {
             self.id = tab_id();
+            // Diagnostic epochs and cursors are local to the preview process.
+            self.diagnostics = Diagnostics::default();
             self.details = Value::Null;
             self.target = None;
         }
@@ -235,10 +235,6 @@ impl<'a> Tab<'a> {
     }
 
     async fn pull_diagnostics(&mut self, owners: &[String]) -> Result<(), String> {
-        if self.diagnostics_tab != self.id {
-            self.diagnostics.forget();
-            self.diagnostics_tab = self.id.clone();
-        }
         for _ in 0..16 {
             let read =
                 self.dispatch(json!({ "action": "diagnostics", "after": self.diagnostics.cursor }), owners).await?;
@@ -641,6 +637,7 @@ impl<'a> Tab<'a> {
             }
             if kind == "tabs.open" {
                 self.id = tab_id();
+                self.diagnostics.forget();
             }
         } else if matches!(kind, "click" | "press" | "files.upload") && done["pageChanged"] == true {
             // Input that moved the page on (followed link, submitted form) succeeded (#1762).

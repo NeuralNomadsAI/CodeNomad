@@ -6,12 +6,18 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-#[cfg(test)]
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 
-use super::{history::Placement, user_files};
-use crate::{Error, Shared, auth::Principal, error};
+use super::{
+    contracts,
+    history::{self, Placement},
+    user_files,
+};
+use crate::{Error, Shared, auth::Principal, error, worktrees::fence};
+
+#[cfg(test)]
+mod revert_tests;
 
 pub(super) const URI_LIMIT: usize = 8 * 1024 * 1024;
 pub(crate) const MESSAGE_LIMIT: usize = 16 * 1024 * 1024;
@@ -180,12 +186,10 @@ fn parse_media_fields(
         .map_err(|_| error(Status::BAD_GATEWAY, "Media unavailable"))
 }
 
-/// Verifies message identity, SHA-256 digest, base64 payload, and raster signature after the
-/// final `placement.latest` + `revert` check (matching TS `session-media.ts:65-95`).
+/// Verifies message identity, SHA-256 digest, base64 payload, and raster signature after visibility.
 fn decode_media_fields(
     message_id: &str,
     digest: &str,
-    revert_boundary: Option<&str>,
     fields: Option<&super::media_stream::ExtractedToolMedia>,
 ) -> Result<(&'static str, Vec<u8>), Error> {
     let missing = || error(Status::NOT_FOUND, "Media not found");
@@ -194,7 +198,6 @@ fn decode_media_fields(
     };
     if fields.id.as_deref() != Some(message_id)
         || fields.msg_type.as_deref() != Some("assistant")
-        || revert_boundary.is_some_and(|boundary| message_id.encode_utf16().cmp(boundary.encode_utf16()).is_ge())
         || fields.part_type.as_deref() != Some("tool")
         || fields.file_type.as_deref() != Some("file")
     {
@@ -219,17 +222,76 @@ fn decode_media_fields(
     Ok((mime, bytes))
 }
 
-#[cfg(test)]
-fn extract_media(
-    message_id: &str,
-    part_index: usize,
-    item_index: usize,
-    digest: &str,
-    revert_boundary: Option<&str>,
-    raw: &[u8],
-) -> Result<(&'static str, Vec<u8>), Error> {
-    let fields = parse_media_fields(part_index, item_index, raw)?;
-    decode_media_fields(message_id, digest, revert_boundary, fields.as_ref())
+/// `outlinePreview` selects by ID before the SQL sequence boundary, even for tool-only rows.
+async fn require_visible(app: &Shared, placement: &Placement, r: &Reference<'_>) -> Result<(), Error> {
+    let unavailable = || error(Status::BAD_GATEWAY, "Media unavailable");
+    let missing = || error(Status::NOT_FOUND, "Media not found");
+    let latest = async || {
+        placement
+            .latest(app, &r.workspace, &r.session)
+            .await
+            .map_err(|failure| if failure.0 == Status::CONFLICT { failure } else { unavailable() })
+    };
+    let session = latest().await?;
+    // An undo cancelled during the message read needs no plugin lookup.
+    if session["revert"].is_null() {
+        return Ok(());
+    }
+    let boundary = session["revert"]["messageID"].as_str().filter(|id| valid_id(id)).ok_or_else(unavailable)?;
+    if boundary == r.message {
+        return Err(missing());
+    }
+    let directory = session["location"]["directory"].as_str().ok_or_else(unavailable)?;
+    let workspace = app.workspace(&r.workspace)?;
+    let root = fence::capture_display(&fence::identity(&workspace.path));
+    let target = fence::capture_display(directory);
+    let current = || {
+        use std::sync::atomic::Ordering::Relaxed;
+        root.load(Relaxed)
+            && target.load(Relaxed)
+            && app.native.current(&placement.endpoint)
+            && app.workspace(&r.workspace).is_ok_and(|w| w.id == workspace.id && w.path == workspace.path)
+    };
+    let recheck = async || {
+        if latest().await? != session || !current() {
+            return Err(error(Status::CONFLICT, "Session history changed"));
+        }
+        Ok(())
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    history::prepare(app, &placement.endpoint, directory, deadline, current).await.ok_or_else(unavailable)?;
+    recheck().await?;
+    let input = json!({"sessionID":r.session,"messageIDs":[r.message]});
+    // Two 4096-unit excerpts and the ID fit even when every UTF-16 unit is JSON-escaped.
+    let (status, body) = history::rpc_with_limit(
+        app,
+        &placement.endpoint,
+        directory,
+        "outlinePreview",
+        &input,
+        Duration::from_secs(10),
+        64 * 1024,
+    )
+    .await
+    .map_err(|_| unavailable())?;
+    let body = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&body);
+    if status != Status::OK || !super::media_stream::json_node_count_within(body, 64) {
+        return Err(unavailable());
+    }
+    let reply: Value = serde_json::from_slice(body).map_err(|_| unavailable())?;
+    let output = &reply["output"];
+    if reply["_tag"] == "RpcError"
+        || !contracts::valid(contracts::get("outlinePreview", true), output)
+        || output["status"] != "previews"
+    {
+        return Err(unavailable());
+    }
+    recheck().await?;
+    match output["entries"].as_array().map(Vec::as_slice) {
+        Some([entry]) if entry["id"] == r.message => Ok(()),
+        Some([]) => Err(missing()),
+        _ => Err(unavailable()),
+    }
 }
 
 pub(super) async fn route(
@@ -345,26 +407,18 @@ pub(super) async fn route(
             if !placement.operation_current(&app, &r.workspace).await {
                 return Ok(crate::shared::abort_response());
             }
-            // 3 native GETs: session1, message, session2; check only `latest.revert` so a
-            // cancelled staged undo still serves the visible image.
-            let newest = match placement.latest(&app, &r.workspace, &r.session).await {
-                Ok(newest) => newest,
-                Err(_) if !placement.operation_current(&app, &r.workspace).await => {
+            if let Err(failure) = require_visible(&app, &placement, r).await {
+                if !placement.operation_current(&app, &r.workspace).await {
                     return Ok(crate::shared::abort_response());
                 }
-                Err(failure) if failure.0 == Status::CONFLICT => return Err(failure),
-                Err(_) => return Err(unavailable()),
-            };
-            let revert = newest["revert"]["messageID"].as_str();
-            if revert.is_some_and(|boundary| r.message.encode_utf16().cmp(boundary.encode_utf16()).is_ge()) {
-                return Err(missing());
+                return Err(failure);
             }
             let (mime, mut bytes, mem) = if uri_len > INLINE_LIMIT {
                 let (message_id, digest) = (r.message.clone(), r.digest.to_owned());
                 // Move both `slot` and `mem` into `spawn_blocking` so client cancellation never
                 // releases `ResponsePool::Media` permits while a detached worker decodes/allocates.
                 let (decoded, _slot, mem) = tokio::task::spawn_blocking(move || {
-                    (decode_media_fields(&message_id, &digest, None, fields.as_ref()), slot, mem)
+                    (decode_media_fields(&message_id, &digest, fields.as_ref()), slot, mem)
                 })
                 .await
                 .map_err(|_| unavailable())?;
@@ -377,7 +431,7 @@ pub(super) async fn route(
                 let (mime, bytes) = decoded?;
                 (mime, bytes, mem)
             } else {
-                let decoded = decode_media_fields(&r.message, r.digest, None, fields.as_ref());
+                let decoded = decode_media_fields(&r.message, r.digest, fields.as_ref());
                 drop(slot);
                 let (mime, bytes) = decoded?;
                 (mime, bytes, mem)
@@ -457,7 +511,6 @@ fn raster(bytes: &[u8]) -> Option<&'static str> {
 mod tests {
     use super::*;
     use axum::http::HeaderMap;
-    use serde_json::json;
 
     #[test]
     fn deferred_header_requires_single_exact_opt_in() {
@@ -582,11 +635,10 @@ mod tests {
             }
         }))
         .unwrap();
-        let (mime, bytes) = extract_media("msg_1", 0, 0, &digest, None, &raw).unwrap();
+        let fields = parse_media_fields(0, 0, &raw).unwrap();
+        let (mime, bytes) = decode_media_fields("msg_1", &digest, fields.as_ref()).unwrap();
         assert_eq!(mime, "image/png");
         assert_eq!(bytes, png);
-        assert_eq!(extract_media("msg_1", 0, 0, &digest, Some("msg_1"), &raw).unwrap_err().0, Status::NOT_FOUND);
-        assert!(extract_media("msg_1", 0, 0, &digest, Some("msg_2"), &raw).is_ok());
 
         let upper_uri = format!("DATA:IMAGE/PNG;BASE64,{}", STANDARD.encode(png));
         let upper_digest = user_files::digest(upper_uri.as_bytes());
@@ -601,33 +653,8 @@ mod tests {
             }
         }))
         .unwrap();
-        assert_eq!(extract_media("msg_1", 0, 0, &upper_digest, None, &upper_raw).unwrap_err().0, Status::NOT_FOUND);
-    }
-
-    #[test]
-    fn revert_boundary_uses_utf16_code_unit_order() {
-        let png = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 0, 0, 0, 0];
-        let uri = format!("data:image/png;base64,{}", STANDARD.encode(png));
-        let digest = user_files::digest(uri.as_bytes());
-        let make = |id: &str| {
-            serde_json::to_vec(&json!({
-                "data": {
-                    "id": id,
-                    "type": "assistant",
-                    "content": [{
-                        "type": "tool",
-                        "state": { "content": [{ "type": "file", "mime": "image/png", "uri": uri }] }
-                    }]
-                }
-            }))
-            .unwrap()
-        };
-        // U+10000 encodes as [0xD800, 0xDC00] in UTF-16, which sorts before U+E000 [0xE000],
-        // even though U+10000 > U+E000 in UTF-8 / Unicode scalar order.
-        let astral = "\u{10000}";
-        let pua = "\u{E000}";
-        assert!(extract_media(astral, 0, 0, &digest, Some(pua), &make(astral)).is_ok());
-        assert_eq!(extract_media(pua, 0, 0, &digest, Some(astral), &make(pua)).unwrap_err().0, Status::NOT_FOUND);
+        let fields = parse_media_fields(0, 0, &upper_raw).unwrap();
+        assert_eq!(decode_media_fields("msg_1", &upper_digest, fields.as_ref()).unwrap_err().0, Status::NOT_FOUND);
     }
 
     #[tokio::test]

@@ -134,8 +134,8 @@ fn parse_request(value: Value) -> Result<CloneRequest, Error> {
     let destination_path = map
         .get("destinationPath")
         .and_then(Value::as_str)
-        .map(|s| s.trim_matches(js_space).to_owned())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.trim_matches(js_space).is_empty())
+        .map(str::to_owned)
         .ok_or_else(|| bad("Destination path is required"))?;
     let cleanup = match map.get("cleanup") {
         None => false,
@@ -282,13 +282,8 @@ pub(crate) fn validate_repository_url(app: &App, url: &str) -> Result<(), Error>
 fn normalize_local_path(raw: &str) -> PathBuf {
     let mut normalized = browse::normalize(raw);
     let root = root_prefix(&normalized);
-    if normalized != root {
-        while normalized.ends_with(['/', '\\']) {
-            normalized.pop();
-            if normalized == root {
-                break;
-            }
-        }
+    while normalized != root && normalized.ends_with(std::path::MAIN_SEPARATOR) {
+        normalized.pop();
     }
     PathBuf::from(normalized)
 }
@@ -337,7 +332,10 @@ pub(crate) fn resolve_destination(app: &App, requested: &str) -> Result<PathBuf,
 
     let destination = normalize_local_path(requested);
     let dest_str = destination.to_str().ok_or_else(|| bad("Invalid destination path"))?;
-    if !paths::local_absolute(dest_str) {
+    // Win32 can silently redirect these names to a sibling without the suffix.
+    if !paths::local_absolute(dest_str)
+        || cfg!(windows) && dest_str.split(['/', '\\']).any(|part| part.ends_with([' ', '.']))
+    {
         return Err(bad("Invalid destination path"));
     }
 
@@ -403,16 +401,37 @@ async fn execute_clone(
     if shutdown.is_cancelled() {
         return Err(error(Status::SERVICE_UNAVAILABLE, "Server is shutting down"));
     }
-    let dest_for_prep = destination.clone();
-    let scope_for_prep = scope.clone();
-    let destination_exists = tokio::task::spawn_blocking(move || {
-        prepare_destination(&dest_for_prep, cleanup, &scope_for_prep, unrestricted)
+    let dest = destination.clone();
+    let (replace, _blocked, _reserved) = tokio::task::spawn_blocking(move || {
+        // Cleanup replaces the directory entry; a direct clone can follow the final link.
+        let identities = || {
+            let invalid = || bad("Destination path is outside the authorized workspace root");
+            let parent = paths::resolve_under(&scope, dest.parent().ok_or_else(invalid)?).ok_or_else(invalid)?;
+            let entry = parent.join(dest.file_name().ok_or_else(invalid)?);
+            let target = paths::resolve_under(&scope, &dest).ok_or_else(invalid)?;
+            Ok::<_, Error>([fence::identity(&dest), fence::identity(&entry), fence::identity(&target)])
+        };
+        let keys = identities()?;
+        if keys.iter().any(|key| fence::is_deleting_root(key)) {
+            return Err(conflict("Destination directory is being removed"));
+        }
+        // Git can remove a newly created destination on failure even without cleanup.
+        // Deletions can share a block, so reserve the affected directory as well.
+        let blocked = fence::try_block(&keys).ok_or_else(|| conflict("Destination directory is busy"))?;
+        let [_, entry, target] = &keys;
+        let reserved = fence::reserve_deletion_root(if cleanup { entry } else { target }).map_err(conflict)?;
+        let exists = prepare_destination(&dest, cleanup, &scope, unrestricted)?;
+        let replace = (exists && cleanup).then(|| CloneEntry::open(&dest)).transpose()?;
+        if identities()? != keys {
+            return Err(conflict("Destination directory changed"));
+        }
+        Ok((replace, blocked, reserved))
     })
     .await
     .map_err(|_| internal("Failed to prepare clone destination"))??;
 
-    if destination_exists && cleanup {
-        replace_destination_after_successful_clone(&repository_url, &destination, &shutdown).await?;
+    if let Some(original) = replace {
+        replace_destination_after_successful_clone(&repository_url, &destination, original, &shutdown).await?;
     } else {
         run_git_clone(&repository_url, &destination, &shutdown).await?;
     }
@@ -460,10 +479,6 @@ fn prepare_destination(destination: &Path, cleanup: bool, scope: &Path, unrestri
         return Err(conflict("Destination path exists and is not a folder"));
     }
 
-    if fence::is_deleting_root(&fence::identity(destination)) {
-        return Err(conflict("Destination directory is being removed"));
-    }
-
     if !cleanup {
         let mut entries =
             std::fs::read_dir(destination).map_err(|e| bad(format!("Failed to inspect destination folder: {e}")))?;
@@ -486,51 +501,103 @@ fn create_sibling_unique_path(destination: &Path, label: &str) -> Result<PathBuf
     Ok(parent.join(format!("{base}.{label}-{}", Uuid::new_v4().simple())))
 }
 
+// Keep the directory open across Git so its identity cannot be recycled. Cleanup
+// renames the entry itself, including when the destination is a directory link.
+#[derive(PartialEq)]
+struct CloneEntry {
+    handle: same_file::Handle,
+    #[cfg(unix)]
+    entry: (u64, u64),
+}
+
+impl CloneEntry {
+    fn open(path: &Path) -> Result<Self, Error> {
+        let changed = |_| conflict("Destination directory changed");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let meta = std::fs::symlink_metadata(path).map_err(changed)?;
+            let dir = cap_std::fs::Dir::open_ambient_dir(path, cap_std::ambient_authority()).map_err(changed)?;
+            let handle = same_file::Handle::from_file(dir.into_std_file()).map_err(changed)?;
+            Ok(Self { handle, entry: (meta.dev(), meta.ino()) })
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_ATTRIBUTE_DIRECTORY, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+                FILE_READ_ATTRIBUTES,
+            };
+            let file = std::fs::OpenOptions::new()
+                .access_mode(FILE_READ_ATTRIBUTES)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)
+                .map_err(changed)?;
+            if file.metadata().map_err(changed)?.file_attributes() & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                return Err(conflict("Destination directory changed"));
+            }
+            let handle = same_file::Handle::from_file(file).map_err(changed)?;
+            Ok(Self { handle })
+        }
+    }
+
+    fn verify(&self, path: &Path) -> Result<(), Error> {
+        if Self::open(path)? != *self {
+            return Err(conflict("Destination directory changed"));
+        }
+        Ok(())
+    }
+
+    fn remove_tree(&self, path: &Path) -> Result<(), Error> {
+        self.verify(path)?;
+        if path.is_symlink() {
+            let _ = std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path));
+        } else if std::fs::remove_dir_all(path).is_err() {
+            // Read-only Git objects can require a second pass on Windows.
+            self.verify(path)?;
+            clear_readonly_recursive(path);
+            self.verify(path)?;
+            let _ = std::fs::remove_dir_all(path);
+        }
+        Ok(())
+    }
+}
+
 async fn replace_destination_after_successful_clone(
     repository_url: &str,
     destination: &Path,
+    original: CloneEntry,
     shutdown: &CancellationToken,
 ) -> Result<(), Error> {
-    let temp_clone = create_sibling_unique_path(destination, "clone")?;
-    let clone_res = run_git_clone(repository_url, &temp_clone, shutdown).await;
-    if let Err(err) = clone_res {
-        let cleanup_temp = temp_clone.clone();
-        let _ = tokio::task::spawn_blocking(move || remove_tree(&cleanup_temp)).await;
-        return Err(err);
-    }
-
+    let temp = create_sibling_unique_path(destination, "clone")?;
     let backup = create_sibling_unique_path(destination, "backup")?;
     let dest = destination.to_path_buf();
-    let temp = temp_clone.clone();
+    std::fs::create_dir(&temp).map_err(|e| internal(format!("Failed to prepare clone destination: {e}")))?;
+    let staged = CloneEntry::open(&temp)?;
+    let clone_res = run_git_clone(repository_url, &temp, shutdown).await;
     tokio::task::spawn_blocking(move || -> Result<(), Error> {
-        let mut backup_exists = false;
-        let mut preserve_backup = false;
         let outcome = (|| -> Result<(), Error> {
+            clone_res?;
+            staged.verify(&temp)?;
+            original.verify(&dest)?;
             std::fs::rename(&dest, &backup)
                 .map_err(|e| internal(format!("Failed to prepare clone destination: {e}")))?;
-            backup_exists = true;
-
+            // A swap between verification and rename must never authorize destruction.
+            original.verify(&backup)?;
             if let Err(replace_err) = std::fs::rename(&temp, &dest) {
+                original.verify(&backup)?;
                 if let Err(restore_err) = std::fs::rename(&backup, &dest) {
-                    preserve_backup = true;
                     return Err(internal(format!(
                         "Failed to replace clone destination and restore previous contents: {restore_err}"
                     )));
                 }
-                backup_exists = false;
                 return Err(internal(format!("Failed to replace clone destination: {replace_err}")));
             }
-
-            remove_tree(&backup);
-            backup_exists = false;
-            Ok(())
+            staged.verify(&dest)?;
+            original.remove_tree(&backup)
         })();
-
-        if backup_exists && !preserve_backup {
-            remove_tree(&backup);
-        }
-        if temp.exists() {
-            remove_tree(&temp);
+        if outcome.is_err() {
+            let _ = staged.remove_tree(&temp);
         }
         outcome
     })
@@ -538,20 +605,11 @@ async fn replace_destination_after_successful_clone(
     .map_err(|_| internal("Failed to replace clone destination"))?
 }
 
-/// Removes a directory tree, clearing Windows read-only attributes (common on `.git/objects/pack/*`).
+#[cfg(test)]
 fn remove_tree(path: &Path) {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return;
-    };
-    if meta.file_type().is_symlink() {
-        let _ = std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path));
-        return;
+    if let Ok(entry) = CloneEntry::open(path) {
+        let _ = entry.remove_tree(path);
     }
-    if std::fs::remove_dir_all(path).is_ok() {
-        return;
-    }
-    clear_readonly_recursive(path);
-    let _ = std::fs::remove_dir_all(path);
 }
 
 fn clear_readonly_recursive(path: &Path) {
@@ -697,4 +755,4 @@ async fn drain_capped(mut input: impl AsyncRead + Unpin, max: usize) -> io::Resu
 
 #[cfg(test)]
 #[path = "workspace_clone_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -30,6 +30,211 @@ fn exposed(v: &Value) -> Option<bool> {
 }
 
 #[test]
+fn audit_prefs_depth_preserves_inherited_media_storage() {
+    let g = golden();
+    let path = g["target"].as_str().unwrap();
+    let d = document(&g["cases"][0]["document"], path);
+    let entries = g["entrySets"]["globalDepth"].as_array().unwrap();
+    let text = edit_text(&d, entries, path, g["directory"].as_str().unwrap(), Some(3.0), Some(true)).unwrap();
+    let edited = doc::with_text(&d, &text);
+    assert_eq!(doc::read(&edited, &["experimental", "media_blob"]).unwrap(), Some(J::Bool(true)));
+}
+
+#[test]
+fn audit_prefs_depth_inherit_after_global_media_disabled() {
+    let path = "/repo/opencode.jsonc";
+    let mut entries = [
+        json!({"type":"document", "path":"/global/opencode.jsonc",
+            "info":{"experimental":{"subagent_depth":5,"media_blob":true}}}),
+        json!({"type":"document", "path":path, "info":{}}),
+    ];
+    let override_depth = |input: &[u8]| {
+        let d = doc::decode(path.into(), path.into(), true, 0o600, input).unwrap();
+        doc::with_text(&d, &edit_text(&d, &entries, path, "/repo", Some(3.0), Some(true)).unwrap())
+    };
+    let copied = override_depth(b"{}");
+    let explicit = override_depth(br#"{"experimental":{"media_blob":true}}"#);
+    let media = ["experimental", "media_blob"];
+    assert_eq!(doc::read(&copied, &media).unwrap(), Some(J::Bool(true)));
+
+    entries[0]["info"]["experimental"]["media_blob"] = json!(false);
+    let inherit = |project: &Document| {
+        let reset = edit_text(project, &entries, path, "/repo", None, Some(false)).unwrap();
+        doc::read(&doc::with_text(project, &reset), &["experimental"]).unwrap()
+    };
+    assert_eq!(inherit(&explicit), Some(J::obj(&[("media_blob", J::Bool(true))])));
+    // Images writes the selected value to both Global and the deciding Project.
+    let mirrored = doc::edit_setting(&copied, &media, Some(J::Bool(false))).unwrap();
+    assert_eq!(inherit(&doc::with_text(&copied, &mirrored)), None);
+    let reenabled = doc::edit_setting(&doc::with_text(&copied, &mirrored), &media, Some(J::Bool(true))).unwrap();
+    assert_eq!(inherit(&doc::with_text(&copied, &reenabled)), inherit(&explicit));
+    let sibling = doc::edit_setting(&copied, &["experimental", "image_generate"], Some(J::Bool(true))).unwrap();
+    assert_eq!(inherit(&doc::with_text(&copied, &sibling)), Some(J::obj(&[("image_generate", J::Bool(true))])));
+    assert_eq!(inherit(&copied), None, "the depth editor's copy still masks Global depth 5");
+}
+
+#[test]
+fn audit_prefs_depth_inherit_restores_global_depth_with_automations() {
+    let g = golden();
+    let path = g["target"].as_str().unwrap();
+    let dir = g["directory"].as_str().unwrap();
+    let d = document(&g["cases"][0]["document"], path);
+    let mut entries = g["entrySets"]["automations"].as_array().unwrap().clone();
+    entries[0]["info"]["experimental"]["subagent_depth"] = json!(5);
+    let text = edit_text(&d, &entries, path, dir, Some(3.0), None).unwrap();
+    let project = doc::with_text(&d, &text);
+    let reset = edit_text(&project, &entries, path, dir, None, None).unwrap();
+    assert_eq!(
+        doc::read(&doc::with_text(&project, &reset), &["experimental"]).unwrap(),
+        None,
+        "a project block left by the editor still masks the global depth of 5"
+    );
+}
+
+#[test]
+fn audit_prefs_depth_inherit_after_global_automations_disabled() {
+    let path = "/repo/opencode.jsonc";
+    let d = doc::decode(path.into(), path.into(), true, 0o600, b"{}").unwrap();
+    let mut entries = [
+        json!({"type":"document", "path":"/global/opencode.jsonc",
+            "info":{"experimental":{"subagent_depth":5,"automations":true}}}),
+        json!({"type":"document", "path":path, "info":{}}),
+    ];
+    let text = edit_text(&d, &entries, path, "/repo", Some(3.0), None).unwrap();
+    let project = doc::with_text(&d, &text);
+    assert_eq!(doc::read(&project, &["experimental", "automations"]).unwrap(), Some(J::Bool(true)));
+
+    entries[0]["info"]["experimental"]["automations"] = json!(false);
+    let reset = edit_text(&project, &entries, path, "/repo", None, None).unwrap();
+    assert_eq!(doc::read(&doc::with_text(&project, &reset), &["experimental"]).unwrap(), None);
+}
+
+#[tokio::test]
+async fn audit_prefs_depth_preserves_media_enabled_between_config_reads() {
+    use crate::{auth, files, opencode::Native, settings};
+    use axum::{Router, routing::get};
+
+    let root = crate::shared::test_dir("depth-media");
+    let global = root.join("global");
+    let project = root.join("project");
+    std::fs::create_dir(&global).unwrap();
+    std::fs::create_dir(&project).unwrap();
+    let file = project.join("opencode.jsonc");
+    std::fs::write(&file, "{}").unwrap();
+    let expected = doc::expectation(&fs::load(file.to_str().unwrap()).unwrap());
+
+    let project_file = file.clone();
+    let config = move || {
+        let global_file = global.join("opencode.jsonc");
+        // The first read creates the global file with storage off; the queued reread enables it.
+        let info = json!({"experimental":{"media_blob":global_file.exists()}});
+        std::fs::write(&global_file, info.to_string()).unwrap();
+        let entries = json!([
+            {"type":"directory","path":global},
+            {"type":"document","path":global_file,"info":info},
+            {"type":"document","path":project_file,"info":{}}
+        ]);
+        async move { Json(entries) }
+    };
+    let schema = json!({"components":{"schemas":{"Config.InfoEncoded":{"properties":{"experimental":{"properties":{
+        "subagent_depth":{"type":"integer","minimum":0}, "media_blob":{"type":"boolean"}
+    }}}}}}});
+    let native = Router::new()
+        .route("/api/config", get(config))
+        .route("/api/plugin", get(|| async { Json(json!({"data":[]})) }))
+        .route("/api/agent", get(|| async { Json(json!({"data":[]})) }))
+        .route("/openapi.json", get(move || async move { Json(schema) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let connection = Native::test_connection(listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, native).await.unwrap() });
+    let auth = auth::Auth::new(auth::Settings {
+        username: "test".into(),
+        password: None,
+        file: None,
+        cookie: "test".into(),
+        token: false,
+        managed_local: false,
+        skip: true,
+        idle: Duration::ZERO,
+        absolute: Duration::ZERO,
+    })
+    .unwrap();
+    let app = App::new(
+        auth,
+        0,
+        root.clone(),
+        root.clone(),
+        false,
+        settings::Settings::new(settings::document::Location::resolve(root.join("config.yaml").to_str().unwrap())),
+        json!({}),
+        connection,
+        "opencode".into(),
+        None,
+        files::watch::Watches::new(tokio::sync::mpsc::channel(1).0),
+    );
+    let id = uuid::Uuid::new_v4();
+    app.inner.lock().unwrap().workspaces.push(Workspace {
+        id,
+        request_id: None,
+        path: project.clone(),
+        name: None,
+        status: "ready",
+        proxy_path: format!("/workspaces/{id}/instance"),
+        binary_id: "opencode".into(),
+        binary_label: "opencode".into(),
+        created_at: String::new(),
+        updated_at: String::new(),
+        location: json!({"directory":project}),
+        temporary: None,
+    });
+    update(&app, &id.to_string(), project.to_str().unwrap(), Some(3.0), &expected).await.unwrap();
+    let saved = fs::load(file.to_str().unwrap()).unwrap();
+    task.abort();
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(doc::read(&saved, &["experimental", "subagent_depth"]).unwrap(), Some(J::Num(3.0)));
+    assert_eq!(doc::read(&saved, &["experimental", "media_blob"]).unwrap(), Some(J::Bool(true)));
+}
+
+#[test]
+fn depth_round_trip_preserves_explicit_project_settings_and_unmasks_copied_ones() {
+    let path = "/repo/opencode.jsonc";
+    let entries = [
+        json!({"type":"document", "path":"/global/opencode.jsonc",
+            "info":{"experimental":{"subagent_depth":5,"automations":true,"media_blob":true}}}),
+        json!({"type":"document", "path":path, "info":{}}),
+    ];
+    for input in [
+        "{}",
+        r#"{"experimental":{"automations":true}}"#,
+        r#"{"experimental":{"automations":false,"media_blob":false}}"#,
+        r#"{"experimental":{"schedules":false}}"#,
+    ] {
+        let d = doc::decode(path.into(), path.into(), true, 0o600, input.as_bytes()).unwrap();
+        let mut current = d.clone();
+        for depth in [Some(3.0), Some(0.0), None] {
+            let text = edit_text(&current, &entries, path, "/repo", depth, Some(true)).unwrap();
+            current = doc::with_text(&current, &text);
+            if depth.is_some() && input == "{}" {
+                assert_eq!(doc::read(&current, &["experimental", "automations"]).unwrap(), Some(J::Bool(true)));
+                assert_eq!(doc::read(&current, &["experimental", "media_blob"]).unwrap(), Some(J::Bool(true)));
+            }
+        }
+        assert_eq!(doc::read(&current, &[]).unwrap(), doc::read(&d, &[]).unwrap(), "{input}");
+    }
+}
+
+#[test]
+fn audit_prefs_depth_inherit_keeps_comment_on_next_setting() {
+    let path = "/repo/opencode.jsonc";
+    let input = b"{\"experimental\":{\"subagent_depth\":3,\n// Keep image storage enabled\n\"media_blob\":true}}";
+    let d = doc::decode(path.into(), path.into(), true, 0o600, input).unwrap();
+    let entries = [json!({"type":"document", "path":path, "info":{}})];
+    let reset = edit_text(&d, &entries, path, "/repo", None, None).unwrap();
+    assert!(string(&reset).contains("Keep image storage enabled"));
+}
+
+#[test]
 fn edits_equal_the_reference_byte_for_byte() {
     let g = golden();
     let (target, directory) = (g["target"].as_str().unwrap(), g["directory"].as_str().unwrap());
@@ -212,6 +417,22 @@ fn paths_follow_node() {
     assert_eq!(p.join("/a/", ".opencode/opencode.json"), "/a/.opencode/opencode.json");
     assert_eq!(p.relative("/a/b", "/a/c"), "../c");
     assert!(!p.same("/A", "/a"));
+}
+
+#[test]
+fn audit_prefs_depth_replacement_cannot_publish_an_unreadable_file() {
+    let dir = crate::shared::test_dir("depth-size");
+    let path = dir.join("opencode.jsonc");
+    let file = path.to_str().unwrap();
+    let original = format!("{{}}\n// {}\n", "x".repeat(4 * 1024 * 1024 - 10));
+    std::fs::write(&path, &original).unwrap();
+    let d = fs::load(file).unwrap();
+    let text = doc::edit_setting(&d, &["experimental", "subagent_depth"], Some(J::Num(3.0))).unwrap();
+    let result = fs::replace(&d, &text);
+    let readable = fs::load(file).is_ok();
+    let unchanged = std::fs::read_to_string(&path).unwrap() == original;
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(readable && (result.is_ok() || unchanged), "a depth change made the configuration unreadable");
 }
 
 #[test]

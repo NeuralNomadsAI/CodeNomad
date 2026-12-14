@@ -18,6 +18,8 @@ const PREVIOUS: &str = ".codenomad-opencode-previous";
 pub const BIN: &str = "bin/opencode.exe";
 /// That binary as the manifest's `bin` declares it.
 pub const DECLARED_BIN: &str = "./bin/opencode.exe";
+#[cfg(unix)]
+pub(super) const LINK_TARGET: &str = "../lib/node_modules/@opencode/cli/bin/opencode.exe";
 
 pub struct Prefix {
     pub root: PathBuf,
@@ -265,21 +267,34 @@ fn replace(file: &Path, content: &[u8]) -> Result<(), String> {
     written.map_err(|_| "Cannot publish the OpenCode terminal command".into())
 }
 
-/// npm's `cmd-shim` (Windows: `.cmd`, `.ps1` and `sh` beside each other) or a relative symlink
-/// in `bin/`, for every command the manifest's `bin` names.
-pub fn publish_commands(prefix: &Prefix, names: &[String]) -> Result<(), String> {
-    prefix.check_fixture_tree()?;
-    let commands = prefix.commands();
-    create_install_dirs(&commands).map_err(|_| "Cannot publish the OpenCode terminal command".to_owned())?;
+pub(super) fn check_commands(prefix: &Prefix, names: &[String]) -> Result<(), String> {
     for name in names {
         if name.is_empty() || name.contains(['/', '\\', ':', '.']) {
             return Err("Invalid OpenCode command name".into());
         }
+        if super::plan::occupied_command(prefix, name).is_some() {
+            return Err("The OpenCode terminal command is occupied".into());
+        }
+    }
+    Ok(())
+}
+
+/// npm's `cmd-shim` (Windows: `.cmd`, `.ps1` and `sh` beside each other) or a relative symlink
+/// in `bin/`, for every command the manifest's `bin` names.
+pub fn publish_commands(prefix: &Prefix, names: &[String]) -> Result<(), String> {
+    prefix.check_fixture_tree()?;
+    check_commands(prefix, names)?;
+    let commands = prefix.commands();
+    create_install_dirs(&commands).map_err(|_| "Cannot publish the OpenCode terminal command".to_owned())?;
+    for name in names {
         if cfg!(windows) {
             let target = WINDOWS_TARGET;
             let forward = target.replace('\\', "/");
             let expected = prefix.binary();
-            replace(&commands.join(format!("{name}.cmd")), cmd(target).as_bytes())?;
+            let primary = commands.join(format!("{name}.cmd"));
+            if !primary.exists() {
+                replace(&primary, cmd(target).as_bytes())?;
+            }
             let ps1_path = commands.join(format!("{name}.ps1"));
             if !ps1_path.exists() || super::legacy::is_npm_companion_shim(&ps1_path, &expected) {
                 replace(&ps1_path, ps1(&forward).as_bytes())?;
@@ -292,15 +307,11 @@ pub fn publish_commands(prefix: &Prefix, names: &[String]) -> Result<(), String>
             #[cfg(unix)]
             {
                 let link = commands.join(name);
-                let target = Path::new("../lib/node_modules/@opencode/cli/bin/opencode.exe");
-                if fs::read_link(&link).is_ok_and(|t| t == target) {
+                if link.exists() {
                     continue;
                 }
-                let temp = commands.join(format!(".{name}.{}", uuid::Uuid::new_v4().simple()));
                 check_opencode_path(&link)?;
-                check_opencode_path(&temp)?;
-                std::os::unix::fs::symlink(target, &temp)
-                    .and_then(|_| rename_install(&temp, &link))
+                std::os::unix::fs::symlink(LINK_TARGET, &link)
                     .map_err(|_| "Cannot publish the OpenCode terminal command".to_owned())?;
             }
         }

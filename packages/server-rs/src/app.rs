@@ -195,6 +195,9 @@ impl App {
         );
         let scope = if unrestricted { PathBuf::new() } else { root.clone() };
         native.attach_settings(settings.location.config.clone());
+        if crate::storage::remember_legacy_owners(&settings).is_err() {
+            crate::host::log_file::warn("storage", "Could not record legacy history owners");
+        }
         let temporary_workspaces = crate::temporary_workspaces::TemporaryFolderRegistry::open(
             settings.location.base.join("temporary-workspaces"),
             settings.location.base.join("temporary-workspaces.json"),

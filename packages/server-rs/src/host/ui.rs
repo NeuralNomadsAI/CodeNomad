@@ -2,10 +2,9 @@
 //! else `../Resources/public` in a macOS `.app` bundle or `public/` beside the executable) with the
 //! single-page fallback, or a development server.
 use std::{
-    io::{self, Read},
+    io::{self, Read, Seek},
     path::{Path, PathBuf},
     sync::LazyLock,
-    time::UNIX_EPOCH,
 };
 
 use axum::{
@@ -15,7 +14,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::{io::AsyncReadExt, sync::Semaphore};
+
+#[cfg(test)]
+mod tests;
 
 pub enum Source {
     Dev(reqwest::Url),
@@ -123,6 +126,19 @@ impl RemoteBundle {
         }
         response
     }
+}
+
+/// Unlisted Rune files are missing assets, even when present on disk.
+pub fn remote_fallback(rune_ui: bool, req: Request) -> Response {
+    let path = req.uri().path().trim_start_matches('/');
+    if rune_ui
+        && matches!(*req.method(), Method::GET | Method::HEAD)
+        && (!path.contains('/') || path.starts_with("snippets/"))
+        && Path::new(path).extension().is_some()
+    {
+        return (Status::NOT_FOUND, [(header::CACHE_CONTROL, "private, no-cache")]).into_response();
+    }
+    crate::unavailable()
 }
 
 /// The Rune bundle entry and its runtime assets; never the local SPA fallback.
@@ -249,6 +265,7 @@ async fn asset(dir: &Path, method: &Method, path: &str, request_headers: &Header
     let (codings, identity) = accepted(request_headers);
     let app_wasm = file == root.join("app_bg.wasm");
     let sources = codings.into_iter().flatten().map(|coding| (Some(coding), false)).chain([(None, false)]);
+    let mut unavailable = false;
     for (coding, decode) in sources.chain(app_wasm.then_some((None, true))) {
         let mut candidate = file.as_os_str().to_owned();
         candidate.push(if decode { ".br" } else { coding.map_or("", |(_, suffix)| suffix) });
@@ -259,7 +276,13 @@ async fn asset(dir: &Path, method: &Method, path: &str, request_headers: &Header
         if !tokio::fs::metadata(&real).await.is_ok_and(|meta| meta.is_file()) {
             continue;
         }
-        let Ok(opened) = tokio::fs::File::open(&real).await else { continue };
+        let opened = match tokio::fs::File::open(&real).await {
+            Ok(opened) => opened,
+            Err(error) => {
+                unavailable |= error.kind() != io::ErrorKind::NotFound;
+                continue;
+            }
+        };
         let Ok(meta) = opened.metadata().await else { continue };
         if !meta.is_file() {
             continue;
@@ -273,35 +296,26 @@ async fn asset(dir: &Path, method: &Method, path: &str, request_headers: &Header
         if coding.is_none() && !identity {
             return Some((Status::NOT_ACCEPTABLE, [(header::VARY, "Origin, Accept-Encoding")]).into_response());
         }
-        let modified = meta.modified().ok()?;
-        let millis = modified.duration_since(UNIX_EPOCH).ok()?.as_millis();
-        let tag_coding = coding.map_or("", |(_, suffix)| suffix);
-        let etag = format!("W/\"{length:x}-{millis:x}{tag_coding}\"");
-        let date = chrono::DateTime::<chrono::Utc>::from(modified);
+        let variant = if decode { "decoded-br" } else { coding.map_or("identity", |(name, _)| name) };
+        let Some((opened, digest)) = asset_digest(opened, meta.len()).await else {
+            unavailable = true;
+            continue;
+        };
+        let etag = format!("W/\"{variant}-{length:x}-{digest}\"");
+        let date = chrono::DateTime::<chrono::Utc>::from(meta.modified().ok()?);
         let no_cache = request_headers
             .get_all(header::CACHE_CONTROL)
             .iter()
             .filter_map(|v| v.to_str().ok())
             .flat_map(|v| v.split(','))
             .any(|directive| directive.trim().eq_ignore_ascii_case("no-cache"));
-        let unchanged = if request_headers.contains_key(header::IF_NONE_MATCH) {
-            request_headers
-                .get_all(header::IF_NONE_MATCH)
-                .iter()
-                .filter_map(|v| v.to_str().ok())
-                .flat_map(|value| value.split(',').map(str::trim))
-                .any(|tag| tag == "*" || tag.trim_start_matches("W/") == &etag[2..])
-        } else {
-            request_headers
-                .get(header::IF_MODIFIED_SINCE)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| {
-                    ["%a, %d %b %Y %H:%M:%S GMT", "%A, %d-%b-%y %H:%M:%S GMT", "%a %b %e %H:%M:%S %Y"]
-                        .into_iter()
-                        .find_map(|format| chrono::NaiveDateTime::parse_from_str(v, format).ok())
-                })
-                .is_some_and(|since| since.and_utc().timestamp() >= date.timestamp())
-        };
+        // Bundle replacements can preserve timestamps, so a date alone cannot validate a cached asset.
+        let unchanged = request_headers
+            .get_all(header::IF_NONE_MATCH)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|value| value.split(',').map(str::trim))
+            .any(|tag| tag == "*" || tag.trim_start_matches("W/") == &etag[2..]);
         let mut response = if !no_cache && unchanged {
             Status::NOT_MODIFIED.into_response()
         } else {
@@ -309,13 +323,7 @@ async fn asset(dir: &Path, method: &Method, path: &str, request_headers: &Header
                 Body::empty()
             } else if decode {
                 let Some(body) = packed_wasm_body(opened).await else {
-                    return Some(
-                        (
-                            Status::SERVICE_UNAVAILABLE,
-                            [(header::RETRY_AFTER, "1"), (header::VARY, "Origin, Accept-Encoding")],
-                        )
-                            .into_response(),
-                    );
+                    return Some(asset_unavailable());
                 };
                 body
             } else {
@@ -347,7 +355,28 @@ async fn asset(dir: &Path, method: &Method, path: &str, request_headers: &Header
         headers.insert(header::ETAG, HeaderValue::from_str(&etag).ok()?);
         return Some(response);
     }
-    None
+    unavailable.then(asset_unavailable)
+}
+
+fn asset_unavailable() -> Response {
+    (Status::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1"), (header::VARY, "Origin, Accept-Encoding")])
+        .into_response()
+}
+
+/// Hash the stored bytes, including for decoded WASM, then stream from the same handle.
+async fn asset_digest(opened: tokio::fs::File, size: u64) -> Option<(tokio::fs::File, String)> {
+    let mut file = opened.into_std().await;
+    tokio::task::spawn_blocking(move || {
+        let mut hash = Sha256::new();
+        let mut input = file.by_ref().take(size.saturating_add(1));
+        if io::copy(&mut input, &mut hash).ok()? != size {
+            return None;
+        }
+        file.rewind().ok()?;
+        Some((tokio::fs::File::from_std(file), format!("{:x}", hash.finalize())))
+    })
+    .await
+    .ok()?
 }
 
 async fn packed_wasm_body(opened: tokio::fs::File) -> Option<Body> {

@@ -248,7 +248,7 @@ pub async fn sweep(app: Shared, stop: CancellationToken) {
             _ = tokio::time::sleep(Duration::from_millis(250)) => {}
         }
         if last_sync.elapsed() >= DISK_SYNC_INTERVAL {
-            sync_from_disk(&app).await;
+            sync_from_disk(&app, SyncMode::Sweep).await;
             last_sync = Instant::now();
         }
         if let Some(devices) = &app.devices {
@@ -269,6 +269,11 @@ enum DiskRead {
     Unchanged,
     Missing,
     Updated(Document, [u8; 32]),
+}
+
+enum SyncMode {
+    Sweep,
+    LocalRead,
 }
 
 async fn flush_preview_revocations(app: &Shared, devices: &Arc<Lock<Devices>>) {
@@ -301,10 +306,17 @@ async fn flush_preview_revocations(app: &Shared, devices: &Arc<Lock<Devices>>) {
 /// Synchronizes the in-memory device registry with changes persisted by other processes on the
 /// same configuration folder, cancelling live streams and previews for revoked/expired devices
 /// and applying preview policy changes.
-pub(crate) async fn sync_from_disk(app: &Shared) {
+async fn sync_from_disk(app: &Shared, mode: SyncMode) {
     let Some(devices) = app.devices.clone() else { return };
     let gate = devices.lock().unwrap().persist_gate.clone();
-    let Ok(io) = gate.try_lock_owned() else { return };
+    // Local reads wait for publication; the sweep can retry on its next tick.
+    let io = match mode {
+        SyncMode::Sweep => match gate.try_lock_owned() {
+            Ok(io) => io,
+            Err(_) => return,
+        },
+        SyncMode::LocalRead => gate.lock_owned().await,
+    };
     let (file, persisted, known_digest, route) = {
         let d = devices.lock().unwrap();
         (d.file.clone(), d.persisted, d.disk_digest, d.doc.route.clone())
@@ -394,9 +406,14 @@ impl Devices {
     pub fn issue_tunnel(&mut self, base_url: &str) -> Result<Value, Fail> {
         self.issue_with_base(None, base_url)
     }
+    fn active_pairing(&self) -> Option<&Pairing> {
+        self.pairing.as_ref().filter(|p| p.until > Instant::now())
+    }
     pub(crate) fn tunnel_pairing_id(&self) -> Option<Uuid> {
-        let pairing = self.pairing.as_ref()?;
-        (pairing.origin.is_none() && pairing.until > Instant::now()).then_some(pairing.id).flatten()
+        self.active_pairing().filter(|p| p.origin.is_none())?.id
+    }
+    pub(crate) fn direct_pairing_id(&self) -> Option<Uuid> {
+        self.active_pairing().filter(|p| p.origin.is_some())?.id
     }
     fn open(file: PathBuf, origin: String, origins: Vec<String>, ingress: bool) -> Result<Self, Fail> {
         let disabled_by_admin = match crate::config::remote_control().trim().to_ascii_lowercase().as_str() {
@@ -688,13 +705,11 @@ impl Devices {
         };
         let expires_at =
             (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let id = origin.is_none().then(Uuid::new_v4);
+        let id = Uuid::new_v4();
         self.pairing =
-            Some(Pairing { hash: hash(&code), until: Instant::now() + Duration::from_secs(300), origin, id });
+            Some(Pairing { hash: hash(&code), until: Instant::now() + Duration::from_secs(300), origin, id: Some(id) });
         let mut reply = pairing_link(base, &fragment, expires_at);
-        if let Some(id) = id {
-            reply["id"] = json!(id);
-        }
+        reply["id"] = json!(id);
         Ok(reply)
     }
     fn prepare_exchange(
@@ -1058,7 +1073,11 @@ pub async fn authenticate_async(
                 let mut doc = match Devices::read_disk(&file).map_err(|e| e.to_string())? {
                     Some(disk) => disk,
                     None if persisted => {
-                        return Ok((Document { version: 1, route: fallback.route, ..Default::default() }, false, false));
+                        return Ok((
+                            Document { version: 1, route: fallback.route, ..Default::default() },
+                            false,
+                            false,
+                        ));
                     }
                     None => fallback,
                 };
@@ -1141,6 +1160,7 @@ async fn exchange_async(
             devices.lock().unwrap().drop_principal(id);
             app.previews.revoke_device(id);
         }
+        approval::changed(&app);
         Ok(Ok((public, token)))
     })
     .await
@@ -1217,12 +1237,16 @@ pub async fn issue(State(app): State<Shared>, body: Bytes) -> Response {
         Err(_) => reply(Status::SERVICE_UNAVAILABLE, "Pairing unavailable"),
     }
 }
-/// `GET /api/remote-control/status`: live tunnel state, paired device count and (locally) direct HTTPS origins.
+/// `GET /api/remote-control/status`: live state and, for local management, origins and pairing IDs.
 pub async fn status(State(app): State<Shared>, channel: Option<Extension<Channel>>) -> Json<Value> {
+    if channel.is_none() {
+        sync_from_disk(&app, SyncMode::LocalRead).await;
+    }
     Json(app.remote_control.status(&app, channel.is_none()))
 }
 pub async fn list(State(app): State<Shared>) -> Response {
     let Some(d) = &app.devices else { return crate::unavailable() };
+    sync_from_disk(&app, SyncMode::LocalRead).await;
     let d = d.lock().unwrap();
     let mut devices: Vec<Value> = d.doc.devices.iter().filter(|d| d.live()).map(Device::public).collect();
     devices.extend(d.pending_revocations.values().cloned());
@@ -1259,7 +1283,9 @@ pub async fn revoke(State(app): State<Shared>, RoutePath(raw_id): RoutePath<Stri
         })
         .await
         .is_ok_and(|result| result.is_ok());
-        if !ok {
+        if ok {
+            approval::changed(&app_task);
+        } else {
             {
                 let mut d = devices.lock().unwrap();
                 d.revocation_locked = true;
@@ -1386,6 +1412,9 @@ fn device_name(agent: &str) -> String {
     .into_iter()
     .find(|(s, _)| agent.contains(s))
     .map_or("Device", |(_, n)| n);
+    if agent.starts_with("CodeNomad (") {
+        return format!("{os} · CodeNomad");
+    }
     let browser = [("Edg/", "Edge"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari")]
         .into_iter()
         .find(|(s, _)| agent.contains(s))
@@ -1410,6 +1439,84 @@ pub(super) fn pairing_page(mut response: Response) -> Response {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    mod regression;
+
+    #[tokio::test]
+    async fn regression_devices_direct_link_expires_before_the_next_sweep() {
+        let dir = crate::shared::test_dir("direct-link-expiry");
+        let origin = "https://devices.example.test";
+        let devices = open_for_test(&dir, origin.into(), vec![origin.into()]);
+        let app = test_app(&dir, devices.clone());
+        let link = devices.lock().unwrap().issue_with_base(Some(origin.into()), origin).unwrap();
+        let active = status(State(app.clone()), None).await.0;
+        assert!(link["id"].is_string() && active["directPairingId"] == link["id"]);
+        devices.lock().unwrap().pairing.as_mut().unwrap().until = Instant::now();
+        let expired = status(State(app), None).await.0;
+        assert_eq!(expired.get("directPairingId"), Some(&Value::Null));
+        assert!(expired.get("tunnelPairingId").is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn diagnostic_read_after_external_write() {
+        let dir = crate::shared::test_dir("registry-read");
+        let origin = "https://devices.example.test";
+        let open = || open_for_test(&dir, origin.into(), vec![origin.into()]);
+        let counter = test_app(&dir, open());
+        let rows = test_app(&dir, open());
+        let writer = open();
+        let file = writer.lock().unwrap().file.clone();
+        let now = Utc::now().to_rfc3339();
+        writer
+            .lock()
+            .unwrap()
+            .mutate_persisted(|doc| {
+                doc.devices.push(Device {
+                    id: Uuid::new_v4(),
+                    name: "Fixture".into(),
+                    token_hash: "0".repeat(64),
+                    created_at: now.clone(),
+                    last_seen_at: now,
+                    origin: Some(origin.into()),
+                    server: false,
+                    approved_by: None,
+                    invitation: None,
+                    push_epoch: None,
+                });
+            })
+            .unwrap();
+        let disk = fs::read(&file).unwrap();
+        assert_eq!(Devices::read_disk(&file).unwrap().unwrap().devices.len(), 1);
+        async fn read(counter: &Shared, rows: &Shared) -> (u64, usize) {
+            let count = status(State(counter.clone()), None).await.0["pairedDevices"].as_u64().unwrap();
+            let response = list(State(rows.clone())).await;
+            let bytes = axum::body::to_bytes(response.into_body(), 32768).await.unwrap();
+            (count, serde_json::from_slice::<Value>(&bytes).unwrap()["devices"].as_array().unwrap().len())
+        }
+        let before = read(&counter, &rows).await;
+        sync_from_disk(&counter, SyncMode::Sweep).await;
+        sync_from_disk(&rows, SyncMode::Sweep).await;
+        let after = read(&counter, &rows).await;
+        assert_eq!(fs::read(&file).unwrap(), disk);
+        assert_eq!(after, (1, 1));
+        assert_eq!(before, after, "same file, independent status/list readers, before vs after sync");
+
+        fs::write(&file, b"{").unwrap();
+        assert_eq!(read(&counter, &rows).await, (1, 1), "keep the last readable inventory");
+        let gate = counter.devices.as_ref().unwrap().lock().unwrap().persist_gate.clone();
+        let held = gate.lock().await;
+        assert!(futures_util::poll!(Box::pin(sync_from_disk(&counter, SyncMode::Sweep))).is_ready());
+        let mut pending = Box::pin(read(&counter, &rows));
+        assert!(futures_util::poll!(pending.as_mut()).is_pending());
+        fs::remove_file(&file).unwrap();
+        drop(held);
+        assert_eq!(pending.await, (0, 0), "read the deletion after the writer releases the gate");
+        fs::write(&file, disk).unwrap();
+        assert_eq!(read(&counter, &rows).await, (1, 1), "same bytes restored after deletion");
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn pairing_evicts_the_oldest_existing_device_even_when_all_are_recent() {
         let make_device = |seconds_ago| {
@@ -1874,7 +1981,7 @@ mod tests {
                 d.exchange("sync-pair-code", "Phone".into(), Some(&origin), false, false).unwrap().unwrap();
             (Uuid::parse_str(pub_doc["id"].as_str().unwrap()).unwrap(), tok)
         };
-        sync_from_disk(&app_b).await;
+        sync_from_disk(&app_b, SyncMode::Sweep).await;
         let (auth_id, cancel_b) =
             authenticate_async(&devices_b, &token, Some(&origin), false).await.expect("device admitted in B");
         assert_eq!(auth_id, device_id);
@@ -1884,7 +1991,7 @@ mod tests {
         // Process A revokes the device; Process B cancels its live token, previews and admission.
         let resp = revoke(State(app_a.clone()), RoutePath(device_id.to_string())).await;
         assert_eq!(resp.status(), Status::NO_CONTENT);
-        sync_from_disk(&app_b).await;
+        sync_from_disk(&app_b, SyncMode::Sweep).await;
         assert!(cancel_b.is_cancelled(), "revoked device stream token must cancel in sibling process");
         assert_eq!(app_b.previews.logout_epoch(device_id), 1, "revoked device previews must revoke in sibling process");
         assert!(!devices_b.lock().unwrap().is_paired(device_id, Some(&origin)));
@@ -1903,7 +2010,7 @@ mod tests {
                 d.exchange("sync-pair-code-2", "Tablet".into(), Some(&origin), false, false).unwrap().unwrap();
             (Uuid::parse_str(pub_doc["id"].as_str().unwrap()).unwrap(), tok)
         };
-        sync_from_disk(&app_b).await;
+        sync_from_disk(&app_b, SyncMode::Sweep).await;
         let (_, cancel_b2) =
             authenticate_async(&devices_b, &token2, Some(&origin), false).await.expect("device 2 admitted in B");
         assert!(!cancel_b2.is_cancelled());
@@ -1911,14 +2018,11 @@ mod tests {
             .lock()
             .unwrap()
             .mutate_persisted(|doc| {
-                doc.devices
-                    .iter_mut()
-                    .find(|d| d.id == device2_id)
-                    .unwrap()
-                    .last_seen_at = "2020-01-01T00:00:00Z".into();
+                doc.devices.iter_mut().find(|d| d.id == device2_id).unwrap().last_seen_at =
+                    "2020-01-01T00:00:00Z".into();
             })
             .unwrap();
-        sync_from_disk(&app_b).await;
+        sync_from_disk(&app_b, SyncMode::Sweep).await;
         assert!(cancel_b2.is_cancelled(), "device expired on disk must not be resurrected by local touch");
         assert_eq!(app_b.previews.logout_epoch(device2_id), 1);
         assert!(!devices_b.lock().unwrap().is_paired(device2_id, Some(&origin)));
@@ -1926,7 +2030,7 @@ mod tests {
         // Process A disables previews; Process B updates previews_allowed via disk sync.
         let resp = set_previews(State(app_a.clone()), Bytes::from_static(br#"{"enabled":false}"#)).await;
         assert_eq!(resp.status(), Status::OK);
-        sync_from_disk(&app_b).await;
+        sync_from_disk(&app_b, SyncMode::Sweep).await;
         assert!(!devices_b.lock().unwrap().previews_allowed());
 
         let _ = fs::remove_dir_all(&dir);

@@ -14,7 +14,6 @@ pub struct Tree {
     pub slug: String,
     pub(in crate::worktrees) branch: Option<String>,
     pub(in crate::worktrees) head: Option<String>,
-    pub(in crate::worktrees) locked: bool,
     pub(in crate::worktrees) service_root: String,
     pub nested_missing: bool,
     pub(in crate::worktrees) removable: bool,
@@ -38,7 +37,6 @@ impl Tree {
             slug: slug.into(),
             branch: branch.map(str::to_string),
             head: None,
-            locked: false,
             service_root: service,
             nested_missing: false,
             removable: true,
@@ -73,12 +71,7 @@ impl Tree {
     }
 
     pub(crate) fn same_physical_checkout(&self, other: &Self) -> bool {
-        self.layout.root == other.layout.root
-            && self.layout.root_id == other.layout.root_id
-            && self.layout.admin == other.layout.admin
-            && self.layout.admin_id == other.layout.admin_id
-            && self.layout.common == other.layout.common
-            && self.layout.common_id == other.layout.common_id
+        self.layout.checkout_identity() == other.layout.checkout_identity()
     }
 
     pub(in crate::worktrees) fn target_root(&self) -> &Path {
@@ -371,6 +364,10 @@ impl Catalogue {
         json!({"isGitRepo":true,"defaultDirectory":self.parent,"worktrees":self.trees.iter().map(Tree::public).collect::<Vec<_>>()})
     }
 
+    pub(super) fn same_authority(&self, other: &Self) -> bool {
+        self.project == other.project && self.main == other.main && self.trees == other.trees
+    }
+
     pub(in crate::worktrees) fn same_snapshot(&self, other: &Self) -> bool {
         self.project == other.project
             && self.parent == other.parent
@@ -447,7 +444,6 @@ mod tests {
             slug: slug.into(),
             branch: None,
             head: None,
-            locked: false,
             nested_missing: false,
             removable: slug != "root",
             identity: Some(crate::files::directory_identity(&path).unwrap()),

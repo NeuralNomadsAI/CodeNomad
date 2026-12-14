@@ -695,6 +695,10 @@ async fn write_hint(
             metadata.insert(INTEGRATION_ATTACHMENT_METADATA_KEY.to_owned(), val);
         }
         None => {
+            let owner = metadata.get(INTEGRATION_ATTACHMENT_METADATA_KEY).and_then(|hint| hint["integration"].as_str());
+            if owner != Some(ctx.entry.id.as_str()) {
+                return Ok(());
+            }
             metadata.remove(INTEGRATION_ATTACHMENT_METADATA_KEY);
         }
     }

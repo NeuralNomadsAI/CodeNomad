@@ -49,7 +49,7 @@ pub(super) async fn rpc_with_timeout(
     Ok((status, body.into()))
 }
 
-async fn rpc_with_limit(
+pub(super) async fn rpc_with_limit(
     app: &App,
     endpoint: &crate::opencode::Endpoint,
     directory: &str,
@@ -82,28 +82,6 @@ async fn project<T: Send + 'static>(
     let mut tasks = tokio::task::JoinSet::new();
     tasks.spawn_blocking(move || work(cancelled));
     tasks.join_next().await.expect("one history projection")
-}
-
-async fn is_rpc_error(
-    body: Vec<u8>,
-    mem: Option<tokio::sync::OwnedSemaphorePermit>,
-    kinds: &'static [&'static str],
-) -> Result<(bool, Vec<u8>, Option<tokio::sync::OwnedSemaphorePermit>), ()> {
-    if body.len() > 32 * 1024 {
-        project(move |cancel| {
-            let found = parse_envelope(&body, || !cancel.is_cancelled()).is_some_and(|envelope| {
-                raw_str_eq(envelope.tag, "RpcError") && kinds.iter().any(|k| raw_str_eq(envelope.kind, k))
-            });
-            (found, body, mem)
-        })
-        .await
-        .map_err(|_| ())
-    } else {
-        let found = parse_envelope(&body, || true).is_some_and(|envelope| {
-            raw_str_eq(envelope.tag, "RpcError") && kinds.iter().any(|k| raw_str_eq(envelope.kind, k))
-        });
-        Ok((found, body, mem))
-    }
 }
 
 #[cfg(test)]
@@ -217,6 +195,60 @@ fn parse_window_filter_header(headers: &axum::http::HeaderMap) -> Option<Value> 
     (!obj.is_empty()).then_some(Value::Object(obj))
 }
 
+const OUTLINE_TOOLS: &str = "outlineLayoutToolsV1";
+pub(crate) const OUTLINE_TOOLS_HEADER: &str = "x-codenomad-outline-tools";
+
+pub(crate) fn wants_outline_tools(headers: &axum::http::HeaderMap) -> bool {
+    let mut versions = headers.get_all(OUTLINE_TOOLS_HEADER).into_iter();
+    versions.next().is_some_and(|v| v == "1") && versions.next().is_none()
+}
+
+fn outline_methods(headers: &axum::http::HeaderMap) -> &'static [&'static str] {
+    if wants_outline_tools(headers) {
+        &[OUTLINE_TOOLS, "outlineLayout", "outline"]
+    } else {
+        &["outlineLayout", "outline"]
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RpcFailure {
+    MissingMethod,
+    Unavailable,
+}
+
+fn rpc_failure(body: &[u8], current: impl Fn() -> bool + Copy) -> Option<RpcFailure> {
+    let envelope = parse_envelope(body, current)?;
+    if envelope.output.is_some() || !raw_str_eq(envelope.tag, "RpcError") {
+        return None;
+    }
+    if raw_str_eq(envelope.kind, "rpc.method_not_found") {
+        Some(RpcFailure::MissingMethod)
+    } else if raw_str_eq(envelope.kind, "rpc.unavailable") {
+        Some(RpcFailure::Unavailable)
+    } else {
+        None
+    }
+}
+
+#[test]
+fn outline_tools_require_explicit_opt_in_and_declared_missing_methods() {
+    let mut headers = axum::http::HeaderMap::new();
+    let legacy = &["outlineLayout", "outline"];
+    assert_eq!(outline_methods(&headers), legacy);
+    headers.insert("x-codenomad-outline-tools", "2".parse().unwrap());
+    assert_eq!(outline_methods(&headers), legacy);
+    headers.insert("x-codenomad-outline-tools", "1".parse().unwrap());
+    assert_eq!(outline_methods(&headers), &["outlineLayoutToolsV1", "outlineLayout", "outline"]);
+    headers.append("x-codenomad-outline-tools", "1".parse().unwrap());
+    assert_eq!(outline_methods(&headers), legacy);
+    let failure = |body: &[u8]| rpc_failure(body, || true);
+    assert_eq!(failure(br#"{"_tag":"RpcError","type":"rpc.method_not_found"}"#), Some(RpcFailure::MissingMethod));
+    assert_eq!(failure(br#"{"_tag":"RpcError","type":"rpc.unavailable"}"#), Some(RpcFailure::Unavailable));
+    assert_eq!(failure(br#"{"type":"rpc.method_not_found"}"#), None);
+    assert_eq!(failure(br#"{"_tag":"RpcError","type":"rpc.method_not_found","output":{}}"#), None);
+}
+
 pub async fn handle(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
@@ -232,11 +264,11 @@ pub async fn handle(
     let reference =
         action == "window" && req.headers().get("x-codenomad-user-files").is_some_and(|v| v == user_files::REFERENCE);
     let window_filter = (action == "window").then(|| parse_window_filter_header(req.headers())).flatten();
-    let fallback_window_method = if reference { "windowUserFilesV1" } else { "window" };
-    let (method, limit) = match action.as_str() {
-        "outline" => ("outlineLayout", 96 * 1024),
-        "outlinePreview" => ("outlinePreview", 8192),
-        "window" => (if window_filter.is_some() { "windowFilteredV1" } else { fallback_window_method }, 8192),
+    let window_methods = ["windowFilteredV1", if reference { "windowUserFilesV1" } else { "window" }];
+    let (methods, limit): (&[&'static str], usize) = match action.as_str() {
+        "outline" => (outline_methods(req.headers()), 96 * 1024),
+        "outlinePreview" => (&["outlinePreview"], 8192),
+        "window" => (&window_methods[usize::from(window_filter.is_none())..], 8192),
         _ => return Ok(unavailable()),
     };
     let defer = action == "window" && media::wants_deferred(req.headers());
@@ -340,7 +372,7 @@ pub async fn handle(
                     }
                 }
             };
-            let (directory, used_cached_readiness, mut slot) =
+            let (directory, mut used_cached_readiness, mut slot) =
                 if let Some(directory) = placement.check_cached_readiness(&app, &id).await {
                     (directory, true, Some(capture_slot))
                 } else {
@@ -365,18 +397,13 @@ pub async fn handle(
                     (directory, false, Some(slot))
                 };
             let rpc_limit = 24 * 1024 * 1024 + 64 * 1024;
-            // Outline expands JSON into a `Value` tree. Window projects bytes in place,
-            // with up to 8 MiB more for decoding one deferred image URI.
+            // Window projects bytes in place, with up to 8 MiB more for decoding one deferred image URI.
             let reserve_bytes =
                 if action == "window" { rpc_limit + if defer { 8 * 1024 * 1024 } else { 0 } } else { 56 * 1024 * 1024 };
             let mut mem = match reserve_mem(reserve_bytes).await {
                 Some(permit) => Some(permit),
                 None => return blocked("unavailable"),
             };
-            let rpc_timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if rpc_timeout.is_zero() {
-                return blocked("unavailable");
-            }
             let filtered_input = window_filter.as_ref().map(|filter| {
                 let mut payload = input.clone();
                 if let Some(map) = payload.as_object_mut() {
@@ -387,129 +414,82 @@ pub async fn handle(
                 }
                 payload
             });
-            let rpc_input = filtered_input.as_ref().unwrap_or(&input);
-            let Ok((mut status, mut body)) =
-                rpc_with_limit(&app, &placement.endpoint, directory, method, rpc_input, rpc_timeout, rpc_limit).await
-            else {
-                if used_cached_readiness {
-                    placement.invalidate_cached_readiness(&app);
+            let mut remaining = methods;
+            let mut rpc_input = filtered_input.as_ref().unwrap_or(&input);
+            let (method, status, body) = loop {
+                let Some((&method, fallback)) = remaining.split_first() else { return blocked("unavailable") };
+                let rpc_timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if rpc_timeout.is_zero() {
+                    return blocked("unavailable");
                 }
-                return blocked("unavailable");
-            };
-            let fallback_method = if action == "outline" {
-                Some("outline")
-            } else if window_filter.is_some() {
-                Some(fallback_window_method)
-            } else {
-                None
-            };
-            if used_cached_readiness && matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND) {
-                let retry_kinds: &'static [&'static str] = if fallback_method.is_some() {
-                    &["rpc.unavailable"]
+                let Ok((status, body)) =
+                    rpc_with_limit(&app, &placement.endpoint, directory, method, rpc_input, rpc_timeout, rpc_limit)
+                        .await
+                else {
+                    if used_cached_readiness {
+                        placement.invalidate_cached_readiness(&app);
+                    }
+                    return blocked("unavailable");
+                };
+                if !matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND) {
+                    break (method, status, body);
+                }
+                // Release each failed response before reading the next under the same reservation.
+                let failure = if body.len() > 32 * 1024 {
+                    let Ok((found, returned_mem)) =
+                        project(move |cancel| (rpc_failure(&body, || !cancel.is_cancelled()), mem)).await
+                    else {
+                        return blocked("unavailable");
+                    };
+                    mem = returned_mem;
+                    found
                 } else {
-                    &["rpc.unavailable", "rpc.method_not_found"]
+                    rpc_failure(&body, || true)
                 };
-                let Ok((retry_readiness, returned_body, returned_mem)) = is_rpc_error(body, mem, retry_kinds).await
-                else {
-                    placement.invalidate_cached_readiness(&app);
-                    return blocked("unavailable");
-                };
-                body = returned_body;
-                mem = returned_mem;
-                if retry_readiness {
-                    placement.invalidate_cached_readiness(&app);
-                    body.clear();
-                    body.shrink_to_fit();
-                    drop(mem.take());
-                    drop(slot.take());
-                    match placement.prepare_readiness_until(&app, &id, deadline).await {
-                        Ok(_) => {}
-                        Err(Recheck::Conflict) => return blocked("conflict"),
-                        Err(_) => return blocked("unavailable"),
+                match failure {
+                    Some(RpcFailure::MissingMethod) if !fallback.is_empty() => {
+                        remaining = fallback;
+                        rpc_input = &input;
                     }
-                    slot = match acquire_slot().await {
-                        Some(permit) => Some(permit),
-                        None => return blocked("unavailable"),
-                    };
-                    match placement.current(&app, &id, session).await {
-                        Recheck::Current => {}
-                        Recheck::Conflict => return blocked("conflict"),
-                        Recheck::Unavailable => return blocked("unavailable"),
+                    Some(_) if used_cached_readiness => {
+                        used_cached_readiness = false;
+                        placement.invalidate_cached_readiness(&app);
+                        drop(mem.take());
+                        drop(slot.take());
+                        match placement.prepare_readiness_until(&app, &id, deadline).await {
+                            Ok(_) => {}
+                            Err(Recheck::Conflict) => return blocked("conflict"),
+                            Err(_) => return blocked("unavailable"),
+                        }
+                        slot = acquire_slot().await;
+                        if slot.is_none() {
+                            return blocked("unavailable");
+                        }
                     }
-                    mem = match reserve_mem(reserve_bytes).await {
-                        Some(permit) => Some(permit),
-                        None => return blocked("unavailable"),
-                    };
-                    let retry_timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
-                    if retry_timeout.is_zero() {
-                        return blocked("unavailable");
-                    }
-                    let Ok(retried) = rpc_with_limit(
-                        &app,
-                        &placement.endpoint,
-                        directory,
-                        method,
-                        rpc_input,
-                        retry_timeout,
-                        rpc_limit,
-                    )
-                    .await
-                    else {
-                        return blocked("unavailable");
-                    };
-                    (status, body) = retried;
+                    _ => return blocked("unavailable"),
                 }
-            }
-            if let Some(fallback_method) = fallback_method
-                && matches!(status, Status::BAD_REQUEST | Status::NOT_FOUND)
-            {
-                let Ok((fallback, returned_body, returned_mem)) =
-                    is_rpc_error(body, mem, &["rpc.method_not_found"]).await
-                else {
-                    return blocked("unavailable");
-                };
-                body = returned_body;
-                mem = returned_mem;
-                if fallback {
-                    // Release the first RPC buffer before reading the fallback so two ~24 MiB
-                    // bodies never coexist under a single reservation.
-                    body.clear();
-                    body.shrink_to_fit();
-                    match placement.current(&app, &id, session).await {
-                        Recheck::Current => {}
-                        Recheck::Conflict => return blocked("conflict"),
-                        Recheck::Unavailable => return blocked("unavailable"),
-                    }
-                    let fallback_timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
-                    if fallback_timeout.is_zero() {
-                        return blocked("unavailable");
-                    }
-                    let Ok(fallback) = rpc_with_limit(
-                        &app,
-                        &placement.endpoint,
-                        directory,
-                        fallback_method,
-                        &input,
-                        fallback_timeout,
-                        rpc_limit,
-                    )
-                    .await
-                    else {
-                        return blocked("unavailable");
-                    };
-                    (status, body) = fallback;
+                match placement.current(&app, &id, session).await {
+                    Recheck::Current => {}
+                    Recheck::Conflict => return blocked("conflict"),
+                    Recheck::Unavailable => return blocked("unavailable"),
                 }
-            }
+                if mem.is_none() {
+                    mem = reserve_mem(reserve_bytes).await;
+                    if mem.is_none() {
+                        return blocked("unavailable");
+                    }
+                }
+            };
             let body_len = body.len();
             // Disconnect drops the navigation slot with this request. A running projection
             // retains its memory reservation until it drops its buffers.
             let (projected, mut mem) = if body_len > 32 * 1024 {
-                let (action_owned, id_owned, session_owned) = (action.clone(), id.clone(), session.to_owned());
+                let (id_owned, session_owned) = (id.clone(), session.to_owned());
                 match project(move |cancel| {
                     let result = process_history_payload(
                         status,
                         body,
-                        &action_owned,
+                        method,
                         &id_owned,
                         &session_owned,
                         reference,
@@ -524,7 +504,7 @@ pub async fn handle(
                     Err(_) => return blocked("unavailable"),
                 }
             } else {
-                (process_history_payload(status, body, &action, &id, session, reference, defer, || true), mem)
+                (process_history_payload(status, body, method, &id, session, reference, defer, || true), mem)
             };
             if defer || body_len > 32 * 1024 {
                 let keep_bytes = projected.as_ref().map_or(0, |(p, _)| p.len().saturating_add(4096));

@@ -704,12 +704,7 @@ fn hex_sha256(bytes: &[u8]) -> String {
 
 fn install_staged(exe_path: &Path, archive_bytes: &[u8], is_zip: bool) -> Result<(), String> {
     let dir = exe_path.parent().ok_or("executable has no parent directory")?;
-    let exe_name = exe_path.file_name().ok_or("executable has no file name")?;
     let bin_name = if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" };
-
-    // Best-effort cleanup of a previous Windows `.old` executable left over after rename.
-    let stale_old = dir.join(format!("{}.old", exe_name.to_string_lossy()));
-    let _ = fs::remove_file(&stale_old);
 
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let pid = std::process::id();
@@ -732,7 +727,7 @@ fn install_staged(exe_path: &Path, archive_bytes: &[u8], is_zip: bool) -> Result
         let _ = fs::set_permissions(&staged_bin, fs::Permissions::from_mode(0o755));
     }
 
-    fs::create_dir_all(&backup).map_err(|e| {
+    fs::create_dir(&backup).map_err(|e| {
         let _ = fs::remove_dir_all(&stage);
         format!("cannot create backup directory: {e}")
     })?;
@@ -741,50 +736,60 @@ fn install_staged(exe_path: &Path, archive_bytes: &[u8], is_zip: bool) -> Result
     let target_plugins = dir.join("plugins");
     let backup_public = backup.join("public");
     let backup_plugins = backup.join("plugins");
-    let backup_bin = if cfg!(windows) { stale_old.clone() } else { backup.join(exe_name) };
+    let backup_bin = if cfg!(windows) { exe_path.with_added_extension("old") } else { backup.join(bin_name) };
+    #[cfg(windows)]
+    let prior = backup.join("previous");
 
-    let mut moved_public = false;
-    let mut moved_plugins = false;
-    let mut moved_bin = false;
-
+    // Record both halves of the swap: a newly installed directory may have had no predecessor.
+    let mut undo: Vec<(&Path, &Path)> = Vec::new();
     let result: Result<(), String> = (|| {
-        if target_public.exists() {
-            fs::rename(&target_public, &backup_public).map_err(|e| format!("backup public/: {e}"))?;
-            moved_public = true;
+        for (target, saved) in [(&target_public, &backup_public), (&target_plugins, &backup_plugins)] {
+            if target.try_exists().map_err(|e| format!("inspect {}: {e}", target.display()))? {
+                fs::rename(target, saved).map_err(|e| format!("backup {}: {e}", target.display()))?;
+                undo.push((saved, target));
+            }
         }
-        if target_plugins.exists() {
-            fs::rename(&target_plugins, &backup_plugins).map_err(|e| format!("backup plugins/: {e}"))?;
-            moved_plugins = true;
+        #[cfg(windows)]
+        if backup_bin.is_file() {
+            fs::rename(&backup_bin, &prior).map_err(|e| format!("backup {}: {e}", backup_bin.display()))?;
+            undo.push((&prior, &backup_bin));
         }
-        if exe_path.exists() {
-            fs::rename(exe_path, &backup_bin).map_err(|e| format!("backup {}: {e}", exe_path.display()))?;
-            moved_bin = true;
+        fs::rename(exe_path, &backup_bin).map_err(|e| format!("backup {}: {e}", exe_path.display()))?;
+        undo.push((&backup_bin, exe_path));
+        for (source, target) in [(&staged_public, &target_public), (&staged_plugins, &target_plugins)] {
+            fs::rename(source, target).map_err(|e| format!("install {}: {e}", target.display()))?;
+            undo.push((target, source));
         }
-        fs::rename(&staged_public, &target_public).map_err(|e| format!("install public/: {e}"))?;
-        fs::rename(&staged_plugins, &target_plugins).map_err(|e| format!("install plugins/: {e}"))?;
         fs::rename(&staged_bin, exe_path).map_err(|e| format!("install {}: {e}", exe_path.display()))?;
         Ok(())
     })();
 
     if let Err(err) = result {
-        if moved_bin && !exe_path.exists() && backup_bin.exists() {
-            let _ = fs::rename(&backup_bin, exe_path);
-        }
-        if moved_plugins && backup_plugins.exists() {
-            let _ = fs::remove_dir_all(&target_plugins);
-            let _ = fs::rename(&backup_plugins, &target_plugins);
-        }
-        if moved_public && backup_public.exists() {
-            let _ = fs::remove_dir_all(&target_public);
-            let _ = fs::rename(&backup_public, &target_public);
-        }
+        let restored = rollback(undo);
         let _ = fs::remove_dir_all(&stage);
-        let _ = fs::remove_dir_all(&backup);
+        restored.map_err(|failure| format!("{err}; rollback incomplete: {failure}"))?;
+        let _ = fs::remove_dir(&backup);
         return Err(err);
     }
 
     let _ = fs::remove_dir_all(&stage);
     let _ = fs::remove_dir_all(&backup);
-    let _ = fs::remove_file(&stale_old);
+    #[cfg(windows)]
+    let _ = fs::remove_file(&backup_bin);
     Ok(())
+}
+
+fn rollback(undo: Vec<(&Path, &Path)>) -> Result<(), String> {
+    let mut failures = Vec::new();
+    for (from, to) in undo.into_iter().rev() {
+        let result = match fs::symlink_metadata(to) {
+            Ok(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::rename(from, to),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = result {
+            failures.push(format!("{} -> {}: {e}", from.display(), to.display()));
+        }
+    }
+    if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
 }

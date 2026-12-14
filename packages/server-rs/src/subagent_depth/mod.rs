@@ -275,17 +275,18 @@ fn capability(contract: &Value) -> Option<(Option<f64>, Option<f64>)> {
 fn truthy(v: &Value) -> bool {
     !matches!(v, Value::Null | Value::Bool(false)) && v.as_f64() != Some(0.0) && v.as_str() != Some("")
 }
+fn load_documents(targets: &[Target]) -> doc::R<Vec<(Target, Document)>> {
+    targets.iter().map(|t| fs::load(&t.io).map(|d| (t.clone(), d))).collect()
+}
 async fn context(app: &App, id: &str, directory: &str) -> Result<(Workspace, Context), Fail> {
     let w = workspace(app, id).ok_or(fail(Status::SERVICE_UNAVAILABLE, "OpenCode is unavailable"))?;
     // Document acquisition proves directory ownership before the schema request.
     let located = read_context(app, &w, directory, true).await?;
-    let targets = located.targets.clone();
-    let docs = tokio::task::spawn_blocking(move || {
-        targets.into_iter().map(|t| fs::load(&t.io).map(|d| (t, d))).collect::<Result<Vec<_>, _>>()
-    })
-    .await
-    .map_err(|_| Fail::Generic)?
-    .map_err(raw)?;
+    let (located, docs) =
+        tokio::task::spawn_blocking(move || load_documents(&located.targets).map(|docs| (located, docs)))
+            .await
+            .map_err(|_| Fail::Generic)?
+            .map_err(raw)?;
     let query = [("location[directory]", located.location.as_str())];
     let (contract, agents) = tokio::join!(
         native(app, "/openapi.json", &[], 5, 8 * 1024 * 1024),
@@ -417,11 +418,10 @@ pub async fn put(
     Ok(Status::NO_CONTENT.into_response())
 }
 async fn update(app: &App, id: &str, directory: &str, value: Option<f64>, expected: &str) -> Result<(), Fail> {
-    let (_, ctx) = context(app, id, directory).await?;
-    let (Some((maximum, _)), Some((project, _))) = (ctx.capability, ctx.project()) else {
+    let (_, mut ctx) = context(app, id, directory).await?;
+    let (Some((maximum, _)), Some(_)) = (ctx.capability, ctx.project()) else {
         return Err(fail(Status::SERVICE_UNAVAILABLE, "Native subagent depth editing is unavailable"));
     };
-    let exposed = exposed_media(&ctx, &project.path);
     if value.is_some_and(|v| maximum.is_some_and(|m| v > m)) {
         return Err(fail(Status::UNPROCESSABLE_ENTITY, "Subagent depth is outside the native contract"));
     }
@@ -429,14 +429,8 @@ async fn update(app: &App, id: &str, directory: &str, value: Option<f64>, expect
     // worktree-deletion fence admits the write or refuses it at once.
     let _queue = crate::worktrees::fence::serialize(crate::worktrees::fence::project_key(id, directory)).await;
     let w = app.workspace(id).map_err(|_| fail(Status::NOT_FOUND, "Workspace not found"))?;
-    let located = read_context(app, &w, directory, true).await?;
-    let target = located
-        .targets
-        .iter()
-        .find(|t| t.project)
-        .cloned()
-        .ok_or(fail(Status::SERVICE_UNAVAILABLE, "OpenCode configuration scope is unavailable"))?;
-    let Some(owner) = crate::worktrees::ownership::resolve(app, &w, &located.location).await else {
+    ctx.located = read_context(app, &w, directory, true).await?;
+    let Some(owner) = crate::worktrees::ownership::resolve(app, &w, &ctx.located.location).await else {
         return Err(fail(Status::FORBIDDEN, "Location is not owned by an active worktree"));
     };
     let Some(admitted) = crate::worktrees::fence::enter(&[crate::worktrees::fence::identity(&owner.checkout)]) else {
@@ -446,9 +440,13 @@ async fn update(app: &App, id: &str, directory: &str, value: Option<f64>, expect
     // The admission and the queue end with the write itself, even if the client goes away.
     tokio::task::spawn_blocking(move || {
         let _held = (admitted, _queue);
-        let document = fs::load(&target.io).map_err(mapped)?;
-        let text = edit(&document, &located.entries, &target.path, &located.location, value, &expected, exposed)?;
-        fs::replace(&document, &text).map_err(mapped)
+        ctx.docs = load_documents(&ctx.located.targets).map_err(mapped)?;
+        let (target, document) =
+            ctx.project().ok_or(fail(Status::SERVICE_UNAVAILABLE, "OpenCode configuration scope is unavailable"))?;
+        let exposed = exposed_media(&ctx, &target.path);
+        let located = &ctx.located;
+        let text = edit(document, &located.entries, &target.path, &located.location, value, &expected, exposed)?;
+        fs::replace(document, &text).map_err(mapped)
     })
     .await
     .map_err(|_| Fail::Generic)?
@@ -481,7 +479,7 @@ pub fn edit_text(
         if value.is_none() { rules::without_redundant(document, exposed, Some("subagent_depth"))? } else { None };
     let text = match cleaned {
         Some(t) => t,
-        None => rules::edit_depth(document, value, &rules::inherited(entries, path, location)?)?,
+        None => rules::edit_depth(document, value, &rules::inherited(entries, path, location)?, exposed)?,
     };
     let edited = doc::with_text(document, &text);
     // A project override consents to nesting up to it: the marked rule follows it, Inherit removes it.

@@ -9,7 +9,7 @@
 //! workspace was opened or closed there since, which clears it the same way.
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -48,17 +48,42 @@ struct Cached {
     expires_at: u64,
     owners: Vec<Uuid>,
     candidates: Entries,
+    links: LinkedRoots,
 }
 struct Pending {
     root: PathBuf,
+    scope: String,
     valid: bool,
     owners: Vec<Uuid>,
     scan: Scan,
+    links: LinkedRoots,
+}
+
+// Register a link before reading its target, so a save racing the scan
+// invalidates the same dependencies as a save after publication.
+#[derive(Clone, Default)]
+pub(super) struct LinkedRoots(Arc<Mutex<HashSet<PathBuf>>>);
+
+impl LinkedRoots {
+    const LIMIT: usize = 1024;
+
+    pub fn record(&self, path: &Path) {
+        let mut roots = self.0.lock().unwrap();
+        if roots.len() < Self::LIMIT {
+            roots.insert(path.to_owned());
+        }
+    }
+
+    fn affected(&self, changed: &impl Fn(&Path) -> bool) -> bool {
+        let roots = self.0.lock().unwrap();
+        // Saturated scans cannot rule out a dependency on the changed path.
+        roots.len() == Self::LIMIT || roots.iter().any(|root| changed(root))
+    }
 }
 #[derive(Default)]
 struct State {
     cache: HashMap<PathBuf, Cached>,
-    pending: HashMap<(PathBuf, String), Pending>,
+    pending: HashMap<Uuid, Pending>,
 }
 
 #[derive(Clone, Default)]
@@ -80,42 +105,49 @@ impl Cache {
 
     /// `refreshWorkspaceCandidates`: the builder runs detached from the caller,
     /// so a disconnected client neither cancels the scan nor leaks its slot.
-    pub async fn refresh<F>(
+    pub(super) async fn refresh<F>(
         &self,
         root: &Path,
         scope: &str,
         owners: Vec<Uuid>,
         now: Option<u64>,
-        builder: F,
+        builder: impl FnOnce(LinkedRoots) -> F + Send + 'static,
     ) -> Result<Entries, Failure>
     where
         F: std::future::Future<Output = Result<Vec<Entry>, String>> + Send + 'static,
     {
-        let key = (root.to_path_buf(), scope.to_owned());
         let scan = {
             let mut state = self.0.lock().unwrap();
-            if let Some(pending) = state.pending.get(&key) {
+            if let Some(pending) =
+                state.pending.values().find(|p| p.valid && p.root == root && p.scope == scope && p.owners == owners)
+            {
                 pending.scan.clone()
             } else {
                 if state.pending.len() >= MAX_ACTIVE_SCANS {
                     return Err(Failure::Busy);
                 }
                 let this = self.clone();
-                let finish_key = key.clone();
+                // A stale scan still occupies a slot, but its replacement owns a distinct result.
+                let id = Uuid::new_v4();
+                let links = LinkedRoots::default();
+                let scan_links = links.clone();
                 let task = tokio::spawn(async move {
-                    let result = builder.await.map(Arc::new);
+                    let result = builder(scan_links).await.map(Arc::new);
                     let mut state = this.0.lock().unwrap();
-                    if let Some(pending) = state.pending.remove(&finish_key) {
-                        if let (Ok(candidates), true) = (&result, pending.valid) {
+                    if let Some(pending) = state.pending.remove(&id).filter(|p| p.valid) {
+                        if let Ok(candidates) = &result {
                             state.cache.insert(
-                                finish_key.0.clone(),
+                                pending.root,
                                 Cached {
-                                    scope: finish_key.1.clone(),
+                                    scope: pending.scope,
                                     expires_at: now.unwrap_or_else(now_ms) + TTL_MS,
                                     owners: pending.owners,
                                     candidates: candidates.clone(),
+                                    links: pending.links,
                                 },
                             );
+                        } else {
+                            state.cache.remove(&pending.root);
                         }
                     }
                     result
@@ -123,29 +155,31 @@ impl Cache {
                 let scan = async move { task.await.unwrap_or_else(|e| Err(format!("File search failed: {e}"))) }
                     .boxed()
                     .shared();
-                state
-                    .pending
-                    .insert(key, Pending { root: root.to_path_buf(), valid: true, owners, scan: scan.clone() });
+                state.pending.insert(
+                    id,
+                    Pending {
+                        root: root.to_path_buf(),
+                        scope: scope.to_owned(),
+                        valid: true,
+                        owners,
+                        scan: scan.clone(),
+                        links,
+                    },
+                );
                 scan
             }
         };
         scan.await.map_err(Failure::Failed)
     }
 
-    /// `clearWorkspaceSearchCache(root)`; `None` clears every root.
-    pub fn clear(&self, root: Option<&Path>) {
+    pub fn invalidate(&self, affected: impl Fn(&Path) -> bool) {
         let mut state = self.0.lock().unwrap();
         for pending in state.pending.values_mut() {
-            if root.is_none_or(|r| pending.root == r) {
+            if affected(&pending.root) || pending.links.affected(&affected) {
                 pending.valid = false;
             }
         }
-        match root {
-            None => state.cache.clear(),
-            Some(r) => {
-                state.cache.remove(r);
-            }
-        }
+        state.cache.retain(|root, cached| !affected(root) && !cached.links.affected(&affected));
     }
 
     /// Marks a root's running scans stale when its open workspaces changed.
@@ -200,19 +234,20 @@ mod tests {
             build(calls.clone(), gate.clone()),
             build(calls.clone(), gate.clone()),
         );
-        let first = tokio::spawn(async move { c1.refresh(&root("/workspace-one"), "a", vec![], None, b1).await });
+        let first = tokio::spawn(async move { c1.refresh(&root("/workspace-one"), "a", vec![], None, |_| b1).await });
         tokio::task::yield_now().await;
-        let duplicate = tokio::spawn(async move { c2.refresh(&root("/workspace-one"), "a", vec![], None, b2).await });
-        let second = tokio::spawn(async move { c3.refresh(&root("/workspace-two"), "b", vec![], None, b3).await });
+        let duplicate =
+            tokio::spawn(async move { c2.refresh(&root("/workspace-one"), "a", vec![], None, |_| b2).await });
+        let second = tokio::spawn(async move { c3.refresh(&root("/workspace-two"), "b", vec![], None, |_| b3).await });
         for _ in 0..10 {
             tokio::task::yield_now().await;
         }
         assert_eq!(cache.0.lock().unwrap().pending.len(), 2);
         assert_eq!(
-            cache.refresh(&root("/workspace-three"), "c", vec![], None, async { Ok(vec![]) }).await,
+            cache.refresh(&root("/workspace-three"), "c", vec![], None, |_| async { Ok(vec![]) }).await,
             Err(Failure::Busy)
         );
-        cache.clear(Some(&root("/workspace-one")));
+        cache.invalidate(|r| r == Path::new("/workspace-one"));
         release.send(vec![entry("needle")]).unwrap();
         let (a, b, c) =
             (first.await.unwrap().unwrap(), duplicate.await.unwrap().unwrap(), second.await.unwrap().unwrap());
@@ -221,11 +256,58 @@ mod tests {
         assert!(cache.get(&root("/workspace-one"), "a", &[], now_ms()).is_none());
         assert_eq!(cache.get(&root("/workspace-two"), "b", &[], now_ms()).unwrap()[0].name, "needle");
         let failed =
-            cache.refresh(&root("/workspace-three"), "c", vec![], None, async { Err("disk".to_owned()) }).await;
+            cache.refresh(&root("/workspace-three"), "c", vec![], None, |_| async { Err("disk".to_owned()) }).await;
         assert_eq!(failed, Err(Failure::Failed("disk".into())));
-        let recovered =
-            cache.refresh(&root("/workspace-three"), "c", vec![], None, async { Ok(vec![entry("recovered")]) }).await;
+        let recovered = cache
+            .refresh(&root("/workspace-three"), "c", vec![], None, |_| async { Ok(vec![entry("recovered")]) })
+            .await;
         assert_eq!(recovered.unwrap()[0].name, "recovered");
+    }
+
+    #[tokio::test]
+    async fn file_search_sees_a_confirmed_save_even_during_an_identical_scan() {
+        let cache = Cache::default();
+        let w = root("/workspace");
+        let (release, before) = gated();
+        let old = cache.refresh(&w, "needle", vec![], None, |_| before);
+        tokio::pin!(old);
+        assert!(futures_util::poll!(&mut old).is_pending());
+        cache.invalidate(|r| r == w);
+
+        let fresh = cache.refresh(&w, "needle", vec![], None, |_| async { Ok(vec![entry("needle")]) });
+        let fresh = tokio::time::timeout(std::time::Duration::from_secs(2), fresh).await.unwrap().unwrap();
+        assert_eq!(fresh[0].name, "needle");
+        release.send(vec![]).unwrap();
+        assert!(old.await.unwrap().is_empty());
+        assert_eq!(cache.get(&w, "needle", &[], now_ms()).unwrap()[0].name, "needle");
+    }
+
+    #[tokio::test]
+    async fn review_files_linked_scan_rejects_late_results_only_for_its_dependencies() {
+        let cache = Cache::default();
+        let (w, other) = (root("/reader"), root("/other"));
+        cache
+            .refresh(&other, "s", vec![], None, |links| async move {
+                links.record(Path::new("/unrelated"));
+                Ok(vec![entry("cached")])
+            })
+            .await
+            .unwrap();
+        let (release, before) = gated();
+        let (ready, linked) = oneshot::channel();
+        let old = cache.refresh(&w, "s", vec![], None, move |links| {
+            links.record(Path::new("/writer"));
+            ready.send(()).unwrap();
+            before
+        });
+        tokio::pin!(old);
+        assert!(futures_util::poll!(&mut old).is_pending());
+        linked.await.unwrap();
+        cache.invalidate(|r| Path::new("/writer/needle.txt").starts_with(r));
+        release.send(vec![]).unwrap();
+        old.await.unwrap();
+        assert!(cache.get(&w, "s", &[], now_ms()).is_none());
+        assert_eq!(cache.get(&other, "s", &[], now_ms()).unwrap()[0].name, "cached");
     }
 
     #[tokio::test]
@@ -234,14 +316,15 @@ mod tests {
         let (release, gate) = gated();
         let gate = gate.shared();
         let (c1, c2, g1, g2) = (cache.clone(), cache.clone(), gate.clone(), gate.clone());
-        let first = tokio::spawn(async move { c1.refresh(&root("/busy-root"), "file\0first", vec![], None, g1).await });
+        let first =
+            tokio::spawn(async move { c1.refresh(&root("/busy-root"), "file\0first", vec![], None, |_| g1).await });
         let second =
-            tokio::spawn(async move { c2.refresh(&root("/another-root"), "file\0second", vec![], None, g2).await });
+            tokio::spawn(async move { c2.refresh(&root("/another-root"), "file\0second", vec![], None, |_| g2).await });
         while cache.0.lock().unwrap().pending.len() < 2 {
             tokio::task::yield_now().await;
         }
         assert_eq!(
-            cache.refresh(&root("/busy-root"), "all\0third", vec![], None, async { Ok(vec![]) }).await,
+            cache.refresh(&root("/busy-root"), "all\0third", vec![], None, |_| async { Ok(vec![]) }).await,
             Err(Failure::Busy)
         );
         release.send(vec![entry("needle")]).unwrap();
@@ -254,16 +337,16 @@ mod tests {
     async fn expires_after_the_ttl_replaces_on_refresh_and_keeps_one_scope() {
         let cache = Cache::default();
         let w = root("/tmp/workspace");
-        cache.refresh(&w, "query-a", vec![], Some(1_000), async { Ok(vec![entry("file-a")]) }).await.unwrap();
+        cache.refresh(&w, "query-a", vec![], Some(1_000), |_| async { Ok(vec![entry("file-a")]) }).await.unwrap();
         assert_eq!(cache.get(&w, "query-a", &[], 1_000 + TTL_MS - 1).unwrap()[0].name, "file-a");
         assert!(cache.get(&w, "query-a", &[], 1_000 + TTL_MS + 1).is_none());
-        cache.refresh(&w, "query-a", vec![], Some(5_000), async { Ok(vec![entry("file-a")]) }).await.unwrap();
-        cache.refresh(&w, "query-a", vec![], Some(6_000), async { Ok(vec![entry("file-b")]) }).await.unwrap();
+        cache.refresh(&w, "query-a", vec![], Some(5_000), |_| async { Ok(vec![entry("file-a")]) }).await.unwrap();
+        cache.refresh(&w, "query-a", vec![], Some(6_000), |_| async { Ok(vec![entry("file-b")]) }).await.unwrap();
         assert_eq!(cache.get(&w, "query-a", &[], 6_001).unwrap()[0].name, "file-b");
-        cache.refresh(&w, "query-b", vec![], Some(5_000), async { Ok(vec![entry("file-b")]) }).await.unwrap();
+        cache.refresh(&w, "query-b", vec![], Some(5_000), |_| async { Ok(vec![entry("file-b")]) }).await.unwrap();
         assert!(cache.get(&w, "query-a", &[], 5_001).is_none(), "one scope per root");
         assert_eq!(cache.get(&w, "query-b", &[], 5_001).unwrap()[0].name, "file-b");
-        cache.clear(Some(&w));
+        cache.invalidate(|r| r == w);
         assert!(cache.get(&w, "query-b", &[], 5_001).is_none());
     }
 
@@ -271,12 +354,12 @@ mod tests {
     async fn a_workspace_opened_or_closed_on_the_root_clears_it() {
         let cache = Cache::default();
         let (w, one, two) = (root("/tmp/owned"), Uuid::new_v4(), Uuid::new_v4());
-        cache.refresh(&w, "s", vec![one], None, async { Ok(vec![entry("a")]) }).await.unwrap();
+        cache.refresh(&w, "s", vec![one], None, |_| async { Ok(vec![entry("a")]) }).await.unwrap();
         assert!(cache.get(&w, "s", &[one], now_ms()).is_some());
         assert!(cache.get(&w, "s", &[one, two], now_ms()).is_none(), "reserved on the same root");
         let (release, gate) = gated();
         let (c, w2) = (cache.clone(), w.clone());
-        let scan = tokio::spawn(async move { c.refresh(&w2, "s", vec![one], None, gate).await });
+        let scan = tokio::spawn(async move { c.refresh(&w2, "s", vec![one], None, |_| gate).await });
         while cache.0.lock().unwrap().pending.is_empty() {
             tokio::task::yield_now().await;
         }

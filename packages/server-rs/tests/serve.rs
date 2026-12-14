@@ -271,6 +271,7 @@ impl Server {
         }
         configure(&mut command);
         command
+            .env("CODENOMAD_GITHUB_REPO", "")
             .env("CLI_CONFIG", &config)
             .env("HOME", &home)
             .env("USERPROFILE", &home)
@@ -384,6 +385,27 @@ async fn tauri_exchange(url: &str, token: &str) -> String {
 
 fn client() -> reqwest::Client {
     reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().unwrap()
+}
+
+#[tokio::test]
+async fn qualification_serve_offline() {
+    // Record the effective release repository in a child instead of contacting a release server.
+    const RECORD: &str = "CNRS_RELEASE_REPO_RECORD";
+    if let Some(path) = std::env::var_os(RECORD) {
+        fs::write(path, std::env::var("CODENOMAD_GITHUB_REPO").unwrap()).unwrap();
+        return;
+    }
+
+    let root = scratch("offline");
+    let record = root.join("repo");
+    let args = ["--exact", "qualification_serve_offline"];
+    let mut server = Server::start_with(root.clone(), &std::env::current_exe().unwrap(), &args, |command| {
+        command.env_clear().env(RECORD, &record).env("CODENOMAD_GITHUB_REPO", "fixture/repo");
+    });
+    assert!(server.child.wait().await.unwrap().success());
+    let repo = fs::read_to_string(record).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    assert!(repo.is_empty());
 }
 
 #[tokio::test]

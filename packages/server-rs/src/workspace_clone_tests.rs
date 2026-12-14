@@ -177,6 +177,9 @@ fn url_and_destination_validation_enforces_security_and_scope() {
             assert_eq!(validate_repository_url(&unrestricted, bad_win).unwrap_err().0, Status::BAD_REQUEST);
             assert_eq!(resolve_destination(&unrestricted, bad_win).unwrap_err().0, Status::BAD_REQUEST);
         }
+        for ambiguous in [r"C:\work\repo ", r"C:\work\repo.", r"C:\work \repo"] {
+            assert_eq!(resolve_destination(&unrestricted, ambiguous).unwrap_err().0, Status::BAD_REQUEST);
+        }
     }
 
     // Destination checks: relative, root, home, outside restricted scope, and exact restricted scope root.
@@ -208,6 +211,143 @@ fn url_and_destination_validation_enforces_security_and_scope() {
     assert_eq!(ok_dest, root_real.join("sub"));
 
     remove_tree(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn projects_clone_preserves_literal_final_backslash_in_posix_destination() {
+    let root = crate::shared::test_dir("clone-posix-name");
+    let app = build_app(&root, false, None);
+    let requested = root.join(r"demo\");
+    let resolved = resolve_destination(&app, requested.to_str().unwrap());
+    drop(app);
+    remove_tree(&root);
+    assert_eq!(resolved.unwrap(), requested, "cleanup must never target the sibling named demo");
+}
+
+#[tokio::test]
+async fn projects_clone_refuses_missing_destination_under_deleting_root() {
+    let _git = crate::git::test_git_serial().await;
+    let root = crate::shared::test_dir("clone-deletion-fence");
+    let app = build_app(&root, false, None);
+    let bare = root.join("source.git");
+    create_bare_repo(&bare);
+    let deleting = root.join("deleting");
+    std::fs::create_dir(&deleting).unwrap();
+    let key = fence::identity(&deleting);
+    let _blocked = fence::block(std::slice::from_ref(&key)).await.unwrap();
+    let _reservation = fence::reserve_deletion_root(&key).unwrap();
+    let parent = deleting.join("missing");
+    let body = serde_json::to_vec(&json!({"repositoryUrl": bare, "destinationPath": parent.join("repo")})).unwrap();
+    let (status, response) = post_clone(app, "/api/workspaces/clone", Some("application/json"), body).await;
+    let created_parent = parent.exists();
+    remove_tree(&root);
+    assert_eq!(status, Status::CONFLICT, "{response}");
+    assert!(!created_parent, "a refused clone must not create directories during deletion");
+}
+
+#[tokio::test]
+async fn settle_files_cleanup_clone_cannot_overtake_an_admitted_write() {
+    let _git = crate::git::test_git_serial().await;
+    let root = crate::shared::test_dir("clone-active-write");
+    let dest = root.join("repo");
+    let bare = root.join("source.git");
+    create_bare_repo(&bare);
+    std::fs::create_dir(&dest).unwrap();
+    let path = dest.join("keep.txt");
+    let _write = fence::admit(&[fence::identity(&path)]).unwrap();
+    std::fs::write(&path, "keep").unwrap();
+    let body = serde_json::to_vec(&json!({"repositoryUrl":bare,"destinationPath":dest,"cleanup":true})).unwrap();
+    let app = build_app(&root, false, None);
+    let (status, response) = post_clone(app, "/api/workspaces/clone", Some("application/json"), body).await;
+    let retained = std::fs::read_to_string(path).ok();
+    remove_tree(&root);
+    assert_eq!(status, Status::CONFLICT, "{response}");
+    assert_eq!(retained.as_deref(), Some("keep"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn delta_files_cleanup_clones_into_the_exact_name_with_a_final_space() {
+    let _git = crate::git::test_git_serial().await;
+    let root = crate::shared::test_dir("clone-final-space");
+    let requested = root.join("repo ");
+    let neighbor = root.join("repo");
+    let bare = root.join("source.git");
+    create_bare_repo(&bare);
+    std::fs::create_dir(&requested).unwrap();
+    std::fs::create_dir(&neighbor).unwrap();
+    std::fs::write(neighbor.join("keep.txt"), "neighbor").unwrap();
+    let body = serde_json::to_vec(&json!({"repositoryUrl":bare,"destinationPath":requested,"cleanup":true})).unwrap();
+    let app = build_app(&root, false, None);
+    let (status, response) = post_clone(app, "/api/workspaces/clone", Some("application/json"), body).await;
+    let retained = std::fs::read_to_string(neighbor.join("keep.txt")).ok();
+    let cloned = requested.join(".git").is_dir();
+    remove_tree(&root);
+    assert_eq!(retained.as_deref(), Some("neighbor"), "{status}: {response}");
+    assert_eq!(status, Status::CREATED, "{response}");
+    assert_eq!(response["path"], requested.to_str().unwrap());
+    assert!(cloned);
+}
+
+pub(crate) async fn paused_clone(
+    app: Shared,
+    dest: &Path,
+    cleanup: bool,
+) -> (tokio::net::TcpStream, tokio::task::JoinHandle<(Status, Value)>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source = format!("git://{}/empty.git", listener.local_addr().unwrap());
+    let body = serde_json::to_vec(&json!({"repositoryUrl":source,"destinationPath":dest,"cleanup":cleanup})).unwrap();
+    let clone = tokio::spawn(post_clone(app, "/api/workspaces/clone", Some("application/json"), body));
+
+    // Git has started. Hold its empty-repository advertisement until the caller releases it.
+    let (mut peer, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept()).await.unwrap().unwrap();
+    let mut header = [0; 4];
+    peer.read_exact(&mut header).await.unwrap();
+    let len = usize::from_str_radix(std::str::from_utf8(&header).unwrap(), 16).unwrap();
+    peer.read_exact(&mut vec![0; len - 4]).await.unwrap();
+    (peer, clone)
+}
+
+#[tokio::test]
+async fn review_files_clone_cleanup_preserves_a_directory_swapped_during_clone() {
+    use tokio::io::AsyncWriteExt;
+
+    let _git = crate::git::test_git_serial().await;
+    let root = crate::shared::test_dir("clone-swapped");
+    let dest = root.join("repo");
+    std::fs::create_dir(&dest).unwrap();
+    let (mut peer, clone) = paused_clone(build_app(&root, false, None), &dest, true).await;
+    std::fs::rename(&dest, root.join("original")).unwrap();
+    std::fs::create_dir(&dest).unwrap();
+    std::fs::write(dest.join("keep.txt"), "replacement").unwrap();
+    peer.write_all(b"0000").await.unwrap();
+    peer.shutdown().await.unwrap();
+    let (status, response) = tokio::time::timeout(Duration::from_secs(10), clone).await.unwrap().unwrap();
+    let retained = std::fs::read_to_string(dest.join("keep.txt")).ok();
+    remove_tree(&root);
+    assert_eq!(retained.as_deref(), Some("replacement"), "{status}: {response}");
+    assert_eq!(status, Status::CONFLICT, "{response}");
+    assert_eq!(response["error"], "Destination directory changed");
+}
+
+#[test]
+fn review_files_clone_preserves_a_replaced_backup() {
+    let root = crate::shared::test_dir("clone-backup-swapped");
+    let dest = root.join("repo");
+    let backup = root.join("backup");
+    std::fs::create_dir(&dest).unwrap();
+    let original = CloneEntry::open(&dest).unwrap();
+    std::fs::rename(&dest, &backup).unwrap();
+    std::fs::rename(&backup, root.join("original")).unwrap();
+    std::fs::create_dir(&backup).unwrap();
+    std::fs::write(backup.join("keep.txt"), "replacement").unwrap();
+    let result = original.remove_tree(&backup);
+    let retained = std::fs::read_to_string(backup.join("keep.txt")).ok();
+    drop(original);
+    remove_tree(&root);
+    assert_eq!(result.unwrap_err().0, Status::CONFLICT);
+    assert_eq!(retained.as_deref(), Some("replacement"));
 }
 
 #[tokio::test]

@@ -6,7 +6,7 @@ mod windows;
 use std::{
     fs::{self, File, OpenOptions},
     hash::{DefaultHasher, Hash, Hasher},
-    io::{self, Seek, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 #[cfg(windows)]
@@ -17,7 +17,7 @@ use cap_std::{ambient_authority, fs::Dir};
 use same_file::Handle;
 use uuid::Uuid;
 
-use super::{MAX, bounded, version};
+use super::{MAX, version};
 use crate::{Error, error};
 
 fn changed() -> Error {
@@ -188,14 +188,14 @@ fn write_in_place(
     write: impl FnOnce(&mut File) -> io::Result<()>,
     sync: impl Fn(&File) -> io::Result<()>,
 ) -> Result<(), Error> {
-    let snapshot = |file: &File| {
-        let bytes = bounded(file, MAX)?;
+    let snapshot = |file: &File, too_large: fn() -> Error| {
+        let bytes = bounded(file, too_large)?;
         if file.metadata().map_err(save_error)?.len() != bytes.len() as u64 {
             return Err(changed());
         }
         Ok(bytes)
     };
-    let original = snapshot(&verify()?)?;
+    let original = snapshot(&verify()?, if expected.is_some() { changed } else { super::large })?;
     let original_len = original.len() as u64;
     if expected.is_some_and(|tag| tag != version(&original)) {
         return Err(changed());
@@ -227,7 +227,7 @@ fn write_in_place(
     }
 
     let mut file = verify()?;
-    if snapshot(&file)? != original {
+    if snapshot(&file, changed)? != original {
         return Err(changed());
     }
     file.rewind().map_err(save_error)?;
@@ -278,9 +278,15 @@ fn busy_mount(_err: &io::Error) -> bool {
     false
 }
 
+fn bounded(file: &File, too_large: fn() -> Error) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    file.take((MAX + 1) as u64).read_to_end(&mut bytes).map_err(super::io_error)?;
+    if bytes.len() > MAX { Err(too_large()) } else { Ok(bytes) }
+}
+
 fn check_version(file: Option<&File>, expected: Option<&str>) -> Result<(), Error> {
     if let Some(expected) = expected
-        && expected != version(&bounded(file.ok_or_else(changed)?, MAX)?)
+        && expected != version(&bounded(file.ok_or_else(changed)?, changed)?)
     {
         return Err(changed());
     }

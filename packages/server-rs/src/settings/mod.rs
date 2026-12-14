@@ -88,7 +88,9 @@ pub enum Failure {
     HostOnly,
     /// `MissionPreferenceConflictError`
     Conflict,
+    PaletteConflict,
     ServerProfilesConflict,
+    RecentFoldersChanged,
 }
 impl Failure {
     pub fn message(self) -> String {
@@ -97,7 +99,9 @@ impl Failure {
             Failure::Unreadable => "Settings document could not be read authoritatively".into(),
             Failure::HostOnly => "This setting can be changed on the host only".into(),
             Failure::Conflict => "Mission preferences changed; reload before saving".into(),
+            Failure::PaletteConflict => "Palette presets changed; reload before saving".into(),
             Failure::ServerProfilesConflict => "Saved servers changed; reload before saving".into(),
+            Failure::RecentFoldersChanged => "Recent folders changed; reload before saving".into(),
         }
     }
     fn response(self) -> Error {
@@ -105,7 +109,8 @@ impl Failure {
             Failure::Invalid(_) => Status::BAD_REQUEST,
             Failure::Unreadable => Status::SERVICE_UNAVAILABLE,
             Failure::HostOnly => Status::FORBIDDEN,
-            Failure::Conflict | Failure::ServerProfilesConflict => Status::CONFLICT,
+            Failure::Conflict | Failure::PaletteConflict | Failure::ServerProfilesConflict => Status::CONFLICT,
+            Failure::RecentFoldersChanged => Status::PRECONDITION_FAILED,
         };
         error(status, &self.message())
     }
@@ -147,7 +152,7 @@ impl Settings {
     pub fn server_id(&self) -> Result<Uuid, Box<dyn std::error::Error>> {
         let _write = self.write.lock().unwrap();
         let stored = |doc: &Doc| -> Result<Option<Uuid>, Box<dyn std::error::Error>> {
-            match owner_strict(doc, "server").map_err(|_| "Invalid server settings")?.get("serverId") {
+            match owner_strict(doc, Kind::Config, "server").map_err(|_| "Invalid server settings")?.get("serverId") {
                 None => Ok(None),
                 Some(id) => Ok(Some(Uuid::try_parse(id.as_str().ok_or("Invalid server identity")?)?)),
             }
@@ -156,6 +161,7 @@ impl Settings {
         if let Some(id) = stored(&document::read(&self.location.config).map_err(unreadable)?)? {
             return Ok(id);
         }
+        let _lock = document::lock_for_write(&self.location.config)?;
         let id = document::claim_identity(&self.location.config)?;
         let mut doc = document::read(&self.location.config).map_err(unreadable)?;
         if let Some(current) = stored(&doc)? {
@@ -181,10 +187,12 @@ impl Settings {
         let normalized = normalize_config(current.clone());
         if normalized != current {
             let _write = self.write.lock().unwrap();
-            if let Ok(fresh) = document::read(&self.location.config) {
+            if let Ok(_lock) = document::lock_for_write(file)
+                && let Ok(fresh) = document::read(file)
+            {
                 let repaired = normalize_config(fresh.clone());
                 if repaired != fresh {
-                    let _ = document::write(&self.location.config, &repaired);
+                    let _ = document::write(file, &repaired);
                 }
                 return repaired;
             }
@@ -202,9 +210,10 @@ impl Settings {
     /// (such as the release feed monitor) updates strictly in commit order without inverting locks.
     pub fn with_server_owner_locked<T>(&self, f: impl FnOnce(&Doc) -> T) -> T {
         let _write = self.write.lock().unwrap();
+        let lock = document::lock_for_write(&self.location.config).ok();
         let current = document::read(&self.location.config).unwrap_or_default();
         let normalized = normalize_config(current.clone());
-        if normalized != current {
+        if lock.is_some() && normalized != current {
             let _ = document::write(&self.location.config, &normalized);
         }
         let server = normalize_server(owner(normalized.get("server")));
@@ -224,11 +233,7 @@ impl Settings {
 
     /// `getRawConfigOwner`: fresh authority, without normalization or fallbacks.
     pub fn raw_config_owner(&self, name: &str) -> Result<Doc, Unreadable> {
-        let value = owner_strict(&document::read(&self.location.config)?, name)?;
-        if name == "ui" && value.get("settings").is_some_and(|s| !s.is_object()) {
-            return Err(Unreadable);
-        }
-        Ok(value)
+        owner_strict(&document::read(&self.location.config)?, Kind::Config, name)
     }
 
     pub(crate) fn private_state_owner(&self, name: &str) -> Result<Doc, Unreadable> {
@@ -237,13 +242,12 @@ impl Settings {
 
     fn private_state_owner_with_order(&self, name: &str) -> Result<(Doc, Vec<String>), Unreadable> {
         let (mut doc, mut order) = document::read_with_history_order(&self.location.state)?;
-        let _ = owner_strict(&doc, name)?;
         if name == "ui"
             && let Some(compacted_order) = remote_project_history::compact_doc(&mut doc, None, &order)
         {
             order = compacted_order;
         }
-        Ok((owner_strict(&doc, name)?, order))
+        Ok((owner_strict(&doc, Kind::State, name)?, order))
     }
 
     pub(crate) fn replace_private_state(
@@ -254,12 +258,13 @@ impl Settings {
         value: Option<Value>,
     ) -> Result<bool, Unreadable> {
         let _write = self.write.lock().unwrap();
+        let _lock = document::lock_for_write(&self.location.state).map_err(|_| Unreadable)?;
         let (mut doc, mut order) = document::read_with_history_order(&self.location.state)?;
         let history_order = remote_project_history::compact_doc(&mut doc, None, &order);
         if let Some(compacted) = &history_order {
             order = compacted.clone();
         }
-        let mut owner = owner_strict(&doc, name)?;
+        let mut owner = owner_strict(&doc, Kind::State, name)?;
         if owner.get(key) != expected {
             return Ok(false);
         }
@@ -309,6 +314,7 @@ impl Settings {
         }
         let _write = self.write.lock().unwrap();
         let file = self.file(kind);
+        let _lock = document::lock_for_write(file).map_err(|_| Unreadable)?;
         let (mut before, mut combined_order) = if kind == Kind::State {
             document::read_with_history_order(file)?
         } else {
@@ -319,10 +325,10 @@ impl Settings {
         {
             combined_order = before_order;
         }
+        let current = owner_strict(&before, kind, name)?;
         let effective = if kind == Kind::Config && name == "ui" {
             preserve_legacy_transcript_defaults(before.get("ui"), patch)
         } else if kind == Kind::Config && name == "server" {
-            let current = owner_strict(&before, "server")?;
             let paired = speech_pairing(patch, &current);
             std::borrow::Cow::Owned(apply_secure_env_vars_mask(before.get("server"), &paired)?.into_owned())
         } else if kind == Kind::State && name != "sessionPermissionBlocks" {
@@ -330,10 +336,10 @@ impl Settings {
         } else {
             std::borrow::Cow::Borrowed(patch)
         };
-        let merged = owner(Some(&merge(&Value::Object(owner(before.get(name))), effective.as_ref())));
+        let merged = owner(Some(&merge(&Value::Object(current), effective.as_ref())));
         let merged = if kind == Kind::Config && name == "server" { normalize_server(merged) } else { merged };
         if kind == Kind::State && name == "ui" {
-            reject_incomplete_new_presets(before.get(name), &merged)?;
+            check_palette_patch(before.get(name), &merged, patch)?;
         }
         let mut doc = before.clone();
         let mut merged = merged;
@@ -368,7 +374,17 @@ impl Settings {
         };
         check(&before, &doc)?;
         let mut rename_failure: Option<Failure> = None;
-        let write_result = document::write_with_history_order_checked(file, &doc, history_order.as_deref(), |_| {
+        let write_result = document::write_with_history_order_checked(file, &doc, history_order.as_deref(), |yaml| {
+            // Match opencode/session_environment.rs on environment edits. Large Missions libraries
+            // remain editable, and oversized profiles can be repaired one deletion at a time.
+            if kind == Kind::Config
+                && name == "server"
+                && yaml.len() > 1024 * 1024
+                && (effective.get("environmentVariables").is_some() || effective.get("secureEnvVars").is_some())
+                && !file.metadata().is_ok_and(|stat| stat.len() > yaml.len() as u64)
+            {
+                return Err(std::io::Error::other("Environment settings exceed the session configuration limit"));
+            }
             if let Err(failure) = check(&before, &doc) {
                 rename_failure = Some(failure);
                 return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "pre-rename check rejected"));
@@ -397,30 +413,85 @@ impl Settings {
     }
 }
 
-fn reject_incomplete_new_presets(before: Option<&Value>, after: &Doc) -> Result<(), Failure> {
+// Match normalize_presets and ColorSchemeColors::from_json without rewriting unreadable entries.
+fn visible_preset(id: &str, preset: &Value) -> bool {
+    const COLORS: [&str; 13] = [
+        "surfaceBase",
+        "surfaceSecondary",
+        "surfaceMuted",
+        "borderBase",
+        "textPrimary",
+        "textMuted",
+        "accentPrimary",
+        "statusSuccess",
+        "statusWarning",
+        "statusError",
+        "userAccent",
+        "agentAccent",
+        "compactionAccent",
+    ];
+    !id.is_empty()
+        && id.len() <= 128
+        && preset["name"].as_str().is_some_and(|name| !name.trim().is_empty())
+        && matches!(preset["appearance"].as_str(), Some("light" | "dark"))
+        && COLORS.iter().all(|&key| {
+            preset["colors"][key].as_str().is_some_and(|hex| {
+                hex.len() == 7
+                    && hex.starts_with('#')
+                    && hex.bytes().skip(1).all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F'))
+            })
+        })
+}
+
+fn check_palette_patch(before: Option<&Value>, after: &Doc, patch: &Value) -> Result<(), Failure> {
+    const MAX_PRESETS: usize = 50;
     let existing = before.and_then(|ui| ui["colorSchemePresets"].as_object());
-    if let Some(presets) = after.get("colorSchemePresets").and_then(Value::as_object) {
-        for (id, preset) in presets {
-            if !existing.is_some_and(|presets| presets.contains_key(id))
-                && preset.is_object()
-                && (!preset["name"].is_string()
-                    || !matches!(preset["appearance"].as_str(), Some("light" | "dark"))
-                    || !preset["colors"].is_object())
-            {
-                return Err(Failure::Conflict);
+    let presets = after.get("colorSchemePresets").and_then(Value::as_object);
+    let complete = |preset: &Value| {
+        preset["name"].is_string()
+            && matches!(preset["appearance"].as_str(), Some("light" | "dark"))
+            && preset["colors"].is_object()
+    };
+    if let (Some(changes), Some(presets)) = (patch["colorSchemePresets"].as_object(), presets) {
+        let mut created = false;
+        for id in changes.keys() {
+            let Some(preset) = presets.get(id) else { continue };
+            let previous = existing.and_then(|saved| saved.get(id));
+            if previous.is_none() && !complete(preset) {
+                return Err(Failure::PaletteConflict);
             }
+            created |= visible_preset(id, preset) && !previous.is_some_and(|old| visible_preset(id, old));
+        }
+        if created && presets.iter().filter(|(id, preset)| visible_preset(id, preset)).count() > MAX_PRESETS {
+            return Err(Failure::PaletteConflict);
+        }
+    }
+    // Deletion keeps the inline colors. Only explicit selections need a live preset.
+    for (selection, mode) in [
+        (&patch["activeColorSchemePresetId"], None),
+        (&patch["appearancePreferences"]["light"]["presetId"], Some("light")),
+        (&patch["appearancePreferences"]["dark"]["presetId"], Some("dark")),
+    ] {
+        if selection.is_null() {
+            continue;
+        }
+        let id = selection.as_str().ok_or(Failure::PaletteConflict)?;
+        let preset = presets.and_then(|saved| saved.get(id)).ok_or(Failure::PaletteConflict)?;
+        if !complete(preset) || mode.is_some_and(|mode| preset["appearance"] != mode) {
+            return Err(Failure::PaletteConflict);
         }
     }
     Ok(())
 }
 
 /// `getAuthoritativeOwner`: a present owner that is not a mapping is unreadable.
-fn owner_strict(doc: &Doc, name: &str) -> Result<Doc, Unreadable> {
-    match doc.get(name) {
-        None => Ok(Doc::new()),
-        Some(Value::Object(value)) => Ok(value.clone()),
-        Some(_) => Err(Unreadable),
+fn owner_strict(doc: &Doc, kind: Kind, name: &str) -> Result<Doc, Unreadable> {
+    let Some(value) = doc.get(name) else { return Ok(Doc::new()) };
+    let value = value.as_object().ok_or(Unreadable)?;
+    if kind == Kind::Config && name == "ui" && value.get("settings").is_some_and(|s| !s.is_object()) {
+        return Err(Unreadable);
     }
+    Ok(value.clone())
 }
 
 /// `SettingsService.publish` for an owner write.
@@ -616,10 +687,11 @@ async fn patch_config(
 }
 
 const SERVER_PROFILES_REVISION: &str = "x-codenomad-server-profiles-revision";
+pub(crate) const RECENT_FOLDERS_REVISION: &str = "x-codenomad-recent-folders-revision";
 
-fn server_profiles_revision(profiles: Option<&Value>) -> String {
+fn state_revision(value: Option<&Value>) -> String {
     use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(profiles.map(Value::to_string).unwrap_or_default()))
+    format!("{:x}", Sha256::digest(value.map(Value::to_string).unwrap_or_default()))
 }
 
 pub(crate) fn forget_device_tabs(app: &App, id: Uuid) {
@@ -662,12 +734,15 @@ async fn read_state(
         app.settings.state_owner_with_order("ui")
     };
     visible_tabs(&app, &mut doc, request.extensions().get::<crate::auth::remote::BrowserDevice>().map(|d| d.0));
-    let revision = authoritative.then(|| server_profiles_revision(doc.get("remoteServers")));
     let json = Json(remote_project_history::OrderedStateOwner(&doc, &order));
-    Ok(match revision {
-        Some(revision) => ([(SERVER_PROFILES_REVISION, revision)], json).into_response(),
-        None => json.into_response(),
-    })
+    if !authoritative {
+        return Ok(json.into_response());
+    }
+    let revisions = [
+        (SERVER_PROFILES_REVISION, state_revision(doc.get("remoteServers"))),
+        (RECENT_FOLDERS_REVISION, state_revision(doc.get("recentFolders"))),
+    ];
+    Ok((revisions, json).into_response())
 }
 async fn patch_state(State(app): State<Shared>, request: axum::extract::Request) -> Result<Response, Error> {
     let local = crate::auth::tls::https_only(&request).is_none();
@@ -710,12 +785,20 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
         return Ok(unavailable());
     }
     let history_order = remote_project_history::json_history_key_order(&bytes);
-    let revisions = head.headers.get_all(SERVER_PROFILES_REVISION);
-    let mut revisions = revisions.iter();
-    let expected = revisions.next();
-    if expected.is_some() && (!profiles || revisions.next().is_some()) {
-        return Err(Failure::Invalid("Invalid server profiles precondition".into()).response());
-    }
+    let precondition = |header: &'static str, present: bool, message: &str| {
+        let mut values = head.headers.get_all(header).into_iter();
+        let expected = values.next();
+        if expected.is_some() && (!present || values.next().is_some()) {
+            return Err(Failure::Invalid(message.into()).response());
+        }
+        Ok(expected)
+    };
+    let expected = precondition(SERVER_PROFILES_REVISION, profiles, "Invalid server profiles precondition")?;
+    let recent = precondition(
+        RECENT_FOLDERS_REVISION,
+        patch.get("recentFolders").is_some(),
+        "Invalid recent folders precondition",
+    )?;
     let (saved, final_order) = app
         .settings
         .patch_checked_committed(
@@ -736,9 +819,14 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
                     return Err(Failure::ServerProfilesConflict);
                 }
                 if let Some(expected) = expected
-                    && expected != server_profiles_revision(current.as_ref()).as_str()
+                    && expected != state_revision(current.as_ref()).as_str()
                 {
                     return Err(Failure::ServerProfilesConflict);
+                }
+                if let Some(recent) = recent
+                    && recent != state_revision(before.get("ui").and_then(|ui| ui.get("recentFolders"))).as_str()
+                {
+                    return Err(Failure::RecentFoldersChanged);
                 }
                 Ok(())
             },

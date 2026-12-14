@@ -15,6 +15,8 @@ use crate::{Shared, config::VERSION, settings::Settings};
 
 const REPO: &str = "NeuralNomadsAI/CodeNomad";
 const INTERVAL: Duration = Duration::from_secs(15 * 60);
+const MAX_RELEASE_PAGES: usize = 20;
+const PAGE_SIZE: usize = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConfigStamp {
@@ -65,6 +67,24 @@ struct State {
     /// `stable` before any release list has been fetched (and none is in flight).
     stable_due: bool,
     generation: u64,
+}
+
+type OfferResult = Result<Option<Value>, ()>;
+
+impl State {
+    fn apply_updates(&mut self, update: OfferResult, rune_update: OfferResult) {
+        // A previous unified offer belongs to Rune if the legacy client now has its own release.
+        if self.update.as_ref().is_some_and(|offer| offer["rune"] == true) {
+            self.rune_update = self.update.take();
+        }
+        if let Ok(offer) = update {
+            self.update = offer;
+        }
+        self.update.get_or_insert(Value::Null);
+        if let Ok(offer) = rune_update {
+            self.rune_update = offer;
+        }
+    }
 }
 
 pub(crate) struct Monitor {
@@ -192,7 +212,7 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
         };
         if feed == "preview" || feed == "alpha" {
             // Spawn so a mid-flight feed switch detaches rather than aborting:
-            // `state.update` stays strictly fenced by `generation`/`feed`, while `latest_stable`
+            // Both offers stay strictly fenced by `generation`/`feed`, while `latest_stable`
             // and `latest_stable_rune` still populate from the already-started response without
             // firing an extra request.
             monitor.state.lock().unwrap().in_flight += 1;
@@ -208,10 +228,10 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
                     _ = shutdown_task.cancelled() => return,
                     result = latest(&client_task, url_task, &repo_task, VERSION, feed) => result,
                 };
-                if let Ok((update, stable, stable_rune)) = result {
+                if let Ok(Offers { update, rune_update, stable, stable_rune }) = result {
                     let mut state = app_task.releases.state.lock().unwrap();
                     if state.generation == generation && state.feed == feed {
-                        state.update = Some(update.unwrap_or(Value::Null));
+                        state.apply_updates(update, rune_update);
                     }
                     if !state.stable_checked || generation >= state.latest_stable_rune_generation {
                         state.latest_stable_rune = stable_rune;
@@ -422,7 +442,7 @@ async fn latest_stable_only(
     }
     let mut list_url = base;
     list_url.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
-    list_url.query_pairs_mut().append_pair("per_page", "30");
+    list_url.query_pairs_mut().append_pair("per_page", &PAGE_SIZE.to_string());
     match get(client, list_url, 16 << 20).await {
         Ok(page) => {
             let list = page.as_array().map(Vec::as_slice).unwrap_or_default();
@@ -490,17 +510,18 @@ fn stable_rune_offer(release: &Value, repo: &str, installed: &str) -> Option<Val
     Some(build_offer(release, repo, newest, newest_tag))
 }
 
+fn newest_matching(list: &[Value], predicate: impl Fn(&Value) -> bool) -> Option<&Value> {
+    list.iter()
+        .filter(|r| listed(r) && predicate(r))
+        .reduce(|best, r| if timestamp(r) > timestamp(best) { r } else { best })
+}
+
 fn select_latest<'a>(list: &'a [Value], feed: &str) -> Option<&'a Value> {
-    let newest_matching = |predicate: &dyn Fn(&Value) -> bool| {
-        list.iter()
-            .filter(|r| listed(r) && predicate(r))
-            .reduce(|best, r| if timestamp(r) > timestamp(best) { r } else { best })
-    };
     match feed {
-        "alpha" => newest_matching(&|r| has_asset(r, "latest-rune.json")),
-        "preview" => {
-            newest_matching(&|r| !is_alpha(tag(r)) && (has_asset(r, "latest.json") || has_asset(r, "latest-rune.json")))
-        }
+        "alpha" => newest_matching(list, |r| has_asset(r, "latest-rune.json")),
+        "preview" => newest_matching(list, |r| {
+            !is_alpha(tag(r)) && (has_asset(r, "latest.json") || has_asset(r, "latest-rune.json"))
+        }),
         "stable" => list
             .iter()
             .filter(|r| {
@@ -515,21 +536,58 @@ fn select_latest<'a>(list: &'a [Value], feed: &str) -> Option<&'a Value> {
     }
 }
 
-async fn latest(
-    client: &Client,
-    mut base: Url,
-    repo: &str,
-    installed: &str,
-    feed: &str,
-) -> Result<(Option<Value>, Option<(String, String)>, Option<Value>), ()> {
+struct Offers {
+    update: OfferResult,
+    rune_update: OfferResult,
+    stable: Option<(String, String)>,
+    stable_rune: Option<Value>,
+}
+
+async fn latest(client: &Client, mut base: Url, repo: &str, installed: &str, feed: &str) -> Result<Offers, ()> {
     let origin = base.clone();
     base.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
-    let mut list_url = base.clone();
-    list_url.query_pairs_mut().append_pair("per_page", "30");
-    let page = get(client, list_url, 16 << 20).await?;
-    let list = page.as_array().map(Vec::as_slice).unwrap_or_default();
-    let mut stable = stable_from_list(list, repo);
-    let mut stable_rune = select_latest(list, "stable").and_then(|r| stable_rune_offer(r, repo, installed));
+    let current = version(installed);
+    let mut primary = None;
+    let mut compatible = None;
+    let mut known = None;
+    let mut known_rune = None;
+    let mut stable = None;
+    let mut stable_rune = None;
+    let mut rune_update = Ok(None);
+    for page in 1..=MAX_RELEASE_PAGES {
+        let mut url = base.clone();
+        url.query_pairs_mut().append_pair("per_page", &PAGE_SIZE.to_string());
+        if page > 1 {
+            url.query_pairs_mut().append_pair("page", &page.to_string());
+        }
+        let Ok(Value::Array(list)) = get(client, url, 16 << 20).await else {
+            if primary.is_none() {
+                return Err(());
+            }
+            rune_update = Err(());
+            break;
+        };
+        stable = stable.or_else(|| stable_from_list(&list, repo));
+        stable_rune =
+            stable_rune.or_else(|| select_latest(&list, "stable").and_then(|r| stable_rune_offer(r, repo, installed)));
+        for release in list.iter().filter(|r| listed(r) && version(tag(r)) == current) {
+            known.get_or_insert_with(|| timestamp(release));
+            if has_asset(release, "latest-rune.json") {
+                known_rune.get_or_insert_with(|| timestamp(release));
+            }
+        }
+        // A legacy-only Preview ends just the legacy scan. Keep only the first candidate per client.
+        primary = primary.or_else(|| select_latest(&list, feed).cloned());
+        if primary.as_ref().is_some_and(|r| has_asset(r, "latest-rune.json")) {
+            break;
+        }
+        if feed == "preview" {
+            compatible = newest_matching(&list, |r| !is_alpha(tag(r)) && has_asset(r, "latest-rune.json")).cloned();
+        }
+        if compatible.is_some() || list.len() < PAGE_SIZE {
+            break;
+        }
+    }
     if stable.is_none()
         && crate::bench::releases_fixture().is_none()
         && let Ok(Some(release)) = latest_stable_endpoint_release(client, origin, repo).await
@@ -539,52 +597,51 @@ async fn latest(
             stable_rune = stable_rune_offer(&release, repo, installed);
         }
     }
-    let Some(latest) = select_latest(list, feed) else {
-        return Ok((None, stable, stable_rune));
+    let mut offers = Offers { update: Ok(None), rune_update, stable, stable_rune };
+    let Some(latest) = primary else { return Ok(offers) };
+    let probe = async |prefix: &str| -> Result<Option<i64>, ()> {
+        let mut url = base.clone();
+        url.path_segments_mut().map_err(|_| ())?.extend(["tags", &format!("{prefix}{current}")]);
+        Ok(get_optional(client, url, 2 << 20)
+            .await?
+            .filter(|r| {
+                listed(r) && version(tag(r)) == current && (feed != "alpha" || has_asset(r, "latest-rune.json"))
+            })
+            .map(|r| timestamp(&r))
+            .filter(|&ts| ts != 0))
     };
-    let current = version(installed);
-    let newest_tag = tag(latest);
-    let newest = version(newest_tag);
-    if current.is_empty() || newest == current {
-        return Ok((None, stable, stable_rune));
-    }
-    let known = if let Some(known) = list
-        .iter()
-        .find(|r| listed(r) && version(tag(r)) == current && (feed != "alpha" || has_asset(r, "latest-rune.json")))
-    {
-        Some(timestamp(known))
-    } else {
-        let prefixes: &[&str] = if !current.contains('-') && (feed == "alpha" || has_asset(latest, "latest-rune.json"))
-        {
-            &["rune-v", "v"]
-        } else {
-            &["v"]
-        };
-        let mut found = None;
-        for prefix in prefixes {
-            let mut tag_url = base.clone();
-            tag_url.path_segments_mut().map_err(|_| ())?.extend(["tags", &format!("{prefix}{current}")]);
-            if let Some(ts) = get_optional(client, tag_url, 2 << 20)
-                .await?
-                .filter(|r| {
-                    listed(r)
-                        && version(tag(r)) == current
-                        && timestamp(r) != 0
-                        && (feed != "alpha" || has_asset(r, "latest-rune.json"))
-                })
-                .map(|r| timestamp(&r))
-            {
-                found = Some(ts);
-                break;
-            }
+    // Both clients can need the same exact tag when the installed release is off the page.
+    let v_tag = tokio::sync::OnceCell::new();
+    let offer = async |release: &Value| -> OfferResult {
+        let newest_tag = tag(release);
+        let newest = version(newest_tag);
+        if current.is_empty() || newest == current {
+            return Ok(None);
         }
-        found
+        let rune = has_asset(release, "latest-rune.json");
+        let mut baseline = if rune { known_rune } else { known };
+        if baseline.is_none() && rune && !current.contains('-') {
+            baseline = probe("rune-v").await?;
+        }
+        if baseline.is_none() {
+            baseline = (*v_tag.get_or_init(|| probe("v")).await)?;
+        }
+        let newer = baseline.map_or_else(|| compare_versions(newest, installed).is_gt(), |ts| timestamp(release) > ts);
+        Ok(newer.then(|| build_offer(release, repo, newest, newest_tag)))
     };
-    if !known.map_or_else(|| compare_versions(newest, installed).is_gt(), |known| timestamp(latest) > known) {
-        return Ok((None, stable, stable_rune));
+    if let Some(rune) = compatible {
+        (offers.update, offers.rune_update) = tokio::join!(offer(&latest), offer(&rune));
+    } else if has_asset(&latest, "latest-rune.json") {
+        offers.update = Ok(offer(&latest).await?);
+    } else {
+        offers.update = offer(&latest).await;
     }
-    Ok((Some(build_offer(latest, repo, newest, newest_tag)), stable, stable_rune))
+    Ok(offers)
 }
+
+#[cfg(test)]
+#[path = "regression_install.rs"]
+mod regression_install;
 
 #[cfg(test)]
 mod tests {
@@ -708,16 +765,16 @@ mod tests {
         let client = Client::builder().no_proxy().build().unwrap();
         let base = Url::parse(&origin).unwrap();
 
-        let (alpha_offer, stable, _) =
+        let Offers { update: alpha_offer, stable, .. } =
             latest(&client, base.clone(), "NeuralNomadsAI/CodeNomad", "8.0.0", "alpha").await.unwrap();
-        let alpha_offer = alpha_offer.expect("alpha offer expected");
+        let alpha_offer = alpha_offer.unwrap().expect("alpha offer expected");
         assert_eq!(alpha_offer["channel"], "alpha");
         assert_eq!(alpha_offer["version"], "9.0.0-alpha-20261129-08f1a3ea");
         assert_eq!(stable.as_ref().map(|(v, _)| v.as_str()), Some("8.0.0"));
 
-        let (preview_offer, _, _) =
+        let Offers { update: preview_offer, .. } =
             latest(&client, base, "NeuralNomadsAI/CodeNomad", "8.0.0", "preview").await.unwrap();
-        let preview_offer = preview_offer.expect("preview offer expected");
+        let preview_offer = preview_offer.unwrap().expect("preview offer expected");
         assert_eq!(preview_offer["channel"], "preview");
         assert_eq!(preview_offer["version"], "8.9.0-dev-20261128-aaaaaaaa");
 
@@ -874,11 +931,11 @@ mod tests {
         let base = Url::parse(&origin).unwrap();
 
         // Alpha user upgrades to Stable rune-v1.2.1 (marked rune: true), ignoring Tauri v1.3.0.
-        let (alpha_offer, _, stable_rune) =
+        let Offers { update: alpha_offer, stable_rune, .. } =
             latest(&client, base.clone(), "NeuralNomadsAI/RuneMix", "1.2.1-alpha-20261202-b4e646c6", "alpha")
                 .await
                 .unwrap();
-        let alpha_offer = alpha_offer.expect("rune-v1.2.1 offer expected for alpha user");
+        let alpha_offer = alpha_offer.unwrap().expect("rune-v1.2.1 offer expected for alpha user");
         assert_eq!(alpha_offer["version"], "1.2.1");
         assert_eq!(alpha_offer["tag"], "rune-v1.2.1");
         assert_eq!(alpha_offer["channel"], "stable");
@@ -886,11 +943,11 @@ mod tests {
         assert_eq!(stable_rune.as_ref().map(|v| &v["tag"]), Some(&json!("rune-v1.2.1")));
 
         // Alpha user never receives a Tauri-only v1.2.1 release without latest-rune.json.
-        let (tauri_offer, _, _) =
+        let Offers { update: tauri_offer, .. } =
             latest(&client, base.clone(), "NeuralNomadsAI/TauriOnly", "1.2.1-alpha-20261202-b4e646c6", "alpha")
                 .await
                 .unwrap();
-        assert!(tauri_offer.is_none(), "Tauri-only release without latest-rune.json must be ignored");
+        assert!(tauri_offer.unwrap().is_none(), "Tauri-only release without latest-rune.json must be ignored");
 
         // latest_stable_only discovers rune-v1.2.1 from /releases even when /releases/latest is Tauri v1.3.0,
         // while preserving Tauri v1.3.0 in `support`.
@@ -904,9 +961,9 @@ mod tests {
         assert_eq!(support_stable.as_ref().map(|(v, _)| v.as_str()), Some("1.3.0"));
 
         // Installed stable Rune 1.2.1 probes tags/rune-v1.2.1 before tags/v1.2.1 so an older alpha is not offered.
-        let (probed_offer, _, _) =
+        let Offers { update: probed_offer, .. } =
             latest(&client, base.clone(), "NeuralNomadsAI/TagProbe", "1.2.1", "alpha").await.unwrap();
-        assert!(probed_offer.is_none(), "tags/rune-v1.2.1 timestamp must beat older alpha");
+        assert!(probed_offer.unwrap().is_none(), "tags/rune-v1.2.1 timestamp must beat older alpha");
 
         // Transient/rate-limit failure on tags/rune-v1.2.1 fails closed without probing tags/v1.2.1.
         requests.lock().unwrap().clear();
@@ -924,9 +981,9 @@ mod tests {
 
         // When tags/rune-v1.2.1 is 404 and tags/v1.2.1 is Tauri-only (no latest-rune.json),
         // alpha must not accept Tauri's earlier timestamp and falsely offer an older alpha.
-        let (leak_offer, _, _) =
+        let Offers { update: leak_offer, .. } =
             latest(&client, base.clone(), "NeuralNomadsAI/TauriTagLeak", "1.2.1", "alpha").await.unwrap();
-        assert!(leak_offer.is_none(), "Tauri-only tags/v1.2.1 timestamp must not leak into alpha");
+        assert!(leak_offer.unwrap().is_none(), "Tauri-only tags/v1.2.1 timestamp must not leak into alpha");
 
         // Preview feed with Tauri-only latest.json keeps exact Node parity (probes tags/v* only, never tags/rune-v*).
         requests.lock().unwrap().clear();
@@ -989,9 +1046,9 @@ mod tests {
         let client = Client::builder().no_proxy().build().unwrap();
         let base = Url::parse(&origin).unwrap();
 
-        let (preview_offer, stable, stable_rune) =
+        let Offers { update: preview_offer, stable, stable_rune, .. } =
             latest(&client, base, "NeuralNomadsAI/CodeNomad", "8.0.0", "preview").await.unwrap();
-        let preview_offer = preview_offer.expect("preview offer expected");
+        let preview_offer = preview_offer.unwrap().expect("preview offer expected");
         assert_eq!(
             preview_offer["url"],
             "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v9.0.0-dev-20261208-aaaaaaaa"

@@ -1,4 +1,4 @@
-//! Explicit mutations (`git add`, `restore --staged`, `rm --cached`, `commit`)
+//! Explicit mutations (`update-index`, `rm --cached`, `commit`)
 //! use the host's Git configuration (global/system filters such as Git LFS,
 //! hooks, and signing), matching `packages/server/src/workspaces/git-mutations.ts`.
 use std::{io, path::Path, process::Stdio, time::Duration};
@@ -264,7 +264,7 @@ mod tests {
         let names: Vec<&str> = cached.lines().collect();
         assert_eq!(names, vec!["a1.txt", "asset.bin"], "literal unstage must not disturb staged a1.txt");
 
-        // Create a commit so `HEAD` exists, modify & stage both files, then verify `restore --staged`
+        // Create a commit so `HEAD` exists, modify & stage both files, then verify unstage
         // unstages only `a[1].txt` while leaving `a1.txt` staged.
         git(&repo, &["config", "user.name", "test"]);
         git(&repo, &["config", "user.email", "test@example.com"]);
@@ -284,7 +284,7 @@ mod tests {
             .await
             .unwrap();
         let staged_diff = String::from_utf8(git(&repo, &["diff", "--cached", "--name-only"])).unwrap();
-        assert_eq!(staged_diff.trim(), "a1.txt", "restore --staged must unstage only a[1].txt");
+        assert_eq!(staged_diff.trim(), "a1.txt", "unstage must affect only a[1].txt");
 
         // When the required global filter fails, staging must fail with 409 and leave the path unindexed.
         std::fs::write(repo.join("broken.bin"), raw).unwrap();

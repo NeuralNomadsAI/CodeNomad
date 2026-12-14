@@ -1,3 +1,6 @@
+#[path = "quota_join.rs"]
+mod quota_join;
+
 use super::{
     State as UsageState, google,
     quota_marks::parse_error_reset,
@@ -38,6 +41,7 @@ struct MockState {
     order: Vec<String>,
     entries: Vec<Value>,
     quota_responses: HashMap<String, (u16, Value)>,
+    next_quota_response: HashMap<String, (u16, Value)>,
     plugin_usage: Option<Value>,
 }
 
@@ -173,7 +177,8 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
 async fn fake_quota(State(state): State<Arc<Mutex<MockState>>>, req: Request) -> Response {
     let auth = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let key = auth.strip_prefix("Bearer ").unwrap_or(&auth).to_owned();
-    let result = state.lock().unwrap().quota_responses.get(&key).cloned();
+    let mut state = state.lock().unwrap();
+    let result = state.next_quota_response.remove(&key).or_else(|| state.quota_responses.get(&key).cloned());
     match result {
         Some((status, body)) => (Status::from_u16(status).unwrap(), Json(body)).into_response(),
         None => (Status::INTERNAL_SERVER_ERROR, Json(json!({ "error": "missing" }))).into_response(),
@@ -204,6 +209,7 @@ impl Harness {
             order,
             entries,
             quota_responses: HashMap::new(),
+            next_quota_response: HashMap::new(),
             plugin_usage: None,
         }));
         let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -475,6 +481,111 @@ async fn google_antigravity_rotates_mid_turn_guards_ping_pong_and_waits_for_earl
     assert_eq!(waiting["decision"], "retry");
     let delay = waiting["delayMs"].as_u64().unwrap();
     assert!((3_610_000..=3_650_000).contains(&delay), "unexpected earliest-reset delay: {delay}");
+}
+
+#[tokio::test]
+async fn audit_prefs_missing_gemini_quota_does_not_wait_for_claude_reset() {
+    let h = Harness::new(
+        "google",
+        "google",
+        "gemini-4-neon",
+        vec![google_entry("g1", "antigravity", true, Some("proj-1"), false)],
+    )
+    .await;
+    let mut quota = antigravity_quota(0.9, 0.0, 3 * 24 * 3_600_000);
+    quota["groups"].as_array_mut().unwrap().remove(0);
+    h.state.lock().unwrap().quota_responses.insert("access-g1".into(), (200, quota));
+    let decision = decide_retry(
+        &h.app,
+        &h.endpoint,
+        "ses_gemini",
+        &h.session_record("ses_gemini"),
+        &json!({"error":{"type":"provider.quota","retryAfterMs":600_000}}),
+        h.app.provider_usage.http(),
+    )
+    .await;
+    assert_eq!(decision["decision"], "retry");
+    assert!((600_000..=645_000).contains(&decision["delayMs"].as_u64().unwrap()));
+}
+
+#[tokio::test]
+async fn audit_prefs_copilot_chat_only_waits_for_reset_without_retry_after() {
+    assert_copilot_chat_reset(json!({"type": "provider.quota"}), false).await;
+}
+
+#[tokio::test]
+async fn audit_prefs_copilot_chat_429_waits_for_reset_despite_available_premium() {
+    let error = json!({"type": "provider.rate-limit", "status": 429, "message": "Chat quota exhausted"});
+    assert_copilot_chat_reset(error, true).await;
+}
+
+async fn assert_copilot_chat_reset(error: Value, with_premium: bool) {
+    let entry = json!({
+        "integrationID": "github-copilot", "id": "one", "active": true,
+        "value": {"type": "oauth", "access": "one"}
+    });
+    let h = Harness::new("github-copilot", "github-copilot", "gpt-5", vec![entry]).await;
+    let reset = crate::shared::now_ms() + 3_600_000;
+    let mut quota = json!({"quota_snapshots": {
+        "chat": {"entitlement": 100, "percent_remaining": 0, "quota_reset_at": reset}
+    }});
+    if with_premium {
+        quota["quota_snapshots"]["premium_interactions"] = json!({"entitlement": 100, "percent_remaining": 80});
+    }
+    h.state.lock().unwrap().quota_responses.insert("token one".into(), (200, quota));
+    let decision = decide_retry(
+        &h.app,
+        &h.endpoint,
+        "ses_copilot",
+        &h.session_record("ses_copilot"),
+        &json!({"error": error}),
+        h.app.provider_usage.http(),
+    )
+    .await;
+    assert_eq!(decision["decision"], "retry");
+    let delay = decision["delayMs"].as_u64().unwrap();
+    assert!((reset - crate::shared::now_ms() + 15_000..=3_645_000).contains(&delay), "unexpected delay: {delay}");
+}
+
+#[tokio::test]
+async fn audit_prefs_copilot_chat_429_skips_exhausted_candidate_and_waits_for_first_reset() {
+    let entry = |id: &str| {
+        json!({
+            "integrationID": "github-copilot", "id": id, "active": id == "one",
+            "value": {"type": "oauth", "access": id}
+        })
+    };
+    let h = Harness::new("github-copilot", "github-copilot", "gpt-5", vec![entry("one"), entry("two")]).await;
+    crate::settings::patch_owner(
+        &h.app,
+        crate::settings::Kind::Config,
+        "providerAccounts",
+        json!({"autoSelect": {"github-copilot": true}}),
+    )
+    .map_err(|e| e.message())
+    .unwrap();
+    h.app.provider_usage.accounts.note_policy_change();
+    let now = crate::shared::now_ms();
+    for (id, reset) in [("one", now + 7_200_000), ("two", now + 3_600_000)] {
+        let quota = json!({"quota_snapshots": {
+            "chat": {"entitlement": 100, "percent_remaining": 0, "quota_reset_at": reset},
+            "premium_interactions": {"entitlement": 100, "percent_remaining": 80}
+        }});
+        h.state.lock().unwrap().quota_responses.insert(format!("token {id}"), (200, quota));
+    }
+    let decision = decide_retry(
+        &h.app,
+        &h.endpoint,
+        "ses_copilot",
+        &h.session_record("ses_copilot"),
+        &json!({"error": {"type": "provider.rate-limit", "status": 429, "message": "Chat quota exhausted"}}),
+        h.app.provider_usage.http(),
+    )
+    .await;
+    assert_eq!(h.state.lock().unwrap().order[0], "one");
+    assert_eq!(decision["decision"], "retry");
+    let delay = decision["delayMs"].as_u64().unwrap();
+    assert!((now + 3_615_000 - crate::shared::now_ms()..=3_645_000).contains(&delay), "unexpected delay: {delay}");
 }
 
 #[tokio::test]

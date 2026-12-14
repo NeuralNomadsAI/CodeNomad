@@ -1,0 +1,103 @@
+use super::*;
+
+const ORIGIN: &str = "https://devices.example.test";
+
+fn host(dir: &Path) -> Shared {
+    let devices = open_for_test(dir, ORIGIN.into(), vec![ORIGIN.into()]);
+    crate::config::with_serve_for_test(|| test_app(dir, devices))
+}
+
+async fn pair(app: &Shared, agent: &str) -> String {
+    app.devices.as_ref().unwrap().lock().unwrap().pairing = Some(Pairing {
+        hash: hash("fixture"),
+        until: Instant::now() + Duration::from_secs(60),
+        origin: Some(ORIGIN.into()),
+        id: None,
+    });
+    let channel = Channel {
+        origin: ORIGIN.into(),
+        origins: Arc::from(vec![ORIGIN.into()]),
+        ingress: false,
+        socket: Default::default(),
+        principal: Default::default(),
+    };
+    let request = Request::post("/api/remote-control/pair")
+        .header(header::USER_AGENT, agent)
+        .body(axum::body::Body::from(r#"{"code":"fixture"}"#))
+        .unwrap();
+    let response = exchange(State(app.clone()), Extension(channel), request).await;
+    assert_eq!(response.status(), Status::OK);
+    let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    serde_json::from_slice::<Value>(&body).unwrap()["device"]["id"].as_str().unwrap().to_owned()
+}
+
+async fn inventory(app: &Shared) -> (u64, Vec<String>) {
+    let count = status(State(app.clone()), None).await.0["pairedDevices"].as_u64().unwrap();
+    let response = list(State(app.clone())).await;
+    assert_eq!(response.status(), Status::OK);
+    let body = axum::body::to_bytes(response.into_body(), 32768).await.unwrap();
+    let rows = serde_json::from_slice::<Value>(&body).unwrap();
+    let names = rows["devices"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap().to_owned()).collect();
+    (count, names)
+}
+
+#[tokio::test]
+async fn regression_devices_refresh_reads_shared_inventory_after_pairing_and_removal() {
+    let dir = crate::shared::test_dir("devices-shared");
+    let writer = host(&dir);
+    let reader = host(&dir);
+    assert_eq!(inventory(&reader).await, (0, vec![]));
+    let id = pair(&writer, "Linux Firefox/120").await;
+    let after_add = inventory(&reader).await;
+    let fresh = host(&dir);
+    let expected_add = inventory(&fresh).await;
+    assert_eq!(expected_add, (1, vec!["Linux · Firefox".to_owned()]));
+
+    assert_eq!(revoke(State(writer), RoutePath(id)).await.status(), Status::NO_CONTENT);
+    let after_remove = inventory(&fresh).await;
+    let expected_remove = inventory(&host(&dir)).await;
+    assert_eq!(expected_remove, (0, vec![]));
+    drop((reader, fresh));
+    let _ = fs::remove_dir_all(dir);
+    assert_eq!((after_add, after_remove), (expected_add, expected_remove));
+}
+
+#[tokio::test]
+async fn regression_devices_remote_inventory_invalidated_on_pairing_and_removal() {
+    let dir = crate::shared::test_dir("devices-invalidation");
+    let app = host(&dir);
+    pair(&app, "Linux Firefox/120").await;
+    let stream = app.events.subscribe();
+    let invalidated = || {
+        let mut changed = false;
+        while let crate::events::Next::Frame(frame) = app.events.pop(&stream) {
+            let event: Value = serde_json::from_str(&frame).unwrap();
+            changed |= event["type"] == "remoteControl.deviceRequestsChanged";
+        }
+        changed
+    };
+    approval::changed(&app);
+    assert!(invalidated(), "the subscription must receive the approval snapshot invalidation");
+
+    let id = pair(&app, "Android Chrome/120").await;
+    let on_add = invalidated();
+    assert_eq!(inventory(&app).await.0, 2);
+    assert_eq!(revoke(State(app.clone()), RoutePath(id)).await.status(), Status::NO_CONTENT);
+    let on_remove = invalidated();
+    assert_eq!(inventory(&app).await.0, 1);
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+    assert_eq!((on_add, on_remove), (true, true), "remote inventory invalidations (pair, revoke)");
+}
+
+#[tokio::test]
+async fn regression_devices_native_pairing_names_the_app_and_distinguishes_the_browser() {
+    let dir = crate::shared::test_dir("devices-native-label");
+    let app = host(&dir);
+    pair(&app, "Android Chrome/120").await;
+    pair(&app, "CodeNomad (Android)").await;
+    let (_, names) = inventory(&app).await;
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+    assert_eq!(names, ["Android · Chrome", "Android · CodeNomad"]);
+}

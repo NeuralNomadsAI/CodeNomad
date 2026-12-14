@@ -18,8 +18,11 @@ for (const name of ["trust", "binary", "plugins", "out", "tool", "key"]) if (!o[
 const here = path.dirname(fileURLToPath(import.meta.url))
 const run = (file, args) => execFileSync(file, args, { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "inherit"] }).trim()
 const trust = o.trust.map(p => path.resolve(p))
-const status = JSON.parse(run(o.tool, ["status", trust[0], trust[1] ?? trust[0]]))
-const serial = String(status.serial + 1)
+// The verifier emits a JSON u64. Read its decimal token before Number rounding.
+const status = JSON.parse(run(o.tool, ["status", trust[0], trust[1] ?? trust[0]]),
+  (key, value, context) => key === "serial" ? BigInt(context.source) : value)
+if (status.serial >= (1n << 64n) - 1n) throw new Error("release serial exhausted")
+const serial = String(status.serial + 1n)
 const version = run(path.resolve(o.binary), ["--version"])
 let nextKey = ""
 if (o.rotate) {
@@ -31,4 +34,4 @@ const release = process.platform === "win32"
   ? run("pwsh", ["-NoProfile", "-NonInteractive", "-File", path.join(here, "windows", "package.ps1"), "-Version", args[0], "-Binary", args[1], "-Plugins", args[2],
     "-Out", args[3], "-Tool", args[4], "-Key", args[5], "-Serial", args[6], ...(nextKey ? ["-NextKey", nextKey] : [])]).split(/\r?\n/).at(-1)
   : run("bash", [path.join(here, "linux", "package.sh"), ...args, ...(nextKey ? [nextKey] : [])]).split("\n").at(-1)
-console.log(JSON.stringify({ release, version, serial: Number(serial), installedKey: status.key, nextKey: nextKey || null }))
+console.log(JSON.stringify({ release, version, serial: JSON.rawJSON(serial), installedKey: status.key, nextKey: nextKey || null }))

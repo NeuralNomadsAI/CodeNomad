@@ -114,6 +114,38 @@ fn test_client() -> reqwest::Client {
 }
 
 #[tokio::test]
+async fn audit_prefs_missing_transcript_is_not_silence() {
+    for (body, expected) in [
+        (json!({"error": "model unavailable"}), Status::BAD_GATEWAY),
+        (json!({"text": 42}), Status::BAD_GATEWAY),
+        (json!({"text": ""}), Status::OK),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let upstream = Router::new().fallback(any(move || async move { Json(body) }));
+        let provider = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        let h = Harness::new(
+            "speech-missing-text",
+            Some(&format!("server:\n  speech:\n    apiKey: fixture-key\n    baseUrl: http://{addr}/v1\n")),
+            false,
+        );
+        let (base, server) = h.serve_local(CancellationToken::new()).await;
+        let response = test_client()
+            .post(format!("{base}/api/speech/transcribe"))
+            .json(&json!({"audioBase64": "AAA=", "mimeType": "audio/wav"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+        if expected == Status::OK {
+            assert_eq!(response.json::<Value>().await.unwrap()["text"], "");
+        }
+        server.abort();
+        provider.abort();
+    }
+}
+
+#[tokio::test]
 async fn capabilities_and_direction_resolution_match_ts_contracts() {
     // 1. Shared mode configured.
     let h = Harness::new(

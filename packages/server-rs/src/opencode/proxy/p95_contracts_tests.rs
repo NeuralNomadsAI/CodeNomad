@@ -30,6 +30,9 @@ use crate::{
     worktrees::fence,
 };
 
+#[path = "regression_proxy.rs"]
+mod regression_proxy;
+
 #[derive(Clone, Debug)]
 struct Recorded {
     method: String,
@@ -425,6 +428,10 @@ impl Drop for Harness {
 }
 
 async fn make_harness(label: &str) -> Harness {
+    harness_with_routes(label, Router::new()).await
+}
+
+async fn harness_with_routes(label: &str, routes: Router<Arc<FakeNative>>) -> Harness {
     let dir = crate::shared::test_dir(label);
     let root = dir.join("project");
     let linked = dir.join("linked");
@@ -471,7 +478,7 @@ async fn make_harness(label: &str) -> Harness {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let native_conn = Native::test_connection(listener.local_addr().unwrap());
     let http = tokio::spawn(async move {
-        let router = Router::new().fallback(any(fake_native)).with_state(native_for_router);
+        let router = routes.fallback(any(fake_native)).with_state(native_for_router);
         axum::serve(listener, router).await.unwrap();
     });
 

@@ -258,7 +258,7 @@ fn process_window_payload(
     Ok((detach_or_slice(body.into(), raw_range), refs_valid))
 }
 
-fn valid_outline_payload(action: &str, raw: &str, current: impl Fn() -> bool + Copy) -> bool {
+fn valid_outline_payload(method: &str, raw: &str, current: impl Fn() -> bool + Copy) -> bool {
     const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
     fn present_non_null<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
     where
@@ -274,14 +274,14 @@ fn valid_outline_payload(action: &str, raw: &str, current: impl Fn() -> bool + C
     {
         <Option<T> as serde::Deserialize<'de>>::deserialize(d).map(Some)
     }
-    fn all_rows<T: serde::de::DeserializeOwned>(
-        raw: &RawValue,
+    fn all_rows<'a, T: serde::Deserialize<'a>>(
+        raw: &'a RawValue,
         max: usize,
         current: impl Fn() -> bool,
-        valid: impl Fn(T) -> bool,
+        mut valid: impl FnMut(T) -> bool,
     ) -> bool {
         crate::sessions::media_stream::try_each_json_array_item(raw.get(), max + 1, current, |i, item| {
-            i < max && serde_json::from_str::<T>(item).is_ok_and(&valid)
+            i < max && serde_json::from_str::<T>(item).is_ok_and(&mut valid)
         })
         .is_some()
     }
@@ -313,7 +313,7 @@ fn valid_outline_payload(action: &str, raw: &str, current: impl Fn() -> bool + C
     };
     let utf16_len = |s: &str| s.encode_utf16().count();
 
-    if action == "outlinePreview" {
+    if method == "outlinePreview" {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct PreviewEntry {
@@ -356,7 +356,7 @@ fn valid_outline_payload(action: &str, raw: &str, current: impl Fn() -> bool + C
     }
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct Entry {
+    struct Entry<'a> {
         id: String,
         seq: JsonNum,
         #[serde(rename = "type")]
@@ -368,6 +368,8 @@ fn valid_outline_payload(action: &str, raw: &str, current: impl Fn() -> bool + C
         #[serde(default, deserialize_with = "present_non_null")]
         #[serde(rename = "toolName")]
         tool_name: Option<String>,
+        #[serde(rename = "toolNames", borrow, default, deserialize_with = "present_non_null")]
+        tool_names: Option<&'a RawValue>,
         #[serde(default, deserialize_with = "present_non_null")]
         layout: Option<String>,
         #[serde(default, deserialize_with = "present_non_null")]
@@ -434,7 +436,25 @@ fn valid_outline_payload(action: &str, raw: &str, current: impl Fn() -> bool + C
                     |p: &str, max: usize| p.len() <= max && p.bytes().all(|b| matches!(b, b'R' | b'T' | b'X'));
                 s.split_once('-').map_or_else(|| markers(s, 1000), |(a, b)| markers(a, 500) && markers(b, 500))
             };
-            all_rows(entries, 16_384, current, |e: Entry| {
+            let valid_tools = |e: &Entry<'_>| {
+                if method != super::OUTLINE_TOOLS || e.tools.0 <= 1.0 {
+                    return e.tool_names.is_none();
+                }
+                let (Some(names), Some(layout)) = (e.tool_names, e.layout.as_deref()) else { return false };
+                let visible = layout.bytes().filter(|&b| b == b'X').count();
+                if e.kind != "assistant"
+                    || visible as f64 > e.tools.0
+                    || (e.omitted.is_none() && visible as f64 != e.tools.0)
+                {
+                    return false;
+                }
+                let mut count = 0;
+                all_rows(names, visible, current, |name: String| {
+                    count += 1;
+                    utf16_len(&name) <= 256
+                }) && count == visible
+            };
+            all_rows(entries, 16_384, current, |e: Entry<'_>| {
                 let id_len = utf16_len(&e.id);
                 (1..=256).contains(&id_len)
                     && valid_int(&e.seq, 0.0)
@@ -459,6 +479,7 @@ fn valid_outline_payload(action: &str, raw: &str, current: impl Fn() -> bool + C
                     && e.layout.as_deref().is_none_or(valid_layout)
                     && e.omitted.as_ref().is_none_or(|o| valid_int(&o.reasoning, 0.0) && valid_int(&o.text, 0.0))
                     && (e.omitted.is_some() == e.layout.as_deref().is_some_and(|l| l.contains('-')))
+                    && valid_tools(&e)
             }) && all_rows(checkpoints, 512, current, |c: Checkpoint| {
                 valid_int(&c.after, -1.0)
                     && valid_int(&c.through, 0.0)
@@ -474,7 +495,7 @@ fn valid_outline_payload(action: &str, raw: &str, current: impl Fn() -> bool + C
 pub(super) fn process_history_payload(
     status: Status,
     mut body: Vec<u8>,
-    action: &str,
+    method: &str,
     id: &str,
     session: &str,
     reference: bool,
@@ -485,7 +506,7 @@ pub(super) fn process_history_payload(
         return Err(blocked("unavailable"));
     }
     body.shrink_to_fit();
-    if action == "window" {
+    if matches!(method, "window" | "windowUserFilesV1" | "windowFilteredV1") {
         return process_window_payload(status, body, id, session, reference, defer, current);
     }
     let body: Bytes = body.into();
@@ -500,6 +521,7 @@ pub(super) fn process_history_payload(
     const MAX_OUTLINE_NODES: usize = 400_000;
     const MAX_OUTLINE_STRING_BYTES: usize = 64 * 1024;
     if !status.is_success()
+        || raw_bytes.len() > 24 * 1024 * 1024
         || !crate::sessions::media_stream::json_bounds_within_while(
             raw_bytes,
             MAX_OUTLINE_NODES,
@@ -507,10 +529,65 @@ pub(super) fn process_history_payload(
             current,
         )
         || !current()
-        || !valid_outline_payload(action, raw_str, current)
+        || !valid_outline_payload(method, raw_str, current)
         || !current()
     {
         return Err(blocked("unavailable"));
     }
     Ok((detach_or_slice(body, raw_range), true))
+}
+
+#[test]
+fn outline_tools_validate_names_only_for_the_negotiated_method() {
+    let accepts = |method: &str, entry: &Value| {
+        let output = json!({"status":"outline","entries":[entry],"total":1,"cursor":null,"checkpoints":[]});
+        let body = serde_json::to_vec(&json!({"output":output})).unwrap();
+        process_history_payload(Status::OK, body, method, "w", "s", false, false, || true)
+            .is_ok_and(|(bytes, _)| serde_json::from_slice::<Value>(&bytes).unwrap() == output)
+    };
+    let method = "outlineLayoutToolsV1";
+    let mut entry = json!({"id":"m","seq":0,"type":"assistant","tools":2,"reasoning":1,
+        "toolName":"read","layout":"XXR","toolNames":["read","grep"]});
+    assert!(accepts(method, &entry));
+    assert!(!accepts("outlineLayout", &entry));
+    assert!(!accepts("outline", &entry));
+    entry["tools"] = json!(3);
+    assert!(!accepts(method, &entry));
+    entry["layout"] = json!("X-X");
+    entry["omitted"] = json!({"text":0,"reasoning":1,"continues":false});
+    entry["toolNames"] = json!(["", "🧪".repeat(128)]);
+    assert!(accepts(method, &entry));
+    for bad in [
+        json!(null),
+        json!(["read"]),
+        json!(["read", null]),
+        json!(["read", "edit", "grep"]),
+        json!(["read", "🧪".repeat(129)]),
+    ] {
+        entry["toolNames"] = bad;
+        assert!(!accepts(method, &entry));
+    }
+    entry.as_object_mut().unwrap().remove("toolNames");
+    assert!(!accepts(method, &entry));
+    assert!(accepts("outlineLayout", &entry));
+    entry["tools"] = json!(1);
+    entry["layout"] = json!("X-R");
+    assert!(accepts(method, &entry));
+}
+
+#[test]
+fn outline_tools_keep_the_page_node_bound_even_with_short_names() {
+    let entry = json!({"id":"m","seq":0,"type":"assistant","tools":1000,"reasoning":0,
+        "layout":"X".repeat(1000),"toolNames":vec![""; 1000]})
+    .to_string();
+    let accepts = |count: usize| {
+        let rows = vec![entry.as_str(); count].join(",");
+        let body = format!(
+            r#"{{"output":{{"status":"outline","entries":[{rows}],"total":{count},"cursor":null,"checkpoints":[]}}}}"#
+        );
+        process_history_payload(Status::OK, body.into_bytes(), "outlineLayoutToolsV1", "w", "s", false, false, || true)
+            .is_ok()
+    };
+    assert!(accepts(1));
+    assert!(!accepts(400));
 }

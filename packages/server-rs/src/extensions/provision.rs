@@ -23,10 +23,15 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+#[path = "provision_storage.rs"]
+mod storage;
+use storage::Discovery;
+
 /// In provisioning order: the unified desktop plugin, then Missions.
 pub const FEATURES: [&str; 2] = ["codenomad", "missions"];
 const RETIRED_FEATURES: [&str; 3] = ["session-pruning", "automation", "memory"];
 const MAX_BUNDLE: u64 = 32 * 1024 * 1024;
+const MAX_PRESENCE_DIRS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paths {
@@ -66,7 +71,13 @@ pub fn namespace(directory: &str) -> Result<Paths, String> {
     let config = normalize(directory);
     let parent = Path::new(&config).parent().ok_or("OpenCode discovery root has no unwatched parent")?;
     let identity = if cfg!(windows) { config.to_lowercase() } else { config.clone() };
-    let data = parent.join(".codenomad").join(artifact::sha256_hex(identity.as_bytes()));
+    let basename = Path::new(&config).file_name().and_then(|name| name.to_str());
+    let sibling = if basename.is_some_and(|name| name.eq_ignore_ascii_case(".codenomad")) {
+        ".codenomad-plugins"
+    } else {
+        ".codenomad"
+    };
+    let data = parent.join(sibling).join(artifact::sha256_hex(identity.as_bytes()));
     Ok(Paths { config: config.into(), data })
 }
 
@@ -121,7 +132,7 @@ fn parse_entry(feature: &str, source: &str) -> Result<Option<Storage>, String> {
     };
     let presence: Vec<PathBuf> = dirs.iter().filter_map(Value::as_str).map(PathBuf::from).collect();
     if presence.is_empty()
-        || presence.len() > 8
+        || presence.len() > MAX_PRESENCE_DIRS
         || presence.len() != dirs.len()
         || !presence.iter().all(|d| {
             d.is_absolute()
@@ -199,6 +210,7 @@ pub struct Installed {
     pub provider: Option<String>,
     pub entry: PathBuf,
     pub lease: PathBuf,
+    storage_id: artifact::Identity,
 }
 
 /// `installDesktopPluginPresence` without the readiness challenge files
@@ -243,10 +255,34 @@ fn read_regular_shim(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(content))
 }
 
-/// Removes retired CodeNomad-managed shims (`codenomad-session-pruning.ts`,
-/// `codenomad-automation.ts`, `codenomad-memory.ts`) before writing `codenomad.ts`
-/// so a daemon reload never loads duplicate RPC or tool providers. Never touches
-/// symlinks, directories or foreign/user-authored files.
+/// The two generated shims require sibling storage. Prefer retained Missions storage
+/// (including its carrier provider), then the desktop namespace, then the default.
+fn storage_directory(feature: &str, paths: &Paths, storage: Option<&Storage>, root: &Discovery) -> io::Result<PathBuf> {
+    let retained = match storage {
+        Some(s) if root.reusable(&s.directory)? => Some(s),
+        _ => None,
+    };
+    let peer = match feature {
+        "codenomad" => Some("missions"),
+        "missions" if retained.is_none() => Some("codenomad"),
+        _ => None,
+    };
+    if let Some(peer) = peer {
+        let entry = paths.config.join("plugins").join(entry_name(peer));
+        crate::bench::checked_fixture_path(&entry)?;
+        if let Some(bytes) = artifact::read_regular_nofollow(&entry, 256 * 1024)
+            && let Ok(source) = std::str::from_utf8(&bytes)
+            && let Ok(Some(peer)) = parse_entry(peer, source)
+            && root.reusable(&peer.directory)?
+        {
+            return Ok(peer.directory.with_file_name(feature));
+        }
+    }
+    Ok(retained.map_or_else(|| paths.data.join(feature), |s| s.directory.clone()))
+}
+
+/// Retire only managed shims after the unified entry is available. A failed
+/// publication must leave the previous providers discoverable.
 fn retire_legacy_shims(paths: &Paths) -> io::Result<()> {
     let plugins_dir = paths.config.join("plugins");
     for legacy in RETIRED_FEATURES {
@@ -316,15 +352,15 @@ pub fn install_checked(
             crate::bench::checked_fixture_path(presence)?;
         }
     }
-    let retained = storage.as_ref().filter(|s| !within(&s.directory, &paths.config));
-    let directory = retained.map_or_else(|| paths.data.join(feature), |s| s.directory.clone());
-    let bundle_dir = if feature == "missions" {
-        directory.parent().map_or_else(|| paths.data.join("codenomad"), |parent| parent.join("codenomad"))
-    } else {
-        directory.clone()
-    };
-    crate::bench::checked_fixture_path(&bundle_dir)?;
+    let root = Discovery::new(&paths.config)?;
+    let directory = storage_directory(feature, paths, storage.as_ref(), &root)?;
+    let bundle_dir = if feature == "missions" { directory.with_file_name("codenomad") } else { directory.clone() };
     let leases = directory.join("presence");
+    root.outside(&directory)?;
+    root.outside(&leases)?;
+    if directory != bundle_dir {
+        root.outside(&bundle_dir)?;
+    }
     let plugin = bundle_dir.join(format!("{hash}.mjs"));
     let url = reqwest::Url::from_file_path(&plugin).map_err(|_| fail("Plugin path has no file URL".into()))?;
     let mut seen = HashSet::new();
@@ -333,6 +369,9 @@ pub fn install_checked(
         .map(|p| p.to_string_lossy().into_owned())
         .filter(|p| seen.insert(p.clone()))
         .collect();
+    if presence.len() > MAX_PRESENCE_DIRS {
+        return Err(io::Error::other("Too many managed CodeNomad plugin presence directories"));
+    }
     let provider_hash = provider.map(artifact::sha256_hex);
     let provider_file = provider_hash.as_ref().map(|h| directory.join(format!("{h}.provider.mjs")));
     let presence_arg = if presence.len() == 1 { json!(presence[0]) } else { json!(presence) };
@@ -346,11 +385,10 @@ pub fn install_checked(
         presence_arg,
         artifacts.map(|a| format!(", {a}")).unwrap_or_default()
     );
-    crate::bench::checked_fixture_path(&leases)?;
     fs::create_dir_all(&leases)?;
-    crate::bench::checked_fixture_path(&leases)?;
     fs::create_dir_all(&bundle_dir)?;
     fs::create_dir_all(entry.parent().expect("entry has a parent"))?;
+    let storage_id = root.feature_identity(&directory)?;
     // Immutable, content-addressed payloads keep running instances independent of upgrades.
     let mut runtime_id = artifact::install(&plugin, bundle, &hash)?;
     let mut provider_id = match (provider, &provider_file, &provider_hash) {
@@ -371,32 +409,35 @@ pub fn install_checked(
         return Err(fail("OpenCode connection replaced before writing plugin lease".into()));
     }
     let lease = leases.join(format!("{}.lease", uuid::Uuid::new_v4()));
-    artifact::write_replacing(&lease, lease_content.as_bytes())?;
+    let installed =
+        Installed { feature, sha256: hash.clone(), provider: provider_hash.clone(), entry, lease, storage_id };
+    installed.check_presence(false)?;
+    artifact::write_replacing(&installed.lease, lease_content.as_bytes())?;
     let published = (|| {
+        if existing.as_deref() != Some(&source) {
+            if !still_current() {
+                return Err(fail("OpenCode connection replaced before writing plugin entry".into()));
+            }
+            assert_payloads(&mut runtime_id, &mut provider_id)?;
+            artifact::write_replacing(&installed.entry, source.as_bytes())?;
+        }
         if feature == "codenomad" {
             if !still_current() {
                 return Err(fail("OpenCode connection replaced before retiring legacy plugin entries".into()));
             }
             retire_legacy_shims(paths)?;
         }
-        if existing.as_deref() != Some(&source) {
-            if !still_current() {
-                return Err(fail("OpenCode connection replaced before writing plugin entry".into()));
-            }
-            assert_payloads(&mut runtime_id, &mut provider_id)?;
-            artifact::write_replacing(&entry, source.as_bytes())?;
-        }
         Ok(())
     })();
     if let Err(e) = published {
-        if let Err(rem) = fs::remove_file(&lease)
+        if let Err(rem) = installed.check_presence(false).and_then(|()| fs::remove_file(&installed.lease))
             && rem.kind() != io::ErrorKind::NotFound
         {
-            stranded.push(Installed { feature, sha256: hash, provider: provider_hash, entry, lease });
+            stranded.push(installed);
         }
         return Err(e);
     }
-    Ok(Installed { feature, sha256: hash, provider: provider_hash, entry, lease })
+    Ok(installed)
 }
 
 pub fn ready_marker(lease: &Path) -> PathBuf {
@@ -411,6 +452,12 @@ pub fn ready_marker(lease: &Path) -> PathBuf {
 pub fn dispose_checked(installed: &[Installed]) -> io::Result<()> {
     let mut first_err = None;
     for i in installed {
+        if let Err(e) = i.check_presence(false) {
+            if e.kind() != io::ErrorKind::NotFound {
+                first_err.get_or_insert(e);
+            }
+            continue;
+        }
         for path in [&i.lease, &ready_marker(&i.lease)] {
             if let Err(e) = crate::bench::checked_fixture_path(path).and_then(|path| fs::remove_file(path.as_ref()))
                 && e.kind() != io::ErrorKind::NotFound

@@ -287,14 +287,8 @@ async fn create(State(app): State<Shared>, Extension(channel): Extension<Channel
         } else if d.paired_count() >= MAX_DEVICES {
             Err(Refusal::Full)
         } else {
-            let name = device_name(agent);
-            let name = if agent.starts_with("CodeNomad (") {
-                format!("{} · CodeNomad", name.split_once(" · ").map_or(name.as_str(), |(os, _)| os))
-            } else {
-                name
-            };
             let saved_server = headers.get("x-codenomad-device-request").is_some_and(|v| v == "saved-server");
-            d.approvals.create(&channel, name, saved_server, Instant::now())
+            d.approvals.create(&channel, device_name(agent), saved_server, Instant::now())
         }
     });
     match result {

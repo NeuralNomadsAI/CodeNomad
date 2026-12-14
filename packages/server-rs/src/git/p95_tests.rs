@@ -1,12 +1,13 @@
 //! Integration tests for `git-discard` and `git-commit-amend`.
 use super::{
     discard::{Discard, discard},
+    index_lock::IndexLock,
     *,
 };
 use crate::{App, Workspace, auth, files, opencode, settings};
 use axum::{
     Router,
-    extract::Request,
+    extract::{Query, Request},
     response::{IntoResponse, Response},
     routing::any,
 };
@@ -30,10 +31,14 @@ fn raw_git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-async fn fake_native(State(root): State<PathBuf>, req: Request) -> Response {
+async fn fake_native(
+    State(root): State<PathBuf>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+    req: Request,
+) -> Response {
     match req.uri().path() {
         "/api/location" => Json(json!({
-            "directory": root,
+            "directory": query.get("location[directory]").map(Path::new).unwrap_or(&root),
             "project": {"id": "proj_git_p95", "directory": root, "canonical": root}
         }))
         .into_response(),
@@ -426,15 +431,23 @@ async fn scoped_commit_checks_the_published_tree_and_rejects_a_moved_ref() {
     let nested = f.root.join(prefix);
     std::fs::write(nested.join("file"), "scoped\n").unwrap();
     raw_git(&f.root, &["add", "pkg/file"]);
-    let snapshot = scoped_commit::checked_tree(&nested, prefix, &old, false).await.unwrap();
+    let check = async |base: &str| {
+        let index = IndexLock::snapshot(&nested).await?;
+        scoped_commit::checked_tree(&nested, Some(prefix), base, false, &index).await
+    };
+    let snapshot = check(&old).await.unwrap();
     raw_git(&f.root, &["config", "diff.ignoreSubmodules", "all"]);
     raw_git(&f.root, &["update-index", "--add", "--cacheinfo", &format!("160000,{old},outside-link")]);
-    let err = scoped_commit::checked_tree(&nested, prefix, &old, false).await.unwrap_err();
+    let err = check(&old).await.unwrap_err();
     assert_eq!(err.0, Status::CONFLICT);
     let commit = raw_git(&f.root, &["commit-tree", &snapshot, "-p", &old, "-m", "scoped"]);
-    scoped_commit::publish(&nested, &target, &old, &commit, false).await.unwrap();
+    let publish = async || {
+        let index = IndexLock::snapshot(&nested).await?;
+        scoped_commit::publish(&nested, &target, &old, &commit, false, index).await
+    };
+    publish().await.unwrap();
     assert_eq!(raw_git(&f.root, &["diff-tree", "--no-commit-id", "-r", "--name-only", "HEAD"]), "pkg/file");
-    let err = scoped_commit::publish(&nested, &target, &old, &commit, false).await.unwrap_err();
+    let err = publish().await.unwrap_err();
     assert_eq!(err.1.0["code"], "git_head_changed");
     assert_eq!(raw_git(&f.root, &["rev-parse", "HEAD"]), commit);
 
@@ -458,7 +471,7 @@ async fn scoped_commit_checks_the_published_tree_and_rejects_a_moved_ref() {
     let blob = raw_git(&f.root, &["rev-parse", "HEAD:outside-type"]);
     raw_git(&f.root, &["update-index", "--cacheinfo", &format!("120000,{blob},outside-type")]);
     assert_eq!(raw_git(&f.root, &["diff", "--cached", "--name-status", "--", "outside-type"]), "T\toutside-type");
-    let err = scoped_commit::checked_tree(&nested, prefix, &amended, false).await.unwrap_err();
+    let err = check(&amended).await.unwrap_err();
     assert_eq!(err.0, Status::CONFLICT);
 }
 
@@ -1026,9 +1039,555 @@ async fn history_and_commit_details_reuse_verified_common_dir_and_raw_diff_tree(
 }
 
 #[tokio::test]
+async fn git_server_staging_a_replacement_preserves_unselected_index_entries() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-file-directory-collisions").await;
+    let folder = f.root.join("folder");
+    let file = f.root.join("file");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("child"), "base child\n").unwrap();
+    std::fs::write(&file, "base file\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::write(folder.join("child"), "only in child index\n").unwrap();
+    std::fs::write(&file, "only in file index\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    let index = raw_git(&f.root, &["ls-files", "-s"]);
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, "replacement file\n").unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    std::fs::write(file.join("child"), "replacement child\n").unwrap();
+
+    let rows = git_server_status(&f).await;
+    for path in ["folder", "file/child"] {
+        assert!(rows.iter().any(|row| row["path"] == path && row["unstagedStatus"] == "untracked"));
+        let result =
+            stage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths: vec![path.into()] }))
+                .await;
+        assert_eq!(raw_git(&f.root, &["ls-files", "-s"]), index, "staging {path} displaced an unselected blob");
+        assert!(result.is_err(), "cannot stage {path} alone");
+    }
+}
+
+async fn git_server_status(f: &RepoFixture) -> Vec<Value> {
+    let response =
+        status_read::status_with_limits(f.app.clone(), f.id.clone(), "root".into(), true, TWO_MIB, 64).await.unwrap();
+    serde_json::from_slice(&axum::body::to_bytes(response.into_body(), TWO_MIB).await.unwrap()).unwrap()
+}
+
+async fn git_server_preview(f: &RepoFixture, row: &Value, scope: &str) -> Value {
+    let query = json!({"path":row["path"], "originalPath":row["originalPath"], "scope":scope});
+    status_read::diff(
+        State(f.app.clone()),
+        Route((f.id.clone(), "root".into())),
+        axum::extract::Query(serde_json::from_value(query).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0
+}
+
+#[tokio::test]
+async fn git_server_staged_copy_uses_its_own_binary_classification() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-copy-numstat").await;
+    std::fs::write(f.root.join("a.txt"), "original\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::copy(f.root.join("a.txt"), f.root.join("z.txt")).unwrap();
+    std::fs::write(f.root.join("a.txt"), b"\0binary").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    let rows = git_server_status(&f).await;
+    let copy = rows.iter().find(|row| row["path"] == "z.txt").unwrap();
+    assert_eq!(copy["stagedStatus"], "copied");
+    let diff = git_server_preview(&f, copy, "staged").await;
+    assert_eq!(diff["isBinary"], false);
+    assert_eq!(diff["before"], "original\n");
+    assert_eq!(diff["after"], "original\n");
+}
+
+#[tokio::test]
+async fn git_server_unstaged_rename_compares_against_the_source() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-intent-rename").await;
+    std::fs::write(f.root.join("old.txt"), "original\n").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::rename(f.root.join("old.txt"), f.root.join("new.txt")).unwrap();
+    raw_git(&f.root, &["add", "-N", "new.txt"]);
+    let rows = git_server_status(&f).await;
+    let renamed = rows.iter().find(|row| row["path"] == "new.txt").unwrap();
+    assert_eq!(renamed["unstagedStatus"], "renamed");
+    assert_eq!(renamed["originalPath"], "old.txt");
+    let diff = git_server_preview(&f, renamed, "unstaged").await;
+    assert_eq!(diff["before"], "original\n");
+    assert_eq!(diff["after"], "original\n");
+}
+
+#[tokio::test]
+async fn git_server_staged_gitlink_shows_both_submodule_revisions() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-gitlink-preview").await;
+    let old = "1".repeat(40);
+    let new = "2".repeat(40);
+    raw_git(&f.root, &["update-index", "--add", "--cacheinfo", &format!("160000,{old},submod")]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    raw_git(&f.root, &["update-index", "--cacheinfo", &format!("160000,{new},submod")]);
+    let rows = git_server_status(&f).await;
+    let row = rows.iter().find(|row| row["path"] == "submod").unwrap();
+    assert_eq!(row["stagedStatus"], "modified");
+    let diff = git_server_preview(&f, row, "staged").await;
+    assert_eq!(diff["before"], format!("Subproject commit {old}\n"));
+    assert_eq!(diff["after"], format!("Subproject commit {new}\n"));
+}
+
+#[tokio::test]
+async fn git_server_whitespace_filter_keeps_a_changed_symlink_target() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-link-whitespace").await;
+    // Git represents symlinks as regular files containing the target when core.symlinks=false.
+    raw_git(&f.root, &["config", "core.symlinks", "false"]);
+    std::fs::write(f.root.join("link"), "a b").unwrap();
+    let blob = raw_git(&f.root, &["hash-object", "-w", "link"]);
+    raw_git(&f.root, &["update-index", "--add", "--cacheinfo", &format!("120000,{blob},link")]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::write(f.root.join("link"), "ab").unwrap();
+    let rows = git_server_status(&f).await;
+    let row = rows.iter().find(|row| row["path"] == "link").unwrap();
+    assert_eq!(row["unstagedStatus"], "modified");
+    assert_ne!(row["unstagedWhitespaceOnly"], true, "the link now addresses a different path");
+}
+
+#[tokio::test]
+async fn git_server_history_shows_image_named_symlinks_as_target_text() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-link-history").await;
+    std::fs::write(f.root.join("target"), "art/logo.png").unwrap();
+    let blob = raw_git(&f.root, &["hash-object", "-w", "target"]);
+    raw_git(&f.root, &["update-index", "--add", "--cacheinfo", &format!("120000,{blob},logo.png")]);
+    raw_git(&f.root, &["commit", "-qm", "link"]);
+    let head = raw_git(&f.root, &["rev-parse", "HEAD"]);
+    for cap in [TWO_MIB, 32] {
+        let diff = history::commit_details_with_cap(
+            f.app.clone(),
+            f.id.clone(),
+            "root".into(),
+            head.clone(),
+            Some("logo.png".into()),
+            cap,
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(diff["after"], "art/logo.png", "raw diff cap {cap}");
+        assert!(diff.get("image").is_none());
+    }
+}
+
+#[tokio::test]
+async fn review_files_stage_refuses_a_file_replaced_by_a_directory_before_add() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-stage-directory-race").await;
+    let path = f.root.join("p");
+    std::fs::write(&path, "selected").unwrap();
+    let paths = vec!["p".to_owned()];
+    stage_scope::check(&f.root, &paths, &[], true).await.unwrap();
+    let result = apply_paths_with(
+        &f.root,
+        true,
+        &paths,
+        || {
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("child"), "unselected").unwrap();
+            Ok(())
+        },
+        |_| {},
+    )
+    .await;
+    assert_eq!(raw_git(&f.root, &["ls-files"]), "");
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn review_files_unstage_missing_path_preserves_its_indexed_child() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-unstage-directory").await;
+    let path = f.root.join("p");
+    std::fs::write(&path, "base").unwrap();
+    raw_git(&f.root, &["add", "p"]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("child"), "only in index").unwrap();
+    raw_git(&f.root, &["add", "p"]);
+    std::fs::remove_dir_all(&path).unwrap();
+    let index = raw_git(&f.root, &["ls-files", "-s"]);
+    assert!(index.ends_with("\tp/child"));
+    let result =
+        unstage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths: vec!["p".into()] }))
+            .await;
+    assert_eq!(raw_git(&f.root, &["ls-files", "-s"]), index);
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn review_files_unstaged_gitlink_shows_the_checked_out_revision() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-unstaged-gitlink").await;
+    let sub = f.root.join("submod");
+    raw_git(&f.root, &["init", "-q", "submod"]);
+    raw_git(&sub, &["config", "user.name", "Fixture"]);
+    raw_git(&sub, &["config", "user.email", "fixture@invalid"]);
+    raw_git(&sub, &["commit", "--allow-empty", "-qm", "initial"]);
+    let old = raw_git(&sub, &["rev-parse", "HEAD"]);
+    raw_git(&f.root, &["add", "submod"]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    raw_git(&sub, &["commit", "--allow-empty", "-qm", "advanced"]);
+    let new = raw_git(&sub, &["rev-parse", "HEAD"]);
+    let rows = git_server_status(&f).await;
+    let row = rows.iter().find(|row| row["path"] == "submod").unwrap();
+    assert_eq!(row["unstagedStatus"], "modified");
+    let diff = git_server_preview(&f, row, "unstaged").await;
+    assert_eq!(diff["before"], format!("Subproject commit {old}\n"));
+    assert_eq!(diff["after"], format!("Subproject commit {new}\n"));
+}
+
+#[tokio::test]
+async fn settle_files_unstage_preserves_an_indexed_child_created_after_validation() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-unstage-directory-race").await;
+    raw_git(&f.root, &["commit", "--allow-empty", "-qm", "base"]);
+    std::fs::write(f.root.join("p"), "selected").unwrap();
+    raw_git(&f.root, &["add", "p"]);
+    let paths = vec!["p".to_owned()];
+    stage_scope::check(&f.root, &paths, &[], false).await.unwrap();
+    let _result = apply_paths_with(
+        &f.root,
+        false,
+        &paths,
+        || {
+            let p = f.root.join("p");
+            std::fs::remove_file(&p).unwrap();
+            std::fs::create_dir(&p).unwrap();
+            std::fs::write(p.join("child"), "only in index").unwrap();
+            raw_git(&f.root, &["add", "p"]);
+            std::fs::remove_dir_all(&p).unwrap();
+            Ok(())
+        },
+        |_| {},
+    )
+    .await;
+    assert_eq!(raw_git(&f.root, &["ls-files"]), "p/child");
+    assert_eq!(raw_git(&f.root, &["show", ":p/child"]), "only in index");
+}
+
+async fn unstage_selected_rename(from: &str, to: &str) {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-unstage-selected-rename").await;
+    let write = |name: &str| {
+        let file = f.root.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "renamed").unwrap();
+    };
+    write(from);
+    raw_git(&f.root, &["add", "p"]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::remove_file(f.root.join(from)).unwrap();
+    if from == "p/child" {
+        std::fs::remove_dir(f.root.join("p")).unwrap();
+    }
+    write(to);
+    std::fs::write(f.root.join("other"), "unselected").unwrap();
+    raw_git(&f.root, &["add", "-A"]);
+    let rows = git_server_status(&f).await;
+    let row = rows.iter().find(|r| r["path"] == to).unwrap();
+    assert_eq!(row["stagedStatus"], "renamed");
+    assert_eq!(row["originalPath"], from);
+    let paths = vec![to.to_owned(), from.to_owned()];
+    let _ = unstage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths })).await.unwrap();
+    assert_eq!(raw_git(&f.root, &["diff", "--cached", "--name-only"]), "other");
+    assert_eq!(raw_git(&f.root, &["show", ":other"]), "unselected");
+    assert_eq!(std::fs::read_to_string(f.root.join(to)).unwrap(), "renamed");
+}
+
+#[tokio::test]
+async fn settle_files_unstage_selected_rename_from_child_to_parent() {
+    unstage_selected_rename("p/child", "p").await;
+}
+
+#[tokio::test]
+async fn settle_files_unstage_selected_rename_from_parent_to_child() {
+    unstage_selected_rename("p", "p/child").await;
+}
+
+#[tokio::test]
+async fn exact_files_unstage_does_not_reverse_a_concurrent_commit() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-unstage-concurrent-commit").await;
+    let file = f.root.join("p");
+    std::fs::write(&file, "base").unwrap();
+    raw_git(&f.root, &["add", "p"]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::write(&file, "committed concurrently").unwrap();
+    raw_git(&f.root, &["add", "p"]);
+    let committed = std::cell::Cell::new(false);
+    let _result = apply_paths_with(
+        &f.root,
+        false,
+        &["p".into()],
+        || {
+            if !committed.replace(true) {
+                raw_git(&f.root, &["commit", "-qm", "concurrent"]);
+            }
+            Ok(())
+        },
+        |_| {},
+    )
+    .await;
+    assert_eq!(raw_git(&f.root, &["show", "HEAD:p"]), "committed concurrently");
+    assert_eq!(raw_git(&f.root, &["show", ":p"]), "committed concurrently");
+}
+
+#[tokio::test]
+async fn exact_files_stage_resolves_an_unmerged_gitlink_to_its_checkout() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-stage-resolved-gitlink").await;
+    let sub = f.root.join("submod");
+    raw_git(&f.root, &["init", "-q", "submod"]);
+    raw_git(&sub, &["config", "user.name", "Fixture"]);
+    raw_git(&sub, &["config", "user.email", "fixture@invalid"]);
+    raw_git(&sub, &["commit", "--allow-empty", "-qm", "resolved"]);
+    let resolved = raw_git(&sub, &["rev-parse", "HEAD"]);
+    let mut conflict = String::new();
+    for stage in 1..=3 {
+        let oid = stage.to_string().repeat(resolved.len());
+        conflict.push_str(&format!("160000 {oid} {stage}\tsubmod\0"));
+    }
+    run_with_stdin(&f.root, &["update-index", "-z", "--index-info"], conflict.as_bytes(), 1024)
+        .await
+        .unwrap()
+        .ok()
+        .unwrap();
+    assert_eq!(raw_git(&f.root, &["ls-files", "-u"]).lines().count(), 3);
+    let paths = vec!["submod".into()];
+    let _ = stage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths })).await.unwrap();
+    assert_eq!(raw_git(&f.root, &["ls-files", "-s"]), format!("160000 {resolved} 0\tsubmod"));
+}
+
+#[tokio::test]
+async fn exact_files_stage_complete_replacement_accepts_parent_before_child() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-stage-parent-first").await;
+    let folder = f.root.join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("child"), "old child").unwrap();
+    raw_git(&f.root, &["add", "folder/child"]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, "replacement").unwrap();
+    let paths = vec!["folder".into(), "folder/child".into()];
+    let _ = stage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths })).await.unwrap();
+    assert_eq!(raw_git(&f.root, &["ls-files"]), "folder");
+    assert_eq!(raw_git(&f.root, &["show", ":folder"]), "replacement");
+}
+
+#[tokio::test]
+async fn exact_files_bulk_unstage_creates_a_missing_index_for_only_the_selection() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-unstage-no-checkout").await;
+    let paths: Vec<_> = (0..160).map(|i| format!("item-{i:03}-{}", "x".repeat(72))).collect();
+    assert!(paths.iter().map(String::len).sum::<usize>() > 12000);
+    for path in &paths {
+        std::fs::write(f.root.join(path), "selected").unwrap();
+    }
+    std::fs::write(f.root.join("other"), "unselected").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    // Same starting state as a --no-checkout clone: HEAD, no files and no index.
+    for path in &paths {
+        std::fs::remove_file(f.root.join(path)).unwrap();
+    }
+    std::fs::remove_file(f.root.join("other")).unwrap();
+    std::fs::remove_file(f.root.join(".git/index")).unwrap();
+    let expected = paths.join("\n");
+    let _ = unstage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths })).await.unwrap();
+    assert_eq!(raw_git(&f.root, &["ls-files"]), expected);
+    assert_eq!(raw_git(&f.root, &["diff", "--cached", "--name-only"]), "other");
+}
+
+#[tokio::test]
+async fn delta_files_scoped_commit_cannot_publish_inside_unstage_final_check() {
+    use crate::worktrees::fence_test_trace::Pause;
+    use tokio::sync::Semaphore;
+
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-scoped-publication-race").await;
+    let pkg = f.root.join("pkg");
+    std::fs::create_dir(&pkg).unwrap();
+    std::fs::write(pkg.join("file"), "base").unwrap();
+    raw_git(&f.root, &["add", "pkg/file"]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::write(pkg.join("file"), "scoped change").unwrap();
+    raw_git(&f.root, &["add", "pkg/file"]);
+
+    // The root unstage has verified HEAD and still holds index.lock.
+    let pause = Arc::new(Pause { reached: Semaphore::new(0), release: Semaphore::new(0) });
+    let paths = ["pkg/file".to_owned()];
+    let restore =
+        unstage::BEFORE_PUBLISH.scope(pause.clone(), apply_paths_with(&f.root, false, &paths, || Ok(()), |_| {}));
+    let publish = async {
+        pause.reached.acquire().await.unwrap().forget();
+        assert!(f.root.join(".git/index.lock").exists());
+        let result = scoped_commit::commit(&pkg, Some(Path::new("pkg")), &f.app.data, "scoped", None).await;
+        pause.release.add_permits(1);
+        result
+    };
+    let (restored, published) =
+        tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(restore, publish) }).await.unwrap();
+    restored.unwrap();
+    assert_eq!(published.unwrap_err().0, Status::CONFLICT);
+    assert_eq!(raw_git(&f.root, &["show", ":pkg/file"]), raw_git(&f.root, &["show", "HEAD:pkg/file"]));
+}
+
+#[tokio::test]
+async fn delta_files_stage_selected_child_ignores_untracked_sibling() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-stage-selected-child").await;
+    let p = f.root.join("p");
+    std::fs::write(&p, "old file").unwrap();
+    raw_git(&f.root, &["add", "p"]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::remove_file(&p).unwrap();
+    std::fs::create_dir(&p).unwrap();
+    std::fs::write(p.join("child"), "selected").unwrap();
+    std::fs::write(p.join("other"), "untracked").unwrap();
+    let paths = vec!["p/child".into(), "p".into()];
+    let _ = stage(State(f.app.clone()), Route((f.id.clone(), "root".into())), Json(Paths { paths })).await.unwrap();
+    assert_eq!(raw_git(&f.root, &["ls-files"]), "p/child");
+    assert_eq!(raw_git(&f.root, &["show", ":p/child"]), "selected");
+    assert_eq!(raw_git(&f.root, &["ls-files", "--others"]), "p/other");
+}
+
+#[tokio::test]
+async fn delta_files_unstage_private_copy_preserves_other_blobs() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-unstage-no-hard-links").await;
+    std::fs::write(f.root.join("p"), "base").unwrap();
+    raw_git(&f.root, &["add", "p"]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::write(f.root.join("p"), "selected").unwrap();
+    std::fs::write(f.root.join("other"), "index only").unwrap();
+    raw_git(&f.root, &["add", "."]);
+    std::fs::remove_file(f.root.join("other")).unwrap();
+    let paths = ["p".to_owned()];
+    apply_paths_with(&f.root, false, &paths, || Ok(()), |_| {}).await.unwrap();
+    assert_eq!(raw_git(&f.root, &["show", ":p"]), "base");
+    assert_eq!(raw_git(&f.root, &["show", ":other"]), "index only");
+    assert_eq!(std::fs::read_to_string(f.root.join("p")).unwrap(), "selected");
+    assert!(!f.root.join(".git/index.lock").exists());
+}
+
+// commit() moves its work into a separate task, so key the pause by fixture directory.
+static SNAPSHOT_PAUSE: std::sync::Mutex<Option<(PathBuf, Arc<crate::worktrees::fence_test_trace::Pause>)>> =
+    std::sync::Mutex::new(None);
+
+pub(super) async fn pause_after_snapshot(dir: &Path) {
+    let pause = SNAPSHOT_PAUSE.lock().unwrap().take_if(|(path, _)| path.as_path() == dir);
+    if let Some((_, pause)) = pause {
+        pause.reached.add_permits(1);
+        pause.release.acquire().await.unwrap().forget();
+    }
+}
+
+#[tokio::test]
+async fn snapshot_files_scoped_commit_protects_the_checked_tree_until_publication() {
+    use crate::worktrees::fence_test_trace::Pause;
+    use tokio::sync::Semaphore;
+
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-scoped-snapshot-race").await;
+    let pkg = f.root.join("pkg");
+    std::fs::create_dir(&pkg).unwrap();
+    std::fs::write(pkg.join("file"), "base").unwrap();
+    raw_git(&f.root, &["add", "pkg/file"]);
+    raw_git(&f.root, &["commit", "-qm", "base"]);
+    std::fs::write(pkg.join("file"), "captured").unwrap();
+    raw_git(&f.root, &["add", "pkg/file"]);
+    std::fs::write(pkg.join("hook"), "from pre-commit").unwrap();
+    for (name, script) in
+        [("pre-commit", "git add pkg/hook"), ("post-commit", "git add pkg/hook && printf done > post-commit-ran")]
+    {
+        let hook = f.dir.join("empty-hooks").join(name);
+        std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    {
+        let mut inner = f.app.inner.lock().unwrap();
+        let w = &mut inner.workspaces[0];
+        w.path = pkg.clone();
+        w.location = json!({"directory": w.path});
+    }
+    let pause = Arc::new(Pause { reached: Semaphore::new(0), release: Semaphore::new(0) });
+    *SNAPSHOT_PAUSE.lock().unwrap() = Some((pkg, pause.clone()));
+    let route = || Route((f.id.clone(), "root".into()));
+    let committing = commit(State(f.app.clone()), route(), Json(Commit { message: "scoped".into() }));
+    let unstaging = async {
+        pause.reached.acquire().await.unwrap().forget();
+        let paths = vec!["file".into()];
+        let result = unstage(State(f.app.clone()), route(), Json(Paths { paths })).await;
+        pause.release.add_permits(1);
+        result
+    };
+    let (_, unstaged) = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::try_join!(committing, async { Ok(unstaging.await) })
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(raw_git(&f.root, &["show", "HEAD:pkg/file"]), "captured");
+    assert_eq!(raw_git(&f.root, &["show", ":pkg/file"]), "captured");
+    assert_eq!(unstaged.unwrap_err().0, Status::CONFLICT);
+    assert_eq!(raw_git(&f.root, &["show", "HEAD:pkg/hook"]), "from pre-commit");
+    assert_eq!(std::fs::read_to_string(f.root.join("post-commit-ran")).unwrap(), "done");
+    assert!(!f.root.join(".git/index.lock").exists());
+}
+
+#[tokio::test]
+async fn git_server_work_item_list_excludes_a_recreated_unrelated_branch() {
+    let _serial = test_git_serial().await;
+    let f = setup_repo("git-work-item-recreated").await;
+    raw_git(&f.root, &["commit", "--allow-empty", "-qm", "base"]);
+    raw_git(&f.root, &["remote", "add", "origin", "https://github.com/team/project.git"]);
+    let target: work_items::Target =
+        serde_json::from_value(json!({"kind":"issue","number":42,"repository":"github.com/team/project"})).unwrap();
+    target.ensure_branch(&f.root, || async { Ok(()) }).await.unwrap();
+    assert_eq!(work_items::linked_branches(&f.root).await.unwrap().1.len(), 1);
+
+    // Removing only the ref leaves the old branch configuration behind.
+    raw_git(&f.root, &["update-ref", "-d", "refs/heads/issue-42"]);
+    raw_git(&f.root, &["branch", "issue-42"]);
+    assert_eq!(target.revision(&f.root).await.unwrap_err().0, Status::CONFLICT);
+    assert!(work_items::linked_branches(&f.root).await.unwrap().1.is_empty());
+
+    // Both names point at the same commit, but only the second one has its original reflog.
+    let other: work_items::Target =
+        serde_json::from_value(json!({"kind":"issue","number":43,"repository":"github.com/team/project"})).unwrap();
+    other.ensure_branch(&f.root, || async { Ok(()) }).await.unwrap();
+    let (_, links) = work_items::linked_branches(&f.root).await.unwrap();
+    assert_eq!(links, [json!({"kind":"issue","number":43,"branch":"issue-43"})]);
+}
+
+#[tokio::test]
 async fn git_diff_parallel_covers_unstaged_staged_binary_and_untracked() {
     let _serial = test_git_serial().await;
     let f = setup_repo("p95-git-diff-parallel").await;
+    raw_git(&f.root, &["config", "--local", "filter.preview.required", "false"]);
 
     std::fs::write(f.root.join(".gitattributes"), "*.dat binary\n").unwrap();
     std::fs::write(f.root.join("text.txt"), "base\n").unwrap();
@@ -1063,16 +1622,31 @@ async fn git_diff_parallel_covers_unstaged_staged_binary_and_untracked() {
     assert_eq!(unstaged_text["before"], "staged\n");
     assert_eq!(unstaged_text["after"], "worktree\n");
 
-    let tracked_timing = Arc::new(GitTiming::default());
-    let unstaged_text2 = with_timing(tracked_timing.clone(), diff_call("text.txt", "unstaged")).await;
-    assert_eq!(unstaged_text2, unstaged_text);
-    assert_eq!(tracked_timing.calls(), 2, "warm tracked unstaged diff must run only diff --numstat and cat-file");
-
     // Staged text diff compares HEAD (`base\n`) to index (`staged\n`).
     let staged_text = diff_call("text.txt", "staged").await;
     assert_eq!(staged_text["isBinary"], false);
     assert_eq!(staged_text["before"], "base\n");
     assert_eq!(staged_text["after"], "staged\n");
+
+    for (scope, expected) in [("unstaged", unstaged_text), ("staged", staged_text)] {
+        let trace = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let timing = Arc::new(GitTiming::default());
+        let diff = crate::worktrees::fence_test_trace::REQUEST
+            .scope(("preview", trace.clone()), with_timing(timing.clone(), diff_call("text.txt", scope)))
+            .await;
+        assert_eq!(diff, expected);
+        assert_eq!(timing.calls(), 2, "warm {scope} preview needs just diff and cat-file");
+        let events = trace.lock().unwrap().clone();
+        // Filter overrides can put -c before diff. Both commands must start before the first release.
+        let release = events.iter().position(|e| e == "preview git semaphore released").unwrap();
+        let starts = events[..release].iter().filter(|e| e.starts_with("preview git command ")).count();
+        assert_eq!(starts, 2, "{scope}: {events:?}");
+
+        // A single free slot must suffice, including when both staged blobs differ.
+        let _busy = SLOTS.acquire_many(3).await.unwrap();
+        let serial = tokio::time::timeout(Duration::from_secs(5), diff_call("text.txt", scope)).await.unwrap();
+        assert_eq!(serial, expected);
+    }
 
     // `.gitattributes` binary attribute is preserved on tracked unstaged, tracked staged, and untracked files.
     let unstaged_attr = diff_call("attr.dat", "unstaged").await;

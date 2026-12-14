@@ -11,7 +11,9 @@ use tokio::time::Instant;
 
 use super::{
     Endpoint, google, plans,
-    quota_marks::{QuotaMarks, error_reset, is_limit_error, parse_limit_name},
+    quota_marks::{
+        COPILOT_WINDOWS, Evidence, FailureKind, Limit, QuotaMarks, error_reset, is_limit_error, parse_limit_name,
+    },
     selection::{
         ActivationGuard, ReadState, accepts_method, adapter_for_provider, build_credential, native_credentials,
         native_integration, native_provider, native_session, read_credential_quota,
@@ -77,10 +79,137 @@ fn wake_stagger_ms(session_id: &str) -> u64 {
     hasher.finish() % WAKE_STAGGER_MS
 }
 
-fn merge_earliest(slot: &mut Option<u64>, candidate: Option<u64>, now: u64) {
-    if let Some(ts) = candidate.filter(|&ts| ts > now) {
-        *slot = Some(slot.map_or(ts, |prev| prev.min(ts)));
+fn earliest(started: u64, a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    a.into_iter().chain(b).filter(|&ts| ts > started).min()
+}
+
+/// Keep unresolved windows separate until Usage has had a chance to supply their resets.
+/// A display snapshot only informs the wait; selection always uses fresh reads.
+#[derive(Default)]
+struct ActiveWait {
+    budget: Option<u64>,
+    reset: Option<u64>,
+    fallback: Option<u64>,
+    unresolved_scope: bool,
+    windows: Vec<(Limit, Option<u64>)>,
+    observed: Vec<Limit>,
+    confirmed_windows: Vec<Limit>,
+}
+
+impl ActiveWait {
+    fn collect(&mut self, marks: &QuotaMarks, integration: &str, id: &str, scope: &str, now: u64) {
+        self.reset = None;
+        for (limit, mark) in marks.applicable(integration, id, scope, now) {
+            if mark.confirmed && !self.confirmed_windows.contains(limit) {
+                self.confirmed_windows.push(limit.clone());
+            }
+            match limit {
+                Limit::Scope(_) => {
+                    self.unresolved_scope = true;
+                    self.fallback = mark.reset_at;
+                }
+                Limit::Budget(_) => self.budget = self.budget.max(mark.reset_at),
+                _ if mark.evidence == Evidence::Measured => {
+                    self.reset = self.reset.max(mark.reset_at);
+                    self.observed.push(limit.clone());
+                }
+                _ => self.windows.push((limit.clone(), mark.reset_at)),
+            }
+        }
     }
+
+    fn needs_usage(&self, candidate: Option<u64>) -> bool {
+        // A dated budget bounds the wait but says nothing about the quota reset.
+        self.unresolved_scope
+            || !self.windows.is_empty()
+            || (self.reset.is_none() && (self.budget.is_some() || self.fallback.is_some() || candidate.is_none()))
+    }
+
+    fn resolve(&self, snapshot: Option<Value>, model: &str, confirmed: bool, now: u64) -> SnapshotReset {
+        // Usage can supersede a quota hint, but an independent budget must also reset.
+        let mut result = self.resolve_quota(snapshot, model, confirmed, now);
+        result.reset_at = result.reset_at.max(self.budget);
+        result
+    }
+
+    fn resolve_quota(&self, mut snapshot: Option<Value>, model: &str, confirmed: bool, now: u64) -> SnapshotReset {
+        // Only the built-in readers share the selection adapter's window names.
+        // Plugin snapshots have their own vocabulary, even on a native integration.
+        let native =
+            snapshot.as_ref().is_some_and(|s| matches!(s["providerId"].as_str(), Some("claude" | "github-copilot")));
+        let scope = super::model_key(model);
+        // A more specific version outranks the family. The same meter may still be
+        // lagging when the only confirmation is the provider's generic error.
+        if native && let Some(windows) = snapshot.as_mut().and_then(|s| s["windows"].as_object_mut()) {
+            windows.retain(|key, _| {
+                snapshot_limit(key).is_none_or(|limit| {
+                    !self
+                        .observed
+                        .iter()
+                        .any(|known| (known != &limit || !self.windows.is_empty()) && covers(known, &limit, &scope))
+                })
+            });
+        }
+        if self.windows.is_empty() || (snapshot.is_some() && !native) {
+            let mut result = snapshot
+                .as_ref()
+                .map(|s| extract_reset_from_snapshot(s, Some(model), confirmed, now))
+                .unwrap_or(SnapshotReset { exhausted: false, reset_at: self.reset });
+            let hint = self.windows.iter().filter_map(|(_, hint)| *hint).filter(|&ts| ts > now).max();
+            result.reset_at = self.reset.max(result.reset_at.or(hint).or(self.fallback));
+            return result;
+        }
+        let mut reset = self.reset.filter(|&ts| ts > now);
+        let mut exhausted = false;
+        let mut pending = self.windows.clone();
+        if let Some(windows) = snapshot.as_ref().and_then(|s| s["windows"].as_object()) {
+            for (key, value) in windows {
+                let Some(limit) = snapshot_limit(key) else { continue };
+                if pending.iter().any(|(known, _)| known != &limit && covers(known, &limit, &scope)) {
+                    continue;
+                }
+                let Some((used, at)) = snapshot_window(value, now) else { continue };
+                exhausted |= used >= 100.0;
+                let Some(at) = at else { continue };
+                let lagging = self.confirmed_windows.contains(&limit) && used >= LAGGING_QUOTA_MIN_PERCENT;
+                if used < 100.0 && !lagging {
+                    continue;
+                }
+                pending.retain(|(known, _)| !covers(&limit, known, &scope));
+                reset = reset.max(Some(at));
+            }
+        }
+        for (_, hint) in pending {
+            reset = reset.max(hint.filter(|&ts| ts > now));
+        }
+        SnapshotReset { exhausted, reset_at: reset.or(self.fallback) }
+    }
+}
+
+fn snapshot_limit(key: &str) -> Option<Limit> {
+    match key {
+        "5h" => Some(Limit::Session),
+        "7d" => Some(Limit::Weekly),
+        _ => key
+            .strip_prefix("7d:")
+            .map(|name| Limit::ModelWeekly(super::model_window_key(name)))
+            .or_else(|| COPILOT_WINDOWS.into_iter().find_map(|(name, limit)| (key == name).then_some(limit))),
+    }
+}
+
+fn covers(known: &Limit, candidate: &Limit, scope: &str) -> bool {
+    match (known, candidate) {
+        (Limit::ModelWeekly(a), Limit::ModelWeekly(b)) => {
+            super::model_rank(scope, a).zip(super::model_rank(scope, b)).is_some_and(|(a, b)| a >= b)
+        }
+        _ => known == candidate,
+    }
+}
+
+fn snapshot_window(window: &Value, now: u64) -> Option<(f64, Option<u64>)> {
+    let used = window["usedPercent"].as_f64().filter(|n| n.is_finite())?;
+    let reset = window["resetAt"].as_f64().filter(|r| r.is_finite() && *r > now as f64).map(|r| r.round() as u64);
+    Some((used, reset))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,8 +230,7 @@ pub(super) fn extract_reset_from_snapshot(
     let Some(windows) = snapshot.get("windows").and_then(Value::as_object) else {
         return SnapshotReset { exhausted: false, reset_at: None };
     };
-    let family_suffix = model_id.and_then(google::family).map(|f| format!(":{f}"));
-    let filter_family = family_suffix.as_deref().is_some_and(|s| windows.keys().any(|k| k.ends_with(s)));
+    let family = model_id.and_then(google::family);
 
     let mut exhausted = false;
     let mut latest_exhausted_reset: Option<u64> = None;
@@ -112,17 +240,11 @@ pub(super) fn extract_reset_from_snapshot(
         if key == "credits_balance" || key.starts_with("credits_balance:") || key == "mcp-tools" {
             continue;
         }
-        if filter_family
-            && let Some(suffix) = family_suffix.as_deref()
-            && key.contains(':')
-            && !key.ends_with(suffix)
+        if !google::matches_family(key, family) || (snapshot["providerId"] == "github-copilot" && key == "completions")
         {
             continue;
         }
-        let Some(used) = window["usedPercent"].as_f64().filter(|n| n.is_finite()) else {
-            continue;
-        };
-        let reset = window["resetAt"].as_f64().filter(|r| r.is_finite() && *r > now as f64).map(|r| r.round() as u64);
+        let Some((used, reset)) = snapshot_window(window, now) else { continue };
         if used >= 100.0 {
             exhausted = true;
             if let Some(ts) = reset {
@@ -198,9 +320,9 @@ pub(super) async fn decide_retry(
         return keep();
     }
 
-    let now = now_ms();
+    let started = now_ms();
     let limit_name = parse_limit_name(err_body);
-    let error_reset = error_reset(err, err_body, err_message, now);
+    let error_reset = error_reset(err, err_body, err_message, started);
 
     let service = &app.provider_usage.accounts;
     let state = service.connection_state(endpoint);
@@ -229,6 +351,7 @@ pub(super) async fn decide_retry(
         };
         let mut confirmed_exhausted = is_explicit_quota;
         let mut earliest_reset: Option<u64> = None;
+        let mut active = ActiveWait::default();
 
         if let Ok(provider) = native_provider(app, endpoint, provider_id, directory).await
             && let Some(spec) = adapter_for_provider(&provider)
@@ -257,44 +380,54 @@ pub(super) async fn decide_retry(
                 // Concurrent-subagent guard: if another session already rotated this integration
                 // after our failing attempt started and the new active account is usable, retry
                 // immediately on it without falsely marking it exhausted.
-                let already_switched = {
-                    let mut inner = state.inner.lock().unwrap();
+                let reading = read_credential_quota(&app.provider_usage, &current, http, Some(model_id)).await;
+                confirmed_exhausted |= reading.outcome.state == ReadState::Exhausted;
+                let kind = FailureKind::from_error(err_type, err_message, err_body);
+                let failure = current.failure_limit(&current_scope, kind);
+                let named = matches!(failure, Limit::Chat | Limit::Premium);
+                active.observed = reading.limits_in(ReadState::Available);
+                let window_failure = named && !active.observed.contains(&failure);
+                if window_failure && is_explicit_quota {
+                    active.confirmed_windows.push(failure.clone());
+                }
+                let current_read = reading.reconcile(&state, epoch, integration_id, selected_id, &current_scope);
+                let switched_to_usable = {
+                    let inner = state.inner.lock().unwrap();
                     switched_for_step(&inner.marks)
                         && !inner.marks.has(integration_id, selected_id, &current_scope, now_ms())
+                        && (current_read.state == ReadState::Available
+                            || (current_read.state == ReadState::Unknown && spec.reactive))
                 };
-                let current_read = read_credential_quota(&app.provider_usage, &current, http, Some(model_id)).await;
-                if already_switched {
-                    match current_read.state {
-                        ReadState::Available => {
-                            state.inner.lock().unwrap().marks.clear(integration_id, selected_id, &current_scope);
-                            return rotated_retry();
-                        }
-                        ReadState::Unknown if spec.reactive => {
-                            return rotated_retry();
-                        }
-                        _ => {}
-                    }
+                if switched_to_usable {
+                    return rotated_retry();
                 }
 
-                if current_read.state == ReadState::Exhausted {
-                    confirmed_exhausted = true;
-                    merge_earliest(&mut earliest_reset, current_read.reset_at, now_ms());
-                } else if current_read.state == ReadState::Available && !is_explicit_quota {
-                    state.inner.lock().unwrap().marks.clear(integration_id, selected_id, &current_scope);
+                if current_read.state == ReadState::Available && !is_explicit_quota && !window_failure {
                     return keep();
                 }
 
+                active.reset = current_read.reset_at;
                 {
                     let mut inner = state.inner.lock().unwrap();
                     if epoch == inner.epoch && inner.manual == 0 && !switched_for_step(&inner.marks) {
-                        inner.marks.mark_until(
-                            integration_id,
-                            selected_id,
-                            &current_scope,
-                            current_read.reset_at.or(error_reset),
-                            limit_name.as_deref(),
-                            now_ms(),
-                        );
+                        let now = now_ms();
+                        let scoped = matches!(integration_id, "anthropic" | "github-copilot");
+                        if !named || window_failure {
+                            inner.marks.mark_failure(
+                                integration_id,
+                                selected_id,
+                                failure,
+                                if scoped { error_reset } else { current_read.reset_at.or(error_reset) },
+                                limit_name.as_deref(),
+                                now,
+                            );
+                        }
+                        if scoped {
+                            active.collect(&inner.marks, integration_id, selected_id, &current_scope, now);
+                            confirmed_exhausted |= !active.confirmed_windows.is_empty();
+                        } else {
+                            active.fallback = error_reset;
+                        }
                     }
                 }
 
@@ -322,16 +455,15 @@ pub(super) async fn decide_retry(
                         };
                         let Some(cred) = build_credential(spec, entry, now_ms()) else { continue };
                         let candidate_scope = cred.quota_scope(Some(model_id));
-                        let read = read_credential_quota(&app.provider_usage, &cred, http, Some(model_id)).await;
+                        let read = read_credential_quota(&app.provider_usage, &cred, http, Some(model_id))
+                            .await
+                            .reconcile(&state, epoch, integration_id, candidate_id, &candidate_scope);
                         if read.state == ReadState::Exhausted {
-                            merge_earliest(&mut earliest_reset, read.reset_at, now_ms());
+                            earliest_reset = earliest(started, earliest_reset, read.reset_at);
                             continue;
                         }
                         let acceptable = match read.state {
-                            ReadState::Available => {
-                                state.inner.lock().unwrap().marks.clear(integration_id, candidate_id, &candidate_scope);
-                                true
-                            }
+                            ReadState::Available => true,
                             ReadState::Unknown if spec.reactive => !state.inner.lock().unwrap().marks.has(
                                 integration_id,
                                 candidate_id,
@@ -442,8 +574,8 @@ pub(super) async fn decide_retry(
 
         // Universal Usage lookup: works for EVERY provider that exposes a Usage reading, including
         // third-party plugins such as `agy-agent` (`provider-usage.<id>/read`).
-        if earliest_reset.is_none()
-            && let Some(snapshot) = super::read_snapshot_for_session(
+        let snapshot = if active.needs_usage(earliest_reset) {
+            super::read_snapshot_for_session(
                 app,
                 endpoint,
                 session_id,
@@ -453,38 +585,40 @@ pub(super) async fn decide_retry(
                 Instant::now() + USAGE_SNAPSHOT_TIMEOUT,
             )
             .await
-        {
-            let extracted = extract_reset_from_snapshot(&snapshot, Some(model_id), confirmed_exhausted, now_ms());
-            if extracted.exhausted {
-                confirmed_exhausted = true;
-            }
-            merge_earliest(&mut earliest_reset, extracted.reset_at, now_ms());
-        }
-
-        let now = now_ms();
-        if earliest_reset.is_none() {
-            merge_earliest(&mut earliest_reset, error_reset, now);
-        }
-        if !confirmed_exhausted && earliest_reset.is_none_or(|ts| ts.saturating_sub(now) < SHORT_WAIT_THRESHOLD_MS) {
-            return keep();
-        }
-
-        // Native OpenCode retry timer: wait directly until the binding quota window resets,
-        // keeping the turn (and any subagent / tool loop) intact without injecting a fake prompt.
-        if let Some(reset_at) = earliest_reset.filter(|&ts| ts > now) {
-            let remaining = reset_at.saturating_sub(now);
-            if remaining <= MAX_RETRY_WAIT_MS {
-                let margin = if remaining < SHORT_WAIT_THRESHOLD_MS {
-                    SHORT_RETRY_BUFFER_MS
-                } else {
-                    RESET_RETRY_MARGIN_MS + wake_stagger_ms(session_id)
-                };
-                return retry_after(remaining.saturating_add(margin));
-            }
-        }
-
-        stop()
+        } else {
+            None
+        };
+        // Validate against the same cutoff throughout the lookup. A reset crossed
+        // during I/O is due now; only the final delay uses the completion time.
+        let resolved = active.resolve(snapshot, model_id, confirmed_exhausted, started);
+        schedule_retry(session_id, confirmed_exhausted, earliest_reset, resolved, error_reset, started, now_ms())
     };
 
     tokio::time::timeout(service.preflight_timeout, work).await.unwrap_or_else(|_| keep())
+}
+
+pub(super) fn schedule_retry(
+    session_id: &str,
+    confirmed: bool,
+    candidate: Option<u64>,
+    active: SnapshotReset,
+    error_reset: Option<u64>,
+    started: u64,
+    now: u64,
+) -> Value {
+    let remaining = earliest(started, candidate, active.reset_at)
+        .or_else(|| error_reset.filter(|&ts| ts > started))
+        .map(|ts| ts.saturating_sub(now));
+    if !confirmed && !active.exhausted && remaining.is_none_or(|ms| ms < SHORT_WAIT_THRESHOLD_MS) {
+        return keep();
+    }
+
+    // Native OpenCode retry timer: keep the live turn and tool loop intact.
+    let Some(remaining) = remaining.filter(|&ms| ms <= MAX_RETRY_WAIT_MS) else { return stop() };
+    let margin = if remaining < SHORT_WAIT_THRESHOLD_MS {
+        SHORT_RETRY_BUFFER_MS
+    } else {
+        RESET_RETRY_MARGIN_MS + wake_stagger_ms(session_id)
+    };
+    retry_after(remaining + margin)
 }

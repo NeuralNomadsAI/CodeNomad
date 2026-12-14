@@ -62,21 +62,23 @@ pub(super) fn quota_scope(method_id: Option<&str>, model_id: Option<&str>) -> St
     }
 }
 
+pub(super) fn matches_family(key: &str, family: Option<&str>) -> bool {
+    match key.rsplit_once(':') {
+        Some((_, scope @ ("Gemini" | "Claude/GPT"))) => family.is_none_or(|f| f == scope),
+        _ => true,
+    }
+}
+
 pub(super) fn select_windows(usage: &Usage, method_id: Option<&str>, model_id: Option<&str>) -> Fields {
     match method_id {
         Some("antigravity") => {
-            if let Some(fam) = model_id.and_then(family) {
-                let suffix = format!(":{fam}");
-                if usage.windows.keys().any(|key| key.ends_with(&suffix)) {
-                    return usage
-                        .windows
-                        .iter()
-                        .filter(|(key, _)| key.ends_with(&suffix) || !key.contains(':'))
-                        .map(|(key, val)| (key.clone(), val.clone()))
-                        .collect();
-                }
-            }
-            usage.windows.clone()
+            let family = model_id.and_then(family);
+            usage
+                .windows
+                .iter()
+                .filter(|(key, _)| matches_family(key, family))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
         }
         Some("gemini-cli") => {
             let Some(canonical) = model_id.and_then(model) else {

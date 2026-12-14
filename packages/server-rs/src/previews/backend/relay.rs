@@ -21,7 +21,7 @@ use super::{
         auth_status, control_request, settle_reused_connection, transport_failure, verified_destination, verify_forward,
     },
 };
-use crate::{Shared, auth::Principal};
+use crate::{Shared, auth::Principal, settings::RECENT_FOLDERS_REVISION};
 
 const AUTHORITY_QUERY: &str = "__codenomad_authority";
 const LIVE_VOICE: &str = "/api/speech/conversation/live";
@@ -197,6 +197,71 @@ fn panel_scripts_saved_relay_allows_exact_surface() {
     ] {
         assert!(!allowed(&method, path), "{method} {path} should be rejected");
     }
+}
+
+fn after_id<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    let (id, rest) = path.strip_prefix(prefix)?.split_once('/')?;
+    (!id.is_empty()).then_some(rest)
+}
+
+pub(super) fn relay_request(
+    client: &reqwest::Client,
+    method: &Method,
+    target: reqwest::Url,
+    server: &str,
+    headers: &HeaderMap,
+    projected: bool,
+) -> reqwest::RequestBuilder {
+    use crate::sessions::history::{OUTLINE_TOOLS_HEADER, wants_outline_tools};
+
+    const CALENDAR_MISSION: &str = "x-codenomad-calendar-mission";
+    let route = after_id(target.path(), "/api/workspaces/");
+    let outline = method == Method::POST && route == Some("session-history/outline") && wants_outline_tools(headers);
+    let calendar = method == Method::GET && route == Some("missions/calendars");
+    let recent_patch = method == Method::PATCH && target.path() == UI_STATE;
+    let mut request = client.request(method.clone(), target).header(EXPECTED_SERVER, server);
+    if recent_patch {
+        for value in headers.get_all(RECENT_FOLDERS_REVISION) {
+            request = request.header(RECENT_FOLDERS_REVISION, value);
+        }
+    }
+    if outline {
+        request = request.header(OUTLINE_TOOLS_HEADER, "1");
+    }
+    if calendar && let Some(value) = headers.get(CALENDAR_MISSION) {
+        request = request.header(CALENDAR_MISSION, value);
+    }
+    for name in [
+        "accept",
+        "accept-language",
+        "content-type",
+        "range",
+        "if-match",
+        "if-none-match",
+        "if-modified-since",
+        "last-event-id",
+        "x-codenomad-client-id",
+        "x-codenomad-location",
+        "x-codenomad-media",
+        "x-codenomad-history-placement",
+        "x-codenomad-session-placement",
+        "x-codenomad-session-directory",
+        "x-codenomad-user-files",
+        "x-codenomad-window-filter",
+        "x-codenomad-pending-reconciliation",
+        "x-codenomad-human-answer",
+        "x-codenomad-preview-channel",
+        "x-opencode-directory",
+        "x-opencode-workspace",
+    ] {
+        if projected && matches!(name, "range" | "if-none-match" | "if-modified-since") {
+            continue;
+        }
+        if let Some(value) = headers.get(name) {
+            request = request.header(name, value);
+        }
+    }
+    request
 }
 
 pub(super) async fn business(
@@ -382,39 +447,8 @@ pub(super) async fn business(
         if (instructions_mutation || memory_config_write) && !super::explicitly_enabled(&app) {
             return Ok(None);
         }
-        let mut request = client.request(method.clone(), target).header(EXPECTED_SERVER, &g.server);
-        for name in [
-            "accept",
-            "accept-language",
-            "content-type",
-            "range",
-            "if-match",
-            "if-none-match",
-            "if-modified-since",
-            "last-event-id",
-            "x-codenomad-client-id",
-            "x-codenomad-location",
-            "x-codenomad-media",
-            "x-codenomad-history-placement",
-            "x-codenomad-session-placement",
-            "x-codenomad-session-directory",
-            "x-codenomad-user-files",
-            "x-codenomad-window-filter",
-            "x-codenomad-pending-reconciliation",
-            "x-codenomad-human-answer",
-            "x-codenomad-preview-channel",
-            "x-opencode-directory",
-            "x-opencode-workspace",
-        ] {
-            if (project_instructions || project_config)
-                && matches!(name, "range" | "if-none-match" | "if-modified-since")
-            {
-                continue;
-            }
-            if let Some(value) = parts.headers.get(name) {
-                request = request.header(name, value);
-            }
-        }
+        let mut request =
+            relay_request(&client, &method, target, &g.server, &parts.headers, project_instructions || project_config);
         if let Some(cookie) = g.cookie.lock().unwrap().clone() {
             request = request.header(header::COOKIE, cookie);
         }
@@ -445,6 +479,20 @@ pub(super) async fn business(
     };
     let status = response.status();
     let mut headers = HeaderMap::new();
+    if method == Method::GET && path == UI_STATE {
+        for value in response.headers().get_all(RECENT_FOLDERS_REVISION) {
+            headers.append(RECENT_FOLDERS_REVISION, value.clone());
+        }
+    }
+    if method == Method::GET
+        && after_id(&path, "/api/workspaces/").and_then(|route| after_id(route, "worktrees/")) == Some("git-status")
+    {
+        for name in ["x-codenomad-git-status-truncated", "x-codenomad-git-status-limit"] {
+            if let Some(value) = response.headers().get(name) {
+                headers.insert(name, value.clone());
+            }
+        }
+    }
     for name in [
         "content-type",
         "content-encoding",
@@ -570,7 +618,7 @@ pub(super) async fn browse(State(app): State<Shared>, Path(id): Path<String>, re
     }
     let Some(dest) = saved_origin(&app, &id) else { return refused() };
     let lane = app.previews.owners.lane(&id);
-    let Some(admitted) = lane.admit(&dest) else { return refused() };
+    let Some(admitted) = lane.admit(Some(&dest)) else { return refused() };
     let action = async {
         let body = axum::body::to_bytes(req.into_body(), 24 * 1024).await.ok()?;
         let body: Browse = serde_json::from_slice(&body).ok()?;

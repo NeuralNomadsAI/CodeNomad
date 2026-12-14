@@ -16,6 +16,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{App, auth, files, meta, opencode, settings};
 
+#[path = "service_regression_tests.rs"]
+mod regression_daemon;
+
 fn scratch(name: &str) -> PathBuf {
     let dir = crate::shared::test_dir(name);
     fs::create_dir_all(dir.join("state")).unwrap();

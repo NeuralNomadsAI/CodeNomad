@@ -26,6 +26,11 @@ const DRAIN: Duration = Duration::from_secs(30);
 
 /// `normalizeDirectory` (host paths; WSL is not ported).
 pub fn normalize(directory: &str) -> String {
+    // Spaces and backslashes are part of POSIX names, including the final component.
+    if cfg!(unix) && directory.starts_with('/') {
+        let path = directory.trim_end_matches('/');
+        return if path.is_empty() { "/".into() } else { path.to_owned() };
+    }
     let n = directory.trim().replace('\\', "/");
     let n = n.trim_end_matches('/');
     let n = if n.is_empty() { "/" } else { n };
@@ -268,6 +273,8 @@ mod tests {
     fn normalizes_like_the_reference() {
         assert_eq!(normalize(" C:\\Repo\\A\\ "), "c:/repo/a");
         assert_eq!(normalize("/srv/Repo/"), "/srv/Repo");
+        #[cfg(unix)]
+        assert_eq!(normalize("/srv/repo\\ /"), "/srv/repo\\ ");
         assert!(
             overlap("c:/repo", "c:/repo/sub")
                 && overlap("c:/repo/sub", "c:/repo")

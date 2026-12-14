@@ -1,4 +1,5 @@
 mod reconnect;
+mod regression_events;
 mod routing;
 
 use std::{

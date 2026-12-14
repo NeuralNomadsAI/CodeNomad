@@ -1,6 +1,6 @@
 use super::{
     State as UsageState,
-    quota_marks::{QuotaFailure, parse_quota_failure, quota_mark_ttl},
+    quota_marks::{FailureKind, QuotaFailure, parse_quota_failure, quota_mark_ttl},
     selection::{
         ReadState, adapter, adapter_for_provider, before_send, build_credential, definite_rejection,
         parse_codex_selection_quota, quota_state,
@@ -565,6 +565,76 @@ async fn absence_returns_unsupported_and_builtin_providers_never_dispatch_the_pl
 }
 
 #[tokio::test]
+async fn audit_prefs_auto_select_needs_two_usable_connections() {
+    let _git = crate::git::test_git_serial().await;
+    let h = setup_harness(
+        "openai",
+        "openai",
+        vec![codex_entry("one", true, "default"), codex_entry("two", false, "other")],
+    )
+    .await;
+    h.state.lock().unwrap().needs_auth.insert("two".into());
+    let uri = format!("/api/workspaces/{}/provider-accounts/openai", h.workspace_id);
+    let (status, _, _) = send_route(
+        h.app.clone(),
+        h.principal.clone(),
+        Method::PUT,
+        &uri,
+        Some(json!({"directory": h.directory, "enabled": true})),
+    )
+    .await;
+    assert_eq!(status, Status::CONFLICT);
+}
+
+#[tokio::test]
+async fn audit_prefs_copilot_completions_alone_cannot_qualify_a_premium_candidate() {
+    let h = setup_harness("github-copilot", "github-copilot", vec![]).await;
+    let entry = json!({"integrationID":"github-copilot", "id":"two", "value":{"type":"oauth","access":"two"}});
+    let candidate = build_credential(adapter("github-copilot").unwrap(), &entry, crate::shared::now_ms()).unwrap();
+    let usage = &h.app.provider_usage;
+    for (pool, eligible) in [("premium_interactions", true), ("completions", false), ("chat", false)] {
+        let payload = json!({"quota_snapshots":{(pool):{"entitlement":100,"percent_remaining":80}}});
+        h.state.lock().unwrap().quota_responses.insert("token two".into(), (200, payload));
+        let read = super::selection::read_credential_quota(usage, &candidate, usage.http(), Some("gpt-5")).await;
+        assert_eq!(read.outcome.state == ReadState::Available, eligible, "{pool}");
+    }
+}
+
+#[tokio::test]
+async fn audit_prefs_claude_rotation_observes_the_selected_models_weekly_limit() {
+    let h = setup_harness("anthropic", "anthropic", vec![]).await;
+    let entry = json!({"integrationID":"anthropic", "id":"one", "value":{"type":"oauth","access":"one"}});
+    let account = build_credential(adapter("anthropic").unwrap(), &entry, crate::shared::now_ms()).unwrap();
+    let limits = json!([
+        {"kind":"session","percent":20},
+        {"kind":"weekly_scoped","percent":100,"scope":{"model":{"display_name":"Claude Sonnet"}}}
+    ]);
+    h.state.lock().unwrap().quota_responses.insert("one".into(), (200, json!({"limits":limits})));
+    let usage = &h.app.provider_usage;
+    let read = async |model: &'static str| {
+        super::selection::read_credential_quota(usage, &account, usage.http(), Some(model)).await.outcome.state
+    };
+    assert_eq!(read("claude-opus-4").await, ReadState::Available);
+    assert_eq!(read("claude-sonnet-4").await, ReadState::Exhausted);
+}
+
+#[tokio::test]
+async fn audit_prefs_zai_full_token_limit_survives_same_duration_credit_limit() {
+    let id = "zai-coding-plan";
+    let h = setup_harness(id, id, vec![]).await;
+    let entry = go_key_entry(id, "one", true);
+    let account = build_credential(adapter(id).unwrap(), &entry, crate::shared::now_ms()).unwrap();
+    let limits = json!([
+        {"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":100},
+        {"type":"CREDIT_LIMIT","unit":3,"number":5,"percentage":20}
+    ]);
+    h.state.lock().unwrap().quota_responses.insert("secret-one".into(), (200, json!({"data":{"limits":limits}})));
+    let usage = &h.app.provider_usage;
+    let read = super::selection::read_credential_quota(usage, &account, usage.http(), None).await;
+    assert_eq!(read.outcome.state, ReadState::Exhausted);
+}
+
+#[tokio::test]
 async fn provider_accounts_get_and_put_enforce_ownership_policy_fence_and_redaction() {
     let _git = crate::git::test_git_serial().await;
     let h = setup_harness(
@@ -886,6 +956,7 @@ async fn reactive_go_rotation_respects_marks_definite_4xx_and_console_scope() {
     let failure = QuotaFailure {
         session_id: "ses_go".into(),
         failed_at: started + 5.0,
+        kind: FailureKind::Quota,
         limit_name: Some("5 hour".into()),
         reset_at: None,
         watermark: None,
@@ -911,6 +982,7 @@ async fn reactive_go_rotation_respects_marks_definite_4xx_and_console_scope() {
     let failure_before_manual = QuotaFailure {
         session_id: "ses_go".into(),
         failed_at: started2 + 1.0,
+        kind: FailureKind::Quota,
         limit_name: Some("5 hour".into()),
         reset_at: None,
         watermark: None,
@@ -924,6 +996,7 @@ async fn reactive_go_rotation_respects_marks_definite_4xx_and_console_scope() {
     let failure2 = QuotaFailure {
         session_id: "ses_go".into(),
         failed_at: crate::shared::now_ms() as f64,
+        kind: FailureKind::Quota,
         limit_name: Some("weekly".into()),
         reset_at: None,
         watermark: None,

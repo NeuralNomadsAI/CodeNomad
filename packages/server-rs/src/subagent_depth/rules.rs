@@ -100,8 +100,9 @@ pub fn inherited(entries: &[Value], target: &str, directory: &str) -> R<J> {
     }
     Ok(J::Obj(vec![]))
 }
-/// `editMissionExperimental(document, "subagent_depth", value, inherited)` for the project scope.
-pub fn edit_depth(d: &Document, value: Option<f64>, inherited: &J) -> R<Text> {
+
+/// OpenCode replaces `experimental` as a whole, including on a depth-only edit.
+pub fn edit_depth(d: &Document, value: Option<f64>, inherited: &J, exposed: Option<bool>) -> R<Text> {
     let local = read_mission(d)?;
     let mut current = d.clone();
     let apply = |current: &mut Document, field: &str, next: Option<J>| -> R<()> {
@@ -109,11 +110,39 @@ pub fn edit_depth(d: &Document, value: Option<f64>, inherited: &J) -> R<Text> {
         current.text = if current.bom { updated[1..].to_vec() } else { updated };
         Ok(())
     };
-    if automation(&local).is_none() && automation(inherited) == Some(true) {
-        let block = doc::read(d, &["experimental"])?;
-        if value.is_some() || block.is_some_and(|b| b.keys().iter().any(|k| k != "subagent_depth")) {
-            apply(&mut current, "automations", Some(J::Bool(true)))?;
+    let block = doc::read(d, &["experimental"])?;
+    if value.is_some()
+        && block.is_none()
+        && exposed == Some(true)
+        && inherited.get("media_blob") == Some(&J::Bool(true))
+    {
+        apply(&mut current, "media_blob", Some(J::Bool(true)))?;
+        doc::mark_inherited(&mut current, "media_blob")?;
+    }
+    let inherit_automations = automation(inherited) == Some(true);
+    if inherit_automations
+        && automation(&local).is_none()
+        && (value.is_some() || block.is_some_and(|b| b.keys().iter().any(|k| k != "subagent_depth")))
+    {
+        apply(&mut current, "automations", Some(J::Bool(true)))?;
+        if value.is_some() && inherited.get("subagent_depth").is_some() {
+            doc::mark_inherited(&mut current, "automations")?;
         }
+    } else if value.is_none()
+        && let Some(stripped) = doc::remove_inherited(d, "automations")?
+    {
+        if let Some(cleaned) = without_redundant(&stripped, exposed, Some("subagent_depth"))? {
+            return Ok(cleaned);
+        }
+        if !inherit_automations {
+            current = stripped;
+        }
+    }
+    if value.is_none()
+        && exposed == Some(false)
+        && let Some(stripped) = doc::remove_inherited(&current, "media_blob")?
+    {
+        current = stripped;
     }
     apply(&mut current, "subagent_depth", value.map(J::Num))?;
     Ok(doc::remove_empty_object(&current, &["experimental"], &doc::no_properties)?
@@ -121,6 +150,8 @@ pub fn edit_depth(d: &Document, value: Option<f64>, inherited: &J) -> R<Text> {
 }
 /// `withoutRedundantExperimental`.
 pub fn without_redundant(d: &Document, inherited: Option<bool>, removing: Option<&str>) -> R<Option<Text>> {
+    let stripped = if inherited.is_some() { doc::remove_inherited(d, "media_blob")? } else { None };
+    let d = stripped.as_ref().unwrap_or(d);
     doc::remove_empty_object(d, &["experimental"], &|value| {
         let properties: Vec<String> = value.keys().into_iter().filter(|k| Some(k.as_str()) != removing).collect();
         properties.is_empty()

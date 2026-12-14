@@ -270,6 +270,8 @@ async fn hosts_binding_install_host_attach_and_detach_enforce_security_and_seria
     {
         let mut m = h.mock.lock().unwrap();
         m.metadata_writes.clear();
+        m.sessions.get_mut("ses_1").unwrap().metadata[INTEGRATION_ATTACHMENT_METADATA_KEY] =
+            json!({"integration": "fixture", "label": "Previous", "attachedAt": 123});
         m.hang_rpc = Some(("attachHost".into(), entered.clone(), release.clone()));
     }
     let timed_out = attachments::attach_with_timeout(
@@ -617,6 +619,27 @@ async fn session_moved_or_deleted_mid_flow_aborts_before_next_pre_verified_rpc_o
         let called: Vec<&str> = m.rpc_calls.iter().map(|(_, method, _)| method.as_str()).collect();
         assert_eq!(called, vec!["detachHost"]);
         assert!(m.metadata_writes.is_empty(), "detach must abort before PATCH when session moved or deleted");
+    }
+}
+
+#[tokio::test]
+async fn audit_prefs_detach_preserves_another_integrations_hint() {
+    let h = Harness::new().await;
+    h.seed_loaded_fixture().await;
+    let hint = json!({"integration": "other", "label": "Other document", "attachedAt": 123});
+    h.mock.lock().unwrap().sessions.get_mut("ses_1").unwrap().metadata[INTEGRATION_ATTACHMENT_METADATA_KEY] =
+        hint.clone();
+    for outcome in ["none", "detached"] {
+        h.mock.lock().unwrap().rpc_outputs.insert(
+            ("neuralnomads.fixture".into(), "detachHost".into()),
+            (Status::OK, json!({"output": {"outcome": outcome}})),
+        );
+        let reply =
+            attachments::detach(&h.app, &h.ws_id.to_string(), "fixture", &h.dir(), "ses_1", None).await.unwrap();
+        assert_eq!(reply.outcome, outcome);
+        let mock = h.mock.lock().unwrap();
+        assert_eq!(mock.sessions["ses_1"].metadata[INTEGRATION_ATTACHMENT_METADATA_KEY], hint);
+        assert!(mock.metadata_writes.is_empty());
     }
 }
 

@@ -44,6 +44,7 @@ impl Drop for TempDir {
 
 #[derive(Default)]
 struct NativeMock {
+    on_location: Option<Box<dyn FnOnce() + Send>>,
     sessions: Vec<Value>,
     /// Extra sessions returned only by `parentID=` queries, simulating a descendant whose
     /// `time_updated` shifted across global pagination boundaries.
@@ -68,6 +69,9 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
     let query = req.uri().query().unwrap_or_default().to_owned();
 
     if method == Method::GET && path == "/api/location" {
+        if let Some(hook) = mock.lock().unwrap().on_location.take() {
+            hook();
+        }
         let dir = reqwest::Url::parse(&format!("http://127.0.0.1/?{query}"))
             .ok()
             .and_then(|u| u.query_pairs().find(|(k, _)| k == "location[directory]").map(|(_, v)| v.into_owned()))
@@ -143,6 +147,9 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         if sid == "ses_already_gone" {
             return (Status::NOT_FOUND, Json(json!({ "_tag": "SessionNotFoundError", "sessionID": sid })))
                 .into_response();
+        }
+        if sid == "ses_unconfirmed" {
+            return Status::NOT_FOUND.into_response();
         }
         return Status::NO_CONTENT.into_response();
     }
@@ -797,6 +804,66 @@ async fn discard_enforces_only_if_empty_atomicity_guards_null_body_and_failed_re
     assert_eq!(failed.status(), Status::INTERNAL_SERVER_ERROR);
     assert_eq!(failed.json::<Value>().await.unwrap()["error"], "temporary_not_found");
     assert!(h.app.workspace(quiet_id).is_err());
+}
+
+#[tokio::test]
+async fn projects_open_rechecks_directory_after_location_read() {
+    let h = Harness::new(true).await;
+    let path = h.root.join("project");
+    fs::create_dir(&path).unwrap();
+    let changed = path.clone();
+    h.mock.lock().unwrap().on_location = Some(Box::new(move || {
+        fs::remove_dir(&changed).unwrap();
+        fs::write(&changed, "regular file").unwrap();
+    }));
+    let res = h.client.post(format!("{}/api/workspaces", h.base)).json(&json!({"path":path})).send().await.unwrap();
+    assert!(path.is_file());
+    assert_eq!(res.status(), Status::BAD_REQUEST);
+    assert!(h.app.inner.lock().unwrap().workspaces.is_empty());
+}
+
+#[tokio::test]
+async fn projects_discard_keeps_folder_on_unconfirmed_native_delete() {
+    let h = Harness::new(true).await;
+    let res = h.client.post(format!("{}/api/workspaces/temporary", h.base)).send().await.unwrap();
+    let folder = res.json::<Value>().await.unwrap()["path"].as_str().unwrap().to_owned();
+    let ws = h.open_workspace(&folder, None).await;
+    let id = ws["id"].as_str().unwrap();
+    h.mock.lock().unwrap().sessions = vec![json!({"id":"ses_unconfirmed","location":{"directory":folder}})];
+    let res = h.client.post(format!("{}/api/workspaces/{id}/discard", h.base)).send().await.unwrap();
+    assert_eq!(h.mock.lock().unwrap().removed, ["ses_unconfirmed"]);
+    assert_eq!(res.status(), Status::BAD_GATEWAY);
+    assert!(Path::new(&folder).is_dir());
+    assert!(h.app.workspace(id).is_ok());
+    assert!(h.app.temporary_workspaces.as_ref().unwrap().has(Path::new(&folder)));
+}
+
+#[tokio::test]
+async fn projects_failed_registration_reclaims_empty_allocation() {
+    let h = Harness::new(true).await;
+    let reg = h.app.temporary_workspaces.as_ref().unwrap();
+    fs::create_dir(h._dir.0.join("config/temporary-workspaces.json")).unwrap();
+    let res = h.client.post(format!("{}/api/workspaces/temporary", h.base)).send().await.unwrap();
+    assert_eq!(res.status(), Status::INTERNAL_SERVER_ERROR);
+    assert!(reg.list().is_empty());
+    assert!(fs::read_dir(reg.root()).unwrap().next().is_none(), "failed create leaked an unregistered folder");
+}
+
+#[tokio::test]
+async fn projects_reopened_replacement_is_not_temporary() {
+    let h = Harness::new(true).await;
+    let res = h.client.post(format!("{}/api/workspaces/temporary", h.base)).send().await.unwrap();
+    let folder = res.json::<Value>().await.unwrap()["path"].as_str().unwrap().to_owned();
+    fs::rename(&folder, h._dir.0.join("original")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    let ws = h.open_workspace(&folder, None).await;
+    assert_ne!(ws["temporary"], true, "only the original folder was allocated by CodeNomad");
+    assert_eq!(list(State(h.app.clone())).await.0["folders"], json!([]));
+    let sub = h.app.events.subscribe();
+    let created = h.client.post(format!("{}/api/workspaces/temporary", h.base)).send().await.unwrap();
+    let next = created.json::<Value>().await.unwrap();
+    let events = h.drain_events(&sub);
+    assert!(events.iter().any(|e| e["type"] == "workspace.temporaryChanged" && e["folders"] == json!([next["path"]])));
 }
 
 #[tokio::test]

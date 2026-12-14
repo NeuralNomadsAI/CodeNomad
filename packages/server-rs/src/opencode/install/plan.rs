@@ -77,11 +77,28 @@ fn incomplete_shim(command: &str, user: &Prefix) -> bool {
         && std::fs::read(command).is_ok_and(|t| layout::cmd_shim_matches(&t))
 }
 
+fn command_path(prefix: &Prefix, name: &str) -> PathBuf {
+    prefix.commands().join(if cfg!(windows) { format!("{name}.cmd") } else { name.to_owned() })
+}
+
+/// Check each publication target independently, including dangling links.
+pub(super) fn occupied_command(prefix: &Prefix, name: &str) -> Option<String> {
+    let path = command_path(prefix, name);
+    if path.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return None;
+    }
+    #[cfg(unix)]
+    if !prefix.binary().exists() && path.read_link().is_ok_and(|target| target == Path::new(layout::LINK_TARGET)) {
+        return None;
+    }
+    let command = path.to_string_lossy().into_owned();
+    (!launcher(&command, prefix) && !incomplete_shim(&command, prefix)).then_some(command)
+}
+
 /// `npmCommand`: the user prefix's own `opencode2`/`opencode` launcher.
 pub fn npm_command(prefix: &Prefix) -> Option<String> {
     ["opencode2", "opencode"].iter().find_map(|name| {
-        let command = prefix.commands().join(if cfg!(windows) { format!("{name}.cmd") } else { name.to_string() });
-        let command = command.to_string_lossy().into_owned();
+        let command = command_path(prefix, name).to_string_lossy().into_owned();
         launcher(&command, prefix).then_some(command)
     })
 }
@@ -231,6 +248,24 @@ fn winget(command: &str) -> Option<Option<String>> {
 
 /// `sharedInstallationPlan`.
 pub async fn plan(force: bool) -> Plan {
+    let mut plan = select_prefix(force).await;
+    let Some(prefix) = &plan.prefix else { return plan };
+    for name in ["opencode2", "opencode"] {
+        let Some(command) = occupied_command(prefix, name) else { continue };
+        if let Some(legacy) = legacy::legacy_npm_installation(&command, prefix) {
+            plan.legacy = Some(legacy);
+            continue;
+        }
+        if let Some(foreign) = &mut plan.foreign {
+            foreign.blocked = Some(("occupied", command));
+        }
+        plan.prefix = None;
+        break;
+    }
+    plan
+}
+
+async fn select_prefix(force: bool) -> Plan {
     let Some(user) = user_prefix().filter(|u| !launch::retired(&u.root.to_string_lossy())) else {
         return Plan::default();
     };

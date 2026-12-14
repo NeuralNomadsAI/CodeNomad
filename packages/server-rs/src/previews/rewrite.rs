@@ -1,7 +1,7 @@
 //! Bounded preview document rewriting and the reference's runtime bridge.
 use std::sync::LazyLock;
 
-use regex::{Captures, Regex};
+use regex::Regex;
 use serde_json::Value;
 
 const LIMIT: usize = 16 * 1024 * 1024;
@@ -213,94 +213,175 @@ impl Rewrite<'_> {
             _ => v,
         })
     }
-    fn css(&mut self, text: &str) -> Result<String, TooLarge> {
-        static URL: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r#"(?i)url\((\s*)(?:"(/[^"')]+)"|'(/[^"')]+)'|(/[^"')]+))(\s*)\)"#).unwrap());
-        replace(text, &URL, |c| {
-            let (url, quote) = if let Some(s) = c.get(2) {
-                (s.as_str(), "\"")
-            } else if let Some(s) = c.get(3) {
-                (s.as_str(), "'")
-            } else {
-                (&c[4], "")
-            };
-            if !root(url) {
-                return Ok(c[0].to_owned());
+    fn css(&mut self, text: &str, attribute: bool) -> Result<String, TooLarge> {
+        static QUOTE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"&(?:(quot|QUOT|#0*34|#[xX]0*22)|apos|#0*39|#[xX]0*27);").unwrap());
+        static URL: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(concat!(
+                r#"(?is)/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|"#,
+                r#"(?:\burl\(\s*|@import\s*)(?:"(/[^"]*)"|'(/[^']*)')|\burl\(\s*(/[^"')\s]*)"#,
+            ))
+            .unwrap()
+        });
+        // HTML decodes attribute quotes before CSS parsing. Insert into the original spelling.
+        let css = if attribute && text.contains('&') {
+            QUOTE.replace_all(text, |c: &regex::Captures<'_>| if c.get(1).is_some() { "\"" } else { "'" })
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
+        let mut quotes = QUOTE.find_iter(text).peekable();
+        let mut extra = 0;
+        let mut out = String::with_capacity(text.len());
+        let mut start = 0;
+        for c in URL.captures_iter(&css) {
+            let Some(url) = c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)) else { continue };
+            if !root(url.as_str()) {
+                continue;
             }
             self.grow(self.base.len())?;
-            Ok(format!("url({}{quote}{}{url}{quote}{})", &c[1], self.base, &c[5]))
-        })
-    }
-    fn html(&mut self, text: &str, origin: &str) -> Result<String, TooLarge> {
-        static ATTR: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r#"(?i)\b(src|href|action|poster|data|srcset)=(?:"([^"]*)"|'([^']*)')"#).unwrap()
-        });
-        static SCRIPTS: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"(?is)(<script\b([^>]*)>)(.*?)(</script>)").unwrap());
-        static HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<head(?:\s[^>]*)?>").unwrap());
-        static INLINE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r#"(?i)\btype\s*=\s*(?:"(module|importmap)"|'(module|importmap)')"#).unwrap());
-        let text = replace(text, &ATTR, |c| {
-            let (value, quote) = c.get(2).map_or_else(|| (&c[3], "'"), |s| (s.as_str(), "\""));
-            let attr = &c[1];
-            if attr.eq_ignore_ascii_case("srcset") {
-                let parts = value
-                    .split(',')
-                    .map(|entry| {
-                        let trimmed = entry.trim_start_matches(crate::shared::js_space);
-                        if !root(trimmed) {
-                            return Ok(entry.to_owned());
-                        }
-                        self.grow(self.base.len())?;
-                        Ok(format!("{}{}{}", &entry[..entry.len() - trimmed.len()], self.base, trimmed))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(format!("srcset={quote}{}{quote}", parts.join(",")))
-            } else if root(value) {
-                self.grow(self.base.len())?;
-                Ok(format!("{attr}={quote}{}{value}{quote}", self.base))
-            } else {
-                Ok(c[0].to_owned())
+            if css.len() != text.len() {
+                while let Some(entity) = quotes.next_if(|m| m.start() < url.start() + extra) {
+                    extra += entity.len() - 1;
+                }
             }
-        })?;
-        let text = self.css(&text)?;
-        let mut text = replace(&text, &SCRIPTS, |c| {
-            let attr = INLINE.captures(&c[2]).and_then(|c| c.get(1).or_else(|| c.get(2)));
-            let s = match attr.map(|a| a.as_str().to_ascii_lowercase()).as_deref() {
-                Some("module") => self.module(&c[3])?,
-                Some("importmap") => self.map(&c[3])?,
-                _ => return Ok(c[0].to_owned()),
+            let at = url.start() + extra;
+            out.push_str(&text[start..at]);
+            out.push_str(self.base);
+            start = at;
+        }
+        out.push_str(&text[start..]);
+        Ok(out)
+    }
+    fn attributes(&mut self, tag: &str, out: &mut String, svg: bool) -> Result<Option<String>, TooLarge> {
+        static ATTR: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r#"\s+([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#).unwrap());
+        let mut start = 0;
+        let mut kind = None;
+        for c in ATTR.captures_iter(tag) {
+            let value = c.get(2).or_else(|| c.get(3)).or_else(|| c.get(4)).unwrap();
+            out.push_str(&tag[start..value.start()]);
+            start = value.end();
+            let value = value.as_str();
+            match c[1].to_ascii_lowercase().as_str() {
+                "type" if kind.is_none() => kind = Some(value.trim().to_ascii_lowercase()),
+                attr if attr == "style" || svg && svg_url_attribute(attr) => {
+                    out.push_str(&self.css(value, true)?);
+                    continue;
+                }
+                "srcset" => {
+                    for entry in value.split_inclusive(',') {
+                        let trimmed = entry.trim_start_matches(crate::shared::js_space);
+                        out.push_str(&entry[..entry.len() - trimmed.len()]);
+                        if root(trimmed) {
+                            self.grow(self.base.len())?;
+                            out.push_str(self.base);
+                        }
+                        out.push_str(trimmed);
+                    }
+                    continue;
+                }
+                "xlink:href" if !svg => {}
+                "src" | "href" | "xlink:href" | "action" | "poster" | "data" if root(value) => {
+                    self.grow(self.base.len())?;
+                    out.push_str(self.base);
+                }
+                _ => {}
+            }
+            out.push_str(value);
+        }
+        out.push_str(&tag[start..]);
+        Ok(kind)
+    }
+    fn html(&mut self, mut text: &str, origin: &str) -> Result<String, TooLarge> {
+        static TAG: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(concat!(
+                r"(?is)<!--.*?-->|<!doctype\s[^>]*>|(?-i:<!\[CDATA\[)|",
+                r#"<(/?[a-z][^\s/>]*)(?:[^>"']|"[^"]*"|'[^']*')*>"#,
+            ))
+            .unwrap()
+        });
+        static SCRIPT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</script\s*>").unwrap());
+        static STYLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</style\s*>").unwrap());
+        static TITLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</title\s*>").unwrap());
+        static TEXTAREA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</textarea\s*>").unwrap());
+        let mut out = String::with_capacity(text.len());
+        let mut insert = if text.starts_with('\u{feff}') { 3 } else { 0 };
+        let mut prolog = true;
+        // Nested SVGs enter foreign content; foreignObject children return to HTML.
+        let mut svg_context = Vec::new();
+        while let Some(c) = TAG.captures(text) {
+            let tag = c.get(0).unwrap();
+            out.push_str(&text[..tag.start()]);
+            text = &text[tag.end()..];
+            let Some(name) = c.get(1) else {
+                out.push_str(tag.as_str());
+                if tag.as_str() == "<![CDATA[" {
+                    let end = if svg_context.last() == Some(&true) { "]]>" } else { ">" };
+                    let len = text.find(end).map_or(text.len(), |at| at + end.len());
+                    out.push_str(&text[..len]);
+                    text = &text[len..];
+                } else if prolog && !tag.as_str().starts_with("<!--") {
+                    insert = out.len();
+                }
+                continue;
             };
-            Ok(format!("{}{s}{}", &c[1], &c[4]))
-        })?;
+            let name = name.as_str().to_ascii_lowercase();
+            if let Some(end) = name.strip_prefix('/') {
+                if matches!((end, svg_context.last().copied()), ("svg", Some(true)) | ("foreignobject", Some(false))) {
+                    svg_context.pop();
+                }
+                out.push_str(tag.as_str());
+                continue;
+            }
+            let svg = name == "svg" || svg_context.last() == Some(&true);
+            let kind = self.attributes(tag.as_str(), &mut out, svg)?;
+            if prolog {
+                if matches!(name.as_str(), "html" | "head") {
+                    insert = out.len();
+                }
+                prolog = name == "html";
+            }
+            if svg {
+                if tag.as_str().ends_with("/>") {
+                    continue;
+                }
+                if matches!(name.as_str(), "svg" | "foreignobject") {
+                    svg_context.push(name == "svg");
+                }
+            }
+            // Raw text belongs to the embedded language, even when it resembles markup.
+            let end = match name.as_str() {
+                "script" => SCRIPT.find(text),
+                "style" => STYLE.find(text),
+                "title" => TITLE.find(text),
+                "textarea" => TEXTAREA.find(text),
+                _ => continue,
+            };
+            let body = &text[..end.map_or(text.len(), |m| m.start())];
+            match (name.as_str(), kind.as_deref()) {
+                ("style", _) => out.push_str(&self.css(body, false)?),
+                ("script", Some("module")) => out.push_str(&self.module(body)?),
+                ("script", Some("importmap")) => out.push_str(&self.map(body)?),
+                _ => out.push_str(body),
+            }
+            text = &text[body.len()..];
+        }
+        out.push_str(text);
         let bridge = include_str!("runtime.html")
             .replace("__CN_PREVIEW_BASE__", self.base)
             .replace("__CN_PREVIEW_ORIGIN__", origin);
         self.grow(bridge.len())?;
-        let insert =
-            HEAD.find(&text).map(|m| m.end()).unwrap_or_else(|| if text.starts_with('\u{feff}') { 3 } else { 0 });
-        text.insert_str(insert, &bridge);
-        Ok(text)
+        out.insert_str(insert, &bridge);
+        Ok(out)
     }
 }
 fn root(url: &str) -> bool {
     url.starts_with('/') && !url.starts_with("//")
 }
-fn replace(
-    input: &str,
-    matcher: &Regex,
-    mut transform: impl FnMut(Captures<'_>) -> Result<String, TooLarge>,
-) -> Result<String, TooLarge> {
-    let mut out = String::with_capacity(input.len());
-    let mut start = 0;
-    for c in matcher.captures_iter(input) {
-        let m = c.get(0).unwrap();
-        out.push_str(&input[start..m.start()]);
-        start = m.end();
-        out.push_str(&transform(c)?);
-    }
-    out.push_str(&input[start..]);
-    Ok(out)
+
+fn svg_url_attribute(name: &str) -> bool {
+    matches!(name, "fill" | "stroke" | "filter" | "mask" | "clip-path" | "cursor" | "color-profile")
+        || matches!(name, "marker" | "marker-start" | "marker-mid" | "marker-end")
 }
 
 pub fn body(kind: Kind, mime: &str, bytes: &[u8], base: &str, origin: &str) -> Option<Vec<u8>> {
@@ -310,7 +391,7 @@ pub fn body(kind: Kind, mime: &str, bytes: &[u8], base: &str, origin: &str) -> O
     let mut loader = Rewrite { base, left: limit.checked_sub(text.encode_utf16().count())? };
     let next = match kind {
         Kind::Html => loader.html(&text, origin),
-        Kind::Css => loader.css(&text),
+        Kind::Css => loader.css(&text, false),
         Kind::Js => loader.module(&text),
     }
     .ok()?;
@@ -321,6 +402,146 @@ pub fn body(kind: Kind, mime: &str, bytes: &[u8], base: &str, origin: &str) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn preview_html(input: &str) -> String {
+        String::from_utf8(
+            body(Kind::Html, "text/html", input.as_bytes(), "/previews/token", "http://site.test").unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn implicit_head_preserves_standards_mode() {
+        let output = preview_html("<!doctype html><title>Page</title><p>Preview</p>");
+        assert!(output.starts_with("<!doctype html>"), "first bytes: {:?}", &output[..15]);
+    }
+
+    #[test]
+    fn script_values_named_like_attributes_remain_application_data() {
+        let script = r#"<script>const data="/literal"; const html=`<img src="/literal">url(/icon)`;</script>"#;
+        let output = preview_html(&format!("<head></head>{script}"));
+        assert_eq!(output.rsplit_once("</head>").unwrap().1, script);
+    }
+
+    #[test]
+    fn whitespace_around_attribute_equals_keeps_an_asset_in_the_preview() {
+        let output = preview_html(r#"<head></head><img src = "/image.png">"#);
+        assert!(output.contains("/previews/token/image.png"), "{}", output.rsplit_once("</head>").unwrap().1);
+    }
+
+    #[test]
+    fn inline_svg_prefixes_xlink_resources_but_preserves_data_attributes() {
+        let output = preview_html(concat!(
+            r#"<head></head><svg><use xlink:href="/icons.svg#star" data-href="/literal"/>"#,
+            r#"<image xlink:href='/photo.png'/></svg>"#,
+        ));
+        assert_eq!(
+            output.rsplit_once("</head>").unwrap().1,
+            concat!(
+                r#"<svg><use xlink:href="/previews/token/icons.svg#star" data-href="/literal"/>"#,
+                r#"<image xlink:href='/previews/token/photo.png'/></svg>"#,
+            )
+        );
+    }
+
+    #[test]
+    fn inline_svg_presentation_urls_stay_in_the_preview() {
+        let output = preview_html(concat!(
+            r#"<head></head><svg filter="url(/filters.svg#shadow)"><path fill="url('/paint.svg#ink') red" "#,
+            r#"stroke="url(/paint.svg#line)" mask='url("/mask.svg#m")' clip-path="url(/clip.svg#c)" "#,
+            r#"marker-end="url(/markers.svg#arrow)"/></svg>"#,
+        ));
+        assert_eq!(
+            output.rsplit_once("</head>").unwrap().1,
+            concat!(
+                r#"<svg filter="url(/previews/token/filters.svg#shadow)"><path fill="url('/previews/token/paint.svg#ink') red" "#,
+                r#"stroke="url(/previews/token/paint.svg#line)" mask='url("/previews/token/mask.svg#m")' "#,
+                r#"clip-path="url(/previews/token/clip.svg#c)" marker-end="url(/previews/token/markers.svg#arrow)"/></svg>"#,
+            )
+        );
+    }
+
+    #[test]
+    fn inline_svg_presentation_preserves_literals_and_non_root_urls() {
+        let page = concat!(
+            r#"<svg data-filter="url(/literal)" aria-label="url(/text)"><path fill="url(#ink)" "#,
+            r#"mask="url(//cdn.test/mask.svg#m)" stroke="url(paint.svg#line)"/>"#,
+            r#"<foreignObject><div fill="url(/literal)"></div></foreignObject></svg>"#,
+            r#"<div filter="url(/literal)"></div><script>const sample = `<svg fill="url(/literal)"/>`;</script>"#,
+        );
+        assert!(preview_html(page).ends_with(page));
+    }
+
+    #[test]
+    fn inline_svg_cdata_keeps_literal_markup_and_the_following_paint_context() {
+        let text = r#"<svg><text><![CDATA[<image href="/literal.png"/></svg>]]></text>"#;
+        let output = preview_html(&format!(r#"<head></head>{text}<path fill="url(/paint.svg#ink)"/></svg>"#));
+        assert_eq!(
+            output.rsplit_once("</head>").unwrap().1,
+            format!(r#"{text}<path fill="url(/previews/token/paint.svg#ink)"/></svg>"#)
+        );
+    }
+
+    #[test]
+    fn inline_svg_entity_quotes_delimit_paint_urls_without_changing_their_spelling() {
+        for quote in ["&quot;", "&apos;", "&#34;", "&#x27;"] {
+            let page = format!(r#"<svg><path fill="url({quote}/paint.svg#ink{quote}) red"/></svg>"#);
+            assert!(preview_html(&page).ends_with(&page.replace("/paint.svg", "/previews/token/paint.svg")), "{quote}");
+        }
+        let filters = r#"<svg filter="url(&quot;/été.svg#a&quot;) url(&#39;/été.svg#b&#39;)"/>"#;
+        assert!(preview_html(filters).ends_with(&filters.replace("/été.svg", "/previews/token/été.svg")));
+    }
+
+    #[test]
+    fn inline_svg_entity_quotes_preserve_literals_and_external_references() {
+        let page = concat!(
+            r#"<svg data-fill="url(&quot;/literal&quot;)"><path fill="url(&quot;#ink&quot;)" "#,
+            r#"stroke="url(&apos;//cdn.test/paint.svg#line&apos;)"/></svg>"#,
+            r#"<div style="--label:&apos;url(&quot;/literal&quot;)&apos;"></div>"#,
+            r#"<style>p{background:url(&quot;/literal&quot;)}</style>"#,
+            r#"<script>const text = 'url(&quot;/literal&quot;)';</script>"#,
+        );
+        assert!(preview_html(page).ends_with(page));
+    }
+
+    #[test]
+    fn inline_svg_self_closing_elements_keep_following_html_images_in_the_preview() {
+        let missed: Vec<_> = ["<title/>", "<style />", "<script/>"]
+            .into_iter()
+            .filter(|element| {
+                let output = preview_html(&format!(r#"<svg>{element}</svg><img src="/after.png">"#));
+                !output.ends_with(r#"<img src="/previews/token/after.png">"#)
+            })
+            .collect();
+        assert!(missed.is_empty(), "image left outside preview after {missed:?}");
+    }
+
+    #[test]
+    fn inline_svg_keeps_html_scripts_as_raw_text_inside_foreign_objects_and_after_svg() {
+        let script = r#"<script/>const html = '<img src="/literal">';</script>"#;
+        let page = format!("<svg><foreignObject><svg><title/></svg>{script}</foreignObject></svg>{script}");
+        assert!(preview_html(&page).ends_with(&page));
+    }
+
+    #[test]
+    fn quoted_css_import_keeps_the_stylesheet_in_the_preview() {
+        let input = br#"@import "/theme.css";"#;
+        let output = body(Kind::Css, "text/css", input, "/previews/token", "http://site.test").unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), r#"@import "/previews/token/theme.css";"#);
+    }
+
+    #[test]
+    fn inline_css_and_script_sources_keep_their_own_url_context() {
+        let output = preview_html(concat!(
+            r#"<head></head><style>@import '/theme.css' screen; p{content:"url(/literal)"}</style>"#,
+            r#"<script title="a > b" src = '/app.js'></script><p style="background:url(/bg)">"#,
+        ));
+        assert!(output.ends_with(concat!(
+            r#"<style>@import '/previews/token/theme.css' screen; p{content:"url(/literal)"}</style>"#,
+            r#"<script title="a > b" src = '/previews/token/app.js'></script><p style="background:url(/previews/token/bg)">"#,
+        )));
+    }
+
     #[test]
     fn only_root_relative_assets_are_rewritten() {
         let input = br#"<head><script type="module">import x from "/app.js"; const a="/as-is";</script></head>
