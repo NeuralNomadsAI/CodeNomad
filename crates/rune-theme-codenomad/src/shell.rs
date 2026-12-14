@@ -26,7 +26,7 @@ pub use header_tabs::{
 };
 pub use popup_fallback::{PopupMenuRequest, popup_fallback};
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
-use rune_kit::{ControlSize, SidebarRow, WindowTitlebar};
+use rune_kit::{ControlSize, WindowTitlebar};
 
 /// Keep the trigger responsible for toggling its popup. Other outside presses pass through.
 fn popup_surface<S: 'static>(anchor: &str, dismiss: impl Fn(&mut S, &mut Tx) + 'static) -> El {
@@ -658,19 +658,6 @@ pub fn older_button<S: 'static>(
         .build()
 }
 
-pub fn session_row<S: 'static>(
-    title: &str,
-    selected: bool,
-    disabled: bool,
-    select: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let mut row = SidebarRow::new(title).selected(selected);
-    if !disabled {
-        row = row.on_select(select);
-    }
-    row.build(&kit(layout::dark())).disabled(disabled)
-}
-
 fn control_size(touch: bool) -> f32 {
     tokens(layout::dark())
         .length(if touch {
@@ -778,30 +765,6 @@ mod tests {
             .headless_runtime((640.0, 480.0), rune::Env::new(true, 1.0));
         rt.frame(0.0);
         assert_eq!(rt.state.get(), Some(0.0));
-    }
-
-    #[test]
-    fn focus_group_exposes_sidebar_rows_and_activates_them_with_enter() {
-        let mut rt = rune::Runtime::new(
-            0_usize,
-            |_, _| {
-                col().role("list").focus_group().child(
-                    session_row("A", false, false, |count: &mut usize, _| *count += 1)
-                        .key("session-a"),
-                )
-            },
-            (180.0, 100.0),
-            rune::Env::new(false, 1.0),
-        );
-        rt.frame(0.0);
-        rt.update(|_, tx| tx.focus("session-a", true));
-        rt.frame(0.0);
-        rt.key(rune::KeyEvent {
-            key: rune::Key::Enter,
-            mods: rune::Mods::default(),
-        });
-        rt.frame(0.01);
-        assert_eq!(rt.state, 1);
     }
 
     #[test]
