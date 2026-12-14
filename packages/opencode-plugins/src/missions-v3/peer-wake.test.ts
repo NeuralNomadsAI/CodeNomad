@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { it } from "node:test"
 import { setImmediate } from "node:timers/promises"
 import { DateTime, Effect } from "effect"
+import { MissionRuntimeV3 } from "./runtime"
 import { withGoalControl } from "./runtime-locks"
 import { missionDocKey, projectTokenFor } from "./schema"
 import { createMockPluginHarness, harnessStore, waitUntil } from "./test-harness"
@@ -531,33 +532,40 @@ it("keeps the highest observed reentrant signal even when an earlier owner scan 
     goals: first.goals,
   })
 
+  const peerController = new AbortController()
   try {
     const mission = await first.callRpc("create", { title: "Root", objective: "Work" })
     target = mission.sessionID
 
-    const baseScan = peer.ctx.storage.scan
-    Object.assign(peer.ctx.storage, {
-      scan: (input: Parameters<typeof baseScan>[0]) => {
-        if (delayPeerScan && !peerScanPaused) {
+    const peerStore = harnessStore(peer, mission)
+    const baseRetry = peerStore.withReadRetry.bind(peerStore)
+    peerStore.withReadRetry = (retries?: 1 | 2) => {
+      const retried = baseRetry(retries)
+      const findOwner = retried.findOwnerBySessionID.bind(retried)
+      retried.findOwnerBySessionID = async sid => {
+        const found = await findOwner(sid)
+        if (delayPeerScan && !peerScanPaused && sid === target) {
           peerScanPaused = true
-          return Effect.promise(() => peerScanGate).pipe(Effect.andThen(() => baseScan(input)))
+          await peerScanGate
         }
-        return baseScan(input)
-      },
-    })
+        return found
+      }
+      return retried
+    }
+    const peerRuntime = new MissionRuntimeV3(peer.ctx, peerStore, { now: () => ++now, signal: peerController.signal })
 
     const firstIdle = Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
     await waitUntil(() => reachedGoal)
 
-    // Older signal (smaller observed, owned=true) starts first but pauses in owner lookup.
+    // Older signal (smaller observed, owned=true) starts first and pauses after releasing the store lock.
     delayPeerScan = true
-    const olderIdle = Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: [{ sessionID: target }] }))
+    const olderIdle = peerRuntime.handleSessionIdle(target, 1, 1)
     await waitUntil(() => peerScanPaused)
 
     // Newer signal (larger observed, owned=false) arrives on A and finishes capture first.
     await Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
 
-    // Now the older owner scan completes after the newer capture; it must not overwrite the newer signal.
+    // Now the older owner lookup returns after the newer capture; it must not overwrite the newer signal.
     releasePeerScan()
     await olderIdle
 
@@ -575,6 +583,7 @@ it("keeps the highest observed reentrant signal even when an earlier owner scan 
   } finally {
     releasePeerScan()
     releaseGoal()
+    peerController.abort()
     await peer.dispose()
     if (!disposed) await first.dispose()
   }
