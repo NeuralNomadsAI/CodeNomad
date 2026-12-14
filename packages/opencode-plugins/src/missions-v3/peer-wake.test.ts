@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import { it } from "node:test"
 import { setImmediate } from "node:timers/promises"
-import { Effect } from "effect"
+import { DateTime, Effect } from "effect"
 import { withGoalControl } from "./runtime-locks"
+import { missionDocKey, projectTokenFor } from "./schema"
 import { createMockPluginHarness, harnessStore, waitUntil } from "./test-harness"
 
 for (const nested of [false, true]) {
@@ -218,6 +219,184 @@ for (const outcome of ["blocked", "progress"] as const) {
       }
     } finally {
       await h.dispose()
+    }
+  })
+}
+
+for (const latestOwned of [false, true] as const) {
+  it(`replays the surviving peer with the latest reentrant owned state (${latestOwned}) when the later reader aborts`, async () => {
+    let now = 1_760_000_000_000
+    let target = ""
+    let reachedGoal = false
+    let releaseGoal!: () => void
+    let disposed = false
+    const goalGate = new Promise<void>(resolve => { releaseGoal = resolve })
+
+    const first = await createMockPluginHarness({
+      autonomous: true,
+      skipStartupReconcile: true,
+      now: () => ++now,
+      beforeGoalRead: async sid => {
+        if (sid !== target || reachedGoal) return
+        reachedGoal = true
+        await goalGate
+      },
+    })
+    const peer = await createMockPluginHarness({
+      autonomous: true,
+      skipStartupReconcile: true,
+      now: () => ++now,
+      sessions: first.sessions,
+      storageData: first.storageData,
+      goals: first.goals,
+    })
+
+    try {
+      const mission = await first.callRpc("create", { title: "Root", objective: "Work" })
+      target = mission.sessionID
+
+      const firstIdle = Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
+      await waitUntil(() => reachedGoal)
+
+      // Surviving peer B arrives first with the older polarity, then doomed reader A overwrites the latest fact.
+      const bg = [{ sessionID: target }]
+      await Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: latestOwned ? [] : bg }))
+      await Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: latestOwned ? bg : [] }))
+
+      await first.dispose()
+      disposed = true
+      releaseGoal()
+      await firstIdle
+
+      const key = missionDocKey(projectTokenFor(mission.projectID, mission.projectCanonical), mission.id)
+      if (latestOwned) {
+        await waitUntil(() => (first.storageData.get(key) as { autonomy?: { backgroundAt?: number } } | undefined)?.autonomy?.backgroundAt !== undefined)
+        await setImmediate()
+        const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+        assert.equal(saved.autonomy.turns, 0)
+        assert.ok(saved.autonomy.backgroundAt !== undefined)
+        assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
+      } else {
+        await waitUntil(() => peer.prompts.some(p => p.sessionID === target))
+        await setImmediate()
+        const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+        assert.equal(saved.autonomy.turns, 1)
+        assert.equal(saved.autonomy.backgroundAt, undefined)
+        assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 1)
+      }
+    } finally {
+      releaseGoal()
+      await peer.dispose()
+      if (!disposed) await first.dispose()
+    }
+  })
+}
+
+for (const mode of ["decided", "abort-before-decision", "abort-during-synthetic"] as const) {
+  it(`handles admission === "ended" peer replay without duplication or dropped takeover (${mode})`, async () => {
+    let now = 1_760_000_000_000
+    let target = ""
+    let reachedGoal = false
+    let enteredReconcileRead = false
+    let enteredSynthetic = false
+    let readsAfterGoal = 0
+    let releaseGoal!: () => void
+    let releaseReconcile!: () => void
+    let disposed = false
+    const goalGate = new Promise<void>(resolve => { releaseGoal = resolve })
+    const reconcileGate = new Promise<void>(resolve => { releaseReconcile = resolve })
+
+    const first = await createMockPluginHarness({
+      autonomous: true,
+      skipStartupReconcile: true,
+      now: () => ++now,
+      beforeGoalRead: async sid => {
+        if (sid !== target || reachedGoal) return
+        reachedGoal = true
+        await goalGate
+      },
+      failSynthetic: mode === "abort-during-synthetic" ? () => {
+        enteredSynthetic = true
+        return "hang"
+      } : undefined,
+    })
+    const peer = await createMockPluginHarness({
+      autonomous: true,
+      skipStartupReconcile: true,
+      now: () => ++now,
+      sessions: first.sessions,
+      storageData: first.storageData,
+      goals: first.goals,
+    })
+
+    try {
+      const mission = await first.callRpc("create", { title: "Root", objective: "Work" })
+      target = mission.sessionID
+      const key = missionDocKey(projectTokenFor(mission.projectID, mission.projectCanonical), mission.id)
+      const doc = first.storageData.get(key) as { autonomy: { since: number; pendingPrompt?: string } }
+      Object.assign(doc.autonomy, { since: 0, pendingPrompt: "Check" })
+      const busyAt = ++now
+      first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt) }
+
+      if (mode === "abort-before-decision") {
+        const get = first.ctx.session.get
+        Object.assign(first.ctx.session, {
+          get: (input: Parameters<typeof get>[0]) => {
+            if (input.sessionID === target && reachedGoal && ++readsAfterGoal === 2) {
+              enteredReconcileRead = true
+              return Effect.promise(() => reconcileGate).pipe(Effect.andThen(() => get(input)))
+            }
+            return get(input)
+          },
+        })
+      }
+
+      const initialFirstPrompts = first.prompts.filter(p => p.sessionID === target).length
+      const firstIdle = Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
+      await waitUntil(() => reachedGoal)
+
+      // The shared execution finishes during admission while surviving peer B records a reentrant idle.
+      first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt), idle: DateTime.makeUnsafe(busyAt + 10) }
+      await Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: [] }))
+      releaseGoal()
+
+      if (mode === "abort-before-decision") {
+        await waitUntil(() => enteredReconcileRead)
+        await first.dispose()
+        disposed = true
+        releaseReconcile()
+        await firstIdle
+        await waitUntil(() => peer.prompts.some(p => p.sessionID === target))
+        await setImmediate()
+        const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+        assert.equal(saved.autonomy.pendingPrompt, undefined)
+        assert.equal(saved.autonomy.turns, 0)
+        assert.equal(first.prompts.filter(p => p.sessionID === target).length, initialFirstPrompts)
+        assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 1)
+      } else if (mode === "abort-during-synthetic") {
+        await waitUntil(() => enteredSynthetic)
+        await first.dispose()
+        disposed = true
+        await firstIdle
+        await setImmediate()
+        const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+        assert.equal(saved.autonomy.pendingPrompt, "Check")
+        assert.equal(saved.autonomy.turns, 0)
+        assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
+      } else {
+        await firstIdle
+        await setImmediate()
+        const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+        assert.equal(saved.autonomy.pendingPrompt, undefined)
+        assert.equal(saved.autonomy.turns, 0)
+        assert.equal(first.prompts.filter(p => p.sessionID === target).length, initialFirstPrompts + 1)
+        assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
+      }
+    } finally {
+      releaseGoal()
+      releaseReconcile()
+      await peer.dispose()
+      if (!disposed) await first.dispose()
     }
   })
 }

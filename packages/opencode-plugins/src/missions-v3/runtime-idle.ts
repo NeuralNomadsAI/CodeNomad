@@ -106,7 +106,16 @@ export class MissionIdleHandler {
       const read = idleReads.get(key)
       if (read) {
         read.renewed = true
-        read.onIdle?.(ownedBackground > 0, at, () => void this.handleSessionIdle(sessionID, backgroundCount, ownedBackground, accounting).catch(() => undefined))
+        read.onIdle?.(
+          ownedBackground > 0, at,
+          (latestOwned = ownedBackground > 0) => void this.handleSessionIdle(
+            sessionID,
+            latestOwned ? Math.max(backgroundCount, 1) : 0,
+            latestOwned ? Math.max(ownedBackground, 1) : 0,
+            accounting,
+          ).catch(() => undefined),
+          () => !this.host.isAborted(),
+        )
         return
       }
       const { projectToken } = this.host.store
