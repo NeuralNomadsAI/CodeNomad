@@ -3,6 +3,8 @@ use crate::{
     platform,
     settings::integrations::{Install, InstallReply, ScopeChoices, host_action_key},
 };
+#[cfg(test)]
+use codenomad_client::Sender;
 use codenomad_client::{
     Receiver,
     backend::HistoryFence,
@@ -29,6 +31,8 @@ pub(in crate::shell) struct IntegrationActions {
     pub(in crate::shell) open_picker: Option<String>,
     consent: Option<Consent>,
     flight: Option<Flight>,
+    #[cfg(test)]
+    dispatch_gate: Option<Receiver<()>>,
     feedback: Option<(&'static str, bool)>,
     return_after_move: bool,
 }
@@ -98,6 +102,15 @@ impl IntegrationActions {
 }
 
 impl PluginsPanel {
+    #[cfg(test)]
+    pub(in crate::shell::status_services) fn hold_next_integration_dispatch(
+        &mut self,
+    ) -> Sender<()> {
+        let (tx, rx) = bounded(1);
+        self.integration_actions.dispatch_gate = Some(rx);
+        tx
+    }
+
     pub(in crate::shell) fn revoke_integration_consent(&mut self) {
         self.integration_actions.revoke();
         self.conversation.invalidate();
@@ -351,8 +364,14 @@ impl PluginsPanel {
             directory: directory.clone(),
             catalog_scope,
         });
+        #[cfg(test)]
+        let dispatch_gate = self.integration_actions.dispatch_gate.take();
         let wake = wake.clone();
         platform::spawn(async move {
+            #[cfg(test)]
+            if let Some(gate) = dispatch_gate {
+                let _ = gate.recv().await;
+            }
             // The UI can revoke an intent before its task claims the one allowed dispatch.
             if dispatch.swap(false, Ordering::AcqRel) && fence.placement_current() {
                 let reply = install.send(&backend, &backend.workspace, &directory).await;

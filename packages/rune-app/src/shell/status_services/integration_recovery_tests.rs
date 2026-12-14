@@ -151,10 +151,12 @@ fn failed_host_install_and_pre_dispatch_cancellation_resume_integration_refreshe
         poll(&mut rt, 3.7);
         rt.update(|s, tx| {
             let wake = s.wake.clone();
+            let release_dispatch = s.status_services.plugins.hold_next_integration_dispatch();
             s.status_services
                 .plugins
                 .confirm_integration_install(&wake, tx);
             s.status_services.plugins.revoke_integration_consent();
+            drop(release_dispatch);
         });
         until(&mut rt, 3.8, |s| {
             s.status_services.plugins.catalog_reading()
