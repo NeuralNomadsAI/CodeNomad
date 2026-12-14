@@ -349,7 +349,8 @@ impl Persistence {
         if let Some(rx) = &self.saving {
             match rx.try_recv() {
                 Ok((saved, Ok(true))) => self.saved = self.saved.max(saved),
-                Ok((skipped, Ok(false))) if skipped < revision => {}
+                // Stashing a temporary tab can supersede a write at the same revision.
+                Ok((_, Ok(false))) => {}
                 Err(TryRecvError::Empty) => return false,
                 _ => self.write_error = true,
             }
@@ -1106,6 +1107,10 @@ pub(crate) fn finish(s: &mut crate::State, _: &mut rune::Tx) {
         if ui.persistence.flush(&snapshot) && drafts_saved && !ui.has_unsaved_large_drafts() {
             ui.release_all_with_stashed(stashed);
         } else {
+            #[cfg(target_arch = "wasm32")]
+            if let Some(store) = &ui.persistence.store {
+                store.retain_on_exit();
+            }
             crate::platform::release_records_on_exit(Vec::new(), ui.openings.clone());
         }
         s.workspace = Some(ui);

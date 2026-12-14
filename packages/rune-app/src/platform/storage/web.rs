@@ -59,6 +59,7 @@ struct BrowserStage {
     pending_file_drafts: std::cell::RefCell<Option<Vec<u8>>>,
     restore: std::cell::Cell<RestoreMode>,
     snapshot_suppressed: std::cell::Cell<bool>,
+    retain_records: std::cell::Cell<bool>,
     frozen: std::cell::Cell<bool>,
     generation: std::cell::Cell<u64>,
     departing: std::cell::Cell<bool>,
@@ -110,6 +111,7 @@ impl BrowserStage {
             &mut storage,
             super::WebDepartInput {
                 frozen: self.frozen.get(),
+                retain_records: self.retain_records.get(),
                 restore: self.restore.get(),
                 snapshot_suppressed: self.snapshot_suppressed.get(),
                 snapshot: current.as_ref().ok().map(|current| current.0.as_slice()),
@@ -227,6 +229,7 @@ impl Store {
             pending_file_drafts: Default::default(),
             restore: std::cell::Cell::new(restore),
             snapshot_suppressed: std::cell::Cell::new(false),
+            retain_records: Default::default(),
             frozen: std::cell::Cell::new(false),
             generation: std::cell::Cell::new(0),
             departing: Default::default(),
@@ -368,8 +371,8 @@ impl Store {
         Ok(raw.map(String::into_bytes))
     }
     pub fn save_file_drafts(&self, bytes: &[u8]) -> Result<()> {
-        if self.staged.frozen.get() || self.staged.restore.get() != RestoreMode::Enabled {
-            return Ok(());
+        if self.staged.admit().is_none() || self.staged.departing.get() {
+            return Err("file draft store unavailable".into());
         }
         if bytes.len() > FILE_DRAFT_BYTES {
             return Err("file draft store too large".into());
@@ -470,8 +473,9 @@ impl Store {
         }
     }
 
-    pub fn stage(&self, bytes: &[u8], records: &[(Backend, String)]) {
+    pub fn stage(&self, bytes: &[u8], records: &[(Backend, String)], retain_records: bool) {
         let mut payload = self.staged.payload.borrow_mut();
+        self.staged.retain_records.set(retain_records);
         payload.1 = records.to_vec();
         if bytes.is_empty() {
             payload.0.clear();
@@ -487,7 +491,14 @@ impl Store {
         self.staged.depart();
     }
     pub fn save_exit(&self, bytes: Vec<u8>) -> Result<()> {
-        self.save_now(&bytes)
+        self.save_now(&bytes)?;
+        self.staged.payload.borrow_mut().0 = bytes;
+        Ok(())
+    }
+    pub fn retain_on_exit(&self) {
+        self.staged.retain_records.set(true);
+        // A failed final capture must not let Drop republish an older snapshot.
+        self.staged.payload.borrow_mut().0.clear();
     }
 }
 

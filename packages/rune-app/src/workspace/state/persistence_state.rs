@@ -173,7 +173,7 @@ impl Ui {
                 records.push((stashed.backend.clone(), stashed.project.id.clone()));
             }
             if self.persistence.suppresses_snapshot(self.revision) {
-                store.stage(&[], &records);
+                store.stage(&[], &records, self.has_unsaved_large_drafts());
                 self.staged_revision = Some(self.revision);
                 self.staged_stashed = stashed.map(|s| (s.tab_key.clone(), s.project.id.clone()));
                 return;
@@ -184,12 +184,16 @@ impl Ui {
                     bytes
                 }
                 Err(_) => {
-                    store.stage(&[], &[]);
+                    store.stage(&[], &[], true);
                     self.persistence.write_error = true;
                     return;
                 }
             };
-            store.stage(&bytes, &records);
+            store.stage(
+                &bytes,
+                &records,
+                self.persistence.partial || self.has_unsaved_large_drafts(),
+            );
             self.staged_revision = Some(self.revision);
             self.staged_stashed = stashed.map(|s| (s.tab_key.clone(), s.project.id.clone()));
         }

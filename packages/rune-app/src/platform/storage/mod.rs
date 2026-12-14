@@ -52,6 +52,7 @@ pub(crate) struct WebDepartKeys<'a> {
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) struct WebDepartInput<'a> {
     pub frozen: bool,
+    pub retain_records: bool,
     pub restore: RestoreMode,
     pub snapshot_suppressed: bool,
     pub snapshot: Option<&'a [u8]>,
@@ -73,7 +74,7 @@ pub(crate) fn depart_web_state(
         return false;
     }
     if input.restore == RestoreMode::Disabled {
-        return true;
+        return !input.retain_records;
     }
     let drafts_ok = match input.pending_file_drafts {
         Some(None) => true,
@@ -85,14 +86,17 @@ pub(crate) fn depart_web_state(
         }
     };
     if input.snapshot_suppressed {
-        return drafts_ok;
+        return drafts_ok && !input.retain_records;
     }
     let snapshot_ok = input.snapshot.is_some_and(|bytes| {
         !bytes.is_empty()
             && std::str::from_utf8(bytes)
                 .is_ok_and(|text| storage.set_item(input.keys.state, text).is_ok())
     });
-    drafts_ok && snapshot_ok && storage.set_item(input.keys.released, "1").is_ok()
+    drafts_ok
+        && snapshot_ok
+        && !input.retain_records
+        && storage.set_item(input.keys.released, "1").is_ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

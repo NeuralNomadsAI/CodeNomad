@@ -1380,11 +1380,11 @@ impl Store {
             };
             tokio::task::spawn_blocking(move || {
                 let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
-                if staged_seq.load(std::sync::atomic::Ordering::Acquire) != seq
-                    || !gate
-                        .lock()
-                        .map_err(|_| "state store unavailable")?
-                        .allows(generation)
+                if !gate
+                    .lock()
+                    .map_err(|_| "state store unavailable")?
+                    .allows(generation)
+                    || staged_seq.load(std::sync::atomic::Ordering::Acquire) != seq
                 {
                     return Ok(false);
                 }
