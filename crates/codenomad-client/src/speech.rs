@@ -15,6 +15,8 @@ use crate::{
 pub const MAX_TRANSCRIPTION_BODY_BYTES: usize = 1024 * 1024;
 /// Upper bound on downloaded TTS audio per message (32 MiB).
 const MAX_SYNTHESIZED_AUDIO_BYTES: usize = 32 * 1024 * 1024;
+/// TTS synthesis request timeout, aligned above server-side Realtime synthesis (`120s`).
+const SYNTHESIZE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(125);
 pub const LIVE_VOICE_NOTICE_VERSION: u64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,6 +312,7 @@ pub async fn synthesize_stream(
     let req = backend
         .client
         .post(format!("{}api/speech/synthesize/stream", backend.base))
+        .timeout(SYNTHESIZE_REQUEST_TIMEOUT)
         .json(&Value::Object(payload));
     let response = req.send().await.map_err(|_| SpeechApiError::Failed)?;
     match response.status() {

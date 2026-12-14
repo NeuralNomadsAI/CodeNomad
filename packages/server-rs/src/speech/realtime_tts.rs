@@ -235,7 +235,7 @@ pub(super) async fn synthesize_realtime(
             }
             Some("response.done") => {
                 let status = event.get("response").and_then(|r| r.get("status")).and_then(Value::as_str);
-                if !matches!(status, Some("completed" | "incomplete")) {
+                if status != Some("completed") {
                     return Err(ProviderError::Upstream);
                 }
                 break;

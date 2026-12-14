@@ -132,7 +132,7 @@ async fn realtime_tts_streams_pcm_over_websocket_and_wraps_canonical_wav() {
 
 #[tokio::test]
 async fn realtime_tts_rejects_upstream_errors_empty_audio_and_honors_cancellation() {
-    for mode in ["error", "failed", "empty"] {
+    for mode in ["error", "failed", "incomplete", "empty"] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -143,9 +143,20 @@ async fn realtime_tts_rejects_upstream_errors_empty_audio_and_honors_cancellatio
             ws.send(WsMessage::Text(json!({ "type": "session.updated" }).to_string().into())).await.unwrap();
             let _ = next_ws_json(&mut ws).await;
             let _ = next_ws_json(&mut ws).await;
+            if mode == "incomplete" {
+                let b64 = base64::engine::general_purpose::STANDARD;
+                ws.send(WsMessage::Text(
+                    json!({ "type": "response.output_audio.delta", "delta": b64.encode([1u8, 2, 3, 4]) })
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+            }
             let reply = match mode {
                 "error" => json!({ "type": "error", "error": { "message": "sk-realtime-test rejected" } }),
                 "failed" => json!({ "type": "response.done", "response": { "status": "failed" } }),
+                "incomplete" => json!({ "type": "response.done", "response": { "status": "incomplete" } }),
                 _ => json!({ "type": "response.done", "response": { "status": "completed" } }),
             };
             ws.send(WsMessage::Text(reply.to_string().into())).await.unwrap();
@@ -213,7 +224,7 @@ async fn gpt_transcribe_uses_languages_array_and_parses_detected_languages() {
             audio: vec![1, 2, 3, 4],
             mime_type: "audio/wav".into(),
             filename: None,
-            language: Some("fr".into()),
+            language: Some("en".into()),
             prompt: Some("CodeNomad".into()),
         },
         &CancellationToken::new(),
@@ -225,7 +236,7 @@ async fn gpt_transcribe_uses_languages_array_and_parses_detected_languages() {
     let bodies = seen.lock().unwrap();
     assert_eq!(bodies.len(), 1);
     assert!(bodies[0].contains("name=\"model\"\r\n\r\ngpt-transcribe"));
-    assert!(bodies[0].contains("name=\"languages[]\"\r\n\r\nfr"));
+    assert!(bodies[0].contains("name=\"languages[]\"\r\n\r\nen"));
     assert!(!bodies[0].contains("name=\"language\""));
     assert!(!bodies[0].contains("verbose_json"));
     server.abort();
