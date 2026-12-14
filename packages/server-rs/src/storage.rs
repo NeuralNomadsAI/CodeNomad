@@ -237,12 +237,15 @@ async fn instance_file(app: &crate::App, id: &str) -> Result<(PathBuf, String), 
         Err(error) => {
             let workspaces = app.inner.lock().unwrap().workspaces.clone();
             let mut owned = workspaces.iter().any(|w| w.path.to_str() == Some(id));
-            if !owned && let Some(directory) = crate::fs_util::paths::canonical(&app.scope, id) {
+            if !owned {
                 for w in &workspaces {
+                    let Some(directory) = crate::fs_util::paths::canonical_for(&app.scope, &w.path, id) else {
+                        continue;
+                    };
                     if crate::worktrees::ownership::capture_directory(app, w, &directory)
                         .await
                         .is_some_and(|proof| proof.history_live(&w.path, &directory))
-                        && crate::fs_util::paths::canonical(&app.scope, id).as_ref() == Some(&directory)
+                        && crate::fs_util::paths::canonical_for(&app.scope, &w.path, id).as_ref() == Some(&directory)
                         && app.workspace(&w.id.to_string()).is_ok()
                     {
                         owned = true;

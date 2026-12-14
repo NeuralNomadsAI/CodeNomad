@@ -79,7 +79,7 @@ fn clear_filter_cache() {
 }
 
 fn lookup_or_prepare(dir: &Path) -> Lookup {
-    let Ok(canonical) = dunce::canonicalize(dir) else {
+    let Ok(canonical) = crate::fs_util::paths::canonicalize(dir) else {
         return Lookup::Miss(None);
     };
     let env = GuardEnv::current();

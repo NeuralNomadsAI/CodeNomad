@@ -49,30 +49,45 @@ fn workspace_path(base: &Path, input: &str, listing: bool) -> Result<String, Err
     if input.len() > 4096 {
         return Err(invalid());
     }
-    let normalized = slash_path(input);
-    let given = Path::new(&normalized);
-    if normalized.starts_with("//") || given.is_absolute() && !paths::under(base, given) {
-        return Err(invalid());
-    }
-    let relative_name = if given.is_absolute() {
-        let rel = given
+    let raw = Path::new(input);
+    let relative_owned: String;
+    let relative_name = if paths::workspace_absolute(input) {
+        let mapped_drive_candidate =
+            cfg!(windows) && base.to_str().is_some_and(paths::unc_share_absolute) && paths::local_absolute(input);
+        if !paths::under(base, raw) && !mapped_drive_candidate {
+            return Err(invalid());
+        }
+        let rel = raw
             .strip_prefix(base)
             .or_else(|_| {
                 // Compare the prefix as an actual directory on Windows rather
-                // than lowercasing components on case-sensitive filesystems.
-                let mut ancestor = given;
+                // than lowercasing components on case-sensitive filesystems,
+                // and admit mapped-drive aliases (`Q:\…`) for a canonical UNC workspace.
+                let mut ancestor = raw;
                 while let Some(parent) = ancestor.parent() {
-                    if dunce::canonicalize(parent).ok().as_deref() == Some(base) {
-                        return given.strip_prefix(parent);
+                    if paths::canonicalize(parent).ok().as_deref() == Some(base) {
+                        return raw.strip_prefix(parent);
                     }
                     ancestor = parent;
                 }
-                given.strip_prefix(base)
+                if paths::canonicalize(raw).ok().as_deref() == Some(base) {
+                    return Ok(Path::new(""));
+                }
+                raw.strip_prefix(base)
             })
             .map_err(|_| invalid())?;
-        rel.to_str().ok_or_else(invalid)?
+        relative_owned = slash_path(rel.to_str().ok_or_else(invalid)?);
+        relative_owned.as_str()
     } else {
-        &normalized
+        let normalized = slash_path(input);
+        if normalized.starts_with("//")
+            || Path::new(&normalized).is_absolute()
+            || (cfg!(windows) && input.starts_with(['\\', '/']))
+        {
+            return Err(invalid());
+        }
+        relative_owned = normalized;
+        relative_owned.as_str()
     };
     let mut parts = Vec::new();
     for part in relative_name.split('/') {
@@ -103,7 +118,7 @@ pub struct Input {
 }
 async fn select(app: &crate::App, id: &str, q: &Input) -> Result<Workspace, Error> {
     let w = app.workspace(id)?;
-    if q.directory.as_deref().is_some_and(|d| !paths::under(&app.scope, Path::new(d))) {
+    if q.directory.as_deref().is_some_and(|d| !paths::admits_scoped_for(&app.scope, &w.path, d)) {
         return Err(not_owned());
     }
     let slug = q.worktree.as_deref().filter(|s| !s.is_empty());
@@ -405,6 +420,11 @@ mod tests {
             assert!(workspace_path(root, p, false).is_err(), "{p}");
         }
         assert_eq!(workspace_path(root, r"C:/fixture/a.txt", false).unwrap(), "a.txt");
+
+        let unc = Path::new(r"\\Truenas02\2026\project");
+        assert_eq!(workspace_path(unc, r"\\Truenas02\2026\project/sub/a.txt", false).unwrap(), "sub/a.txt");
+        assert!(workspace_path(unc, r"\\Truenas02\2026\other\a.txt", false).is_err());
+        assert!(workspace_path(unc, r"\\attacker\share\a.txt", false).is_err());
     }
     #[test]
     fn normalizes_only_within_workspace() {

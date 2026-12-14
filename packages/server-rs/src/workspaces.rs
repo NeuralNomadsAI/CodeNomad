@@ -94,13 +94,13 @@ fn authorize_workspace_dir(
     input: &std::path::Path,
 ) -> Option<std::path::PathBuf> {
     let candidate = root.join(input);
-    // `--unrestricted-root`: any local folder, absolute or relative to the root (UNC shares and device paths stay refused).
+    // `--unrestricted-root`: any local drive folder or valid Windows UNC share (device/verbatim paths stay refused).
     let candidate = match unrestricted {
         true => std::path::PathBuf::from(crate::files::browse::normalize(&candidate.to_string_lossy())),
         false => candidate,
     };
     let candidate = crate::bench::checked_fixture_path(&candidate).ok()?;
-    paths::resolve_under(scope, &candidate).filter(|path| path.is_dir())
+    paths::resolve_workspace_dir(scope, &candidate).filter(|path| path.is_dir())
 }
 
 async fn create(
@@ -134,7 +134,14 @@ async fn create(
     } else {
         None
     };
-    let Some(path) = authorize_workspace_dir(&app.root, &app.scope, app.unrestricted, &input.path) else {
+    let (root, scope, unrestricted, raw_path) =
+        (app.root.clone(), app.scope.clone(), app.unrestricted, input.path.clone());
+    let Some(path) =
+        tokio::task::spawn_blocking(move || authorize_workspace_dir(&root, &scope, unrestricted, &raw_path))
+            .await
+            .ok()
+            .flatten()
+    else {
         return bad_request("Workspace directory is not authorized".into());
     };
     if crate::worktrees::fence::is_deleting_root(&crate::worktrees::fence::identity(&path)) {
@@ -156,11 +163,25 @@ async fn create(
         let Some(response) = response else { return Ok(None) };
         let native: Value = response.json().await.unwrap_or_default();
         let location = native.get("data").unwrap_or(&native);
-        let directory = location["directory"].as_str().filter(|d| {
-            crate::bench::checked_fixture_path(std::path::Path::new(d))
-                .and_then(dunce::canonicalize)
-                .is_ok_and(|d| d == path)
-        });
+        let directory = match location["directory"].as_str() {
+            Some(d) => {
+                let candidate = d.to_owned();
+                let expected = path.clone();
+                let scope = app.scope.clone();
+                tokio::task::spawn_blocking(move || {
+                    let normalized = paths::normalize_git_output(&candidate);
+                    let ok = paths::admits_for(&scope, &expected, &normalized)
+                        && crate::bench::checked_fixture_path(std::path::Path::new(normalized.as_ref()))
+                            .and_then(paths::canonicalize)
+                            .is_ok_and(|resolved| resolved == expected);
+                    ok.then(|| normalized.into_owned())
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+            None => None,
+        };
         Ok(directory.map(|directory| json!({"directory": directory})))
     };
     let cancelled =
@@ -190,7 +211,13 @@ async fn create(
         return e.into_response();
     }
     let temporary = app.temporary_workspaces.as_ref().filter(|reg| reg.has(&path));
-    if dunce::canonicalize(&path).ok().as_ref() != Some(&path) || !path.is_dir() {
+    let stable_path = path.clone();
+    let stable = tokio::task::spawn_blocking(move || {
+        paths::canonicalize(&stable_path).ok().as_ref() == Some(&stable_path) && stable_path.is_dir()
+    })
+    .await
+    .unwrap_or(false);
+    if !stable {
         return bad_request("Workspace folder changed during opening".into());
     }
     let mut store = app.inner.lock().unwrap();

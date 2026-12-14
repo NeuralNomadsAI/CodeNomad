@@ -104,7 +104,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
             res = tokio::time::timeout(
                 crate::opencode::PROXY_IDLE,
                 tokio::task::spawn_blocking(move || {
-                    let live = crate::worktrees::ownership::resolve_media_path(&scope, &raw_dir)
+                    let live = crate::worktrees::ownership::resolve_media_path(&scope, Some(&resolved), &raw_dir)
                         .map(|(p, _)| p)
                         .as_ref()
                         == Some(&resolved)

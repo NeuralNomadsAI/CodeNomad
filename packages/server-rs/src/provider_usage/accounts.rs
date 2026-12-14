@@ -161,7 +161,7 @@ async fn write_policy(
     .ok()
     .flatten()
     .ok_or_else(foreign)?;
-    let physical_proof = if let Ok(phys) = dunce::canonicalize(&owned.directory) {
+    let physical_proof = if let Ok(phys) = crate::fs_util::paths::canonicalize(&owned.directory) {
         Some(crate::worktrees::ownership::capture_directory(app, &workspace, &phys).await.ok_or_else(foreign)?)
     } else {
         None
@@ -225,9 +225,10 @@ async fn write_policy(
                     == Some(dir_target)
                     && crate::worktrees::ownership::existing_directory(dir_target) == Some(dir_anchor.as_path())
                     && same_file::Handle::from_path(&dir_anchor).ok().as_ref() == Some(&dir_handle)
-                    && dunce::canonicalize(&checkout_write).ok().as_deref() == Some(checkout_write.as_path())
+                    && crate::fs_util::paths::canonicalize(&checkout_write).ok().as_deref()
+                        == Some(checkout_write.as_path())
                     && same_file::Handle::from_path(&checkout_write).ok().as_ref() == Some(&checkout_handle)
-                    && dunce::canonicalize(&workspace_write.path).ok().as_deref()
+                    && crate::fs_util::paths::canonicalize(&workspace_write.path).ok().as_deref()
                         == Some(workspace_write.path.as_path())
                     && same_file::Handle::from_path(&workspace_write.path).ok().as_ref() == Some(&root_handle)
                     && physical_proof.as_ref().is_none_or(|p| p.live(dir_target));

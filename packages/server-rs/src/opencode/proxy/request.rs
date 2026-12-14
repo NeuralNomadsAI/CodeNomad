@@ -259,7 +259,7 @@ pub(super) async fn parse_and_acquire(
         _ = wait_workspace_closed(app, &id, &workspace) => return Err(not_found()),
         _ = tokio::time::timeout_at(deadline, crate::extensions::lifecycle::prepare(app, &endpoint)) => {}
     }
-    if dunce::canonicalize(&opened).ok().as_ref() != Some(&workspace.path) {
+    if crate::fs_util::paths::canonicalize(&opened).ok().as_ref() != Some(&workspace.path) {
         return Err(foreign());
     }
     let mut translated_directories = BTreeMap::new();

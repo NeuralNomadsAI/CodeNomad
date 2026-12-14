@@ -498,11 +498,15 @@ pub(super) async fn handle(
         mutation_dirs.extend(dirs_to_verify.iter().copied());
         let mut checkouts = Vec::new();
         for dir in mutation_dirs {
-            let physical = match crate::fs_util::paths::canonical(&app.scope, dir) {
+            let physical = match crate::fs_util::paths::canonical_for(&app.scope, &workspace.path, dir) {
                 Some(p) => p,
                 None => {
-                    let target = crate::worktrees::ownership::resolve_directory(dir)
-                        .unwrap_or_else(|| std::path::PathBuf::from(dir));
+                    let target = if crate::fs_util::paths::admits_for(&app.scope, &workspace.path, dir) {
+                        crate::worktrees::ownership::resolve_directory(dir)
+                            .unwrap_or_else(|| std::path::PathBuf::from(dir))
+                    } else {
+                        std::path::PathBuf::from(dir)
+                    };
                     if fence::is_blocked(&fence::identity(&target)) {
                         return Err(error(Status::CONFLICT, "Worktree deletion is in progress"));
                     }

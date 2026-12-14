@@ -18,7 +18,7 @@ fn resolve(current: &str, depth: usize, seen: &mut Vec<String>) -> R<String> {
     if depth >= 16 {
         return Err(DocError::Filesystem("OpenCode configuration symlink chain is too deep"));
     }
-    match dunce::canonicalize(current) {
+    match crate::fs_util::paths::canonicalize(current) {
         Ok(p) => return Ok(p.to_string_lossy().into_owned()),
         Err(e) if e.kind() != ErrorKind::NotFound => {
             return Err(DocError::Filesystem("Unable to resolve OpenCode configuration"));

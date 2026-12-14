@@ -49,12 +49,13 @@ fn resolve_media_path_normalizes_parent_segments_within_scope() {
     std::fs::create_dir_all(&sub_b).unwrap();
     let with_dotdot =
         format!("{}{}..{}b", sub_a.to_string_lossy(), std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR);
-    let (resolved, anchor) = resolve_media_path(&scope, &with_dotdot).expect("normalized subfolder resolves");
+    let (resolved, anchor) =
+        resolve_media_path(&scope, Some(&scope), &with_dotdot).expect("normalized subfolder resolves");
     assert_eq!(resolved, sub_b);
     assert_eq!(anchor, sub_b);
     let escaping =
         format!("{}{}..{}outside", scope.to_string_lossy(), std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR);
-    assert!(resolve_media_path(&scope, &escaping).is_none());
+    assert!(resolve_media_path(&scope, Some(&scope), &escaping).is_none());
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -479,4 +480,22 @@ async fn git_fallback_missing_executable_keeps_filesystem_linked_identity() {
         crate::worktrees::EventOwnership::NotOwned,
     )
     .await;
+}
+
+#[test]
+#[cfg(windows)]
+fn network_path_guard_admits_same_unc_share_and_rejects_foreign_targets() {
+    let unc = Path::new(r"\\Truenas02\2026\project");
+    let local = Path::new(r"C:\Work\repo");
+    let ok = |anchor: &Path, raw: &str| reject_network_path_against(Some(anchor), raw, Path::new(raw)).is_ok();
+    assert!(ok(unc, r"\\Truenas02\2026\project\sub"));
+    assert!(ok(unc, r"\\truenas02\2026\other"));
+    assert!(!ok(unc, r"\\Truenas02\2025\project"));
+    assert!(!ok(unc, r"\\attacker\share\probe"));
+    assert!(!ok(unc, r"//Truenas02/2026/project"));
+    assert!(!ok(unc, r"\\.\pipe\probe"));
+    assert!(!ok(local, r"\\Truenas02\2026\project"));
+    assert_eq!(resolve_media_path_checked(Path::new(""), None, r"\\Truenas02\2026\project"), Ok(None));
+    assert_eq!(resolve_media_path_checked(Path::new(""), Some(local), r"\\Truenas02\2026\project"), Ok(None));
+    assert_eq!(resolve_media_path_checked(Path::new(""), Some(unc), r"\\attacker\share\probe"), Ok(None));
 }

@@ -433,12 +433,15 @@ async fn owns_project_without_git(
         return Ok(false);
     };
     let expected = workspace.path.clone();
+    let scope = app.scope.clone();
     Ok(tokio::task::spawn_blocking(move || {
-        crate::bench::checked_fixture_path(std::path::Path::new(&canonical_raw))
-            .and_then(dunce::canonicalize)
-            .ok()
-            .as_ref()
-            == Some(&expected)
+        let normalized = crate::fs_util::paths::normalize_git_output(&canonical_raw);
+        crate::fs_util::paths::admits_for(&scope, &expected, &normalized)
+            && crate::bench::checked_fixture_path(std::path::Path::new(normalized.as_ref()))
+                .and_then(crate::fs_util::paths::canonicalize)
+                .ok()
+                .as_ref()
+                == Some(&expected)
     })
     .await
     .unwrap_or(false))

@@ -1,5 +1,5 @@
 use super::layout::Physical;
-use crate::worktrees::linked::{missing, physical};
+use crate::worktrees::linked::{missing, physical_git};
 use crate::{Error, Workspace};
 use serde_json::{Value, json};
 use std::{
@@ -93,7 +93,9 @@ impl Tree {
     }
 
     fn link_live(&self) -> bool {
-        self.projected_link.as_ref().is_none_or(|link| dunce::canonicalize(&link.0).ok().as_ref() == Some(&link.1))
+        self.projected_link
+            .as_ref()
+            .is_none_or(|link| crate::fs_util::paths::canonicalize(&link.0).ok().as_ref() == Some(&link.1))
     }
 
     pub(in crate::worktrees) fn public(&self) -> Value {
@@ -233,7 +235,7 @@ impl Tree {
             return dir.starts_with(target)
                 && self.layout.live()
                 && target_layout.live()
-                && dunce::canonicalize(link_path).ok().as_ref() == Some(target)
+                && crate::fs_util::paths::canonicalize(link_path).ok().as_ref() == Some(target)
                 && crate::fs_util::directory_identity(target).ok().as_deref() == Some(target_id.as_str());
         }
         let project_missing = self.nested_missing
@@ -301,7 +303,7 @@ impl Catalogue {
     }
 
     pub fn by_directory(&self, dir: &str) -> Option<&Tree> {
-        let path = physical(dir)?;
+        let path = physical_git(Path::new(""), &self.main, dir)?;
         let &idx = self.by_path.get(&path)?;
         let tree = &self.trees[idx];
         tree.owns_path(&path).then_some(tree)
@@ -310,8 +312,12 @@ impl Catalogue {
     /// Classifies `dir` against this catalogue, separating a confirmed inventory miss (`Ok(None)`)
     /// from a registered tree whose live physical/identity/Git-layout check failed (`Err(())`).
     pub(crate) fn classify_directory(&self, dir: &str) -> Result<Option<&Tree>, ()> {
-        let Ok(dir) = crate::bench::checked_fixture_path(Path::new(dir)) else { return Ok(None) };
-        let path = match dunce::canonicalize(dir) {
+        let dir = crate::fs_util::paths::normalize_git_output(dir);
+        if !crate::fs_util::paths::admits_for(Path::new(""), &self.main, dir.as_ref()) {
+            return Ok(None);
+        }
+        let Ok(dir) = crate::bench::checked_fixture_path(Path::new(dir.as_ref())) else { return Ok(None) };
+        let path = match crate::fs_util::paths::canonicalize(dir) {
             Ok(p) if p.is_dir() => p,
             Ok(_) => return Ok(None),
             Err(err) if matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
@@ -327,7 +333,7 @@ impl Catalogue {
     }
 
     pub fn by_registered(&self, dir: &str) -> Option<&Tree> {
-        let path = physical(dir)?;
+        let path = physical_git(Path::new(""), &self.main, dir)?;
         let tree = self.registered_projection(&path)?;
         tree.layout.live().then_some(tree)
     }
@@ -429,10 +435,10 @@ mod tests {
             assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         }
 
-        let main_canon = dunce::canonicalize(&main_dir).unwrap();
-        let nested_canon = dunce::canonicalize(&nested_wt).unwrap();
-        let external_canon = dunce::canonicalize(&external_wt).unwrap();
-        let foreign_canon = dunce::canonicalize(&foreign_dir).unwrap();
+        let main_canon = crate::fs_util::paths::canonicalize(&main_dir).unwrap();
+        let nested_canon = crate::fs_util::paths::canonicalize(&nested_wt).unwrap();
+        let external_canon = crate::fs_util::paths::canonicalize(&external_wt).unwrap();
+        let foreign_canon = crate::fs_util::paths::canonicalize(&foreign_dir).unwrap();
         let nested_sub = nested_canon.join("packages").join("app");
         let main_sub = main_canon.join("src");
         std::fs::create_dir_all(&nested_sub).unwrap();
@@ -471,9 +477,10 @@ mod tests {
 
         for dir in [&main_canon, &nested_canon, &external_canon, &foreign_canon, &nested_sub] {
             let dir_str = dir.to_string_lossy();
-            let linear_dir = physical(&dir_str).and_then(|p| cat.trees.iter().find(|t| t.owns_path(&p)));
-            let linear_reg =
-                physical(&dir_str).and_then(|p| cat.trees.iter().find(|t| t.registered() == p && t.layout.live()));
+            let linear_dir = physical_git(Path::new(""), &main_canon, &dir_str)
+                .and_then(|p| cat.trees.iter().find(|t| t.owns_path(&p)));
+            let linear_reg = physical_git(Path::new(""), &main_canon, &dir_str)
+                .and_then(|p| cat.trees.iter().find(|t| t.registered() == p && t.layout.live()));
             assert_eq!(cat.by_directory(&dir_str), linear_dir, "by_directory parity for {dir_str}");
             assert_eq!(cat.by_registered(&dir_str), linear_reg, "by_registered parity for {dir_str}");
             assert_eq!(cat.classify_directory(&dir_str).unwrap(), linear_dir, "classify parity for {dir_str}");

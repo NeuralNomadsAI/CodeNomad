@@ -83,7 +83,7 @@ pub fn relative(input: &str, root: bool) -> Result<String, Error> {
 }
 
 pub fn root(workspace: &Workspace) -> Result<Dir, Error> {
-    if dunce::canonicalize(&workspace.path).ok().as_ref() != Some(&workspace.path) {
+    if paths::canonicalize(&workspace.path).ok().as_ref() != Some(&workspace.path) {
         return Err(invalid());
     }
     Dir::open_ambient_dir(&workspace.path, ambient_authority()).map_err(io_error)
@@ -91,12 +91,13 @@ pub fn root(workspace: &Workspace) -> Result<Dir, Error> {
 
 pub fn directory(workspace: &Workspace, value: Option<&str>) -> Result<(), Error> {
     if let Some(value) = value {
-        let path = Path::new(value.trim());
-        if !path.is_absolute()
-            || value.starts_with(['\\', '/']) && cfg!(windows)
-            || !paths::under(&workspace.path, path)
-            || dunce::canonicalize(path).ok().as_ref() != Some(&workspace.path)
-        {
+        let trimmed = value.trim();
+        let path = Path::new(trimmed);
+        let lexical_ok = paths::under(&workspace.path, path)
+            || (cfg!(windows)
+                && workspace.path.to_str().is_some_and(paths::unc_share_absolute)
+                && paths::local_absolute(trimmed));
+        if !path.is_absolute() || !lexical_ok || paths::canonicalize(path).ok().as_ref() != Some(&workspace.path) {
             return Err(not_owned());
         }
     }

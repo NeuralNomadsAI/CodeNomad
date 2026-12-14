@@ -237,7 +237,7 @@ fn missing(path: &str) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
 }
 fn real(path: &Path) -> Option<PathBuf> {
-    dunce::canonicalize(path).ok()
+    crate::fs_util::paths::canonicalize(path).ok()
 }
 
 struct Batch<'a> {
@@ -253,7 +253,7 @@ impl Batch<'_> {
     /// `outsideHistory`: an absent direct child of a canonical folder outside the checkout,
     /// or an existing folder of another repository.
     async fn outside(&self, candidate: &str) -> Result<Option<String>, ()> {
-        if !crate::fs_util::paths::local_absolute(candidate)
+        if !crate::fs_util::paths::admits_for(&self.app.scope, &self.workspace.path, candidate)
             || crate::bench::checked_fixture_path(Path::new(candidate)).is_err()
         {
             return Ok(None);
@@ -296,7 +296,7 @@ impl Batch<'_> {
         None
     }
     async fn classify(&self, candidate: &str, optional: bool) -> Candidate {
-        if !crate::fs_util::paths::local_absolute(candidate)
+        if !crate::fs_util::paths::admits_for(&self.app.scope, &self.workspace.path, candidate)
             || crate::bench::checked_fixture_path(Path::new(candidate)).is_err()
         {
             return Candidate::Error(if optional { "unverified" } else { "not-owned" });
@@ -776,7 +776,7 @@ mod tests {
             fail_always: bool,
         }
 
-        let dir = dunce::canonicalize(crate::shared::test_dir("pending-warm-1807")).unwrap();
+        let dir = crate::fs_util::paths::canonicalize(crate::shared::test_dir("pending-warm-1807")).unwrap();
         let dir_str = dir.to_string_lossy().into_owned();
         let st = Arc::new(Mutex::new(FakePending::default()));
 
@@ -939,9 +939,9 @@ mod tests {
             app_slot: Option<Arc<App>>,
         }
 
-        let dir_a = dunce::canonicalize(crate::shared::test_dir("pending-fence-a")).unwrap();
+        let dir_a = crate::fs_util::paths::canonicalize(crate::shared::test_dir("pending-fence-a")).unwrap();
         let dir_a_str = dir_a.to_string_lossy().into_owned();
-        let dir_b = dunce::canonicalize(crate::shared::test_dir("pending-fence-b")).unwrap();
+        let dir_b = crate::fs_util::paths::canonicalize(crate::shared::test_dir("pending-fence-b")).unwrap();
         let dir_b_str = dir_b.to_string_lossy().into_owned();
         let st = Arc::new(Mutex::new(FakeShared { close_wid: None, app_slot: None }));
 
@@ -1100,7 +1100,7 @@ mod tests {
     async fn activate_bootstrap_aborts_on_endpoint_switch_without_polling_replacement() {
         use axum::{Router, extract::State as AxState, routing::get};
 
-        let dir = dunce::canonicalize(crate::shared::test_dir("pending-pin-1807")).unwrap();
+        let dir = crate::fs_util::paths::canonicalize(crate::shared::test_dir("pending-pin-1807")).unwrap();
         let dir_str = dir.to_string_lossy().into_owned();
         let replacement_polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
@@ -1212,7 +1212,7 @@ mod tests {
             routing::{get, post},
         };
 
-        let base = dunce::canonicalize(crate::shared::test_dir("pending-activation-reval")).unwrap();
+        let base = crate::fs_util::paths::canonicalize(crate::shared::test_dir("pending-activation-reval")).unwrap();
         let repo = base.join("repo");
         let wt = base.join("wt");
         std::fs::create_dir_all(&repo).unwrap();
@@ -1227,8 +1227,8 @@ mod tests {
                 .code,
             0
         );
-        let repo = dunce::canonicalize(&repo).unwrap();
-        let wt = dunce::canonicalize(&wt).unwrap();
+        let repo = crate::fs_util::paths::canonicalize(&repo).unwrap();
+        let wt = crate::fs_util::paths::canonicalize(&wt).unwrap();
         let repo_str = repo.to_string_lossy().into_owned();
         let wt_str = wt.to_string_lossy().into_owned();
         let wt_git = wt.join(".git");

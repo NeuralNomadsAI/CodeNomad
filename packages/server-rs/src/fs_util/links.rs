@@ -21,7 +21,7 @@ fn changed() -> Error {
 }
 
 fn resolve_parent(parent: &Path, conditional: bool) -> Result<PathBuf, Error> {
-    let real = dunce::canonicalize(parent)
+    let real = crate::fs_util::paths::canonicalize(parent)
         .map_err(|err| if conditional && super::is_missing_or_not_dir(&err) { changed() } else { unavailable() })?;
     if !std::fs::metadata(&real).is_ok_and(|m| m.is_dir()) {
         return Err(if conditional { changed() } else { unavailable() });
@@ -55,7 +55,7 @@ fn is_dir_link(path: &Path, link: &Path) -> bool {
 /// not-yet-created file behind a directory link.
 pub(crate) fn write_target(mut path: PathBuf, reject_dir_link: bool, conditional: bool) -> Result<PathBuf, Error> {
     for _ in 0..40 {
-        if let Ok(real) = dunce::canonicalize(&path) {
+        if let Ok(real) = crate::fs_util::paths::canonicalize(&path) {
             return Ok(real);
         }
         if let Ok(link) = std::fs::read_link(&path) {
@@ -104,7 +104,8 @@ pub fn guard_resolved(base: &Path, real: &Path) -> Result<(), Error> {
 /// (`.git`, reserved device names). A missing, dangling or unresolvable
 /// target (loop) passes: the access itself then fails as in the reference.
 pub fn guard_path(base: &Path, candidate: PathBuf) -> Result<(), Error> {
-    let resolved = dunce::canonicalize(&candidate).or_else(|_| write_target(candidate, false, false).map_err(|_| ()));
+    let resolved = crate::fs_util::paths::canonicalize(&candidate)
+        .or_else(|_| write_target(candidate, false, false).map_err(|_| ()));
     let Ok(real) = resolved else { return Ok(()) };
     guard_resolved(base, &real)
 }
@@ -258,7 +259,7 @@ mod tests {
     fn posix_trailing_backslash_in_symlink_target_and_parent_is_preserved() {
         use std::os::unix::fs::symlink;
         let top = crate::shared::test_dir("links-posix-backslash");
-        let base = dunce::canonicalize(&top).unwrap();
+        let base = crate::fs_util::paths::canonicalize(&top).unwrap();
         let dir = base.join(r"dir\");
         std::fs::create_dir(&dir).unwrap();
         let file = dir.join("note.txt");

@@ -95,18 +95,19 @@ fn check_cancelled(cancel: Option<&CancellationToken>) -> Result<(), Fail> {
 /// Resolves an owned service directory without spawning `git rev-parse` for the unused checkout
 /// path when `directory` is already the canonical workspace root (`worktrees::ownership::resolve`).
 async fn resolve_owned_directory(app: &App, workspace: &Workspace, directory: &str) -> Option<String> {
-    if !crate::fs_util::paths::under(&app.scope, Path::new(directory)) {
+    if !crate::fs_util::paths::admits_scoped_for(&app.scope, &workspace.path, directory) {
         return None;
     }
     let dir = directory.to_owned();
     let root = workspace.path.clone();
     let scope = app.scope.clone();
     let is_root = tokio::task::spawn_blocking(move || {
-        let target = crate::bench::checked_fixture_path(Path::new(&dir)).and_then(dunce::canonicalize).ok()?;
+        let target =
+            crate::bench::checked_fixture_path(Path::new(&dir)).and_then(crate::fs_util::paths::canonicalize).ok()?;
         if !target.starts_with(&scope) {
             return Some(false);
         }
-        (target == root && dunce::canonicalize(&root).ok().as_ref() == Some(&root)).then_some(true)
+        (target == root && crate::fs_util::paths::canonicalize(&root).ok().as_ref() == Some(&root)).then_some(true)
     })
     .await
     .ok()
@@ -536,9 +537,9 @@ async fn verify_discovered_entrypoints(
                 continue;
             }
             let same = selected == file_path
-                || (dunce::canonicalize(&selected)
+                || (crate::fs_util::paths::canonicalize(&selected)
                     .ok()
-                    .is_some_and(|s| dunce::canonicalize(file_path).ok() == Some(s)));
+                    .is_some_and(|s| crate::fs_util::paths::canonicalize(file_path).ok() == Some(s)));
             if same {
                 set.insert(file);
             }

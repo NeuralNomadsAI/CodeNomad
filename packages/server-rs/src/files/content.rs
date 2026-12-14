@@ -224,17 +224,16 @@ fn verify_handle_final_path(file: &std::fs::File, confined_root: Option<&Path>) 
         buf.resize(n as usize + 1, 0);
     };
     let final_os = OsString::from_wide(&buf[..len]);
-    let resolved = dunce::simplified(Path::new(&final_os));
+    let resolved = paths::simplify(Path::new(&final_os));
     let Some(resolved_str) = resolved.to_str() else {
         return Err(scope_violation(confined_root));
     };
-    if !paths::local_absolute(resolved_str) {
-        return Err(scope_violation(confined_root));
-    }
-    if let Some(root_dir) = confined_root
-        && !paths::under(root_dir, resolved)
-    {
-        return Err(FsReadError::OutsideRoot);
+    if let Some(root_dir) = confined_root {
+        if !paths::under(root_dir, &resolved) {
+            return Err(FsReadError::OutsideRoot);
+        }
+    } else if !paths::local_absolute(resolved_str) {
+        return Err(FsReadError::Message(NOT_LOCAL_FILE_MESSAGE));
     }
     Ok(())
 }
@@ -305,12 +304,7 @@ fn strip_root_prefix_components(root_dir: &Path, path: &Path) -> Option<Vec<Walk
     let mut parts = path.components();
     for expected in root_dir.components() {
         let actual = parts.next()?;
-        #[cfg(windows)]
-        let matches = expected.as_os_str().to_string_lossy().to_lowercase()
-            == actual.as_os_str().to_string_lossy().to_lowercase();
-        #[cfg(not(windows))]
-        let matches = expected == actual;
-        if !matches {
+        if !paths::same_component(expected, actual) {
             return None;
         }
     }
@@ -327,13 +321,18 @@ fn strip_root_prefix_components(root_dir: &Path, path: &Path) -> Option<Vec<Walk
 }
 
 /// Validate a symlink/junction target strictly before issuing any OS call against it.
-/// Refuses UNC shares, verbatim/device/pipe prefixes, ADS, drive/root-relative forms, and out-of-root targets.
+/// Refuses verbatim/device/pipe prefixes, ADS, drive/root-relative forms, out-of-root targets,
+/// and any UNC target outside a confined UNC root.
 fn parse_link_target(target: &Path, confined_root: Option<&Path>) -> Result<ParsedLinkTarget, FsReadError> {
-    let simplified = dunce::simplified(target);
+    let simplified = paths::simplify(target);
     let Some(raw) = simplified.to_str() else {
         return Err(scope_violation(confined_root));
     };
-    if raw.is_empty() || raw.len() > 32_768 || raw.contains('\0') || raw.starts_with("\\\\") || raw.starts_with("//") {
+    if raw.is_empty() || raw.len() > 32_768 || raw.contains('\0') || raw.starts_with("//") {
+        return Err(scope_violation(confined_root));
+    }
+    #[cfg(not(windows))]
+    if raw.starts_with("\\\\") {
         return Err(scope_violation(confined_root));
     }
     let trailing_sep = raw.ends_with('/') || (cfg!(windows) && raw.ends_with('\\'));
@@ -347,6 +346,10 @@ fn parse_link_target(target: &Path, confined_root: Option<&Path>) -> Result<Pars
                 return Err(scope_violation(confined_root));
             }
             true
+        } else if confined_root.is_some_and(|r| r.to_str().is_some_and(paths::unc_share_absolute))
+            && paths::unc_share_absolute(raw)
+        {
+            true
         } else if raw.starts_with(['\\', '/']) || raw.contains(':') {
             return Err(scope_violation(confined_root));
         } else {
@@ -358,15 +361,15 @@ fn parse_link_target(target: &Path, confined_root: Option<&Path>) -> Result<Pars
 
     if is_absolute {
         let lex = browse::normalize(raw);
-        if !paths::local_absolute(&lex) {
-            return Err(scope_violation(confined_root));
-        }
         if let Some(root_dir) = confined_root {
             if !paths::under(root_dir, Path::new(&lex)) {
                 return Err(FsReadError::OutsideRoot);
             }
-            let tail = strip_root_prefix_components(root_dir, simplified).ok_or(FsReadError::OutsideRoot)?;
+            let tail = strip_root_prefix_components(root_dir, &simplified).ok_or(FsReadError::OutsideRoot)?;
             return Ok(ParsedLinkTarget::Absolute { base: root_dir.to_path_buf(), tail, trailing_sep });
+        }
+        if !paths::local_absolute(&lex) {
+            return Err(FsReadError::Message(NOT_LOCAL_FILE_MESSAGE));
         }
         let mut base = PathBuf::new();
         let mut tail = Vec::new();
@@ -438,13 +441,12 @@ fn walk_local_links(candidate: &Path, confined_root: Option<&Path>, max: usize) 
                 let Some(cur_str) = cur.to_str() else {
                     return Err(scope_violation(confined_root));
                 };
-                if !paths::local_absolute(cur_str) {
-                    return Err(scope_violation(confined_root));
-                }
-                if let Some(root_dir) = confined_root
-                    && !paths::under(root_dir, &cur)
-                {
-                    return Err(FsReadError::OutsideRoot);
+                if let Some(root_dir) = confined_root {
+                    if !paths::under(root_dir, &cur) {
+                        return Err(FsReadError::OutsideRoot);
+                    }
+                } else if !paths::local_absolute(cur_str) {
+                    return Err(FsReadError::Message(NOT_LOCAL_FILE_MESSAGE));
                 }
 
                 let meta = match std::fs::symlink_metadata(&cur) {
@@ -531,6 +533,11 @@ fn resolve_restricted_candidate(root_dir: &Path, input: &str) -> Result<PathBuf,
             let candidate = PathBuf::from(&normalized);
             return if paths::under(root_dir, &candidate) { Ok(candidate) } else { Err(FsReadError::OutsideRoot) };
         }
+        if paths::valid_unc_prefix(input) {
+            let normalized = browse::normalize(input);
+            let candidate = PathBuf::from(&normalized);
+            return if paths::under(root_dir, &candidate) { Ok(candidate) } else { Err(FsReadError::OutsideRoot) };
+        }
         if input.starts_with(['/', '\\']) {
             return Err(FsReadError::OutsideRoot);
         }
@@ -562,7 +569,7 @@ fn resolve_restricted_candidate(root_dir: &Path, input: &str) -> Result<PathBuf,
 }
 
 fn read_restricted_file(root_dir: &Path, input: &str, max: usize) -> Result<Vec<u8>, FsReadError> {
-    if dunce::canonicalize(root_dir).ok().as_deref() != Some(root_dir) {
+    if paths::canonicalize(root_dir).ok().as_deref() != Some(root_dir) {
         return Err(FsReadError::OutsideRoot);
     }
     let candidate = resolve_restricted_candidate(root_dir, input)?;

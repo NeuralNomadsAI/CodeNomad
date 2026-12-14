@@ -118,10 +118,13 @@ async fn git(directory: &Path, args: &[&str]) -> Result<GitRead> {
     }
 }
 
-fn local(value: &Path) -> Result<String> {
+fn local(value: &Path, anchor: Option<&Path>) -> Result<String> {
     let resolved = crate::bench::checked_fixture_path(value)
-        .and_then(dunce::canonicalize)
+        .and_then(crate::fs_util::paths::canonicalize)
         .map_err(|_| fail(Code::Unreadable, "Cannot resolve memory project"))?;
+    if anchor.is_some_and(|a| !crate::fs_util::paths::admits_canonical(Path::new(""), a, &resolved)) {
+        return Err(fail(Code::Unreadable, "Invalid memory repository path"));
+    }
     let text = resolved.to_string_lossy().into_owned();
     if !resolved.is_absolute() || text.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f) {
         return Err(fail(Code::Unreadable, "Invalid memory project path"));
@@ -140,11 +143,14 @@ pub async fn resolve(directory: &str) -> Result<String> {
     let dir = Path::new(directory);
     let unreadable = || fail(Code::Unreadable, "Cannot resolve memory project");
     let common = match git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await? {
-        GitRead::Ok(v) => v,
-        GitRead::NotRepository => return local(dir),
+        GitRead::Ok(v) => crate::fs_util::paths::normalize_git_output(&v).into_owned(),
+        GitRead::NotRepository => return local(dir, None),
         GitRead::Failed => return Err(unreadable()),
     };
-    if !Path::new(&common).is_absolute() || common.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f) {
+    if !Path::new(&common).is_absolute()
+        || common.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f)
+        || !crate::fs_util::paths::admits_for(Path::new(""), dir, &common)
+    {
         return Err(fail(Code::Unreadable, "Invalid memory repository path"));
     }
     let common_path = Path::new(&common);
@@ -163,5 +169,5 @@ pub async fn resolve(directory: &str) -> Result<String> {
     // The shared repository, whichever linked checkout is active.
     let base = common.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or_default();
     let root = if base == ".git" { common_path.parent().unwrap_or(common_path) } else { common_path };
-    local(root)
+    local(root, Some(dir))
 }

@@ -230,7 +230,7 @@ fn collect(root: &Path, query: &str, filter: &str, respect_gitignore: bool, link
     let mut entries = Vec::new();
     while entries.len() < MAX_CANDIDATES {
         let Some((relative_dir, ancestors, linked, parent_layer)) = queue.pop() else { break };
-        let Ok(absolute_dir) = dunce::canonicalize(root.join(&relative_dir)) else { continue };
+        let Ok(absolute_dir) = crate::fs_util::paths::canonicalize(root.join(&relative_dir)) else { continue };
         if linked && !absolute_dir.starts_with(root) {
             links.record(&absolute_dir);
         }

@@ -40,7 +40,7 @@ static RULE_CACHE: LazyLock<Mutex<HashMap<PathBuf, CachedRuleFile>>> = LazyLock:
 
 pub(crate) fn invalidate_path(path: &Path) {
     let canon = if is_safe_git_pointer(&path.to_string_lossy(), path) && !path_has_unsafe_link(path, 0) {
-        dunce::canonicalize(path).ok()
+        crate::fs_util::paths::canonicalize(path).ok()
     } else {
         None
     };
@@ -101,7 +101,7 @@ impl IgnoreLayer {
         if !respect_gitignore && !respect_dot_ignore {
             return None;
         }
-        let canon_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let canon_root = crate::fs_util::paths::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let (repo_root, common_git_dir) = find_enclosing_git_repo(&canon_root, respect_gitignore)?;
         let mut layer: Option<Rc<Self>> = None;
 
@@ -283,7 +283,7 @@ fn load_rules(path: &Path) -> Option<Arc<RuleSet>> {
     if path_has_unsafe_link(path, 0) {
         return None;
     }
-    let cache_key = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let cache_key = crate::fs_util::paths::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let meta = fs::metadata(&cache_key).ok()?;
     if !meta.is_file() || meta.len() > MAX_IGNORE_FILE_BYTES {
         return None;

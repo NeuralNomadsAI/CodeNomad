@@ -399,7 +399,7 @@ fn count_untracked_file(base: &Path, rel: &str, max_bytes: usize) -> Option<Coun
     }
 
     crate::fs_util::links::guard(base, &rel).ok()?;
-    let real = dunce::canonicalize(&cur).ok()?;
+    let real = crate::fs_util::paths::canonicalize(&cur).ok()?;
     if !real.starts_with(base) || real == base {
         return None;
     }

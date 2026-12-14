@@ -593,7 +593,14 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                                 if let Some(&matched) = canonical_ok.get(s) {
                                     matched
                                 } else {
-                                    let matched = dunce::canonicalize(s).ok().as_deref() == Some(expected_main);
+                                    let normalized = crate::fs_util::paths::normalize_git_output(s);
+                                    let matched =
+                                        crate::fs_util::paths::admits_for(
+                                            std::path::Path::new(""),
+                                            expected_main,
+                                            &normalized,
+                                        ) && crate::fs_util::paths::canonicalize(normalized.as_ref()).ok().as_deref()
+                                            == Some(expected_main);
                                     canonical_ok.insert(s.to_owned(), matched);
                                     matched
                                 }

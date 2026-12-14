@@ -1,6 +1,6 @@
 use super::{
     DeleteError, announce, blocking_invalidation, conflict, delete_worktree_at, git, host, invalid, native_at,
-    native_error, physical,
+    native_error, physical_git,
 };
 use crate::worktrees::{fence, inventory};
 use crate::{Error, Shared, error, fs_util};
@@ -135,13 +135,24 @@ pub(super) async fn create_owned(
         if let Ok(raw) = git_paths {
             let mut lines = raw.lines();
             if let (Some(common_raw), Some(exclude_raw)) = (lines.next(), lines.next()) {
-                let common_path = PathBuf::from(common_raw.trim());
-                let exclude_path = PathBuf::from(exclude_raw.trim());
+                let common_norm = crate::fs_util::paths::normalize_git_output(common_raw.trim()).into_owned();
+                let exclude_norm = crate::fs_util::paths::normalize_git_output(exclude_raw.trim()).into_owned();
+                let anchor = w.path.clone();
                 // Move `_exclude` into `spawn_blocking` so cancelling the request mid-write
                 // never releases the serialization lock before the worker finishes.
                 let exclude_updated = tokio::task::spawn_blocking(move || -> Result<(), Error> {
                     let _exclude_guard = _exclude;
-                    let Ok(common_canon) = dunce::canonicalize(&common_path) else { return Ok(()) };
+                    if !crate::fs_util::paths::admits_for(std::path::Path::new(""), &anchor, &common_norm)
+                        || !crate::fs_util::paths::admits_for(std::path::Path::new(""), &anchor, &exclude_norm)
+                    {
+                        return Ok(());
+                    }
+                    let common_path = PathBuf::from(&common_norm);
+                    let exclude_path = PathBuf::from(&exclude_norm);
+                    let Ok(common_canon) = crate::fs_util::paths::canonicalize(&common_path) else { return Ok(()) };
+                    if !crate::fs_util::paths::admits_canonical(std::path::Path::new(""), &anchor, &common_canon) {
+                        return Ok(());
+                    }
                     let rel = match exclude_path
                         .strip_prefix(&common_path)
                         .or_else(|_| exclude_path.strip_prefix(&common_canon))
@@ -182,7 +193,7 @@ pub(super) async fn create_owned(
                     {
                         use cap_std::fs::MetadataExt;
                         let expected_info_path = common_canon.join(info_comp);
-                        if dunce::canonicalize(&expected_info_path).ok().as_deref()
+                        if crate::fs_util::paths::canonicalize(&expected_info_path).ok().as_deref()
                             != Some(expected_info_path.as_path())
                         {
                             return Ok(());
@@ -207,9 +218,10 @@ pub(super) async fn create_owned(
                         if written == 0 || written as usize >= buf.len() {
                             return Ok(());
                         }
-                        let actual =
-                            dunce::simplified(Path::new(&std::ffi::OsString::from_wide(&buf[..written as usize])))
-                                .to_path_buf();
+                        let actual = crate::fs_util::paths::simplify(Path::new(&std::ffi::OsString::from_wide(
+                            &buf[..written as usize],
+                        )))
+                        .into_owned();
                         if actual != expected_info_path {
                             return Ok(());
                         }
@@ -288,7 +300,7 @@ pub(super) async fn create_owned(
     let created = native_at(&app, &endpoint, Method::POST, "/api/worktree", &[], Some(body), 64 * 1024).await?;
     let service = created["directory"].as_str().ok_or_else(|| native_error())?;
     let inside = |d: &PathBuf| *d != catalogue.parent && d.starts_with(&catalogue.parent);
-    let created_root = physical(service).filter(inside).ok_or_else(native_error)?;
+    let created_root = physical_git(&app.scope, &catalogue.parent, service).filter(inside).ok_or_else(native_error)?;
     if catalogue.trees.iter().any(|tree| tree.registered() == created_root) {
         return Err(native_error());
     }

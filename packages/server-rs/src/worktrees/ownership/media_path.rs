@@ -1,18 +1,11 @@
 //! Media-path resolution, anchor discovery, and directory ownership checks for session media/events.
 use super::git_discovery::{shares_common_directory, shares_common_directory_strict};
-use super::{DirectoryProof, ProofMode, catalogue_proof, reject_network_path};
-use crate::{App, Workspace};
+use super::{DirectoryProof, ProofMode, catalogue_proof, reject_network_path_against};
+use crate::{App, Workspace, fs_util::paths};
 use std::path::{Path, PathBuf};
 
 fn component_eq(a: std::path::Component<'_>, b: std::path::Component<'_>) -> bool {
-    #[cfg(windows)]
-    {
-        a.as_os_str().to_string_lossy().to_lowercase() == b.as_os_str().to_string_lossy().to_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        a == b
-    }
+    paths::same_component(a, b)
 }
 
 #[cfg(windows)]
@@ -48,6 +41,7 @@ pub(crate) fn directory_anchor(path: &Path) -> Result<Option<&Path>, ()> {
 fn resolve_media_step(
     scope: &Path,
     scope_comps: &[std::path::Component<'_>],
+    anchor: Option<&Path>,
     cur: &mut PathBuf,
     missing: &mut bool,
     hops_left: &mut usize,
@@ -56,7 +50,27 @@ fn resolve_media_step(
     use std::path::Component;
     match component {
         Component::Prefix(prefix) => cur.push(prefix.as_os_str()),
-        Component::RootDir => cur.push(component.as_os_str()),
+        Component::RootDir => {
+            cur.push(component.as_os_str());
+            #[cfg(windows)]
+            if scope_comps.is_empty()
+                && matches!(
+                    cur.components().next(),
+                    Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))
+                )
+            {
+                match paths::canonicalize(&*cur) {
+                    Ok(real) => {
+                        if reject_network_path_against(anchor, &real.to_string_lossy(), &real).is_err() {
+                            return Ok(None);
+                        }
+                        *cur = real;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                    Err(_) => return Err(()),
+                }
+            }
+        }
         Component::CurDir => {}
         Component::Normal(seg) => {
             #[cfg(windows)]
@@ -77,14 +91,14 @@ fn resolve_media_step(
                                 return Ok(None);
                             };
                             *hops_left = rem;
-                            let simplified = dunce::simplified(&target);
+                            let simplified = paths::simplify(&target);
                             let target_str = simplified.to_string_lossy();
-                            if reject_network_path(&target_str, simplified).is_err() {
+                            if reject_network_path_against(anchor, &target_str, &simplified).is_err() {
                                 return Ok(None);
                             }
                             if simplified.is_absolute() {
                                 #[cfg(windows)]
-                                if !scope_comps.is_empty() && !path_starts_with_scope(scope, simplified) {
+                                if !scope_comps.is_empty() && !path_starts_with_scope(scope, &simplified) {
                                     return Ok(None);
                                 }
                                 let mut next = PathBuf::new();
@@ -111,7 +125,7 @@ fn resolve_media_step(
                                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                                         Err(_) => return Err(()),
                                     }
-                                    let real_root = match dunce::canonicalize(&next) {
+                                    let real_root = match paths::canonicalize(&next) {
                                         Ok(r) => r,
                                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                                         Err(_) => return Err(()),
@@ -126,6 +140,7 @@ fn resolve_media_step(
                                     if resolve_media_step(
                                         scope,
                                         scope_comps,
+                                        anchor,
                                         &mut next,
                                         &mut next_missing,
                                         hops_left,
@@ -152,7 +167,9 @@ fn resolve_media_step(
                                     return Ok(None);
                                 }
                                 for c in simplified.components() {
-                                    if resolve_media_step(scope, scope_comps, cur, missing, hops_left, c)?.is_none() {
+                                    if resolve_media_step(scope, scope_comps, anchor, cur, missing, hops_left, c)?
+                                        .is_none()
+                                    {
                                         return Ok(None);
                                     }
                                 }
@@ -162,12 +179,11 @@ fn resolve_media_step(
                                 return Ok(Some(()));
                             }
                         }
-                        match dunce::canonicalize(&*cur) {
+                        match paths::canonicalize(&*cur) {
                             Ok(real) => {
-                                if reject_network_path(&real.to_string_lossy(), &real).is_err() {
-                                    return Ok(None);
-                                }
-                                if !scope_comps.is_empty() && !real.starts_with(scope) {
+                                if reject_network_path_against(anchor, &real.to_string_lossy(), &real).is_err()
+                                    || (!scope_comps.is_empty() && !real.starts_with(scope))
+                                {
                                     return Ok(None);
                                 }
                                 *cur = real;
@@ -199,8 +215,11 @@ fn resolve_media_step(
                 return Ok(None);
             }
             if *missing {
-                match dunce::canonicalize(&*cur) {
+                match paths::canonicalize(&*cur) {
                     Ok(real) => {
+                        if reject_network_path_against(anchor, &real.to_string_lossy(), &real).is_err() {
+                            return Ok(None);
+                        }
                         if !scope_comps.is_empty() && !real.starts_with(scope) {
                             return Ok(None);
                         }
@@ -220,33 +239,90 @@ fn resolve_media_step(
 /// Returns `Ok(Some((resolved, anchor)))` when admitted, `Ok(None)` when refused as outside
 /// scope/invalid/non-directory, and `Err(())` when an OS I/O error (`PermissionDenied`, etc.)
 /// prevents verification.
-pub(crate) fn resolve_media_path_checked(scope: &Path, raw: &str) -> Result<Option<(PathBuf, PathBuf)>, ()> {
+pub(crate) fn resolve_media_path_checked(
+    scope: &Path,
+    anchor: Option<&Path>,
+    raw: &str,
+) -> Result<Option<(PathBuf, PathBuf)>, ()> {
     use std::path::Component;
     if raw.is_empty() || raw.len() > 32_768 || raw.contains('\0') {
         return Ok(None);
     }
     #[cfg(windows)]
+    let effective_raw: std::borrow::Cow<'_, Path>;
+    #[cfg(windows)]
     {
         let b = raw.as_bytes();
-        if b.len() < 3
-            || !b[0].is_ascii_alphabetic()
-            || b[1] != b':'
-            || !matches!(b[2], b'\\' | b'/')
-            || raw[2..].contains(':')
-        {
+        let is_drive = b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'\\' | b'/')
+            && !raw[2..].contains(':');
+        let is_anchored_unc =
+            paths::valid_unc_prefix(raw) && anchor.is_some_and(|a| paths::same_unc_share(a, Path::new(raw)));
+        if !is_drive && !is_anchored_unc {
             return Ok(None);
+        }
+        let scope_is_unc = scope.to_str().is_some_and(paths::unc_share_absolute);
+        let anchor_is_unc = anchor.and_then(Path::to_str).is_some_and(paths::unc_share_absolute);
+        if is_drive && anchor_is_unc {
+            let drive_root = format!("{}:\\", b[0] as char);
+            let real_drive = match paths::canonicalize(&drive_root) {
+                Ok(r) => Some(r),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => return Err(()),
+            };
+            let matches_unc = real_drive.as_ref().is_some_and(|r| {
+                (!scope_is_unc || paths::same_unc_share(scope, r))
+                    && anchor.is_some_and(|a| paths::same_unc_share(a, r))
+            });
+            if matches_unc {
+                let mut rebased = real_drive.unwrap();
+                let mut depth = 0usize;
+                for comp in Path::new(raw).components().skip(2) {
+                    match comp {
+                        Component::ParentDir => {
+                            if depth == 0 {
+                                return Ok(None);
+                            }
+                            depth -= 1;
+                            rebased.push(comp.as_os_str());
+                        }
+                        Component::Normal(seg) => {
+                            depth += 1;
+                            rebased.push(seg);
+                        }
+                        Component::CurDir => {}
+                        _ => return Ok(None),
+                    }
+                }
+                effective_raw = std::borrow::Cow::Owned(rebased);
+            } else if scope_is_unc
+                || real_drive.as_ref().and_then(|r| r.to_str()).is_some_and(paths::unc_share_absolute)
+            {
+                return Ok(None);
+            } else {
+                effective_raw = std::borrow::Cow::Borrowed(Path::new(raw));
+            }
+        } else if is_drive && scope_is_unc {
+            return Ok(None);
+        } else {
+            effective_raw = std::borrow::Cow::Borrowed(Path::new(raw));
         }
     }
     #[cfg(not(windows))]
-    if !raw.starts_with('/') {
-        return Ok(None);
-    }
+    let effective_raw = {
+        if !raw.starts_with('/') {
+            return Ok(None);
+        }
+        Path::new(raw)
+    };
     // Check lexical `scope` prefix BEFORE any filesystem I/O so paths on other drives (including
     // Windows mapped SMB drives) or outside `scope` are rejected with zero filesystem calls.
     // Keep the raw components when canonicalizing the matched prefix so case-sensitive NTFS
     // siblings (`Projet` vs `projet`) are never silently rewritten onto `scope`.
     let scope_comps: Vec<Component<'_>> = scope.components().collect();
-    let mut comps = Path::new(raw).components();
+    let mut comps = effective_raw.components();
     let mut cur = PathBuf::new();
     let mut matched = 0usize;
     while matched < scope_comps.len() {
@@ -272,7 +348,7 @@ pub(crate) fn resolve_media_path_checked(scope: &Path, raw: &str) -> Result<Opti
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(()),
         }
-        let real_root = match dunce::canonicalize(&cur) {
+        let real_root = match paths::canonicalize(&cur) {
             Ok(r) => r,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(()),
@@ -288,7 +364,8 @@ pub(crate) fn resolve_media_path_checked(scope: &Path, raw: &str) -> Result<Opti
     let mut missing = false;
     let mut hops_left = 40usize;
     for component in comps {
-        if resolve_media_step(scope, &scope_comps, &mut cur, &mut missing, &mut hops_left, component)?.is_none() {
+        if resolve_media_step(scope, &scope_comps, anchor, &mut cur, &mut missing, &mut hops_left, component)?.is_none()
+        {
             return Ok(None);
         }
     }
@@ -301,8 +378,8 @@ pub(crate) fn resolve_media_path_checked(scope: &Path, raw: &str) -> Result<Opti
     Ok(Some((cur, anchor)))
 }
 
-pub(crate) fn resolve_media_path(scope: &Path, raw: &str) -> Option<(PathBuf, PathBuf)> {
-    resolve_media_path_checked(scope, raw).ok().flatten()
+pub(crate) fn resolve_media_path(scope: &Path, anchor: Option<&Path>, raw: &str) -> Option<(PathBuf, PathBuf)> {
+    resolve_media_path_checked(scope, anchor, raw).ok().flatten()
 }
 
 async fn proof_live_async(

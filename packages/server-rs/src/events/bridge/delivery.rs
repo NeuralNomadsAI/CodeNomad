@@ -214,13 +214,19 @@ pub(super) async fn route_with_raw(
         && let Some(dir) = directory.as_deref()
     {
         let scope = app.scope.clone();
+        let anchor = workspaces
+            .iter()
+            .find(|w| crate::fs_util::paths::same_unc_share(&w.path, std::path::Path::new(dir)))
+            .map(|w| w.path.clone());
         let owned = dir.to_owned();
-        tokio::task::spawn_blocking(move || crate::worktrees::ownership::resolve_media_path_checked(&scope, &owned))
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .flatten()
-            .map(|(path, _)| Arc::<std::path::Path>::from(path))
+        tokio::task::spawn_blocking(move || {
+            crate::worktrees::ownership::resolve_media_path_checked(&scope, anchor.as_deref(), &owned)
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+        .map(|(path, _)| Arc::<std::path::Path>::from(path))
     } else {
         None
     };
@@ -401,9 +407,10 @@ pub(super) async fn deliver_with_resolved(
                 if inbox {
                     let resolved = {
                         let scope = app.scope.clone();
+                        let anchor = workspace.path.clone();
                         let dir = directory.clone().unwrap();
                         tokio::task::spawn_blocking(move || {
-                            let physical = crate::fs_util::paths::canonical(&scope, &*dir)?;
+                            let physical = crate::fs_util::paths::canonical_for(&scope, &anchor, &*dir)?;
                             // Use `directory_identity` (stat-only on Unix) so a replaced FIFO
                             // never blocks a worker thread on open().
                             let identity = crate::fs_util::directory_identity(&physical).ok()?;
@@ -476,9 +483,10 @@ pub(super) async fn deliver_with_resolved(
             if inbox {
                 let Some((physical, identity, proof)) = inbox_proof else { break };
                 let scope = app.scope.clone();
+                let workspace_path = workspace.path.clone();
                 let Some(dir) = directory.clone() else { break };
                 let still_live = tokio::task::spawn_blocking(move || {
-                    crate::fs_util::paths::canonical(&scope, &*dir).as_ref() == Some(&physical)
+                    crate::fs_util::paths::canonical_for(&scope, &workspace_path, &*dir).as_ref() == Some(&physical)
                         && crate::fs_util::directory_identity(&physical).ok().as_ref() == Some(&identity)
                         && proof.live(&physical)
                 })

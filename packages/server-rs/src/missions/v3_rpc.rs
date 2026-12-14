@@ -236,7 +236,15 @@ pub(crate) async fn open_workspace(app: &App, workspace_id: &str) -> Result<Open
     }
     if resolved["directory"]
         .as_str()
-        .and_then(|v| crate::bench::checked_fixture_path(FsPath::new(v)).and_then(dunce::canonicalize).ok())
+        .and_then(|v| {
+            let v = crate::fs_util::paths::normalize_git_output(v);
+            if !crate::fs_util::paths::admits_for(&app.scope, &workspace.path, v.as_ref()) {
+                return None;
+            }
+            crate::bench::checked_fixture_path(FsPath::new(v.as_ref()))
+                .and_then(crate::fs_util::paths::canonicalize)
+                .ok()
+        })
         .as_ref()
         != Some(&workspace.path)
     {

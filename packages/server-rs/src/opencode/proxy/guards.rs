@@ -268,10 +268,10 @@ pub(super) fn is_instruction_entry(route: &str, method: &Method) -> bool {
             })
 }
 
-pub(super) fn same_directory(scope: &std::path::Path, native: &str, supplied: &str) -> bool {
+pub(super) fn same_directory(scope: &std::path::Path, anchor: &std::path::Path, native: &str, supplied: &str) -> bool {
     native == supplied
-        || crate::fs_util::paths::canonical(scope, native)
-            .zip(crate::fs_util::paths::canonical(scope, supplied))
+        || crate::fs_util::paths::canonical_for(scope, anchor, native)
+            .zip(crate::fs_util::paths::canonical_for(scope, anchor, supplied))
             .is_some_and(|(a, b)| a == b)
 }
 
@@ -431,6 +431,7 @@ pub(super) fn parse_location_context(headers: &axum::http::HeaderMap) -> Result<
 
 pub(super) async fn resolve_media_path_async(
     scope: std::path::PathBuf,
+    anchor: std::path::PathBuf,
     raw: String,
     slot: Option<std::sync::Arc<tokio::sync::OwnedSemaphorePermit>>,
 ) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
@@ -438,7 +439,7 @@ pub(super) async fn resolve_media_path_async(
     // request never releases a slot while the detached filesystem probe worker is still running.
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        crate::worktrees::ownership::resolve_media_path(&scope, &raw)
+        crate::worktrees::ownership::resolve_media_path(&scope, Some(&anchor), &raw)
     })
     .await
     .ok()?
@@ -453,14 +454,15 @@ pub(super) fn one_location(location: &Value, directory: &str) -> Result<(), Erro
 
 pub(super) fn directory_identity(
     scope: &std::path::Path,
+    anchor: &std::path::Path,
     native_directory: Option<&str>,
     message_list: bool,
 ) -> Option<(PathBuf, PathBuf, String)> {
     let raw = native_directory?;
     let (resolved, anchor) = if message_list {
-        crate::worktrees::ownership::resolve_media_path(scope, raw)?
+        crate::worktrees::ownership::resolve_media_path(scope, Some(anchor), raw)?
     } else {
-        let path = crate::fs_util::paths::canonical(scope, raw)?;
+        let path = crate::fs_util::paths::canonical_for(scope, anchor, raw)?;
         (path.clone(), path)
     };
     let identity = crate::fs_util::host_identity(&anchor).ok()?;

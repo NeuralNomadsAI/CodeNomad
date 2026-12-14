@@ -88,7 +88,8 @@ fn parse_head_tree_entries(bytes: &[u8], in_head: &mut HashSet<String>) -> Resul
 fn verify_canonical_parent(canon_root: &Path, root: &Path, rel: &str) -> Result<(), Error> {
     let full = crate::fs_util::links::target(root, rel);
     let parent = full.parent().ok_or_else(|| bad("Failed to discard untracked file"))?;
-    let canon_parent = dunce::canonicalize(parent).map_err(|_| bad("Failed to discard untracked file"))?;
+    let canon_parent =
+        crate::fs_util::paths::canonicalize(parent).map_err(|_| bad("Failed to discard untracked file"))?;
     let mut expected = canon_root.to_path_buf();
     if let Some(rel_parent) = Path::new(rel).parent() {
         for comp in rel_parent.components() {
@@ -194,9 +195,11 @@ async fn discard_inner(
     tokio::spawn(async move {
         let _admitted = admitted;
         let root = user_command::run(&w.path, &["rev-parse", "--show-toplevel"]).await?;
+        let root_raw = root.text();
+        let root_text = crate::fs_util::paths::normalize_git_output(root_raw.trim_end_matches(['\r', '\n']));
         if root.code != 0
-            || dunce::canonicalize(root.text().trim_end_matches(['\r', '\n'])).as_deref().ok()
-                != Some(tree.registered())
+            || !crate::fs_util::paths::admits_for(Path::new(""), &w.path, root_text.as_ref())
+            || crate::fs_util::paths::canonicalize(root_text.as_ref()).as_deref().ok() != Some(tree.registered())
             || !tree.contains_live(&w.path)
             || app.workspace(&id).is_err()
         {
@@ -371,8 +374,8 @@ async fn discard_inner(
             guard.mutated = true;
             let root_path = w.path.clone();
             tokio::task::spawn_blocking(move || -> Result<(), Error> {
-                let canon_root =
-                    dunce::canonicalize(&root_path).map_err(|_| bad("Failed to discard untracked file"))?;
+                let canon_root = crate::fs_util::paths::canonicalize(&root_path)
+                    .map_err(|_| bad("Failed to discard untracked file"))?;
                 for p in remove_untracked {
                     crate::fs_util::links::guard(&root_path, &p)?;
                     verify_canonical_parent(&canon_root, &root_path, &p)?;

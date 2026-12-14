@@ -127,7 +127,7 @@ impl DirectoryProof {
                 }
                 None => {
                     self.root.as_ref().is_none_or(|(root, id)| {
-                        dunce::canonicalize(root).ok().as_deref() == Some(root.as_path())
+                        crate::fs_util::paths::canonicalize(root).ok().as_deref() == Some(root.as_path())
                             && crate::fs_util::directory_identity(root).ok().as_deref() == Some(id.as_str())
                             && physical.starts_with(root)
                     }) && (self.media || history_root.is_none_or(|root| no_nested_git(physical, root)))
@@ -164,7 +164,7 @@ pub(crate) async fn receipt_location(
     endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
     directory: &str,
 ) -> Option<ReceiptLocation> {
-    if !crate::fs_util::paths::local_absolute(directory) {
+    if !crate::fs_util::paths::admits_for(&app.scope, &w.path, directory) {
         return None;
     }
     let path = resolve_directory(directory)?;
@@ -362,21 +362,41 @@ fn catalogue_proof(
     })
 }
 
-fn reject_network_path(raw: &str, path: &Path) -> Result<(), ()> {
-    if raw.starts_with("\\\\") || raw.starts_with("//") || raw.starts_with(r"\??\") {
+/// Refuses device, verbatim, NT-object and foreign network paths. When `anchor` is itself a
+/// validated Windows UNC share (`\\server\share\…`), admits targets on that exact same
+/// `(server, share)` (case-insensitive) while still refusing any other server/share or prefix.
+fn reject_network_path_against(anchor: Option<&Path>, raw: &str, path: &Path) -> Result<(), ()> {
+    if raw.starts_with("//") || raw.starts_with(r"\/") || raw.starts_with(r"/\") || raw.starts_with(r"\??\") {
         return Err(());
     }
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
-        if let Some(Component::Prefix(prefix)) = path.components().next()
-            && matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..))
-        {
+        let same_share = |candidate: &Path| anchor.is_some_and(|a| crate::fs_util::paths::same_unc_share(a, candidate));
+        if raw.starts_with("\\\\") && (!crate::fs_util::paths::valid_unc_prefix(raw) || !same_share(Path::new(raw))) {
             return Err(());
         }
+        if let Some(Component::Prefix(prefix)) = path.components().next() {
+            match prefix.kind() {
+                Prefix::UNC(..) if same_share(path) => {}
+                Prefix::UNC(..)
+                | Prefix::VerbatimUNC(..)
+                | Prefix::DeviceNS(..)
+                | Prefix::Verbatim(_)
+                | Prefix::VerbatimDisk(_) => return Err(()),
+                Prefix::Disk(_) => {}
+            }
+        }
+        Ok(())
     }
-    let _ = path;
-    Ok(())
+    #[cfg(not(windows))]
+    {
+        if raw.starts_with("\\\\") {
+            return Err(());
+        }
+        let _ = (anchor, path);
+        Ok(())
+    }
 }
 
 pub(crate) struct LoadedOwnership {
@@ -420,7 +440,7 @@ impl LoadedOwnership {
     }
 
     pub(crate) fn owns(&self, app: &App, w: &Workspace, directory: &str) -> bool {
-        if !crate::fs_util::paths::local_absolute(directory) {
+        if !crate::fs_util::paths::admits_for(&app.scope, &w.path, directory) {
             return false;
         }
         let Some(path) = resolve_directory(directory) else { return false };
@@ -505,9 +525,11 @@ pub(crate) async fn resolve_session_directory(app: &App, directory: &str) -> Opt
     if workspaces.is_empty() {
         return None;
     }
-    if crate::fs_util::paths::local_absolute(directory)
-        && let Ok(path) = crate::bench::checked_fixture_path(Path::new(directory)).and_then(dunce::canonicalize)
-        && crate::fs_util::paths::under(&app.scope, &path)
+    let anchors: Vec<&Path> = workspaces.iter().map(|w| w.path.as_path()).collect();
+    if crate::fs_util::paths::admits_for_any(&app.scope, &anchors, directory)
+        && let Ok(path) =
+            crate::bench::checked_fixture_path(Path::new(directory)).and_then(crate::fs_util::paths::canonicalize)
+        && (app.scope.as_os_str().is_empty() || crate::fs_util::paths::under(&app.scope, &path))
         && workspaces.iter().any(|w| w.path == path && app.workspace(&w.id.to_string()).is_ok())
     {
         return Some(path.to_string_lossy().into_owned());
@@ -533,9 +555,11 @@ pub async fn resolve_registered(app: &App, w: &Workspace, directory: &str) -> Op
 /// is unchanged (`inventory::probe_root_checkout`), never following a redirected root symlink.
 async fn admit_non_git(root: &Path, resolved: &Path, target_exists: bool, strict: bool) -> Result<Option<Owned>, ()> {
     let root_owned = root.to_path_buf();
-    let live = tokio::task::spawn_blocking(move || dunce::canonicalize(&root_owned).ok().as_ref() == Some(&root_owned))
-        .await
-        .unwrap_or(false);
+    let live = tokio::task::spawn_blocking(move || {
+        crate::fs_util::paths::canonicalize(&root_owned).ok().as_ref() == Some(&root_owned)
+    })
+    .await
+    .unwrap_or(false);
     if !live {
         return Err(());
     }
@@ -576,18 +600,22 @@ async fn resolve_checked_in(
     mode: ResolveMode,
 ) -> Result<Option<Owned>, ()> {
     let root = &w.path;
-    if !crate::fs_util::paths::local_absolute(directory) {
+    if !crate::fs_util::paths::admits_for(&app.scope, root, directory) {
         return Ok(None);
     }
     let Ok(path) = crate::bench::checked_fixture_path(Path::new(directory)) else { return Ok(None) };
-    let target = match dunce::canonicalize(path) {
+    let target = match crate::fs_util::paths::canonicalize(path) {
         Ok(path) => Some(path),
         Err(error) if strict && error.kind() != std::io::ErrorKind::NotFound => {
-            return if crate::fs_util::paths::under(&app.scope, Path::new(directory)) { Err(()) } else { Ok(None) };
+            return if crate::fs_util::paths::admits_scoped_for(&app.scope, root, directory) {
+                Err(())
+            } else {
+                Ok(None)
+            };
         }
         Err(_) => None,
     };
-    if target.as_ref().is_some_and(|path| !crate::fs_util::paths::under(&app.scope, path)) {
+    if target.as_ref().is_some_and(|path| !crate::fs_util::paths::admits_canonical(&app.scope, root, path)) {
         return Ok(None);
     }
     if target.as_deref() == Some(root.as_path()) {
@@ -609,7 +637,7 @@ async fn resolve_checked_in(
         }
     }
     let resolved = resolve_directory(directory).ok_or(())?;
-    if !crate::fs_util::paths::under(&app.scope, &resolved) {
+    if !crate::fs_util::paths::admits_canonical(&app.scope, root, &resolved) {
         return Ok(None);
     }
     use super::inventory::{HttpSnapshot, ReadMode, http_read};

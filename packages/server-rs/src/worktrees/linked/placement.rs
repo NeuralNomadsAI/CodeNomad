@@ -1,6 +1,6 @@
 use super::{
     Catalogue, Tree, announce, blocking_invalidation, conflict, native_at, native_at_deadline, native_error,
-    native_get, physical, row_id, topology,
+    native_get, physical_git, row_id, topology,
 };
 use crate::worktrees::{fence, inventory};
 use crate::{App, Error, Shared, Workspace, error, opencode::proxy};
@@ -607,15 +607,20 @@ pub(super) async fn place_owned(
 }
 
 pub(super) fn within(target: &Tree, candidate: &str) -> bool {
-    let path = Path::new(candidate);
-    path.starts_with(target.registered()) || dunce::canonicalize(path).is_ok_and(|p| p.starts_with(target.registered()))
+    let normalized = crate::fs_util::paths::normalize_git_output(candidate);
+    if !crate::fs_util::paths::admits_for(Path::new(""), target.registered(), &normalized) {
+        return false;
+    }
+    let path = Path::new(normalized.as_ref());
+    path.starts_with(target.registered())
+        || crate::fs_util::paths::canonicalize(path).is_ok_and(|p| p.starts_with(target.registered()))
 }
 
 pub(super) fn owner<'a>(cat: &'a Catalogue, dir: &str) -> Option<&'a Tree> {
     if let Some(exact) = cat.by_directory(dir) {
         return Some(exact);
     }
-    let resolved = physical(dir)?;
+    let resolved = physical_git(Path::new(""), &cat.main, dir)?;
     cat.trees.iter().filter(|tree| tree.contains_live(&resolved)).max_by_key(|tree| tree.path.as_os_str().len())
 }
 

@@ -6,7 +6,7 @@
 mod contract;
 
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -463,15 +463,16 @@ async fn prove_ownership(
     endpoint: &Arc<Endpoint>,
     directory: &str,
 ) -> Result<Option<OwnedTarget>, ()> {
-    if !crate::fs_util::paths::local_absolute(directory)
-        || !crate::fs_util::paths::under(&app.scope, Path::new(directory))
-    {
+    if !crate::fs_util::paths::admits_scoped_for(&app.scope, &workspace.path, directory) {
         return Ok(None);
     }
     let scope = app.scope.clone();
+    let anchor = workspace.path.clone();
     let dir_owned = directory.to_owned();
     let resolved = tokio::task::spawn_blocking(move || -> Result<Option<(PathBuf, PathBuf, String)>, ()> {
-        let Some((path, anchor)) = ownership::resolve_media_path_checked(&scope, &dir_owned).map_err(|_| ())? else {
+        let Some((path, anchor)) =
+            ownership::resolve_media_path_checked(&scope, Some(&anchor), &dir_owned).map_err(|_| ())?
+        else {
             return Ok(None);
         };
         let anchor_id = crate::fs_util::directory_identity(&anchor).map_err(|_| ())?;

@@ -95,8 +95,8 @@ pub(super) fn selected_entrypoint(directory: &Path) -> Option<Option<PathBuf>> {
         if !meta.is_file() {
             return None;
         }
-        let root = dunce::canonicalize(directory).ok()?;
-        let server = dunce::canonicalize(&file).ok()?;
+        let root = crate::fs_util::paths::canonicalize(directory).ok()?;
+        let server = crate::fs_util::paths::canonicalize(&file).ok()?;
         let rel = style.relative(&root.to_string_lossy(), &server.to_string_lossy());
         if escapes(style, &rel) {
             return None;
@@ -149,7 +149,7 @@ pub(super) struct ResolvedInventoryItem {
 pub(super) fn resolve_inventory_item(id: String, service: String) -> Option<ResolvedInventoryItem> {
     let path = PathBuf::from(&service);
     confined(&path).ok()?;
-    let real = dunce::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let real = crate::fs_util::paths::canonicalize(&path).unwrap_or_else(|_| path.clone());
     Some(ResolvedInventoryItem { id, service, path, real })
 }
 
@@ -161,7 +161,7 @@ pub(super) fn reporting_entries<'a>(
     if confined(entrypoint).is_err() {
         return Vec::new();
     }
-    let real = dunce::canonicalize(entrypoint).unwrap_or_else(|_| entrypoint.to_path_buf());
+    let real = crate::fs_util::paths::canonicalize(entrypoint).unwrap_or_else(|_| entrypoint.to_path_buf());
     inventory.iter().filter(|entry| entry.path == entrypoint || entry.real == real).collect()
 }
 
