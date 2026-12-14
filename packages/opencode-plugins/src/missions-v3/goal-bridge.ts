@@ -4,7 +4,6 @@ import type { Plugin } from "@opencode/plugin/effect"
 import { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import { DateTime, Effect } from "effect"
-import { activeRun, coordinatorView } from "./autonomy"
 import {
   beforeArming, confirmsCreation, currentDispatch, goalReadback, inheritedPause, lostRestartResume, matchesArming, matchesDispatch,
   MISSION_GOAL_RESTART_REASON, pendingActivation, queueID, unconfirmedDispatch, withoutOwnership, type GoalArming,
@@ -14,7 +13,7 @@ import {
   childWakeCheck, commandActivation, confirmGoalActivation, markGoalControl, readbackRevoked, replayPendingReports,
   withGoalControl, type TreeReplay,
 } from "./runtime-locks"
-import { stableToken, type MissionDocV3, type MissionExecutionV3 } from "./schema"
+import { activeRun, stableToken, type MissionDocV3, type MissionExecutionV3 } from "./schema"
 import { MissionStoreError, type MissionStoreV3 } from "./store"
 
 type RunSafe = <A>(effect: Effect.Effect<A, unknown>, fallback: A, signal?: AbortSignal) => Promise<A>
@@ -28,10 +27,9 @@ const createGoalRpc = (ctx: Plugin.Context) => ctx.rpc(Goal.Definition)
 
 export function isRestartResumable(mission: MissionDocV3, goal: Goal.State | null): boolean {
   if (mission.status !== "running" || goal?.status !== "paused" || goal.reason !== MISSION_GOAL_RESTART_REASON) return false
-  const coordinator = coordinatorView(mission)
-  return !beforeArming(coordinator, goal)
+  return !beforeArming(mission, goal)
     && (mission.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES
-    && (mission.goal?.lastResumedBoot !== goal.boot || lostRestartResume(coordinator, goal))
+    && (mission.goal?.lastResumedBoot !== goal.boot || lostRestartResume(mission, goal))
 }
 
 export interface ArmGoalResult {

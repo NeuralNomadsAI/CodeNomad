@@ -1,5 +1,5 @@
 import { executionStart } from "./goal-observation"
-import { isLiveMissionStatus, type MissionDocV3 } from "./schema"
+import { isLiveMissionStatus, passID, type MissionDocV3 } from "./schema"
 
 const fallbackDelays = [20, 100, 400, 1500]
 export type IdleResult = "done" | "pending" | "unavailable"
@@ -53,7 +53,7 @@ export class IdlePublication {
   defer(doc: MissionDocV3, goalID: string | undefined, busyAt: number, startedAt: number) {
     const { id, sessionID } = doc
     if (!sessionID || this.signal?.aborted) return
-    const runID = doc.runs.at(-1)?.id
+    const runID = passID(doc)
     const dispatchedAt = doc.goal?.dispatchedAt
     const boundGoalID = doc.goal?.goalID ?? goalID
     this.cancel(sessionID)
@@ -92,7 +92,7 @@ export class IdlePublication {
       // A delayed activation raises the idle threshold checked at settlement.
       // The command, pass and goal identify the execution being confirmed.
       matches: (latest: MissionDocV3) => latest.id === id && latest.status === "running" && latest.sessionID === sessionID
-        && latest.runs.at(-1)?.id === runID && latest.goal?.dispatchedAt === dispatchedAt
+        && passID(latest) === runID && latest.goal?.dispatchedAt === dispatchedAt
         && executionStart(latest) >= startedAt && (!latest.goal?.goalID || latest.goal.goalID === boundGoalID),
       wake: () => {
         if (running) { notified = true; return }

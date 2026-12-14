@@ -12,9 +12,9 @@ export const MISSION_GOAL_RESTART_REASON = "The server restarted while the goal 
 export function lostRestartResume(mission: MissionDocV3, goal: Goal.State) {
   const saved = mission.goal
   const pending = saved?.restartPending
-  const run = mission.runs.at(-1)
+  const run = activeRun(mission)
   return !!pending && pending.queueID !== queueID && mission.status === "running" && !mission.pendingStopSessionIDs
-    && mission.sessionID === pending.sessionID && run?.status === "running" && !run.shell && run.id === pending.runID
+    && mission.sessionID === pending.sessionID && !!run && !run.shell && run.id === pending.runID
     && goal.status === "paused" && goal.reason === MISSION_GOAL_RESTART_REASON && goal.updatedAt === pending.pausedAt
     && goal.id === saved.goalID && goal.boot === saved.lastResumedBoot
 }
@@ -171,8 +171,7 @@ export function confirmsCreation(doc: MissionDocV3, event: Goal.State) {
 /** Dispatch and native activation are distinct. Neither completion nor
  * clearing moves this boundary forward, and delayed events cannot lower it. */
 export function executionStart(mission: MissionDocV3) {
-  const run = mission.runs.at(-1)
-  return Math.max(run?.status === "running" ? run.startedAt : 0,
+  return Math.max(activeRun(mission)?.startedAt ?? 0,
     mission.goal?.dispatchedAt ?? 0, mission.goal?.activatedAt ?? 0)
 }
 
