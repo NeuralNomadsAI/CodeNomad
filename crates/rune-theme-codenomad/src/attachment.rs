@@ -4,7 +4,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, Icon, TextStyle, icon, row, text};
+use rune::{El, Icon, icon, row, text};
 pub use rune_kit::image_zoom::{CLOSE_KEY as PREVIEW_CLOSE_KEY, ImageZoom, StageZoom};
 
 pub fn picture(
@@ -299,59 +299,4 @@ pub fn chip(name: &str, glyph: Option<&'static Icon>, action: Option<El>) -> El 
         chip = chip.trailing(el);
     }
     chip.build()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SessionStatusTone {
-    Working,
-    Permission,
-    Retrying,
-    Compacting,
-    Idle,
-    Neutral,
-}
-
-const SESSION_STATUS_FONT_SIZE: f32 = 10.4;
-const SESSION_STATUS_MIN_HEIGHT: f32 = 22.0;
-const SESSION_STATUS_BORDER_ALPHA: f32 = 0.28;
-
-pub fn session_status_badge(tone: SessionStatusTone, label: &str) -> El {
-    let t = tokens(layout::dark());
-    let (fg_token, bg_token) = match tone {
-        SessionStatusTone::Working => ("session-status-working-fg", "session-status-working-bg"),
-        SessionStatusTone::Permission => (
-            "session-status-permission-fg",
-            "session-status-permission-bg",
-        ),
-        SessionStatusTone::Retrying => ("status-error", "status-error-bg"),
-        SessionStatusTone::Compacting => (
-            "session-status-compacting-fg",
-            "session-status-compacting-bg",
-        ),
-        SessionStatusTone::Idle => ("session-status-idle-fg", "session-status-idle-bg"),
-        SessionStatusTone::Neutral => ("badge-neutral-text", "badge-neutral-bg"),
-    };
-    let fg = t.color(fg_token);
-    let bg = t.color(bg_token);
-    crate::chip::Chip::new(label)
-        .tone(crate::chip::ChipTone::Custom {
-            bg,
-            fg,
-            border: Some(fg.alpha(SESSION_STATUS_BORDER_ALPHA)),
-        })
-        .min_height(SESSION_STATUS_MIN_HEIGHT)
-        .uppercase()
-        .font(
-            TextStyle::new(
-                SESSION_STATUS_FONT_SIZE,
-                t.number("font-weight-medium").px(),
-            )
-            .lh(SESSION_STATUS_FONT_SIZE)
-            .tracking(SESSION_STATUS_FONT_SIZE * 0.05),
-        )
-        .leading(crate::status_dot::StatusDot::color(fg).build())
-        .live_status()
-        .a11y_label(label)
-        .hide_inner_text()
-        .build()
 }

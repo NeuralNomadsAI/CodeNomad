@@ -2,7 +2,7 @@ use super::{
     DESKTOP_ROW_MIN_HEIGHT, INLINE_ACTION_TARGET, MENU_ITEM_GLYPH, RowActionTone, SessionBadgeKind,
 };
 use crate::{
-    Length, Space, TextRole, attachment,
+    Length, Space, TextRole,
     layout::{self, enter_action},
     list_row::{
         ROW_INLINE_ACTION_GLYPH as INLINE_ACTION_GLYPH, RowActionReveal, RowActions, RowDivider,
@@ -224,102 +224,6 @@ pub struct SessionRowSlots {
     pub favorite_pin: Option<El>,
     pub inline_actions: Vec<El>,
     pub overflow_trigger: Option<El>,
-}
-
-pub fn infer_status_tone(label: &str) -> attachment::SessionStatusTone {
-    use crate::catalogue::{SUPPORTED_LOCALES, message, render_locale};
-    use attachment::SessionStatusTone;
-    use std::{collections::HashMap, sync::OnceLock};
-
-    const KEYS: [(&str, SessionStatusTone); 10] = [
-        ("sessionList.status.working", SessionStatusTone::Working),
-        ("instanceTab.status.working", SessionStatusTone::Working),
-        (
-            "sessionList.status.needsPermission",
-            SessionStatusTone::Permission,
-        ),
-        (
-            "sessionList.status.needsInput",
-            SessionStatusTone::Permission,
-        ),
-        (
-            "instanceTab.status.permission",
-            SessionStatusTone::Permission,
-        ),
-        ("sessionList.status.retrying", SessionStatusTone::Retrying),
-        (
-            "sessionList.status.compacting",
-            SessionStatusTone::Compacting,
-        ),
-        (
-            "instanceTab.status.compacting",
-            SessionStatusTone::Compacting,
-        ),
-        ("sessionList.status.idle", SessionStatusTone::Idle),
-        ("instanceTab.status.idle", SessionStatusTone::Idle),
-    ];
-
-    let active_locale = render_locale(|| "en");
-    for (key, tone) in KEYS {
-        if message(active_locale, key) == Some(label) {
-            return tone;
-        }
-    }
-    static ALL_LOCALES: OnceLock<HashMap<&'static str, SessionStatusTone>> = OnceLock::new();
-    let table = ALL_LOCALES.get_or_init(|| {
-        let mut map = HashMap::new();
-        for &locale in SUPPORTED_LOCALES {
-            for (key, tone) in KEYS {
-                if let Some(value) = message(locale, key) {
-                    map.entry(value).or_insert(tone);
-                }
-            }
-        }
-        map
-    });
-    table
-        .get(label)
-        .copied()
-        .unwrap_or(SessionStatusTone::Neutral)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn session_row_with_tone<S: 'static>(
-    row_key: &str,
-    title: &str,
-    selected: bool,
-    reveal_actions: bool,
-    disabled: bool,
-    is_last: bool,
-    is_subsession: bool,
-    comfortable: bool,
-    status_badge: Option<(attachment::SessionStatusTone, &'static str, String)>,
-    inline_actions: Vec<El>,
-    overflow_trigger: Option<El>,
-    select: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    session_row(
-        row_key,
-        title,
-        selected,
-        reveal_actions,
-        disabled,
-        is_last,
-        is_subsession,
-        comfortable,
-        SessionRowSlots {
-            status_pill: status_badge.map(|(tone, status, badge_key)| {
-                (
-                    attachment::session_status_badge(tone, status).key(badge_key),
-                    std::borrow::Cow::Borrowed(status),
-                )
-            }),
-            inline_actions,
-            overflow_trigger,
-            ..SessionRowSlots::default()
-        },
-        select,
-    )
 }
 
 #[allow(clippy::too_many_arguments)]
