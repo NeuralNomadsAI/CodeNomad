@@ -1,10 +1,10 @@
-use super::{SettingsPicker, SettingsSelect, blend, heading, stacked_controls};
+use super::{SettingsPicker, SettingsSelect, blend, stacked_controls};
 use crate::{
     Space,
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, ScrollSpec, col, el, row, text};
+use rune::{El, col, el, row, text};
 use rune_kit::SegmentedControl;
 
 pub fn preset_columns(viewport_width: f32) -> usize {
@@ -325,47 +325,4 @@ pub fn build_picker(control: impl SettingsPicker, layers: &mut Vec<El>) -> El {
 /// (`with_stacked(true)`), keeping horizontal/inline pickers at their fixed width.
 pub fn build_stacked_picker(control: impl SettingsPicker, layers: &mut Vec<El>) -> El {
     control.build_picker_el(stacked_controls(), layers)
-}
-
-pub fn transcript_popup<S: 'static>(
-    trigger: &str,
-    label: &str,
-    content: El,
-    viewport: &layout::DrawnRect,
-    dismiss: impl Fn(&mut S, &mut rune::Tx) + 'static,
-) -> El {
-    let dark = layout::dark();
-    let theme = tokens(dark);
-    let body = crate::window_frame::WindowFrame::new(label)
-        .key("transcript-filters")
-        // transcript-filters.css: width 18rem, an independently scrolling list.
-        .width_px(288.0)
-        .header(heading(label))
-        .child(
-            col()
-                .max_h(400.0)
-                .drawn_rect_into(viewport)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(content)
-                .hover_scrollbar(),
-        )
-        .build_surface_for(dark)
-        .focus_return(trigger)
-        .modal_tx(true, dismiss);
-    rune_kit::popover::anchored(
-        &crate::kit(dark),
-        body,
-        trigger,
-        rune_kit::Placement::BottomEnd,
-        theme.popover_panel_gap(),
-    )
-}
-
-pub fn transcript_preset_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
-    SettingsSelect::new(key, options)
-        .label(label)
-        .width(272.0)
-        .height(28.0)
 }
