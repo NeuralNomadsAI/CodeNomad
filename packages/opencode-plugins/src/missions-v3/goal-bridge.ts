@@ -6,7 +6,7 @@ import { Session } from "@opencode/schema/session"
 import { DateTime, Effect } from "effect"
 import {
   beforeArming, confirmsCreation, currentDispatch, goalReadback, inheritedPause, lostRestartResume, matchesArming, matchesDispatch,
-  MISSION_GOAL_RESTART_REASON, pendingActivation, queueID, unconfirmedDispatch, withoutOwnership, type GoalArming,
+  MISSION_GOAL_RESTART_REASON, observedPass, observedPassID, pendingActivation, queueID, unconfirmedDispatch, withoutOwnership, type GoalArming,
 } from "./goal-observation"
 import { buildGoalObjective, MISSION_MAX_RESTART_RESUMES } from "./runtime-format"
 import {
@@ -195,7 +195,7 @@ export class MissionGoalBridge {
     if (!sessionID || this.signal?.aborted || mission.autonomy) return { mission, armed: false, changed: false }
     const { result, mission: settled } = await withGoalControl(this.store, mission, async () => {
       let live = prefetchedLive !== undefined ? prefetchedLive : await this.readGoal(sessionID)
-      if (live === "unavailable" && prefetchedLive === undefined && mission.runs.at(-1)?.trigger === "schedule" && !this.signal?.aborted) {
+      if (live === "unavailable" && prefetchedLive === undefined && observedPass(mission)?.trigger === "schedule" && !this.signal?.aborted) {
         live = await this.readGoal(sessionID)
       }
       if (live === "unavailable" || this.signal?.aborted) return { mission, armed: false, changed: false }
@@ -394,7 +394,7 @@ export class MissionGoalBridge {
     const pendingGoalClear = this.pendingGoalClear(mission)
     if (!pendingGoalClear) return latest
     return this.store.update(mission.id, undefined, cur => {
-      if (cur.runs.at(-1)?.id !== mission.runs.at(-1)?.id || !isDeepStrictEqual(this.pendingGoalClear(cur), pendingGoalClear)) return cur
+      if (observedPassID(cur) !== observedPassID(mission) || !isDeepStrictEqual(this.pendingGoalClear(cur), pendingGoalClear)) return cur
       return { ...cur, pendingGoalClear }
     }, "retry").catch(() => latest)
   }

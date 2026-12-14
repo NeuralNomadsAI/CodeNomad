@@ -413,7 +413,7 @@ export function deferCoordinatorSignal(
   const control = controls.get(`${projectToken}:${doc.id}`)
   if (!control || control.sessionID !== doc.sessionID) return
   if (control.coordinatorRunID === undefined
-    ? control.runID !== doc.runs.at(-1)?.id
+    ? control.runID !== doc.runs.at(-1)?.id && control.runID !== observedPassID(doc)
     : control.coordinatorRunID !== observedPassID(doc)) return
   const dispatch = control.arming
   const proof = control.creation

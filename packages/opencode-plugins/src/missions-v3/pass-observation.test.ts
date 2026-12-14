@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { it } from "node:test"
+import { confirmsCreation, observedPassID } from "./goal-observation"
 import { deferCoordinatorSignal, withGoalControl } from "./runtime-locks"
-import type { MissionDocV3, MissionRunV3 } from "./schema"
+import { stableToken, type MissionDocV3, type MissionRunV3 } from "./schema"
 import { createMockPluginHarness, harnessStore } from "./test-harness"
 
 it("a late command result neither steals the coordinator's signal nor admits an older activation", async () => {
@@ -35,5 +36,14 @@ it("a late command result neither steals the coordinator's signal nor admits an 
       deferCoordinatorSignal(store.projectToken, closed, null, async () => { received.push("closed") })
     })
     assert.deepEqual(received, ["current", "closed"])
+    const at = run.startedAt
+    const tied: MissionDocV3 = {
+      ...closed, runs: [closed.runs[0]!, { ...command, startedAt: at, endedAt: at + 10, shell: true }],
+      goal: { armingAt: at, dispatchedAt: at, armingUntil: at + 10, armingObjective: stableToken("Verify"), updatedAt: at, restartResumes: 0 },
+    }
+    const event = { id: "activation", objective: "Verify", status: "active" as const, boot: "boot", rounds: 0, maxRounds: 20 }
+    assert.equal(observedPassID(tied), run.id)
+    assert.equal(confirmsCreation(tied, { ...event, updatedAt: at + 1 }), true)
+    assert.equal(confirmsCreation(tied, { ...event, updatedAt: at + 3 }), false)
   } finally { await h.dispose() }
 })

@@ -5,7 +5,7 @@ import { type MissionAutonomy, activeRun } from "./autonomy"
 import {
   confirmChildDelivery, matchesChildWait, pendingChildRepair, restartedChildWake, wakeForChildren,
 } from "./child-wait"
-import { beforeArming, confirmsCreation, contradictedReadback, lostRestartResume, matchesArming, observedPassID, pendingActivation, withoutOwnership } from "./goal-observation"
+import { beforeArming, confirmsCreation, contradictedReadback, lostRestartResume, matchesArming, observedPass, observedPassID, pendingActivation, withoutOwnership } from "./goal-observation"
 import { type IdlePublication, type IdleCheck, type IdleResult } from "./idle-publication"
 import {
   isRestartResumable, isRunningShellPass, issuedGoal,
@@ -502,8 +502,9 @@ export class MissionReconciler {
       const snapshot = newlyBound && cur.goal?.creation
         ? { ...cur.goal, creation: undefined, openingOnly: undefined, issued: true }
         : goalSnapshot(cur, goal, this.host.now(), activation)
-      const reported = cur.reportedRunID && cur.reportedRunID === cur.runs.at(-1)?.id
-      const settled = reported || (cur.goal?.creation?.release && cur.runs.at(-1)?.status === "failed")
+      const pass = observedPass(cur)
+      const reported = cur.reportedRunID && cur.reportedRunID === pass?.id
+      const settled = reported || (cur.goal?.creation?.release && pass?.status === "failed")
       return {
         ...cur, goal: { ...snapshot, dispatchedAt: cur.goal?.dispatchedAt, activatedAt },
         ...(settled && newlyBound && cur.sessionID && snapshot.issued && !snapshot.openingOnly && goal

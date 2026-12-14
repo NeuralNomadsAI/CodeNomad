@@ -1,16 +1,35 @@
 import { randomUUID } from "node:crypto"
 import type { Goal } from "@opencode/schema/goal"
 import { hubSlot } from "./runtime-hub"
-import { activeRun, lastAdmittedRun, passID, stableToken, type MissionDocV3, type MissionRunV3 } from "./schema"
+import { activeRun, lastAdmittedRun, stableToken, type MissionDocV3, type MissionRunV3 } from "./schema"
 
 // Queued commands survive a Location reload, but not a daemon restart.
 export const queueID = hubSlot("goal.queueID", () => randomUUID())
 export const MISSION_GOAL_RESTART_REASON = "The server restarted while the goal was active"
 
+function command(doc: MissionDocV3, run: MissionRunV3) {
+  return run.shell || (run.trigger === "schedule"
+    && doc.schedules.some(s => s.id === run.scheduleID && s.kind === "shell"))
+}
+
 /** Replayed reports can close the coordinator before a deferred signal drains.
  * A command started earlier can append its result on either side of that close. */
+export function observedPass(doc: MissionDocV3) {
+  const active = activeRun(doc)
+  if (active) return active
+  const latest = lastAdmittedRun(doc)
+  if (!latest || latest.id === doc.reportedRunID || !command(doc, latest)) return latest
+  // A command cannot own a Goal. A coordinator admitted in the same millisecond
+  // still owns its observations even when the command appended its receipt last.
+  for (let i = doc.runs.length - 1; i >= 0; i--) {
+    const run = doc.runs[i]!
+    if (run.startedAt === latest.startedAt && run.status !== "skipped" && !command(doc, run)) return run
+  }
+  return latest
+}
+
 export function observedPassID(doc: MissionDocV3) {
-  return (activeRun(doc) ?? lastAdmittedRun(doc))?.id
+  return observedPass(doc)?.id
 }
 
 /** The native pause predates dispatch. Only its exact receipt can identify
@@ -55,7 +74,7 @@ export function matchesDispatch(goal: Goal.State, pending: GoalArming) {
  * from dispatch, a later read or an event. Progress cannot extend the window. */
 export function goalReadback(doc: MissionDocV3, goal: Goal.State, dispatch?: GoalArming) {
   const saved = doc.goal
-  const runID = passID(doc)
+  const runID = observedPassID(doc)
   if (!runID || !doc.sessionID) return
   if (!dispatch && saved?.readback && (saved.goalID ?? saved.armingID ?? saved.observedID) === goal.id) {
     return saved.readback
@@ -113,8 +132,8 @@ export function withoutOwnership(goal: NonNullable<MissionDocV3["goal"]>, goalID
 /** A stored opening can identify its dispatch even without a creation window. */
 export function currentDispatch(mission: MissionDocV3) {
   const saved = mission.goal
-  const run = activeRun(mission) ?? mission.runs.at(-1)
-  if (!run || saved?.goalID || !saved?.armingObjective || saved.armingAt === undefined
+  const run = observedPass(mission)
+  if (!run || command(mission, run) || saved?.goalID || !saved?.armingObjective || saved.armingAt === undefined
     || saved.armingAt !== saved.dispatchedAt || saved.armingAt < run.startedAt) return
   return { armingAt: saved.armingAt, armingObjective: saved.armingObjective }
 }
@@ -134,18 +153,16 @@ function storedCreation(doc: MissionDocV3, goal: NonNullable<MissionDocV3["goal"
     || readback.armingUntil !== creation.armingUntil || readback.armingObjective !== creation.armingObjective)) return
 
   const active = activeRun(doc)
-  const coordinator = active ?? runs.at(-1)
+  const coordinator = observedPass(doc)
   if (!coordinator || coordinator.shell || coordinator.startedAt > creation.armingAt) return
-  const command = (run: MissionRunV3) => run.shell || (run.trigger === "schedule"
-    && doc.schedules.some(s => s.id === run.scheduleID && s.kind === "shell"))
-  if (!active && coordinator.id !== doc.reportedRunID && command(coordinator)) return
+  if (!active && coordinator.id !== doc.reportedRunID && command(doc, coordinator)) return
   if (new Set(runs.map(run => run.id)).size !== runs.length) return
   const first = runs.indexOf(coordinator)
   const belongs = (id: string) => {
     if (id === coordinator.id) return true
     const index = runs.findIndex(run => run.id === id)
     return !!active && !!readback && index > first && runs.slice(first + 1, index + 1).every(run =>
-      command(run) && run.id !== doc.reportedRunID && (run.status === "completed" || run.status === "failed")
+      command(doc, run) && run.id !== doc.reportedRunID && (run.status === "completed" || run.status === "failed")
       && run.endedAt !== undefined && run.endedAt >= Math.max(run.startedAt, active.startedAt) && run.endedAt <= goal.updatedAt)
   }
   if (belongs(creation.runID) && (!readback || belongs(readback.runID))) return creation
@@ -155,7 +172,7 @@ function storedCreation(doc: MissionDocV3, goal: NonNullable<MissionDocV3["goal"
  * status updates or a resume command with its own execution boundary. */
 export function pendingActivation(doc: MissionDocV3) {
   const saved = doc.goal
-  const runID = passID(doc)
+  const runID = observedPassID(doc)
   if (!saved || !runID || !doc.sessionID) return
   if (saved.goalID) return storedCreation(doc, saved)
   const dispatch = unconfirmedDispatch(doc)
@@ -166,7 +183,7 @@ export function pendingActivation(doc: MissionDocV3) {
 export function confirmsCreation(doc: MissionDocV3, event: Goal.State) {
   const saved = doc.goal
   const creation = pendingActivation(doc)
-  const run = activeRun(doc) ?? doc.runs.at(-1)
+  const run = observedPass(doc)
   if (!creation || !saved || !run || event.status !== "active" || event.updatedAt > (run.endedAt ?? Infinity)) return false
   // Only a creation can establish ownership, regardless of which run
   // the first observation named. A resume does not renew that evidence.
