@@ -9,21 +9,11 @@ on:
       - 'packages/rune-app/**'
       - 'packages/server-rs/**'
       - 'packages/opencode-plugins/**'
+      - 'packages/desktop-speech/**'
       - 'crates/**'
+      - 'docs/help/*.js'
       - 'docs/panel-scripts/codenomad.d.ts'
-      - 'scripts/*.test.*'
-      - 'scripts/benchmark-ranked-history.mjs'
-      - 'scripts/codenomad-rs-native.mjs'
-      - 'scripts/fixtures/**'
-      - 'scripts/install-server.*'
-      - 'scripts/native-*'
-      - 'scripts/perf/**'
-      - 'scripts/precompress-ui.mjs'
-      - 'scripts/profile-outline-responsiveness.mts'
-      - 'scripts/rune/**'
-      - 'scripts/setup-opencode-bun.*'
-      - 'scripts/test-runtime-globs.cjs'
-      - 'scripts/winget/**'
+      - 'scripts/**'
       - 'vendor/**'
       - '.github/dependabot.yml'
       - '.github/scripts/**'
@@ -70,8 +60,9 @@ jobs:
           bun run --cwd packages/opencode-plugins build
       - name: Run OpenCode plugin unit tests and runtime dependency checks
         run: |
+          bun run check:structure
           bun run test:plugins --path-ignore-patterns='**/automation/page/native-programs.test.ts'
-          bun test --timeout 60000 ./scripts/test-runtime-globs.cjs ./.github/scripts/
+          bun test --timeout 60000 ./scripts/check-structure.test.mjs ./scripts/test-runtime-globs.cjs ./.github/scripts/
 
   headless:
     name: Headless Rune (${{ matrix.os }})

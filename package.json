@@ -11,6 +11,7 @@
   },
   "scripts": {
     "typecheck": "bun run --cwd packages/opencode-plugins typecheck",
+    "check:structure": "bun scripts/check-structure.mjs",
     "test:plugins": "bun test --timeout 60000 ./packages/opencode-plugins/src ./packages/opencode-plugins/scripts/native-plugin-build.test.mjs",
     "bumpVersion": "bun ./scripts/bump-version.js",
     "build:help": "bun scripts/build-help.mjs",
