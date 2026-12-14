@@ -63,7 +63,7 @@ impl super::Result {
 
 impl Ui {
     #[cfg(test)]
-    pub(super) fn apply_permissions(&mut self, rows: Option<Vec<Permission>>) {
+    pub(crate) fn apply_permissions(&mut self, rows: Option<Vec<Permission>>) {
         self.apply_permissions_with_settled(rows.map(complete), None);
     }
 
