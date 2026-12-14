@@ -7,14 +7,14 @@ mod stream_events;
 mod tests;
 mod wake;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(super) use settle::{MAX_RX_BURST_BEFORE_INBOX, next_input, select_input};
-pub(super) use wake::{DELTA_WAKE_INTERVAL, WakeCoalescer};
 
 use settle::{
-    PendingShells, close_and_reject_queued, finish_authentication_required,
+    PendingShells, close_and_reject_queued, finish_authentication_required, select_input,
     settle_departing_transport, settle_on_close,
 };
-use wake::reject_command;
+use wake::{WakeCoalescer, reject_command};
 
 use super::{
     Input, ReadingLane,
@@ -390,12 +390,13 @@ impl<'a> TransportLoop<'a> {
                 )
                 | Input::ShellSettled(..)
                 | Input::ShellEvidence(..)),
-            ) => self.handle_command_input(input).await,
+            ) => return self.handle_command_input(input).await,
             Some(Input::Native(e, v, mark, native)) if e == self.epoch => {
-                self.handle_native_event(v, mark, native).await
+                return self.handle_native_event(v, mark, native).await;
             }
-            _ => Step::Proceed,
+            _ => {}
         }
+        Step::Proceed
     }
 
     async fn run(mut self) -> history::Result<()> {

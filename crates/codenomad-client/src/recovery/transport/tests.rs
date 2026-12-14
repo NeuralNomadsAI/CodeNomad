@@ -1,15 +1,19 @@
 use super::super::{Input, ReadingLane, reader::reader_event_deferred, receipts};
 use super::{
-    DELTA_WAKE_INTERVAL, WakeCoalescer,
-    settle::{close_and_reject_queued, finish_authentication_required},
+    settle::{close_and_reject_queued, finish_authentication_required, settle_departing_transport},
+    wake::{DELTA_WAKE_INTERVAL, WakeCoalescer},
 };
 use crate::{
     backend::Backend,
+    content,
     runtime::Instant,
     transport::{Command, Event, PromptOutcome},
 };
 use std::{
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::Duration,
 };
 
@@ -226,7 +230,7 @@ fn reader_event_deferred_coalesces_when_space_available_and_wakes_on_backpressur
         });
         let (out_tx, _out_rx) = crate::bounded(4);
         let (events_tx, events_rx) = crate::bounded(3);
-        let (_demand, observer) = super::demand::open();
+        let (_demand, observer) = super::super::demand::open();
         let reading = ReadingLane {
             demand: observer,
             events: events_tx,

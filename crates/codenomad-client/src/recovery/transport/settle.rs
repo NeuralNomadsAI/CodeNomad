@@ -158,7 +158,7 @@ pub(super) async fn finish_authentication_required(
     .await;
 }
 
-pub(super) async fn next_input(
+pub(in super::super) async fn next_input(
     rx: &Receiver<Input>,
     reading: Option<&ReadingLane>,
     generation: u64,
@@ -193,9 +193,9 @@ pub(super) async fn next_input(
     futures_lite::future::or(receive, futures_lite::future::or(demand, timer)).await
 }
 
-pub(super) const MAX_RX_BURST_BEFORE_INBOX: u8 = 8;
+pub(in super::super) const MAX_RX_BURST_BEFORE_INBOX: u8 = 8;
 
-pub(super) async fn select_input(
+pub(in super::super) async fn select_input(
     rx: &Receiver<Input>,
     inbox_rx: &Receiver<InboxReply>,
     rx_burst: &mut u8,

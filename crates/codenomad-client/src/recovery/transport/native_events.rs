@@ -1,8 +1,9 @@
 //! Native SSE event dispatch for permissions, forms, session lifecycle, inbox deltas, and tail catch-up.
-use super::super::reader::reader_inbox_delta;
+use super::super::reader::{reader_event, reader_inbox_delta};
 use super::{Step, TransportLoop, settle::close_and_reject_queued, wake::inbox_delta};
 use crate::{
-    content,
+    backend::Backend,
+    content, history,
     runtime::Instant,
     stream,
     transport::{Event, publish},

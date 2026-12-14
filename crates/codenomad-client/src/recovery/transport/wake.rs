@@ -1,5 +1,8 @@
 //! Wake coalescing, deferred reader event emission, and command rejection helpers.
-use super::super::reader::{reader_event, reader_event_deferred};
+use super::super::{
+    ReadingLane,
+    reader::{reader_event, reader_event_deferred},
+};
 use crate::{
     Sender,
     runtime::Instant,

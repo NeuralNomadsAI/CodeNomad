@@ -1,13 +1,14 @@
 //! Resident-window streaming native event handlers (steps, text, reasoning, tools, shells, compaction).
-use super::super::reader::can_restart;
+use super::super::reader::{can_restart, reader_event};
 use super::{Step, TransportLoop, wake::emit_reader_event};
 use crate::{
+    backend::Backend,
     content::{self, Part, TextFit},
     history,
     runtime::Instant,
-    transport::Event,
+    transport::{Event, publish},
 };
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 impl TransportLoop<'_> {
     pub(super) async fn handle_native_stream_event(
@@ -182,12 +183,15 @@ impl TransportLoop<'_> {
                     })
                 });
                 let (fit, ok) = match row_idx {
-                    Some(idx) => content::apply_text_checked_with_totals(
+                    Some(idx) => match content::apply_text_checked_with_totals(
                         &mut self.reader.resident,
                         &mut self.reader.totals,
                         idx,
                         &event,
-                    )?,
+                    ) {
+                        Ok(result) => result,
+                        Err(err) => return Step::Return(Err(err)),
+                    },
                     None => (TextFit::Repair, true),
                 };
                 if ok && event.is_end() {

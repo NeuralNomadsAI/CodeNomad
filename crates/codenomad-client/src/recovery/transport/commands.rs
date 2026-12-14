@@ -69,7 +69,7 @@ impl TransportLoop<'_> {
                 };
                 match page_turn {
                     Turn::Process => {}
-                    Turn::Next => continue,
+                    Turn::Next => return Step::Continue,
                     Turn::Stop => {
                         self.wire.cancel();
                         close_and_reject_queued(
@@ -171,7 +171,7 @@ impl TransportLoop<'_> {
                     )
                 });
                 let _ = settled.try_send(result);
-                self.wake();
+                (self.wake)();
                 if auth_required
                     && let Some(confirmed) =
                         super::super::authentication::check_send_authentication(
@@ -306,7 +306,9 @@ impl TransportLoop<'_> {
                 }
             }
             Some(Input::Command(Command::Prompt(prompt))) => {
-                let Some(id) = &prompt.id else { continue };
+                let Some(id) = &prompt.id else {
+                    return Step::Continue;
+                };
                 let outcome = match receipts::send_prompt(
                     &self.backend,
                     &self.out,
