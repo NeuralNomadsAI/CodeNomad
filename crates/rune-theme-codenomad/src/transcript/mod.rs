@@ -25,8 +25,8 @@ pub use rows::{
     queued_inline_actions_fit, row_estimate_metrics,
 };
 pub use sections::{
-    code_block_frame, diff_frame, group_header, group_header_with_actions, io_section_header,
-    io_section_label, nested_tool_header, patch_file_card,
+    code_block_frame, diff_frame, group_header, group_header_with_actions, io_section_label,
+    nested_tool_header, patch_file_card,
 };
 pub use tool_parts::{
     TodoStatus, ToolStatus, reasoning_card, reasoning_group_parts, reasoning_header,

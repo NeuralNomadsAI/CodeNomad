@@ -288,6 +288,8 @@ fn input_json_header_and_bottom_left_wrap_rail() {
         (960.0, 720.0),
         Env::new(true, 1.0),
     );
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
     rt.frame(0.0);
     let tree = rt.accessibility_json().to_string();
     // Collapsible "Entrée de l'outil" header with uppercase JSON label, body collapsed by default.
@@ -336,6 +338,21 @@ fn input_json_header_and_bottom_left_wrap_rail() {
         "wrap button should sit in left rail beside output ({wrap_rect:?} vs {output_rect:?})"
     );
 
+    // Clicking the input copy button copies the JSON payload without expanding the section.
+    let (cx, cy) = rt
+        .find(&format!("copy-{key}-input"))
+        .expect("input copy button");
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(0.01);
+    let copied = clipboard.text().expect("copied input JSON");
+    assert!(copied.contains("\"query\": \"sidebar\""), "{copied}");
+    assert!(
+        rt.find(&format!("{key}-tool_input")).is_none(),
+        "copying collapsed input must not expand it"
+    );
+
     // Clicking the collapsible input chevron expands the JSON body while keeping the header.
     let (ix, iy) = rt
         .find(&format!("toggle-{key}-tool_input_section"))
@@ -348,6 +365,19 @@ fn input_json_header_and_bottom_left_wrap_rail() {
     assert!(expanded_tree.contains("\\\"query\\\""), "{expanded_tree}");
     assert!(expanded_tree.contains("\\\"sidebar\\\""), "{expanded_tree}");
     assert!(rt.find(&format!("{key}-tool_input")).is_some());
+
+    // Clicking copy while expanded keeps the JSON body open.
+    let (cx, cy) = rt
+        .find(&format!("copy-{key}-input"))
+        .expect("input copy button while expanded");
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(0.01);
+    assert!(
+        rt.find(&format!("{key}-tool_input")).is_some(),
+        "copying expanded input must not collapse it"
+    );
 
     // Clicking it again collapses the JSON body while keeping "Entrée de l'outil" + "JSON" visible.
     let (ix, iy) = rt

@@ -206,7 +206,9 @@ pub fn io_section_header<S: 'static>(
             text(title)
                 .font(header_title_font())
                 .color(t.color("message-part-header-title"))
-                .truncate(),
+                .truncate()
+                .shrink()
+                .min_w(0.0),
         );
     if let Some(lang) = language.map(str::trim).filter(|lang| !lang.is_empty()) {
         toggle = toggle.child(
@@ -588,5 +590,82 @@ mod tests {
             1.0,
             "touch/mobile keeps actions visible at rest"
         );
+    }
+
+    #[test]
+    fn io_section_header_keeps_toggle_and_copy_distinct_and_formats_language() {
+        #[derive(Default)]
+        struct State {
+            expanded: bool,
+            copies: usize,
+        }
+
+        let mut rt = Runtime::new(
+            State::default(),
+            |state: &State, _| {
+                col()
+                    .w_full()
+                    .child(io_section_header(
+                        "toggle-input".into(),
+                        "Tool Input",
+                        Some(" json "),
+                        state.expanded,
+                        Some(
+                            transcript::copy_action("Copy tool input", |s: &mut State, _| {
+                                s.copies += 1;
+                            })
+                            .key("copy-input"),
+                        ),
+                        |s: &mut State| s.expanded = !s.expanded,
+                    ))
+                    .child(io_section_header(
+                        "toggle-output".into(),
+                        "Tool Output",
+                        None,
+                        true,
+                        None,
+                        |_: &mut State| {},
+                    ))
+            },
+            (520.0, 160.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("Tool Input"), "{tree}");
+        assert!(tree.contains("\"JSON\""), "{tree}");
+        assert!(tree.contains("Tool Output"), "{tree}");
+        assert!(rt.find("toggle-output").is_some());
+
+        let (cx, cy) = rt.find("copy-input").expect("copy button");
+        rt.pointer_move(cx, cy);
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.016);
+        assert_eq!(rt.state.copies, 1);
+        assert!(!rt.state.expanded, "copy must not expand collapsed section");
+
+        let (tx, ty) = rt.find("toggle-input").expect("input toggle");
+        rt.pointer_move(tx, ty);
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        rt.frame(0.016);
+        assert!(rt.state.expanded, "toggle press must expand section");
+        assert_eq!(rt.state.copies, 1);
+
+        let (cx, cy) = rt.find("copy-input").expect("copy button");
+        rt.pointer_move(cx, cy);
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.016);
+        assert_eq!(rt.state.copies, 2);
+        assert!(rt.state.expanded, "copy must not collapse expanded section");
+
+        rt.update(|_, tx| tx.focus("toggle-input", true));
+        rt.frame(0.016);
+        rt.key(rune::Key::Enter.into());
+        rt.frame(0.016);
+        assert!(!rt.state.expanded, "Enter on toggle must collapse section");
+        assert_eq!(rt.state.copies, 2);
     }
 }

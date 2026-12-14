@@ -13,53 +13,6 @@ use crate::{
 use rune::{El, Tx, col, row, text};
 use std::rc::Rc;
 
-pub fn io_section_header<S: 'static>(
-    toggle_key: String,
-    title: &str,
-    expanded: bool,
-    action_el: Option<El>,
-    press: impl Fn(&mut S) + 'static,
-) -> El {
-    let t = tokens(dark());
-    let (outline, _) = focus_outline();
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
-    let on_press = action.clone();
-    let toggle = row()
-        .key(toggle_key)
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(HEADER_BAR_MIN_HEIGHT)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .px(t.space(Space::Sm).px())
-        .role("button")
-        .expanded(expanded)
-        .focusable(true)
-        .hover(t.color("message-part-hover"))
-        .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-        .on_key(layout::enter_action(action))
-        .child(crate::disclosure::transcript_chevron(expanded))
-        .child(
-            text(title)
-                .font(header_label_font())
-                .color(t.color("text-secondary"))
-                .truncate()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0),
-        );
-    row()
-        .w_full()
-        .items_center()
-        .fill(t.color("surface-secondary"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .pr(t.space(Space::Xs).px())
-        .child(toggle)
-        .children(action_el)
-}
-
 pub fn io_section_label(title: &str, error: bool, action_el: Option<El>) -> El {
     let t = tokens(dark());
     row()
