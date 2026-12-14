@@ -8,8 +8,7 @@ pub(crate) use actions::poll;
 pub(crate) use view::{handle_key, overlay};
 
 use crate::{
-    State, backend::Backend, catalog::Project, launcher, platform, screen, shell::shortcuts,
-    workspace,
+    State, backend::Backend, catalog::Project, launcher, platform, shell::shortcuts, workspace,
 };
 use codenomad_client::{
     Receiver, bounded,

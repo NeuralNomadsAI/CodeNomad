@@ -4,11 +4,7 @@ use super::{
     actions::{confirm_delete, submit_create},
     *,
 };
-use crate::{
-    gallery::shell::fixture,
-    init,
-    strings::{self, t, with_locale},
-};
+use crate::{gallery::shell::fixture, init, strings};
 use rune::{Cx, El, Env, Runtime};
 use std::{
     io::{Read, Write},
