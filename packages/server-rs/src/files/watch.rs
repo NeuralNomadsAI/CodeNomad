@@ -31,8 +31,10 @@ pub struct Watches {
     /// `watcher.watch`/`unwatch` so the notify callback thread can never deadlock against registry
     /// mutations.
     targets: TargetMap,
-    /// Workspaces whose watched directories observed a `.gitignore` change, triggering a full tree refresh.
+    /// Workspaces and directories that observed a `.gitignore` change, triggering full tree refresh
+    /// for the watched workspace and any open nested workspaces under that directory.
     gitignore_dirty: Arc<Lock<std::collections::HashSet<Uuid>>>,
+    gitignore_dirty_dirs: Arc<Lock<Vec<PathBuf>>>,
 }
 struct Entry {
     key: Signal,
@@ -44,10 +46,12 @@ struct Entry {
 fn dispatch_event(
     targets: &TargetMap,
     gitignore_dirty: &Arc<Lock<std::collections::HashSet<Uuid>>>,
+    gitignore_dirty_dirs: &Arc<Lock<Vec<PathBuf>>>,
     tx: &Tx,
     event: notify::Result<notify::Event>,
 ) {
     let mut gitignore_workspaces = Vec::new();
+    let mut gitignore_dirs = Vec::new();
     let signals: Vec<Signal> = match event {
         Err(_) => targets.lock().unwrap().values().flat_map(|state| state.signals.iter().cloned()).collect(),
         Ok(event) => {
@@ -62,7 +66,12 @@ fn dispatch_event(
                     && (name.eq_ignore_ascii_case(".gitignore") || name.eq_ignore_ascii_case(".ignore"))
                 {
                     ignore_file_paths.push(simplified.to_path_buf());
-                    saw_gitignore |= name.eq_ignore_ascii_case(".gitignore");
+                    if name.eq_ignore_ascii_case(".gitignore") {
+                        saw_gitignore = true;
+                        if let Some(parent) = simplified.parent() {
+                            gitignore_dirs.push(parent.to_path_buf());
+                        }
+                    }
                 }
             }
             for path in &ignore_file_paths {
@@ -125,6 +134,12 @@ fn dispatch_event(
     if !gitignore_workspaces.is_empty() {
         gitignore_dirty.lock().unwrap().extend(gitignore_workspaces);
     }
+    if !gitignore_dirs.is_empty() {
+        let mut dirs = gitignore_dirty_dirs.lock().unwrap();
+        if dirs.len() < MAX_WATCHES {
+            dirs.extend(gitignore_dirs);
+        }
+    }
     for signal in signals {
         let _ = tx.try_send(signal);
     }
@@ -138,6 +153,7 @@ impl Watches {
             watcher: None,
             targets: Arc::new(Lock::new(HashMap::new())),
             gitignore_dirty: Arc::new(Lock::new(std::collections::HashSet::new())),
+            gitignore_dirty_dirs: Arc::new(Lock::new(Vec::new())),
         }
     }
 
@@ -146,8 +162,9 @@ impl Watches {
             let tx = self.tx.clone();
             let targets = self.targets.clone();
             let gitignore_dirty = self.gitignore_dirty.clone();
+            let gitignore_dirty_dirs = self.gitignore_dirty_dirs.clone();
             let watcher = notify::recommended_watcher(move |event| {
-                dispatch_event(&targets, &gitignore_dirty, &tx, event)
+                dispatch_event(&targets, &gitignore_dirty, &gitignore_dirty_dirs, &tx, event)
             })
             .ok()?;
             self.watcher = Some(watcher);
@@ -279,10 +296,12 @@ pub async fn run(app: Shared, mut rx: tokio::sync::mpsc::Receiver<Signal>, stop:
             }
         }
         let mut batches: HashMap<Uuid, Vec<_>> = HashMap::new();
-        let gitignore_dirty: Vec<Uuid>;
+        let gitignore_dirty: std::collections::HashSet<Uuid>;
+        let gitignore_dirs: Vec<PathBuf>;
         {
             let mut registry = app.file_watches.lock().unwrap();
             gitignore_dirty = registry.gitignore_dirty.lock().unwrap().drain().collect();
+            gitignore_dirs = registry.gitignore_dirty_dirs.lock().unwrap().drain(..).collect();
             let mut stale = Vec::new();
             for key in pending {
                 let Some(i) = registry.entries.iter().position(|e| e.key == key) else { continue };
@@ -304,10 +323,14 @@ pub async fn run(app: Shared, mut rx: tokio::sync::mpsc::Receiver<Signal>, stop:
                 app.emit(json!({"type":"workspace.filesChanged","workspaceId":id,"changes":changes}));
             }
         }
-        for id in gitignore_dirty {
+        if !gitignore_dirty.is_empty() || !gitignore_dirs.is_empty() {
             let live = app.inner.lock().unwrap();
-            if live.workspaces.iter().any(|w| w.id == id) {
-                app.emit(json!({"type":"workspace.nativeFilesystemChanged","workspaceId":id}));
+            for ws in &live.workspaces {
+                if gitignore_dirty.contains(&ws.id)
+                    || gitignore_dirs.iter().any(|dir| crate::fs_util::paths::under(dir, &ws.path))
+                {
+                    app.emit(json!({"type":"workspace.nativeFilesystemChanged","workspaceId":ws.id}));
+                }
             }
         }
     }

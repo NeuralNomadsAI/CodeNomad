@@ -451,6 +451,9 @@ pub async fn put(
     .await
     .map_err(|_| unavailable())??;
     let saved_gitignore = p.rsplit('/').next().is_some_and(|name| name.eq_ignore_ascii_case(".gitignore"));
+    let emit_gitignore_dir = saved_gitignore.then(|| {
+        if emit_parent == "." { emit_dir.clone() } else { emit_dir.join(&emit_parent) }
+    });
     {
         let live = emit_app.inner.lock().unwrap();
         if live.workspaces.iter().any(|w| w.id == emit_id) {
@@ -459,11 +462,15 @@ pub async fn put(
                 "workspaceId": emit_id,
                 "changes": [{"directory": emit_dir, "path": emit_parent}],
             }));
-            if saved_gitignore {
-                emit_app.emit(json!({
-                    "type": "workspace.nativeFilesystemChanged",
-                    "workspaceId": emit_id,
-                }));
+        }
+        if let Some(gitignore_dir) = emit_gitignore_dir.as_deref() {
+            for ws in &live.workspaces {
+                if ws.id == emit_id || paths::under(gitignore_dir, &ws.path) {
+                    emit_app.emit(json!({
+                        "type": "workspace.nativeFilesystemChanged",
+                        "workspaceId": ws.id,
+                    }));
+                }
             }
         }
     }

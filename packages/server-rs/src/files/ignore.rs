@@ -27,6 +27,7 @@ pub(crate) enum Decision {
     Unignored,
 }
 
+#[derive(Clone, Copy)]
 struct RuleMeta {
     order: u32,
     negated: bool,
@@ -39,45 +40,57 @@ struct CompiledBucket {
 }
 
 impl CompiledBucket {
+    fn build_slice(patterns: &[(String, RuleMeta)]) -> Result<Self, regex::Error> {
+        let sources: Vec<&str> = patterns.iter().map(|(s, _)| s.as_str()).collect();
+        let set = RegexSetBuilder::new(&sources)
+            .case_insensitive(cfg!(windows))
+            .size_limit(REGEX_SET_SIZE_LIMIT)
+            .dfa_size_limit(REGEX_SET_SIZE_LIMIT)
+            .build()?;
+        let meta = patterns.iter().map(|(_, m)| *m).collect();
+        Ok(Self { set, meta })
+    }
+
     fn build(patterns: Vec<(String, RuleMeta)>) -> Option<Self> {
         if patterns.is_empty() {
             return None;
         }
-        let sources: Vec<&str> = patterns.iter().map(|(s, _)| s.as_str()).collect();
-        if let Ok(set) = RegexSetBuilder::new(&sources)
-            .case_insensitive(cfg!(windows))
-            .size_limit(REGEX_SET_SIZE_LIMIT)
-            .dfa_size_limit(REGEX_SET_SIZE_LIMIT)
-            .build()
-        {
-            let meta = patterns.into_iter().map(|(_, m)| m).collect();
-            return Some(Self { set, meta });
-        }
-        // Fall back to filtering out any single malformed/oversized pattern while preserving
-        // the same aggregate compiled-size budget.
-        let mut valid_sources = Vec::with_capacity(patterns.len());
-        let mut valid_meta = Vec::with_capacity(patterns.len());
-        for (source, meta) in patterns {
-            if RegexBuilder::new(&source)
-                .case_insensitive(cfg!(windows))
-                .size_limit(MAX_SINGLE_RULE_SIZE_LIMIT)
-                .build()
-                .is_ok()
-            {
-                valid_sources.push(source);
-                valid_meta.push(meta);
+        match Self::build_slice(&patterns) {
+            Ok(bucket) => Some(bucket),
+            Err(regex::Error::CompiledTooBig(_)) => {
+                // Binary-search the largest prefix that fits within the aggregate size budget.
+                let mut lo = 0usize;
+                let mut hi = patterns.len();
+                let mut best: Option<Self> = None;
+                while lo < hi {
+                    let mid = lo + (hi - lo).div_ceil(2);
+                    if let Ok(bucket) = Self::build_slice(&patterns[..mid]) {
+                        best = Some(bucket);
+                        lo = mid;
+                    } else {
+                        hi = mid - 1;
+                    }
+                }
+                best
+            }
+            Err(_) => {
+                // Filter out any individually invalid pattern (e.g. reversed range) once.
+                let valid: Vec<(String, RuleMeta)> = patterns
+                    .into_iter()
+                    .filter(|(source, _)| {
+                        RegexBuilder::new(source)
+                            .case_insensitive(cfg!(windows))
+                            .size_limit(MAX_SINGLE_RULE_SIZE_LIMIT)
+                            .build()
+                            .is_ok()
+                    })
+                    .collect();
+                if valid.is_empty() {
+                    return None;
+                }
+                Self::build_slice(&valid).ok()
             }
         }
-        if valid_sources.is_empty() {
-            return None;
-        }
-        let set = RegexSetBuilder::new(&valid_sources)
-            .case_insensitive(cfg!(windows))
-            .size_limit(REGEX_SET_SIZE_LIMIT)
-            .dfa_size_limit(REGEX_SET_SIZE_LIMIT)
-            .build()
-            .ok()?;
-        Some(Self { set, meta: valid_meta })
     }
 
     fn best_match(&self, target: &str, is_dir: bool) -> Option<&RuleMeta> {
@@ -192,30 +205,28 @@ impl IgnoreLayer {
             return None;
         }
         let canon_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        let (repo_root, common_git_dir) = if respect_gitignore {
-            let (repo, common) = find_enclosing_git_repo(&canon_root)?;
-            (repo, Some(common))
-        } else {
-            (find_enclosing_git_root(&canon_root)?, None)
-        };
+        let (repo_root, common_git_dir) = find_enclosing_git_repo(&canon_root, respect_gitignore)?;
         let mut layer: Option<Rc<Self>> = None;
 
-        if let Some(common_git_dir) = common_git_dir
-            && let Some(exclude_rules) = load_rules(&common_git_dir.join("info").join("exclude"))
-        {
-            let scope = if repo_root == canon_root {
-                LayerScope::Inside(String::new())
-            } else if let Some(prefix) = slash_relative(&repo_root, &canon_root) {
-                LayerScope::Ancestor(prefix)
-            } else {
-                return None;
-            };
-            layer = Some(Rc::new(Self {
-                scope,
-                gitignore: Some(exclude_rules),
-                dot_ignore: None,
-                parent: layer,
-            }));
+        if let Some(common_git_dir) = common_git_dir {
+            let info_dir = common_git_dir.join("info");
+            if !path_has_unsafe_link(&info_dir, 0)
+                && let Some(exclude_rules) = load_rules(&info_dir.join("exclude"))
+            {
+                let scope = if repo_root == canon_root {
+                    LayerScope::Inside(String::new())
+                } else if let Some(prefix) = slash_relative(&repo_root, &canon_root) {
+                    LayerScope::Ancestor(prefix)
+                } else {
+                    return None;
+                };
+                layer = Some(Rc::new(Self {
+                    scope,
+                    gitignore: Some(exclude_rules),
+                    dot_ignore: None,
+                    parent: layer,
+                }));
+            }
         }
 
         // Collect strict ancestors between `repo_root` (inclusive) and `canon_root` (exclusive),
@@ -264,14 +275,18 @@ impl IgnoreLayer {
         if respect_gitignore
             && !relative_dir.is_empty()
             && let Some(nested_git_dir) = resolve_nested_git_dir(absolute_dir)
-            && let Some(exclude_rules) = load_rules(&nested_git_dir.join("info").join("exclude"))
         {
-            parent = Some(Rc::new(Self {
-                scope: LayerScope::Inside(relative_dir.to_owned()),
-                gitignore: Some(exclude_rules),
-                dot_ignore: None,
-                parent,
-            }));
+            let info_dir = nested_git_dir.join("info");
+            if !path_has_unsafe_link(&info_dir, 0)
+                && let Some(exclude_rules) = load_rules(&info_dir.join("exclude"))
+            {
+                parent = Some(Rc::new(Self {
+                    scope: LayerScope::Inside(relative_dir.to_owned()),
+                    gitignore: Some(exclude_rules),
+                    dot_ignore: None,
+                    parent,
+                }));
+            }
         }
         let gitignore = respect_gitignore.then(|| load_rules(&absolute_dir.join(".gitignore"))).flatten();
         let dot_ignore = respect_dot_ignore.then(|| load_rules(&absolute_dir.join(".ignore"))).flatten();
@@ -375,6 +390,16 @@ fn read_bounded_bytes(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
 }
 
 fn load_rules(path: &Path) -> Option<Arc<RuleSet>> {
+    if !is_safe_git_pointer(&path.to_string_lossy(), path) {
+        return None;
+    }
+    // Check existence without following symlinks first so directories without ignore files
+    // exit in one syscall, and symlinked ignore files pointing to UNC/device paths are
+    // rejected before `metadata`/`open` can probe them.
+    fs::symlink_metadata(path).ok()?;
+    if path_has_unsafe_link(path, 0) {
+        return None;
+    }
     let meta = fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_IGNORE_FILE_BYTES {
         return None;
@@ -420,13 +445,19 @@ fn load_rules(path: &Path) -> Option<Arc<RuleSet>> {
 }
 
 fn is_safe_git_pointer(raw: &str, resolved: &Path) -> bool {
-    if raw.starts_with("\\\\") || raw.starts_with("//") {
+    let is_verbatim_disk = raw.starts_with(r"\\?\")
+        && raw.as_bytes().get(4).is_some_and(u8::is_ascii_alphabetic)
+        && raw.as_bytes().get(5) == Some(&b':')
+        && matches!(raw.as_bytes().get(6), Some(b'\\' | b'/'));
+    if !is_verbatim_disk && (raw.starts_with("\\\\") || raw.starts_with("//")) {
         return false;
     }
     for comp in resolved.components() {
         if let Component::Prefix(prefix) = comp {
             match prefix.kind() {
-                Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..) => return false,
+                Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..) | Prefix::Verbatim(..) => {
+                    return false;
+                }
                 _ => {}
             }
         }
@@ -539,24 +570,13 @@ fn resolve_git_common_dir(dir: &Path) -> Option<PathBuf> {
     Some(gitdir)
 }
 
-fn find_enclosing_git_root(start: &Path) -> Option<PathBuf> {
+/// Stops at the first `.git` entry encountered so an unresolved `.git` pointer in a linked
+/// worktree never crosses up into an enclosing parent repository's ignore rules.
+fn find_enclosing_git_repo(start: &Path, resolve_common: bool) -> Option<(PathBuf, Option<PathBuf>)> {
     let mut cur = Some(start);
     while let Some(dir) = cur {
-        let dot_git = dir.join(".git");
-        if is_link_entry(&dot_git) == Some(false)
-            && fs::symlink_metadata(&dot_git).ok().is_some_and(|m| m.is_dir() || m.is_file())
-        {
-            return Some(dir.to_path_buf());
-        }
-        cur = dir.parent();
-    }
-    None
-}
-
-fn find_enclosing_git_repo(start: &Path) -> Option<(PathBuf, PathBuf)> {
-    let mut cur = Some(start);
-    while let Some(dir) = cur {
-        if let Some(common) = resolve_git_common_dir(dir) {
+        if fs::symlink_metadata(dir.join(".git")).is_ok() {
+            let common = resolve_common.then(|| resolve_git_common_dir(dir)).flatten();
             return Some((dir.to_path_buf(), common));
         }
         cur = dir.parent();
@@ -871,10 +891,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unc_and_device_gitdir_pointers() {
+    fn rejects_unc_and_device_gitdir_pointers_while_allowing_verbatim_local_disks() {
         assert!(!is_safe_git_pointer(r"\\attacker\share\repo", Path::new(r"\\attacker\share\repo")));
         assert!(!is_safe_git_pointer("//attacker/share/repo", Path::new("//attacker/share/repo")));
         assert!(!is_safe_git_pointer(r"\\.\pipe\evil", Path::new(r"\\.\pipe\evil")));
+        assert!(!is_safe_git_pointer(r"\\?\UNC\attacker\share", Path::new(r"\\?\UNC\attacker\share")));
+        assert!(!is_safe_git_pointer(r"\\?\GLOBALROOT\Device\Harddisk0", Path::new(r"\\?\GLOBALROOT\Device\Harddisk0")));
+        assert!(is_safe_git_pointer(r"\\?\D:\CodeNomad\.git", Path::new(r"\\?\D:\CodeNomad\.git")));
         assert!(is_safe_git_pointer("../.git/worktrees/wt1", Path::new("/repo/.git/worktrees/wt1")));
     }
 }
