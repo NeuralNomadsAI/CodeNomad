@@ -442,10 +442,15 @@ pub async fn put(
         };
         current()?;
         save::replace(&target, &app.data, expected.as_deref(), current, |file| file.write_all(body.contents.as_bytes()))
-            .inspect(|_| crate::search::file_saved(&logical, &target))
+            .inspect(|_| {
+                crate::files::ignore::invalidate_path(&logical);
+                crate::files::ignore::invalidate_path(&target);
+                crate::search::file_saved(&logical, &target);
+            })
     })
     .await
     .map_err(|_| unavailable())??;
+    let saved_gitignore = p.rsplit('/').next().is_some_and(|name| name.eq_ignore_ascii_case(".gitignore"));
     {
         let live = emit_app.inner.lock().unwrap();
         if live.workspaces.iter().any(|w| w.id == emit_id) {
@@ -454,6 +459,12 @@ pub async fn put(
                 "workspaceId": emit_id,
                 "changes": [{"directory": emit_dir, "path": emit_parent}],
             }));
+            if saved_gitignore {
+                emit_app.emit(json!({
+                    "type": "workspace.nativeFilesystemChanged",
+                    "workspaceId": emit_id,
+                }));
+            }
         }
     }
     Ok((Status::NO_CONTENT, [(axum::http::header::ETAG, tag)]).into_response())

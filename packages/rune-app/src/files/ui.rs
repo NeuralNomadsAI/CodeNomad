@@ -287,19 +287,10 @@ impl Ui {
                 let due = self
                     .last_passive
                     .map_or(self.clock + 0.1, |last| (last + 5.0).max(self.clock + 0.1));
-                let gitignore_changed = changes.iter().any(|change| {
-                    change
-                        .path
-                        .rsplit('/')
-                        .next()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(".gitignore"))
-                });
                 let (_, pending) = self
                     .pending
                     .get_or_insert_with(|| (due, Some(BTreeSet::new())));
-                if gitignore_changed {
-                    *pending = None;
-                } else if let Some(paths) = pending {
+                if let Some(paths) = pending {
                     paths.extend(
                         changes
                             .into_iter()

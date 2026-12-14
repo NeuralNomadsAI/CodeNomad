@@ -1,16 +1,24 @@
 //! `.ignore` and `.gitignore` rule matching for workspace file search and workspace file listings.
-use regex::{Regex, RegexBuilder};
+use regex::{RegexBuilder, RegexSet, RegexSetBuilder};
+use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
+    collections::HashMap,
     fs,
     io::Read,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     rc::Rc,
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, SystemTime},
 };
 
 const MAX_IGNORE_FILE_BYTES: u64 = 1024 * 1024;
-const MAX_RULES_PER_FILE: usize = 10_000;
+const MAX_RULES_PER_FILE: usize = 4_000;
+const REGEX_SET_SIZE_LIMIT: usize = 4 * 1024 * 1024;
+const MAX_SINGLE_RULE_SIZE_LIMIT: usize = 256 * 1024;
 const MAX_GIT_POINTER_BYTES: u64 = 4096;
+const MAX_CACHE_ENTRIES: usize = 512;
+const FRESH_MTIME_WINDOW: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Decision {
@@ -19,48 +27,135 @@ pub(crate) enum Decision {
     Unignored,
 }
 
-struct Rule {
-    regex: Regex,
+struct RuleMeta {
+    order: u32,
     negated: bool,
     dir_only: bool,
-    anchored: bool,
 }
 
-impl Rule {
-    fn matches(&self, rel: &str, is_dir: bool) -> bool {
-        if self.dir_only && !is_dir {
-            return false;
+struct CompiledBucket {
+    set: RegexSet,
+    meta: Vec<RuleMeta>,
+}
+
+impl CompiledBucket {
+    fn build(patterns: Vec<(String, RuleMeta)>) -> Option<Self> {
+        if patterns.is_empty() {
+            return None;
         }
-        let target = if self.anchored { rel } else { rel.rsplit('/').next().unwrap_or(rel) };
-        self.regex.is_match(target)
+        let sources: Vec<&str> = patterns.iter().map(|(s, _)| s.as_str()).collect();
+        if let Ok(set) = RegexSetBuilder::new(&sources)
+            .case_insensitive(cfg!(windows))
+            .size_limit(REGEX_SET_SIZE_LIMIT)
+            .dfa_size_limit(REGEX_SET_SIZE_LIMIT)
+            .build()
+        {
+            let meta = patterns.into_iter().map(|(_, m)| m).collect();
+            return Some(Self { set, meta });
+        }
+        // Fall back to filtering out any single malformed/oversized pattern while preserving
+        // the same aggregate compiled-size budget.
+        let mut valid_sources = Vec::with_capacity(patterns.len());
+        let mut valid_meta = Vec::with_capacity(patterns.len());
+        for (source, meta) in patterns {
+            if RegexBuilder::new(&source)
+                .case_insensitive(cfg!(windows))
+                .size_limit(MAX_SINGLE_RULE_SIZE_LIMIT)
+                .build()
+                .is_ok()
+            {
+                valid_sources.push(source);
+                valid_meta.push(meta);
+            }
+        }
+        if valid_sources.is_empty() {
+            return None;
+        }
+        let set = RegexSetBuilder::new(&valid_sources)
+            .case_insensitive(cfg!(windows))
+            .size_limit(REGEX_SET_SIZE_LIMIT)
+            .dfa_size_limit(REGEX_SET_SIZE_LIMIT)
+            .build()
+            .ok()?;
+        Some(Self { set, meta: valid_meta })
+    }
+
+    fn best_match(&self, target: &str, is_dir: bool) -> Option<&RuleMeta> {
+        let mut best: Option<&RuleMeta> = None;
+        for idx in self.set.matches(target).iter() {
+            let meta = &self.meta[idx];
+            if meta.dir_only && !is_dir {
+                continue;
+            }
+            if best.is_none_or(|prev| meta.order > prev.order) {
+                best = Some(meta);
+            }
+        }
+        best
     }
 }
 
 struct RuleSet {
-    rules: Vec<Rule>,
+    anchored: Option<CompiledBucket>,
+    basename: Option<CompiledBucket>,
 }
 
 impl RuleSet {
     fn parse(content: &str) -> Option<Self> {
-        let mut rules = Vec::new();
+        let content = content.strip_prefix('\u{FEFF}').unwrap_or(content);
+        let mut anchored = Vec::new();
+        let mut basename = Vec::new();
+        let mut order: u32 = 0;
         for raw in content.split('\n') {
-            if rules.len() >= MAX_RULES_PER_FILE {
+            if (order as usize) >= MAX_RULES_PER_FILE {
                 break;
             }
-            if let Some(rule) = parse_rule(raw) {
-                rules.push(rule);
+            if let Some(parsed) = parse_rule(raw, order) {
+                if parsed.anchored {
+                    anchored.push((parsed.regex_source, parsed.meta));
+                } else {
+                    basename.push((parsed.regex_source, parsed.meta));
+                }
+                order += 1;
             }
         }
-        (!rules.is_empty()).then_some(Self { rules })
+        let anchored = CompiledBucket::build(anchored);
+        let basename = CompiledBucket::build(basename);
+        (anchored.is_some() || basename.is_some()).then_some(Self { anchored, basename })
     }
 
     fn check(&self, rel: &str, is_dir: bool) -> Decision {
-        for rule in self.rules.iter().rev() {
-            if rule.matches(rel, is_dir) {
-                return if rule.negated { Decision::Unignored } else { Decision::Ignored };
-            }
+        let anchored = self.anchored.as_ref().and_then(|b| b.best_match(rel, is_dir));
+        let basename = self.basename.as_ref().and_then(|b| {
+            let name = rel.rsplit('/').next().unwrap_or(rel);
+            b.best_match(name, is_dir)
+        });
+        let winner = match (anchored, basename) {
+            (Some(a), Some(b)) => Some(if a.order > b.order { a } else { b }),
+            (a, b) => a.or(b),
+        };
+        match winner {
+            Some(meta) if meta.negated => Decision::Unignored,
+            Some(_) => Decision::Ignored,
+            None => Decision::None,
         }
-        Decision::None
+    }
+}
+
+struct CachedRuleFile {
+    len: u64,
+    modified: Option<SystemTime>,
+    digest: [u8; 32],
+    rules: Option<Arc<RuleSet>>,
+}
+
+static RULE_CACHE: LazyLock<Mutex<HashMap<PathBuf, CachedRuleFile>>> = LazyLock::new(Default::default);
+
+pub(crate) fn invalidate_path(path: &Path) {
+    let mut cache = RULE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.remove(path);
+    if let Ok(canon) = dunce::canonicalize(path) {
+        cache.remove(&canon);
     }
 }
 
@@ -74,8 +169,8 @@ enum LayerScope {
 
 pub(crate) struct IgnoreLayer {
     scope: LayerScope,
-    gitignore: Option<RuleSet>,
-    dot_ignore: Option<RuleSet>,
+    gitignore: Option<Arc<RuleSet>>,
+    dot_ignore: Option<Arc<RuleSet>>,
     parent: Option<Rc<IgnoreLayer>>,
 }
 
@@ -149,8 +244,8 @@ impl IgnoreLayer {
         layer
     }
 
-    /// Extends `parent` with any `.gitignore` / `.ignore` (and nested `.git/info/exclude`) present
-    /// in `absolute_dir`, anchored at `relative_dir` (`""` for workspace root).
+    /// Extends `parent` with any `.gitignore` / `.ignore` (and nested real `.git/info/exclude`)
+    /// present in `absolute_dir`, anchored at `relative_dir` (`""` for workspace root).
     pub(crate) fn enter_dir(
         mut parent: Option<Rc<Self>>,
         relative_dir: &str,
@@ -163,8 +258,8 @@ impl IgnoreLayer {
         }
         if respect_gitignore
             && !relative_dir.is_empty()
-            && let Some(common_git_dir) = resolve_git_common_dir(absolute_dir)
-            && let Some(exclude_rules) = load_rules(&common_git_dir.join("info").join("exclude"))
+            && let Some(nested_git_dir) = resolve_nested_git_dir(absolute_dir)
+            && let Some(exclude_rules) = load_rules(&nested_git_dir.join("info").join("exclude"))
         {
             parent = Some(Rc::new(Self {
                 scope: LayerScope::Inside(relative_dir.to_owned()),
@@ -186,25 +281,18 @@ impl IgnoreLayer {
         }))
     }
 
-    /// Evaluates `rel_from_root` (slash-separated, non-empty) from deepest layer to root,
-    /// giving `.ignore` precedence over `.gitignore` in the same directory.
-    pub(crate) fn check(mut layer: Option<&Rc<Self>>, rel_from_root: &str, is_dir: bool) -> Decision {
+    fn check_kind(mut layer: Option<&Rc<Self>>, rel_from_root: &str, is_dir: bool, dot_ignore: bool) -> Decision {
         while let Some(node) = layer {
-            let rel: Option<Cow<'_, str>> = match &node.scope {
-                LayerScope::Ancestor(prefix) => Some(Cow::Owned(format!("{prefix}/{rel_from_root}"))),
-                LayerScope::Inside(dir) if dir.is_empty() => Some(Cow::Borrowed(rel_from_root)),
-                LayerScope::Inside(dir) => {
-                    rel_from_root.strip_prefix(dir).and_then(|rest| rest.strip_prefix('/')).map(Cow::Borrowed)
-                }
-            };
-            if let Some(rel) = rel {
-                if let Some(rules) = &node.dot_ignore {
-                    let decision = rules.check(&rel, is_dir);
-                    if decision != Decision::None {
-                        return decision;
+            let rules = if dot_ignore { node.dot_ignore.as_ref() } else { node.gitignore.as_ref() };
+            if let Some(rules) = rules {
+                let rel: Option<Cow<'_, str>> = match &node.scope {
+                    LayerScope::Ancestor(prefix) => Some(Cow::Owned(format!("{prefix}/{rel_from_root}"))),
+                    LayerScope::Inside(dir) if dir.is_empty() => Some(Cow::Borrowed(rel_from_root)),
+                    LayerScope::Inside(dir) => {
+                        rel_from_root.strip_prefix(dir).and_then(|rest| rest.strip_prefix('/')).map(Cow::Borrowed)
                     }
-                }
-                if let Some(rules) = &node.gitignore {
+                };
+                if let Some(rel) = rel {
                     let decision = rules.check(&rel, is_dir);
                     if decision != Decision::None {
                         return decision;
@@ -214,6 +302,17 @@ impl IgnoreLayer {
             layer = node.parent.as_ref();
         }
         Decision::None
+    }
+
+    /// Evaluates `rel_from_root` (slash-separated, non-empty). All `.ignore` layers (deepest to
+    /// root) take precedence over all `.gitignore` / `.git/info/exclude` layers so ancestor
+    /// `.ignore` negations and exclusions override nested `.gitignore` rules.
+    pub(crate) fn check(layer: Option<&Rc<Self>>, rel_from_root: &str, is_dir: bool) -> Decision {
+        let dot = Self::check_kind(layer, rel_from_root, is_dir, true);
+        if dot != Decision::None {
+            return dot;
+        }
+        Self::check_kind(layer, rel_from_root, is_dir, false)
     }
 
     /// Builds a matcher for a single directory listing at `key` (`"."` or `"a/b"`) under `root`.
@@ -249,7 +348,7 @@ impl IgnoreLayer {
     }
 }
 
-fn read_bounded_text(path: &Path, max_bytes: u64) -> Option<String> {
+fn read_bounded_bytes(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
     let meta = fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > max_bytes {
         return None;
@@ -260,12 +359,75 @@ fn read_bounded_text(path: &Path, max_bytes: u64) -> Option<String> {
     if buf.len() as u64 > max_bytes {
         return None;
     }
-    String::from_utf8(buf).ok()
+    Some(buf)
 }
 
-fn load_rules(path: &Path) -> Option<RuleSet> {
-    let text = read_bounded_text(path, MAX_IGNORE_FILE_BYTES)?;
-    RuleSet::parse(&text)
+fn load_rules(path: &Path) -> Option<Arc<RuleSet>> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_IGNORE_FILE_BYTES {
+        return None;
+    }
+    let len = meta.len();
+    let modified = meta.modified().ok();
+    let trust_stat = modified
+        .and_then(|m| SystemTime::now().duration_since(m).ok())
+        .is_some_and(|age| age >= FRESH_MTIME_WINDOW);
+    if trust_stat {
+        let cache = RULE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.get(path)
+            && entry.len == len
+            && entry.modified == modified
+        {
+            return entry.rules.clone();
+        }
+    }
+
+    let bytes = read_bounded_bytes(path, MAX_IGNORE_FILE_BYTES)?;
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    {
+        let mut cache = RULE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.get_mut(path)
+            && entry.digest == digest
+        {
+            entry.len = len;
+            entry.modified = modified;
+            return entry.rules.clone();
+        }
+    }
+
+    let text = String::from_utf8_lossy(&bytes);
+    let rules = RuleSet::parse(&text).map(Arc::new);
+    {
+        let mut cache = RULE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= MAX_CACHE_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(path.to_path_buf(), CachedRuleFile { len, modified, digest, rules: rules.clone() });
+    }
+    rules
+}
+
+fn is_safe_git_pointer(raw: &str, resolved: &Path) -> bool {
+    if raw.starts_with("\\\\") || raw.starts_with("//") {
+        return false;
+    }
+    for comp in resolved.components() {
+        if let Component::Prefix(prefix) = comp {
+            match prefix.kind() {
+                Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..) => return false,
+                _ => {}
+            }
+        }
+    }
+    true
+}
+
+/// Only admits a real non-symlink `.git` directory for nested sub-repositories inside a workspace
+/// so untrusted `.git` pointer files in subdirectories cannot redirect reads outside the host/root.
+fn resolve_nested_git_dir(dir: &Path) -> Option<PathBuf> {
+    let dot_git = dir.join(".git");
+    let meta = fs::symlink_metadata(&dot_git).ok()?;
+    meta.is_dir().then_some(dot_git)
 }
 
 fn resolve_git_common_dir(dir: &Path) -> Option<PathBuf> {
@@ -277,7 +439,8 @@ fn resolve_git_common_dir(dir: &Path) -> Option<PathBuf> {
     if !meta.is_file() {
         return None;
     }
-    let text = read_bounded_text(&dot_git, MAX_GIT_POINTER_BYTES)?;
+    let bytes = read_bounded_bytes(&dot_git, MAX_GIT_POINTER_BYTES)?;
+    let text = String::from_utf8_lossy(&bytes);
     let first = text.lines().next()?.trim();
     let raw_gitdir = first.strip_prefix("gitdir:")?.trim();
     if raw_gitdir.is_empty() {
@@ -287,11 +450,21 @@ fn resolve_git_common_dir(dir: &Path) -> Option<PathBuf> {
         let candidate = PathBuf::from(raw_gitdir);
         if candidate.is_absolute() { candidate } else { dir.join(candidate) }
     };
-    if let Some(common_text) = read_bounded_text(&gitdir.join("commondir"), MAX_GIT_POINTER_BYTES) {
+    if !is_safe_git_pointer(raw_gitdir, &gitdir) {
+        return None;
+    }
+    if let Some(common_bytes) = read_bounded_bytes(&gitdir.join("commondir"), MAX_GIT_POINTER_BYTES) {
+        let common_text = String::from_utf8_lossy(&common_bytes);
         let raw_common = common_text.lines().next().map(str::trim).unwrap_or_default();
         if !raw_common.is_empty() {
-            let common = PathBuf::from(raw_common);
-            return Some(if common.is_absolute() { common } else { gitdir.join(common) });
+            let common = {
+                let candidate = PathBuf::from(raw_common);
+                if candidate.is_absolute() { candidate } else { gitdir.join(candidate) }
+            };
+            if !is_safe_git_pointer(raw_common, &common) {
+                return None;
+            }
+            return Some(common);
         }
     }
     Some(gitdir)
@@ -312,7 +485,7 @@ fn slash_relative(base: &Path, child: &Path) -> Option<String> {
     let rel = child.strip_prefix(base).ok()?;
     let mut parts = Vec::new();
     for component in rel.components() {
-        if let std::path::Component::Normal(seg) = component {
+        if let Component::Normal(seg) = component {
             parts.push(seg.to_str()?);
         }
     }
@@ -351,7 +524,13 @@ fn ends_with_unescaped_slash(s: &str) -> bool {
     backslashes % 2 == 0
 }
 
-fn parse_rule(raw: &str) -> Option<Rule> {
+struct ParsedRule {
+    regex_source: String,
+    anchored: bool,
+    meta: RuleMeta,
+}
+
+fn parse_rule(raw: &str, order: u32) -> Option<ParsedRule> {
     let line = raw.strip_suffix('\r').unwrap_or(raw);
     let line = trim_trailing_unescaped_spaces(line);
     if line.is_empty() || line.starts_with('#') {
@@ -375,9 +554,11 @@ fn parse_rule(raw: &str) -> Option<Rule> {
     if pattern.is_empty() {
         return None;
     }
-    let source = glob_to_regex(pattern);
-    let regex = RegexBuilder::new(&source).case_insensitive(cfg!(windows)).size_limit(1 << 20).build().ok()?;
-    Some(Rule { regex, negated, dir_only, anchored })
+    Some(ParsedRule {
+        regex_source: glob_to_regex(pattern),
+        anchored,
+        meta: RuleMeta { order, negated, dir_only },
+    })
 }
 
 fn glob_to_regex(pattern: &str) -> String {
@@ -462,20 +643,27 @@ fn parse_char_class(chars: &[char], start: usize) -> Option<(String, usize)> {
     let first_content = i;
     while i < len {
         if chars[i] == ']' && i > first_content {
-            let mut class = String::with_capacity(body.len() + 3);
-            class.push('[');
-            if negated {
-                class.push('^');
-            }
-            class.push_str(&body);
-            class.push(']');
+            let class = if negated { format!("[^{body}]") } else { format!("[[{body}]&&[^/]]") };
             return Some((class, i + 1));
         }
         if chars[i] == '\\' && i + 1 < len {
-            push_escaped_class_char(&mut body, chars[i + 1]);
+            push_escaped_class_literal(&mut body, chars[i + 1]);
             i += 2;
+        } else if chars[i] == '-' {
+            let at_edge = i == first_content || (i + 1 < len && chars[i + 1] == ']');
+            let doubled = (i > first_content && chars[i - 1] == '-') || (i + 1 < len && chars[i + 1] == '-');
+            if at_edge || doubled {
+                body.push_str("\\-");
+            } else {
+                body.push('-');
+            }
+            i += 1;
         } else {
-            push_escaped_class_char(&mut body, chars[i]);
+            if chars[i] == '^' && body.is_empty() {
+                body.push_str("\\^");
+            } else {
+                push_escaped_class_char(&mut body, chars[i]);
+            }
             i += 1;
         }
     }
@@ -496,14 +684,21 @@ fn push_escaped_class_char(out: &mut String, c: char) {
     out.push(c);
 }
 
+fn push_escaped_class_literal(out: &mut String, c: char) {
+    if matches!(c, '\\' | '[' | ']' | '-' | '^' | '&' | '~') {
+        out.push('\\');
+    }
+    out.push(c);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn parses_comments_negations_directory_only_escapes_and_globs() {
+    fn parses_comments_negations_directory_only_escapes_bom_and_globs() {
         let rules = RuleSet::parse(
-            "# comment\n\
+            "\u{FEFF}# comment\n\
              generated/\r\n\
              *.log\n\
              !important.log\n\
@@ -514,7 +709,11 @@ mod tests {
              \\#literal-hash\n\
              \\!literal-bang\n\
              trail\\ \n\
-             [!a-z].dat\n",
+             [!a-z].dat\n\
+             [\\^x].car\n\
+             [z\\-a].dash\n\
+             [a--b].dbl\n\
+             foo[.-0]bar\n",
         )
         .unwrap();
 
@@ -535,17 +734,29 @@ mod tests {
         assert_eq!(rules.check("trail ", false), Decision::Ignored);
         assert_eq!(rules.check("1.dat", false), Decision::Ignored);
         assert_eq!(rules.check("a.dat", false), Decision::None);
+        assert_eq!(rules.check("^.car", false), Decision::Ignored);
+        assert_eq!(rules.check("x.car", false), Decision::Ignored);
+        assert_eq!(rules.check("y.car", false), Decision::None);
+        assert_eq!(rules.check("-.dash", false), Decision::Ignored);
+        assert_eq!(rules.check("z.dash", false), Decision::Ignored);
+        assert_eq!(rules.check("m.dash", false), Decision::None);
+        assert_eq!(rules.check("-.dbl", false), Decision::Ignored);
+        assert_eq!(rules.check("a.dbl", false), Decision::Ignored);
+        assert_eq!(rules.check("foo.bar", false), Decision::Ignored);
+        assert_eq!(rules.check("foo0bar", false), Decision::Ignored);
+        assert_eq!(rules.check("foo/bar", false), Decision::None);
     }
 
     #[test]
-    fn dot_ignore_overrides_gitignore_and_respects_directory_hierarchy() {
+    fn dot_ignore_overrides_nested_gitignore_and_respects_directory_hierarchy() {
         let dir = crate::shared::test_dir("ignore-hierarchy");
         fs::create_dir_all(dir.join(".git").join("info")).unwrap();
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join(".git").join("info").join("exclude"), "excluded-by-info.txt\n").unwrap();
         fs::write(dir.join(".gitignore"), "*.log\n.env\ngen/\n").unwrap();
-        fs::write(dir.join(".ignore"), "!.env\ncustom-ignore/\n").unwrap();
-        fs::write(dir.join("sub").join(".gitignore"), "!sub.log\n").unwrap();
+        fs::write(dir.join(".ignore"), "!.env\n*.snap\ncustom-ignore/\n").unwrap();
+        // Nested `.gitignore` tries to ignore `.env` and unignore `keep.snap`, and also unignores `sub.log`.
+        fs::write(dir.join("sub").join(".gitignore"), ".env\n!keep.snap\n!sub.log\n").unwrap();
 
         let root_anc = IgnoreLayer::for_ancestors(&dir, true, true);
         let root_layer = IgnoreLayer::enter_dir(root_anc, "", &dir, true, true);
@@ -555,8 +766,18 @@ mod tests {
         assert_eq!(IgnoreLayer::check(root_layer.as_ref(), ".env", false), Decision::Unignored);
         assert_eq!(IgnoreLayer::check(root_layer.as_ref(), "debug.log", false), Decision::Ignored);
         assert_eq!(IgnoreLayer::check(root_layer.as_ref(), "custom-ignore", true), Decision::Ignored);
+        // Root `.ignore` overrides nested `sub/.gitignore` in both directions.
+        assert_eq!(IgnoreLayer::check(sub_layer.as_ref(), "sub/.env", false), Decision::Unignored);
+        assert_eq!(IgnoreLayer::check(sub_layer.as_ref(), "sub/keep.snap", false), Decision::Ignored);
+        // Nested `sub/.gitignore` still overrides root `.gitignore`.
         assert_eq!(IgnoreLayer::check(sub_layer.as_ref(), "sub/sub.log", false), Decision::Unignored);
         assert_eq!(IgnoreLayer::check(sub_layer.as_ref(), "sub/other.log", false), Decision::Ignored);
+
+        // Non-UTF-8 bytes in a comment line do not discard the rest of the ignore file.
+        fs::write(dir.join("sub").join(".ignore"), b"# invalid \xFF\xFE comment\nbin-ignored.txt\n").unwrap();
+        invalidate_path(&dir.join("sub").join(".ignore"));
+        let sub_with_bin = IgnoreLayer::enter_dir(root_layer.clone(), "sub", &dir.join("sub"), true, true);
+        assert_eq!(IgnoreLayer::check(sub_with_bin.as_ref(), "sub/bin-ignored.txt", false), Decision::Ignored);
 
         // With `.gitignore` disabled, only `.ignore` applies.
         let dot_only = IgnoreLayer::enter_dir(None, "", &dir, false, true);
@@ -564,5 +785,13 @@ mod tests {
         assert_eq!(IgnoreLayer::check(dot_only.as_ref(), "custom-ignore", true), Decision::Ignored);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rejects_unc_and_device_gitdir_pointers() {
+        assert!(!is_safe_git_pointer(r"\\attacker\share\repo", Path::new(r"\\attacker\share\repo")));
+        assert!(!is_safe_git_pointer("//attacker/share/repo", Path::new("//attacker/share/repo")));
+        assert!(!is_safe_git_pointer(r"\\.\pipe\evil", Path::new(r"\\.\pipe\evil")));
+        assert!(is_safe_git_pointer("../.git/worktrees/wt1", Path::new("/repo/.git/worktrees/wt1")));
     }
 }
