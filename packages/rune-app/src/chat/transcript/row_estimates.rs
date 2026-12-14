@@ -3,11 +3,11 @@ use crate::{
     State,
     chat::{anchors, tool_groups::Groups, tools},
     content::Part,
+    settings::TranscriptRow,
 };
 use rune_theme_codenomad::transcript::EMPTY_ROW_ESTIMATE_PX;
 
-/// True when `row` paints at least one visible block under the active Message content filter.
-pub(crate) fn row_has_visible_content(s: &State, row: &crate::Message) -> bool {
+fn row_paints_visible(s: &State, row: &crate::Message, groups: Option<(usize, &Groups)>) -> bool {
     if !paints_message(s, row) {
         return false;
     }
@@ -27,23 +27,60 @@ pub(crate) fn row_has_visible_content(s: &State, row: &crate::Message) -> bool {
             }
             let (head, tail) = part_window(parts.len(), anchors::steps(s, &row.id));
             let show_reasoning = anchors::reasoning_visible(s);
-            parts.iter().enumerate().any(|(i, part)| {
-                if !(i < head || i >= tail) {
-                    return false;
+            let mut group_end = 0usize;
+            for (part_index, part) in parts.iter().enumerate() {
+                if !(part_index < head || part_index >= tail) || part_index < group_end {
+                    continue;
                 }
-                match part {
+                let visible = match part {
                     Part::Text(body) => !body.text.trim().is_empty(),
                     Part::Skill(_) | Part::File(_) => true,
-                    Part::Tool(tool) => tools::visible(s, &row.id, tool),
-                    Part::Reasoning(fragment) => show_reasoning && fragment.visible(),
-                    Part::SubagentReport(_)
+                    Part::Tool(tool) => match groups {
+                        None => tools::visible(s, &row.id, tool),
+                        Some((row_index, g)) => {
+                            if tools::visible(s, &row.id, tool) || g.awaiting(&row.id, &tool.id) {
+                                match g.get(row_index, part_index) {
+                                    Some(chunk) => {
+                                        group_end = chunk.end;
+                                        chunk.first || chunk.expanded(s)
+                                    }
+                                    None => true,
+                                }
+                            } else {
+                                false
+                            }
+                        }
+                    },
+                    Part::Reasoning(fragment) if show_reasoning && fragment.visible() => {
+                        match groups {
+                            None => true,
+                            Some((row_index, g)) => match g.get(row_index, part_index) {
+                                Some(chunk) => {
+                                    group_end = chunk.end;
+                                    chunk.first || chunk.expanded(s)
+                                }
+                                None => false,
+                            },
+                        }
+                    }
+                    Part::Reasoning(_)
+                    | Part::SubagentReport(_)
                     | Part::System(_)
                     | Part::Shell(_)
                     | Part::PriorUsage(_) => false,
+                };
+                if visible {
+                    return true;
                 }
-            })
+            }
+            false
         }
     }
+}
+
+/// True when `row` paints at least one visible block under the active Message content filter.
+pub(crate) fn row_has_visible_content(s: &State, row: &crate::Message) -> bool {
+    row_paints_visible(s, row, None)
 }
 
 /// Returns the start index in `rows` whose suffix contains at least `target_visible` rows that
@@ -68,20 +105,41 @@ pub(crate) fn tail_start_for_visible_rows(
     0
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct VisibilityFingerprint {
+    groups_revision: u64,
+    visibility_mask: u32,
+    groups_expanded: bool,
+    thinking_expanded: bool,
+    revealed_revision: u64,
+    search_hit_id: Option<u64>,
+}
+
+fn visibility_fingerprint(s: &State) -> VisibilityFingerprint {
+    VisibilityFingerprint {
+        groups_revision: s.transcript_display.groups_revision(s.revision),
+        visibility_mask: crate::settings::transcript_visibility_mask(s),
+        groups_expanded: crate::settings::transcript_mode(s, TranscriptRow::Groups) == "expanded",
+        thinking_expanded: crate::settings::transcript_mode(s, TranscriptRow::Thinking)
+            == "expanded",
+        revealed_revision: s.transcript_display.revealed_revision(),
+        search_hit_id: s
+            .transcript_display
+            .search_highlight
+            .as_ref()
+            .map(|hit| hit.id),
+    }
+}
+
 /// Version key for `virtual_row_estimates`: stays constant across streaming in-place text deltas
 /// (so Rune skips `0..count` scans per token) while invalidating on stream completion, filter
-/// visibility changes, group toggles, part-gap reveals, and list/scope changes.
+/// visibility and group-expansion mode changes, local group toggles, search-hit expansion,
+/// part-gap reveals, and list/scope changes.
 pub(super) fn estimates_version(
     s: &State,
     row_keys_ver: (usize, usize, u64, usize),
-) -> ((usize, usize, u64, usize), u64, u32, u64, bool) {
-    (
-        row_keys_ver,
-        s.transcript_display.groups_revision(s.revision),
-        crate::settings::transcript_visibility_mask(s),
-        s.transcript_display.revealed_revision(),
-        s.history_detached,
-    )
+) -> ((usize, usize, u64, usize), VisibilityFingerprint, bool) {
+    (row_keys_ver, visibility_fingerprint(s), s.history_detached)
 }
 
 pub(super) fn preview_estimates_version(
@@ -90,15 +148,19 @@ pub(super) fn preview_estimates_version(
     count: usize,
     first_ptr: Option<usize>,
     last_ptr: Option<usize>,
-) -> (String, usize, Option<usize>, Option<usize>, u64, u32, u64) {
+) -> (
+    String,
+    usize,
+    Option<usize>,
+    Option<usize>,
+    VisibilityFingerprint,
+) {
     (
         session_id,
         count,
         first_ptr,
         last_ptr,
-        s.transcript_display.groups_revision(s.revision),
-        crate::settings::transcript_visibility_mask(s),
-        s.transcript_display.revealed_revision(),
+        visibility_fingerprint(s),
     )
 }
 
@@ -111,55 +173,8 @@ pub(super) fn empty_row_estimate(
     index: usize,
     groups: &Groups,
 ) -> Option<f32> {
-    if !row.completed {
-        return None;
-    }
-    if !paints_message(s, row) {
-        return Some(EMPTY_ROW_ESTIMATE_PX);
-    }
-    match row.role.as_str() {
-        "user" | "compaction" | "system" => None,
-        "shell" => (!(row.parts.iter().any(|part| matches!(part, Part::Shell(_)))
-            || tools::shell_fallback(row).is_some()))
-        .then_some(EMPTY_ROW_ESTIMATE_PX),
-        _ => {
-            let parts = row.display_parts();
-            if parts.is_empty() {
-                return row.body.trim().is_empty().then_some(EMPTY_ROW_ESTIMATE_PX);
-            }
-            if parts.len() > PART_LIMIT {
-                return None;
-            }
-            let (head, tail) = part_window(parts.len(), anchors::steps(s, &row.id));
-            let show_reasoning = anchors::reasoning_visible(s);
-            let paints = parts.iter().enumerate().any(|(part_index, part)| {
-                if !(part_index < head || part_index >= tail) {
-                    return false;
-                }
-                match part {
-                    Part::Text(body) => !body.text.trim().is_empty(),
-                    Part::Skill(_) | Part::File(_) => true,
-                    Part::Tool(tool) => {
-                        (tools::visible(s, &row.id, tool) || groups.awaiting(&row.id, &tool.id))
-                            && (groups.get(index, part_index).is_some_and(|c| c.first)
-                                || groups.collapsed_target(s, index, part_index).is_none())
-                    }
-                    Part::Reasoning(fragment) => {
-                        show_reasoning
-                            && fragment.visible()
-                            && groups.get(index, part_index).is_some_and(|c| {
-                                c.first || groups.collapsed_target(s, index, part_index).is_none()
-                            })
-                    }
-                    Part::SubagentReport(_)
-                    | Part::System(_)
-                    | Part::Shell(_)
-                    | Part::PriorUsage(_) => false,
-                }
-            });
-            (!paints).then_some(EMPTY_ROW_ESTIMATE_PX)
-        }
-    }
+    (row.completed && !row_paints_visible(s, row, Some((index, groups))))
+        .then_some(EMPTY_ROW_ESTIMATE_PX)
 }
 
 #[cfg(test)]
@@ -299,8 +314,19 @@ mod tests {
         let after_filter = version(&s);
         assert_ne!(after_filter, after_completion);
 
-        // Local group toggle invalidates estimates.
-        Display::set_group_expanded(&mut s, &[String::from("group-1")], false);
+        // Group default expanded vs collapsed changes VisibilityFingerprint even when mask matches.
+        let before_group_mode = visibility_fingerprint(&s);
+        crate::settings::fixture_transcript(&mut s, json!({ "toolGroupVisibility": "expanded" }));
+        let expanded_fp = visibility_fingerprint(&s);
+        assert_ne!(
+            expanded_fp.groups_expanded,
+            before_group_mode.groups_expanded
+        );
         assert_ne!(version(&s), after_filter);
+
+        // Local group toggle invalidates estimates.
+        let after_group_mode = version(&s);
+        Display::set_group_expanded(&mut s, &[String::from("group-1")], false);
+        assert_ne!(version(&s), after_group_mode);
     }
 }

@@ -477,7 +477,7 @@ fn waiting(s: &State, rows: &[Row]) -> HashMap<String, HashSet<String>> {
 }
 
 impl Chunk {
-    fn expanded(&self, s: &State) -> bool {
+    pub(super) fn expanded(&self, s: &State) -> bool {
         if self.summary.search_hit {
             let search_id = s
                 .transcript_display
