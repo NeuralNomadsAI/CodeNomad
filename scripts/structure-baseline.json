@@ -259,7 +259,6 @@
     "packages/server-rs/src/extensions/scripts.rs": 1538,
     "packages/server-rs/src/extensions/scripts_integration.rs": 1171,
     "packages/server-rs/src/files/mod.rs": 1407,
-    "packages/server-rs/src/git/mod.rs": 2228,
     "packages/server-rs/src/git/p95_tests.rs": 1772,
     "packages/server-rs/src/git/status_read.rs": 1288,
     "packages/server-rs/src/memory/tests.rs": 1022,
