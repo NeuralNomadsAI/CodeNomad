@@ -362,7 +362,6 @@ pub fn setting(key: &str) -> Option<String> {
 pub fn setting(_: &str) -> Option<String> {
     None
 }
-pub use crate::strings::system_locale as locale;
 pub fn web_origin() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {

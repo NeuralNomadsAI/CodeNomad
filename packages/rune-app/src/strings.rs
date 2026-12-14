@@ -1,13 +1,13 @@
 //! Shared UI catalogue access. Locale override supports isolated fixtures.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn system_locale() -> String {
+fn system_locale() -> String {
     std::env::var("RUNE_LOCALE")
         .ok()
         .or_else(sys_locale::get_locale)
         .unwrap_or_else(|| "en".into())
 }
 #[cfg(target_arch = "wasm32")]
-pub fn system_locale() -> String {
+fn system_locale() -> String {
     web_sys::window()
         .and_then(|w| w.location().search().ok())
         .and_then(|query| web_sys::UrlSearchParams::new_with_str(&query).ok())
