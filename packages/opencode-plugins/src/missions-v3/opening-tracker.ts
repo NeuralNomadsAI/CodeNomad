@@ -321,7 +321,7 @@ export class MissionOpeningTracker {
     const boundary = read.confirmed
       ? this.openingStart(read.confirmed)
       : Math.max(this.openingStart(doc, undefined, initialProof), read.openingSince ?? 0)
-    const sample = await this.verifiedOpeningStart(doc, boundary, false, false, undefined, read)
+    const sample = await this.verifiedOpeningStart(doc, boundary, false, false, undefined, read, undefined, initialProof)
     if (this.signal?.aborted || read.idle !== idle) return
     const afterDispatch = openingDispatches.get(messageID)
     const ack = this.openingAck(doc)
@@ -438,6 +438,7 @@ export class MissionOpeningTracker {
     const initialDispatch = saved ? openingDispatches.get(saved.messageID) : undefined
     let dispatch = initialDispatch
     let start = this.openingStart(doc)
+    let provedCreated: number | undefined
     if (saved) {
       // Execution events and background work belong to the session even
       // while an ancestor blocks the next wake.
@@ -540,18 +541,26 @@ export class MissionOpeningTracker {
           if (!read.restoring && read.proof && (candidate !== idle || unresolved || !read.recorded)) return "confirm" as const
           return read.recorded ? "recorded" as const : false
         }
-        const signalProof = dispatch?.created ?? ack?.created ?? initialDispatch?.created
-        if (needsOpeningContext(dispatch?.at, signalProof)) {
+        provedCreated = dispatch?.created ?? ack?.created ?? initialDispatch?.created
+        if (needsOpeningContext(dispatch?.at, provedCreated)) {
           const message = await this.openingMessage(doc, saved)
-          if (message && message !== "unavailable") start = this.openingStart(doc, undefined, message.created)
-          else if (!recognized && !openingDispatches.get(saved.messageID)?.confirmed) return false
+          dispatch = openingDispatches.get(saved.messageID)
+          ack = this.openingAck(doc)
+          recognized = recognized || !!ack || doc.acknowledgedOpeningID === saved.messageID
+          provedCreated = (message && message !== "unavailable" ? message.created : undefined)
+            ?? dispatch?.created ?? ack?.created ?? provedCreated
+          if (!(message && message !== "unavailable")
+            && needsOpeningContext(dispatch?.at, provedCreated, recognized || Boolean(dispatch?.confirmed))) {
+            return false
+          }
+          start = this.openingStart(doc, undefined, provedCreated)
         }
       } finally {
         if (reserved) this.finishOpeningCheck(key, reserved, doc)
       }
     }
     if (start === Infinity) return false
-    const boundary = await this.verifiedOpeningStart(doc, start, deferred, created === undefined, created, undefined, observe)
+    const boundary = await this.verifiedOpeningStart(doc, start, deferred, created === undefined, created, undefined, observe, provedCreated)
     if (typeof boundary !== "number") return boundary
     if (created !== undefined && created < boundary) return false
     return true
@@ -569,7 +578,10 @@ export class MissionOpeningTracker {
     return this.verifiedOpeningStart(current, this.openingStart(current), true)
   }
 
-  private async verifiedOpeningStart(doc: MissionDocV3, start: number, deferred = false, idle = false, created?: number, read?: OpeningRead, observe?: (busyAt: number) => void) {
+  private async verifiedOpeningStart(
+    doc: MissionDocV3, start: number, deferred = false, idle = false, created?: number,
+    read?: OpeningRead, observe?: (busyAt: number) => void, proved?: number,
+  ) {
     if (!doc.sessionID || start === Infinity) return false
     const verifying = read?.verifying
     const info = await this.sessions.sessionInfo(Session.ID.make(doc.sessionID), deferred ? false : "signal")
@@ -583,6 +595,9 @@ export class MissionOpeningTracker {
     // Confirmation can retire the dispatch during either native read. Only
     // the exact message's creation time can prove an earlier delivery.
     const provedAt = current?.proof?.created
+      ?? (saved ? openingDispatches.get(saved.messageID)?.created : undefined)
+      ?? this.openingAck(doc)?.created
+      ?? proved
     const boundary = doc.autonomy?.sharedBusyAt !== undefined || provedAt !== undefined
       ? this.openingStart(doc, busyAt, provedAt)
       : Math.max(start, this.openingStart(doc), current?.openingSince ?? 0)
@@ -594,7 +609,11 @@ export class MissionOpeningTracker {
         const owner = await this.store.assertCoordinator(doc).catch(() => undefined)
         if (!owner || this.signal?.aborted || !this.sameOpeningTurn(doc, owner.current)) return false
         if (read.idle !== verifying) return false
-        dispatch.background = { busyAt, at: read.idle.owned ? read.idle.at : undefined }
+        const target = openingDispatches.get(saved.messageID)
+        const targetProof = target?.created ?? current?.proof?.created ?? this.openingAck(doc)?.created ?? provedAt
+        if (target && (target === dispatch || !fencedByOpeningDispatch(read.idle.observed, target, targetProof))) {
+          target.background = { busyAt, at: read.idle.owned ? read.idle.at : undefined }
+        }
       }
       // Never join our own read.
       if (current?.result || current?.proof || current?.confirmed) return false

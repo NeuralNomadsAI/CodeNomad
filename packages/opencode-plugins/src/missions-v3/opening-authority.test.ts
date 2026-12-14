@@ -252,3 +252,146 @@ it("opening authority: refreshed dispatch during assertCoordinator never bypasse
     await h.dispose()
   }
 })
+
+it("opening authority: ownsExecution keeps dated proof across undated dispatch replacement during verifiedOpeningStart", async () => {
+  let time = Date.now(), contextReads = 0
+  const now = () => ++time
+  const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
+  let messageID = ""
+  let disposePeer: (() => void) | undefined
+  try {
+    const opening = await suspendedOpening(h, now)
+    const { sid, peer, saved, current } = opening
+    disposePeer = opening.disposePeer
+    messageID = saved.messageID
+    const createdAt = now()
+    const busyAt = now()
+    const initialAt = now()
+    const replacementAt = now()
+    openingDispatches.set(messageID, { at: initialAt, created: createdAt })
+    h.sessions.get(sid)!.time = { busy: DateTime.makeUnsafe(busyAt) }
+    Object.assign(h.ctx.session, {
+      context: () => {
+        contextReads++
+        return Effect.succeed([])
+      },
+    })
+    const { get } = h.ctx.session
+    Object.assign(h.ctx.session, {
+      get: (i: Parameters<typeof get>[0]) => {
+        if (i.sessionID !== sid) return get(i)
+        Object.assign(h.ctx.session, { get })
+        openingDispatches.set(messageID, { at: replacementAt, monotonicAt: nextObservation() })
+        return get(i)
+      },
+    })
+
+    peer.autonomy.track(current())
+    await peer.autonomy.queueUsage(work => work(), sid, busyAt + 1, 5, 0.1)
+
+    assert.equal(current().autonomy.tokens, 5)
+    assert.equal(contextReads, 0)
+  } finally {
+    disposePeer?.()
+    if (messageID) openingDispatches.delete(messageID)
+    await h.dispose()
+  }
+})
+
+for (const mode of ["post-dispatch", "pre-dispatch"] as const) {
+  it(`opening authority: refreshes boundary when dispatch appears during openingMessage (${mode})`, async () => {
+    let time = Date.now(), injected = false
+    const now = () => ++time
+    const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
+    let messageID = ""
+    let disposePeer: (() => void) | undefined
+    try {
+      const opening = await suspendedOpening(h, now)
+      const { sid, peer, saved, current } = opening
+      disposePeer = opening.disposePeer
+      messageID = saved.messageID
+      assert.equal(openingDispatches.has(messageID), false)
+      const beforeDispatch = time
+      Object.assign(h.ctx.session, {
+        context: () => {
+          if (!injected) {
+            injected = true
+            const dispatchAt = now()
+            openingDispatches.set(messageID, { at: dispatchAt, monotonicAt: nextObservation() })
+            h.sessions.get(sid)!.time = {
+              busy: DateTime.makeUnsafe(mode === "post-dispatch" ? dispatchAt + 1 : beforeDispatch),
+            }
+          }
+          return Effect.succeed([])
+        },
+      })
+
+      peer.autonomy.track(current())
+      await peer.autonomy.queueUsage(
+        work => work(),
+        sid,
+        mode === "post-dispatch" ? beforeDispatch + 10 : beforeDispatch,
+        5,
+        0.1,
+      )
+
+      assert.equal(injected, true)
+      assert.equal(current().autonomy.tokens, mode === "post-dispatch" ? 5 : 0)
+    } finally {
+      disposePeer?.()
+      if (messageID) openingDispatches.delete(messageID)
+      await h.dispose()
+    }
+  })
+}
+
+for (const mode of ["recognized-replacement", "newer-fenced-attempt"] as const) {
+  it(`opening authority: routes provisional background in verifiedOpeningStart after assertCoordinator (${mode})`, async () => {
+    let time = Date.now()
+    const now = () => ++time
+    const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now })
+    let messageID = ""
+    let disposePeer: (() => void) | undefined
+    try {
+      const opening = await suspendedOpening(h, now)
+      const { sid, store, peer, saved, current } = opening
+      disposePeer = opening.disposePeer
+      messageID = saved.messageID
+      const createdAt = now()
+      const busyAt = now()
+      const initialAt = now()
+      const newerAt = now()
+      const initial: { at: number; background?: { busyAt: number; at?: number } } = { at: initialAt }
+      let replacement: { at?: number; monotonicAt?: number; confirmed?: boolean; created?: number; background?: { busyAt: number; at?: number } } | undefined
+      openingDispatches.set(messageID, initial)
+      h.sessions.get(sid)!.time = { busy: DateTime.makeUnsafe(busyAt) }
+      const origAssert = store.assertCoordinator.bind(store)
+      store.assertCoordinator = (async (...args: Parameters<typeof origAssert>) => {
+        store.assertCoordinator = origAssert
+        const owner = await origAssert(...args)
+        openingDispatches.delete(messageID)
+        replacement = mode === "recognized-replacement"
+          ? { confirmed: true, created: createdAt }
+          : { at: newerAt, monotonicAt: nextObservation() }
+        openingDispatches.set(messageID, replacement)
+        return owner
+      }) as typeof store.assertCoordinator
+
+      await peer.handleSessionIdle(sid, 1)
+
+      assert.ok(replacement !== undefined)
+      assert.equal(initial.background, undefined)
+      if (mode === "recognized-replacement") {
+        assert.equal(replacement.background?.busyAt, busyAt)
+        assert.ok(replacement.background?.at !== undefined)
+      } else {
+        assert.equal(replacement.background, undefined)
+        assert.equal(current().autonomy.backgroundAt, undefined)
+      }
+    } finally {
+      disposePeer?.()
+      if (messageID) openingDispatches.delete(messageID)
+      await h.dispose()
+    }
+  })
+}
