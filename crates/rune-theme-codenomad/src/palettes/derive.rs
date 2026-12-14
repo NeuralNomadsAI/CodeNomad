@@ -260,18 +260,13 @@ pub fn luminance(rgb: [u8; 3]) -> f64 {
         + 0.0722 * srgb_to_linear(rgb[2])
 }
 
-pub fn contrast_ratio(a: [u8; 3], b: [u8; 3]) -> f64 {
-    let la = luminance(a);
-    let lb = luminance(b);
-    let (bright, dark) = if la >= lb { (la, lb) } else { (lb, la) };
-    (bright + 0.05) / (dark + 0.05)
-}
+const TEXT_ON_COLOR_LIGHTNESS_THRESHOLD: f64 = 0.70;
 
 fn text_on_color(rgb: [u8; 3]) -> [u8; 3] {
-    if contrast_ratio([0, 0, 0], rgb) >= contrast_ratio([255, 255, 255], rgb) {
-        [0, 0, 0]
-    } else {
+    if rgb_to_oklab(rgb)[0] < TEXT_ON_COLOR_LIGHTNESS_THRESHOLD {
         [255, 255, 255]
+    } else {
+        [0, 0, 0]
     }
 }
 
@@ -421,6 +416,13 @@ pub(super) fn derive_palette_colors(
 
     // Filled-action ink follows the palette's original accent, never flipping on high contrast.
     let text_on_accent = text_on_color(source.channels(ColorField::AccentPrimary));
+    let text_on_success = text_on_color(status_success);
+    let button_danger_bg = base_tokens
+        .get("button-danger-bg")
+        .and_then(Value::as_str)
+        .and_then(|hex| parse_rgb(hex.get(..7)?))
+        .unwrap_or([0xEF, 0x44, 0x44]);
+    let button_danger_text = text_on_color(button_danger_bg);
     let selection = text_muted;
 
     let mut surface_hover = mix_srgb(text_primary, surface_secondary, 0.04);
@@ -555,7 +557,8 @@ pub(super) fn derive_palette_colors(
     set("text-tertiary", format_opaque(text_muted));
     set("text-inverted", format_opaque(text_on_accent));
     set("text-on-accent", format_opaque(text_on_accent));
-    set("button-danger-text", format_opaque(text_on_accent));
+    set("text-on-success", format_opaque(text_on_success));
+    set("button-danger-text", format_opaque(button_danger_text));
     set("icon-button-color", format_opaque(text_muted));
     set("icon-button-hover-color", format_opaque(text_primary));
     set("dropdown-highlight-text", format_opaque(text_primary));

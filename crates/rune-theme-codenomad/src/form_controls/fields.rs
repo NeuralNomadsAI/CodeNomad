@@ -1,13 +1,10 @@
-use super::{
-    contrast::{composite_linear, contrasting_color, surface_text_color},
-    non_empty,
-};
+use super::non_empty;
 use crate::{
     Space, TextRole,
     layout::{self, Layout},
     tokens,
 };
-use rune::{Color, El, col, row, text};
+use rune::{El, col, row, text};
 
 pub const FORM_FOCUS_ANCHOR: &str = "form-header";
 
@@ -18,33 +15,18 @@ pub fn form_title(title: &str) -> El {
         .lh(size * t.number("line-height-tight").px());
     text(title)
         .font(style)
-        .color(surface_text_color(t, &["text-primary", "text-secondary"]))
+        .color(t.color("text-primary"))
         .wrap_anywhere()
 }
 
 pub fn form_header(eyebrow: &str, title: &str, required: bool) -> El {
     let t = tokens(layout::dark());
-    let base = composite_linear(t.color("surface-overlay"), Color::BLACK);
-    let focus_color = contrasting_color(
-        t,
-        &[
-            "focus-ring-color",
-            "accent-primary",
-            "text-primary",
-            "text-secondary",
-        ],
-        &[base],
-        3.0,
-    );
-    let eyebrow_color = surface_text_color(t, &["text-secondary", "text-primary"]);
     let label = if title.trim().is_empty() {
         eyebrow
     } else {
         title.trim()
     };
     let title_el = if required {
-        let marker_color =
-            surface_text_color(t, &["status-error", "accent-primary", "text-primary"]);
         row()
             .w_full()
             .gap(t.space(Space::Xxs).px())
@@ -53,7 +35,7 @@ pub fn form_header(eyebrow: &str, title: &str, required: bool) -> El {
             .child(
                 text("*")
                     .key("required-marker")
-                    .color(marker_color)
+                    .color(t.color("status-error"))
                     .a11y_hidden(),
             )
     } else {
@@ -67,14 +49,14 @@ pub fn form_header(eyebrow: &str, title: &str, required: bool) -> El {
         .focusable(true)
         .keyboard_focus_only()
         .tab_index(-1)
-        .focus_ring(2.0, -2.0, focus_color)
+        .focus_ring(2.0, -2.0, t.color("focus-ring-color"))
         .focus_ring_radius(0.0);
     if !eyebrow.trim().is_empty() {
         header = header.child(
             text(eyebrow)
                 .key("form-eyebrow")
                 .text_role(TextRole::Small)
-                .color(eyebrow_color)
+                .color(t.color("text-secondary"))
                 .wrap_anywhere(),
         );
     }
@@ -89,14 +71,9 @@ pub fn form_error(message: &str) -> El {
 }
 
 pub fn field_error(key: &str, message: &str) -> El {
-    let t = tokens(layout::dark());
     crate::feedback::Feedback::inline(crate::feedback::FeedbackTone::Error, message)
         .key(key)
         .text_role(TextRole::Label)
-        .color(surface_text_color(
-            t,
-            &["status-error", "text-primary", "text-secondary"],
-        ))
         .wrap_anywhere()
         .build()
 }
@@ -124,14 +101,13 @@ pub fn field_container(
 
 pub fn field_heading(title: &str, required: bool) -> El {
     let t = tokens(layout::dark());
-    let title_color = surface_text_color(t, &["text-secondary", "text-primary"]);
+    let title_color = t.color("text-secondary");
     if !required {
         return text(title)
             .text_role(TextRole::Small)
             .color(title_color)
             .wrap_anywhere();
     }
-    let marker_color = surface_text_color(t, &["status-error", "accent-primary", "text-primary"]);
     row()
         .w_full()
         .gap(t.space(Space::Xxs).px())
@@ -149,7 +125,7 @@ pub fn field_heading(title: &str, required: bool) -> El {
             text("*")
                 .key("required-marker")
                 .text_role(TextRole::Small)
-                .color(marker_color)
+                .color(t.color("status-error"))
                 .a11y_hidden(),
         )
 }
@@ -158,7 +134,7 @@ pub fn question_prompt(prompt: &str) -> El {
     let t = tokens(layout::dark());
     text(prompt)
         .text_role(TextRole::UiSmall)
-        .color(surface_text_color(t, &["text-primary", "text-secondary"]))
+        .color(t.color("text-primary"))
         .wrap_anywhere()
 }
 
@@ -166,6 +142,6 @@ pub fn field_description(description: &str) -> El {
     let t = tokens(layout::dark());
     text(description)
         .text_role(TextRole::Small)
-        .color(surface_text_color(t, &["text-secondary", "text-primary"]))
+        .color(t.color("text-secondary"))
         .wrap_anywhere()
 }
