@@ -669,7 +669,7 @@ export class MissionCrudHandler {
       }
     })
     if (parent?.autonomy) {
-      const delivered = isFinal || !!blocked || !recovery ? await this.host.wake.checkAutonomousParent(parent) : false
+      const delivered = isFinal || outcome === "blocked" || !recovery ? await this.host.wake.checkAutonomousParent(parent) : false
       return { mission: updated, report: reportEntry, notifiedParent: updated.autoReport && delivered }
     }
     const notifiedParent = updated.autoReport && !!parent && !isShellPass(parent)

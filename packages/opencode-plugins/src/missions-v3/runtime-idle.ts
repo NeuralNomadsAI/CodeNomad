@@ -7,6 +7,7 @@ import { type IdlePublication } from "./idle-publication"
 import {
   type MissionNativeBridge, projectMissionLinks, projectMissionSummary, projectParentLinks, renderDescendantContext, renderMissionContext,
 } from "./runtime-helpers"
+import { matchesIdleTarget, type IdlePrior } from "./idle-handoff"
 import {
   idleReads, nextObservation, observeIdle, pendingResume, withGoalControl, withMissionLifecycleLock,
   type IdleOrderHandle, type OpeningIdle,
@@ -92,23 +93,42 @@ export class MissionIdleHandler {
     }
   }
 
-  async handleSessionIdle(sessionID: string, backgroundCount: number, ownedBackground = backgroundCount, accounting?: Promise<void>): Promise<void> {
+  async handleSessionIdle(
+    sessionID: string, backgroundCount: number, ownedBackground = backgroundCount, accounting?: Promise<void>,
+    prior?: IdlePrior,
+  ): Promise<void> {
     if (this.host.isAborted()) return
-    const observed = nextObservation()
-    const at = this.host.now()
+    const observed = prior?.observed ?? nextObservation()
+    const at = prior?.at ?? this.host.now()
     if (backgroundCount > 0) this.host.idlePublication.cancel(sessionID)
     const store = this.host.store.withReadRetry()
     const owner = await store.findOwnerBySessionID(sessionID)
     if (!owner || this.host.isAborted()) return
+    if (prior?.target && (owner.node || !matchesIdleTarget(owner.mission, prior.target))) return
     // A task's subagent going idle is its normal end: it returned its result to the coordinator, which records it.
     if (!owner.node) {
       // Reentrant hooks can run in a different Location from the native call.
       const key = `${this.host.store.projectToken}:${owner.mission.id}`
       const read = idleReads.get(key)
       if (read) {
-        read.renewed = true
-        read.onIdle?.(ownedBackground > 0, at, () => void this.handleSessionIdle(sessionID, backgroundCount, ownedBackground, accounting).catch(() => undefined))
-        return
+        const result = read.onIdle
+          ? read.onIdle(
+            ownedBackground > 0, at,
+            handoff => void this.handleSessionIdle(
+              sessionID,
+              handoff ? (handoff.owned ? Math.max(backgroundCount, 1) : 0) : backgroundCount,
+              handoff ? (handoff.owned ? Math.max(ownedBackground, 1) : 0) : ownedBackground,
+              accounting,
+              handoff ? { observed: handoff.observed, at: handoff.at, target: handoff.target, reconcileBusyAt: handoff.reconcileBusyAt } : undefined,
+            ).catch(() => undefined),
+            { observed, mission: owner.mission, reader: this, alive: () => !this.host.isAborted() },
+          )
+          : true
+        if (result === "stale") return
+        if (result !== false) {
+          read.renewed = true
+          return
+        }
       }
       const { projectToken } = this.host.store
       const owned = ownedBackground > 0
@@ -133,6 +153,7 @@ export class MissionIdleHandler {
         if (this.host.isAborted()) return
         if (!mission || mission.sessionID !== sessionID || mission.status !== "running" || isShellPass(mission)
           || activeRun(owner.mission)?.id !== activeRun(mission)?.id) return
+        if (prior?.target && !matchesIdleTarget(mission, prior.target)) return
         if (mission.autonomy) {
           if (!order.current() || mission.autonomy.turns !== owner.mission.autonomy?.turns) return
           if (verifiedStart !== undefined) {
@@ -144,11 +165,23 @@ export class MissionIdleHandler {
           } else if (mission.autonomy.since !== owner.mission.autonomy.since) return
           // A hook can observe admission before the lifecycle lock is released.
           const start = this.host.native.openingStart(mission)
-          if (start === Infinity) return
+          if (start === Infinity || (prior?.target && at < start)) return
           this.host.idlePublication.cancel(sessionID, mission.id)
           if (opening !== "recorded") {
+            if (prior?.reconcileBusyAt !== undefined) {
+              if (!owned) {
+                await this.host.autonomy.reconcile(mission, { busyAt: prior.reconcileBusyAt })
+                return
+              }
+              const live = await this.host.native.sessionActivity(sessionID, mission)
+              if (this.host.isAborted() || live === "unavailable" || live.busyAt !== prior.reconcileBusyAt) return
+              if (pendingText(mission) === undefined && this.host.native.terminalOutcome(mission, live)) {
+                await this.host.autonomy.reconcile(mission, { busyAt: prior.reconcileBusyAt })
+                return
+              }
+            }
             const unavailable = opening === "unavailable" || activity === "unavailable"
-            const result = await this.host.autonomy.idle(mission, owned, unavailable, sharedBusyAt, Boolean(replay))
+            const result = await this.host.autonomy.idle(mission, owned, unavailable, sharedBusyAt, Boolean(replay), observed, this)
             if (result === "unavailable" || result === "clear-unavailable") return result
           }
           if (mission.pendingInstruction) this.host.recheckInstruction(mission, "confirm")
