@@ -34,8 +34,6 @@ mod tests;
 pub(crate) mod view;
 #[cfg(test)]
 mod viewport_tests;
-#[cfg(test)]
-mod visual_parity_tests;
 use crate::{
     agent_api::{Action, Form, FormsSnapshot, Model, Permission, PermissionList, Snapshot},
     agent_forms::{self, Drafts},

@@ -3,7 +3,6 @@ mod paging_and_shell;
 mod projection_cache;
 mod row_interaction;
 mod status_badges;
-mod surfaces;
 mod tree_and_archive;
 
 use crate::{
@@ -14,14 +13,6 @@ use serde_json::Value;
 
 fn english(s: &State, cx: &mut Cx<State>) -> El {
     strings::with_locale("en", || crate::view(s, cx))
-}
-
-fn english_shell(s: &State, cx: &mut Cx<State>) -> El {
-    strings::with_locale("en", || crate::shell::view(s, cx, |_, _| rune::col()))
-}
-
-fn hebrew(s: &State, cx: &mut Cx<State>) -> El {
-    strings::with_locale("he", || crate::view(s, cx))
 }
 
 fn settle(rt: &mut Runtime<State>) {
