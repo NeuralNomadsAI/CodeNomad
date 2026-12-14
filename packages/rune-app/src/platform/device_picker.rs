@@ -76,10 +76,11 @@ pub fn paste(s: &mut State, content: &rune::clipboard::ClipboardContent) -> bool
 fn finish_choose<E>(
     s: &mut State,
     scope: &std::rc::Rc<()>,
-    ticket: codenomad_client::scoped_op::ScopeTicket<()>,
+    owner: &std::rc::Rc<()>,
     result: Result<Option<Vec<rune::file_dialog::FileHandle>>, E>,
 ) {
-    if !s.composer.device.gate.accepts(&ticket) {
+    // A replacement composer can have its own dialog open by the time this one returns.
+    if !std::rc::Rc::ptr_eq(&s.composer.device.owner, owner) {
         return;
     }
     s.composer.device.choosing = false;
@@ -107,19 +108,19 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let scope = s.input_scope.clone();
-        let ticket = s.composer.device.gate.current();
+        let owner = s.composer.device.owner.clone();
         tx.pick_files(
             rune::file_dialog::FileDialogOptions {
                 title: t("promptInput.attachFiles.ariaLabel").into(),
                 ..Default::default()
             },
-            move |s: &mut State, result, _| finish_choose(s, &scope, ticket, result),
+            move |s: &mut State, result, _| finish_choose(s, &scope, &owner, result),
         );
     }
     #[cfg(target_arch = "wasm32")]
     {
         let _ = tx;
-        match Choice::open(s.wake.clone()) {
+        match Choice::open(s.wake.clone(), s.input_scope.clone()) {
             Some(choice) => s.composer.device.browser = Some(choice),
             None => {
                 s.composer.device.choosing = false;
@@ -197,7 +198,7 @@ mod tests {
         s.composer.picker.set_attachments_supported(true);
         s.draft = rune::edit::TextEdit::new("ready to send");
         let scope = s.input_scope.clone();
-        let ticket = s.composer.device.gate.current();
+        let owner = s.composer.device.owner.clone();
         s.composer.device.choosing = true;
         assert!(!crate::composer::can_send(&s));
 
@@ -206,7 +207,7 @@ mod tests {
         finish_choose::<()>(
             &mut s,
             &scope,
-            ticket,
+            &owner,
             Ok(Some(vec![rune::file_dialog::FileHandle::from_bytes(
                 "note.txt", b"abc",
             )])),
@@ -215,6 +216,22 @@ mod tests {
         assert!(!s.composer.device.busy());
         assert!(s.composer.draft.attachments.is_empty());
         assert!(crate::composer::can_send(&s));
+    }
+
+    #[test]
+    fn late_dialog_cannot_release_another_composers_send_hold() {
+        let mut s = crate::init();
+        let scope = s.input_scope.clone();
+        let owner = s.composer.device.owner.clone();
+        s.renew_scope();
+        s.composer = Default::default();
+        s.composer.device.choosing = true;
+        finish_choose::<()>(&mut s, &scope, &owner, Ok(None));
+        assert!(s.composer.device.busy());
+        let current = s.composer.device.owner.clone();
+        let scope = s.input_scope.clone();
+        finish_choose::<()>(&mut s, &scope, &current, Ok(None));
+        assert!(!s.composer.device.busy());
     }
 
     #[test]
@@ -276,6 +293,7 @@ mod tests {
 
 #[cfg(target_arch = "wasm32")]
 pub struct Choice {
+    pub scope: std::rc::Rc<()>,
     input: web_sys::HtmlInputElement,
     change: Closure<dyn FnMut(web_sys::Event)>,
     cancel: Closure<dyn FnMut(web_sys::Event)>,
@@ -284,7 +302,7 @@ pub struct Choice {
 
 #[cfg(target_arch = "wasm32")]
 impl Choice {
-    fn open(wake: rune::Waker) -> Option<Self> {
+    fn open(wake: rune::Waker, scope: std::rc::Rc<()>) -> Option<Self> {
         let document = web_sys::window()?.document()?;
         let input = document
             .create_element("input")
@@ -333,6 +351,7 @@ impl Choice {
             })
         };
         let choice = Self {
+            scope,
             input,
             change,
             cancel,
