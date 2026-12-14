@@ -1349,26 +1349,19 @@ fn history_search_nav_keeps_input_focus_and_escape_respects_ime_and_modifiers() 
         );
     }
 
-    // Modified Escape and Escape during IME preedit must not close history search.
-    rt.key(KeyEvent {
-        key: Key::Escape,
-        mods: Mods {
-            ctrl: true,
-            ..Mods::default()
-        },
-    });
-    rt.frame(0.016);
-    assert!(
-        is_open(&rt.state),
-        "Ctrl+Escape must not close history search"
-    );
-
+    // Escape during IME preedit must not close history search.
     rt.ime(rune::Ime::Preedit("かな".into(), None, Vec::new()));
     rt.frame(0.016);
-    rt.key(KeyEvent {
+    assert!(
+        state(&mut rt.state).query.is_composing(),
+        "history search input must be composing during IME preedit"
+    );
+    let plain_escape = KeyEvent {
         key: Key::Escape,
         mods: Mods::default(),
-    });
+    };
+    rt.key(plain_escape.clone());
+    rt.key_up(plain_escape.clone());
     rt.frame(0.016);
     assert!(
         is_open(&rt.state),
@@ -1377,10 +1370,35 @@ fn history_search_nav_keeps_input_focus_and_escape_respects_ime_and_modifiers() 
 
     rt.ime(rune::Ime::Preedit(String::new(), None, Vec::new()));
     rt.frame(0.016);
-    rt.key(KeyEvent {
+    assert!(
+        !state(&mut rt.state).query.is_composing(),
+        "empty preedit must leave composition"
+    );
+
+    // Modified Escape must not close history search; re-focus before testing plain Escape
+    // because unhandled Escape blurs the underlying TextEdit.
+    let ctrl_escape = KeyEvent {
         key: Key::Escape,
-        mods: Mods::default(),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    };
+    rt.key(ctrl_escape.clone());
+    rt.key_up(ctrl_escape);
+    rt.frame(0.016);
+    assert!(
+        is_open(&rt.state),
+        "Ctrl+Escape must not close history search"
+    );
+
+    rt.update(|s, tx| {
+        state(s).query.focused = true;
+        tx.focus_when_shown(FOCUS, true);
     });
+    rt.frame(0.016);
+    rt.key(plain_escape.clone());
+    rt.key_up(plain_escape);
     rt.frame(0.016);
     assert!(
         !is_open(&rt.state),
