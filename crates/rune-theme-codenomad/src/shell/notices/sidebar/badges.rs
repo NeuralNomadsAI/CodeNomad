@@ -48,6 +48,24 @@ impl SessionBadgeKind {
 
 pub type ClearAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
+fn session_pill(key: &str, label: &str, bg: Color, fg: Color) -> Chip {
+    let t = tokens(layout::dark());
+    let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
+    let font = TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
+    Chip::new(label)
+        .key(key)
+        .tone(ChipTone::Custom {
+            bg,
+            fg,
+            border: Some(fg.alpha(0.28)),
+        })
+        .min_height(19.0)
+        .border_layout()
+        .uppercase()
+        .font(font)
+        .hide_inner_text()
+}
+
 /// Styled uppercase pill badge matching Solid `.status-indicator.session-status.session-status-list`.
 pub fn session_status_pill<S: 'static>(
     key: &str,
@@ -59,19 +77,7 @@ pub fn session_status_pill<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let (fg, bg) = kind.colors(t);
-    let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
-    let font = TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
-    let mut chip = Chip::new(label)
-        .key(key)
-        .tone(ChipTone::Custom {
-            bg,
-            fg,
-            border: Some(fg.alpha(0.28)),
-        })
-        .min_height(19.0)
-        .border_layout()
-        .uppercase()
-        .font(font);
+    let mut chip = session_pill(key, label, bg, fg);
     chip = if kind == SessionBadgeKind::Permission {
         chip.leading_icon(&icons::SHIELD_ALERT, 12.0)
     } else {
@@ -106,19 +112,7 @@ pub fn session_archived_pill(key: &str, label: &str, selected: bool) -> El {
     } else {
         "text-secondary"
     });
-    let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
-    let font = TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
-    Chip::new(label)
-        .key(key)
-        .tone(ChipTone::Custom {
-            bg: fg.alpha(0.08),
-            fg,
-            border: Some(fg.alpha(0.28)),
-        })
-        .min_height(19.0)
-        .border_layout()
-        .uppercase()
-        .font(font)
+    session_pill(key, label, fg.alpha(0.08), fg)
         .leading_icon(&icons::ARCHIVE, 12.0)
         .help(label)
         .live_status()
