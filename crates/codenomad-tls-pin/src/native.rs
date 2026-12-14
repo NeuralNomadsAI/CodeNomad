@@ -137,6 +137,8 @@ mod tests {
         assert_eq!(parsed.unwrap().as_str(), pin);
         assert_eq!(crate::pairing_fragment("abc123"), Some(("abc123", None)));
         assert!(crate::pairing_fragment("abc123&tlsPin=not-hex").is_none());
-        assert!(crate::pairing_fragment(&format!("abc123&tlsPin={}", pin.to_uppercase())).is_none());
+        assert!(
+            crate::pairing_fragment(&format!("abc123&tlsPin={}", pin.to_uppercase())).is_none()
+        );
     }
 }
