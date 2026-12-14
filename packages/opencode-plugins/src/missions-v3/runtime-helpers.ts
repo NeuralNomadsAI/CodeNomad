@@ -406,7 +406,7 @@ export class MissionNativeBridge {
     const ack = this.openings.openingAck(doc)
     const owner = deliveryOwner(doc)
     preserveInherited(owner, ack?.inherited)
-    const ackBackground = validAckBackground(doc, ack, (d, b, c) => this.openingStart(d, b, c), this.interrupted(doc))
+    const ackBackground = doc.autonomy ? validAckBackground(doc, ack, (d, b, c) => this.openingStart(d, b, c), this.interrupted(doc)) : undefined
     if (ack?.background && !ackBackground) ack.background = undefined
     const pending = openingDispatches.get(saved.messageID)
     // Keep sampling a joined context while its activity is unresolved.
@@ -553,7 +553,7 @@ export class MissionNativeBridge {
       }
       return { delivered }
     } finally {
-      if (confirmed || invalidated) { if (read) read.retainIdle = undefined }
+      if (confirmed || invalidated || !doc.autonomy) { if (read) read.retainIdle = undefined }
       else retainOpeningProof({
         projectToken: this.store.projectToken, doc, saved, read, initialAck: ack, poppedIdle, owner,
         interrupted: this.interrupted(doc), openingStart: (d, b, c) => this.openingStart(d, b, c),
