@@ -135,3 +135,42 @@ fn select_all_exposes_none_partial_and_all() {
     rt.frame(0.016);
     assert_eq!(rt.state, All);
 }
+
+#[test]
+fn focus_group_exposes_sidebar_rows_and_activates_them_with_enter() {
+    let mut rt = Runtime::new(
+        0_usize,
+        |_, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .w_full()
+                    .h_full()
+                    .role("tree")
+                    .focus_group()
+                    .child(session_row(
+                        "session-a",
+                        "A",
+                        false,
+                        false,
+                        false,
+                        true,
+                        false,
+                        false,
+                        SessionRowSlots::default(),
+                        |count: &mut usize, _| *count += 1,
+                    ))
+            })
+        },
+        (crate::shell::PANEL_MIN[0], 100.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("session-a", true));
+    rt.frame(0.0);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.01);
+    assert_eq!(rt.state, 1);
+}
