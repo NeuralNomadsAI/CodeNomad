@@ -2,7 +2,7 @@ use super::{DETACH_WINDOW, DOCK_BACK, SETTINGS_2};
 use crate::{
     Length, Space,
     icon_button::{IconButton, IconButtonProfile},
-    layout::{self, Layout, enter_action},
+    layout::{self, Layout},
     tokens,
 };
 use rune::{El, Icon, TextStyle, Tx, col, row, text};
@@ -346,44 +346,34 @@ pub fn customization_status_parent_row_movable<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let chev = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-muted"));
-    let action = Rc::new(toggle);
-    let on_press = action.clone();
-    let move_key = on_move.clone();
-    let mut trigger = row()
+    let touch_reorder = on_move.is_some() && layout::touch_controls();
+    let mut trigger = crate::disclosure::DisclosureHeader::new(expanded)
         .key("right-panel-customize-status-group")
-        .grow(1.0)
-        .min_w(0.0)
-        .items_center()
+        .label(label)
+        .grow_trigger(touch_reorder)
         .gap(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
-        .role("button")
-        .label(label)
-        .expanded(expanded)
-        .focusable(true)
-        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .hover(t.color("surface-hover-overlay"))
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-        .on_key(move |s: &mut S, event, tx| {
-            if event.mods == rune::Mods::default() {
-                let step = match event.key {
-                    rune::Key::Up => -1,
-                    rune::Key::Down => 1,
-                    _ => 0,
-                };
-                if step != 0 {
-                    if let Some(on_move) = &move_key {
-                        on_move(s, step, tx);
+        .chevron(chev)
+        .child(customize_text(label))
+        .on_toggle_tx(toggle)
+        .build();
+    if let Some(move_key) = on_move.clone() {
+        trigger = trigger
+            .shortcut_hint("ArrowUp ArrowDown")
+            .on_key(move |s: &mut S, event, tx| {
+                if event.mods == rune::Mods::default() {
+                    let step = match event.key {
+                        rune::Key::Up => -1,
+                        rune::Key::Down => 1,
+                        _ => 0,
+                    };
+                    if step != 0 {
+                        move_key(s, step, tx);
                         return true;
                     }
-                    return false;
                 }
-            }
-            enter_action(action.clone())(s, event, tx)
-        })
-        .child(chev)
-        .child(customize_text(label));
-    if on_move.is_some() {
-        trigger = trigger.shortcut_hint("ArrowUp ArrowDown");
+                false
+            });
     }
     if let Some(on_move) = on_move
         && layout::touch_controls()
@@ -401,7 +391,7 @@ pub fn customization_status_parent_row_movable<S: 'static>(
                 &on_move,
             ));
     }
-    trigger.w_full()
+    trigger
 }
 
 /// Checkbox row in customization popover, for a tab or an indented Status section.
@@ -495,22 +485,12 @@ pub fn customization_disclosure<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let marker = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-primary"));
-    let action = Rc::new(toggle);
-    let on_press = action.clone();
-    row()
+    crate::disclosure::DisclosureHeader::new(expanded)
         .key("right-panel-customize-extensions")
-        .w_full()
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .py(t.space(Space::Xs).px())
-        .role("button")
         .label(label)
-        .expanded(expanded)
-        .focusable(true)
-        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .hover(t.color("surface-hover-overlay"))
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-        .on_key(enter_action(action))
-        .child(marker)
+        .py(t.space(Space::Xs).px())
+        .chevron(marker)
         .child(customize_text(label))
+        .on_toggle_tx(toggle)
+        .build()
 }

@@ -1,7 +1,6 @@
 //! Completed question receipts, matching `messaging/tool-call/question.css`.
-use crate::{Space, TextRole, layout, layout::dark, tokens};
-use rune::{Cursor, El, Tx, col, row, text};
-use std::rc::Rc;
+use crate::{Space, TextRole, layout::dark, tokens};
+use rune::{Cursor, El, col, text};
 
 pub fn receipt(items: Vec<El>) -> El {
     let t = tokens(dark());
@@ -97,26 +96,15 @@ pub fn choices<S: 'static>(
     let marker = crate::disclosure::chevron_rtl(open, font.size)
         .color(resting)
         .group_color(hovered);
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));
-    let pointer = action.clone();
-    let summary = row()
+    let summary = crate::disclosure::DisclosureHeader::new(open)
         .key(key)
-        .self_start()
-        .min_w(0.0)
-        .center_y()
+        .label(label)
+        .fit_width(true)
         .gap(font.size * 0.4)
         .py(t.space(Space::Xxs).px())
-        .hover_group()
-        .cursor(Cursor::Pointer)
-        .focus_ring(2.0, 2.0, accent)
-        .focus_ring_radius(0.0)
-        .role("button")
-        .label(label)
-        .expanded(open)
-        .focusable(true)
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| pointer(s, tx))
-        .on_key(layout::enter_action(action))
-        .child(marker.a11y_hidden())
+        .hover(crate::disclosure::HoverFill::None)
+        .focus_ring(crate::disclosure::FocusRing::None)
+        .chevron(marker.a11y_hidden())
         .child(
             text(label)
                 .font(font)
@@ -126,7 +114,14 @@ pub fn choices<S: 'static>(
                 .shrink()
                 .min_w(0.0)
                 .a11y_hidden(),
-        );
+        )
+        .on_toggle(toggle)
+        .build()
+        .tab_always(true)
+        .hover_group()
+        .cursor(Cursor::Pointer)
+        .focus_ring(2.0, 2.0, accent)
+        .focus_ring_radius(0.0);
     col()
         .w_full()
         .gap(t.space(Space::Xs).px())

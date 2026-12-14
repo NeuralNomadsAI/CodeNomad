@@ -7,11 +7,9 @@ use super::{
 use crate::{
     Length, Space,
     icon_button::{IconButton, IconButtonProfile},
-    layout::{self, enter_action},
-    tokens,
+    layout, tokens,
 };
 use rune::{El, Icon, TextStyle, Tx, col, row, text};
-use std::rc::Rc;
 
 fn toolbar_ghost_button<S: 'static>(
     glyph: &'static Icon,
@@ -197,8 +195,6 @@ pub fn extension_review<S: 'static>(
     let t = tokens(layout::dark());
     let sm = t.space(Space::Sm).px();
     let xs = t.space(Space::Xs).px();
-    let details_toggle = Rc::new(on_details);
-    let details_press = details_toggle.clone();
     let marker =
         crate::disclosure::chevron_rtl(details.is_some(), 14.0).color(t.color("text-muted"));
     let bullets = permissions.iter().enumerate().map(|(index, permission)| {
@@ -232,24 +228,19 @@ pub fn extension_review<S: 'static>(
                 .min_w(0.0),
         )
         .child(
-            row()
+            crate::disclosure::DisclosureHeader::new(details.is_some())
                 .key("panel-extension-details")
-                .w_full()
-                .gap(xs)
-                .role("button")
                 .label(summary)
-                .expanded(details.is_some())
-                .focusable(true)
-                .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-                .hover(t.color("surface-hover-overlay"))
-                .on_press(move |s: &mut S, tx: &mut rune::Tx| details_press(s, tx))
-                .on_key(enter_action(details_toggle))
-                .child(row().min_h(16.0).items_center().child(marker))
+                .align_start(true)
+                .gap(xs)
+                .chevron(row().min_h(16.0).items_center().child(marker))
                 .child(
                     customize_paragraph(summary, "text-muted")
                         .grow(1.0)
                         .shrink(),
-                ),
+                )
+                .on_toggle_tx(on_details)
+                .build(),
         )
         .children(details.map(|(repository, digest)| {
             col()

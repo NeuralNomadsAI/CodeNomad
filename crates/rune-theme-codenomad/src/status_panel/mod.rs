@@ -20,8 +20,8 @@ mod tests;
 
 pub use crate::icons::{MORE_HORIZONTAL, PAUSE, PLAY, TRASH_2};
 pub use automations::{
-    AutomationBadgeTone, automation_row, automations_block, automations_done_toggle,
-    automations_done_toggle_with_clear, status_badge_pill,
+    AutomationBadgeTone, automation_row, automations_block, automations_done_toggle_with_clear,
+    status_badge_pill,
 };
 pub use customize::{
     Move, Offer, Press, customization_disclosure, customization_divider, customization_item_row,

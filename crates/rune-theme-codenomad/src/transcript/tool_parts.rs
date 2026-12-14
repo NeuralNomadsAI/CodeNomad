@@ -1,18 +1,11 @@
 use super::{
     icons::{CHECK, CHECK_CIRCLE, CIRCLE_ELLIPSIS, LOADER, MINUS_CIRCLE, PAUSE_CIRCLE, X_CIRCLE},
     typography::{
-        HEADER_BAR_MIN_HEIGHT, focus_outline, header_title_font, header_type_font, hover_actions,
-        part_header_text, reasoning_model_font,
+        HEADER_BAR_MIN_HEIGHT, header_title_font, header_type_font, reasoning_model_font,
     },
 };
-use crate::{
-    Space, TextRole,
-    layout::{self, dark},
-    shell::icons as shell_icons,
-    tokens,
-};
-use rune::{El, TextStyle, Tx, col, icon, row, text};
-use std::rc::Rc;
+use crate::{Space, TextRole, layout::dark, shell::icons as shell_icons, tokens};
+use rune::{El, TextStyle, col, icon, row, text};
 
 const STATUS_ICON_SIZE: f32 = 12.0;
 const TODO_ICON_SIZE: f32 = 16.0;
@@ -52,50 +45,6 @@ pub fn tool_status(status: ToolStatus, label: &str) -> El {
         .role("status")
         .children(glyph.map(|g| icon(g, STATUS_ICON_SIZE).color(color).a11y_hidden()))
         .child(text(label).font(style).color(color))
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn tool_header<S: 'static>(
-    toggle_key: String,
-    tool_type: &str,
-    detail: Option<&str>,
-    expanded: bool,
-    status: El,
-    actions: Vec<El>,
-    reveal_actions: bool,
-    press: impl Fn(&mut S) + 'static,
-) -> El {
-    let t = tokens(dark());
-    let (outline, _) = focus_outline();
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
-    let on_press = action.clone();
-    let toggle = row()
-        .key(toggle_key)
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(HEADER_BAR_MIN_HEIGHT)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .py(t.space(Space::Xs).px())
-        .pr(t.space(Space::Sm).px())
-        .role("button")
-        .expanded(expanded)
-        .focusable(true)
-        .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-        .on_key(layout::enter_action(action))
-        .child(crate::disclosure::transcript_chevron(expanded))
-        .child(part_header_text(tool_type, detail))
-        .child(status);
-    row()
-        .w_full()
-        .items_center()
-        .gap(t.space(Space::Xxs).px())
-        .pr(t.space(Space::Md).px())
-        .hover(t.color("message-part-hover"))
-        .hover_group()
-        .child(toggle)
-        .children((!actions.is_empty()).then(|| hover_actions(actions, reveal_actions)))
 }
 
 /// Borderless tool container with a single bordered `surface-code` inset body, matching Solid `.tool-call`.
@@ -165,60 +114,38 @@ pub fn reasoning_header<S: 'static>(
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     let t = tokens(dark());
-    let (outline, _) = focus_outline();
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
-    let on_press = action.clone();
-    let mut toggle = row()
-        .key(toggle_key)
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(HEADER_BAR_MIN_HEIGHT)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .py(t.space(Space::Xs).px())
-        .pr(t.space(Space::Sm).px())
-        .role("button")
-        .expanded(expanded)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .focus_ring(outline, -outline, t.color("focus-ring-color"));
-    if !disabled {
-        toggle = toggle.child(crate::disclosure::transcript_chevron(expanded));
-    }
-    if !type_label.is_empty() {
-        toggle = toggle.child(
-            text(type_label)
-                .font(header_type_font())
-                .color(t.color("message-part-header-type")),
-        );
-    }
-    toggle = toggle.child(title_el.shrink().min_w(0.0));
-    if let Some(meta) = agent_meta.map(str::trim).filter(|m| !m.is_empty()) {
-        toggle = toggle.child(
+    let type_el = (!type_label.is_empty()).then(|| {
+        text(type_label)
+            .font(header_type_font())
+            .color(t.color("message-part-header-type"))
+    });
+    let meta_el = agent_meta
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(|meta| {
             text(meta)
                 .font(reasoning_model_font())
                 .color(t.color("text-muted"))
                 .truncate()
                 .shrink()
-                .min_w(0.0),
-        );
-    }
-    let toggle = if disabled {
-        toggle
-    } else {
-        toggle
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-            .on_key(layout::enter_action(action))
-    };
-    row()
-        .w_full()
-        .items_center()
-        .gap(t.space(Space::Xxs).px())
-        .pr(t.space(Space::Md).px())
-        .hover(t.color("message-part-hover"))
-        .hover_group()
-        .child(toggle)
-        .children((!actions.is_empty()).then(|| hover_actions(actions, reveal_actions)))
+                .min_w(0.0)
+        });
+    crate::disclosure::DisclosureHeader::new(expanded)
+        .key(toggle_key)
+        .disabled(disabled)
+        .min_h(HEADER_BAR_MIN_HEIGHT)
+        .py(t.space(Space::Xs).px())
+        .pr(t.space(Space::Sm).px())
+        .hover(crate::disclosure::HoverFill::None)
+        .maybe_chevron((!disabled).then(|| crate::disclosure::transcript_chevron(expanded)))
+        .maybe_child(type_el)
+        .child(title_el.shrink().min_w(0.0))
+        .maybe_child(meta_el)
+        .row_pr(t.space(Space::Md).px())
+        .row_hover(crate::disclosure::HoverFill::Overlay)
+        .hover_actions(actions, reveal_actions)
+        .on_toggle(press)
+        .build()
 }
 
 /// Borderless reasoning card matching Solid `.message-reasoning-card` with `.message-reasoning-body`

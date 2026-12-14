@@ -25,13 +25,13 @@ pub use rows::{
     queued_inline_actions_fit, row_estimate_metrics,
 };
 pub use sections::{
-    code_block_frame, diff_frame, group_header, group_header_with_actions, io_section_label,
-    nested_tool_header, patch_file_card,
+    code_block_frame, diff_frame, group_header_with_actions, io_section_label, nested_tool_header,
+    patch_file_card,
 };
 pub use tool_parts::{
     TodoStatus, ToolStatus, reasoning_card, reasoning_group_parts, reasoning_header,
     technical_group, technical_group_parts, todo_empty, todo_item, todo_list, tool_card,
-    tool_card_framed, tool_header, tool_status,
+    tool_card_framed, tool_status,
 };
 pub use typography::{
     duration_row, duration_text, part_header_text, part_header_title, reasoning_text,

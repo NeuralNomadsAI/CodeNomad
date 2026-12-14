@@ -1,11 +1,10 @@
 use super::{ARROW_UP_RIGHT, META_ICON_SIZE, StatusTone, TOOLBAR_ICON_SIZE, status_badge};
 use crate::{
     Space, TextRole, info_trigger,
-    layout::{self, Layout, dark},
+    layout::{Layout, dark},
     tokens,
 };
 use rune::{El, TextStyle, Tx, col, row, text};
-use std::rc::Rc;
 
 /// Left-aligned narrow reading column (`~640px`, matching Solid `.mission-reader article` `90ch`).
 pub fn reader_column(content: El) -> El {
@@ -125,26 +124,13 @@ pub fn reader_disclosure_trigger<S: 'static>(
     let size = t.number("font-size-sm").px();
     let style = TextStyle::new(size, t.number("font-weight-regular").px())
         .lh(size * t.number("line-height-normal").px());
-    let action = Rc::new(on_toggle);
-    let click = action.clone();
-    row()
-        .self_start()
-        .shrink()
-        .min_w(0.0)
+    crate::disclosure::DisclosureHeader::new(open)
+        .label(label)
+        .fit_width(true)
         .min_h(24.0)
-        .center_y()
         .px(2.0)
         .py(2.0)
-        .gap(t.space(Space::Xs).px())
-        .hover(t.color("surface-hover-overlay"))
-        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .focusable(true)
-        .role("button")
-        .label(label)
-        .expanded(open)
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| click(s, tx))
-        .on_key(layout::enter_action(action))
-        .child(crate::disclosure::chevron(open, META_ICON_SIZE).color(t.color("text-secondary")))
+        .chevron(crate::disclosure::chevron(open, META_ICON_SIZE).color(t.color("text-secondary")))
         .child(
             text(label)
                 .font(style)
@@ -153,6 +139,8 @@ pub fn reader_disclosure_trigger<S: 'static>(
                 .shrink()
                 .min_w(0.0),
         )
+        .on_toggle_tx(on_toggle)
+        .build()
 }
 
 /// Plain text outcome/status line in the Mission Task Reader body (no pill badge).

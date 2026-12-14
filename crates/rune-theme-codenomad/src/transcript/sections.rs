@@ -1,8 +1,8 @@
 use super::{
     tool_parts::{ToolStatus, tool_status},
     typography::{
-        HEADER_BAR_MIN_HEIGHT, duration_font, focus_outline, header_label_font, header_mono,
-        header_title_font, header_type_font, hover_actions,
+        HEADER_BAR_MIN_HEIGHT, duration_font, header_label_font, header_mono, header_title_font,
+        header_type_font,
     },
 };
 use crate::{
@@ -10,8 +10,7 @@ use crate::{
     layout::{self, Layout, dark},
     tokens,
 };
-use rune::{El, Tx, col, row, text};
-use std::rc::Rc;
+use rune::{El, col, row, text};
 
 pub fn io_section_label(title: &str, error: bool, action_el: Option<El>) -> El {
     let t = tokens(dark());
@@ -66,24 +65,11 @@ pub fn nested_tool_header<S: 'static>(
             )
             .child(badge);
     };
-    let (outline, _) = focus_outline();
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
-    let on_press = action.clone();
-    row()
+    crate::disclosure::DisclosureHeader::new(expanded)
         .key(key)
-        .w_full()
         .min_h(HEADER_BAR_MIN_HEIGHT)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
         .px(t.space(Space::Sm).px())
-        .role("button")
-        .expanded(expanded)
-        .focusable(true)
-        .hover(t.color("message-part-hover"))
-        .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-        .on_key(layout::enter_action(action))
-        .child(crate::disclosure::transcript_chevron(expanded))
+        .chevron(crate::disclosure::transcript_chevron(expanded))
         .child(
             text(name)
                 .font(header_title_font())
@@ -94,31 +80,8 @@ pub fn nested_tool_header<S: 'static>(
                 .min_w(0.0),
         )
         .child(badge)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn group_header<S: 'static>(
-    toggle_key: String,
-    label: &str,
-    detail: Option<El>,
-    meta: Vec<String>,
-    expanded: bool,
-    disabled: bool,
-    press: impl Fn(&mut S) + 'static,
-) -> El {
-    group_header_with_actions(
-        toggle_key,
-        None,
-        label,
-        detail,
-        meta,
-        Vec::new(),
-        false,
-        false,
-        expanded,
-        disabled,
-        press,
-    )
+        .on_toggle(press)
+        .build()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -136,73 +99,52 @@ pub fn group_header_with_actions<S: 'static>(
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     let t = tokens(dark());
-    let (outline, _) = focus_outline();
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
-    let on_press = action.clone();
-    let spinner_key = running.then(|| format!("{toggle_key}-spinner"));
-    let mut trigger = row()
-        .key(toggle_key)
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(HEADER_BAR_MIN_HEIGHT)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .py(t.space(Space::Xs).px())
-        .pr(t.space(Space::Sm).px())
-        .role("button")
-        .expanded(expanded)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .child(crate::disclosure::transcript_chevron(expanded))
-        .children(spinner_key.map(|spinner_key| {
-            crate::loading::LoadingIndicator::spinner()
-                .size(crate::loading::LoaderSize::Icon)
-                .color(t.color("text-secondary"))
-                .key(spinner_key)
-                .build()
-        }));
-    if let Some(meta) = agent_meta.map(str::trim).filter(|m| !m.is_empty()) {
-        trigger = trigger.child(
+    let spinner = running.then(|| {
+        crate::loading::LoadingIndicator::spinner()
+            .size(crate::loading::LoaderSize::Icon)
+            .color(t.color("text-secondary"))
+            .key(format!("{toggle_key}-spinner"))
+            .build()
+    });
+    let agent_meta = agent_meta
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(|meta| {
             text(format!("· {meta}"))
                 .font(header_title_font())
                 .color(t.color("text-muted"))
                 .truncate()
                 .shrink()
-                .min_w(0.0),
-        );
-    }
-    if !label.is_empty() {
-        trigger = trigger.child(
-            text(label)
-                .font(header_type_font())
-                .color(t.color("message-part-header-type")),
-        );
-    }
-    trigger = trigger.children(detail);
-    for item in meta {
-        trigger = trigger.child(
-            text(format!("· {item}"))
-                .font(duration_font())
-                .color(t.color("text-muted")),
-        );
-    }
-    let trigger = if disabled {
-        trigger
-    } else {
-        trigger
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-            .on_key(layout::enter_action(action))
-    };
-    row()
-        .w_full()
-        .items_center()
-        .gap(t.space(Space::Xxs).px())
-        .pr(t.space(Space::Md).px())
-        .hover(t.color("message-part-hover"))
-        .hover_group()
-        .child(trigger)
-        .children((!actions.is_empty()).then(|| hover_actions(actions, reveal_actions)))
+                .min_w(0.0)
+        });
+    let label_el = (!label.is_empty()).then(|| {
+        text(label)
+            .font(header_type_font())
+            .color(t.color("message-part-header-type"))
+    });
+    let meta_els = meta.into_iter().map(|item| {
+        text(format!("· {item}"))
+            .font(duration_font())
+            .color(t.color("text-muted"))
+    });
+    crate::disclosure::DisclosureHeader::new(expanded)
+        .key(toggle_key)
+        .disabled(disabled)
+        .min_h(HEADER_BAR_MIN_HEIGHT)
+        .py(t.space(Space::Xs).px())
+        .pr(t.space(Space::Sm).px())
+        .hover(crate::disclosure::HoverFill::None)
+        .chevron(crate::disclosure::transcript_chevron(expanded))
+        .maybe_child(spinner)
+        .maybe_child(agent_meta)
+        .maybe_child(label_el)
+        .maybe_child(detail)
+        .children(meta_els)
+        .row_pr(t.space(Space::Md).px())
+        .row_hover(crate::disclosure::HoverFill::Overlay)
+        .hover_actions(actions, reveal_actions)
+        .on_toggle(press)
+        .build()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -215,7 +157,6 @@ pub fn patch_file_card<S: 'static>(
     diagnostics: Option<El>,
 ) -> El {
     let t = tokens(dark());
-    let (outline, _) = focus_outline();
     let mut header = row()
         .w_full()
         .min_h(HEADER_BAR_MIN_HEIGHT)
@@ -227,27 +168,19 @@ pub fn patch_file_card<S: 'static>(
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
         .border_layout();
     if let Some((toggle_key, toggle_label, expanded, press)) = toggle {
-        let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
-        let on_press = action.clone();
         let toggle_side = if layout::touch_controls() {
             t.length(Length::TouchTarget).px()
         } else {
             20.0
         };
         header = header.child(
-            row()
+            crate::disclosure::button::<S>(&toggle_label, expanded, 12.0)
                 .key(toggle_key)
-                .size(toggle_side, toggle_side)
-                .center()
-                .role("button")
-                .label(toggle_label)
-                .expanded(expanded)
-                .focusable(true)
-                .hover(t.color("message-part-hover"))
-                .focus_ring(outline, -outline, t.color("focus-ring-color"))
-                .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-                .on_key(layout::enter_action(action))
-                .child(crate::disclosure::transcript_chevron(expanded)),
+                .size(toggle_side)
+                .no_help()
+                .custom_glyph(crate::disclosure::transcript_chevron(expanded))
+                .on_press_tx(move |s, _| press(s))
+                .build(),
         );
     }
     header = header.child(

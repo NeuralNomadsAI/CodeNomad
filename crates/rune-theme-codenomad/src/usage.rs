@@ -6,7 +6,6 @@ use crate::{
     tokens,
 };
 use rune::{El, Span, SpanBox, rich, row, text};
-use std::rc::Rc;
 
 const CHIP_HEIGHT: f32 = 22.0;
 const CHEVRON_SIZE: f32 = 12.0;
@@ -103,7 +102,6 @@ pub fn disclosure<S: 'static>(
     let theme = tokens(layout::dark());
     let gap = theme.space(Space::Xs).px();
     let chip_h = chip_height(theme);
-    let focus_width = theme.metric("windowIconFocus", "outlineWidth").px();
     let chevron_icon =
         crate::disclosure::chevron_rtl(expanded, CHEVRON_SIZE).color(theme.color("text-muted"));
     let chevron = row()
@@ -114,22 +112,7 @@ pub fn disclosure<S: 'static>(
         .key(format!("chevron-{key}"))
         .a11y_hidden();
 
-    let action = Rc::new(move |s: &mut S, _: &mut rune::Tx| press(s));
-    let on_press = action.clone();
-    let mut trigger = row()
-        .full_width()
-        .min_w(0.0)
-        .gap(gap)
-        .hover(theme.color("surface-hover"))
-        .focus_ring(focus_width, -focus_width, theme.color("focus-ring-color"))
-        .role("button")
-        .label(label)
-        .help(metrics_caption(items))
-        .expanded(expanded)
-        .focusable(true)
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-        .on_key(layout::enter_action(action))
-        .key(format!("toggle-{key}"));
+    let mut trigger = row().full_width().min_w(0.0).gap(gap);
 
     let make_head = |heading: &str, chevron: El| {
         row()
@@ -179,6 +162,15 @@ pub fn disclosure<S: 'static>(
             }));
         trigger = trigger.items_start().child(chevron).child(chips);
     }
+
+    let trigger = crate::disclosure::Disclosure::new(expanded)
+        .key(format!("toggle-{key}"))
+        .label(label)
+        .help(metrics_caption(items))
+        .hover(crate::disclosure::HoverFill::Surface)
+        .trigger(trigger)
+        .on_toggle(press)
+        .build_trigger();
 
     row().full_width().min_w(0.0).child(trigger).key(key)
 }
