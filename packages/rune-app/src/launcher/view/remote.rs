@@ -2,7 +2,6 @@
 //! Recent tabs panel when a saved server is selected and not yet ready.
 use crate::{
     State,
-    components::button_tx,
     launcher::{self, saved_server},
     screen,
     strings::t,
@@ -132,30 +131,34 @@ fn connect_controls(
     }
     #[cfg(not(target_arch = "wasm32"))]
     if !l.access_request.active() && saved_server::can_request_access(l) {
-        content = content.child(button_tx(
-            "saved-server-request-device-access",
-            t("remoteControl.approval.request"),
-            busy,
-            screen::action_tx(&scope, saved_server::request_access),
-        ));
+        content = content.child(
+            layout::button_tx(
+                t("remoteControl.approval.request"),
+                busy,
+                screen::action_tx(&scope, saved_server::request_access),
+            )
+            .key("saved-server-request-device-access"),
+        );
     }
     theme::remote_section(
         content.child(
             layout::action_row()
                 .children(saved_server::can_forget(l).then(|| {
-                    button_tx(
-                        "saved-server-forget-connection",
+                    layout::button_tx(
                         t("rune.servers.forgetConnection"),
                         busy,
                         screen::action_tx(&scope, saved_server::forget),
                     )
+                    .key("saved-server-forget-connection")
                 }))
-                .child(button_tx(
-                    "connect",
-                    t("folderSelection.servers.dialog.connect"),
-                    busy,
-                    screen::action_tx(&scope, launcher::connect),
-                )),
+                .child(
+                    layout::button_tx(
+                        t("folderSelection.servers.dialog.connect"),
+                        busy,
+                        screen::action_tx(&scope, launcher::connect),
+                    )
+                    .key("connect"),
+                ),
         ),
     )
 }
@@ -178,12 +181,16 @@ pub(super) fn panel(
             section = section.child(waiting_el);
         }
         if l.access_request.cancellable() {
-            section = section.child(layout::action_row().child(button_tx(
-                "saved-server-cancel-approval",
-                t("alertDialog.actions.cancel"),
-                false,
-                screen::action_tx(&scope, saved_server::back),
-            )));
+            section = section.child(
+                layout::action_row().child(
+                    layout::button_tx(
+                        t("alertDialog.actions.cancel"),
+                        false,
+                        screen::action_tx(&scope, saved_server::back),
+                    )
+                    .key("saved-server-cancel-approval"),
+                ),
+            );
         }
         return theme::remote_section(section);
     }

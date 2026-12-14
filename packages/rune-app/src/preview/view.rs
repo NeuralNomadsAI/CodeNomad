@@ -4,9 +4,9 @@ use super::{
     go_forward, is_occluded, is_showing_for_active_session, measure_viewport, open_external,
     reload, submit_address, toggle_active_session, transfer_active_ownership,
 };
-use crate::{State, components::button_tx, screen, strings::t};
+use crate::{State, screen, strings::t};
 use rune::El;
-use rune_theme_codenomad::web_preview as theme;
+use rune_theme_codenomad::{layout, web_preview as theme};
 
 pub(crate) fn header_toggle(s: &State, touch: bool) -> Option<El> {
     active_session_id(s)?;
@@ -97,12 +97,12 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         let content = if !native {
             let reason = s.preview.unavailable_key().map(t).unwrap_or(shown_address);
             let open = (!remote).then(|| {
-                button_tx(
-                    "web-preview-open-external-fallback",
+                layout::button_tx(
                     t("remoteAccess.address.open"),
                     false,
                     screen::action_tx(&scope, open_external),
                 )
+                .key("web-preview-open-external-fallback")
             });
             theme::status_card(
                 &sidecar.sidecar.name,
@@ -133,21 +133,25 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
     };
     if let Some(owner) = conflict_for_active(s) {
         let rev = owner.revision;
-        let mut actions = vec![button_tx(
-            "web-preview-owner-go",
-            t("sessionPreview.owner.go"),
-            false,
-            screen::action_tx(&scope, focus_active_owner),
-        )];
-        if owner.window == super::MAIN_WINDOW_ID {
-            actions.push(button_tx(
-                "web-preview-owner-transfer",
-                t("sessionPreview.owner.transfer"),
+        let mut actions = vec![
+            layout::button_tx(
+                t("sessionPreview.owner.go"),
                 false,
-                screen::action_tx(&scope, move |s, tx| {
-                    transfer_active_ownership(s, rev, tx);
-                }),
-            ));
+                screen::action_tx(&scope, focus_active_owner),
+            )
+            .key("web-preview-owner-go"),
+        ];
+        if owner.window == super::MAIN_WINDOW_ID {
+            actions.push(
+                layout::button_tx(
+                    t("sessionPreview.owner.transfer"),
+                    false,
+                    screen::action_tx(&scope, move |s, tx| {
+                        transfer_active_ownership(s, rev, tx);
+                    }),
+                )
+                .key("web-preview-owner-transfer"),
+            );
         }
         return theme::viewport_shell(
             theme::dismiss_toolbar(t("sessionPreview.title"), close),
@@ -175,12 +179,12 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
         let open = (!entry.restricted
             && codenomad_client::previews::is_allowed_url(&entry.target_url))
         .then(|| {
-            button_tx(
-                "web-preview-open-external-fallback",
+            layout::button_tx(
                 t("remoteAccess.address.open"),
                 false,
                 screen::action_tx(&scope, open_external),
             )
+            .key("web-preview-open-external-fallback")
         });
         return theme::viewport_shell(
             theme::dismiss_toolbar(title, close),

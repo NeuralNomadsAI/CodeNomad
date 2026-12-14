@@ -33,9 +33,9 @@ mod web_orientation;
 pub(crate) mod workspace_open;
 pub(crate) mod worktree_dialogs;
 
-use crate::{Phase, Screen, State, components::button_tx, launcher_view, strings::t, workspace};
+use crate::{Phase, Screen, State, launcher_view, strings::t, workspace};
 use rune::{Cx, El, Tx, col};
-use rune_theme_codenomad::layout::Layout;
+use rune_theme_codenomad::layout::{self, Layout};
 
 pub(crate) fn shortcut_blocked_for_menu(s: &State) -> bool {
     shortcuts::modal_open(s) || shortcuts::authentication_required(s)
@@ -122,12 +122,12 @@ pub fn view(
         let secondary = workspace::file_draft_status(s).filter(|&draft| primary != Some(draft));
         if let Some(error) = primary {
             let retry = ui.can_retry_persistence().then(|| {
-                button_tx(
-                    "workspace-retry",
+                layout::button_tx(
                     t("sessionList.loadError.retry"),
                     false,
                     crate::screen::action_tx(&s.input_scope, workspace::retry),
                 )
+                .key("workspace-retry")
                 .tab_index(if skip_tab { -1 } else { 0 })
             });
             root = root.child(rune_theme_codenomad::feedback::retry_block(

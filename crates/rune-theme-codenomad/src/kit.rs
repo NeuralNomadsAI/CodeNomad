@@ -5,13 +5,12 @@ use crate::{
     palettes::{CustomPalette, ResolvedPalette},
     tokens,
 };
-use rune::{Color, Spring, TextStyle};
+use rune::{Color, Spring};
 use rune_kit::{
     ButtonMetrics, BySize, CheckboxColors, DialogMetrics, Elevation, FieldMetrics, IconButtonLook,
-    IconButtonMetrics, ImageZoomMetrics, KeybindMetrics, Kit, MenuCheckPlacement, MenuMetrics,
-    Metrics, Motion, Palette, PopoverMetrics, PopupRowMetrics, ProgressMetrics, Radius,
-    SegmentedMetrics, SelectMetrics, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, Type,
-    css, glyphs,
+    IconButtonMetrics, ImageZoomMetrics, Kit, MenuCheckPlacement, MenuMetrics, Metrics, Motion,
+    Palette, PopoverMetrics, PopupRowMetrics, Radius, SegmentedMetrics, SelectMetrics, StateColors,
+    SwitchLook, SwitchMetrics, TextAreaMetrics, Type, css, glyphs,
 };
 use std::{ops::Deref, rc::Rc, sync::OnceLock};
 
@@ -391,14 +390,6 @@ fn fill_control_metrics(
         inset: 0.0,
         gap: 0.0,
     });
-    metrics.disclosure_header_height = Some(control_height);
-    metrics.progress = Some(ProgressMetrics {
-        height: pad_sm,
-        border_width: 1.0,
-        track_radius: radius.sm,
-        fill_radius: radius.sm,
-    });
-    metrics.divider_thickness = Some(1.0);
 }
 
 #[inline(never)]
@@ -406,7 +397,6 @@ fn fill_overlay_metrics(
     metrics: &mut Metrics,
     dark: bool,
     c: &dyn Fn(&str) -> Color,
-    ty: &Type,
     radius: &Radius,
 ) {
     let t = tokens(dark);
@@ -416,19 +406,6 @@ fn fill_overlay_metrics(
     let control_height = t.length(Length::Control).px();
     let mini_height = t.length(Length::ControlSmall).px() - pad_xs;
     let icon_sm = t.space(Space::Md).px();
-    metrics.keybind = Some(KeybindMetrics {
-        height: mini_height,
-        padding_x: pad_xs + pad_xxs,
-        radius: radius.sm,
-        border_width: 1.0,
-        border_color: c("kbd-border"),
-        label: TextStyle {
-            line_height: t.number("font-size-xs").px(),
-            ..ty.small_medium
-        },
-        fill: None,
-        text_color: None,
-    });
     metrics.dialog = Some(DialogMetrics {
         radius: radius.md,
         padding: pad_lg,
@@ -519,6 +496,6 @@ pub(crate) fn build_from(
         extensions: Default::default(),
     });
     fill_control_metrics(&mut kit.metrics, dark, color_of, &kit.radius);
-    fill_overlay_metrics(&mut kit.metrics, dark, color_of, &kit.ty, &kit.radius);
+    fill_overlay_metrics(&mut kit.metrics, dark, color_of, &kit.radius);
     kit
 }

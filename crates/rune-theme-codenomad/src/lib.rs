@@ -19,7 +19,7 @@ pub mod composer;
 pub(crate) mod disclosure;
 pub mod document_reader;
 pub mod empty_state;
-pub mod favorite_star;
+pub(crate) mod favorite_star;
 pub mod feedback;
 pub mod file_row_actions;
 pub mod floating_window;
@@ -34,7 +34,7 @@ pub mod interruption;
 mod kit;
 pub mod launcher;
 pub mod layout;
-pub mod list_row;
+pub(crate) mod list_row;
 pub mod live_voice;
 pub mod loading;
 pub mod markdown;
@@ -73,7 +73,7 @@ use serde_json::Value;
 use std::{ops::Deref, rc::Rc, sync::OnceLock};
 pub use tokens::{Dimension, Length, MotionRole, Space, TextRole, Tokens, tokens};
 
-pub enum ThemeRef {
+pub(crate) enum ThemeRef {
     Static(&'static Theme),
     Dynamic(Rc<palettes::CustomPalette>),
 }
@@ -88,12 +88,12 @@ impl Deref for ThemeRef {
     }
 }
 
-pub const THEME: &str = include_str!("../assets/theme.json");
+const THEME: &str = include_str!("../assets/theme.json");
 fn document() -> &'static Value {
     static DOCUMENT: OnceLock<Value> = OnceLock::new();
     DOCUMENT.get_or_init(|| serde_json::from_str(THEME).expect("generated CodeNomad theme"))
 }
-pub fn theme(dark: bool) -> ThemeRef {
+pub(crate) fn theme(dark: bool) -> ThemeRef {
     if let Some(palette) = palettes::active(dark) {
         return match palette {
             palettes::ResolvedPalette::BuiltIn(palette) => ThemeRef::Static(palette.theme()),
@@ -119,11 +119,6 @@ pub fn theme(dark: bool) -> ThemeRef {
 }
 fn palette_index(dark: bool) -> usize {
     2 * usize::from(layout::source_palette()) + usize::from(dark)
-}
-pub fn qualification_gaps() -> &'static [Value] {
-    document()["gaps"]
-        .as_array()
-        .expect("theme qualification gaps")
 }
 
 #[cfg(test)]

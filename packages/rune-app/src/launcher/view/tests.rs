@@ -1,11 +1,9 @@
 use super::*;
-use crate::components::button;
 use rune::{Cx, Env, Runtime};
 
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let action = if s.paging {
-        button_tx(
-            "action",
+        layout::button_tx(
             t("rune.refresh"),
             false,
             crate::screen::action_tx(&s.input_scope, |s, tx| {
@@ -13,13 +11,14 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 tx.focus("destination", true);
             }),
         )
+        .key("action")
     } else {
-        button(
-            "action",
+        layout::button(
             t("rune.refresh"),
             false,
             crate::screen::action(&s.input_scope, |s| s.draft.text.push_str("accepted")),
         )
+        .key("action")
     };
     col()
         .child(action)

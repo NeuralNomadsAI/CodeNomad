@@ -4,7 +4,6 @@ use super::preferences::Preferences;
 use crate::chat::{actions::Display, document::TOOL_LIMIT};
 use crate::{
     State,
-    components::diff::{self, DiffMode},
     content::Tool,
     screen,
     strings::{locale, t},
@@ -12,6 +11,7 @@ use crate::{
 use rune::{El, Tx, col};
 use rune_theme_codenomad::{
     catalogue,
+    git_diff::{self, DiffMode},
     layout::{DrawnRect, Layout},
     markdown, transcript,
 };
@@ -241,7 +241,7 @@ fn view(s: &State, key: &str, entry: &Entry, path: Option<&str>, copy_text: Opti
         vec![copy_patch, mode_btn, wrap_btn],
         crate::chat::reading::inner_diff_scroller(
             markdown::diff_pane(
-                diff::view(
+                git_diff::view(
                     s,
                     format!("{key}-diff"),
                     move |s| s.transcript_display.diffs.read(&read),

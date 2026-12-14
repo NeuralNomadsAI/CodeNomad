@@ -2,8 +2,7 @@ use super::cache::{Cache, RETAINED};
 use super::parse::parse_patch;
 use super::preferences::Preferences;
 use crate::chat::document::TOOL_LIMIT;
-use crate::components::diff::DiffMode;
-use rune_theme_codenomad::layout::DrawnRect;
+use rune_theme_codenomad::{git_diff::DiffMode, layout::DrawnRect};
 use std::rc::Rc;
 
 #[test]

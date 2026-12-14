@@ -1,11 +1,11 @@
 use super::*;
-use crate::{
-    components::diff::{LineRange, Side},
-    git::{Source, diff::Hidden},
-};
+use crate::git::{Source, diff::Hidden};
 use codenomad_client::git::Diff;
 use rune::row;
-use rune_theme_codenomad::{git_diff::image as image_view, git_panel::ButtonLook::Flat};
+use rune_theme_codenomad::{
+    git_diff::{LineRange, Side, image as image_view},
+    git_panel::ButtonLook::Flat,
+};
 
 pub(crate) fn reader(s: &State) -> El {
     let Some(ui) = &s.git.owner else {

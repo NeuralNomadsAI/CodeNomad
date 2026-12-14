@@ -5,7 +5,9 @@ use crate::{
 };
 use rune::{El, Tx, col};
 use rune_theme_codenomad::{
-    Space, catalogue, form_controls, git_panel, layout::Layout, shell, tool_card, transcript,
+    Space, catalogue, form_controls, git_panel,
+    layout::{self, Layout},
+    shell, tool_card, transcript,
 };
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
@@ -157,20 +159,22 @@ pub(super) fn view(agent: &super::Ui, scope: &Rc<()>, permission: &Permission) -
     if *diff == PermissionDiff::Deferred {
         if agent.permission_detail_failed.as_deref() == Some(permission.id.as_str()) {
             let id = permission.id.clone();
-            return Some(crate::components::button(
-                "permission-diff-retry",
-                t("permissionReceipts.retry"),
-                agent.permissions_locked(),
-                crate::screen::action(scope, move |s| {
-                    if let Some(agent) = &mut s.agent
-                        && agent.selected == id
-                        && agent.permission_detail_failed.as_deref() == Some(id.as_str())
-                    {
-                        agent.permission_detail_failed = None;
-                        agent.request_permission_detail();
-                    }
-                }),
-            ));
+            return Some(
+                layout::button(
+                    t("permissionReceipts.retry"),
+                    agent.permissions_locked(),
+                    crate::screen::action(scope, move |s| {
+                        if let Some(agent) = &mut s.agent
+                            && agent.selected == id
+                            && agent.permission_detail_failed.as_deref() == Some(id.as_str())
+                        {
+                            agent.permission_detail_failed = None;
+                            agent.request_permission_detail();
+                        }
+                    }),
+                )
+                .key("permission-diff-retry"),
+            );
         }
         return Some(rune_theme_codenomad::loading::status(t("rune.loading")));
     }

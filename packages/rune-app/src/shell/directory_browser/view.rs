@@ -6,9 +6,7 @@ use super::{
     open_create_folder, retry, submit_create_folder, submit_path_input,
 };
 use crate::{
-    State,
-    components::button_tx,
-    screen,
+    State, screen,
     strings::{locale, t, with_locale},
 };
 use rune::{El, col, text};
@@ -93,28 +91,31 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
         || home_target.is_none()
         || home_target.as_deref() == Some(browser.current_path.as_str());
 
-    let mut toolbar_leading = vec![button_tx(
-        PARENT_BUTTON,
-        t("directoryBrowser.goToParent"),
-        busy || parent_target.is_none(),
-        screen::action_tx(&scope, move |s, tx| {
-            if let Some(parent) = parent_target.clone() {
-                navigate(s, Some(parent), tx);
-            }
-        }),
-    )];
-    if let Some(home) = home_target {
-        toolbar_leading.push(button_tx(
-            HOME_BUTTON,
-            t("directoryBrowser.goToHome"),
-            home_disabled,
+    let mut toolbar_leading = vec![
+        layout::button_tx(
+            t("directoryBrowser.goToParent"),
+            busy || parent_target.is_none(),
             screen::action_tx(&scope, move |s, tx| {
-                navigate(s, Some(home.clone()), tx);
+                if let Some(parent) = parent_target.clone() {
+                    navigate(s, Some(parent), tx);
+                }
             }),
-        ));
+        )
+        .key(PARENT_BUTTON),
+    ];
+    if let Some(home) = home_target {
+        toolbar_leading.push(
+            layout::button_tx(
+                t("directoryBrowser.goToHome"),
+                home_disabled,
+                screen::action_tx(&scope, move |s, tx| {
+                    navigate(s, Some(home.clone()), tx);
+                }),
+            )
+            .key(HOME_BUTTON),
+        );
     }
-    let new_folder_btn = button_tx(
-        NEW_FOLDER_BUTTON,
+    let new_folder_btn = layout::button_tx(
         if creating {
             t("directoryBrowser.creating")
         } else {
@@ -124,7 +125,8 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
         screen::action_tx(&scope, move |s, tx| {
             with_locale(render_locale, || open_create_folder(s, tx));
         }),
-    );
+    )
+    .key(NEW_FOLDER_BUTTON);
     let nav_toolbar = browser_theme::toolbar(toolbar_leading, Some(new_folder_btn));
 
     let create_panel = browser.create_open.then(|| {
@@ -183,14 +185,14 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
             panel = panel.child(rune_theme_codenomad::feedback::inline_error(err.as_str()));
         }
         panel.child(rune_theme_codenomad::button::confirm_footer(
-            button_tx(
-                NEW_FOLDER_CANCEL,
+            layout::button_tx(
                 t("directoryBrowser.createFolder.cancelLabel"),
                 creating,
                 screen::action_tx(&scope, move |s, tx| {
                     with_locale(render_locale, || cancel_create_folder(s, tx));
                 }),
-            ),
+            )
+            .key(NEW_FOLDER_CANCEL),
             layout::primary_button_tx(
                 if creating {
                     t("directoryBrowser.creating")
@@ -211,14 +213,16 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
         rows.push(rune_theme_codenomad::feedback::retry_block(
             t("directoryBrowser.load.errorFallback"),
             None,
-            Some(button_tx(
-                RETRY_BUTTON,
-                t("sessionList.loadError.retry"),
-                loading,
-                screen::action_tx(&scope, move |s, tx| {
-                    with_locale(render_locale, || retry(s, tx));
-                }),
-            )),
+            Some(
+                layout::button_tx(
+                    t("sessionList.loadError.retry"),
+                    loading,
+                    screen::action_tx(&scope, move |s, tx| {
+                        with_locale(render_locale, || retry(s, tx));
+                    }),
+                )
+                .key(RETRY_BUTTON),
+            ),
         ));
     } else if loading && browser.folders.is_empty() && browser.parent_path.is_none() {
         rows.push(
@@ -336,12 +340,12 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
     let list = browser_theme::list(title, height, create_panel.is_some(), rows).key(LIST_KEY);
     let can_confirm = !busy && browser.effective_target_path().is_some();
     let footer = rune_theme_codenomad::button::confirm_footer(
-        button_tx(
-            CANCEL_BUTTON,
+        layout::button_tx(
             t("directoryBrowser.close"),
             false,
             screen::action_tx(&scope, close),
-        ),
+        )
+        .key(CANCEL_BUTTON),
         layout::primary_button_tx(
             t("directoryBrowser.openCurrent"),
             !can_confirm,

@@ -2,11 +2,13 @@ use crate::{
     State,
     agent_api::{Form, FormOwner},
     agent_forms,
-    components::button_tx,
     strings::{locale, t},
 };
 use rune::{El, col};
-use rune_theme_codenomad::{Space, catalogue, form_controls, layout::Layout};
+use rune_theme_codenomad::{
+    Space, catalogue, form_controls,
+    layout::{self, Layout},
+};
 
 fn format_bound(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e15 {
@@ -948,8 +950,7 @@ fn actions_with_eval(s: &State, form: &Form, can_answer: bool) -> El {
         t("formRequest.submit")
     };
     form_controls::form_actions_row(
-        button_tx(
-            "cancel-question",
+        layout::button_tx(
             t("formRequest.cancel"),
             a.forms_locked(),
             crate::screen::action_tx(&scope, move |s: &mut State, tx| {
@@ -958,7 +959,8 @@ fn actions_with_eval(s: &State, form: &Form, can_answer: bool) -> El {
                     tx.focus("pending-toggle", tx.focus_visible());
                 }
             }),
-        ),
+        )
+        .key("cancel-question"),
         form_controls::primary_button_tx(
             "answer-question",
             submit_label,

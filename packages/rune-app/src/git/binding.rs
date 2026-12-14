@@ -1,6 +1,7 @@
 use super::{DiffPreferences, Mode, Ui};
-use crate::{State, components::diff::DiffState};
+use crate::State;
 use codenomad_client::{backend::Backend, transport::WorkspaceEvent};
+use rune_theme_codenomad::git_diff::DiffState;
 use std::{cell::Cell, rc::Rc};
 use std::{
     cell::RefCell,

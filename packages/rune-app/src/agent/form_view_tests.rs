@@ -6028,12 +6028,9 @@ fn revealed_option_a11y_multiselect_multiplicity_strict_dates_empty_default_clea
                     .full_height()
                     .child(fields(s, form))
                     .child(actions(s, form))
-                    .child(crate::components::button(
-                        "sibling-enabled",
-                        "Other",
-                        false,
-                        |_: &mut State| {},
-                    ))
+                    .child(
+                        layout::button("Other", false, |_: &mut State| {}).key("sibling-enabled"),
+                    )
             })
         };
         let mut frt = Runtime::new(

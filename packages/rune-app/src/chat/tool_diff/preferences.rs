@@ -1,5 +1,5 @@
-use crate::{State, components::diff::DiffMode};
-use rune_theme_codenomad::layout::DrawnRect;
+use crate::State;
+use rune_theme_codenomad::{git_diff::DiffMode, layout::DrawnRect};
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy, Debug, Default)]

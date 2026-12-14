@@ -11,7 +11,7 @@ use super::{
 use crate::{State, backend::Backend, strings::t};
 use codenomad_client::previews;
 use rune::{Cx, El, Tx, WindowHandle};
-use rune_theme_codenomad::web_preview as theme;
+use rune_theme_codenomad::{layout, web_preview as theme};
 
 const WINDOW_KEY: &str = "session-web-preview";
 const DEFAULT_SIZE: (f32, f32) = (1024.0, 768.0);
@@ -843,12 +843,8 @@ fn body(s: &State) -> El {
         )
     } else if let Some(reason) = detached.platform.unavailable_key() {
         let open = (!entry.restricted && previews::is_allowed_url(&entry.target_url)).then(|| {
-            crate::components::button_tx(
-                "web-preview-open-external-fallback",
-                t("remoteAccess.address.open"),
-                false,
-                open_external,
-            )
+            layout::button_tx(t("remoteAccess.address.open"), false, open_external)
+                .key("web-preview-open-external-fallback")
         });
         theme::status_card(
             t("sessionPreview.title"),

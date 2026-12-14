@@ -1,6 +1,5 @@
 use crate::{
     State,
-    components::button_tx,
     launcher::{self, recent},
     screen, settings,
     shell::{self, tab_rename, temporary},
@@ -282,12 +281,14 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
                 .key("server-password"),
         );
     }
-    let actions = layout::action_row().separate(Space::Sm).child(button_tx(
-        "connect",
-        t("folderSelection.servers.dialog.connect"),
-        action_busy,
-        screen::action_tx(&scope, launcher::connect),
-    ));
+    let actions = layout::action_row().separate(Space::Sm).child(
+        layout::button_tx(
+            t("folderSelection.servers.dialog.connect"),
+            action_busy,
+            screen::action_tx(&scope, launcher::connect),
+        )
+        .key("connect"),
+    );
     form = form.child(actions);
     #[cfg(not(target_arch = "wasm32"))]
     {
