@@ -14,7 +14,7 @@ Les pièces jointes aux prompts ainsi que l’enregistrement des téléchargemen
 
 1. Depuis une version de CodeNomad Rune, téléchargez le fichier non signé `CodeNomad-Rune-ios-<version>-unsigned.ipa`.
 2. Installez-le avec un outil d'installation externe comme Sideloadly, qui le signe avec votre compte Apple. Avec un compte gratuit, signez-le et installez-le à nouveau tous les 7 jours ; installez les versions plus récentes de la même façon. Sous iOS 16 et ultérieur, activez le [mode développeur](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) avant de l'ouvrir la première fois.
-3. Pour appairer l’appareil, collez un lien de l’hôte dans **Adresse ou lien du serveur**.
+3. Au premier lancement, collez le lien de jumelage de l’hôte dans **Adresse ou lien du serveur** et touchez **Se connecter**.
 
 Le sélecteur système s’ouvre pour joindre un fichier ou enregistrer un téléchargement ou un rapport. Collez le lien d’appairage dans **Adresse ou lien du serveur**, installez un IPA plus récent pour mettre à jour l’application et consultez les notifications dans l’application. Utilisez un navigateur compatible pour les aperçus web et les fonctions vocales.
 
