@@ -1,6 +1,6 @@
 //! Projection of v3 Mission/task/report bodies into the v2 `ContentEnvelope` + `ContentSlice`
 //! wire contract expected by `crates/codenomad-client/src/missions/content.rs`.
-use super::v2_compat::{JS_MAX, map_node_status, truncate_utf16, utf16_digest};
+use super::v2_compat::{JS_MAX, map_node_status, task_key as projected_key, truncate_utf16, utf16_digest};
 use super::v3_rpc::valid_id;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -80,6 +80,7 @@ pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<S
     let node = doc["nodes"]
         .as_array()
         .and_then(|nodes| nodes.iter().find(|n| n["key"].as_str() == Some(task_key)));
+    let display_key = projected_key(task_key);
     let mut items: Vec<Value> = Vec::new();
     if let Some(reports) = doc["reports"].as_array() {
         for rep in reports {
@@ -98,7 +99,7 @@ pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<S
             let late = report_is_late(rep, node);
             items.push(json!({
                 "id": truncate_utf16(id, 240),
-                "taskKey": task_key,
+                "taskKey": display_key,
                 "outcome": outcome,
                 "late": late,
                 "createdAt": created_at,
@@ -120,7 +121,7 @@ pub(super) fn resolve_task_reports_json(doc: &Value, task_key: &str) -> Option<S
                     node["updatedAt"].as_u64().or_else(|| node["createdAt"].as_u64()).unwrap_or(0).min(JS_MAX);
                 items.push(json!({
                     "id": node_report_id(node, index),
-                    "taskKey": task_key,
+                    "taskKey": display_key,
                     "outcome": outcome,
                     "late": false,
                     "createdAt": updated_at,
@@ -160,21 +161,20 @@ fn resolve_body(
         },
         "task" => {
             let key = task_key.filter(|s| !s.is_empty())?;
+            let node = doc["nodes"]
+                .as_array()?
+                .iter()
+                .find(|node| node["key"].as_str().is_some_and(|raw| projected_key(raw) == key))?;
             match field {
-                "brief" => doc["nodes"]
-                    .as_array()?
-                    .iter()
-                    .find(|n| n["key"].as_str() == Some(key))
-                    .and_then(|n| n["brief"].as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(|s| (s.to_owned(), false)),
-                "reports" => resolve_task_reports_json(doc, key).map(|s| (s, true)),
+                "brief" => node["brief"].as_str().filter(|s| !s.is_empty()).map(|s| (s.to_owned(), false)),
+                "reports" => resolve_task_reports_json(doc, node["key"].as_str()?).map(|s| (s, true)),
                 _ => None,
             }
         }
         "report" => {
             let rid = report_id.filter(|s| !s.is_empty())?;
-            if let Some(rep) = doc["reports"].as_array().and_then(|arr| arr.iter().find(|r| r["id"].as_str() == Some(rid)))
+            if let Some(rep) =
+                doc["reports"].as_array().and_then(|arr| arr.iter().find(|r| r["id"].as_str() == Some(rid)))
             {
                 return report_field(rep, field);
             }

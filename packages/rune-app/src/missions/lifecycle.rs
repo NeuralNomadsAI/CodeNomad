@@ -99,7 +99,7 @@ impl Panel {
         owner.retain_checks_for(Some(source));
         let revision = header.root.revision;
         let ready = self.detail.header_authoritative();
-        let working = self.observation.working();
+        let working = self.paused_mission_working();
         let allowed = |action, graceful| {
             ready
                 && (if action == LifecycleAction::Stop {
@@ -269,7 +269,6 @@ impl LifecycleUpdates {
         let Some(source) = created
             .lifecycle_target
             .clone()
-            .filter(|_| created.fresh)
             .and_then(|target| Source::for_target(&self.occurrence, backend, target))
         else {
             return;
@@ -418,6 +417,9 @@ impl Lifecycle {
         {
             return false;
         }
+        if header.root.stop_pending {
+            return action == LifecycleAction::Stop;
+        }
         match action {
             LifecycleAction::Start => matches!(
                 header.root.run_state,
@@ -428,8 +430,11 @@ impl Lifecycle {
             }
             LifecycleAction::Pause => {
                 header.root.run_state == Some(RunState::Paused)
-                    && header.control.as_ref().is_some_and(|control| {
-                        control.action == LifecycleAction::Pause && control.graceful == Some(true)
+                    && header.root.graceful_pause.unwrap_or_else(|| {
+                        header.control.as_ref().is_some_and(|control| {
+                            control.action == LifecycleAction::Pause
+                                && control.graceful == Some(true)
+                        })
                     })
                     && working
             }
@@ -474,6 +479,16 @@ impl Lifecycle {
         }
         let checking = intent.checking.take();
         let header = header?;
+        if header.root.stop_pending
+            && intent.acknowledged.is_none()
+            && header.root.revision >= intent.request.expected_revision
+        {
+            // A failed interruption can leave the revision unchanged on a second attempt.
+            // Only a new, confirmed Stop may repair the remaining sessions.
+            self.intents.remove(&source.mission);
+            self.set_feedback(source, "missions.control.run.rejected.stop");
+            return None;
+        }
         if intent
             .acknowledged
             .is_some_and(|revision| header.root.revision >= revision)
@@ -485,11 +500,16 @@ impl Lifecycle {
             .control
             .as_ref()
             .filter(|receipt| completed(receipt, &intent.request));
-        let superseded = header.control.as_ref().is_some_and(|receipt| {
-            !receipt.matches(&intent.request)
-                && receipt.expected_revision >= intent.request.expected_revision
-                && header.root.revision > intent.request.expected_revision
-        });
+        let superseded = match &header.control {
+            Some(receipt) => {
+                !receipt.matches(&intent.request)
+                    && receipt.expected_revision >= intent.request.expected_revision
+                    && header.root.revision > intent.request.expected_revision
+            }
+            None => {
+                matches!(intent.step, Step::ResumeCalendar { revision, .. } if header.root.revision > revision)
+            }
+        };
         if intent.step == Step::PauseCalendar
             && header.root.revision > intent.request.expected_revision
             && !superseded
@@ -510,8 +530,25 @@ impl Lifecycle {
         }
         let calendar_current = match intent.step {
             Step::PauseCalendar => Some(header.root.revision == intent.request.expected_revision),
-            Step::ResumeCalendar(revision) => {
-                Some(header.root.revision >= revision && receipt.is_some())
+            Step::ResumeCalendar { revision, absent } => {
+                // Idle between passes and a terminal Mission show the same last outcome.
+                // Only an empty inventory and the exact Start receipt prove the calendar ended.
+                if absent
+                    && header.root.revision == revision
+                    && receipt.and_then(|r| r.completed_revision) == Some(revision)
+                    && matches!(header.root.status, Status::Completed | Status::Failed)
+                {
+                    self.intents.remove(&source.mission);
+                    return None;
+                }
+                // Between passes even a paused calendar projects as running.
+                // Without a receipt only the acknowledged Start revision is safe.
+                Some(if header.control.is_none() {
+                    header.root.revision == revision
+                        && header.root.run_state == Some(RunState::Running)
+                } else {
+                    header.root.revision >= revision && receipt.is_some()
+                })
             }
             _ => None,
         };
@@ -540,7 +577,10 @@ impl Lifecycle {
             if intent.acknowledged.is_some() || !is_current_source(self.current.as_ref(), source) {
                 return None;
             }
-            intent.step = Step::ResumeCalendar(revision);
+            intent.step = Step::ResumeCalendar {
+                revision,
+                absent: false,
+            };
             return Some(intent.request.clone());
         }
         if receipt.is_some() {

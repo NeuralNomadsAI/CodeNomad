@@ -63,6 +63,26 @@ fn cron(expr: &str, zone: &str) -> LaunchCriterion {
     }
 }
 
+#[test]
+fn bridge_once_with_an_event_is_not_a_supported_calendar() {
+    let mut policy = LaunchPolicy {
+        when: vec![LaunchCriterion::At {
+            at: "2030-10-10T09:00".into(),
+            zone: "UTC".into(),
+        }],
+    };
+    assert!(policy.validate().is_ok() && policy.calendar_unsupported_reason().is_none());
+    policy.when.push(LaunchCriterion::FilesChanged {
+        paths: vec!["Cargo.toml".into()],
+    });
+    assert_eq!(
+        policy.calendar_unsupported_reason(),
+        Some(CalendarUnsupportedReason::Event)
+    );
+    policy.when[0] = cron("0 9 * * *", "UTC");
+    assert_eq!(policy.calendar_unsupported_reason(), None);
+}
+
 fn remote_commits() -> LaunchCriterion {
     LaunchCriterion::RemoteBranchCommits {
         provider: RepositoryProvider::Github,
@@ -851,6 +871,215 @@ mod http_tests {
             .build()
             .unwrap()
             .block_on(future);
+    }
+
+    fn calendar_page(order: &str, offset: usize, end: usize, total: usize) -> (u16, String) {
+        let rows: Vec<_> = (offset..end)
+            .map(|n| json!({
+                "id":format!("cal_{n}"), "title":"Daily", "paused":n == 1 && order == "b", "mission":{},
+                "rules":[{"automationID":"aut","trigger":{"type":"every","every":"1 hour"},"tz":"UTC","runCount":0}]
+            }))
+            .collect();
+        (
+            200,
+            json!({"calendars":rows, "window":{
+                "order":order.repeat(43), "offset":offset, "end":end, "total":total
+            }})
+            .to_string(),
+        )
+    }
+
+    #[test]
+    fn calendar_save_restarts_only_the_read_once_when_the_order_expires() {
+        run(async {
+            for expires_again in [false, true] {
+                let (base, recorded, server) = spawn_calendar_server(move |req| {
+                    if req.method == "PUT" {
+                        calendar_page("a", 0, 50, 51)
+                    } else if !req.target.contains("offset=") {
+                        calendar_page("b", 0, 50, 51)
+                    } else if expires_again || req.target.contains("order=a") {
+                        (503, json!({"code":"calendar-unavailable"}).to_string())
+                    } else {
+                        calendar_page("b", 50, 51, 51)
+                    }
+                })
+                .await;
+                let mut backend = Backend::unauthenticated(&base).unwrap();
+                backend.workspace = "ws_1".into();
+                let request = CalendarSaveRequest {
+                    configuration: sample_configuration(vec![cron("0 9 * * *", "UTC")]),
+                    directory: Some("D:/repo".into()),
+                    paused: None,
+                };
+                let result = backend
+                    .save_mission_calendar("cal_0", &request)
+                    .await
+                    .unwrap();
+                server.abort();
+                let log = recorded.lock().unwrap();
+                let list = "/api/workspaces/ws_1/missions/calendars?directory=D%3A%2Frepo";
+                assert_eq!(log.len(), 4);
+                assert_eq!(log[0].method, "PUT");
+                assert!(log[1..].iter().all(|req| req.method == "GET"));
+                assert_eq!(
+                    log[1].target,
+                    format!("{list}&offset=50&order={}", "a".repeat(43))
+                );
+                assert_eq!(log[2].target, list);
+                assert_eq!(
+                    log[3].target,
+                    format!("{list}&offset=50&order={}", "b".repeat(43))
+                );
+                if expires_again {
+                    assert_eq!(result, CalendarOutcome::Unavailable);
+                } else {
+                    let CalendarOutcome::Ok(rows) = result else {
+                        panic!("missing refreshed calendars")
+                    };
+                    assert_eq!(rows.len(), 51);
+                    assert!(rows[1].paused);
+                    assert_eq!(rows[50].id, "cal_50");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn calendar_reads_never_expand_a_target_or_retry_unrelated_errors() {
+        run(async {
+            let unavailable = r#"{"code":"calendar-unavailable"}"#;
+            for (initial, status, body, expected) in [
+                (true, 503, unavailable, CalendarOutcome::Unavailable),
+                (false, 401, "Unauthorized", CalendarOutcome::AuthExpired),
+                (false, 409, unavailable, CalendarOutcome::Unavailable),
+                (false, 503, "{}", CalendarOutcome::Unavailable),
+            ] {
+                let (base, recorded, server) = spawn_calendar_server(move |req| {
+                    if initial || req.target.contains("offset=") {
+                        (status, body.into())
+                    } else {
+                        calendar_page("a", 0, 1, 2)
+                    }
+                })
+                .await;
+                let mut backend = Backend::unauthenticated(&base).unwrap();
+                backend.workspace = "ws_1".into();
+                assert_eq!(backend.mission_calendars(None).await.unwrap(), expected);
+                let targeted = backend.mission_calendar_for("msn_1").await;
+                if initial {
+                    assert_eq!(targeted.unwrap(), CalendarOutcome::Unavailable);
+                } else {
+                    assert!(targeted.is_err());
+                }
+                server.abort();
+                assert_eq!(recorded.lock().unwrap().len(), if initial { 2 } else { 3 });
+            }
+        });
+    }
+
+    #[test]
+    fn a_calendar_read_stops_before_request_257_even_after_a_restart() {
+        run(async {
+            let restarted = std::sync::atomic::AtomicBool::new(false);
+            let (base, recorded, server) = spawn_calendar_server(move |request| {
+                let offset = request
+                    .target
+                    .split_once("?offset=")
+                    .map_or(0, |(_, query)| {
+                        query.split('&').next().unwrap().parse::<usize>().unwrap()
+                    });
+                if offset == 1 && !restarted.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    return (503, json!({"code":"calendar-unavailable"}).to_string());
+                }
+                calendar_page("a", offset, offset + 1, 257)
+            })
+            .await;
+            let mut backend = Backend::unauthenticated(&base).unwrap();
+            backend.workspace = "ws_1".into();
+            assert!(backend.mission_calendars(None).await.is_err());
+            server.abort();
+            assert_eq!(recorded.lock().unwrap().len(), 256);
+        });
+    }
+
+    #[test]
+    fn calendar_windows_cross_four_mib_without_repeating_a_mutation_or_mixing_orders() {
+        run(async {
+            for changed in [false, true] {
+                let (base, recorded, server) = spawn_calendar_server(move |req| {
+                    let offset = if req.method == "POST" { 0 } else { 35 };
+                    let order = if changed && offset == 35 { "b" } else { "a" }.repeat(43);
+                    let rows: Vec<_> = (offset..offset + 35)
+                        .map(|n| json!({
+                            "id":format!("cal_{n}"),"missionID":format!("msn_{n}"),"title":"Daily","paused":true,
+                            "mission":{"objective":"例".repeat(20_000)},
+                            "rules":[{"automationID":"aut","trigger":{"type":"every","every":"1 hour"},"tz":"UTC","runCount":0}]
+                        }))
+                        .collect();
+                    (200, json!({"calendars":rows,"window":{"order":order,"offset":offset,"end":offset+35,"total":70}}).to_string())
+                }).await;
+                let mut backend = Backend::unauthenticated(&base).unwrap();
+                backend.workspace = "ws_1".into();
+                let result = backend
+                    .control_mission_calendar("cal_1", CalendarAction::Pause, None)
+                    .await;
+                if changed {
+                    assert!(result.is_err());
+                } else {
+                    let CalendarOutcome::Ok(rows) = result.unwrap() else {
+                        panic!("missing calendars")
+                    };
+                    assert_eq!(rows.len(), 70);
+                    assert_eq!(rows[69].mission.objective, Some("例".repeat(20_000)));
+                }
+                server.abort();
+                let log = recorded.lock().unwrap();
+                assert_eq!(log.len(), 2);
+                assert_eq!(log[1].method, "GET");
+                assert!(
+                    log[1]
+                        .target
+                        .ends_with(&format!("?offset=35&order={}", "a".repeat(43)))
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn programmed_calendar_rejects_only_confirmed_revision_conflicts() {
+        run(async {
+            let (base, recorded, server) = spawn_calendar_server(|req| {
+                let code = if req.target.ends_with("/resume") {
+                    "revision-conflict"
+                } else {
+                    "calendar-unavailable"
+                };
+                (409, json!({"code":code}).to_string())
+            })
+            .await;
+            let mut backend = Backend::unauthenticated(&base).unwrap();
+            backend.workspace = "ws_1".into();
+            for (action, outcome) in [
+                (CalendarAction::Resume, LifecycleOutcome::Rejected),
+                (CalendarAction::Pause, LifecycleOutcome::Unconfirmed),
+            ] {
+                assert_eq!(
+                    backend
+                        .control_mission_calendar_at_revision("cal_review", action, "msn_a", 8)
+                        .await
+                        .unwrap(),
+                    outcome
+                );
+            }
+            server.abort();
+            let log = recorded.lock().unwrap();
+            assert_eq!(log.len(), 2);
+            assert_eq!(
+                serde_json::from_str::<Value>(&log[0].body).unwrap(),
+                json!({"missionID":"msn_a","expectedRevision":8})
+            );
+        });
     }
 
     #[test]

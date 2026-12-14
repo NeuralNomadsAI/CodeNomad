@@ -60,7 +60,7 @@ impl CreateMissionRequest {
             return Err("invalid Mission creation directory".into());
         }
         let objective = self.objective.trim();
-        let obj_len = objective.chars().count();
+        let obj_len = objective.encode_utf16().count();
         if obj_len == 0 || obj_len > MISSION_OBJECTIVE_MAX {
             return Err("invalid Mission objective".into());
         }
@@ -470,35 +470,16 @@ pub(crate) fn settle_delete(status: StatusCode, body: &Value) -> DeleteMissionOu
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UiConfigSettings {
-    #[serde(default)]
-    mission_delete_sessions: Option<bool>,
-    #[serde(default)]
-    mission_profile_defaults: Option<Value>,
-}
-
 pub(crate) fn parse_preferences_snapshot(body: &Value) -> MissionPreferencesSnapshot {
-    let Some(settings) = body.get("settings") else {
-        return MissionPreferencesSnapshot {
-            delete_managed_sessions: false,
-            defaults: Vec::new(),
-            defaults_valid: true,
-        };
-    };
-    let parsed: Option<UiConfigSettings> = serde_json::from_value(settings.clone()).ok();
-    let delete_managed_sessions = parsed
-        .as_ref()
-        .and_then(|s| s.mission_delete_sessions)
-        .unwrap_or(false);
-    let raw_defaults = parsed.and_then(|s| s.mission_profile_defaults);
-    let defaults_valid = valid_mission_defaults(raw_defaults.as_ref());
-    let defaults = normalize_mission_defaults(raw_defaults.as_ref());
+    let settings = &body["settings"];
+    let raw_defaults = settings
+        .get("missionProfileDefaults")
+        .filter(|value| !value.is_null());
     MissionPreferencesSnapshot {
-        delete_managed_sessions,
-        defaults,
-        defaults_valid,
+        delete_managed_sessions: bool::deserialize(&settings["missionDeleteSessions"])
+            .unwrap_or(false),
+        defaults: normalize_mission_defaults(raw_defaults),
+        defaults_valid: valid_mission_defaults(raw_defaults),
     }
 }
 

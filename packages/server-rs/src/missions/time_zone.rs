@@ -28,7 +28,6 @@ pub fn valid(zone: &str) -> bool {
 }
 
 /// The IANA zone for computations; ICU-only IDs and offsets have none.
-#[cfg(test)]
 pub fn parse(zone: &str) -> Option<chrono_tz::Tz> {
     if !valid(zone) {
         return None;

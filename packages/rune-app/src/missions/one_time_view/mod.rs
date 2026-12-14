@@ -225,19 +225,17 @@ fn form_view<S: 'static>(
                 d.set_open_picker(None);
             }
         })
-        .on_choose(move |state: &mut S, value, _| {
-            if let Some(panel) = tpl_choose_owner.get(state).0 {
+        .on_choose_index(move |state: &mut S, index, _, _| {
+            if let Some(panel) = tpl_choose_owner.get(state).0
+                && let Some(&chosen) = ALL_TEMPLATES.get(index)
+            {
                 let prefs = panel.one_time.prefs.clone();
-                let chosen = ALL_TEMPLATES
-                    .into_iter()
-                    .find(|&tpl| template_label(tpl) == value);
-                if let Some(d) = panel.one_time.form_mut() {
-                    d.open_picker = None;
-                    if let Some(tpl) = chosen {
-                        d.set_template(tpl, &prefs);
-                    }
-                }
-                if chosen == Some(Template::Compare) {
+                let Some(draft) = panel.one_time.form_mut() else {
+                    return;
+                };
+                draft.open_picker = None;
+                draft.set_template(chosen, &prefs);
+                if chosen == Template::Compare {
                     panel.ensure_one_time_catalog();
                 }
             }

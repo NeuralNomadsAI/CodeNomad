@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto"
 import { Schema } from "effect"
-import { MissionDocV3Schema, type MissionDocV3 } from "./schema"
+import { MissionDocV3Schema, stopPending, type MissionDocV3 } from "./schema"
 
 const fields = MissionDocV3Schema.fields
 export const InventoryInput = Schema.Struct({
   view: Schema.Literals(["summaries", "calendars"]),
   offset: Schema.Number,
+  missionID: Schema.optionalKey(Schema.String),
 })
 export const InventoryOutput = Schema.Struct({
   order: Schema.String,
@@ -16,7 +17,8 @@ export const InventoryOutput = Schema.Struct({
     title: fields.title, objective: fields.objective, status: fields.status,
     revision: fields.revision, createdAt: fields.createdAt, updatedAt: fields.updatedAt,
     taskCount: Schema.Number, actorCount: Schema.Number, scheduled: Schema.Boolean,
-    runs: fields.runs, schedules: fields.schedules,
+    stopPending: Schema.optionalKey(Schema.Boolean),
+    launches: fields.launches, runs: fields.runs, schedules: fields.schedules,
     template: fields.template, notes: fields.notes, profiles: fields.profiles,
   })),
 })
@@ -33,8 +35,10 @@ function row(doc: MissionDocV3, calendar: boolean) {
     id, projectID, projectCanonical, parentID, rootID, status, revision, createdAt, updatedAt, template,
     ...(sessionID !== undefined ? { sessionID } : {}),
     taskCount: doc.nodes.length, actorCount: actors.size, scheduled: doc.schedules.length > 0,
+    ...(stopPending(doc) ? { stopPending: true } : {}),
     title: calendar ? doc.title : excerpt(doc.title.trim(), 60),
     objective: calendar ? doc.objective : excerpt(doc.objective, 1004),
+    ...(doc.launches !== undefined ? { launches: doc.launches } : {}),
     runs: doc.runs.map(({ summary: _, ...run }) => run),
     schedules: calendar ? doc.schedules.map(({ checkpoints: _, ...schedule }) => schedule) : [],
     ...(calendar && doc.notes !== undefined ? { notes: doc.notes } : {}),

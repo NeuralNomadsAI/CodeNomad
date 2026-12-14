@@ -1,6 +1,11 @@
 use super::*;
 use std::collections::BTreeSet;
 
+#[path = "bridge_tests.rs"]
+mod bridge;
+#[path = "completion_sequence_tests.rs"]
+mod completion_sequence;
+
 fn parent_doc() -> Value {
     json!({
         "version": 3,
@@ -206,7 +211,7 @@ fn panel_page_envelopes_match_codenomad_client_contracts() {
     let refresh = build_list_page_envelope("summaries", "proj_1", &rows, &json!({ "source": "summaries" }));
     assert!(refresh["finishHighWater"].is_null());
 
-    let header_env = build_mission_header_envelope("proj_1", "/repo", "/repo", "msn_root", &docs[0]);
+    let header_env = build_mission_header_envelope("proj_1", "/repo", "/repo", "msn_root", &docs[0], None);
     assert_eq!(header_env["source"], "mission");
     assert_eq!(header_env["missionID"], "msn_root");
     assert_eq!(header_env["revision"], 4);
@@ -1431,6 +1436,42 @@ fn task_window_keeps_three_recent_reports_and_links_full_progress_history() {
 }
 
 #[test]
+fn task_window_keeps_the_current_result_beside_three_late_reports_and_pins() {
+    let mut doc = parent_doc();
+    doc["nodes"][0]["status"] = json!("blocked");
+    doc["nodes"][0]["summary"] = json!("Waiting");
+    doc["reports"] = json!([
+        {"id":"current", "nodeKey":"api", "outcome":"blocked", "summary":"Waiting", "createdAt":1500, "late":false},
+        {"id":"late_1", "nodeKey":"api", "outcome":"progress", "summary":"One", "createdAt":1501, "late":true},
+        {"id":"late_2", "nodeKey":"api", "outcome":"progress", "summary":"Two", "createdAt":1502, "late":true},
+        {"id":"late_3", "nodeKey":"api", "outcome":"progress", "summary":"Three", "createdAt":1503, "late":true}
+    ]);
+    let history = super::super::v2_compat_content::resolve_task_reports_json(&doc, "api").unwrap();
+    let items: Vec<Value> = serde_json::from_str(&history).unwrap();
+    assert_eq!(items.len(), 4);
+    for pins in [json!([]), json!(["current"]), json!(["late_1"]), json!(["late_3"])] {
+        let window = project_task_window(&doc, &json!({"keys":["api"], "reportIds":pins})).unwrap();
+        let task = &window["tasks"][0];
+        let reports = window["reports"].as_array().unwrap();
+        assert_eq!(task["status"], "needs-input");
+        assert_eq!(task["reportCount"], 4);
+        assert_eq!(task["lateReportCount"], 3);
+        assert_eq!(task["report"]["id"], "current");
+        assert_eq!(task["report"]["excerpt"], "Waiting");
+        assert_eq!(task["lateReports"][0]["id"], "late_3");
+        assert!(reports.contains(&task["report"]));
+        assert!(reports.contains(&task["lateReports"][0]));
+        assert_eq!(task["bodies"]["reports"], body_descriptor(&history));
+        let ids: Vec<_> = reports.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        if pins == json!([]) {
+            assert_eq!(ids, ["late_3", "late_2", "current"]);
+        } else {
+            assert_eq!(ids, ["late_3", "late_2", "late_1", "current"]);
+        }
+    }
+}
+
+#[test]
 fn content_response_matches_codenomad_client_envelope_and_refusals() {
     let doc = parent_doc();
     let objective = build_content_response(
@@ -1591,6 +1632,63 @@ fn content_response_matches_codenomad_client_envelope_and_refusals() {
     );
     assert_eq!(after_emoji["content"]["text"], "ok");
     assert_eq!(after_emoji["content"]["characters"], 4);
+}
+
+#[test]
+fn reassigned_task_projects_only_owned_results_in_both_histories() {
+    let mut doc = parent_doc();
+    doc["nodes"][0]["sessionID"] = json!("ses_new");
+    doc["nodes"][0]["summary"] = json!("Late");
+    doc["reports"] = json!([{
+        "id":"return", "nodeKey":"api", "sessionID":"ses_worker_1", "outcome":"completed",
+        "summary":"Late", "createdAt":1300
+    }]);
+
+    // Legacy edits and metadata-only updates can have identical stored text.
+    let window = project_task_window(&doc, &json!({"keys":["api"]})).unwrap();
+    assert_eq!(window["tasks"][0]["report"]["sessionId"], "ses_worker_1");
+    assert_eq!(window["tasks"][0]["reportCount"], 1);
+    let history = super::super::v2_compat_content::resolve_task_reports_json(&doc, "api").unwrap();
+    let full: Vec<Value> = serde_json::from_str(&history).unwrap();
+    assert_eq!(full.len(), 1);
+    assert_eq!(full[0]["id"], "return");
+    assert_eq!(full[0]["summary"], "Late");
+
+    doc["nodes"][0].as_object_mut().unwrap().remove("summary");
+    doc["reports"][0]["late"] = json!(true);
+    // Migration can recover a coordinator readout. An explicit rewrite of the same text is a new result.
+    for (count, current) in [(1, None), (2, Some("readout")), (3, Some("rep-node_task_1"))] {
+        if count == 2 {
+            let readout = json!({
+                "id":"readout", "nodeKey":"api", "sessionID":"ses_root", "outcome":"completed",
+                "summary":"Before", "createdAt":1200, "late":false
+            });
+            doc["reports"].as_array_mut().unwrap().insert(0, readout);
+            doc["nodes"][0]["summary"] = json!("Before");
+        } else if count == 3 {
+            doc["nodes"][0]["summary"] = json!("Late");
+            doc["nodes"][0]["summaryStatus"] = json!("completed");
+        }
+        let window = project_task_window(&doc, &json!({"keys":["api"]})).unwrap();
+        let task = &window["tasks"][0];
+        assert_eq!(task["actorSessionId"], "ses_new");
+        assert_eq!(window["reports"].as_array().unwrap().len(), count);
+        assert_eq!(task["reportCount"], count);
+        assert_eq!(task["report"]["id"].as_str(), current);
+        assert_eq!(task["lateReportCount"], 1);
+        assert_eq!(task["lateReports"][0]["sessionId"], "ses_worker_1");
+        if count == 2 {
+            assert_eq!(task["report"]["sessionId"], "ses_root");
+        } else if count == 3 {
+            assert_eq!(task["report"]["sessionId"], "ses_new");
+        }
+        let history = super::super::v2_compat_content::resolve_task_reports_json(&doc, "api").unwrap();
+        let full: Vec<Value> = serde_json::from_str(&history).unwrap();
+        assert_eq!(full.len(), count);
+        assert_eq!(full.iter().filter(|r| r["late"] == true).count(), 1);
+        assert_eq!(full.iter().rev().find(|r| r["late"] == false).and_then(|r| r["id"].as_str()), current);
+        assert!(full.iter().any(|r| r["id"] == "return" && r["late"] == true && r["summary"] == "Late"));
+    }
 }
 
 #[test]

@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn a_task_link_follows_its_id_through_rename_but_not_key_reuse() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut panel = Panel::new(http.backend.clone(), None, Reads::default(), noop_wake());
+        panel.selected = Some("msn_1".into());
+        let refresh = |panel: &mut Panel, revision, id: &str, key: &str| {
+            let task = serde_json::from_value(json!({
+                "id":id, "key":key, "title":key, "role":"specialist", "status":"completed",
+                "blockedBy":[], "order":0, "createdAt":1, "updatedAt":revision,
+                "dependents":0, "reportCount":0, "outstandingExecution":false
+            }))
+            .unwrap();
+            panel.detail.observe("msn_1", revision);
+            panel.detail.snapshot = Some(header_with("msn_1", revision, json!({}), vec![task]));
+            panel.poll();
+        };
+        panel.toggle_task("msn_1", "", "check");
+        refresh(&mut panel, 1, "tsk_a", "check");
+        assert!(panel.reader.is_task_open("msn_1", "tsk_a"));
+        refresh(&mut panel, 2, "tsk_a", "review");
+        assert_eq!(panel.selected_task.as_ref().unwrap().task_key, "review");
+
+        panel.invalidate(None, 1.0);
+        refresh(&mut panel, 3, "tsk_b", "review");
+        assert!(panel.selected_task.is_none());
+        assert!(panel.reader.is_task_open("msn_1", "tsk_a"));
+    });
+}
+
+#[test]
 fn tampered_body_digest_fails_closed_and_older_not_found_unparks_on_restore() {
     crate::platform::block_on(async {
         let genuine = "Restored notes body";

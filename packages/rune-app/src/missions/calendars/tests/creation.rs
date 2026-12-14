@@ -223,7 +223,104 @@ fn creation_request(
     cal.schedule.add_criterion();
     cal.schedule.criteria[1].primary = TextEdit::new(extra_cron.0);
     cal.schedule.criteria[1].secondary = TextEdit::new(extra_cron.1);
-    draft.calendar.as_ref().unwrap().build_request(draft).unwrap()
+    draft
+        .calendar
+        .as_ref()
+        .unwrap()
+        .build_request(draft)
+        .unwrap()
+}
+
+#[test]
+fn dated_creation_accepts_the_exact_at_rule_returned_by_the_server() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut request = creation_request("Once", false, ("0 11 * * *", "UTC"));
+        let at = "2099-12-24T09:30";
+        let zone = "Europe/Paris";
+        request.configuration.launch.as_mut().unwrap().when = vec![LaunchCriterion::At {
+            at: at.into(),
+            zone: zone.into(),
+        }];
+        let backend = http.backend.clone();
+        let operation =
+            tokio::spawn(
+                async move { save_new_calendar(&backend, "cal_once", &request, false).await },
+            );
+        let put = http.accept().await;
+        assert!(
+            put.header
+                .starts_with("PUT /api/workspaces/owned/missions/calendars/cal_once ")
+        );
+        assert_eq!(put.body["paused"], true);
+        let mut saved = calendar_json(
+            "cal_once",
+            "Once",
+            true,
+            Some("msn_once"),
+            Some(put.body["configuration"]["launch"].clone()),
+            None,
+        );
+        saved["mission"] = put.body["configuration"].clone();
+        saved["rules"][0]["trigger"] = json!({"type":"at","at":at,"tz":zone});
+        saved["rules"][0]["tz"] = json!(zone);
+        put.reply(200, json!({"calendars":[saved]})).await;
+        let outcome = wait(operation).await.unwrap();
+        assert!(matches!(outcome, Ok(CalendarOutcome::Ok(_))), "{outcome:?}");
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn loading_more_coordinators_keeps_the_first_page_selectable() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut panel = test_panel(&http.backend.base);
+        panel.one_time.prefs_loaded = true;
+        panel.open_create_mission();
+        panel.schedule_new_mission();
+        panel.coordinator_choice().unwrap().use_existing(true);
+        for id in ["ses_first", "ses_second"] {
+            panel.load_calendar_coordinators();
+            if id == "ses_first" {
+                let projects = http.accept().await;
+                assert!(projects.header.starts_with("GET /api/workspaces "));
+                projects
+                    .reply(200, json!([{"id":"ws_1","location":{"directory":"/repo"}}]))
+                    .await;
+            }
+            let page = http.accept().await;
+            assert!(
+                page.header
+                    .starts_with("GET /workspaces/ws_1/instance/api/session?")
+            );
+            if id == "ses_second" {
+                assert!(page.header.contains("cursor=next"));
+            }
+            page.reply(
+                200,
+                json!({
+                    "data":[{"id":id,"title":id,"location":{"directory":"/repo"}}],
+                    "cursor":{"next":(id == "ses_first").then_some("next")}
+                }),
+            )
+            .await;
+            wait(async {
+                while panel.coordinator_choice().unwrap().busy() {
+                    panel.poll();
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(!panel.coordinator_choice().unwrap().failed);
+        }
+        let choice = panel.coordinator_choice().unwrap();
+        assert!(!choice.has_more());
+        choice.select("ses_second");
+        assert_eq!(choice.selected_id(), Some("ses_second"));
+        choice.select("ses_first");
+        assert_eq!(choice.selected_id(), Some("ses_first"));
+    });
 }
 
 #[test]

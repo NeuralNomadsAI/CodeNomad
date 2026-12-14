@@ -18,6 +18,9 @@ const CALENDAR_LIMIT: usize = 8;
 const LAUNCH_CRITERIA_MAX: usize = CALENDAR_LIMIT * 2;
 const FILES_CHANGED_MAX: usize = 128;
 
+#[path = "calendar_criteria.rs"]
+mod criteria;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct AutomationLive {
     pub tz: Option<String>,
@@ -426,11 +429,25 @@ pub(super) fn project_launch_when(schedules: &[Value], default_directory: Option
     }
     let mut when = cron_items;
     when.extend(event_items);
+    // An opaque policy makes the client display rules instead of launch.when.
+    // Only a decodable plan can carry a missing registration on its own.
+    if !when.iter().all(criteria::decodable) {
+        return None;
+    }
     let rebuilt = rebuild_schedules_from_launch_when(&when, None, Some(schedules), default_directory);
     if !schedules_equal(schedules, &rebuilt, default_directory, false) {
         return None;
     }
     Some(when)
+}
+
+pub(super) fn launch_count(doc: &Value) -> u64 {
+    doc["launches"]
+        .as_u64()
+        .unwrap_or_else(|| {
+            doc["runs"].as_array().into_iter().flatten().filter(|run| run["status"] != "skipped").count() as u64
+        })
+        .min(JS_MAX)
 }
 
 fn project_last_state(
@@ -440,7 +457,7 @@ fn project_last_state(
     automations: &HashMap<String, AutomationLive>,
 ) -> Option<Value> {
     let runs = doc["runs"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-    let launches = (runs.iter().filter(|run| run["status"].as_str() != Some("skipped")).count() as u64).min(JS_MAX);
+    let launches = launch_count(doc);
     let mut history_all: Vec<Value> = Vec::new();
     let mut latest_run_at: Option<u64> = None;
     for run in runs {
@@ -477,7 +494,7 @@ fn project_last_state(
         }
     }
 
-    if launches == 0 && latest_tick_at.is_none() && latest_tick_outcome.is_none() {
+    if launches == 0 && history.is_empty() && latest_tick_at.is_none() {
         return None;
     }
     let at = latest_tick_at.or(latest_run_at).or_else(|| epoch_ms_u64(doc.get("updatedAt")))?;
@@ -524,6 +541,81 @@ fn valid_rule_trigger(trigger: &Value) -> bool {
     }
 }
 
+fn spent_one_shot(schedule: &Value, now: i64) -> bool {
+    let trigger = &schedule["trigger"];
+    if trigger["type"] != "at" {
+        return false;
+    }
+    if schedule["lastTickAt"].is_number() {
+        return true;
+    }
+    // Relative deadlines belong to the plugin's private registration record.
+    let Some(at) = trigger["at"].as_str() else { return false };
+    if let Ok(instant) =
+        chrono::DateTime::parse_from_rfc3339(at).or_else(|_| chrono::DateTime::parse_from_str(at, "%Y-%m-%dT%H:%M%#z"))
+    {
+        return instant.timestamp_millis() <= now;
+    }
+    let Ok(local) = chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f"))
+    else {
+        return false;
+    };
+    let zone = trigger["tz"].as_str().unwrap_or("UTC");
+    if zone.starts_with(['+', '-']) && super::time_zone::valid(zone) {
+        return chrono::DateTime::parse_from_str(&format!("{local}{zone}"), "%Y-%m-%d %H:%M:%S%.f%#z")
+            .is_ok_and(|instant| instant.timestamp_millis() <= now);
+    }
+    super::time_zone::parse(zone)
+        .and_then(|tz| {
+            local.and_local_timezone(tz).latest().or_else(|| {
+                // Match the engine's forward shift, preserving the minute within the skipped interval.
+                let gap = chrono_tz::GapInfo::new(&local, &tz)?;
+                let (begin, _) = gap.begin?;
+                gap.end?.checked_add_signed(local - begin)
+            })
+        })
+        .is_some_and(|instant| instant.timestamp_millis() <= now)
+}
+
+#[test]
+fn one_shot_in_the_spring_gap_expires_at_the_shifted_local_minute() {
+    let schedule = json!({"trigger":{"type":"at","at":"2026-03-29T02:30","tz":"Europe/Paris"}});
+    let due = chrono::DateTime::parse_from_rfc3339("2026-03-29T01:30:00Z").unwrap().timestamp_millis();
+    assert!(!spent_one_shot(&schedule, due - 1));
+    assert!(spent_one_shot(&schedule, due));
+}
+
+#[test]
+fn one_shot_expiration_respects_the_calendar_time_zone() {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-24T09:00:00Z").unwrap().timestamp_millis();
+    for (tz, spent) in [("Asia/Tokyo", true), ("America/New_York", false), ("+01:00", true), ("-01:00", false)] {
+        let schedule = json!({"trigger":{"type":"at","at":"2026-12-24T09:30","tz":tz}});
+        assert_eq!(spent_one_shot(&schedule, now), spent, "{tz}");
+    }
+}
+
+fn failed_registration(schedule: &Value, now: i64) -> bool {
+    schedule["enabled"] == true
+        && schedule.get("automationID").is_none()
+        && schedule["lastOutcome"] == "failed"
+        && matches!(schedule["trigger"]["type"].as_str(), Some("cron" | "every" | "at"))
+        && !spent_one_shot(schedule, now)
+}
+
+fn partial_calendar(doc: &Value, now: i64) -> bool {
+    matches!(doc["status"].as_str(), Some("idle" | "running"))
+        && doc["schedules"].as_array().is_some_and(|schedules| schedules.iter().any(|s| failed_registration(s, now)))
+}
+
+// Mutation receipts cover the requested plan, including rows omitted from display.
+pub(super) fn incomplete_registration(doc: &Value, now: i64) -> bool {
+    partial_calendar(doc, now)
+        || doc["schedules"]
+            .as_array()
+            .is_some_and(|rules| rules.iter().any(|s| s["enabled"] == true && !valid_rule_trigger(&s["trigger"])))
+}
+
 pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, AutomationLive>) -> Option<Value> {
     if matches!(doc["status"].as_str(), Some("completed" | "failed" | "stopped")) {
         return None;
@@ -544,52 +636,66 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
     let default_dir = doc["projectCanonical"].as_str().map(str::trim).filter(|s| !s.is_empty());
     let launch_when = project_launch_when(schedules, default_dir);
 
+    let now = chrono::Utc::now().timestamp_millis();
+    let partial = partial_calendar(doc, now);
+    // launch.when can stand in for failed triggers only if the client still receives a nonempty rule list.
+    let omit_failed = partial && launch_when.is_some() && schedules.iter().any(|s| !failed_registration(s, now));
     let mut seen_rule_ids: HashSet<String> = HashSet::new();
-    let rules: Vec<Value> = schedules
-        .iter()
-        .enumerate()
-        .filter_map(|(index, sched)| {
-            let trigger = sched.get("trigger").filter(|v| v.is_object() && valid_rule_trigger(v))?;
-            let automation_id = sched["automationID"]
-                .as_str()
-                .or_else(|| sched["id"].as_str())
-                .filter(|s| valid_id(s, 240))
-                .map(str::to_owned)
-                .unwrap_or_else(|| truncate_utf16(&format!("aut_{mission_id}_{index}"), 240));
-            if !seen_rule_ids.insert(automation_id.clone()) {
+    let mut rules = Vec::with_capacity(schedules.len());
+    for (index, sched) in schedules.iter().enumerate() {
+        let trigger = &sched["trigger"];
+        let failed = partial && failed_registration(sched, now);
+        let pending = sched.get("automationID").is_none()
+            && (paused
+                || doc["status"] == "draft"
+                || sched["enabled"] == false
+                || spent_one_shot(sched, now)
+                || failed);
+        let displayable = valid_rule_trigger(trigger);
+        let automation_id = if pending {
+            if !displayable || failed && omit_failed {
+                continue;
+            }
+            Some(format!("pending:{index}"))
+        } else {
+            if !displayable {
                 return None;
             }
-            let live = sched["automationID"].as_str().and_then(|id| automations.get(id));
-            let tz = trigger["tz"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .or_else(|| live.and_then(|a| a.tz.as_deref()))
-                .unwrap_or("UTC");
-            let mut rule = json!({
-                "automationID": automation_id,
-                "trigger": trigger,
-                "tz": tz,
-                "runCount": live.map_or(0, |a| a.run_count),
-            });
-            if !paused
-                && let Some(next_due) = live.and_then(|a| a.next_due_at)
-            {
-                rule["nextDueAt"] = json!(next_due);
-            }
-            if let Some(last_run) = epoch_ms_u64(sched.get("lastTickAt")).or_else(|| live.and_then(|a| a.last_run_at)) {
-                rule["lastRunAt"] = json!(last_run);
-            }
-            if let Some(outcome) = sched["lastOutcome"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .or_else(|| live.and_then(|a| a.last_outcome.as_deref()))
-            {
-                rule["lastOutcome"] = json!(outcome);
-            }
-            Some(rule)
-        })
-        .collect();
+            sched["automationID"].as_str().filter(|s| valid_id(s, 240)).map(str::to_owned)
+        };
+        if let Some(id) = &automation_id
+            && !seen_rule_ids.insert(id.clone())
+        {
+            return None;
+        }
+        let live = sched["automationID"].as_str().and_then(|id| automations.get(id));
+        let tz = trigger["tz"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| live.and_then(|a| a.tz.as_deref()))
+            .unwrap_or("UTC");
+        let mut rule = json!({
+            "automationID": automation_id,
+            "trigger": trigger,
+            "tz": tz,
+            "runCount": live.map_or(0, |a| a.run_count),
+        });
+        if !paused && let Some(next_due) = live.and_then(|a| a.next_due_at) {
+            rule["nextDueAt"] = json!(next_due);
+        }
+        if let Some(last_run) = epoch_ms_u64(sched.get("lastTickAt")).or_else(|| live.and_then(|a| a.last_run_at)) {
+            rule["lastRunAt"] = json!(last_run);
+        }
+        if let Some(outcome) = sched["lastOutcome"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or_else(|| live.and_then(|a| a.last_outcome.as_deref()))
+        {
+            rule["lastOutcome"] = json!(outcome);
+        }
+        rules.push(rule);
+    }
     if rules.is_empty() {
         return None;
     }
@@ -624,4 +730,68 @@ pub(super) fn project_calendar_view(doc: &Value, automations: &HashMap<String, A
         view["last"] = last;
     }
     Some(view)
+}
+
+#[cfg(test)]
+mod calendar_launch_count {
+    use super::*;
+
+    fn project(launches: Option<u64>, statuses: &[&str]) -> Value {
+        let runs: Vec<_> = statuses.iter().enumerate().map(|(i, status)| {
+            json!({"id": format!("run_{i}"), "trigger": "schedule", "status": status, "startedAt": 1000 + i})
+        }).collect();
+        let mut doc = json!({
+            "id": "msn_count", "status": "idle", "title": "Daily", "objective": "Check", "runs": runs,
+            "schedules": [{
+                "id": "cal:cal_count", "name": "Daily", "kind": "mission", "enabled": true,
+                "trigger": {"type": "cron", "cron": "0 9 * * *", "tz": "UTC"},
+                "automationID": "aut_daily", "lastTickAt": 2000, "lastOutcome": "skipped"
+            }]
+        });
+        if let Some(total) = launches {
+            doc["launches"] = json!(total);
+        }
+        let live = HashMap::from([("aut_daily".to_owned(), AutomationLive { run_count: 40, ..Default::default() })]);
+        project_calendar_view(&doc, &live).unwrap()
+    }
+
+    #[test]
+    fn projects_admissions_beyond_the_run_window() {
+        let view = project(Some(31), &["completed"; 30]);
+        assert_eq!(view["rules"][0]["runCount"], 40);
+        assert_eq!(view["last"]["history"].as_array().unwrap().len(), 20);
+        assert_eq!(view["last"]["launches"], 31);
+    }
+
+    #[test]
+    fn preserves_the_v2_total_across_the_latest_launch_and_twenty_older_receipts() {
+        let view = project(Some(37), &["completed"; 21]);
+        assert_eq!(view["last"]["launches"], 37);
+    }
+
+    #[test]
+    fn falls_back_to_non_skipped_runs_only_when_the_total_is_absent() {
+        let view = project(None, &["completed", "skipped", "failed", "stopped"]);
+        assert_eq!(view["last"]["launches"], 3);
+        assert_eq!(view["last"]["history"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn keeps_an_explicit_zero_after_a_failed_v2_reservation() {
+        let view = project(Some(0), &["failed"]);
+        assert_eq!(view["last"]["launches"], 0);
+        assert_eq!(view["last"]["history"][0]["outcome"], "failed");
+    }
+
+    #[test]
+    fn a_refused_reservation_remains_visible_without_an_automation_tick() {
+        let doc = json!({
+            "status": "idle", "launches": 0,
+            "runs": [{"status": "failed", "startedAt": 1000, "endedAt": 1010}]
+        });
+        let last = project_last_state(&doc, "msn_count", &[], &HashMap::new()).unwrap();
+        assert_eq!(last["launches"], 0);
+        assert_eq!(last["at"], 1010);
+        assert_eq!(last["history"], json!([{"at": 1010, "outcome": "failed"}]));
+    }
 }

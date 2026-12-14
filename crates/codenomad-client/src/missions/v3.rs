@@ -171,6 +171,8 @@ pub struct MissionReportV3 {
     pub evidence: Vec<String>,
     #[serde(default)]
     pub next: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<Value>,
     pub created_at: u64,
 }
 

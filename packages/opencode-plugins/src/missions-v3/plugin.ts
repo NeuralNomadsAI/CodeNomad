@@ -27,7 +27,6 @@ function createStorageAdapter(ctx: Plugin.Context): MissionStorageAdapter {
 export interface MissionsV3PluginOptions extends Omit<MissionRuntimeOptions, "onChanged" | "signal"> {
   readonly onChanged?: (event: MissionChangedEvent) => void
   readonly skipStartupReconcile?: boolean
-  readonly reconcileRetryDelayMs?: number
 }
 
 export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
@@ -85,7 +84,7 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
               hideTools(event.tools, ALL_MISSION_TOOLS)
               return
             }
-            const resolved = await runtime.resolveSessionContext(event.sessionID).catch(async error => {
+            const resolved = await runtime.resolveSessionContext(event.sessionID, true).catch(async error => {
               // An idle coordinator cannot be interrupted until a background notice wakes it.
               if (error instanceof MissionBudgetExhausted) {
                 await Effect.runPromise(ctx.session.interrupt({ sessionID: event.sessionID }).pipe(Effect.ignore))
@@ -111,32 +110,65 @@ export function missionsV3Plugin(options: MissionsV3PluginOptions = {}) {
           }),
         )
 
+        let accounting = Promise.resolve()
         // Settle scheduled passes whose coordinator went idle.
         yield* ctx.session.hook("experimental.idle", event =>
           Effect.promise(async () => {
             if (controller.signal.aborted) return
-            await runtime.handleSessionIdle(event.sessionID, event.background.filter(work => work.sessionID === event.sessionID).length).catch(() => undefined)
+            const owned = event.background.filter(work => work.sessionID === event.sessionID).length
+            await runtime.handleSessionIdle(event.sessionID, event.background.length, owned, accounting).catch(() => undefined)
           }),
         )
 
-        if (options.driver !== "native") yield* Effect.forkScoped(
-          ctx.event.subscribe({ types: ["session.execution.interrupted", "session.execution.failed", "session.step.ended"] }).pipe(
-            Stream.runForEach(event => Effect.promise(async () => {
+        // Native delivery events must keep flowing while a budget pause awaits a session.
+        const enqueue = (work: () => Promise<void>) => {
+          accounting = accounting.then(() => {
+            if (!controller.signal.aborted) return work()
+          }).catch(error => console.warn("Mission event failed", error))
+          return accounting
+        }
+        if (ctx.event?.subscribe) yield* Effect.forkScoped(
+          ctx.event.subscribe({ types: [
+            "session.tool.success", "session.tool.failed",
+            "session.step.ended", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.deleted",
+          ] }).pipe(
+            Stream.runForEach(event => Effect.sync(() => {
               const sid = event.data.sessionID
-              if (event.location && event.location.directory !== ctx.location.directory) return
-              if (event.type === "session.execution.interrupted") {
-                if (event.data.reason === "user" || event.data.reason === "inactivity") {
-                  await runtime.autonomy.event(sid, event.created, event.data.reason === "user" ? "interrupt" : "inactivity")
-                }
-              } else if (event.type === "session.execution.failed") {
-                const { status, type, message } = event.data.error
-                await runtime.autonomy.event(sid, event.created, status === 429 || type === "provider.quota" ? "quota" : "error", message)
-              } else {
-                const { tokens, cost } = event.data
-                const exhausted = await runtime.autonomy.charge(sid, event.created, TokenUsage.total(tokens), cost)
-                for (const id of exhausted) await runtime.controlMission(id, "pause")
+              const peer = event.location && event.location.directory !== ctx.location.directory ? event.location.directory : undefined
+              // Only the owning Location charges steps. A surviving peer can
+              // settle a project wait after verifying the native session.
+              if (event.type === "session.tool.success" || event.type === "session.tool.failed") {
+                void runtime.recoverChildDelivery(sid, event.location?.directory).catch(() => undefined)
+                return
               }
-            }).pipe(Effect.catchCause(cause => Effect.logWarning("Mission event failed", cause)))),
+              if (peer) {
+                if (event.type === "session.execution.interrupted" && event.data.reason === "user") {
+                  void runtime.interruptChildWait(sid, event.created, undefined, peer).catch(() => undefined)
+                }
+                return
+              }
+              if (event.type === "session.deleted") runtime.idlePublication.cancel(event.data.sessionID)
+              else if (event.type === "session.step.ended") {
+                const { tokens, cost } = event.data
+                void runtime.autonomy.queueUsage(enqueue, sid, event.created, TokenUsage.total(tokens), cost)
+              } else {
+                runtime.idlePublication.published(event.data.sessionID, event.type !== "session.execution.succeeded", event.created)
+                if (event.type === "session.execution.interrupted") {
+                  if (event.data.reason === "user" || event.data.reason === "inactivity") {
+                    const reason = event.data.reason === "user" ? "interrupt" : "inactivity"
+                    const handled = runtime.autonomy.queueEvent(enqueue, sid, event.created, reason)
+                    if (event.data.reason === "user") {
+                      void runtime.interruptChildWait(sid, event.created, handled).catch(() => undefined)
+                    }
+                  }
+                } else if (event.type === "session.execution.failed") {
+                  const error = event.data.error
+                  const reason = error?.status === 429 || error?.type === "provider.quota" ? "quota" : "error"
+                  void runtime.autonomy.queueEvent(enqueue, sid, event.created, reason, error?.message)
+                }
+              }
+            })),
+            Effect.catch(() => Effect.void),
           ),
         )
 

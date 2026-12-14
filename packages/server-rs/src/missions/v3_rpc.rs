@@ -267,6 +267,12 @@ fn map_rpc_error(status: Status, body: &Value) -> Error {
     let message = err_obj["message"].as_str().or_else(|| body["message"].as_str()).unwrap_or("Mission RPC error");
     let code = err_obj["data"]["code"].as_str().unwrap_or_default();
     let mapped = match code {
+        "revision-conflict" => {
+            return (Status::CONFLICT, axum::Json(json!({"error":message, "code":code})));
+        }
+        "not-found" if err_obj["type"] == "mission.error" => {
+            return (Status::NOT_FOUND, axum::Json(json!({"error":message, "code":"mission-not-found"})));
+        }
         "not-found" => Status::NOT_FOUND,
         "conflict" | "already-exists" => Status::CONFLICT,
         "invalid" | "cycle" => Status::BAD_REQUEST,
@@ -291,6 +297,22 @@ pub(crate) async fn call_rpc(
         app.mission_read_slot.acquire().await.unwrap()
     };
     let opened = open_workspace(app, workspace_id).await?;
+    let output = call_opened_rpc(app, workspace_id, &opened, method, input, mutation).await?;
+    Ok((opened, output))
+}
+
+/// The caller holds the read or control slot through dispatch and receipt publication.
+pub(super) async fn call_opened_rpc(
+    app: &App,
+    workspace_id: &str,
+    opened: &OpenedWorkspace,
+    method: &str,
+    input: Value,
+    mutation: bool,
+) -> Result<Value, Error> {
+    if mutation {
+        opened.verify_fence(app, workspace_id)?;
+    }
     let timeout = if mutation { RPC_MUTATION_TIMEOUT } else { RPC_READ_TIMEOUT };
     let max = if mutation { RPC_MUTATION_MAX } else { RPC_READ_MAX };
     let (status, body) = match native_json(
@@ -318,9 +340,7 @@ pub(crate) async fn call_rpc(
         }
         return Err(map_rpc_error(status, &body));
     }
-    let output =
-        body.get("output").cloned().ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission RPC response"))?;
-    Ok((opened, output))
+    body.get("output").cloned().ok_or_else(|| error(Status::BAD_GATEWAY, "Malformed Mission RPC response"))
 }
 
 fn should_evict_cache(status: Status) -> bool {

@@ -16,6 +16,8 @@ import {
   recomputeNodeReadiness,
   type MissionStorageAdapter,
 } from "./store"
+import { MissionRuntimeV3 } from "./runtime"
+import { createMockPluginHarness } from "./test-harness"
 
 function createMemoryStorage(): MissionStorageAdapter & { data: Map<string, Schema.Json> } {
   const data = new Map<string, Schema.Json>()
@@ -82,6 +84,44 @@ function makeTask(key: string, overrides: Partial<Extract<MissionNodeV3, { kind:
 }
 
 describe("MissionStoreV3", () => {
+  it("serializes a coordinator move and a peer edit across independently loaded stores", async () => {
+    const path = "./store.ts?peer"
+    const peer = await import(path) as typeof import("./store")
+    assert.notEqual(peer.MissionStoreV3, MissionStoreV3)
+    const storage = createMemoryStorage()
+    const store = new MissionStoreV3(storage, "prj_test", "/repo/test")
+    const second = new peer.MissionStoreV3(storage, "prj_test", "/repo/test")
+    const m = await store.create(makeDoc({ id: "msn_move", sessionID: "ses_old" }))
+    const scan = storage.scan
+    let edit!: Promise<MissionDocV3>
+    storage.scan = async options => {
+      storage.scan = scan
+      const snapshot = await scan(options)
+      edit = second.update(m.id, undefined, cur => ({ ...cur, notes: "peer" }))
+      await new Promise(resolve => setImmediate(resolve))
+      return snapshot
+    }
+    await store.update(m.id, undefined, cur => ({ ...cur, sessionID: "ses_new" }))
+    await edit
+    const saved = (await store.get(m.id))!
+    assert.deepEqual([saved.sessionID, saved.notes, saved.revision], ["ses_new", "peer", m.revision + 2])
+  })
+
+  it("chooses a coordinator, then the sole open assignment, then a historical task", async () => {
+    const store = new MissionStoreV3(createMemoryStorage(), "prj_test", "/repo/test")
+    const sessionID = "ses_worker"
+    const latest = () => store.findOwnerBySessionID(sessionID)
+    await store.create(makeDoc({ id: "msn_a", nodes: [makeTask("old", { sessionID, status: "cancelled" })] }))
+    assert.equal((await latest())?.node?.key, "old")
+    await store.create(makeDoc({ id: "msn_b", nodes: [makeTask("work", { sessionID, status: "running" })] }))
+    assert.equal((await latest())?.node?.key, "work")
+    await store.create(makeDoc({ id: "msn_c", nodes: [makeTask("other", { sessionID, status: "blocked" })] }))
+    await assert.rejects(latest(), /ambiguous/i)
+    await store.update("msn_a", undefined, cur => ({ ...cur, sessionID }))
+    assert.equal((await latest())?.mission.id, "msn_a")
+    assert.equal((await latest())?.node, undefined)
+  })
+
   it("supports CRUD and rejects duplicate IDs and missing updates", async () => {
     let clock = 1_700_000_000_000
     const storage = createMemoryStorage()
@@ -361,6 +401,60 @@ describe("MissionStoreV3", () => {
     assert.equal(await store.findOwnerBySessionID("ses_stale_sub"), undefined)
     const adoptedStale = await store.create(makeDoc({ id: "msn_adopt_stale", sessionID: "ses_stale_sub" }))
     assert.equal(adoptedStale.sessionID, "ses_stale_sub")
+  })
+
+  it("restores a recurring schedule whose stored Automation is no longer present on startup", async () => {
+    const storage = createMemoryStorage()
+    const store = new MissionStoreV3(storage, "prj_demo", "/repo/demo")
+    const h = await createMockPluginHarness({ storageData: storage.data, skipStartupReconcile: true })
+    try {
+      const m: MissionDocV3 = await h.callRpc("create", {
+        title: "Check", objective: "Check",
+        schedules: [{ id: "sch_1", name: "Check", enabled: true, kind: "mission", trigger: { type: "every", every: "1 hour" } }],
+      })
+      assert.equal(h.automations.size, 1)
+      h.automations.clear()
+      const restarted = new MissionRuntimeV3(h.ctx, store)
+      await restarted.reconcileStartup()
+      const storedID = (await store.get(m.id))?.schedules[0]?.automationID
+      assert.deepEqual([...h.automations.keys()], [storedID])
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("keeps both sides of the tree consistent after a failed second write and a reparent retry", async () => {
+    const storage = createMemoryStorage()
+    const store = new MissionStoreV3(storage, "prj_retry", "/repo/retry")
+    const link = (child: MissionDocV3): MissionNodeV3 => ({
+      id: "nod_link", key: "sub_child", kind: "mission", title: child.title, brief: child.objective,
+      status: "running", blockedBy: [], childMissionID: child.id, createdAt: 1, updatedAt: 1,
+    })
+    const child = makeDoc({ id: "msn_child", parentID: "msn_old" })
+    await store.create(makeDoc({ id: "msn_old", nodes: [link(child)] }))
+    await store.create(makeDoc({ id: "msn_new" }))
+    await store.create(child)
+    await store.create(makeDoc({ id: "msn_leaf", parentID: child.id }))
+    const write = storage.set
+    const before = await store.list()
+    const move = () => store.updateWithReparent(child.id, child.revision, cur => ({ ...cur, parentID: "msn_new" }), link)
+    for (const landed of [false, true]) {
+      let writes = 0
+      storage.set = async (key, value) => {
+        if (++writes !== 2) return write(key, value)
+        if (landed) await write(key, value)
+        throw new Error("storage unavailable")
+      }
+      await assert.rejects(move(), /storage unavailable/)
+      assert.deepEqual(await store.list(), before)
+    }
+    storage.set = write
+    await move()
+    assert.deepEqual({
+      oldLinks: (await store.get("msn_old"))?.nodes.length,
+      newLinks: (await store.get("msn_new"))?.nodes.length,
+      leafRoot: (await store.get("msn_leaf"))?.rootID,
+    }, { oldLinks: 0, newLinks: 1, leafRoot: "msn_new" })
   })
 
   it("reparents atomically without partial writes when new parent fails validation at MISSION_MAX_NODES", async () => {

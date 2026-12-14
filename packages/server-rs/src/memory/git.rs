@@ -180,7 +180,7 @@ impl MemoryGit {
         }
     }
 
-    fn validate_layout(&self) -> Result<bool> {
+    pub(super) fn validate_layout(&self) -> Result<bool> {
         let git = self.directory.join(".git");
         let present = match std::fs::symlink_metadata(&git) {
             Ok(info) if info.is_dir() && !info.file_type().is_symlink() => true,

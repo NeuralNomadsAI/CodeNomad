@@ -1,4 +1,5 @@
 import type { Automation } from "@opencode/schema/automation"
+import { isDeepStrictEqual } from "node:util"
 import { Option, Schema } from "effect"
 import {
   MissionProfilesV3Schema, type MissionProfilesV3,
@@ -11,13 +12,16 @@ import {
   type MissionReportV3, type MissionRunV3, type MissionScheduleV3, type MissionStatus, type MissionTemplateId, type MissionTriggerV3,
 } from "./schema"
 import { getPlaybook } from "./playbooks"
-import { assertProfilesFit } from "./runtime-helpers"
-import { MissionStoreV3, hasBlockedByCycle, hasParentCycle, recomputeNodeReadiness, type MissionStorageAdapter } from "./store"
+import { conditionKey } from "./events"
+import { repairLaunches, type ConvertedCalendar } from "./migrate-launches"
+import { assertProfilesFit, mapReportToNodeStatus } from "./runtime-helpers"
+import { MissionStoreV3, hasBlockedByCycle, hasParentCycle, recomputeNodeReadiness, withReportTiming, type MissionStorageAdapter } from "./store"
 
 const LEGACY_DOCS_PREFIX = "codenomad-missions/documents-v1"
 const LEGACY_JOURNAL_PREFIX = "codenomad-missions/v2"
 const LEGACY_CALENDAR_PREFIX = "codenomad-missions/calendar-v1"
 const LEGACY_GOAL_PREFIX = "codenomad-missions/coordinator-goal-v1"
+const LAUNCH_REPAIR_VERSION = 3
 const LEGACY_CALENDAR_CODE = "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }"
 const VALID_TEMPLATES = new Set<MissionTemplateId>(["custom", "debug", "wayfinder", "delivery", "compare"])
 
@@ -35,6 +39,7 @@ type LegacyAutomation = Pick<Automation.Info,
 const isObj = (v: unknown): v is JsonObj => typeof v === "object" && v !== null && !Array.isArray(v)
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined)
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined)
+const counter = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined
 const toTemplate = (v: unknown): MissionTemplateId =>
   typeof v === "string" && VALID_TEMPLATES.has(v as MissionTemplateId) ? (v as MissionTemplateId) : "custom"
 const decodeProfiles = Schema.decodeUnknownOption(MissionProfilesV3Schema)
@@ -52,11 +57,217 @@ function fittingProfiles(profiles: MissionProfilesV3 | undefined, template: Miss
   })
 }
 
+function repairReports(current: MissionDocV3, fresh: MissionDocV3, timingOnly: boolean) {
+  if (current.id !== fresh.id || current.projectID !== fresh.projectID || current.projectCanonical !== fresh.projectCanonical) return
+  if (timingOnly && !current.reports.some(r => r.late === undefined)) return
+  const freshReports = new Map(fresh.reports.map(r => [r.id, r]))
+  const reports = current.reports.map(r => {
+    const v2 = freshReports.get(r.id)
+    if (!v2) return r
+    const restored = !timingOnly && v2.artifact !== undefined && r.artifact === undefined
+      ? { ...r, artifact: v2.artifact } : r
+    if (restored.late !== undefined || v2.late === undefined) return restored
+    const timed = { ...restored, late: v2.late }
+    return isDeepStrictEqual(timed, v2) ? timed : restored
+  })
+  return reports.some((r, i) => r !== current.reports[i]) ? { ...current, reports } : undefined
+}
+
+// A rename or direct result advances updatedAt without changing the historical assignment.
+function sameWorker(node: MissionNodeV3, source: MissionNodeV3) {
+  return node.kind === "task" && source.kind === "task" && node.key === source.key && node.id === source.id
+    && node.createdAt === source.createdAt && node.sessionID === source.sessionID
+}
+
+// Restarting a stopped pass keeps its workers as evidence sources until reassigned.
+function stopPass(
+  doc: MissionDocV3, lastDispatch: ReadonlyMap<string, string> | undefined,
+  original?: ReadonlyMap<string, MissionNodeV3>, restore?: (node: MissionNodeV3, source: MissionNodeV3) => MissionNodeV3 | "history" | undefined,
+) {
+  const orders = { ...doc.workerOrder }
+  const uncounted: string[] = []
+  const groups = new Map<string, Set<string>>()
+  const nodes = doc.nodes.map(node => {
+    const source = original ? original.get(node.key) : node
+    if (!source || !sameWorker(node, source) || orders[node.id] !== undefined || doc.workerExecution?.[node.id] !== undefined) return node
+    const task = restore ? restore(node, source) : node
+    // The last dispatch can still route reports without proving authority to cancel V3 work.
+    if (node.sessionID && (task || (node.status !== "pending" && lastDispatch?.get(node.sessionID) === node.id))) {
+      const group = groups.get(node.sessionID) ?? new Set<string>()
+      group.add(node.id)
+      groups.set(node.sessionID, group)
+    }
+    if (!task) return node
+    if (node.sessionID) orders[node.id] = { history: 0 }
+    if (task === "history") return node
+    if (doc.status !== "stopped" && !doc.runs.length) uncounted.push(task.id)
+    return ["pending", "ready", "running"].includes(task.status) ? { ...task, status: "cancelled" as const } : task
+  })
+  // A missing or rebound last dispatch cannot hand its worker back to a predecessor.
+  const execution = { ...doc.workerExecution }
+  for (const [sid, group] of groups) {
+    const id = lastDispatch?.get(sid)
+    if (id && group.has(id)) {
+      // Even a sole dispatch must outrank a later withdrawn preassignment.
+      execution[id] = 0
+    } else if (id || group.size > 1) {
+      for (const member of group) orders[member] = { history: 0, tied: true }
+    }
+  }
+  return { ...doc, nodes, ...(Object.keys(execution).length ? { workerExecution: execution } : {}),
+    ...(Object.keys(orders).length ? { workerOrder: orders } : {}),
+    ...(uncounted.length ? { uncountedPassTasks: uncounted } : {}) }
+}
+
+// A conversion that already honored retirements wrote an empty repair receipt
+// before its migration receipt. A later repair lists the documents it changed.
+type RetirementOrigin = (id: string) => "legacy" | "excluded" | "unknown"
+
+function retirementOrigin(migrated: Schema.Json | undefined, repaired: Schema.Json | undefined): RetirementOrigin {
+  const at = markerTime(migrated, "migratedAt")
+  if (at === undefined || !isObj(migrated) || !Array.isArray(migrated.missionIDs)) return () => "unknown"
+  const converted = new Set(migrated.missionIDs)
+  const ids = isObj(repaired) && repaired.launches === undefined && Array.isArray(repaired.missionIDs)
+    ? new Set(repaired.missionIDs) : undefined
+  const fixedAt = markerTime(repaired, "repairedAt")
+  return (id: string) => {
+    if (!converted.has(id)) return "unknown"
+    if (repaired === undefined || (ids?.has(id) && fixedAt !== undefined && fixedAt >= at)) return "legacy"
+    return ids?.size === 0 && fixedAt !== undefined && fixedAt <= at ? "excluded" : "unknown"
+  }
+}
+
+// The journal proves which result the old converter copied. Only the retained
+// suffix can be compared with storage, and V3 appends may have shifted it.
+function copiedResults(
+  fresh: MissionDocV3, doc: MissionDocV3, journal: readonly MissionReportV3[], migratedBefore: number, copiedRetirements: boolean,
+) {
+  const copies = new Map<string, MissionNodeV3>()
+  if (doc.id !== fresh.id || doc.projectID !== fresh.projectID || doc.projectCanonical !== fresh.projectCanonical
+    || !journal.some(r => r.late)) return copies
+  const latest = new Map<string, MissionReportV3>()
+  const ids = new Set<string>()
+  for (const report of journal) {
+    if (report.nodeKey) latest.set(report.nodeKey, report)
+    ids.add(report.id)
+  }
+  if (ids.size !== journal.length || new Set(doc.reports.map(r => r.id)).size !== doc.reports.length) return copies
+  const offset = doc.reports.length === MISSION_MAX_REPORTS ? fresh.reports.findIndex(r => r.id === doc.reports[0]?.id) : -1
+  const overlap = offset < 0 ? [] : fresh.reports.slice(offset)
+  const aligned = overlap.length > 0 && isDeepStrictEqual(doc.reports.slice(0, overlap.length), overlap)
+    && doc.reports.slice(overlap.length).every(r => r.createdAt >= migratedBefore && !ids.has(r.id))
+  const retained = aligned ? overlap : fresh.reports
+  const tasks = new Map(fresh.nodes.map(n => [n.key, n]))
+  for (const node of doc.nodes) {
+    const task = tasks.get(node.key)
+    if (node.kind !== "task" || node.summaryStatus !== undefined || !node.summary || !task || !sameWorker(node, task)) continue
+    if (task.status === "cancelled" && !copiedRetirements) continue
+    // A later metadata edit and a direct rewrite of the same text can be identical on disk.
+    const last = latest.get(node.key)
+    if (!last?.late || last.sessionID !== task.sessionID || last.summary !== node.summary
+      || last.createdAt > migratedBefore || last.createdAt !== node.updatedAt) continue
+    const history = retained.filter(r => r.nodeKey === node.key)
+    // A missing report is only explained by eviction when a full window still overlaps V2.
+    if (!history.length && !aligned) continue
+    const saved = doc.reports.filter(r => r.nodeKey === node.key)
+    if (!isDeepStrictEqual(saved.slice(0, history.length), history)
+      || saved.slice(history.length).some(r => ids.has(r.id) || !withReportTiming(r, node).late)) continue
+    copies.set(node.key, task)
+  }
+  return copies
+}
+
+// A newer pass owns its plan. Repair only the inherited text, keeping its current actor, state and timestamps.
+function repairCopiedSummaries(doc: MissionDocV3, copies: ReturnType<typeof copiedResults>) {
+  if (!copies.size) return
+  const nodes = doc.nodes.map(node => {
+    const task = copies.get(node.key)
+    if (!task || !node.summary || node.summary === task.summary) return node
+    return { ...node, summary: task.summary }
+  })
+  return nodes.some((n, i) => n !== doc.nodes[i]) ? { ...doc, nodes } : undefined
+}
+
+// Reclassifying the only matching report would synthesize another result under
+// the current actor. Keep the existing attribution when the unmarked text is ambiguous.
+function preserveAttribution(current: MissionDocV3, repaired: MissionDocV3, fresh: MissionDocV3, excludedRetirements: boolean) {
+  const reports = repaired.reports.map((report, i) => {
+    const old = current.reports[i]!
+    if (!report.late || old.late !== undefined || !report.nodeKey) return report
+    const node = repaired.nodes.find(n => n.key === report.nodeKey)
+    if (node?.kind !== "task" || node.summaryStatus !== undefined || !node.summary || node.summary !== report.summary
+      || withReportTiming(old, node).late) return report
+    const task = fresh.nodes.find(n => n.key === node.key)
+    if (task?.id !== node.id || task.createdAt !== node.createdAt || (excludedRetirements && task.status === "cancelled")) return report
+    const latest = repaired.reports.filter(r => r.nodeKey === node.key && !withReportTiming(r, node).late).at(-1)
+    if (latest && (latest.summary === node.summary || latest.createdAt > node.updatedAt)) return report
+    const { late: _, ...untimed } = report
+    return untimed
+  })
+  if (reports.every((r, i) => r === repaired.reports[i])) return repaired
+  const result = { ...repaired, reports }
+  return isDeepStrictEqual(result, current) ? undefined : result
+}
+
+// A revision could retire a task without stopping the Mission. The first repair
+// restored its status and dependencies, but left the late result on the node.
+function repairRetiredResults(
+  fresh: MissionDocV3, doc: MissionDocV3, migratedBefore: number, events: JsonObj[], copiedLateResult: (node: MissionNodeV3) => boolean,
+) {
+  if (doc.id !== fresh.id || doc.projectID !== fresh.projectID || doc.projectCanonical !== fresh.projectCanonical
+    || doc.sessionID !== fresh.sessionID) return
+  const retired = new Map(fresh.nodes.filter(n => n.kind === "task" && n.status === "cancelled").map(n => [n.key, n]))
+  if (!retired.size) return
+  let original: ReplayedJournal | undefined
+  const nodes = doc.nodes.map(node => {
+    const task = retired.get(node.key)
+    if (!task || node.status !== "cancelled" || node.updatedAt > migratedBefore || node.sessionID !== task.sessionID
+      || !node.summary || isDeepStrictEqual(task, node) || !copiedLateResult(node)) return node
+    original ??= replayJournalEvents(fresh.id, events, "before-retirement")
+    const old = original.nodes.get(node.key)
+    return old && isDeepStrictEqual(node, { ...old, status: "cancelled", blockedBy: task.blockedBy }) ? task : node
+  })
+  return nodes.some((n, i) => n !== doc.nodes[i]) ? { ...doc, nodes } : undefined
+}
+
+function repairStoppedPass(
+  fresh: MissionDocV3, doc: MissionDocV3, migratedBefore: number, events: JsonObj[], runs: readonly MissionRunV3[],
+  copiedLateResult: (node: MissionNodeV3) => boolean,
+) {
+  const samePass = fresh.status === "stopped" ? doc.status === "stopped" : doc.status === "idle" || doc.status === "paused"
+  if (!samePass || doc.pendingStopSessionIDs || doc.runs.some(run => run.status === "running")
+    || doc.id !== fresh.id || doc.projectID !== fresh.projectID || doc.projectCanonical !== fresh.projectCanonical
+    || doc.sessionID !== fresh.sessionID || !isDeepStrictEqual(runs, fresh.runs)) return
+  const byKey = new Map(fresh.nodes.map(n => [n.key, n]))
+  // Replay the original writer, including the dependencies released by a late completion.
+  const original = replayJournalEvents(fresh.id, events, "before-timing")
+  const previous = new Map(journalNodes(original).map(n => [n.key, n]))
+  const repaired = stopPass(doc, original.lastDispatch, byKey, (node, task) => {
+    if (node.updatedAt <= migratedBefore && isDeepStrictEqual(node, task)) return task
+    const old = previous.get(node.key)
+    if (!old) return
+    if (node.updatedAt > migratedBefore || !isDeepStrictEqual(node, old)) {
+      // V3 can reassign work without a new launch or a different session.
+      // Only a closed result or a superseded binding is still proven history.
+      if (!node.sessionID || node.status !== old.status || !isDeepStrictEqual(node.blockedBy, old.blockedBy)) return
+      const last = original.lastDispatch.get(node.sessionID)
+      if (node.status === "blocked" && last && last !== node.id) return "history"
+      return ["completed", "failed", "cancelled"].includes(node.status) ? "history" : undefined
+    }
+    // Readiness alone may have changed on a dependent without reports of its own.
+    if (["ready", "pending"].includes(task.status)) {
+      const history = fresh.reports.filter(r => r.nodeKey === task.key)
+      return isDeepStrictEqual(doc.reports.filter(r => r.nodeKey === task.key), history) ? task : undefined
+    }
+    return copiedLateResult(node) ? task : undefined
+  })
+  return isDeepStrictEqual(repaired, doc) ? undefined : repaired
+}
+
 /**
  * What an earlier converter dropped, taken from a fresh conversion of the same v2 records: missing profiles that fit
- * the current playbook, report artifacts, and the retirement and dependencies of task nodes nothing changed since
- * `migratedBefore` (dependencies only when they form no cycle with the current graph), and the running run of a
- * still-running v2 launch. Undefined when the document needs nothing.
+ * the current playbook, report artifacts and timing, and the retirement and dependencies of task nodes nothing changed since
+ * `migratedBefore` (dependencies only when they form no cycle with the current graph).
  */
 function repairMigratedDoc(current: MissionDocV3, fresh: MissionDocV3, migratedBefore: number): MissionDocV3 | undefined {
   const profiles = current.profiles ? undefined : fittingProfiles(fresh.profiles, current.template)
@@ -77,16 +288,9 @@ function repairMigratedDoc(current: MissionDocV3, fresh: MissionDocV3, migratedB
   }
   const nodes = withDeps.map(node =>
     untouchedV2(node)?.status === "cancelled" ? { ...node, status: "cancelled" as const } : node)
-  const freshRun = fresh.runs.at(-1)
-  const runs = current.status === "running" && current.runs.at(-1)?.status !== "running" && freshRun?.status === "running"
-    ? [...current.runs, freshRun].slice(-MISSION_MAX_RUNS) : current.runs
-  const freshReports = new Map(fresh.reports.map(r => [r.id, r]))
-  const reports = current.reports.map(r => {
-    const v2 = freshReports.get(r.id)
-    return v2?.artifact !== undefined && r.artifact === undefined ? { ...r, artifact: v2.artifact } : r
-  })
-  const repaired = { ...current, ...(profiles ? { profiles } : {}), nodes: recomputeNodeReadiness(nodes), reports, runs }
-  return JSON.stringify(repaired) === JSON.stringify(current) ? undefined : repaired
+  const doc = repairReports(current, fresh, false) ?? current
+  const repaired = { ...doc, ...(profiles ? { profiles } : {}), nodes: recomputeNodeReadiness(nodes) }
+  return isDeepStrictEqual(repaired, current) ? undefined : repaired
 }
 
 /** v2 profiles share the v3 shape; unreadable ones are dropped, leaving OpenCode's defaults. */
@@ -101,14 +305,6 @@ async function scanAll(storage: MissionStorageAdapter, prefix: string): Promise<
     after = page.next
   } while (after)
   return entries
-}
-
-function mapLegacyTaskStatus(status: unknown): MissionNodeStatus {
-  if (status === "completed" || status === "failed" || status === "ready") return status
-  if (status === "withdrawn") return "cancelled"
-  if (status === "dispatching" || status === "queued") return "running"
-  if (status === "blocked" || status === "needs-input") return "blocked"
-  return "pending"
 }
 
 function parseLegacyCondition(raw: unknown): MissionEventConditionV3 | undefined {
@@ -145,6 +341,22 @@ function legacyCalendarID(raw: unknown): string | undefined {
   return typeof raw === "string" && /^[A-Za-z0-9_-]{3,100}$/.test(raw) ? raw : undefined
 }
 
+function branchCheckpoints(conditions: readonly MissionEventConditionV3[], stored: unknown, directory: string, updatedAt: number) {
+  if (!Array.isArray(stored)) return []
+  return conditions.flatMap(condition => {
+    if (condition.kind !== "branch-commits" || condition.directory !== directory) return []
+    // v2 hashed sorted source fields; v3 keys follow the decoded condition's field order.
+    const key = stableToken(JSON.stringify({ directory, kind: condition.kind, ref: condition.ref }), 64)
+    const matches = stored.filter(item => isObj(item) && item.key === key)
+    const checkpoint = matches.length === 1 ? matches[0] : undefined
+    if (!isObj(checkpoint) || checkpoint.kind !== condition.kind || !isObj(checkpoint.value)
+      || typeof checkpoint.placementDigest !== "string" || !/^[a-f0-9]{64}$/.test(checkpoint.placementDigest)) return []
+    const oid = checkpoint.value.oid
+    if (typeof oid !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid)) return []
+    return [{ key: conditionKey(condition), kind: condition.kind, fingerprint: oid, updatedAt }]
+  })
+}
+
 /** The native Automation owns the recurring rule; a calendar's last launch is a one-time Mission. */
 function readLegacyCalendars(
   projectID: string,
@@ -152,6 +364,7 @@ function readLegacyCalendars(
   automations: readonly LegacyAutomation[],
   slots: ReadonlyMap<string, JsonObj>,
   tombstoned: ReadonlySet<string>,
+  timestamp: number,
 ) {
   const calendars = new Map<string, { directory: string; args: JsonObj; slot?: JsonObj; schedules: MissionScheduleV3[] }>()
   for (const { id, projectID: owner, sessionID, directory, name, trigger, tz, status, action } of automations) {
@@ -175,6 +388,7 @@ function readLegacyCalendars(
 
     const calendar = calendars.get(missionID) ?? { directory, args, ...(slot ? { slot } : {}), schedules: [] }
     if (calendar.schedules.length >= MISSION_MAX_SCHEDULES) continue
+    const checkpoints = branchCheckpoints(conditions, slot?.checkpoints, directory, timestamp)
     calendar.schedules.push({
       id: calendar.schedules.length ? `sch_${stableToken(id)}` : `cal:${calendarID}`,
       name: trimText(name, 80),
@@ -182,23 +396,26 @@ function readLegacyCalendars(
       enabled: status === "active",
       trigger: { ...trigger, tz: trigger.tz ?? tz },
       ...(conditions.length ? { conditions } : {}),
+      ...(checkpoints.length ? { checkpoints } : {}),
     })
     calendars.set(missionID, calendar)
   }
   return calendars
 }
 
-function extractSchedules(missionID: string, title: string, launch: unknown, enabled: boolean): MissionScheduleV3[] {
+/** An empty list means immediate; undefined means the launch policy cannot be represented. */
+function extractSchedules(missionID: string, title: string, launch: unknown, enabled: boolean, oneShotAt?: number): MissionScheduleV3[] | undefined {
   if (!isObj(launch)) return []
   const triggers: MissionTriggerV3[] = []
   const conditions: MissionEventConditionV3[] = []
   if (Array.isArray(launch.when)) {
+    if (launch.when.length === 1 && launch.when[0]?.kind === "now") return []
     for (const item of launch.when) {
-      if (!isObj(item)) return []
+      if (!isObj(item)) return undefined
       if (item.kind === "cron" && str(item.expression)) triggers.push({ type: "cron", cron: str(item.expression)!, tz: str(item.zone) ?? "UTC" })
       else {
         const condition = parseLegacyCondition(item)
-        if (!condition) return []
+        if (!condition) return undefined
         conditions.push(condition)
       }
     }
@@ -209,8 +426,13 @@ function extractSchedules(missionID: string, title: string, launch: unknown, ena
     else if (t.kind === "every" && num(t.intervalMs)) {
       const ms = Math.max(60_000, Math.floor(num(t.intervalMs)!))
       triggers.push({ type: "every", every: ms % 60_000 === 0 ? `${ms / 60_000} minutes` : `${ms} millis` })
-    } else if (t.kind === "at" && num(t.at)) {
-      triggers.push({ type: "at", at: new Date(num(t.at)!).toISOString(), ...(str(t.zone) ? { tz: str(t.zone) } : {}) })
+    } else if (t.kind === "at" || t.kind === "in") {
+      // Editing a delay re-anchors the slot. Only the stored instant survives that edit.
+      const at = t.kind === "in" ? oneShotAt : num(t.at)
+      if (at === undefined || at < 0) return undefined
+      const date = new Date(at)
+      if (!Number.isFinite(date.getTime())) return undefined
+      triggers.push({ type: "at", at: date.toISOString(), ...(str(t.zone) ? { tz: str(t.zone) } : {}) })
     } else if (t.kind === "multi" && Array.isArray(t.calendars)) {
       for (const cal of t.calendars) {
         if (isObj(cal) && str(cal.expression)) triggers.push({ type: "cron", cron: str(cal.expression)!, tz: str(cal.zone) ?? "UTC" })
@@ -218,9 +440,10 @@ function extractSchedules(missionID: string, title: string, launch: unknown, ena
     }
     if (launch.condition != null) {
       const condition = parseLegacyCondition(launch.condition)
-      if (!condition) return []
+      if (!condition) return undefined
       conditions.push(condition)
     }
+    if (!triggers.length && (t.kind !== "immediate" || conditions.length)) return undefined
   }
   return triggers.slice(0, MISSION_MAX_SCHEDULES).map((trigger, i) => ({
     id: `sch_${stableToken(`${missionID}\0${i}\0${JSON.stringify(trigger)}`, 16)}`,
@@ -254,11 +477,16 @@ interface ReplayedJournal {
   id: string; deleted: boolean; title?: string; objective?: string; notes?: string; template?: MissionTemplateId
   profiles?: MissionProfilesV3; reopenedAt?: number; sessionID?: string; preparedByMissionID?: string; status?: MissionStatus; runState?: string; summary?: string
   createdAt?: number; updatedAt?: number; nodes: Map<string, MissionNodeV3>; reports: MissionReportV3[]
+  lastDispatch: Map<string, string>
 }
 
-function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJournal {
+function journalNodes(journal?: ReplayedJournal) {
+  return recomputeNodeReadiness(breakBlockedByCycles(journal ? [...journal.nodes.values()].slice(0, MISSION_MAX_NODES) : []))
+}
+
+function replayJournalEvents(missionID: string, events: JsonObj[], historical?: "before-retirement" | "before-timing"): ReplayedJournal {
   events.sort((a, b) => (num(a.createdAt) ?? 0) - (num(b.createdAt) ?? 0) || String(a.id ?? "").localeCompare(String(b.id ?? "")))
-  const st: ReplayedJournal = { id: missionID, deleted: false, nodes: new Map(), reports: [] }
+  const st: ReplayedJournal = { id: missionID, deleted: false, nodes: new Map(), reports: [], lastDispatch: new Map() }
   const retired = new Set<string>()
   const upsertTask = (task: JsonObj, ts: number) => {
     const key = str(task.key)
@@ -287,6 +515,7 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
       if (str(evt.objective)) st.objective = str(evt.objective)
       if (evt.notesSpecified === true) st.notes = typeof evt.notes === "string" ? evt.notes : undefined
       if (Array.isArray(evt.addedTasks)) for (const t of evt.addedTasks) if (isObj(t)) upsertTask(t, ts)
+      if (historical === "before-retirement") continue
       for (const entry of Array.isArray(evt.retiredTasks) ? evt.retiredTasks : []) {
         const node = isObj(entry) && str(entry.taskKey) ? st.nodes.get(str(entry.taskKey)!) : undefined
         if (node) { retired.add(node.key); st.nodes.set(node.key, { ...node, status: "cancelled", updatedAt: ts }) }
@@ -303,12 +532,14 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
       const node = st.nodes.get(str(evt.taskKey)!)
       if (node?.kind === "task" && !retired.has(node.key)) {
         const sid = isObj(evt.actor) ? str(evt.actor.sessionID) : undefined
+        if (sid) st.lastDispatch.set(sid, node.id)
         st.nodes.set(node.key, { ...node, status: "running", ...(sid ? { sessionID: sid } : {}), updatedAt: ts })
       }
     } else if (type === "task.reported" && isObj(evt.report)) {
       const r = evt.report, taskKey = str(r.taskKey)
       const outcome = r.outcome === "completed" || r.outcome === "failed" || r.outcome === "blocked" ? r.outcome : "progress"
       const late = r.late === true || (taskKey ? retired.has(taskKey) : false)
+      const node = taskKey ? st.nodes.get(taskKey) : undefined
       st.reports.push({
         id: str(r.id) ?? `rpt_${stableToken(`${missionID}\0${ts}\0${st.reports.length}`, 16)}`,
         ...(taskKey ? { nodeKey: taskKey } : {}), sessionID: str(r.sessionId) ?? st.sessionID ?? "unknown",
@@ -317,16 +548,15 @@ function replayJournalEvents(missionID: string, events: JsonObj[]): ReplayedJour
         ...(r.artifact != null ? { artifact: r.artifact } : {}),
         next: Array.isArray(r.next) ? r.next.filter((x): x is string => typeof x === "string") : [],
         createdAt: num(r.createdAt) ?? ts,
-        ...(late ? { late: true } : {}),
+        ...(late || node?.kind === "task" ? { late } : {}),
       })
-      // A report arriving after its task's retirement stays in history; the task stays withdrawn.
-      const node = taskKey && !retired.has(taskKey) ? st.nodes.get(taskKey) : undefined
+      if (historical ? taskKey && retired.has(taskKey) : late) continue
       const reportSid = str(r.sessionId)
       const workerSid = reportSid && reportSid !== st.sessionID ? reportSid : undefined
       if (node?.kind === "task") {
         st.nodes.set(node.key, {
           ...node,
-          status: mapLegacyTaskStatus(outcome),
+          status: historical && outcome === "progress" ? "pending" : mapReportToNodeStatus(outcome),
           ...(workerSid && !node.sessionID ? { sessionID: workerSid } : {}),
           ...(str(r.summary) ? { summary: str(r.summary) } : {}),
           updatedAt: num(r.createdAt) ?? ts,
@@ -359,17 +589,17 @@ export async function migrateLegacyMissionsV2ToV3(
   const migratedKey = missionMigratedKey(token)
   const migrated = await storage.get(migratedKey)
   if (migrated !== undefined) {
-    // Documents converted before the converter kept profiles, retirements, dependencies and artifacts get them, once.
     const repairedKey = `${missionProjectPrefix(token)}_repaired_v2`
-    if ((await storage.get(repairedKey)) === undefined) {
-      const missionIDs = await repairMigratedMissions(storage, projectID, projectCanonical, now, listAutomations)
-      await storage.set(repairedKey, { version: MISSION_V3_VERSION, repairedAt: now(), missionIDs })
+    const repaired = await storage.get(repairedKey)
+    if (!isObj(repaired) || (counter(repaired.launches) ?? 0) < LAUNCH_REPAIR_VERSION) {
+      const missionIDs = await repairMigratedMissions(storage, projectID, projectCanonical, now, listAutomations, repaired)
+      await storage.set(repairedKey, { version: MISSION_V3_VERSION, repairedAt: now(), missionIDs, launches: LAUNCH_REPAIR_VERSION })
     }
     return { skipped: true, migrated: 0, skippedTombstones: 0, deduplicated: 0, missionIDs: [] }
   }
   const report = await convertLegacy(storage, projectID, projectID, projectCanonical, now, listAutomations)
   // This converter keeps what earlier ones dropped: nothing to repair.
-  await storage.set(`${missionProjectPrefix(token)}_repaired_v2`, { version: MISSION_V3_VERSION, repairedAt: now(), missionIDs: [] })
+  await storage.set(`${missionProjectPrefix(token)}_repaired_v2`, { version: MISSION_V3_VERSION, repairedAt: now(), missionIDs: [], launches: LAUNCH_REPAIR_VERSION })
   await storage.set(migratedKey, {
     version: MISSION_V3_VERSION, migratedAt: now(), count: report.missionIDs.length,
     skippedTombstones: report.skippedTombstones, deduplicated: report.deduplicated, missionIDs: report.missionIDs,
@@ -387,18 +617,33 @@ const markerTime = (marker: Schema.Json | undefined, field: string) => (isObj(ma
 async function repairMigratedMissions(
   storage: MissionStorageAdapter, projectID: string, projectCanonical: string, now: () => number,
   listAutomations?: () => Promise<readonly LegacyAutomation[]>,
+  previous?: Schema.Json,
 ): Promise<string[]> {
   const token = projectTokenFor(projectID, projectCanonical)
-  const ownMigratedAt = markerTime(await storage.get(missionMigratedKey(token)), "migratedAt")
-  const sources: Array<[string, number | undefined]> = [[projectID, ownMigratedAt]]
+  const own = await storage.get(missionMigratedKey(token))
+  const sources: Array<[string, number, RetirementOrigin]> = []
+  const ownAt = markerTime(own, "migratedAt")
+  if (ownAt !== undefined) {
+    const marker = previous ?? await storage.get(`${missionProjectPrefix(token)}_repaired_v2`)
+    sources.push([projectID, ownAt, retirementOrigin(own, marker)])
+  }
   if (projectID !== GLOBAL_PROJECT) {
-    const globalMigratedAt = markerTime(await storage.get(missionMigratedKey(projectTokenFor(GLOBAL_PROJECT, projectCanonical))), "migratedAt")
-    sources.push([GLOBAL_PROJECT, globalMigratedAt ?? markerTime(await storage.get(`${missionProjectPrefix(token)}_recovered_global`), "recoveredAt")])
+    const globalToken = projectTokenFor(GLOBAL_PROJECT, projectCanonical)
+    const global = await storage.get(missionMigratedKey(globalToken))
+    const before = markerTime(global, "migratedAt") ?? markerTime(await storage.get(`${missionProjectPrefix(token)}_recovered_global`), "recoveredAt")
+    if (before !== undefined) {
+      const marker = global === undefined ? undefined : await storage.get(`${missionProjectPrefix(globalToken)}_repaired_v2`)
+      sources.push([GLOBAL_PROJECT, before, retirementOrigin(global, marker)])
+    }
   }
   const repaired = new Set<string>()
-  for (const [legacyID, before] of sources) {
-    if (before === undefined) continue
-    const report = await convertLegacy(storage, legacyID, projectID, projectCanonical, now, listAutomations, before)
+  const prior = previous === undefined ? undefined : new Map<string, number>()
+  if (isObj(previous) && previous.launches === 2 && Array.isArray(previous.missionIDs)) {
+    const at = counter(previous.repairedAt)
+    if (at !== undefined) for (const id of previous.missionIDs) if (typeof id === "string") prior?.set(id, at)
+  }
+  for (const [legacyID, before, origin] of sources) {
+    const report = await convertLegacy(storage, legacyID, projectID, projectCanonical, now, listAutomations, before, prior, origin)
     report.missionIDs.forEach(id => repaired.add(id))
   }
   return [...repaired].sort()
@@ -457,6 +702,8 @@ async function convertLegacy(
   now: () => number,
   listAutomations?: () => Promise<readonly LegacyAutomation[]>,
   repairBefore?: number,
+  prior?: ReadonlyMap<string, number>,
+  origin?: RetirementOrigin,
 ): Promise<MigrationReport> {
   const token = projectTokenFor(projectID, projectCanonical)
   const legacyToken = projectTokenFor(legacyProjectID, projectCanonical)
@@ -516,7 +763,17 @@ async function convertLegacy(
     if (launched && str(launched.missionID)) calendarByMission.set(str(launched.missionID)!, entry.value)
     if (str(entry.value.coordinatorSessionID)) calendarBySession.set(str(entry.value.coordinatorSessionID)!, entry.value)
   }
-  const nativeCalendars = readLegacyCalendars(legacyProjectID, projectCanonical, automations, calendarSlots, tombstoned)
+  const timestamp = now()
+  const nativeCalendars = readLegacyCalendars(legacyProjectID, projectCanonical, automations, calendarSlots, tombstoned, timestamp)
+  // Once v3 takes over, only the slot and the converted calendar ID may remain.
+  if (repairBefore !== undefined) for (const [calendarID, slot] of calendarSlots) {
+    const id = isObj(slot.launched) && legacyCalendarID(slot.launched.missionID)
+    if (!id || nativeCalendars.has(id) || tombstoned.has(id)) continue
+    const stored = decodeMissionDocOption(await storage.get(missionDocKey(token, id)))
+    if (stored._tag === "Some" && stored.value.schedules.some(s => s.id === `cal:${calendarID}`)) {
+      nativeCalendars.set(id, { slot, directory: projectCanonical, args: {}, schedules: [...stored.value.schedules] })
+    }
+  }
 
   const goalByMission = new Map<string, MissionGoalStateV3>()
   for (const entry of goalEntries) {
@@ -530,8 +787,10 @@ async function convertLegacy(
     })
   }
 
+  const separateSlots = new Set<string>()
+  const stoppedPasses = new Set<string>()
+  const convertedCalendars = new Map<string, ConvertedCalendar>()
   const candidates: Array<{ doc: MissionDocV3; preparedByMissionID?: string; nativeCalendar: boolean; score: number }> = []
-  const timestamp = now()
   for (const id of new Set([...legacyDocs.keys(), ...replayed.keys(), ...nativeCalendars.keys()])) {
     if (tombstoned.has(id)) continue
     const rawDoc = legacyDocs.get(id), journal = replayed.get(id)
@@ -541,8 +800,10 @@ async function convertLegacy(
       ?? trimText(str(cfg?.objective) ?? journal?.objective ?? id, 80)
     const objective = str(calendar?.args.objective) ?? str(cfg?.objective) ?? journal?.objective ?? title
     const notes = str(calendar?.args.notes) ?? (typeof cfg?.notes === "string" ? cfg.notes : journal?.notes)
-    const profiles = toProfiles(calendar?.args.profiles) ?? toProfiles(cfg?.profiles) ?? journal?.profiles
+    const template = toTemplate(calendar?.args.template ?? cfg?.template ?? journal?.template)
+    const profiles = fittingProfiles(toProfiles(calendar?.args.profiles) ?? toProfiles(cfg?.profiles) ?? journal?.profiles, template)
     const oneTime = rawDoc && isObj(rawDoc.oneTime) ? rawDoc.oneTime : undefined
+    const admittedAt = isObj(oneTime?.firstPlay) ? counter(oneTime.firstPlay.admittedAt) : undefined
     // A pending passage is a running launch once admitted; before that it is only a reservation.
     const rawPending = rawDoc && isObj(rawDoc.pending) ? rawDoc.pending : undefined
     const pending = num(rawPending?.admittedAt) !== undefined ? rawPending : undefined
@@ -554,17 +815,39 @@ async function convertLegacy(
       ?? str(calendar?.args.coordinatorSessionID)
 
     const rawDocState = rawDoc ? str(rawDoc.state) : undefined
-    const schedulesEnabled = rawDocState !== "paused" && rawDocState !== "stopped" && rawDocState !== "finished"
+    const policy = isObj(cfg?.launch) ? cfg.launch : undefined
+    const ends = isObj(policy?.ends) ? policy.ends : undefined
+    const timing = isObj(policy?.timing) ? policy.timing.kind : undefined
+    const recurring = !calendar && (timing === "cron" || timing === "every" || timing === "multi")
+    const limit = timing === "in" || timing === "at" ? 1 : counter(ends?.maxLaunches)
+    const first = counter(rawDoc?.firstPlayedAt), duration = counter(ends?.afterMs)
+    const relative = first !== undefined && duration !== undefined ? counter(first + duration) : undefined
+    const end = [counter(rawDoc?.slotEndsAt), counter(ends?.at), relative]
+      .filter(value => value !== undefined).sort((a, b) => a - b)[0]
+    const unanchored = recurring && duration !== undefined && relative === undefined && counter(rawDoc?.slotEndsAt) === undefined
+    const exhausted = (end !== undefined && end <= timestamp)
+      || (limit !== undefined && (num(rawDoc?.launchedCount) ?? 0) >= limit)
+    const schedulesEnabled = rawDocState !== "stopped" && rawDocState !== "finished" && !exhausted && !unanchored
     const calendarPaused = calendar?.schedules.every(schedule => !schedule.enabled) ?? false
-    // The Mission owns a whole-calendar pause; resuming it re-enables all its rules.
-    const schedules = calendar
+    // A whole-calendar pause belongs to the Mission. Its rules stay enabled for resume.
+    const converted = calendar
       ? calendar.schedules.map(schedule => calendarPaused ? { ...schedule, enabled: true } : schedule)
-      : extractSchedules(id, title, cfg?.launch, schedulesEnabled)
+      : extractSchedules(id, title, policy, schedulesEnabled, num(rawDoc?.oneShotAt))
+    const schedules = converted ?? []
 
     const runs: MissionRunV3[] = []
+    let notStarted = 0
+    const appendCalendarRun = (at: number, outcome: unknown) => {
+      runs.push({
+        id: `run_${stableToken(`${id}\0cal\0${at}\0${runs.length}`, 16)}`, trigger: "schedule",
+        status: outcome === "completed" ? "completed" : outcome === "failed" ? "failed" : "stopped",
+        startedAt: at, endedAt: at,
+      })
+    }
     if (rawDoc && Array.isArray(rawDoc.history) && (!calendar || !Array.isArray(calSlot?.history))) {
       for (const h of rawDoc.history) {
         if (!isObj(h)) continue
+        if (h.admittedAt === null || h.reason === "not-started") notStarted++
         const o = str(h.outcome)
         runs.push({
           id: str(h.id) ?? `run_${stableToken(`${id}\0${runs.length}`, 16)}`, trigger: "schedule",
@@ -573,60 +856,82 @@ async function convertLegacy(
         })
       }
     } else if (calSlot && Array.isArray(calSlot.history)) {
-      for (const h of calSlot.history) {
-        if (!isObj(h)) continue
-        const at = num(h.at) ?? timestamp, o = str(h.outcome)
-        runs.push({
-          id: `run_${stableToken(`${id}\0cal\0${at}\0${runs.length}`, 16)}`, trigger: "schedule",
-          status: o === "completed" ? "completed" : o === "failed" ? "failed" : "stopped", startedAt: at, endedAt: at,
-        })
-      }
+      for (const h of calSlot.history) if (isObj(h)) appendCalendarRun(num(h.at) ?? timestamp, str(h.outcome))
     }
 
     let status: MissionStatus
+    let activePass = !!pending || (admittedAt !== undefined && converted?.length === 0)
     if (calendar) {
       const launch = isObj(calendar.slot?.launched) ? calendar.slot.launched : undefined
-      // A coordinator that reopened the launch after its recorded outcome is still running it.
+      // Stop after recovery supersedes both the reopening and the slot's cached failure.
       const reopened = journal?.reopenedAt !== undefined && journal.reopenedAt > (num(launch?.at) ?? 0)
-      const settled = !reopened && (str(launch?.outcome) || journal?.status === "completed" || journal?.status === "failed")
-      const activeLaunch = pending || (launch && launch.placeholder !== true && rawDocState === "running"
-        && journal?.runState !== "paused" && journal?.runState !== "stopped")
-      status = calendarPaused ? "paused" : activeLaunch && !settled ? "running" : "idle"
+      const finished = journal?.status === "completed" || journal?.status === "failed" ? journal.status : undefined
+      const settled = journal?.runState === "stopped" ? finished ?? "stopped"
+        : reopened ? undefined : str(launch?.outcome) ?? finished
+      const at = num(launch?.at)
+      // Manual Play can stop the prepared Mission before the calendar counts its first launch.
+      if (settled === "stopped" && (journal?.runState === "stopped"
+        || (launch?.missionID === id && launch.placeholder !== true))) stoppedPasses.add(id)
+      if (settled && at !== undefined && launch?.placeholder !== true && launch?.missionID === id
+        && !(Array.isArray(calSlot?.history) && calSlot.history.some(h => isObj(h) && h.missionID === id && h.at === at))) {
+        appendCalendarRun(at, settled)
+        separateSlots.add(id)
+      }
+      // The slot can be recorded before the one-time Mission's first Play was admitted.
+      const admitted = !oneTime || !("firstPlay" in oneTime) || admittedAt !== undefined
+      activePass = !settled && (!!pending || (!!launch && launch.placeholder !== true && admitted
+        && rawDocState === "running" && journal?.runState !== "paused" && journal?.runState !== "stopped"))
+      status = calendarPaused ? "paused" : activePass ? "running" : "idle"
+    } else if ((rawDoc?.blocked || unanchored) && schedules.length && rawDocState !== "stopped" && journal?.runState !== "stopped") {
+      status = "paused"
     } else if (journal?.status === "completed" || journal?.status === "failed") {
-      status = schedules.some(s => s.enabled) && journal.status === "completed" ? "idle" : journal.status
+      activePass = false
+      status = journal.status
+      if (schedules.some(s => s.enabled) && status === "completed") status = rawDocState === "paused" ? "paused" : "idle"
     } else if (journal?.runState === "stopped" || rawDocState === "stopped") status = "stopped"
     else if (journal?.runState === "paused" || rawDocState === "paused") status = "paused"
     // An admitted, unsettled launch is running, even once v2 marked its schedule finished for that last launch.
     else if (pending) status = "running"
-    else if (rawDocState === "finished") status = "completed"
-    else if (schedules.length > 0 && !pending) status = schedulesEnabled ? "idle" : "paused"
+    else if (rawDocState === "finished" || (exhausted && schedules.length)) status = "completed"
+    else if (!converted) status = "draft"
+    else if (schedules.length > 0) status = "idle"
     else status = journal?.status ?? (rawDocState === "running" ? "running" : "draft")
 
     const minCreated = Math.min(num(rawDoc?.createdAt) ?? Number.MAX_SAFE_INTEGER, journal?.createdAt ?? Number.MAX_SAFE_INTEGER)
     const createdAt = minCreated === Number.MAX_SAFE_INTEGER ? timestamp : minCreated
     const updatedAt = Math.max(createdAt, journal?.updatedAt ?? 0, num(rawDoc?.firstPlayedAt) ?? 0)
-    if (status === "running" && runs.at(-1)?.status !== "running") {
+    if (repairBefore !== undefined && !calendar && schedules.length && (rawDocState === "paused" || rawDocState === "running")) {
+      convertedCalendars.set(id, {
+        paused: rawDocState === "paused", delayed: timing === "in", history: runs.slice(-MISSION_MAX_RUNS), repairedAt: prior?.get(id),
+      })
+    }
+    if (status === "running" || (status === "paused" && activePass)) {
       // An active v2 launch or one-time Mission keeps its running pass, which then settles like any other.
-      const launchedAt = num(pending?.admittedAt) ?? (isObj(calSlot?.launched) ? num(calSlot.launched.at) : undefined)
+      const launchedAt = num(pending?.admittedAt) ?? (calendar && isObj(calSlot?.launched) ? num(calSlot.launched.at) : undefined)
       runs.push({
         id: `run_${stableToken(`${id}\0active`, 16)}`, trigger: calendar || pending ? "schedule" : "manual", status: "running",
-        startedAt: launchedAt ?? updatedAt,
+        startedAt: launchedAt ?? admittedAt ?? updatedAt,
       })
     }
     const goal = goalByMission.get(id)
     const safeTitle = trimText(title, MISSION_TITLE_MAX) || trimText(id, MISSION_TITLE_MAX)
     const safeObjective = trimText(objective, MISSION_OBJECTIVE_MAX) || safeTitle
-    const safeNodes = recomputeNodeReadiness(
-      breakBlockedByCycles(journal ? [...journal.nodes.values()].slice(0, MISSION_MAX_NODES) : []),
-    )
+    const safeNodes = journalNodes(journal)
+    // A native calendar owns its total; the underlying one-time document describes only its latest launch.
+    const slot = calendar?.slot ?? calendarByMission.get(id)
+    const launches = counter(slot ? slot.launches : rawDoc?.launchedCount) ?? 0
     const doc: MissionDocV3 = {
       version: MISSION_V3_VERSION, id, projectID, projectCanonical, parentID: null, rootID: id,
       title: safeTitle, objective: safeObjective, ...(notes ? { notes } : {}),
-      template: toTemplate(calendar?.args.template ?? cfg?.template ?? journal?.template),
+      template,
       ...(profiles ? { profiles } : {}),
       status, ...(sessionID ? { sessionID } : {}), autoReport: false,
-      ...(calendar ? { migrationCalendarDirectory: calendar.directory } : {}),
+      ...(calendar || (!sessionID && schedules.some(s => s.enabled))
+        ? { migrationCalendarDirectory: calendar?.directory ?? projectCanonical } : {}),
       nodes: safeNodes,
+      launches: Math.max(launches, runs.length - notStarted),
+      ...(recurring && limit !== undefined ? { launchLimit: limit } : {}),
+      ...(recurring && end !== undefined ? { launchEndsAt: end } : {}),
       schedules: schedules.slice(0, MISSION_MAX_SCHEDULES), runs: runs.slice(-MISSION_MAX_RUNS), reports: (journal?.reports ?? []).slice(-MISSION_MAX_REPORTS),
       ...(goal ? { goal } : {}), ...(journal?.summary ? { summary: journal.summary } : {}),
       revision: Math.max(1, Math.floor(num(rawDoc?.revision) ?? 1)), createdAt, updatedAt,
@@ -663,25 +968,20 @@ async function convertLegacy(
     const parentEndedBeforeChild =
       (parent.status === "completed" || parent.status === "failed" || parent.status === "stopped")
       && parent.updatedAt <= current.createdAt
-    if (parentEndedBeforeChild) continue
+    if (parentEndedBeforeChild || parent.nodes.length >= MISSION_MAX_NODES) continue
     const child: MissionDocV3 = { ...current, parentID: pId, rootID: parent.rootID, autoReport: true }
     byId.set(child.id, child)
-    if (
-      parent.nodes.length < MISSION_MAX_NODES &&
-      !parent.nodes.some(n => n.kind === "mission" && n.childMissionID === child.id)
-    ) {
-      const nodeStatus: MissionNodeStatus = child.status === "completed" ? "completed"
-        : child.status === "failed" ? "failed" : child.status === "running" ? "running" : "pending"
-      byId.set(parent.id, {
-        ...parent,
-        nodes: [...parent.nodes, {
-          id: `nod_${stableToken(`${parent.id}\0${child.id}`, 16)}`, key: `sub_${stableToken(child.id, 10)}`,
-          kind: "mission", title: child.title, brief: trimText(child.objective, 240), status: nodeStatus,
-          blockedBy: [], childMissionID: child.id, ...(child.sessionID ? { sessionID: child.sessionID } : {}),
-          createdAt: child.createdAt, updatedAt: child.updatedAt,
-        }],
-      })
-    }
+    const nodeStatus: MissionNodeStatus = child.status === "completed" ? "completed"
+      : child.status === "failed" ? "failed" : child.status === "running" ? "running" : "pending"
+    byId.set(parent.id, {
+      ...parent,
+      nodes: [...parent.nodes, {
+        id: `nod_${stableToken(`${parent.id}\0${child.id}`, 16)}`, key: `sub_${stableToken(child.id, 10)}`,
+        kind: "mission", title: child.title, brief: trimText(child.objective, 240), status: nodeStatus,
+        blockedBy: [], childMissionID: child.id, ...(child.sessionID ? { sessionID: child.sessionID } : {}),
+        createdAt: child.createdAt, updatedAt: child.updatedAt,
+      }],
+    })
   }
 
   const resolveRoot = (id: string): string => {
@@ -706,18 +1006,38 @@ async function convertLegacy(
     })
     const key = missionDocKey(token, fixed.id)
     const stored = await storage.get(key)
+    const stopped = fixed.status === "stopped" || stoppedPasses.has(fixed.id)
     if (repairBefore !== undefined) {
       const existing = stored === undefined ? undefined : decodeMissionDocOption(stored)
-      if (existing?._tag === "Some" && repairMigratedDoc(existing.value, fixed, repairBefore)) {
-        // Through the store's project lock, against the latest document, so a concurrent edit is not lost.
-        await new MissionStoreV3(storage, projectID, projectCanonical)
-          .update(fixed.id, undefined, latest => repairMigratedDoc(latest, fixed, repairBefore) ?? latest)
-        writtenIDs.push(fixed.id)
+      if (existing?._tag !== "Some") continue
+      const current = existing.value
+      const launch = repairLaunches(current, fixed, repairBefore, separateSlots.has(fixed.id), convertedCalendars.get(fixed.id))
+      // The launch upgrade already reads the journal. Keep earlier document repairs settled.
+      const restored = prior ? repairReports(current, fixed, true) : repairMigratedDoc(current, fixed, repairBefore)
+      const events = eventsByMission.get(fixed.id) ?? []
+      const retirement = origin?.(fixed.id)
+      const copies = copiedResults(fixed, restored ?? current, replayed.get(fixed.id)?.reports ?? [], repairBefore, retirement === "legacy")
+      const copiedLateResult = (node: MissionNodeV3) => copies.has(node.key)
+      const retired = repairRetiredResults(fixed, restored ?? current, repairBefore, events, copiedLateResult) ?? restored
+      const pass = stopped
+        ? repairStoppedPass(fixed, retired ?? current, repairBefore, events, launch?.runs ?? current.runs, copiedLateResult)
+        : undefined
+      const candidate = repairCopiedSummaries(pass ?? retired ?? current, copies) ?? pass ?? retired
+      const repair = candidate && preserveAttribution(current, candidate, fixed, retirement === "excluded")
+      if (!launch && !repair) continue
+      // Restored receipts are already in the historical total. Bypass the store's append increment for this write.
+      const source: MissionStorageAdapter = !launch ? storage : {
+        ...storage,
+        get: k => storage.get(k),
+        set: (k, value) => storage.set(k, k === key && isObj(value) ? { ...value, launches: launch.launches } as Schema.Json : value),
       }
+      await new MissionStoreV3(source, projectID, projectCanonical, now)
+        .update(fixed.id, current.revision, latest => ({ ...(repair ?? latest), ...launch }))
+      writtenIDs.push(fixed.id)
       continue
     }
     if (stored !== undefined) continue
-    const validated = decodeMissionDocOption(fixed)
+    const validated = decodeMissionDocOption(stopped ? stopPass(fixed, replayed.get(fixed.id)?.lastDispatch) : fixed)
     if (validated._tag === "Some") {
       try {
         validateMissionDocInvariants(validated.value)

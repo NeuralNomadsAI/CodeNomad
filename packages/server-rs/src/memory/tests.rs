@@ -13,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod diagnosis;
 mod perf;
 mod replays;
 

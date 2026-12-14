@@ -296,7 +296,7 @@ pub(super) fn mission_row_state<'a>(
                 }
             }
             Status::Completed => {
-                if ui.seen_completed.contains(&item.id) {
+                if ui.seen_completed.get(&item.id) == Some(&item.finish_sequence) {
                     MissionMark::Idle
                 } else {
                     MissionMark::Done

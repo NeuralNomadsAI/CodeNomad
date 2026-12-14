@@ -2,8 +2,8 @@
 //! `parseDocument(…, { uniqueKeys: true })`), for the values an entry header can hold:
 //! single-line strings at the root mapping's value position.
 //!
-//! Encoding is exact (`stringifyString`, `plainString`, `quotedString`,
-//! `foldFlowLines`, with lengths in UTF-16 units as in JS). Decoding accepts block
+//! Encoding follows `stringifyString`, `plainString`, `quotedString` and `foldFlowLines`
+//! in UTF-16 units, keeping surrogate pairs intact at line breaks. Decoding accepts block
 //! mappings of `key: scalar` lines (plain, single- or double-quoted, folded over
 //! indented continuation lines), full-line and trailing comments and blank lines.
 //! Other YAML spellings (flow collections, block scalars, tags, anchors, explicit
@@ -101,7 +101,11 @@ fn fold(text: &[u16], indent: &str, quoted: bool, indent_at_start: usize) -> Vec
                         i += 1;
                         ch = at(i);
                     }
-                    let j = if i > esc_end + 1 { i - 2 } else { esc_start - 1 };
+                    let mut j = if i > esc_end + 1 { i - 2 } else { esc_start - 1 };
+                    // The escaped break goes after j. Keep a high surrogate with its low surrogate.
+                    if matches!(at(j), Some(0xd800..=0xdbff)) {
+                        j -= 1;
+                    }
                     if escaped.contains(&j) || j < 1 {
                         return text.to_vec();
                     }
@@ -423,7 +427,10 @@ pub fn decode_header(text: &str) -> Result<Vec<(String, String)>> {
             return Err(malformed());
         }
         let mut stop = index + 1;
-        while stop < lines.len() && lines[stop].starts_with([' ', '\t']) && !lines[stop].trim().is_empty() {
+        while stop < lines.len()
+            && lines[stop].starts_with([' ', '\t'])
+            && !lines[stop].trim_start_matches([' ', '\t']).is_empty()
+        {
             stop += 1;
         }
         let first = after;

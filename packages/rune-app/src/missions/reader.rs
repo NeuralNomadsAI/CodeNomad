@@ -20,7 +20,7 @@ use self::reports::{
 use super::detail::{CancelToken, Snapshot};
 use crate::platform::{self, reads::Reads};
 use codenomad_client::{
-    Receiver, Sender, Wake,
+    Receiver, Wake,
     backend::Backend,
     bounded,
     missions::{BodyDescriptor, ContentSelector, PlaybookDetails, TaskMode, TaskStatus, Template},
@@ -51,6 +51,7 @@ impl ReaderTarget {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Reader {
     target: Option<ReaderTarget>,
     cache: BodyCache,
@@ -66,36 +67,8 @@ pub(crate) struct Reader {
     navigation_epoch: u64,
     playbooks: Option<PlaybookDetails>,
     playbook_failed: bool,
-    playbook_flight: Option<CancelToken>,
-    playbook_out: Sender<Result<PlaybookDetails, ()>>,
-    playbook_in: Receiver<Result<PlaybookDetails, ()>>,
+    playbook_flight: Option<(CancelToken, Receiver<Option<PlaybookDetails>>)>,
     coordinator_goal: coordinator_goal::CoordinatorGoal,
-}
-
-impl Default for Reader {
-    fn default() -> Self {
-        let (playbook_out, playbook_in) = bounded(4);
-        Self {
-            target: None,
-            cache: BodyCache::default(),
-            pages: HashMap::new(),
-            disclosures: HashSet::new(),
-            pending_copy: None,
-            ready_copy: None,
-            return_focus: None,
-            pending_lookup: None,
-            lookup_missing: None,
-            lookup_failed: None,
-            focus_close_pending: false,
-            navigation_epoch: 0,
-            playbooks: None,
-            playbook_failed: false,
-            playbook_flight: None,
-            playbook_out,
-            playbook_in,
-            coordinator_goal: coordinator_goal::CoordinatorGoal::default(),
-        }
-    }
 }
 
 impl Reader {
@@ -223,6 +196,7 @@ impl Reader {
     }
 
     pub(crate) fn open_overview(&mut self, mission_id: String) {
+        self.playbook_flight = None;
         let next = ReaderTarget::Overview { mission_id };
         self.cancel_pending_lookup();
         if self.target.as_ref() != Some(&next) {
@@ -237,6 +211,7 @@ impl Reader {
     }
 
     pub(crate) fn open_task(&mut self, mission_id: String, task_id: String, task_key: String) {
+        self.playbook_flight = None;
         let next = ReaderTarget::Task {
             mission_id,
             task_id,
@@ -261,7 +236,7 @@ impl Reader {
             task_key,
         }) = &mut self.target
             && mid == mission_id
-            && (task_id == id || task_key == key)
+            && (task_id == id || (task_id.is_empty() && task_key == key))
         {
             if task_id != id {
                 *task_id = id.to_owned();
@@ -277,6 +252,7 @@ impl Reader {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         }
         self.cache.cancel_all_flights();
+        self.playbook_flight = None;
         self.target = None;
         self.pages.clear();
         self.disclosures.clear();
@@ -291,6 +267,7 @@ impl Reader {
     }
 
     pub(crate) fn suspend(&mut self) {
+        self.playbook_flight = None;
         self.cache.suspend();
         self.coordinator_goal.suspend();
         self.pending_copy = None;
@@ -328,9 +305,7 @@ impl Reader {
         self.cache.invalidate_all();
         self.lookup_missing = None;
         self.lookup_failed = None;
-        if let Some(cancel) = self.playbook_flight.take() {
-            cancel.cancel();
-        }
+        self.playbook_flight = None;
         self.playbook_failed = false;
         self.coordinator_goal.invalidate();
     }
@@ -462,17 +437,14 @@ impl Reader {
         wake: &Wake,
     ) -> bool {
         let mut changed = false;
-        while let Ok(result) = self.playbook_in.try_recv() {
+        if let Some(result) = self
+            .playbook_flight
+            .as_ref()
+            .and_then(|(_, inbox)| inbox.try_recv().ok())
+        {
             self.playbook_flight = None;
-            match result {
-                Ok(details) => {
-                    self.playbooks = Some(details);
-                    self.playbook_failed = false;
-                }
-                Err(()) => {
-                    self.playbook_failed = true;
-                }
-            }
+            self.playbook_failed = result.is_none();
+            self.playbooks = result;
             changed = true;
         }
         if matches!(self.target, Some(ReaderTarget::Playbook { .. }))
@@ -481,22 +453,17 @@ impl Reader {
             && self.playbook_flight.is_none()
         {
             let (cancel, signal) = CancelToken::new();
-            self.playbook_flight = Some(cancel);
+            let (out, inbox) = bounded(1);
+            self.playbook_flight = Some((cancel, inbox));
             let backend = backend.clone();
-            let out = self.playbook_out.clone();
             let wake = wake.clone();
             platform::spawn(async move {
                 let res = signal
-                    .run(async {
-                        backend
-                            .mission_playbooks(TaskMode::Native)
-                            .await
-                            .map_err(|_| ())
-                    })
+                    .run(backend.mission_playbooks(TaskMode::Native))
                     .await;
                 if let Some(res) = res
                     && !signal.is_cancelled()
-                    && out.send(res).await.is_ok()
+                    && out.send(res.ok()).await.is_ok()
                 {
                     wake();
                 }

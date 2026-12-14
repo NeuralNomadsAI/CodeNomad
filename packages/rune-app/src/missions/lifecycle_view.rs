@@ -36,7 +36,7 @@ pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: 
         header,
         LifecycleAction::Pause,
         false,
-        panel.observation.working(),
+        panel.paused_mission_working(),
     );
     let unresolved = owner.unresolved(&source, header);
     let busy = owner.busy(&source);
@@ -74,7 +74,8 @@ pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: 
         } else if header.root.status == Status::Active
             && header.root.run_state != Some(RunState::Stopped)
         {
-            let disabled = !ready || !owner.idle(&source, header) || form_open;
+            let disabled =
+                !ready || !owner.idle(&source, header) || form_open || header.root.stop_pending;
             let (action, graceful, label, glyph, kind) = match header.root.run_state {
                 Some(RunState::Prepared) => (
                     LifecycleAction::Start,

@@ -117,13 +117,11 @@ impl CoordinatorChoice {
                 if self.cursor.is_none() {
                     self.rows.clear();
                 }
-                for row in page.rows {
-                    if !row.id.starts_with("ses_cn_goal_")
-                        && !self.rows.iter().any(|existing| existing.id == row.id)
-                    {
-                        self.rows.push(row);
-                    }
-                }
+                let mut seen: std::collections::HashSet<_> =
+                    self.rows.iter().map(|row| row.id.clone()).collect();
+                self.rows.extend(page.rows.into_iter().filter(|row| {
+                    !row.id.starts_with("ses_cn_goal_") && seen.insert(row.id.clone())
+                }));
                 self.cursor = page.next.filter(|next| Some(next) != self.cursor.as_ref());
                 self.project = Some(project);
             }

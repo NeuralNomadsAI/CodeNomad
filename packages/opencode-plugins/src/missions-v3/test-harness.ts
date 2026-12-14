@@ -4,6 +4,8 @@ import type { Goal } from "@opencode/schema/goal"
 import { type DateTime, Deferred, Effect, Exit, Queue, Schema, Scope, Stream } from "effect"
 import { missionsV3Plugin } from "./plugin"
 import { CODENOMAD_MISSIONS_V3_RPC_ID } from "./rpc"
+import { MissionRuntimeV3 } from "./runtime"
+import { MissionStoreV3 } from "./store"
 
 export interface MockToolEntry {
   readonly id: string
@@ -13,6 +15,9 @@ export interface MockToolEntry {
 /** The `Session.Info` fields the runtime reads; `time.busy`/`time.idle` are `DateTime.Utc` as in OpenCode. */
 export interface MockSession {
   id: string; title: string; parentID?: string; projectID?: string
+  location?: { directory: string }
+  outcome?: "succeeded" | "failed" | "interrupted"
+  metadata?: Record<string, unknown>
   agent?: string; model?: { providerID: string; id: string; variant?: string }
   time?: { busy?: DateTime.Utc; idle?: DateTime.Utc }
 }
@@ -34,8 +39,12 @@ export interface MockHarness {
   readonly contextHooks: Array<(event: { sessionID: string; system: Array<{ type: "text"; text: string }>; tools?: Record<string, unknown> }) => Effect.Effect<void, unknown>>
   readonly idleHooks: Array<(event: { sessionID: string; background: ReadonlyArray<unknown> }) => Effect.Effect<void, unknown>>
   emitGoalChanged(sessionID: string, goal: Goal.State | null): Promise<void>
-  emitSessionEvent(type: string, data: unknown): Promise<void>
-  callTool(name: string, input: Record<string, unknown>, sessionID: string): Promise<any>
+  emitSessionEvent(type: string, data: { sessionID: string; [key: string]: unknown }, directory?: string): Promise<void>
+  emitSessionIdle(sessionID: string, outcome?: NonNullable<MockSession["outcome"]>): Promise<void>
+  emitUserInterrupt(sessionID: string): Promise<void>
+  emitToolSuccess(sessionID: string): Promise<void>
+  emitSessionDeleted(sessionID: string): Promise<void>
+  callTool(name: string, input: Record<string, unknown>, sessionID: string, automationID?: string): Promise<any>
   callRpc(method: string, input?: Record<string, unknown>): Promise<any>
   dispose(): Promise<void>
 }
@@ -51,7 +60,10 @@ export interface MockHarnessOptions {
   readonly failSynthetic?: () => boolean | "hang"
   readonly failAutomation?: boolean
   readonly sessions?: Map<string, MockSession>
+  readonly deliveredMessageID?: string
   readonly failGoalRead?: (sessionID: string) => boolean | "hang"
+  readonly beforeGoalRead?: (sessionID: string) => Promise<void>
+  readonly beforeGoalEvent?: (goal: Goal.State | null) => Promise<void>
   readonly failStorageGet?: (key: string) => boolean
   readonly failStorageSet?: (key: string) => boolean
   readonly failStorageScan?: () => boolean
@@ -84,10 +96,13 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
   const contextHooks: MockHarness["contextHooks"] = []
   const idleHooks: MockHarness["idleHooks"] = []
   const goalEventQueue = await Effect.runPromise(Queue.unbounded<{ data: { sessionID: string; goal: Goal.State | null } }>())
-  const events = await Effect.runPromise(Queue.unbounded<unknown>())
+  const idleEvents = await Effect.runPromise(Queue.unbounded<{ type: string; created: number; data: { sessionID: string; reason?: string }; location?: { directory: string } }>())
 
   const ctx = {
-    event: { subscribe: () => Stream.fromQueue(events) },
+    event: {
+      subscribe: ({ types }: { types?: string[] } = {}) =>
+        Stream.fromQueue(idleEvents).pipe(Stream.filter(event => !types || types.includes(event.type))),
+    },
     location: {
       directory: "/repo/demo",
       project: { id: "prj_demo", canonical: "/repo/demo" },
@@ -124,17 +139,20 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
         }),
     },
     session: {
+      context: () => Effect.succeed(options.deliveredMessageID ? [{ type: "user", id: options.deliveredMessageID }] : []),
       synthetic: (input: {sessionID: string; text: string}) =>
         Effect.suspend(() => {
           const mode = options.failSynthetic?.()
           if (mode === "hang") return Effect.never
           return mode ? Effect.fail(new Error("synthetic refused")) : Effect.sync(() => { prompts.push(input) })
         }),
-      create: (input?: { title?: string; parentID?: string; agent?: string; model?: MockSession["model"] }) =>
+      create: (input?: Partial<MockSession>) =>
         Effect.sync(() => {
           const id = `ses_mock_${++seq}`
           const info: MockSession = {
             id, title: input?.title ?? id, parentID: input?.parentID, projectID: "prj_demo", time: {},
+            ...(input?.location ? { location: input.location } : {}),
+            ...(input?.metadata ? { metadata: input.metadata } : {}),
             ...(input?.agent ? { agent: input.agent } : {}), ...(input?.model ? { model: input.model } : {}),
           }
           sessions.set(id, info)
@@ -175,7 +193,7 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
                 if (input.name === "goal" && !options.deferGoalCommand) {
                   const existing = goals.get(input.sessionID)
                   if (input.text === "pause" && existing) {
-                    goals.set(input.sessionID, { ...existing, status: "paused", updatedAt: getNow() })
+                    goals.set(input.sessionID, { ...existing, status: "paused", reason: "Paused by the user", updatedAt: getNow() })
                   } else if (input.text === "resume" && existing) {
                     goals.set(input.sessionID, { ...existing, status: "active", reason: undefined, updatedAt: getNow() })
                   } else if (input.text === "clear") {
@@ -253,14 +271,20 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
       (definition: { id: string }) => {
         if (definition.id === "opencode.goal") {
           return {
-            get: ({ sessionID }: { sessionID: string }) =>
-              Effect.suspend(() => {
+            get: ({ sessionID }: { sessionID: string }) => {
+              const read = Effect.suspend(() => {
                 const mode = options.failGoalRead?.(sessionID)
                 if (mode === "hang") return Effect.never
                 return mode ? Effect.fail(new Error("rpc.unavailable")) : Effect.sync(() => goals.get(sessionID) ?? null)
-              }),
+              })
+              return options.beforeGoalRead ? Effect.promise(() => options.beforeGoalRead!(sessionID)).pipe(Effect.andThen(read)) : read
+            },
             events: {
-              subscribe: () => Stream.fromQueue(goalEventQueue),
+              subscribe: () => {
+                const events = Stream.fromQueue(goalEventQueue)
+                const before = options.beforeGoalEvent
+                return before ? events.pipe(Stream.tap(event => Effect.promise(() => before(event.data.goal)))) : events
+              },
             },
           }
         }
@@ -325,21 +349,36 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
     sessions,
     contextHooks,
     idleHooks,
-    async emitSessionEvent(type, data) {
-      await Effect.runPromise(Queue.offer(events, { type, data, created: getNow() }))
+    async emitSessionEvent(type, data, directory) {
+      await Effect.runPromise(Queue.offer(idleEvents, { type, data, created: getNow(), location: directory ? { directory } : undefined }))
+    },
+    async emitSessionIdle(sessionID, outcome = "succeeded") {
+      await Effect.runPromise(Queue.offer(idleEvents, { type: `session.execution.${outcome}`, created: getNow(), data: { sessionID } }))
+    },
+    async emitUserInterrupt(sessionID) {
+      await Effect.runPromise(Queue.offer(idleEvents, {
+        type: "session.execution.interrupted", created: getNow(), data: { sessionID, reason: "user" },
+      }))
+    },
+    async emitToolSuccess(sessionID) {
+      await Effect.runPromise(Queue.offer(idleEvents, { type: "session.tool.success", created: getNow(), data: { sessionID } }))
+    },
+    async emitSessionDeleted(sessionID) {
+      await Effect.runPromise(Queue.offer(idleEvents, { type: "session.deleted", created: getNow(), data: { sessionID } }))
     },
     async emitGoalChanged(sessionID, goal) {
       goals.set(sessionID, goal)
       await Effect.runPromise(Queue.offer(goalEventQueue, { data: { sessionID, goal } }))
       await new Promise(resolve => setTimeout(resolve, 25))
     },
-    async callTool(name, input, sessionID) {
+    async callTool(name, input, sessionID, automationID) {
       const entry = tools.get(name)
       if (!entry) throw new Error(`Tool not registered: ${name}`)
       const decoded = Schema.decodeUnknownSync(entry.tool.input)(input)
       const res = await Effect.runPromise(
         entry.tool.execute(decoded, {
           sessionID,
+          ...(automationID && { codemode: true, automation: { id: automationID } }),
           agent: "build",
           messageID: `msg_${++seq}`,
           id: `call_${++seq}`,
@@ -361,6 +400,35 @@ export async function createMockPluginHarness(options: MockHarnessOptions = {}):
       await Effect.runPromise(Scope.close(scope, Exit.void))
     },
   }
+}
+
+export function harnessStore(h: MockHarness, mission: { projectID: string; projectCanonical: string }) {
+  const kv = h.ctx.storage
+  return new MissionStoreV3({
+    get: key => Effect.runPromise(kv.get(key)), set: (key, value) => Effect.runPromise(kv.set(key, value)),
+    remove: key => Effect.runPromise(kv.remove(key)), scan: input => Effect.runPromise(kv.scan(input)),
+  }, mission.projectID, mission.projectCanonical)
+}
+
+/** Lose the native registration, then fail its recovery. The calendar is
+ * suspended independently of its children, unlike a user tree pause. */
+export async function suspendCalendar(h: MockHarness, missionID: string) {
+  const { mission } = await h.callRpc("document", { missionID })
+  const api = h.ctx.experimental.automation
+  const { create } = api
+  const store = harnessStore(h, mission)
+  for (const rule of mission.schedules) h.automations.delete(rule.automationID)
+  Object.assign(api, { create: () => Effect.fail(new Error("registration refused")) })
+  try {
+    await new MissionRuntimeV3(h.ctx, store).reconcileStartup({ missionIDs: [missionID] })
+    assert.equal((await store.get(missionID))?.status, "paused")
+  } finally { Object.assign(api, { create }) }
+}
+
+/** Capture the arguments before a one-shot is removed or its coordinator moves. */
+export function tickArgs(h: MockHarness, automationID: string) {
+  const action = h.automations.get(automationID)?.action as { args: Record<string, unknown> }
+  return action.args
 }
 
 export async function waitUntil(predicate: () => boolean, timeoutMs = 2000): Promise<void> {

@@ -232,6 +232,31 @@ test("awaited prompt hook resolves each native child's own context, removes only
   assert.equal(f.hookDisposed(), 1)
 })
 
+for (const stage of ["put", "remove", "cleanup after a failed put"] as const) {
+  test(`a retired presence cannot change its successor's memory instructions: ${stage}`, async t => {
+    const f = await fixture(t)
+    let reached!: () => void, release!: () => void
+    const started = new Promise<void>(resolve => { reached = resolve })
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const hang = async () => { reached(); await gate }
+    if (stage === "cleanup after a failed put") {
+      f.beforeInstruction(async () => { await hang(); throw new Error("uncertain put") })
+    } else {
+      if (stage === "remove") f.setContext({ supported: true, value: null })
+      f.beforeContext(hang)
+    }
+    const pending = f.prompt("ses_child")
+    try {
+      await Promise.race([started, pending.then(() => assert.fail("request never started"))])
+      await f.cleanup()
+      assert.equal(f.hookDisposed(), 1)
+    } finally { release() }
+    await pending
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.equal(f.instructions.length, stage === "cleanup after a failed put" ? 1 : 0, "the request outlived its presence")
+  })
+}
+
 test("native prompt hooks tolerate failed memory puts and removals without replaying a put", async t => {
   const f = await fixture(t)
   const warn = t.mock.method(console, "warn", () => {})

@@ -143,7 +143,7 @@ pub(crate) struct Panel {
     pub(super) one_time: super::one_time::OneTimeController,
     pub(super) briefs: super::briefs::Briefs,
     pub(super) expanded_missions: HashSet<String>,
-    pub(super) seen_completed: HashSet<String>,
+    pub(super) seen_completed: HashMap<String, Option<u64>>,
     initial_rows: Option<HashSet<String>>,
     pub(super) task_seen: super::TaskSeen,
     task_seen_changes: Vec<Acknowledgement>,
@@ -223,7 +223,7 @@ impl Panel {
             one_time: super::one_time::OneTimeController::default(),
             briefs: Default::default(),
             expanded_missions: HashSet::new(),
-            seen_completed: HashSet::new(),
+            seen_completed: HashMap::new(),
             initial_rows: Some(HashSet::new()),
             task_seen: super::TaskSeen::default(),
             task_seen_changes: Vec::new(),
@@ -261,8 +261,14 @@ impl Panel {
         (self.navigation_epoch, self.reader.navigation_epoch())
     }
 
-    fn mark_panel_flights(&self, include_detail: bool, include_control: bool, include_probe: bool) {
+    fn mark_panel_flights(
+        &mut self,
+        include_detail: bool,
+        include_control: bool,
+        include_probe: bool,
+    ) {
         if include_detail {
+            self.cached_session_activity.clear();
             self.detail.mark_cancel();
             self.observation.mark_cancel();
             self.reader.mark_cancel_goal();
@@ -310,7 +316,7 @@ impl Panel {
         self.one_time.reset_for_rebind();
         self.briefs.close();
         if self.visible || self.reader.is_open() {
-            self.refresh();
+            self.resume_visible_reads();
         }
         (self.wake)();
     }
@@ -475,20 +481,25 @@ impl Panel {
         self.reader.take_focus_close()
     }
 
-    pub(crate) fn show(&mut self, show: bool) {
-        if self.visible == show {
-            return;
-        }
-        self.visible = show;
-        if show {
-            self.selected_task_lookup_failed = None;
-            self.refresh();
+    fn resume_visible_reads(&mut self) {
+        self.refresh();
+        if self.visible {
             self.one_time.resume_reads(
                 &self.backend,
                 &self.reads,
                 &self.wake,
                 self.project.as_deref(),
             );
+        }
+    }
+
+    pub(crate) fn show(&mut self, show: bool) {
+        if self.visible == show {
+            return;
+        }
+        self.visible = show;
+        if show {
+            self.resume_visible_reads();
         } else {
             self.pending_conversation = None;
             self.overflow_menu_open = false;

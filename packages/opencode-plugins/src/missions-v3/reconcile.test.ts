@@ -204,6 +204,7 @@ describe("missions-v3 startup reconciliation & concurrency", () => {
       assert.equal(setup, "finished")
       await waited
       // While Mission #1 is awaiting activation, pause #2 and delete #3 before reconciliation reaches them.
+      harness.sessions.set(second!.sessionID!, { id: second!.sessionID!, title: second!.title, projectID: second!.projectID })
       await harness.callRpc("control", { missionID: second!.id, action: "pause" })
       await harness.callRpc("delete", { missionID: third!.id })
       activate()

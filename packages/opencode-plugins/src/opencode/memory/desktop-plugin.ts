@@ -119,7 +119,8 @@ async function executeMemoryTool(sessionID: string, input: unknown, signal: Abor
 export async function registerMemoryPromptHook(ctx: Plugin.Context) {
   if (typeof ctx.session?.hook !== "function" || typeof ctx.session.instructions?.entry?.put !== "function"
     || typeof ctx.session.instructions?.entry?.remove !== "function") return undefined
-  return ctx.session.hook("prompt", async event => {
+  const lifetime = new AbortController()
+  const hook = await ctx.session.hook("prompt", async event => {
     let publishing = false
     const expired = await withMemoryContextBudget(async signal => {
       const input = { sessionID: event.sessionID, key: "codenomad.memory" }
@@ -141,11 +142,17 @@ export async function registerMemoryPromptHook(ctx: Plugin.Context) {
           catch { if (!signal.aborted) console.warn("codenomad.memory: instruction cleanup failed") }
         }
       }
-    })
+    }, lifetime.signal).catch(error => { if (!lifetime.signal.aborted) throw error })
     if (expired) {
       console.warn(publishing ? "codenomad.memory: instruction publication timed out" : "codenomad.memory: context retrieval timed out")
     }
   })
+  return {
+    dispose() {
+      lifetime.abort()
+      return hook.dispose()
+    },
+  }
 }
 
 export function createMemoryToolDefinition() {

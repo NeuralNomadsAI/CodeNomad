@@ -17,8 +17,8 @@ use codenomad_client::{
     bounded,
     history::Result,
     missions::{
-        CalendarAction, CalendarOutcome, CalendarSaveRequest, CalendarTrigger, CalendarView,
-        LaunchCriterion,
+        CalendarAction, CalendarOutcome, CalendarRule, CalendarSaveRequest, CalendarTrigger,
+        CalendarView, LaunchCriterion,
     },
 };
 use editor::{CalendarEditor, unsupported_error_key};
@@ -481,45 +481,57 @@ enum MutationOp {
     Create(String, Box<CalendarSaveRequest>, bool),
 }
 
+fn matches_rule(criterion: &LaunchCriterion, rule: &CalendarRule) -> bool {
+    match (criterion, &rule.trigger) {
+        (LaunchCriterion::Cron { expression, zone }, CalendarTrigger::Cron { cron, tz }) => {
+            cron.split_whitespace().eq(expression.split_whitespace())
+                && tz.as_deref().unwrap_or(&rule.tz).eq_ignore_ascii_case(zone)
+        }
+        (LaunchCriterion::At { at, zone }, CalendarTrigger::At { at: saved, tz }) => {
+            saved == at && tz.as_deref().unwrap_or(&rule.tz).eq_ignore_ascii_case(zone)
+        }
+        _ => false,
+    }
+}
+
 async fn save_new_calendar(
     backend: &Backend,
     id: &str,
     request: &CalendarSaveRequest,
     check_first: bool,
 ) -> Result<CalendarOutcome> {
-    let expected_crons: Vec<_> = request
+    let expected: Vec<_> = request
         .configuration
         .launch
         .iter()
         .flat_map(|launch| launch.when.iter())
-        .filter_map(|item| match item {
-            LaunchCriterion::Cron { expression, zone } => {
-                Some((expression.as_str(), zone.as_str()))
-            }
-            _ => None,
+        .filter(|item| {
+            matches!(
+                item,
+                LaunchCriterion::Cron { .. } | LaunchCriterion::At { .. }
+            )
         })
         .collect();
     let complete = |row: &CalendarView| {
-        row.current_mission_id().is_some()
-            && if expected_crons.is_empty() {
-                matches!(row.rules.as_slice(), [rule] if matches!(rule.trigger, CalendarTrigger::Every { .. }))
-            } else {
-                // Match every rule against a distinct submitted cron after whitespace
-                // normalization. The calendar ID binds the frozen event criteria.
-                let mut unmatched = row.rules.iter().collect::<Vec<_>>();
-                expected_crons.len() == unmatched.len()
-                    && expected_crons.iter().all(|(expression, zone)| {
-                        unmatched.iter().position(|rule| matches!(
-                            &rule.trigger,
-                            CalendarTrigger::Cron { cron, tz }
-                                if cron.split_whitespace().eq(expression.split_whitespace())
-                                    && tz.as_deref().unwrap_or(&rule.tz).eq_ignore_ascii_case(zone)
-                        )).is_some_and(|index| {
-                            unmatched.swap_remove(index);
-                            true
-                        })
-                    })
-            }
+        if row.current_mission_id().is_none() {
+            return false;
+        }
+        if expected.is_empty() {
+            return matches!(row.rules.as_slice(), [rule] if matches!(rule.trigger, CalendarTrigger::Every { .. }));
+        }
+        // Each submitted trigger needs a distinct rule, in any order.
+        let mut unmatched = row.rules.iter().collect::<Vec<_>>();
+        expected.len() == unmatched.len()
+            && expected.iter().all(|criterion| {
+                let Some(index) = unmatched
+                    .iter()
+                    .position(|rule| matches_rule(criterion, rule))
+                else {
+                    return false;
+                };
+                unmatched.swap_remove(index);
+                true
+            })
     };
     let recover = async |outcome, repair_partial| {
         let CalendarOutcome::Ok(list) = outcome else {

@@ -170,10 +170,6 @@ impl Detail {
                 .is_some_and(|s| Some(s.header.root.revision) >= self.observed)
     }
 
-    pub fn authoritative(&self) -> bool {
-        !self.busy() && !self.failed && self.header_authoritative()
-    }
-
     pub fn clear(&mut self) {
         *self = Self::default();
     }
@@ -182,7 +178,8 @@ impl Detail {
         let Some(snapshot) = &self.snapshot else {
             return 0;
         };
-        let tasks = snapshot.tasks.iter().fold(0usize, |total, task| {
+        let rows = snapshot.tasks.displayed();
+        let tasks = rows.iter().fold(0usize, |total, task| {
             total
                 .saturating_add(task.id.len())
                 .saturating_add(task.key.len())
@@ -405,9 +402,20 @@ impl Detail {
                         Answer::New(header, tasks, reports, end) => {
                             self.map_reads = self.map_reads.saturating_add(1);
                             self.looked_up.clear();
+                            let previous = self.snapshot.as_ref().filter(|old| {
+                                old.header.root.id == header.root.id
+                                    && old.header.root.project_id() == header.root.project_id()
+                                    && old.header.root.project_canonical()
+                                        == header.root.project_canonical()
+                            });
+                            let tasks = TaskRows::refreshed(
+                                tasks,
+                                previous.map(|old| old.tasks.as_ref()),
+                                header.tasks.page.total,
+                            );
                             self.snapshot = Some(Snapshot {
                                 header,
-                                tasks: Rc::new(TaskRows::new(tasks)),
+                                tasks: Rc::new(tasks),
                                 reports,
                                 end,
                                 attention_end: 0,

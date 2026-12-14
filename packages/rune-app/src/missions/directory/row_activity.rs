@@ -37,6 +37,17 @@ pub(super) struct RowObservation {
 }
 
 impl RowObservation {
+    fn includes_session(&self, session: &str) -> bool {
+        self.family_sessions
+            .as_ref()
+            .is_none_or(|family| family.contains(session))
+            || self
+                .actors
+                .as_ref()
+                .is_some_and(|actors| actors.contains_key(session))
+            || self.native.links.values().any(|id| id == session)
+    }
+
     pub(super) fn remove_settled_child_marks(
         &mut self,
         pending: impl Fn(&RequestIdentity) -> bool,
@@ -95,10 +106,10 @@ impl RowInvalidation {
 
     pub(super) fn affects(&self, observation: &RowObservation) -> bool {
         self.all
-            || observation
-                .family_sessions
-                .as_ref()
-                .is_none_or(|family| !family.is_disjoint(&self.sessions))
+            || self
+                .sessions
+                .iter()
+                .any(|id| observation.includes_session(id))
     }
 }
 
@@ -199,7 +210,7 @@ impl Panel {
                 if !(flag || can_change) {
                     continue;
                 }
-                let family = self
+                let current = self
                     .row_activities
                     .get(&row.id)
                     .filter(|(revision, epoch, _)| {
@@ -208,11 +219,10 @@ impl Panel {
                             && !self.row_activity_flights.contains_key(&row.id)
                             && !self.row_chevron_flights.contains_key(&row.id)
                             && !self.row_activity_dirty.contains_key(&row.id)
-                    })
-                    .and_then(|(_, _, observation)| observation.family_sessions.as_ref());
+                    });
                 if session
-                    .zip(family)
-                    .is_none_or(|(session, family)| family.contains(session))
+                    .zip(current)
+                    .is_none_or(|(session, (_, _, row))| row.includes_session(session))
                 {
                     dirty.push(row.id.clone());
                 }
@@ -388,6 +398,51 @@ impl Panel {
         }
         self.cached_session_activity = states;
         true
+    }
+
+    pub(in crate::missions) fn paused_mission_working(&self) -> bool {
+        let Some(snapshot) = &self.detail.snapshot else {
+            return false;
+        };
+        let root = &snapshot.header.root;
+        if root.run_state != Some(RunState::Paused)
+            || self.selected.as_deref() != Some(root.id.as_str())
+            || !self.detail.header_authoritative()
+        {
+            return false;
+        }
+        // The compatibility page can identify actors without observing their activity.
+        let actors = self.observation.actor_states();
+        let active = |state: &ActorState| {
+            matches!(
+                state,
+                ActorState::Running
+                    | ActorState::Queued
+                    | ActorState::Background
+                    | ActorState::Form
+                    | ActorState::Permission
+            )
+        };
+        let working = |id: &str| {
+            actors
+                .get(id)
+                .filter(|state| **state != ActorState::Unknown)
+                .or_else(|| self.cached_session_activity.get(id))
+                .is_some_and(active)
+        };
+        if working(root.coordinator_session_id()) {
+            return true;
+        }
+        if let Some(workers) = &root.running_task_session_ids {
+            return workers.iter().any(|id| working(id));
+        }
+        actors.values().any(active)
+            || snapshot.tasks.iter().any(|task| {
+                task.status == TaskStatus::Dispatching
+                    && !task.is_sub_mission()
+                    && task.replaced_by_task_key().is_none()
+                    && task.actor_session_id().is_some_and(working)
+            })
     }
 
     pub(super) fn reopen_unseen_tail(&mut self, before: Option<&TaskSeen>) {

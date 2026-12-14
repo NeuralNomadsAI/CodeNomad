@@ -348,7 +348,8 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         { action: "update", key: "t_run", summary: "Halfway there" },
         root.sessionID!,
       )
-      await h.callTool("mission_task", { action: "interrupt", key: "t_run" }, root.sessionID!)
+        h.sessions.set("ses_job_1", { id: "ses_job_1", title: "Run job", projectID: root.projectID })
+        await h.callTool("mission_task", { action: "interrupt", key: "t_run" }, root.sessionID!)
       assert.equal(h.interruptedSessions.includes("ses_job_1"), true)
       const afterInterrupt = await h.callRpc("get", { missionID: root.id })
       const taskNode = afterInterrupt.mission.nodes.find((n: any) => n.key === "t_run")
@@ -792,7 +793,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       // Observing goal change clears armingAt, so a subsequent idle with completed goal transitions cleanly
       await h.emitGoalChanged(m.sessionID!, {
         id: "g_1",
-        objective: "Arming Grace",
+        objective: h.commands.find(c => c.sessionID === m.sessionID && c.name === "goal")!.text,
         status: "complete",
         rounds: 1,
         maxRounds: 20,
@@ -800,6 +801,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
         updatedAt: now,
       })
       assert.equal((await h.callRpc("get", { missionID: m.id })).mission.goal?.armingAt, undefined)
+      assert.equal(h.commands.filter(c => c.sessionID === m.sessionID && c.name === "goal").length, 1)
       await Effect.runPromise(h.idleHooks[0]!({ sessionID: m.sessionID!, background: [] }))
       assert.equal((await h.callRpc("get", { missionID: m.id })).mission.status, "idle")
     } finally {
@@ -828,6 +830,7 @@ describe("MissionRuntimeV3 & missionsV3Plugin", () => {
       assert.equal(startAgain.mission.runs.length, 1)
 
       // Stop interrupts running tasks, marks them cancelled, and syncs parent mission node
+      h.sessions.set("ses_sub_worker", { id: "ses_sub_worker", title: "Sub Worker", projectID: child.projectID, parentID: child.sessionID })
       await h.callTool("mission_task", {
         action: "create",
         key: "t_sub",

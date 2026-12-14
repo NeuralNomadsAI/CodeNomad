@@ -273,7 +273,14 @@ fn editor_validates_launch_when_and_opaque_replacement() {
     assert!(metadata_only.configuration.launch.is_none());
     opaque_ed.schedule.replace_retained();
     assert!(!opaque_ed.schedule.retained_opaque);
-    assert!(opaque_ed.build_request().unwrap().configuration.launch.is_some());
+    assert!(
+        opaque_ed
+            .build_request()
+            .unwrap()
+            .configuration
+            .launch
+            .is_some()
+    );
 
     // Clearing explicit profiles on a calendar that had them fails locally with profilesRequired.
     opaque_ed.profiles = None;
@@ -281,6 +288,84 @@ fn editor_validates_launch_when_and_opaque_replacement() {
         opaque_ed.build_request().unwrap_err(),
         "missions.recurrence.profilesRequired"
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn calendar_launch_count_renders_the_decoded_total_not_history_or_ticks() {
+    use crate::files::test_http::{Http, wait};
+
+    crate::platform::block_on(async {
+        for (total, retained) in [(31, 20), (37, 20), (0, 1)] {
+            let http = Http::new().await;
+            let mut panel = test_panel(&http.backend.base);
+            panel
+                .summaries
+                .push(summary("msn_count", Status::Completed, None));
+            let (wake, ready) = bounded(1);
+            panel.wake = Arc::new(move || {
+                let _ = wake.try_send(());
+            });
+            let history: Vec<_> = (0..retained)
+                .map(|i| json!({"at": 1000 + i, "outcome": if total == 0 { "failed" } else { "completed" }}))
+                .collect();
+            let mut cal = calendar_json(
+                "cal_count",
+                "Daily",
+                false,
+                Some("msn_count"),
+                None,
+                Some(json!({
+                    "outcome": "idle", "missionID": "msn_count", "at": 2000,
+                    "launches": total, "history": history
+                })),
+            );
+            cal["rules"][0]["runCount"] = json!(40);
+            panel.refresh_calendars();
+            let req = http.accept().await;
+            assert!(
+                req.header
+                    .starts_with("GET /api/workspaces/ws_1/missions/calendars ")
+            );
+            req.reply(200, json!({"calendars": [cal]})).await;
+            wait(ready.recv()).await.unwrap();
+            panel
+                .calendars
+                .poll(true, &panel.backend, &panel.reads, &panel.wake);
+            let calendar = &panel.calendars.entries[0];
+            assert_eq!(calendar.last.as_ref().unwrap().launches, Some(total));
+            assert_eq!(calendar.history().len(), retained);
+            panel.toggle_mission_expanded("msn_count");
+            let mut rt = Runtime::new(
+                (panel, TextEdit::new("")),
+                |s, _| {
+                    crate::strings::with_locale("en", || {
+                        panel_view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+                    })
+                },
+                (420.0, 900.0),
+                Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            let elements = rt.elements();
+            let facts = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("mission-calendar-launch"))
+                .unwrap();
+            let prefix = format!("{}/", facts.path);
+            let text: Vec<_> = elements
+                .iter()
+                .filter(|el| el.path.starts_with(&prefix))
+                .filter_map(|el| el.text.as_deref())
+                .collect();
+            let expected = total.to_string();
+            assert!(
+                text.windows(2)
+                    .any(|pair| pair == ["Launched passages", expected.as_str()]),
+                "{text:?}"
+            );
+        }
+    });
 }
 
 #[test]
@@ -896,7 +981,9 @@ fn create_form_shortcuts_and_controls_render_and_sync_cron() {
         (panel, TextEdit::new("")),
         |state, _| {
             crate::strings::with_locale("en", || {
-                panel_view(&state.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+                panel_view(&state.0, |s: &mut (Panel, TextEdit)| {
+                    (Some(&mut s.0), &mut s.1)
+                })
             })
         },
         (460.0, 900.0),
@@ -985,11 +1072,24 @@ fn create_form_shortcuts_and_controls_render_and_sync_cron() {
 fn once_shortcut_round_trips_an_at_launch_criterion() {
     use super::cron_shortcut::CronShortcut;
     let once = json!({"kind": "at", "at": "2026-12-24T09:30", "zone": "Europe/Paris"});
-    let cal = decode_calendar(calendar_json("cal_once", "Once", false, Some("msn_once"), Some(json!({"when": [once]})), None));
+    let cal = decode_calendar(calendar_json(
+        "cal_once",
+        "Once",
+        false,
+        Some("msn_once"),
+        Some(json!({"when": [once]})),
+        None,
+    ));
     let mut ed = CalendarEditor::from_view(&cal);
     let row = &ed.schedule.criteria[0];
     assert_eq!(row.cron_shortcut(), CronShortcut::Once);
-    assert_eq!((row.shortcut_date.text.as_str(), row.shortcut_time.text.as_str()), ("2026-12-24", "09:30"));
+    assert_eq!(
+        (
+            row.shortcut_date.text.as_str(),
+            row.shortcut_time.text.as_str()
+        ),
+        ("2026-12-24", "09:30")
+    );
     // Unchanged, the stored launch is not resent.
     assert!(ed.build_request().unwrap().configuration.launch.is_none());
 
@@ -997,11 +1097,17 @@ fn once_shortcut_round_trips_an_at_launch_criterion() {
     let req = ed.build_request().unwrap();
     assert_eq!(
         req.configuration.launch.unwrap().when,
-        vec![LaunchCriterion::At { at: "2026-12-24T10:15".into(), zone: "Europe/Paris".into() }]
+        vec![LaunchCriterion::At {
+            at: "2026-12-24T10:15".into(),
+            zone: "Europe/Paris".into()
+        }]
     );
 
     ed.schedule.criteria[0].shortcut_date = TextEdit::new("2026-02-30");
-    assert_eq!(ed.build_request().unwrap_err(), "missions.scheduling.error.date");
+    assert_eq!(
+        ed.build_request().unwrap_err(),
+        "missions.scheduling.error.date"
+    );
 }
 
 #[test]
@@ -1019,7 +1125,9 @@ fn choosing_advanced_cron_keeps_expression_and_switches_editor_mode() {
         (panel, TextEdit::new("")),
         |state, _| {
             crate::strings::with_locale("en", || {
-                panel_view(&state.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+                panel_view(&state.0, |s: &mut (Panel, TextEdit)| {
+                    (Some(&mut s.0), &mut s.1)
+                })
             })
         },
         (460.0, 900.0),
@@ -1071,9 +1179,20 @@ fn choosing_advanced_cron_keeps_expression_and_switches_editor_mode() {
         assert_eq!(loaded_daily.cron_shortcut(), CronShortcut::Daily);
         assert_eq!(loaded_daily.shortcut_time.text, "08:00");
 
-        let loaded_custom = CriterionDraft::from_criterion(
+        let loaded_minutes = CriterionDraft::from_criterion(
             &LaunchCriterion::Cron {
                 expression: "*/15 * * * *".into(),
+                zone: "UTC".into(),
+            },
+            "UTC",
+        )
+        .unwrap();
+        assert_eq!(loaded_minutes.cron_shortcut(), CronShortcut::Minutes);
+        assert_eq!(loaded_minutes.shortcut_minutes, 15);
+
+        let loaded_custom = CriterionDraft::from_criterion(
+            &LaunchCriterion::Cron {
+                expression: "*/7 * * * *".into(),
                 zone: "UTC".into(),
             },
             "UTC",
@@ -1203,7 +1322,10 @@ fn title_only_edit_of_unprojectable_and_projectable_calendars_sends_no_launch() 
         Some(json!({"when": [{"kind": "cron", "expression": "0 9 * * *", "zone": "UTC"}]})),
         None,
     );
-    no_profiles["mission"].as_object_mut().unwrap().remove("profiles");
+    no_profiles["mission"]
+        .as_object_mut()
+        .unwrap()
+        .remove("profiles");
     let no_prof_view = decode_calendar(no_profiles);
     let mut no_prof_ed = CalendarEditor::from_view(&no_prof_view);
     no_prof_ed.title = TextEdit::new("Renamed no-profile mission");
@@ -1238,7 +1360,9 @@ fn shortcut_picker_selects_by_index_across_non_default_locale() {
         (panel, TextEdit::new("")),
         |state, _| {
             crate::strings::with_locale("fr", || {
-                panel_view(&state.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+                panel_view(&state.0, |s: &mut (Panel, TextEdit)| {
+                    (Some(&mut s.0), &mut s.1)
+                })
             })
         },
         (460.0, 900.0),

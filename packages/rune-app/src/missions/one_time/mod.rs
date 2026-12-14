@@ -8,7 +8,10 @@ pub(super) use self::drafts::{
 };
 use self::wire::read_whole_field;
 pub(super) use self::wire::{read_brief_field, to_settings_template, to_wire_profiles};
-use super::{detail::CancelToken, lifecycle::LifecycleUpdates};
+use super::{
+    detail::{CancelSignal, CancelToken},
+    lifecycle::LifecycleUpdates,
+};
 use crate::platform::{self, reads::Reads};
 use codenomad_client::{
     Receiver, Sender, Wake,
@@ -23,8 +26,8 @@ use codenomad_client::{
 use rune::edit::TextEdit;
 
 enum Event {
-    PrefsLoaded(Result<MissionPreferencesSnapshot, ()>),
-    CatalogLoaded(Result<MissionCatalog, ()>),
+    PrefsLoaded(CancelSignal, Result<MissionPreferencesSnapshot, ()>),
+    CatalogLoaded(CancelSignal, Result<MissionCatalog, ()>),
     EditBodiesLoaded {
         read_serial: u64,
         mission_id: String,
@@ -241,6 +244,7 @@ impl OneTimeController {
         }
         self.catalog = None;
         self.catalog_failed = false;
+        self.prefs = MissionPreferencesSnapshot::default();
         self.prefs_loaded = false;
         self.prefs_loading = false;
     }
@@ -554,7 +558,7 @@ impl OneTimeController {
                 .await;
             if let Some(result) = result
                 && !signal.is_cancelled()
-                && out.send(Event::CatalogLoaded(result)).await.is_ok()
+                && out.send(Event::CatalogLoaded(signal, result)).await.is_ok()
             {
                 wake();
             }
@@ -579,7 +583,7 @@ impl OneTimeController {
                 .await;
             if let Some(result) = result
                 && !signal.is_cancelled()
-                && out.send(Event::PrefsLoaded(result)).await.is_ok()
+                && out.send(Event::PrefsLoaded(signal, result)).await.is_ok()
             {
                 wake();
             }

@@ -1,3 +1,4 @@
+mod interrupted_reads;
 mod lookups;
 
 use super::{
@@ -200,7 +201,15 @@ fn switching_overview_to_another_mission_keeps_reader_open_and_toggles_on_second
 
 #[test]
 fn running_task_keeps_progress_as_current_without_counting_a_completion() {
-    let (task, report) = task_and_report("tsk_live", "live", "Live", "dispatching", "progress", &[], 0);
+    let (task, report) = task_and_report(
+        "tsk_live",
+        "live",
+        "Live",
+        "dispatching",
+        "progress",
+        &[],
+        0,
+    );
     let snap = header_with_reports("msn_1", 2, json!({}), vec![task], vec![report], None);
     let task = snap.tasks.find_by_key("live").unwrap();
     assert!(current_task_report(&snap, task).is_some());

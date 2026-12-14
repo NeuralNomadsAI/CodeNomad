@@ -85,13 +85,19 @@ impl Attempt {
 }
 
 impl Panel {
-    fn recovery_target(&self, header: &MapHeader) -> RecoveryTarget {
-        self.selected_task
+    fn recovery_target(&self, header: &MapHeader) -> Option<RecoveryTarget> {
+        let Some(selected) = self
+            .selected_task
             .as_ref()
             .filter(|task| task.mission_id == header.root.id)
-            .map_or(RecoveryTarget::Coordinator, |task| {
-                RecoveryTarget::Report(task.task_key.clone())
-            })
+        else {
+            return Some(RecoveryTarget::Coordinator);
+        };
+        let snapshot = self.detail.snapshot.as_ref()?;
+        let task = snapshot
+            .tasks
+            .find_by_id_or_key(&selected.task_id, &selected.task_key)?;
+        Some(RecoveryTarget::Report(task.key.clone()))
     }
 
     fn recovery_eligible(&self, header: &MapHeader, target: &RecoveryTarget) -> bool {
@@ -162,7 +168,7 @@ impl Panel {
         };
         if &current != source
             || revision != header.root.revision
-            || self.recovery_target(header) != *target
+            || self.recovery_target(header).as_ref() != Some(target)
             || !self.recovery_ready(source, header, owner)
             || !self.recovery_eligible(header, target)
         {
@@ -296,7 +302,7 @@ pub(crate) fn controls(
     let Some((source, header)) = panel.control_source(occurrence) else {
         return None;
     };
-    let target = panel.recovery_target(header);
+    let target = panel.recovery_target(header)?;
     let revision = header.root.revision;
     let key = Key::new(&source, header, &target);
     let attempt = recovery.attempts.get(&key);

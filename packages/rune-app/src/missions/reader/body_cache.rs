@@ -270,8 +270,8 @@ impl BodyCache {
             entry
                 .pending
                 .as_ref()
-                .filter(|b| b.digest == desc.digest)
-                .or_else(|| entry.display.as_ref().filter(|b| b.digest == desc.digest))
+                .or(entry.display.as_ref())
+                .filter(|body| entry.satisfies(body))
         });
         match existing {
             Some(body) => {

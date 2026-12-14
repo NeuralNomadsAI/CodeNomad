@@ -411,11 +411,15 @@ impl LaunchPolicy {
         if self.structure().has_fallback {
             return Some(CalendarUnsupportedReason::FallbackSchedule);
         }
+        let has_date = self
+            .when
+            .iter()
+            .any(|item| matches!(item, LaunchCriterion::At { .. }));
         if self
             .when
             .iter()
             .filter(|item| !item.is_schedule())
-            .any(|item| !item.is_calendar_event())
+            .any(|item| has_date || !item.is_calendar_event())
         {
             return Some(CalendarUnsupportedReason::Event);
         }
@@ -441,7 +445,9 @@ pub(super) fn native_document_id_valid(value: &str) -> bool {
 fn zone_valid(zone: &str) -> bool {
     !zone.is_empty()
         && zone.encode_utf16().count() <= 100
-        && !zone.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+        && !zone
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
 }
 
 /// A real calendar date and time written `YYYY-MM-DDTHH:MM`, the wall-clock form OpenCode's `at` trigger takes.
@@ -452,7 +458,9 @@ pub fn local_date_time_valid(value: &str) -> bool {
     }
     let num = |range: std::ops::Range<usize>| -> Option<u32> {
         let part = value.get(range)?;
-        part.bytes().all(|c| c.is_ascii_digit()).then(|| part.parse().ok())?
+        part.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| part.parse().ok())?
     };
     let (Some(year), Some(month), Some(day), Some(hour), Some(minute)) =
         (num(0..4), num(5..7), num(8..10), num(11..13), num(14..16))
@@ -592,13 +600,22 @@ mod at_tests {
 
     #[test]
     fn one_time_criterion_serializes_as_at_and_checks_its_date() {
-        let once = LaunchCriterion::At { at: "2026-12-24T09:30".into(), zone: "Europe/Paris".into() };
+        let once = LaunchCriterion::At {
+            at: "2026-12-24T09:30".into(),
+            zone: "Europe/Paris".into(),
+        };
         assert_eq!(
             serde_json::to_value(&once).unwrap(),
             serde_json::json!({ "kind": "at", "at": "2026-12-24T09:30", "zone": "Europe/Paris" })
         );
         assert!(once.validate().is_ok() && once.is_schedule());
-        for bad in ["2026-02-30T09:00", "2026-12-24 09:30", "2026-12-24T24:00", "26-12-24T09:30", "in 10 minutes"] {
+        for bad in [
+            "2026-02-30T09:00",
+            "2026-12-24 09:30",
+            "2026-12-24T24:00",
+            "26-12-24T09:30",
+            "in 10 minutes",
+        ] {
             assert!(!local_date_time_valid(bad), "{bad}");
         }
         assert!(local_date_time_valid("2028-02-29T00:00"));

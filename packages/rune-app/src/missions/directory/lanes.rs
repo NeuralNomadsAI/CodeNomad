@@ -159,15 +159,20 @@ impl Panel {
                 else {
                     return false;
                 };
-                if let Some(initial) = &mut self.initial_rows {
-                    for row in received {
-                        if initial.insert(row.id.clone()) && row.status == Status::Completed {
-                            self.seen_completed.insert(row.id.clone());
-                        }
+                for row in received {
+                    let initial = self
+                        .initial_rows
+                        .as_mut()
+                        .is_some_and(|ids| ids.insert(row.id.clone()));
+                    if row.status != Status::Completed {
+                        self.seen_completed.remove(&row.id);
+                    } else if initial {
+                        self.seen_completed
+                            .insert(row.id.clone(), row.finish_sequence);
                     }
-                    if page.window.end == page.window.total {
-                        self.initial_rows = None;
-                    }
+                }
+                if page.window.end == page.window.total {
+                    self.initial_rows = None;
                 }
                 if let Some(id) = keep_visible {
                     self.ensure_ancestors_expanded(&id);
