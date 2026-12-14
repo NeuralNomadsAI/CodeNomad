@@ -346,6 +346,7 @@ pub fn filter_bar<S: 'static>(
         .fill(t.color("surface-subtle"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"));
     let filters = labels.map(|(f, _)| f);
+    let selected = filters.iter().position(|&filter| filter == active);
     let items = labels.into_iter().map(|(filter, label)| {
         let is_active = filter == active;
         let key = format!("notification-filter-{}", filter.key_suffix());
@@ -382,13 +383,13 @@ pub fn filter_bar<S: 'static>(
                     }))
                     .a11y_hidden(),
             );
-        crate::selection_controls::Radio::custom(key.clone(), label, is_active, chip).key(key)
+        crate::segmented::CustomSegment::new(key, label, chip)
     });
-    crate::selection_controls::RadioGroup::new("notification-filter-bar", group_label)
-        .horizontal()
+    crate::segmented::CustomSegmented::new("notification-filter-bar", group_label)
+        .selected(selected)
         .container(container)
         .items(items)
-        .on_select_tx(move |s: &mut S, index, _, tx| {
+        .on_select_tx(move |s: &mut S, index, tx| {
             if let Some(&filter) = filters.get(index) {
                 select(s, filter, tx);
             }
