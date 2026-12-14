@@ -188,13 +188,14 @@ for (const variant of ["pending", "confirmed", "confirmed-new-wait"] as const) {
       new MissionNativeBridge(a.ctx, harnessStore(a, s.m), now).releaseOpening(pausedDoc)
       const pausedIdle = readOpeningAck(s.projectToken, pausedDoc)?.idle
       assert.equal(pausedIdle?.pausedWait, wait)
-      const resumedSince = now() + 100
+      const resumedSince = now()
       await storeB.update(s.m.id, undefined, doc => ({
         ...doc,
         status: "running",
         pendingInstruction: variant === "pending" ? doc.pendingInstruction : undefined,
         autonomy: {
           ...doc.autonomy!,
+          phase: "working",
           since: resumedSince,
           backgroundAt: variant === "confirmed-new-wait" ? replacedWait : wait,
         },
