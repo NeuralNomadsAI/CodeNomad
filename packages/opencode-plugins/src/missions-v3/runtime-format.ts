@@ -1,11 +1,8 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { Agent } from "@opencode/schema/agent"
-import type { Goal } from "@opencode/schema/goal"
 import { Model } from "@opencode/schema/model"
 import { Predicate, Schema } from "effect"
-import { coordinatorView } from "./autonomy"
-import { beforeArming, lostRestartResume, MISSION_GOAL_RESTART_REASON } from "./goal-observation"
 import { formatPlaybookHint, getPlaybook, renderCoordinatorBrief } from "./playbooks"
 import {
   MISSION_V3_VERSION,
@@ -39,7 +36,7 @@ export function executionCreateFields(execution: MissionExecutionV3 | undefined)
 }
 
 export const MISSION_TICK_CODE = "return { state: { last: await tools.codenomad.mission_tick(args) } }"
-export { MISSION_GOAL_RESTART_REASON }
+export { MISSION_GOAL_RESTART_REASON } from "./goal-observation"
 export const MISSION_MAX_RESTART_RESUMES = 3
 export const MISSION_GOAL_ARMING_GRACE_MS = 30_000
 export const MISSION_CONTEXT_MAX_BYTES = 2048
@@ -121,13 +118,6 @@ export function assertSchedulesFit(schedules: readonly { kind: string; prompt?: 
 }
 
 /** A goal OpenCode paused for a server restart that the runtime still resumes on this boot. */
-export function isRestartResumable(mission: MissionDocV3, goal: Goal.State | null): boolean {
-  if (mission.status !== "running" || goal?.status !== "paused" || goal.reason !== MISSION_GOAL_RESTART_REASON) return false
-  const coordinator = coordinatorView(mission)
-  return !beforeArming(coordinator, goal)
-    && (mission.goal?.restartResumes ?? 0) < MISSION_MAX_RESTART_RESUMES
-    && (mission.goal?.lastResumedBoot !== goal.boot || lostRestartResume(coordinator, goal))
-}
 
 function formatExecution(execution: MissionExecutionV3): string {
   const model = execution.model
