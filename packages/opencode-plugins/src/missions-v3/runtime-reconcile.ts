@@ -125,10 +125,10 @@ export class MissionReconciler {
           await this.recordGoalState(current, goal, goal)
           return
         }
-        // A scheduled clear with a waiting parent needs the same idle evidence
-        // and report priority whether it arrived inside a command or on its own.
+        // A scheduled clear needs the same idle evidence and report priority
+        // whether it arrived inside a command or on its own.
         const independent = !saved?.childWait && !saved?.childResult && !saved?.restartPending
-        if (!goal && independent && current.status === "running" && current.parentID && isScheduledPass(current)) {
+        if (!goal && independent && current.status === "running" && isScheduledPass(current)) {
           return this.deferCoordinatorSignal(current, null, true)
         }
         const identity = saved?.goalID ?? saved?.armingID ?? saved?.observedID
@@ -217,8 +217,8 @@ export class MissionReconciler {
         await this.publishGoalSignal(doc, live, {
           idle, current, binding,
           // A replacement during the session read must neither supply the
-          // outcome nor release the waiting parent.
-          confirmClear: !clear ? undefined : async () => {
+          // outcome nor clear the saved receipt.
+          confirmClear: live ? undefined : async () => {
             if (await this.readClearGoal(sessionID, current) !== null || !current()) return false
             const latest = await this.host.store.get(id, true)
             return !this.host.isAborted() && !!latest && this.sameGoalReceipt(doc, latest)
