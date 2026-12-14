@@ -1,6 +1,7 @@
 use super::{
-    MAX_BYTES, RestoreMode, WebDepartInput, WebDepartKeys, WebDepartStorage, depart_web_state,
-    native::Files, save_web_exit_state, suppress_unbacked_warning_for,
+    MAX_BYTES, RestoreMode, WebDepartInput, WebDepartKeys, WebDepartStorage, WebRestoreKeys,
+    WebRestoreState, depart_web_state, native::Files, save_web_exit_state, set_web_restore_enabled,
+    suppress_unbacked_warning_for,
 };
 
 #[test]
