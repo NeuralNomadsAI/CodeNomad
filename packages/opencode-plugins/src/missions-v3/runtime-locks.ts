@@ -64,7 +64,7 @@ export type OpeningRead = {
 type CoordinatorObservation = {
   // Shared only by observations of the same activation. An overlapping idle
   // can outlive the write that removes the native ID from the document.
-  binding: { goalID?: string; activation?: Goal.State; event?: Goal.State; cleared?: boolean }
+  binding: { goalID?: string; activation?: Goal.State; event?: Goal.State; cleared?: boolean; directClear?: boolean }
   change?: string
   idle: boolean
 }

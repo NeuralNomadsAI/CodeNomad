@@ -160,6 +160,7 @@ export class MissionReconciler {
     deferCoordinatorSignal(this.host.store.projectToken, observed, goal,
       async ({ idle, binding, change }, command, current, dispatch) => {
         if (this.host.isAborted()) return
+        if (directClear) binding.directClear = true
         // Bind the first authentic activation before an unavailable or newer
         // live observation can consume the signal. Cleanup verifies live state.
         if (binding.event && pendingActivation(observed)) {
@@ -212,6 +213,14 @@ export class MissionReconciler {
         if ((command === "clear" || command === "resume") && isRestartResumable(doc, live)) return
         if (!isScheduledPass(doc)) {
           if (change) await this.applyGoalChangeLocked(doc, live, { activation: binding.event })
+          return
+        }
+        // A direct clear on an independent scheduled root records the cleared
+        // snapshot without probing session.time.idle unless an idle hook merged.
+        if (binding.directClear && !doc.parentID && !idle && !live) {
+          if (!cleared && current("clear") && await this.applyGoalChangeLocked(doc, null, { activation: binding.event }) !== "unavailable") {
+            binding.cleared = true
+          }
           return
         }
         await this.publishGoalSignal(doc, live, {
