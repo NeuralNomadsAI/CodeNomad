@@ -170,9 +170,14 @@ struct CachedRuleFile {
 static RULE_CACHE: LazyLock<Mutex<HashMap<PathBuf, CachedRuleFile>>> = LazyLock::new(Default::default);
 
 pub(crate) fn invalidate_path(path: &Path) {
+    let canon = if is_safe_git_pointer(&path.to_string_lossy(), path) && !path_has_unsafe_link(path, 0) {
+        dunce::canonicalize(path).ok()
+    } else {
+        None
+    };
     let mut cache = RULE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     cache.remove(path);
-    if let Ok(canon) = dunce::canonicalize(path) {
+    if let Some(canon) = canon {
         cache.remove(&canon);
     }
 }
