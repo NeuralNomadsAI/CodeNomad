@@ -31,7 +31,7 @@ pub(super) type PromptLocation = (String, prompt::Location, (Arc<AtomicBool>, In
 
 pub(super) struct ParsedRequest {
     pub head: Parts,
-    pub principal: crate::auth::Principal,
+    pub principal: crate::auth_types::Principal,
     pub id: String,
     pub workspace: Workspace,
     pub endpoint: Arc<Endpoint>,
@@ -87,7 +87,8 @@ pub(super) async fn parse_and_acquire(
     send_input_hint: bool,
 ) -> Result<IntakeOutcome, Error> {
     let (head, body) = request.into_parts();
-    let principal = head.extensions.get::<crate::auth::Principal>().cloned().ok_or_else(crate::auth::unauthorized)?;
+    let principal =
+        head.extensions.get::<crate::auth_types::Principal>().cloned().ok_or_else(crate::auth_types::unauthorized)?;
     let (id, suffix) = {
         let raw_path = if send_input_hint {
             head.uri.path().split(';').next().unwrap_or(head.uri.path())
@@ -130,7 +131,7 @@ pub(super) async fn parse_and_acquire(
         return Err(error(Status::FORBIDDEN, "OpenCode route is not available through a workspace"));
     }
     if super::memory_instruction_mutation(&route, &head.method)
-        && head.extensions.get::<crate::auth::remote::MemoryOptInRequired>().is_some()
+        && head.extensions.get::<crate::auth_types::MemoryOptInRequired>().is_some()
         && !crate::previews::backend::explicitly_enabled(app)
     {
         return Ok(IntakeOutcome::Early(unavailable()));
@@ -145,7 +146,7 @@ pub(super) async fn parse_and_acquire(
     {
         tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = wait_workspace_closed(app, &id, &workspace) => return Err(not_found()),
             _ = proxy_body::read(body, body_limit, declared) => {}
         }
@@ -160,7 +161,7 @@ pub(super) async fn parse_and_acquire(
     let mut prompt_input = if send_input {
         let bytes = tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = wait_workspace_closed(app, &id, &workspace) => return Err(not_found()),
             res = proxy_body::read(pending_body.take().ok_or_else(|| upstream_error())?, body_limit, declared) => {
                 res?
@@ -211,9 +212,9 @@ pub(super) async fn parse_and_acquire(
         biased;
         _ = principal.0.cancelled() => {
             return if send_input {
-                Ok(IntakeOutcome::Early(crate::auth::unauthorized_before_dispatch()))
+                Ok(IntakeOutcome::Early(crate::auth_types::unauthorized_before_dispatch()))
             } else {
-                Err(crate::auth::unauthorized())
+                Err(crate::auth_types::unauthorized())
             };
         }
         _ = wait_workspace_closed(app, &id, &workspace) => return Err(not_found()),
@@ -247,9 +248,9 @@ pub(super) async fn parse_and_acquire(
         biased;
         _ = principal.0.cancelled() => {
             return if send_input {
-                Ok(IntakeOutcome::Early(crate::auth::unauthorized_before_dispatch()))
+                Ok(IntakeOutcome::Early(crate::auth_types::unauthorized_before_dispatch()))
             } else {
-                Err(crate::auth::unauthorized())
+                Err(crate::auth_types::unauthorized())
             };
         }
         _ = app.native.wait_retired(&endpoint) => {

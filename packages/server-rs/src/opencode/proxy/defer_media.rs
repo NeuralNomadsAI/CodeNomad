@@ -17,7 +17,7 @@ pub(super) struct DeferContext<'a> {
     pub app: &'a Shared,
     pub workspace: &'a Workspace,
     pub endpoint: &'a Arc<Endpoint>,
-    pub principal: &'a crate::auth::Principal,
+    pub principal: &'a crate::auth_types::Principal,
     pub id: &'a str,
     pub route: &'a str,
     pub session: &'a str,
@@ -75,7 +75,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
         Ok(permit) => permit,
         Err(_) => tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = workspace_closed() => return Err(not_found()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             permit = tokio::time::timeout(crate::opencode::PROXY_IDLE, defer_slots().acquire_owned()) => {
@@ -98,7 +98,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
         let proof = proof.clone();
         let (live, returned_slot) = tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = workspace_closed() => return Err(not_found()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             res = tokio::time::timeout(
@@ -132,7 +132,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
     // only to client disconnect (principal revocation) and OpenCode connection retirement.
     let mut response = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         sent = tokio::time::timeout(crate::opencode::PROXY_IDLE, upstream.send()) => match sent {
             Ok(Ok(response)) => response,
@@ -185,7 +185,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
             let timeout = step_timeout().ok_or_else(interrupted)?;
             let chunk = tokio::select! {
                 biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                 next = tokio::time::timeout(timeout, response.chunk()) => {
                     next.map_err(|_| interrupted())?.map_err(|_| interrupted())?
@@ -209,7 +209,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
                 let timeout = step_timeout().ok_or_else(interrupted)?;
                 large_slot = Some(tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                     permit = tokio::time::timeout(timeout, large_defer_slot().acquire_owned()) => {
                         permit.map_err(|_| interrupted())?.map_err(|_| interrupted())?
@@ -220,7 +220,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
                 let timeout = step_timeout().ok_or_else(interrupted)?;
                 let extra = tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                     permit = tokio::time::timeout(
                         timeout,
@@ -254,7 +254,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
                     let timeout = step_timeout().ok_or_else(interrupted)?;
                     let (found, raw_back, returned, returned_large, returned_mem) = tokio::select! {
                         biased;
-                        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                         res = tokio::time::timeout(
                             timeout,
@@ -285,7 +285,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
                     let timeout = step_timeout().ok_or_else(interrupted)?;
                     large_slot = Some(tokio::select! {
                         biased;
-                        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                         permit = tokio::time::timeout(timeout, large_defer_slot().acquire_owned()) => {
                             permit.map_err(|_| interrupted())?.map_err(|_| interrupted())?
@@ -296,7 +296,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
                     let timeout = step_timeout().ok_or_else(interrupted)?;
                     let extra = tokio::select! {
                         biased;
-                        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                         permit = tokio::time::timeout(
                             timeout,
@@ -325,7 +325,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
                 // never releases permits or `LARGE_DEFER_SLOT` while a detached worker holds memory.
                 let (returned_stream, commit_res, returned, returned_large, returned_mem) = tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                     res = tokio::time::timeout(
                         timeout,
@@ -354,7 +354,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
                     let timeout = step_timeout().ok_or_else(interrupted)?;
                     large_slot = Some(tokio::select! {
                         biased;
-                        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                         permit = tokio::time::timeout(timeout, large_defer_slot().acquire_owned()) => {
                             permit.map_err(|_| interrupted())?.map_err(|_| interrupted())?
@@ -365,7 +365,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
                     let timeout = step_timeout().ok_or_else(interrupted)?;
                     let extra = tokio::select! {
                         biased;
-                        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                         permit = tokio::time::timeout(
                             timeout,
@@ -391,7 +391,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
                 let timeout = step_timeout().ok_or_else(interrupted)?;
                 large_slot = Some(tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                     permit = tokio::time::timeout(timeout, large_defer_slot().acquire_owned()) => {
                         permit.map_err(|_| interrupted())?.map_err(|_| interrupted())?
@@ -402,7 +402,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
                 let timeout = step_timeout().ok_or_else(interrupted)?;
                 let extra = tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                     permit = tokio::time::timeout(
                         timeout,
@@ -436,7 +436,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
             let timeout = step_timeout().ok_or_else(interrupted)?;
             let (finished, returned, returned_large, returned_mem) = tokio::select! {
                 biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                 res = tokio::time::timeout(
                     timeout,
@@ -462,7 +462,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
             let timeout = step_timeout().ok_or_else(interrupted)?;
             large_slot = Some(tokio::select! {
                 biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                 permit = tokio::time::timeout(timeout, large_defer_slot().acquire_owned()) => {
                     permit.map_err(|_| interrupted())?.map_err(|_| interrupted())?
@@ -473,7 +473,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
             let timeout = step_timeout().ok_or_else(interrupted)?;
             let extra = tokio::select! {
                 biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                 permit = tokio::time::timeout(
                     timeout,

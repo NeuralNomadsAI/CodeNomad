@@ -395,7 +395,7 @@ async fn matches_authorized_service_directory(
 async fn owns_project_without_git(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
-    principal: &crate::auth::Principal,
+    principal: &crate::auth_types::Principal,
     id: &str,
     workspace: &Workspace,
     project_id: &str,
@@ -404,7 +404,7 @@ async fn owns_project_without_git(
     let request = app.native.client.request(Method::GET, url).basic_auth("opencode", Some(&endpoint.password));
     let response = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
         res = tokio::time::timeout(PROXY_IDLE, request.send()) => {
@@ -416,7 +416,7 @@ async fn owns_project_without_git(
     }
     let payload: Value = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
         res = tokio::time::timeout(PROXY_IDLE, read_json(response, MAX_SESSION_LIST_BYTES)) => {
@@ -508,7 +508,7 @@ async fn probe_host_git_binary() -> Result<bool, ()> {
 async fn host_git_available_uncached_or_cached(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
-    principal: &crate::auth::Principal,
+    principal: &crate::auth_types::Principal,
     id: &str,
     workspace: &Workspace,
 ) -> Result<bool, Error> {
@@ -516,7 +516,7 @@ async fn host_git_available_uncached_or_cached(
         || error(Status::SERVICE_UNAVAILABLE, "Git availability could not be checked. Retry the operation.");
     for _ in 0..4 {
         if principal.0.is_cancelled() {
-            return Err(crate::auth::unauthorized());
+            return Err(crate::auth_types::unauthorized());
         }
         if !app.native.current(endpoint) {
             return Err(upstream_error());
@@ -530,7 +530,7 @@ async fn host_git_available_uncached_or_cached(
         };
         let outcome = tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
             outcome = flight => outcome,
@@ -547,7 +547,7 @@ async fn host_git_available_uncached_or_cached(
 pub(super) async fn host_git_available(
     app: &Shared,
     endpoint: &Arc<Endpoint>,
-    principal: &crate::auth::Principal,
+    principal: &crate::auth_types::Principal,
     id: &str,
     workspace: &Workspace,
 ) -> Result<bool, Error> {
@@ -570,7 +570,7 @@ async fn authorize_project_with_git_check(
     prechecked_git: Option<bool>,
     app: &Shared,
     endpoint: &Arc<Endpoint>,
-    principal: &crate::auth::Principal,
+    principal: &crate::auth_types::Principal,
     id: &str,
     workspace: &Workspace,
     project_id: &str,
@@ -597,7 +597,7 @@ async fn authorize_project_with_git_check(
         return Ok(true);
     }
     if principal.0.is_cancelled() {
-        return Err(crate::auth::unauthorized());
+        return Err(crate::auth_types::unauthorized());
     }
     if !app.native.current(endpoint) {
         return Err(upstream_error());
@@ -617,7 +617,7 @@ async fn authorize_project_with_git_check(
     }
     let status = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
         status = crate::worktrees::native_project_with_git_status(app, workspace, project_id) => status,
@@ -638,7 +638,7 @@ async fn authorize_project_with_git_check(
 pub(super) struct AuthorizeArgs<'a> {
     pub app: &'a Shared,
     pub endpoint: &'a Arc<Endpoint>,
-    pub principal: &'a crate::auth::Principal,
+    pub principal: &'a crate::auth_types::Principal,
     pub id: &'a str,
     pub workspace: &'a Workspace,
     pub opened: &'a str,
@@ -657,7 +657,7 @@ async fn resolve_git_available(
     prechecked: Option<bool>,
     app: &Shared,
     endpoint: &Arc<Endpoint>,
-    principal: &crate::auth::Principal,
+    principal: &crate::auth_types::Principal,
     id: &str,
     workspace: &Workspace,
 ) -> Result<bool, Error> {
@@ -818,7 +818,7 @@ pub(super) async fn read_filtered_session_list(
     id: &str,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
-    principal: &crate::auth::Principal,
+    principal: &crate::auth_types::Principal,
     response: reqwest::Response,
     filter: SessionListFilter,
 ) -> Result<Response, Error> {
@@ -829,7 +829,7 @@ pub(super) async fn read_filtered_session_list(
     }
     let payload_res = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
         res = tokio::time::timeout(PROXY_IDLE, read_json(response, MAX_SESSION_LIST_BYTES)) => res,
@@ -900,7 +900,7 @@ pub(super) async fn read_filtered_session_list(
         } else {
             let check = tokio::select! {
                 biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                 _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
                 res = crate::worktrees::owns_checked(app, workspace, dir) => res,

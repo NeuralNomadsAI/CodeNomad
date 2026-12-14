@@ -22,7 +22,7 @@ pub(super) struct DispatchContext {
     pub app: Shared,
     pub workspace: Workspace,
     pub endpoint: Arc<Endpoint>,
-    pub principal: crate::auth::Principal,
+    pub principal: crate::auth_types::Principal,
     pub upstream: reqwest::RequestBuilder,
     pub method: String,
     pub route: String,
@@ -119,7 +119,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                          gate: crate::opencode::proxy_write::DispatchGate| {
         Box::pin(async move {
             if principal.0.is_cancelled() {
-                return Ok(crate::auth::unauthorized_before_dispatch());
+                return Ok(crate::auth_types::unauthorized_before_dispatch());
             }
             if !account_verified_locs.is_empty() {
                 let pre_dispatch = async {
@@ -133,13 +133,13 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 tokio::select! {
                     biased;
                     _ = detached.cancelled() => return Err(upstream_error()),
-                    _ = principal.0.cancelled() => return Ok(crate::auth::unauthorized_before_dispatch()),
+                    _ = principal.0.cancelled() => return Ok(crate::auth_types::unauthorized_before_dispatch()),
                     _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                     res = pre_dispatch => res?,
                 }
             }
             if principal.0.is_cancelled() {
-                return Ok(crate::auth::unauthorized_before_dispatch());
+                return Ok(crate::auth_types::unauthorized_before_dispatch());
             }
             if detached.is_cancelled()
                 || !app.native.current(&endpoint)
@@ -172,14 +172,16 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 let result = tokio::select! {
                     biased;
                     _ = detached.cancelled() => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
-                    _ = principal.0.cancelled() => return Ok(crate::auth::unauthorized_before_dispatch()),
+                    _ = principal.0.cancelled() => return Ok(crate::auth_types::unauthorized_before_dispatch()),
                     _ = app.native.wait_retired(&endpoint) => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
                     _ = super::wait_workspace_closed(&app, &id, &workspace) => return Ok(super::before_dispatch_error(not_found())),
                     result = Box::pin(recheck.verify()) => result,
                 };
                 let (fresh, mut proof) = match result {
                     Ok(verified) => verified,
-                    Err(e) if e.0 == Status::UNAUTHORIZED => return Ok(crate::auth::unauthorized_before_dispatch()),
+                    Err(e) if e.0 == Status::UNAUTHORIZED => {
+                        return Ok(crate::auth_types::unauthorized_before_dispatch());
+                    }
                     Err(e) => return Ok(super::before_dispatch_error(e)),
                 };
                 if !permission_refreshed && crate::sessions::permission_mode::needs_refresh(&fresh) {
@@ -187,7 +189,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     let refresh = tokio::select! {
                         biased;
                         _ = detached.cancelled() => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
-                        _ = principal.0.cancelled() => return Ok(crate::auth::unauthorized_before_dispatch()),
+                        _ = principal.0.cancelled() => return Ok(crate::auth_types::unauthorized_before_dispatch()),
                         _ = app.native.wait_retired(&endpoint) => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
                         _ = super::wait_workspace_closed(&app, &id, &workspace) => return Ok(super::before_dispatch_error(not_found())),
                         result = Box::pin(crate::sessions::permission_mode::refresh_before_send_with_budget(
@@ -207,7 +209,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     match refresh {
                         Ok(()) => {}
                         Err(_) if principal.0.is_cancelled() => {
-                            return Ok(crate::auth::unauthorized_before_dispatch());
+                            return Ok(crate::auth_types::unauthorized_before_dispatch());
                         }
                         Err(e) => {
                             eprintln!(
@@ -221,19 +223,21 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     let result = tokio::select! {
                         biased;
                         _ = detached.cancelled() => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
-                        _ = principal.0.cancelled() => return Ok(crate::auth::unauthorized_before_dispatch()),
+                        _ = principal.0.cancelled() => return Ok(crate::auth_types::unauthorized_before_dispatch()),
                         _ = app.native.wait_retired(&endpoint) => return Ok(super::before_dispatch_error(pre_dispatch_unavailable())),
                         _ = super::wait_workspace_closed(&app, &id, &workspace) => return Ok(super::before_dispatch_error(not_found())),
                         result = Box::pin(recheck.verify()) => result,
                     };
                     proof = match result {
                         Ok((_, verified_proof)) => verified_proof,
-                        Err(e) if e.0 == Status::UNAUTHORIZED => return Ok(crate::auth::unauthorized_before_dispatch()),
+                        Err(e) if e.0 == Status::UNAUTHORIZED => {
+                            return Ok(crate::auth_types::unauthorized_before_dispatch());
+                        }
                         Err(e) => return Ok(super::before_dispatch_error(e)),
                     };
                 }
                 if principal.0.is_cancelled() {
-                    return Ok(crate::auth::unauthorized_before_dispatch());
+                    return Ok(crate::auth_types::unauthorized_before_dispatch());
                 }
                 if detached.is_cancelled()
                     || !app.native.current(&endpoint)
@@ -260,7 +264,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 };
             }
             if !gate.try_dispatch() {
-                return Ok(crate::auth::unauthorized_before_dispatch());
+                return Ok(crate::auth_types::unauthorized_before_dispatch());
             }
             let ws_closed_headers = async {
                 loop {
@@ -301,7 +305,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             // `/api/session/active` shares one end-to-end deadline across acquisition, headers, filtering, and publication.
             let response = tokio::select! {
                 biased;
-                _ = principal.0.cancelled(), if !dispatched_mutation => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled(), if !dispatched_mutation => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(&endpoint), if !dispatched_mutation => return Err(upstream_error()),
                 _ = ws_closed_headers, if !dispatched_mutation && !message_list => return Err(not_found()),
                 response = tokio::time::timeout_at(headers_deadline, upstream.send()) => match response {
@@ -320,7 +324,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
             {
                 let listing = tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                     _ = super::wait_workspace_closed(&app, &id, &workspace) => return Err(not_found()),
                     result = tokio::time::timeout_at(headers_deadline, response.json::<Value>()) => {
@@ -365,7 +369,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 };
                 let summary = tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                     summary = tokio::time::timeout(crate::opencode::PROXY_IDLE, pending) => {
                         summary.map_err(|_| upstream_error())??
@@ -542,7 +546,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 };
                 let native: Value = tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                     _ = ws_closed_guard() => return Err(not_found()),
                     body = tokio::time::timeout(crate::opencode::PROXY_IDLE, read_json(response, MAX_PROXY_JSON_BYTES)) => {

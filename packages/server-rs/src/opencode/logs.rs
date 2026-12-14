@@ -490,7 +490,7 @@ mod tests {
         let link: Value = serde_json::from_slice(&to_bytes(issued.into_body(), 4096).await.unwrap()).unwrap();
         let code = link["url"].as_str().unwrap().strip_prefix(&format!("{remote_origin}/remote-pair#")).unwrap();
 
-        let channel = crate::auth::tls::Channel {
+        let channel = crate::auth_types::Channel {
             origin: remote_origin.to_owned(),
             origins: Arc::from(vec![remote_origin.to_owned()]),
             ingress: false,

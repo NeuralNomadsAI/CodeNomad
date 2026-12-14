@@ -113,9 +113,9 @@ pub(super) async fn forward<F: Future<Output = Result<Response, Error>> + Send +
         biased;
         _ = guards.principal.cancelled() => {
             if gate.abort_before_send() {
-                return Ok(crate::auth::unauthorized_before_dispatch());
+                return Ok(crate::auth_types::unauthorized_before_dispatch());
             }
-            return Err(crate::auth::unauthorized());
+            return Err(crate::auth_types::unauthorized());
         }
         _ = &mut guards.retired => {
             if gate.abort_before_send() && kind == WriteKind::Input {

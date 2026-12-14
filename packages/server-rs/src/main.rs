@@ -3,6 +3,7 @@
 //! password session and, with HTTPS configured, behind the paired-device admission.
 mod app;
 mod auth;
+mod auth_types;
 mod automation;
 mod bench;
 mod config;

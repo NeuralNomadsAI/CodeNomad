@@ -65,42 +65,11 @@ pub fn local_routes() -> Router<Shared> {
         .route("/auth/token", get(token_page))
 }
 
-/// Proxy and routing headers no client may supply: refused locally, stripped from paired devices.
-pub const AUTHORITY_HEADERS: [&str; 7] = [
-    "forwarded",
-    "x-forwarded-for",
-    "x-forwarded-host",
-    "x-forwarded-proto",
-    "x-real-ip",
-    "x-codenomad-remote-control",
-    "x-codenomad-backend-authority",
-];
-pub const DEFAULT_COOKIE: &str = "codenomad_session";
-pub const DEFAULT_USERNAME: &str = "codenomad";
+pub(crate) use crate::auth_types::BrowserHoldCaller;
+pub use crate::auth_types::{
+    AUTHORITY_HEADERS, DEFAULT_COOKIE, DEFAULT_USERNAME, Principal, cookies, unauthorized, unauthorized_before_dispatch,
+};
 const TOKEN_TTL: Duration = Duration::from_secs(60);
-
-#[derive(Clone)]
-pub struct Principal(pub CancellationToken);
-
-/// Who may take a browser hold: a local view after the local listener's provenance checks, or
-/// a paired server, whose relayed Rune window serves the hold itself.
-#[derive(Clone, Copy)]
-pub(crate) struct BrowserHoldCaller {
-    pub(crate) local: bool,
-}
-impl Principal {
-    /// Refuses once the session that admitted the request has ended.
-    pub fn live(&self) -> Result<(), Error> {
-        if self.0.is_cancelled() { Err(unauthorized()) } else { Ok(()) }
-    }
-}
-pub fn unauthorized() -> Error {
-    error(Status::UNAUTHORIZED, "Unauthorized")
-}
-pub fn unauthorized_before_dispatch() -> Response {
-    (Status::UNAUTHORIZED, [("x-codenomad-before-dispatch", "1")], Json(json!({"error":"Unauthorized"})))
-        .into_response()
-}
 struct Session {
     born: Instant,
     seen: Instant,
@@ -395,37 +364,6 @@ pub fn cookie_name(value: Option<&str>) -> String {
         return DEFAULT_COOKIE.into();
     }
     value.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect()
-}
-
-pub fn cookies(headers: &HeaderMap, session: &str) -> Result<(Option<String>, Option<String>), Error> {
-    let (mut key, mut device) = (None, None);
-    for value in headers.get_all(header::COOKIE) {
-        for field in value.to_str().map_err(|_| invalid_cookie())?.split(';') {
-            let Some((name, value)) = field.split_once('=') else { continue };
-            let name = name.trim();
-            let slot = if name == devices::COOKIE {
-                &mut device
-            } else if name == session {
-                &mut key
-            } else {
-                continue;
-            };
-            let value = value.trim();
-            if value.as_bytes().iter().enumerate().any(|(i, b)| {
-                *b == b'%' && !value.as_bytes().get(i + 1..i + 3).is_some_and(|s| s.iter().all(u8::is_ascii_hexdigit))
-            }) {
-                return Err(invalid_cookie());
-            }
-            let value = percent_encoding::percent_decode_str(value).decode_utf8().map_err(|_| invalid_cookie())?;
-            if slot.replace(value.into_owned()).is_some() {
-                return Err(invalid_cookie());
-            }
-        }
-    }
-    Ok((key, device))
-}
-fn invalid_cookie() -> Error {
-    error(Status::BAD_REQUEST, "Invalid cookie")
 }
 
 /// Fastify's `reply.redirect`: 302.

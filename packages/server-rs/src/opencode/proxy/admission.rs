@@ -89,7 +89,7 @@ pub(super) async fn admit_location_and_session(
             Ok(permit) => permit,
             Err(_) => tokio::select! {
                 biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                 _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
                 permit = tokio::time::timeout_at(list_deadline, list_admission_slots().acquire_owned()) => {
@@ -226,7 +226,7 @@ pub(super) async fn admit_location_and_session(
     let (actual, pending_env) = if message_list {
         tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
             result = tokio::time::timeout_at(list_deadline, admission_work) => {
@@ -236,7 +236,7 @@ pub(super) async fn admit_location_and_session(
     } else {
         tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
             result = admission_work => result?,
@@ -281,7 +281,7 @@ pub(super) async fn admit_location_and_session(
             let held_slot = list_admission_slot.clone();
             tokio::select! {
                 biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                 _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
                 res = tokio::time::timeout_at(
@@ -309,7 +309,7 @@ pub(super) async fn admit_location_and_session(
         if let Some((resolved, anchor, _)) = &initial_identity {
             tokio::select! {
                 biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                 _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
                 proof = tokio::time::timeout_at(
@@ -333,7 +333,7 @@ pub(super) async fn admit_location_and_session(
     } else if let Some((_, physical, _)) = &initial_identity {
         tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
             proof = Box::pin(crate::worktrees::ownership::capture_directory_with_refresh(
@@ -359,7 +359,7 @@ pub(super) async fn admit_location_and_session(
             let placement = if message_list {
                 tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                     _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
                     res = tokio::time::timeout_at(
@@ -370,7 +370,7 @@ pub(super) async fn admit_location_and_session(
             } else {
                 tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                     _ = wait_workspace_closed(app, id, workspace) => return Err(not_found()),
                     res = Box::pin(crate::worktrees::placement_verified(app, workspace, &record["location"])) => res,

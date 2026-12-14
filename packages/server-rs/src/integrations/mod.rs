@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Shared,
-    auth::Principal,
+    auth_types::Principal,
     opencode_settings::{Scope, close_response, decode_query, location_directory, principal_token},
     plugin_controls::{catalog::valid_integration_id, snapshot::ControlLocation},
     shared::fastify,
@@ -115,7 +115,7 @@ fn invalid_attachment() -> Response {
 
 fn install_error_response(err: InstallError) -> Response {
     if err == InstallError::Unauthorized {
-        return no_store(crate::auth::unauthorized().into_response());
+        return no_store(crate::auth_types::unauthorized().into_response());
     }
     let code = err.code();
     no_store(
@@ -125,7 +125,7 @@ fn install_error_response(err: InstallError) -> Response {
 
 fn attachment_error_response(err: AttachmentError) -> Response {
     if err == AttachmentError::Unauthorized {
-        return no_store(crate::auth::unauthorized().into_response());
+        return no_store(crate::auth_types::unauthorized().into_response());
     }
     let code = err.code();
     no_store(

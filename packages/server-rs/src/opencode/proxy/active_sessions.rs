@@ -402,7 +402,7 @@ pub(super) async fn handle_active_sessions(
     id: String,
     workspace: Workspace,
     endpoint: Arc<Endpoint>,
-    principal: crate::auth::Principal,
+    principal: crate::auth_types::Principal,
     response: reqwest::Response,
     active_after: Option<String>,
     active_paginated: bool,
@@ -418,7 +418,7 @@ pub(super) async fn handle_active_sessions(
     // 1. Read upstream response within the shared end-to-end filter deadline.
     let mut native: Value = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
         _ = ws_closed() => return Err(not_found()),
         body = tokio::time::timeout_at(filter_deadline, read_json(response, MAX_PROXY_JSON_BYTES)) => {
@@ -483,7 +483,7 @@ pub(super) async fn handle_active_sessions(
         let batch_deadline = filter_points.deadline - batch_margin;
         tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
             _ = ws_closed() => return Err(not_found()),
             res = Box::pin(paged::batch_place(
@@ -551,7 +551,7 @@ pub(super) async fn handle_active_sessions(
         loop {
             tokio::select! {
                 biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                 _ = &mut ws_closed_fut => return Err(not_found()),
                 step = tokio::time::timeout_at(page_deadline, checks.next()) => match step {
@@ -626,7 +626,7 @@ pub(super) async fn handle_active_sessions(
     if !failed_lookup_ids.is_empty() && !had_unresolved {
         let lookup_result = tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
             _ = ws_closed() => return Err(not_found()),
             res = resolve_failed_active_lookups(&app, &workspace, &endpoint, &failed_lookup_ids, filter_deadline) => res,
@@ -681,7 +681,7 @@ pub(super) async fn handle_active_sessions(
                 loop {
                     tokio::select! {
                         biased;
-                        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                         _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                         _ = &mut ws_closed_fut => return Err(not_found()),
                         step = tokio::time::timeout_at(placement_deadline, rechecks.next()) => match step {
@@ -809,7 +809,7 @@ pub(super) async fn handle_active_sessions(
                         } else {
                             tokio::select! {
                                 biased;
-                                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                                 _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                                 _ = ws_closed() => return Err(not_found()),
                                 res = Box::pin(paged::lookup_locations(&app, &endpoint, scope, &target_set, placement_deadline, "recheck")) => res,
@@ -867,7 +867,7 @@ pub(super) async fn handle_active_sessions(
                         loop {
                             tokio::select! {
                                 biased;
-                                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                                 _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                                 _ = &mut ws_closed_fut => return Err(not_found()),
                                 step = tokio::time::timeout_at(placement_deadline, rechecks.next()) => match step {
@@ -955,7 +955,7 @@ pub(super) async fn handle_active_sessions(
                 let arm_proofs = final_distinct.clone();
                 let guard = tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                     _ = ws_closed() => return Err(not_found()),
                     res = tokio::time::timeout_at(total_deadline, ActiveCheckoutGuard::arm(arm_proofs)) => res
@@ -967,7 +967,7 @@ pub(super) async fn handle_active_sessions(
                 let hook_ws_id = workspace.id;
                 let final_live: Vec<bool> = tokio::select! {
                     biased;
-                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                     _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                     _ = ws_closed() => return Err(not_found()),
                     res = tokio::time::timeout_at(
@@ -1049,7 +1049,7 @@ pub(super) async fn handle_active_sessions(
                         should_batch(active_paginated, confirm_batch_count).then(|| batch.scope()).flatten();
                     let confirm_outcome: ConfirmOutcome = tokio::select! {
                         biased;
-                        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                         _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                         _ = ws_closed() => return Err(not_found()),
                         res = tokio::time::timeout_at(total_deadline, async {

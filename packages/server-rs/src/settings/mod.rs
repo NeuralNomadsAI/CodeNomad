@@ -586,7 +586,7 @@ async fn read_config(
     State(app): State<Shared>,
     Path(name): Path<String>,
     Query(query): Query<Vec<(String, String)>>,
-    memory_opt_in: Option<Extension<crate::auth::remote::MemoryOptInRequired>>,
+    memory_opt_in: Option<Extension<crate::auth_types::MemoryOptInRequired>>,
 ) -> Result<Response, Error> {
     let authoritative = query.iter().any(|(key, value)| key == "authoritative" && value == "1");
     Ok(match name.as_str() {
@@ -609,8 +609,8 @@ async fn patch_config(
     State(app): State<Shared>,
     Path(name): Path<String>,
     Query(query): Query<Vec<(String, String)>>,
-    channel: Option<Extension<crate::auth::tls::Channel>>,
-    memory_opt_in: Option<Extension<crate::auth::remote::MemoryOptInRequired>>,
+    channel: Option<Extension<crate::auth_types::Channel>>,
+    memory_opt_in: Option<Extension<crate::auth_types::MemoryOptInRequired>>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, Error> {
@@ -733,7 +733,7 @@ async fn read_state(
     } else {
         app.settings.state_owner_with_order("ui")
     };
-    visible_tabs(&app, &mut doc, request.extensions().get::<crate::auth::remote::BrowserDevice>().map(|d| d.0));
+    visible_tabs(&app, &mut doc, request.extensions().get::<crate::auth_types::BrowserDevice>().map(|d| d.0));
     let json = Json(remote_project_history::OrderedStateOwner(&doc, &order));
     if !authoritative {
         return Ok(json.into_response());
@@ -745,9 +745,9 @@ async fn read_state(
     Ok((revisions, json).into_response())
 }
 async fn patch_state(State(app): State<Shared>, request: axum::extract::Request) -> Result<Response, Error> {
-    let local = crate::auth::tls::https_only(&request).is_none();
-    let browser = request.extensions().get::<crate::auth::remote::BrowserDevice>().is_some();
-    let principal = request.extensions().get::<crate::auth::Principal>().map(|p| p.0.clone());
+    let local = crate::auth_types::https_only(&request).is_none();
+    let browser = request.extensions().get::<crate::auth_types::BrowserDevice>().is_some();
+    let principal = request.extensions().get::<crate::auth_types::Principal>().map(|p| p.0.clone());
     let (head, body) = request.into_parts();
     let bytes = axum::body::to_bytes(body, 1024 * 1024)
         .await
@@ -758,7 +758,7 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
         Some(fastify::Body::Json(value)) => value,
         Some(fastify::Body::Text(text)) => Value::String(text),
     };
-    let caller = head.extensions.get::<crate::auth::remote::BrowserDevice>().map(|d| d.0);
+    let caller = head.extensions.get::<crate::auth_types::BrowserDevice>().map(|d| d.0);
     let mut patch = patch;
     if let Some(tabs) = patch.get_mut("deviceTabs") {
         let Some(tabs) = tabs.as_object_mut() else { return Ok(unavailable()) };

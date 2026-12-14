@@ -127,8 +127,7 @@ fn is_host_only_path(path: &str, method: &Method) -> bool {
     LOCAL_ONLY_PREFIXES.iter().any(|prefix| path.starts_with(prefix) || path == prefix.trim_end_matches('/'))
 }
 
-#[derive(Clone)]
-pub(crate) struct BrowserDevice(pub uuid::Uuid);
+pub(crate) use crate::auth_types::{BrowserDevice, MemoryOptInRequired};
 
 pub(crate) fn direct_sidecars_allowed(app: &Shared, channel: &tls::Channel) -> bool {
     !channel.ingress
@@ -145,9 +144,6 @@ pub(crate) struct DeviceAdmission {
     pub id: uuid::Uuid,
     pub logout_epoch: u64,
 }
-
-#[derive(Clone, Copy)]
-pub(crate) struct MemoryOptInRequired;
 
 fn reply(code: Status, text: &str) -> Response {
     (code, [(header::CONNECTION, "close")], Json(json!({"error":text}))).into_response()

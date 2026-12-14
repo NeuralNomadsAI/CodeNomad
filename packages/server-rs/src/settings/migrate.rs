@@ -217,7 +217,7 @@ fn archive_key(location: &Location, json: &str, yaml: &str) -> String {
 fn record_archive(location: &Location, json: &str, yaml: &str) -> io::Result<()> {
     let file = archive_receipt(location);
     let checked = crate::bench::checked_fixture_path(&file)?;
-    crate::auth::tls::write_private(&checked, archive_key(location, json, yaml).as_bytes())
+    crate::fs_util::private_io::write_private(&checked, archive_key(location, json, yaml).as_bytes())
 }
 
 fn backup_paths(path: &Path, text: &str) -> [PathBuf; 2] {
