@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
+import {realpathSync} from 'node:fs'
 import {access, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises'
 import {request as httpRequest} from 'node:http'
 import {request as httpsRequest} from 'node:https'
@@ -16,7 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import tls from 'node:tls'
 import {setTimeout as delay} from 'node:timers/promises'
-import {prepareRustFixtureLaunch} from '../native-fixture-environment.mjs'
+import {authorizeFixtureEndpoint} from '../native-fixture-proof.mjs'
 import {createFixtureRoot} from '../native-fixture-root.mjs'
 import {privateEnvironment} from '../../packages/rune-app/fixtures/private-profile.mjs'
 import {syntheticOpenCode} from '../../packages/rune-app/fixtures/synthetic-opencode.mjs'
@@ -76,20 +77,26 @@ function launchApp(tag) {
   return {pid, stdoutPath, stderrPath}
 }
 
-async function capture(pid, outPath, diffAgainst) {
+async function capture(pid, outPath, diffAgainst = []) {
+  const baselines = Array.isArray(diffAgainst) ? diffAgainst : [diffAgainst]
   for (const seconds of [2, 4, 8, 12, 16]) {
     await delay(seconds * 1000)
     assert(isAlive(pid), `iOS app exited (pid ${pid}) before capturing ${path.basename(outPath)}`)
     simctl(['io', UDID, 'screenshot', outPath])
-    const args = diffAgainst ? [outPath, diffAgainst] : [outPath]
     try {
-      execFileSync(IOS_FRAME_BIN, args, {stdio: 'ignore'})
+      if (baselines.length === 0) {
+        execFileSync(IOS_FRAME_BIN, [outPath], {stdio: 'ignore'})
+      } else {
+        for (const base of baselines) {
+          execFileSync(IOS_FRAME_BIN, [outPath, base], {stdio: 'ignore'})
+        }
+      }
       return
     } catch {}
   }
   throw new Error(
-    diffAgainst
-      ? `Screenshot ${path.basename(outPath)} remained blank or unchanged vs ${path.basename(diffAgainst)}`
+    baselines.length > 0
+      ? `Screenshot ${path.basename(outPath)} remained blank or unchanged vs ${baselines.map(b => path.basename(b)).join(', ')}`
       : `Screenshot ${path.basename(outPath)} remained blank`,
   )
 }
@@ -116,14 +123,25 @@ print(v.isExcludedFromBackup == true ? "true" : "false")`,
 
 function connectPinnedTls(hostname, port, tlsPin, callback) {
   let settled = false
+  const socket = tls.connect({host: hostname, port, rejectUnauthorized: false})
+  const onError = err => finish(err)
+  const onClose = () => finish(new Error(`TLS socket closed before handshake for ${hostname}:${port}`))
+  const onTimeout = () => {
+    const err = new Error(`TLS handshake timed out for ${hostname}:${port}`)
+    socket.destroy(err)
+    finish(err)
+  }
   const finish = (err, sock) => {
     if (settled) return
     settled = true
+    socket.off('error', onError)
+    socket.off('close', onClose)
+    socket.off('timeout', onTimeout)
+    socket.setTimeout(0)
     callback(err, sock)
   }
-  const socket = tls.connect({host: hostname, port, rejectUnauthorized: false}, () => {
+  socket.once('secureConnect', () => {
     try {
-      socket.setTimeout(0)
       const cert = socket.getPeerCertificate(false)
       assert(cert?.raw, 'Missing peer TLS certificate')
       const digest = createHash('sha256').update(cert.raw).digest('hex')
@@ -139,13 +157,10 @@ function connectPinnedTls(hostname, port, tlsPin, callback) {
       finish(err)
     }
   })
-  socket.setTimeout(15000, () => {
-    const err = new Error(`TLS handshake timed out for ${hostname}:${port}`)
-    socket.destroy(err)
-    finish(err)
-  })
-  socket.once('error', err => finish(err))
-  socket.once('close', () => finish(new Error(`TLS socket closed before handshake for ${hostname}:${port}`)))
+  socket.setTimeout(15000)
+  socket.once('timeout', onTimeout)
+  socket.once('error', onError)
+  socket.once('close', onClose)
   return undefined
 }
 
@@ -199,20 +214,32 @@ function httpJson(urlStr, {method = 'GET', headers = {}, body, tlsPin} = {}) {
 
 function readLeafTlsPin(port) {
   return new Promise((resolve, reject) => {
+    let settled = false
+    const done = (err, pin) => {
+      if (settled) return
+      settled = true
+      if (err) reject(err)
+      else resolve(pin)
+    }
     const socket = tls.connect({host: '127.0.0.1', port, rejectUnauthorized: false}, () => {
       try {
         const cert = socket.getPeerCertificate(false)
         assert(cert?.raw, 'Missing peer TLS certificate')
         const pin = createHash('sha256').update(cert.raw).digest('hex')
         socket.end()
-        resolve(pin)
+        done(null, pin)
       } catch (err) {
         socket.destroy()
-        reject(err)
+        done(err)
       }
     })
-    socket.once('error', reject)
-    socket.setTimeout(10000, () => socket.destroy(new Error('TLS pin probe timed out')))
+    socket.once('error', err => done(err))
+    socket.once('close', () => done(new Error('TLS socket closed before reading leaf certificate')))
+    socket.setTimeout(10000, () => {
+      const err = new Error('TLS pin probe timed out')
+      socket.destroy(err)
+      done(err)
+    })
   })
 }
 
@@ -260,8 +287,18 @@ async function startFixtureServer(profileRoot) {
   let stderr = ''
   try {
     const baseEnv = await privateEnvironment(profileRoot)
+    const stubBin = path.join(profileRoot, 'tmp', 'fixture-forge')
+    await mkdir(stubBin, {recursive: true})
+    const stubScript = "#!/bin/sh\nprintf '%s\\n' 'Forge CLI access is unavailable in private fixtures' >&2\nexit 1\n"
+    for (const name of ['gh', 'glab', 'tea']) {
+      await writeFile(path.join(stubBin, name), stubScript, {mode: 0o700})
+    }
+    const toolDirs = [...new Set([stubBin, '/usr/bin', path.dirname(process.execPath)].map(d => realpathSync.native(d)))]
+    const searchDirs = [...new Set([stubBin, '/usr/bin', '/bin', '/usr/sbin', '/sbin', ...toolDirs].map(d => realpathSync.native(d)))]
     const env = {
       ...baseEnv,
+      PATH: searchDirs.join(path.delimiter),
+      CNRS_FIXTURE_TOOL_DIRS: toolDirs.join(path.delimiter),
       CODENOMAD_REMOTE_CONTROL: '',
       CNRS_HTTPS_BIND: '127.0.0.1:0',
       CNRS_HTTPS_NAME: '127.0.0.1',
@@ -271,13 +308,11 @@ async function startFixtureServer(profileRoot) {
       CNRS_FIXTURE_PASSWORD: nativePassword,
       CNRS_FIXTURE_STDIN_STOP: '1',
     }
-    const launch = prepareRustFixtureLaunch(
-      [path.dirname(project), path.join(profileRoot, 'identity.json'), '0', 'synthetic-only'],
-      env,
-    )
-    server = spawn(SERVER_BIN, launch.args, {
+    authorizeFixtureEndpoint(env, profileRoot)
+    const args = [path.dirname(project), path.join(profileRoot, 'identity.json'), '0', 'synthetic-only', profileRoot]
+    server = spawn(SERVER_BIN, args, {
       cwd: profileRoot,
-      env: launch.env,
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     server.stdout.on('data', d => {
@@ -438,7 +473,7 @@ try {
   const connDarkPath = path.join(SHOTS_DIR, 'connected-launcher-dark.png')
   await capture(connected.pid, connLightPath, lightPath)
   simctl(['ui', UDID, 'appearance', 'dark'])
-  await capture(connected.pid, connDarkPath, darkPath)
+  await capture(connected.pid, connDarkPath, [connLightPath, darkPath])
   assert(isAlive(connected.pid), 'Connected launcher app exited after dark capture')
   await terminateApp(connected.pid)
   activePid = null
@@ -483,7 +518,7 @@ try {
   const chatDarkPath = path.join(SHOTS_DIR, 'connected-chat-dark.png')
   await capture(chat.pid, chatLightPath, connLightPath)
   simctl(['ui', UDID, 'appearance', 'dark'])
-  await capture(chat.pid, chatDarkPath, connDarkPath)
+  await capture(chat.pid, chatDarkPath, [chatLightPath, connDarkPath])
   assert(isAlive(chat.pid), 'Connected chat app exited after dark capture')
   await terminateApp(chat.pid)
   activePid = null
