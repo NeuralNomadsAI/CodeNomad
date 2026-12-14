@@ -32,6 +32,8 @@ use normalize::{
     assert_voice_conversation_patch, check_conversation_default, host_only, normalize_config, normalize_server,
     speech_pairing,
 };
+#[cfg(test)]
+use normalize::sanitize_server;
 use patches::{apply_secure_env_vars_mask, preserve_legacy_transcript_defaults, strip_new_object_nulls};
 pub(crate) use publish::publish_with_order;
 use publish::{publish, sanitized};
