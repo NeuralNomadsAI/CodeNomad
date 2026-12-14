@@ -168,16 +168,17 @@ async fn create(
                 let candidate = d.to_owned();
                 let expected = path.clone();
                 let scope = app.scope.clone();
-                let matched = tokio::task::spawn_blocking(move || {
+                tokio::task::spawn_blocking(move || {
                     let normalized = paths::normalize_git_output(&candidate);
-                    paths::admits_for(&scope, &expected, &normalized)
+                    let ok = paths::admits_for(&scope, &expected, &normalized)
                         && crate::bench::checked_fixture_path(std::path::Path::new(normalized.as_ref()))
                             .and_then(paths::canonicalize)
-                            .is_ok_and(|resolved| resolved == expected)
+                            .is_ok_and(|resolved| resolved == expected);
+                    ok.then(|| normalized.into_owned())
                 })
                 .await
-                .unwrap_or(false);
-                matched.then_some(d)
+                .ok()
+                .flatten()
             }
             None => None,
         };

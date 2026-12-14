@@ -229,6 +229,8 @@ pub(crate) fn resolve_media_path_checked(
         return Ok(None);
     }
     #[cfg(windows)]
+    let effective_raw: std::borrow::Cow<'_, Path>;
+    #[cfg(windows)]
     {
         let b = raw.as_bytes();
         let is_drive = b.len() >= 3
@@ -241,17 +243,62 @@ pub(crate) fn resolve_media_path_checked(
         if !is_drive && !is_anchored_unc {
             return Ok(None);
         }
+        let scope_is_unc = scope.to_str().is_some_and(paths::unc_share_absolute);
+        let anchor_is_unc = anchor.and_then(Path::to_str).is_some_and(paths::unc_share_absolute);
+        if is_drive && (scope_is_unc || anchor_is_unc) {
+            let drive_root = format!("{}:\\", b[0] as char);
+            let real_drive = match paths::canonicalize(&drive_root) {
+                Ok(r) => Some(r),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => return Err(()),
+            };
+            let matches_unc = real_drive.as_ref().is_some_and(|r| {
+                (!scope_is_unc || paths::same_unc_share(scope, r))
+                    && anchor.is_some_and(|a| paths::same_unc_share(a, r))
+            });
+            if matches_unc {
+                let mut rebased = real_drive.unwrap();
+                let mut depth = 0usize;
+                for comp in Path::new(raw).components().skip(2) {
+                    match comp {
+                        Component::ParentDir => {
+                            if depth == 0 {
+                                return Ok(None);
+                            }
+                            depth -= 1;
+                            rebased.push(comp.as_os_str());
+                        }
+                        Component::Normal(seg) => {
+                            depth += 1;
+                            rebased.push(seg);
+                        }
+                        Component::CurDir => {}
+                        _ => return Ok(None),
+                    }
+                }
+                effective_raw = std::borrow::Cow::Owned(rebased);
+            } else if scope_is_unc {
+                return Ok(None);
+            } else {
+                effective_raw = std::borrow::Cow::Borrowed(Path::new(raw));
+            }
+        } else {
+            effective_raw = std::borrow::Cow::Borrowed(Path::new(raw));
+        }
     }
     #[cfg(not(windows))]
-    if !raw.starts_with('/') {
-        return Ok(None);
-    }
+    let effective_raw = {
+        if !raw.starts_with('/') {
+            return Ok(None);
+        }
+        Path::new(raw)
+    };
     // Check lexical `scope` prefix BEFORE any filesystem I/O so paths on other drives (including
     // Windows mapped SMB drives) or outside `scope` are rejected with zero filesystem calls.
     // Keep the raw components when canonicalizing the matched prefix so case-sensitive NTFS
     // siblings (`Projet` vs `projet`) are never silently rewritten onto `scope`.
     let scope_comps: Vec<Component<'_>> = scope.components().collect();
-    let mut comps = Path::new(raw).components();
+    let mut comps = effective_raw.components();
     let mut cur = PathBuf::new();
     let mut matched = 0usize;
     while matched < scope_comps.len() {

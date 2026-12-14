@@ -209,7 +209,7 @@ pub(crate) fn resolve_git_pointer(anchor: &Path, raw: &str) -> Option<PathBuf> {
     }
     #[cfg(not(windows))]
     {
-        if text.starts_with("\\\\") || text.starts_with("//") {
+        if text.starts_with("\\\\") {
             return None;
         }
         let p = Path::new(text);
