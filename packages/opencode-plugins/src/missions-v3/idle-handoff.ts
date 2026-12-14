@@ -1,3 +1,4 @@
+import type { DeliveryOwner } from "./autonomy"
 import { activeRun, type MissionDocV3 } from "./schema"
 
 export type IdleTarget = {
@@ -7,6 +8,7 @@ export type IdleTarget = {
   turns: number
   since: number
   messageID?: string
+  pausedWait?: number
 }
 
 export type IdlePrior = {
@@ -14,6 +16,7 @@ export type IdlePrior = {
   at: number
   target?: IdleTarget
   reconcileBusyAt?: number
+  opening?: { doc: MissionDocV3; wait?: number; owner?: DeliveryOwner }
 }
 
 export type IdleHandoff = {
@@ -44,15 +47,22 @@ export function matchesIdleCapture(seen: MissionDocV3, doc: MissionDocV3, next?:
 }
 
 /** Verifies the restored Mission identity before replaying a captured idle
- * through `handleSessionIdle`. */
+ * through `handleSessionIdle`. Strict `since` holds when `messageID` is absent;
+ * an opening takeover permits only the same message crossing an acknowledged
+ * pause or an already-confirmed opening (re-verified via matchesOpeningCompletion). */
 export function matchesIdleTarget(mission: MissionDocV3 | undefined, target: IdleTarget): mission is MissionDocV3 {
   const last = mission?.runs.at(-1)
   const shell = last?.status === "running" && last.shell === true
-  const messageMatches = target.messageID === undefined
-    || mission?.pendingInstruction?.messageID === target.messageID
-    || mission?.pendingInstruction === undefined
-  return !!mission && mission.id === target.missionID && mission.sessionID === target.sessionID
-    && mission.status === "running" && !shell && activeRun(mission)?.id === target.runID
-    && !!mission.autonomy && mission.autonomy.turns === target.turns && mission.autonomy.since === target.since
-    && messageMatches
+  if (!mission || mission.id !== target.missionID || mission.sessionID !== target.sessionID
+    || mission.status !== "running" || shell || activeRun(mission)?.id !== target.runID
+    || !mission.autonomy || mission.autonomy.turns !== target.turns) return false
+  if (target.messageID === undefined) return mission.autonomy.since === target.since
+  const saved = mission.pendingInstruction
+  if (saved) {
+    if (saved.messageID !== target.messageID) return false
+    return mission.autonomy.since === target.since
+      || (target.pausedWait !== undefined && mission.autonomy.backgroundAt === target.pausedWait
+        && mission.acknowledgedOpeningID === target.messageID)
+  }
+  return mission.autonomy.since >= target.since
 }

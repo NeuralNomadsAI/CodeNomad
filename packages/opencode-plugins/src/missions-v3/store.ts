@@ -50,7 +50,7 @@ export interface MissionStorageAdapter {
 // Independently loaded plugin copies write the same project KV documents.
 type OpeningDispatch = {
   at?: number; monotonicAt?: number; created?: number; idle?: boolean; refused?: boolean; confirmed?: boolean
-  background?: { busyAt: number; at?: number }
+  background?: { busyAt: number; at?: number }; inherited?: string | null
 }
 const projectLocks = hubSlot("store.projectLocks", () => new Map<string, Promise<void>>())
 const wakePaths = hubSlot("store.wakePaths", () => new Set<Set<string>>())

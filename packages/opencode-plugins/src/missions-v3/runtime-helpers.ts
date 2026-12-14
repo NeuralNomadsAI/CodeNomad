@@ -341,7 +341,7 @@ export class MissionNativeBridge {
 
   matchesOpeningCompletion(
     before: MissionDocV3, current: MissionDocV3, busyAt?: number,
-    options: { owned?: boolean; wait?: number; allowCleared?: boolean } = { wait: before.autonomy?.backgroundAt },
+    options: { owned?: boolean; wait?: number; allowCleared?: boolean; pausedWait?: number; owner?: DeliveryOwner } = { wait: before.autonomy?.backgroundAt },
   ) {
     return this.openings.matchesOpeningCompletion(before, current, busyAt, options)
   }
@@ -553,7 +553,8 @@ export class MissionNativeBridge {
       }
       return { delivered }
     } finally {
-      if (!confirmed && !invalidated) retainOpeningProof({
+      if (confirmed || invalidated) { if (read) read.retainIdle = undefined }
+      else retainOpeningProof({
         projectToken: this.store.projectToken, doc, saved, read, initialAck: ack, poppedIdle, owner,
         interrupted: this.interrupted(doc), openingStart: (d, b, c) => this.openingStart(d, b, c),
       })
@@ -722,7 +723,8 @@ export class MissionNativeBridge {
           if (read?.proof) return "queued"
         }
         const key = restoring ? saved.messageID : activeRun(current)?.id
-        if (key) openingDispatches.set(key, { at: this.now(), monotonicAt: nextObservation() })
+        const inherited = owner?.inherited ?? ("inherited" in admission ? admission.inherited : undefined)
+        if (key) openingDispatches.set(key, { at: this.now(), monotonicAt: nextObservation(), inherited })
       }
       const prompt = this.ctx.session.prompt({
         sessionID, text, delivery: "queue", ...(suspendedCalendar ? { resume: false } : {}),

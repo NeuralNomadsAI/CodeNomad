@@ -1,4 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
+import type { DeliveryOwner } from "./autonomy"
 import { createCalendarChecks } from "./calendar-checks"
 import { beforeArming, confirmsCreation, contradictedReadback, goalReadback, matchesArming, matchesDispatch, observedPassID, type GoalArming } from "./goal-observation"
 import { hubSlot } from "./runtime-hub"
@@ -41,9 +42,9 @@ export type OpeningIdle = {
   adopt: () => void
   discard: (accepted?: boolean) => void
   record: (pausedWait?: number) => Promise<boolean>
-  pausedWait?: number
+  pausedWait?: number; owner?: DeliveryOwner
   replay: (confirmed: MissionDocV3, fromConfirmed: boolean) => Promise<void>
-  takeOver: () => boolean | void
+  takeOver: (pausedWait?: number) => boolean | void
 }
 type IdleOrder = { users: number; latest: number; checking: Map<Promise<void>, number> }
 type OpeningProof = { created?: number }
@@ -163,8 +164,8 @@ export function releaseOpeningRead(
   unproved?.discard(false)
   if (!idle) return false
   if (confirmed) { void idle.replay(confirmed, true).catch(() => undefined); idle.discard(false); return false }
-  if (!aborted && !abandoned) { retain?.(idle); idle.discard(false); return false }
-  const taken = idle.takeOver()
+  if (!aborted && !abandoned) { (retain ?? retainIdle)?.(idle); idle.discard(false); return false }
+  const taken = idle.takeOver(idle.pausedWait)
   idle.discard(false)
   if (taken === false) (retain ?? retainIdle)?.(idle)
   return taken !== false
