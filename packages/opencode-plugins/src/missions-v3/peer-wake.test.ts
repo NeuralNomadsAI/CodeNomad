@@ -292,18 +292,22 @@ for (const latestOwned of [false, true] as const) {
   })
 }
 
-for (const mode of ["decided", "abort-before-decision", "abort-during-synthetic"] as const) {
+for (const mode of ["decided", "replaced-execution", "abort-before-decision", "abort-second-admission", "abort-during-synthetic"] as const) {
   it(`handles admission === "ended" peer replay without duplication or dropped takeover (${mode})`, async () => {
     let now = 1_760_000_000_000
     let target = ""
+    let goalCalls = 0
     let reachedGoal = false
+    let reachedSecondGoal = false
     let enteredReconcileRead = false
     let enteredSynthetic = false
     let readsAfterGoal = 0
     let releaseGoal!: () => void
+    let releaseSecondGoal!: () => void
     let releaseReconcile!: () => void
     let disposed = false
     const goalGate = new Promise<void>(resolve => { releaseGoal = resolve })
+    const secondGoalGate = new Promise<void>(resolve => { releaseSecondGoal = resolve })
     const reconcileGate = new Promise<void>(resolve => { releaseReconcile = resolve })
 
     const first = await createMockPluginHarness({
@@ -311,9 +315,15 @@ for (const mode of ["decided", "abort-before-decision", "abort-during-synthetic"
       skipStartupReconcile: true,
       now: () => ++now,
       beforeGoalRead: async sid => {
-        if (sid !== target || reachedGoal) return
-        reachedGoal = true
-        await goalGate
+        if (sid !== target) return
+        const call = ++goalCalls
+        if (call === 1) {
+          reachedGoal = true
+          await goalGate
+        } else if (call === 2 && mode === "abort-second-admission") {
+          reachedSecondGoal = true
+          await secondGoalGate
+        }
       },
       failSynthetic: mode === "abort-during-synthetic" ? () => {
         enteredSynthetic = true
@@ -338,11 +348,15 @@ for (const mode of ["decided", "abort-before-decision", "abort-during-synthetic"
       const busyAt = ++now
       first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt) }
 
-      if (mode === "abort-before-decision") {
+      if (mode === "abort-before-decision" || mode === "replaced-execution") {
         const get = first.ctx.session.get
         Object.assign(first.ctx.session, {
           get: (input: Parameters<typeof get>[0]) => {
             if (input.sessionID === target && reachedGoal && ++readsAfterGoal === 2) {
+              if (mode === "replaced-execution") {
+                first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt + 50), idle: DateTime.makeUnsafe(busyAt + 60) }
+                return get(input)
+              }
               enteredReconcileRead = true
               return Effect.promise(() => reconcileGate).pipe(Effect.andThen(() => get(input)))
             }
@@ -360,11 +374,12 @@ for (const mode of ["decided", "abort-before-decision", "abort-during-synthetic"
       await Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: [] }))
       releaseGoal()
 
-      if (mode === "abort-before-decision") {
-        await waitUntil(() => enteredReconcileRead)
+      if (mode === "abort-before-decision" || mode === "abort-second-admission") {
+        await waitUntil(() => mode === "abort-before-decision" ? enteredReconcileRead : reachedSecondGoal)
         await first.dispose()
         disposed = true
         releaseReconcile()
+        releaseSecondGoal()
         await firstIdle
         await waitUntil(() => peer.prompts.some(p => p.sessionID === target))
         await setImmediate()
@@ -383,6 +398,14 @@ for (const mode of ["decided", "abort-before-decision", "abort-during-synthetic"
         assert.equal(saved.autonomy.pendingPrompt, "Check")
         assert.equal(saved.autonomy.turns, 0)
         assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
+      } else if (mode === "replaced-execution") {
+        await firstIdle
+        await setImmediate()
+        const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+        assert.equal(saved.autonomy.pendingPrompt, "Check")
+        assert.equal(saved.autonomy.turns, 0)
+        assert.equal(first.prompts.filter(p => p.sessionID === target).length, initialFirstPrompts)
+        assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
       } else {
         await firstIdle
         await setImmediate()
@@ -394,7 +417,92 @@ for (const mode of ["decided", "abort-before-decision", "abort-during-synthetic"
       }
     } finally {
       releaseGoal()
+      releaseSecondGoal()
       releaseReconcile()
+      await peer.dispose()
+      if (!disposed) await first.dispose()
+    }
+  })
+}
+
+for (const stage of ["capture", "replay"] as const) {
+  it(`refuses reentrant peer signal from a replaced pass (${stage})`, async () => {
+    let now = 1_760_000_000_000
+    let target = ""
+    let reachedGoal = false
+    let releaseGoal!: () => void
+    let disposed = false
+    const goalGate = new Promise<void>(resolve => { releaseGoal = resolve })
+
+    const first = await createMockPluginHarness({
+      autonomous: true,
+      skipStartupReconcile: true,
+      now: () => ++now,
+      beforeGoalRead: async sid => {
+        if (sid !== target || reachedGoal) return
+        reachedGoal = true
+        await goalGate
+      },
+    })
+    const peer = await createMockPluginHarness({
+      autonomous: true,
+      skipStartupReconcile: true,
+      now: () => ++now,
+      sessions: first.sessions,
+      storageData: first.storageData,
+      goals: first.goals,
+    })
+
+    try {
+      const mission = await first.callRpc("create", { title: "Root", objective: "Work" })
+      target = mission.sessionID
+      const key = missionDocKey(projectTokenFor(mission.projectID, mission.projectCanonical), mission.id)
+      const replacePass = () => {
+        const cur = structuredClone(first.storageData.get(key)) as any
+        const nextRunID = "run_replaced_pass"
+        const replacedAt = ++now
+        cur.revision += 1
+        cur.runs = [{ id: nextRunID, status: "running", startedAt: replacedAt, trigger: "manual" }]
+        cur.autonomy = { ...cur.autonomy, turns: 0, since: replacedAt }
+        first.storageData.set(key, cur)
+        return nextRunID
+      }
+
+      const firstIdle = Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
+      await waitUntil(() => reachedGoal)
+
+      if (stage === "capture") {
+        // Pass 2 replaces Pass 1 before peer B's idle arrives: Pass 1's admissionRead must refuse capture
+        // and let Pass 2 wait for the lifecycle lock rather than swallowing it into Pass 1.
+        const nextRunID = replacePass()
+        const peerIdle = Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: [] }))
+        await setImmediate()
+        await first.dispose()
+        disposed = true
+        releaseGoal()
+        await firstIdle
+        await peerIdle
+        await setImmediate()
+        const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+        assert.equal(saved.runs[0].id, nextRunID)
+        assert.equal(saved.autonomy.turns, 1)
+        assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 1)
+      } else {
+        // Peer B captures Pass 1, then Pass 2 replaces Pass 1 before A aborts: replay must refuse under lock.
+        await Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: [] }))
+        const nextRunID = replacePass()
+        await first.dispose()
+        disposed = true
+        releaseGoal()
+        await firstIdle
+        await setImmediate()
+        const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+        assert.equal(saved.runs[0].id, nextRunID)
+        assert.equal(saved.autonomy.turns, 0)
+        assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
+      }
+    } finally {
+      releaseGoal()
       await peer.dispose()
       if (!disposed) await first.dispose()
     }

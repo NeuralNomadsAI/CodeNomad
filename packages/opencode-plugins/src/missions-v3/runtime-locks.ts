@@ -112,6 +112,10 @@ type InstructionRetry = {
   finish?: () => void
 }
 
+export type IdleTarget = { missionID: string; sessionID: string; runID?: string; turns: number; since: number }
+export type IdleHandoff = { owned: boolean; at: number; observed: number; target: IdleTarget; reconcileBusyAt?: number }
+export type IdleCapture = { observed: number; mission: MissionDocV3; reader: object; alive: () => boolean }
+
 // A Location can load its own copy of this module. The queues and their
 // reentrant reservations must have the same lifetime and visibility.
 function createLocks() {
@@ -124,7 +128,7 @@ function createLocks() {
     deleting: new Set<string>(), controls: new Map<string, Control>(),
     activeShellRuns: new Map<string, string>(),
     pendingPrompts: new Map<string, Set<AbortController & { hold?: (until: Promise<void>) => void }>>(),
-    idleReads: new Map<string, { renewed: boolean; onIdle?: (owned: boolean, at: number, replay: (owned?: boolean) => void, alive?: () => boolean) => void }>(),
+    idleReads: new Map<string, { renewed: boolean; onIdle?: (owned: boolean, at: number, replay: (handoff?: IdleHandoff) => void, capture?: IdleCapture) => boolean | void }>(),
     openingReads: new Map<string, OpeningRead>(),
     idleOrders: new Map<string, IdleOrder>(),
     observation: 0,
