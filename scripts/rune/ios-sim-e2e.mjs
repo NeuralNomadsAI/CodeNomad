@@ -510,6 +510,7 @@ try {
         tabs: [
           {
             kind: 'workspace',
+            backendId: 'external',
             serverId: fixture.serverId,
             folder: fixture.project,
             workspaceId: fixture.workspaceId,
@@ -542,7 +543,7 @@ try {
   activePid = null
   console.log('[ios-e2e] all stages passed')
 } catch (err) {
-  await terminateApp(activePid)
+  await terminateApp(activePid).catch(() => {})
   if (fixture) {
     const {stdout, stderr} = fixture.logs()
     console.error('--- codenomad-rs stdout ---\n' + stdout)
