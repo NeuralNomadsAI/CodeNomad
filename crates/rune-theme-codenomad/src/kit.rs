@@ -309,7 +309,7 @@ fn fill_control_metrics(
         },
     });
     metrics.icon_button_look = Some(IconButtonLook {
-        active_fill: Some(c("icon-toggle-active-bg")),
+        active_fill: Some(c("accent-primary")),
         active_hover: Some(c("accent-hover")),
         active_ink: Some(c("text-on-accent")),
     });

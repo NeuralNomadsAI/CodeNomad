@@ -8,7 +8,7 @@ use rune::{Cursor, El, TextStyle, Tx, col, el, icon, row, text};
 use std::rc::Rc;
 
 /// Full-width two-segment Permissions mode toggle matching Solid `ConversationPermissions`:
-/// square `.window-action.icon-toggle` buttons with `Zap`/`Shield` icons and blue active tint.
+/// square `.window-action.icon-toggle` buttons with `Zap`/`Shield` icons and active accent fill.
 pub fn permissions_toggle<S: 'static>(
     label: &str,
     options: [&str; 2],

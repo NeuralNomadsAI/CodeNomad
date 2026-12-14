@@ -26,15 +26,21 @@ pub struct Palette {
     pub(crate) field: OnceLock<Box<Kit>>,
     pub(crate) code: OnceLock<Box<Kit>>,
 }
-impl Palette {
-    pub(super) fn source(&self) -> &'static Value {
-        if self.high_contrast {
-            &self.source["contrast"]
-        } else {
-            self.source
-        }
-    }
 
+pub(super) fn base_tokens(dark: bool) -> &'static serde_json::Map<String, Value> {
+    crate::document()[if dark { "dark" } else { "light" }]
+        .as_object()
+        .expect("base theme tokens")
+}
+
+fn product_shadow(dark: bool, name: &str) -> &'static str {
+    let mode = if dark { "dark" } else { "light" };
+    crate::document()["product"][mode]["shadows"][name]
+        .as_str()
+        .expect("generated palette shadow")
+}
+
+impl Palette {
     /// The palette's 13 canonical base input colors (before high-contrast stretching).
     pub fn colors(&self) -> ColorSchemeColors {
         ColorSchemeColors::from_token_map(&self.source["colors"])
@@ -48,18 +54,24 @@ impl Palette {
     pub(crate) fn theme(&self) -> &Theme {
         self.theme.get_or_init(|| {
             let mode = if self.dark { "dark" } else { "light" };
+            let derived = derive::derive_palette_colors(
+                Some(self.id),
+                self.dark,
+                self.high_contrast,
+                &self.colors(),
+                base_tokens(self.dark),
+            );
             let document = serde_json::json!({
-                "name": self.id, "blend": crate::document()["blend"],
-                (mode): self.source()["colors"],
+                "name": self.id,
+                "blend": crate::document()["blend"],
+                (mode): derived,
             });
-            Theme::from_value(&document, self.dark).expect("generated palette tokens")
+            Theme::from_value(&document, self.dark).expect("derived palette tokens")
         })
     }
 
     pub(crate) fn shadow(&self, name: &str) -> &'static str {
-        self.source()["shadows"][name]
-            .as_str()
-            .expect("generated palette shadow")
+        product_shadow(self.dark, name)
     }
 }
 
@@ -73,7 +85,6 @@ pub struct CustomPalette {
     id: String,
     dark: bool,
     generation: u64,
-    base: &'static Palette,
     theme: Theme,
     kit: OnceCell<Box<Kit>>,
     field: OnceCell<Box<Kit>>,
@@ -90,15 +101,8 @@ impl CustomPalette {
             next.set(current.wrapping_add(1).max(1));
             current
         });
-        let base_id = if dark { "classic" } else { "light" };
-        let base = built_in()
-            .iter()
-            .find(|palette| palette.id == base_id)
-            .expect("built-in base palette");
-        let base_tokens = base.source()["colors"]
-            .as_object()
-            .expect("generated base palette colors");
-        let derived = derive::derive_palette_colors(id, dark, high_contrast, colors, base_tokens);
+        let derived =
+            derive::derive_palette_colors(id, dark, high_contrast, colors, base_tokens(dark));
         let mode = if dark { "dark" } else { "light" };
         let name = id.unwrap_or("custom").to_owned();
         let document = serde_json::json!({
@@ -111,7 +115,6 @@ impl CustomPalette {
             id: name,
             dark,
             generation,
-            base,
             theme,
             kit: OnceCell::new(),
             field: OnceCell::new(),
@@ -126,7 +129,7 @@ impl CustomPalette {
     pub(crate) fn kit(&self) -> &Kit {
         self.kit.get_or_init(|| {
             crate::kit::build_from(self.dark, &|name| self.theme.color(name), &|name| {
-                self.base.shadow(name)
+                product_shadow(self.dark, name)
             })
         })
     }
@@ -147,7 +150,7 @@ impl CustomPalette {
     }
 
     pub(crate) fn shadow(&self, name: &str) -> &'static str {
-        self.base.shadow(name)
+        product_shadow(self.dark, name)
     }
 }
 
@@ -287,17 +290,21 @@ fn variants(high_contrast: bool) -> &'static [Palette] {
 fn both_palette_variants_cover_the_source_colours() {
     for palette in variants(false).iter().chain(variants(true)) {
         let mode = if palette.dark { "dark" } else { "light" };
+        let derived = derive::derive_palette_colors(
+            Some(palette.id),
+            palette.dark,
+            palette.high_contrast,
+            &palette.colors(),
+            base_tokens(palette.dark),
+        );
         for key in crate::document()["product"][mode]["colors"]
             .as_object()
             .unwrap()
             .keys()
         {
-            assert!(
-                palette.source()["colors"][key].is_string(),
-                "{} is missing {key}",
-                palette.id
-            );
+            assert!(derived[key].is_string(), "{} is missing {key}", palette.id);
         }
+        let _ = palette.theme();
     }
 }
 

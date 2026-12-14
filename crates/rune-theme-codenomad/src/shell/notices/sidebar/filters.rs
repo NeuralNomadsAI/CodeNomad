@@ -54,7 +54,7 @@ pub fn select_all_button<S: 'static>(
 }
 
 /// Header magnifying-glass toggle for sidebar search & filters using the shared active accent fill
-/// (`icon-toggle-active-bg`) when open.
+/// (`accent-primary`) when open.
 pub fn search_toggle<S: 'static>(
     label: &'static str,
     help: &'static str,
