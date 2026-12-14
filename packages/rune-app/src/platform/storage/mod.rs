@@ -30,7 +30,7 @@ pub(crate) fn set_browser_file_wrap(wrap: bool) {
 
 const FILE_DRAFT_BYTES: usize = 256 * 1024;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RestoreMode {
     Enabled,
     Disabled,
@@ -74,6 +74,8 @@ pub(crate) fn remove_web_startup_keys(
         state_ok: key_ok && released_ok,
         outlines_ok,
         drafts_ok,
+        #[cfg(not(target_arch = "wasm32"))]
+        transcripts_ok: true,
     }
 }
 
