@@ -400,17 +400,19 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn refused_connection_allows_another_write_but_a_lost_reply_does_not() {
-        use tokio::{io::AsyncReadExt, net::TcpSocket};
+        use tokio::{io::AsyncReadExt, net::TcpListener};
 
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
             .block_on(async {
-                let socket = TcpSocket::new_v4().unwrap();
-                socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-                let addr = socket.local_addr().unwrap();
-                let backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+                // Close an ephemeral listener so macOS XNU immediately replies with RST
+                // (`ECONNREFUSED`) instead of stalling SYNs on a bound-but-unlistened socket.
+                let closed = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                let refused_addr = closed.local_addr().unwrap();
+                drop(closed);
+                let backend = Backend::unauthenticated(&format!("http://{refused_addr}/")).unwrap();
                 let input = SideCarInput {
                     name: "Docs".into(),
                     port: 3000,
@@ -425,7 +427,9 @@ mod tests {
                     assert!(error.is_definitive_refusal(), "{error:?}");
                 }
 
-                let listener = socket.listen(1).unwrap();
+                let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                let backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
                 let peer = tokio::spawn(async move {
                     let (mut stream, _) = listener.accept().await.unwrap();
                     let mut method = [0; 6];

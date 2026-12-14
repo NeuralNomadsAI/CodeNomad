@@ -403,7 +403,14 @@ fn raw_save_follows_the_exact_non_utf8_symlink_target() {
     let target = directory.join(OsStr::from_bytes(b"target-\xff.json"));
     let lookalike = directory.join("target-\u{fffd}.json");
     let alias = directory.join("opencode.json");
-    std::fs::write(&target, b"{}").unwrap();
+    if let Err(err) = std::fs::write(&target, b"{}") {
+        if err.raw_os_error() == Some(libc::EILSEQ) {
+            // UTF-8-enforcing filesystems (such as macOS APFS) cannot create non-UTF-8 filenames.
+            std::fs::remove_dir_all(directory).unwrap();
+            return;
+        }
+        panic!("failed to write non-UTF-8 symlink target: {err}");
+    }
     std::fs::write(&lookalike, b"{}").unwrap();
     symlink(target.file_name().unwrap(), &alias).unwrap();
     assert_eq!(resolved(&alias).unwrap(), target);

@@ -252,6 +252,16 @@ fn dispatch_event(subscriptions: &Lock<SubscriptionMap>, watcher_epoch: u64, res
             } else {
                 let structural =
                     matches!(event.kind, EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_)));
+                // Pure folder creation or metadata-only notifications on an already-watched
+                // directory (such as macOS FSEvents delivering a delayed `mkdir` event after
+                // `watch()` starts) do not revoke checkout ownership; delete/rename+recreate also
+                // emits a `structural` event, while `.git`/admin children still trigger via
+                // `child_triggers`.
+                let directory_revoking = !matches!(
+                    event.kind,
+                    EventKind::Create(notify::event::CreateKind::Folder)
+                        | EventKind::Modify(notify::event::ModifyKind::Metadata(_))
+                );
                 let mut map = subscriptions.lock().unwrap();
                 let mut matched = Vec::new();
                 let mut newly_stale = Vec::new();
@@ -263,7 +273,7 @@ fn dispatch_event(subscriptions: &Lock<SubscriptionMap>, watcher_epoch: u64, res
                         is_git_or_admin_entry(simplified) || (structural && parent.is_some_and(is_worktrees_dir));
 
                     // Exact match: the watched directory itself changed/was removed/renamed.
-                    if let Some(ids) = map.by_path.get(&path_key) {
+                    if directory_revoking && let Some(ids) = map.by_path.get(&path_key) {
                         collect_ids(&map, ids, &mut matched);
                     }
                     if structural && map.watched_paths.contains(&path_key) {
@@ -281,13 +291,15 @@ fn dispatch_event(subscriptions: &Lock<SubscriptionMap>, watcher_epoch: u64, res
                     // Ancestor match (unconditional so renaming/removing `<repo>/.codenomad` still
                     // revokes `<repo>/.codenomad/worktrees/<wt>` even when `<repo>` is also watched,
                     // and marks watched paths stale even if `by_path` is transiently empty).
-                    for target in &map.watched_paths {
-                        if target.is_strict_descendant_of(&path_key) {
-                            if let Some(ids) = map.by_path.get(target) {
-                                collect_ids(&map, ids, &mut matched);
-                            }
-                            if structural {
-                                newly_stale.push(target.clone());
+                    if directory_revoking {
+                        for target in &map.watched_paths {
+                            if target.is_strict_descendant_of(&path_key) {
+                                if let Some(ids) = map.by_path.get(target) {
+                                    collect_ids(&map, ids, &mut matched);
+                                }
+                                if structural {
+                                    newly_stale.push(target.clone());
+                                }
                             }
                         }
                     }
@@ -1077,6 +1089,47 @@ mod tests {
         registry.wait_pending_unwatches().await;
         assert_eq!(registry.watched_path_count(), 0);
         assert!(registry.subscriptions.lock().unwrap().watched_paths.is_empty());
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    #[tokio::test]
+    async fn registry_ignores_folder_create_and_metadata_on_watched_dirs_but_revokes_git_folder() {
+        let registry = Arc::new(CheckoutWatcherRegistry::new());
+        let parent = crate::shared::test_dir("watch-dir-revoke-filter");
+        let dir = parent.join("checkout");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let lease = registry.subscribe_blocking(vec![dir.clone()]).unwrap();
+
+        for path in [&dir, &parent] {
+            let mut mkdir_ev = notify::Event::new(EventKind::Create(notify::event::CreateKind::Folder));
+            mkdir_ev.paths.push(path.clone());
+            registry.inject_event(Ok(mkdir_ev));
+
+            let mut meta_ev = notify::Event::new(EventKind::Modify(notify::event::ModifyKind::Metadata(
+                notify::event::MetadataKind::Any,
+            )));
+            meta_ev.paths.push(path.clone());
+            registry.inject_event(Ok(meta_ev));
+        }
+
+        assert!(
+            !lease.revoked.load(Ordering::Acquire),
+            "folder create and metadata events on watched dir or ancestor must not revoke lease"
+        );
+
+        let mut git_dir_ev = notify::Event::new(EventKind::Create(notify::event::CreateKind::Folder));
+        git_dir_ev.paths.push(dir.join(".git"));
+        registry.inject_event(Ok(git_dir_ev));
+
+        assert!(
+            lease.revoked.load(Ordering::Acquire),
+            "creating a .git directory inside a watched checkout must still revoke lease"
+        );
+
+        drop(lease);
+        registry.wait_pending_unwatches().await;
+        assert_eq!(registry.watched_path_count(), 0);
         let _ = std::fs::remove_dir_all(&parent);
     }
 }

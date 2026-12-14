@@ -431,7 +431,8 @@ fn selects_code_and_routes_copy_to_memory_clipboard() {
         key: Key::Command('c'),
         mods: Mods {
             cmd: true,
-            ctrl: true,
+            ctrl: !cfg!(target_os = "macos"),
+            logo: cfg!(target_os = "macos"),
             ..Mods::default()
         },
     });

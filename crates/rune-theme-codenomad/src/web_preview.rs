@@ -211,15 +211,15 @@ pub fn toolbar<S: 'static>(
             .child(
                 col()
                     .key("web-preview-navigation")
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .self_stretch()
                     .scroll(ScrollSpec {
                         stick_bottom: false,
                     })
                     .child(buttons)
-                    .hover_scrollbar(),
+                    .hover_scrollbar()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .self_stretch(),
             )
             .child(close_button);
         toolbar_surface(col().shrink().separate(Space::Xs), title)

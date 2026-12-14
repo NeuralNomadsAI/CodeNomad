@@ -116,7 +116,7 @@ fn eligible(s: &State) -> bool {
         && !s.tool_diff_preferences.has_pending_resize()
         && viewport_h > 0.0
         && measured.height > 0.0
-        && (measured.top < top - 0.5 || measured.height > viewport_h)
+        && measured.top < top - 0.5
         && measured.manual_seq == scroll.manual_seq
         && scroll.max > 0.5
         && !scroll.pending_scroll_commit
@@ -140,7 +140,7 @@ pub(crate) fn probe(s: &State) -> Option<El> {
     let scope = reading.scope();
     let measured = reading.measured_reply.as_ref()?;
     let target = measured.target.clone();
-    let previous_height = measured.height;
+    let previous_top = measured.top;
     Some(
         rune_theme_codenomad::layout::layout_probe(format!("long-reply-hold-{id}")).on_mount(
             move |s: &mut State, tx| {
@@ -171,16 +171,13 @@ pub(crate) fn probe(s: &State) -> Option<El> {
                         return;
                     };
                     let room_below_rows = (top + viewport_h) - (rows_y + rows_h);
-                    // Layout already includes this frame's delta; bottom-follow still
-                    // has last frame's offset. Only excess distance indicates a scroll.
-                    let growth = (h - previous_height).max(0.0);
-                    let reply_top_at_bottom = y + room_below_rows;
+                    // A taller viewport may still carry the old, oversized
+                    // scroll offset until Rune clamps it before drawing.
+                    let reply_top_at_bottom = y + room_below_rows.max(0.0);
                     if reading.reply_input_clock == Some(tx.clock())
                         || reading.paging_key_clock == Some(tx.clock())
-                        || room_below_rows < -growth - 0.5
-                        || !(h > 0.0
-                            && viewport_h > 0.0
-                            && (reply_top_at_bottom < top - 0.5 || h > viewport_h))
+                        || y > previous_top + 0.5
+                        || !(h > 0.0 && viewport_h > 0.0 && reply_top_at_bottom < top - 0.5)
                         || !eligible(s)
                     {
                         return;
@@ -190,6 +187,7 @@ pub(crate) fn probe(s: &State) -> Option<El> {
                         reading.released_reply = Some(measured.message);
                         reading.following = false;
                         reading.note_programmatic_scroll();
+                        tx.release_stick_bottom("history");
                         tx.scroll_key_to(measured.target, 0.0);
                     }
                 });

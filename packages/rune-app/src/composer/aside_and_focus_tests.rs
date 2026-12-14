@@ -868,8 +868,9 @@ fn desktop_send_focuses_conversation_stream_and_type_to_focus_resumes_composer()
             );
         }
     });
-    rt.frame(0.02);
-    rt.frame(0.02);
+    for _ in 0..16 {
+        rt.frame(0.02);
+    }
 
     // Focus composer, type a prompt, and send on desktop.
     rt.update(|s, tx| {
@@ -885,38 +886,45 @@ fn desktop_send_focuses_conversation_stream_and_type_to_focus_resumes_composer()
     assert!(!rt.state.draft.focused);
 
     // Reading keys (Up, Down, PageUp, PageDown, Space) actually scroll "history" and never type into draft.
+    let from_bottom = |rt: &mut Runtime<State>| {
+        let (_, offset, max) = rt.state.transcript_display.reading_mut().scroll_snapshot();
+        max - offset
+    };
     let (_, at_bottom_offset, at_bottom_max) =
         rt.state.transcript_display.reading_mut().scroll_snapshot();
     assert!(
         at_bottom_max > 100.0 && at_bottom_offset > 0.0,
         "transcript must overflow and start scrolled near bottom: offset={at_bottom_offset} max={at_bottom_max}"
     );
+    let at_bottom_gap = at_bottom_max - at_bottom_offset;
     press_key(&mut rt, Key::PageUp, Mods::default());
-    rt.frame(0.02);
-    let (_, after_page_up, _) = rt.state.transcript_display.reading_mut().scroll_snapshot();
+    for _ in 0..16 {
+        rt.frame(0.02);
+    }
+    let after_page_up = from_bottom(&mut rt);
     assert!(
-        after_page_up < at_bottom_offset,
-        "PageUp must scroll history up (before={at_bottom_offset}, after={after_page_up})"
+        after_page_up > at_bottom_gap + 10.0,
+        "PageUp must scroll history up (before={at_bottom_gap}, after={after_page_up})"
     );
     press_key(&mut rt, Key::Up, Mods::default());
     rt.frame(0.02);
-    let (_, after_up, _) = rt.state.transcript_display.reading_mut().scroll_snapshot();
+    let after_up = from_bottom(&mut rt);
     assert!(
-        after_up < after_page_up,
+        after_up > after_page_up,
         "Up must scroll history up (before={after_page_up}, after={after_up})"
     );
     press_key(&mut rt, Key::Down, Mods::default());
     rt.frame(0.02);
-    let (_, after_down, _) = rt.state.transcript_display.reading_mut().scroll_snapshot();
+    let after_down = from_bottom(&mut rt);
     assert!(
-        after_down > after_up,
+        after_down < after_up,
         "Down must scroll history down (before={after_up}, after={after_down})"
     );
     press_key(&mut rt, Key::Text(" ".into()), Mods::default());
     rt.frame(0.02);
-    let (_, after_space, _) = rt.state.transcript_display.reading_mut().scroll_snapshot();
+    let after_space = from_bottom(&mut rt);
     assert!(
-        after_space > after_down,
+        after_space < after_down,
         "Space must page history down (before={after_down}, after={after_space})"
     );
     press_key(&mut rt, Key::PageDown, Mods::default());

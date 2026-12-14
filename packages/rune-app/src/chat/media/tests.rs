@@ -374,6 +374,14 @@ fn offscreen_decoded_images_evict_lru_past_budget_while_keeping_visible_images()
         let bytes = png_with_tag(&png, tag);
         let img = cache.load(bytes.as_slice());
         img.wait().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !img.is_ready() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "decoded image never marked ready"
+            );
+            std::thread::yield_now();
+        }
         img
     };
     for (idx, (key, visible, last_seen)) in [
