@@ -84,6 +84,9 @@ async fn starts_at_creation(checkout: &Path, common: &mut Option<PathBuf>, refer
                 .ok()?
                 .text();
             let normalized = crate::fs_util::paths::normalize_git_output(paths.trim());
+            if !crate::fs_util::paths::admits_for(Path::new(""), checkout, normalized.as_ref()) {
+                return Err(branch_conflict());
+            }
             common.insert(crate::fs_util::paths::canonicalize(normalized.as_ref()).map_err(|_| branch_conflict())?)
         }
     };

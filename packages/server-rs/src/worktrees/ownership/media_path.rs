@@ -73,7 +73,7 @@ fn resolve_media_step(
                             *hops_left = rem;
                             let simplified = paths::simplify(&target);
                             let target_str = simplified.to_string_lossy();
-                            if reject_network_path_against(Some(&*cur), &target_str, &simplified).is_err() {
+                            if reject_network_path_against(anchor, &target_str, &simplified).is_err() {
                                 return Ok(None);
                             }
                             if simplified.is_absolute() {
@@ -200,6 +200,9 @@ fn resolve_media_step(
             if *missing {
                 match paths::canonicalize(&*cur) {
                     Ok(real) => {
+                        if reject_network_path_against(anchor, &real.to_string_lossy(), &real).is_err() {
+                            return Ok(None);
+                        }
                         if !scope_comps.is_empty() && !real.starts_with(scope) {
                             return Ok(None);
                         }
@@ -245,7 +248,7 @@ pub(crate) fn resolve_media_path_checked(
         }
         let scope_is_unc = scope.to_str().is_some_and(paths::unc_share_absolute);
         let anchor_is_unc = anchor.and_then(Path::to_str).is_some_and(paths::unc_share_absolute);
-        if is_drive && (scope_is_unc || anchor_is_unc) {
+        if is_drive && anchor_is_unc {
             let drive_root = format!("{}:\\", b[0] as char);
             let real_drive = match paths::canonicalize(&drive_root) {
                 Ok(r) => Some(r),
@@ -282,6 +285,8 @@ pub(crate) fn resolve_media_path_checked(
             } else {
                 effective_raw = std::borrow::Cow::Borrowed(Path::new(raw));
             }
+        } else if is_drive && scope_is_unc {
+            return Ok(None);
         } else {
             effective_raw = std::borrow::Cow::Borrowed(Path::new(raw));
         }

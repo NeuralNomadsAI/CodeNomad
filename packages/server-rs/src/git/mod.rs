@@ -260,6 +260,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
         let root_raw = root.text();
         let root_text = crate::fs_util::paths::normalize_git_output(root_raw.trim_end_matches(['\r', '\n']));
         if root.code != 0
+            || !crate::fs_util::paths::admits_for(Path::new(""), &w.path, root_text.as_ref())
             || crate::fs_util::paths::canonicalize(root_text.as_ref()).as_deref().ok() != Some(tree.registered())
             || !tree.contains_live(&w.path)
             || app.workspace(&id).is_err()
@@ -345,7 +346,8 @@ async fn commit_inner(
         let root = user_command::run(&w.path, &["rev-parse", "--show-toplevel"]).await?.ok()?;
         let root_raw = root.text();
         let root_text = crate::fs_util::paths::normalize_git_output(root_raw.trim());
-        if crate::fs_util::paths::canonicalize(root_text.as_ref()).as_deref().ok() != Some(tree.registered())
+        if !crate::fs_util::paths::admits_for(Path::new(""), &w.path, root_text.as_ref())
+            || crate::fs_util::paths::canonicalize(root_text.as_ref()).as_deref().ok() != Some(tree.registered())
             || !tree.contains_live(&w.path)
             || app.workspace(&id).is_err()
         {
