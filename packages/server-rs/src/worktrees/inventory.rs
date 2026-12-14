@@ -113,7 +113,7 @@ pub(super) enum PrefetchedLocation {
     Done(Result<(Value, Duration), Error>),
 }
 
-pub(super) fn start_prefetched_location(
+fn start_prefetched_location(
     ctx: &ScanContext,
     w: &Workspace,
     endpoint: &Arc<crate::opencode::Endpoint>,

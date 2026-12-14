@@ -44,9 +44,9 @@ pub fn routes() -> axum::Router<Shared> {
 use exec::PROBE_SLOTS;
 #[cfg(test)]
 pub(crate) use exec::test_git_serial;
-use exec::{GitPhaseTimer, SLOTS, current_git_timing, log_git_debug, run_on_slot, run_probe_after_slot};
+use exec::{GitPhaseTimer, SLOTS, current_git_timing, log_git_debug, run_on_slot, run_prefix, run_probe_after_slot};
 pub(crate) use exec::{GitTiming, hooks, run_probe, with_timing};
-pub use exec::{Output, PrefixOutput, command, empty_hooks, run, run_prefix, run_with_stdin};
+pub use exec::{Output, command, empty_hooks, run, run_with_stdin};
 
 use crate::{Error, Shared, Workspace, error, fs_util, worktrees};
 use axum::{

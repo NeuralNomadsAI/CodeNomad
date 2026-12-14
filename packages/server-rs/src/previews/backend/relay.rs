@@ -204,6 +204,12 @@ fn after_id<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     (!id.is_empty()).then_some(rest)
 }
 
+fn session_instance_tail(path: &str) -> Option<&str> {
+    let rest = after_id(path, "/workspaces/")?.strip_prefix("instance/api/session/")?;
+    let (session, tail) = rest.split_once('/')?;
+    (!matches!(session, "" | "active" | "global")).then_some(tail)
+}
+
 pub(super) fn relay_request(
     client: &reqwest::Client,
     method: &Method,
@@ -215,10 +221,20 @@ pub(super) fn relay_request(
     use crate::sessions::history::{OUTLINE_TOOLS_HEADER, wants_outline_tools};
 
     const CALENDAR_MISSION: &str = "x-codenomad-calendar-mission";
+    const PERMISSION_DIFF: &str = "x-codenomad-permission-diff";
+    const PERMISSION_REVIEW: &str = "x-codenomad-permission-review";
     let route = after_id(target.path(), "/api/workspaces/");
+    let instance_tail = session_instance_tail(target.path());
     let outline = method == Method::POST && route == Some("session-history/outline") && wants_outline_tools(headers);
     let calendar = method == Method::GET && route == Some("missions/calendars");
     let recent_patch = method == Method::PATCH && target.path() == UI_STATE;
+    let permission_summary = method == Method::GET && instance_tail == Some("permission");
+    let permission_reply = method == Method::POST
+        && instance_tail.is_some_and(|tail| {
+            tail.strip_prefix("permission/")
+                .and_then(|rest| rest.strip_suffix("/reply"))
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+        });
     let mut request = client.request(method.clone(), target).header(EXPECTED_SERVER, server);
     if recent_patch {
         for value in headers.get_all(RECENT_FOLDERS_REVISION) {
@@ -230,6 +246,19 @@ pub(super) fn relay_request(
     }
     if calendar && let Some(value) = headers.get(CALENDAR_MISSION) {
         request = request.header(CALENDAR_MISSION, value);
+    }
+    if permission_summary {
+        let mut diffs = headers.get_all(PERMISSION_DIFF).into_iter();
+        if diffs.next().is_some_and(|value| value == "summary-v1") && diffs.next().is_none() {
+            request = request.header(PERMISSION_DIFF, "summary-v1");
+        }
+    }
+    if permission_reply {
+        for name in [PERMISSION_REVIEW, PERMISSION_DIFF] {
+            if let Some(value) = headers.get(name) {
+                request = request.header(name, value);
+            }
+        }
     }
     for name in [
         "accept",
@@ -708,5 +737,60 @@ pub(super) async fn browse(State(app): State<Shared>, Path(id): Path<String>, re
         _ = principal.cancelled() => deny(),
         _ = admitted.cancelled() => refused(),
         r = tokio::time::timeout(Duration::from_secs(45),action) => r.ok().flatten().unwrap_or_else(refused),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn permission_review_and_diff_headers_are_scoped_to_session_permission_routes() {
+    const DIFF: &str = "x-codenomad-permission-diff";
+    const REVIEW: &str = "x-codenomad-permission-review";
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let origin = reqwest::Url::parse("https://saved.example.test").unwrap();
+    let forward = |method: Method, path: &str, pairs: &[(&str, &str)]| {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers
+                .append(axum::http::header::HeaderName::from_bytes(name.as_bytes()).unwrap(), value.parse().unwrap());
+        }
+        let target = origin.join(path).unwrap();
+        let req = relay_request(&client, &method, target, "fixture", &headers, false).build().unwrap();
+        let get = |name: &str| req.headers().get(name).map(|v| v.to_str().unwrap().to_owned());
+        (get(REVIEW), get(DIFF), get("x-codenomad-permission-other"))
+    };
+
+    let list = "/workspaces/ws-1/instance/api/session/ses_1/permission";
+    let reply = "/workspaces/ws-1/instance/api/session/ses_1/permission/per_1/reply";
+    assert_eq!(
+        forward(Method::GET, list, &[(DIFF, "summary-v1"), (REVIEW, "v1"), ("x-codenomad-permission-other", "1")]),
+        (None, Some("summary-v1".into()), None)
+    );
+    assert_eq!(
+        forward(Method::POST, reply, &[(REVIEW, "v1"), (DIFF, "deadbeef"), ("x-codenomad-permission-other", "1")]),
+        (Some("v1".into()), Some("deadbeef".into()), None)
+    );
+    assert_eq!(forward(Method::POST, reply, &[(REVIEW, "v1")]), (Some("v1".into()), None, None));
+
+    // Counter-proofs: HEAD, duplicate/unsupported GET values, detail GET, global/active and other routes drop both.
+    assert_eq!(forward(Method::GET, list, &[(DIFF, "summary-v1"), (DIFF, "summary-v1")]), (None, None, None));
+    assert_eq!(forward(Method::GET, list, &[(DIFF, "other")]), (None, None, None));
+    for (method, path) in [
+        (Method::HEAD, list),
+        (Method::GET, "/workspaces/ws-1/instance/api/session/ses_1/permission/per_1"),
+        (Method::GET, "/workspaces/ws-1/instance/api/session/global/permission"),
+        (Method::GET, "/workspaces/ws-1/instance/api/session/active/permission"),
+        (Method::GET, reply),
+        (Method::POST, list),
+        (Method::POST, "/workspaces/ws-1/instance/api/session/global/permission/per_1/reply"),
+        (Method::POST, "/workspaces/ws-1/instance/api/session/active/permission/per_1/reply"),
+        (Method::POST, "/workspaces/ws-1/instance/api/session/ses_1/permission/per_1/reply/extra"),
+        (Method::POST, "/workspaces/ws-1/instance/api/session/ses_1/message"),
+        (Method::GET, "/api/workspaces/ws-1/worktrees/root/git-status"),
+    ] {
+        assert_eq!(
+            forward(method.clone(), path, &[(REVIEW, "v1"), (DIFF, "summary-v1")]),
+            (None, None, None),
+            "{method} {path}"
+        );
     }
 }

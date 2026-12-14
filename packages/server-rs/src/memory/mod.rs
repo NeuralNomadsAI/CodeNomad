@@ -17,7 +17,7 @@ mod text;
 mod yaml;
 
 pub(crate) use lock::confirmed_absent;
-pub(crate) use routes::{KEY as INSTRUCTION_KEY, SyncState, prepare as prepare_instruction, sync_with_enabled};
+pub(crate) use routes::{KEY as INSTRUCTION_KEY, SyncState, sync_with_enabled};
 pub use routes::{bridge, lease_requested};
 
 pub fn routes() -> axum::Router<crate::Shared> {
