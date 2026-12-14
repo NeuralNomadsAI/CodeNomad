@@ -19,11 +19,11 @@ const DEFAULT_LIST_MAX_HEIGHT: f32 = 676.0;
 const LIST_VIEWPORT_OVERHEAD: f32 = 124.0;
 const MIN_LIST_MAX_HEIGHT: f32 = 200.0;
 
+pub use crate::icons::LIST_FILTER;
 use crate::icons::{
     BOOK_OPEN, BRAIN, CHECK_SQUARE, CODE, COINS, GLOBE, GRADUATION_CAP, HELP_CIRCLE, INFO, LAYERS,
     LAYOUT_GRID, LOG_IN, PAPERCLIP, STETHOSCOPE, TERMINAL, X_MARK,
 };
-pub use crate::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, LIST_FILTER};
 
 pub static EYE: Icon = Icon {
     name: "lucide-eye",
