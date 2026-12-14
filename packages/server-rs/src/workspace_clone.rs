@@ -21,7 +21,8 @@ use uuid::Uuid;
 
 use crate::{
     App, Error, Shared, auth, error,
-    files::{browse, paths},
+    files::browse,
+    fs_util::paths,
     git,
     settings::document::home,
     shared::{fastify, js_space},

@@ -5,11 +5,9 @@ pub mod content;
 mod save;
 pub mod watch;
 
-pub use crate::fs_util::{
-    MAX, contained, directory, directory_identity, git_relative, host_identity, is_missing_or_not_dir, links,
-    node_path, paths, relative, root,
-};
+pub use crate::fs_util::{MAX, directory, host_identity, links, node_path, paths, relative, root};
 use crate::fs_util::{check_component, invalid, io_error, not_owned, slash_path, unavailable};
+pub(crate) use crate::fs_util::{directory_identity, is_missing_or_not_dir};
 
 pub fn routes() -> axum::Router<Shared> {
     use axum::{extract::DefaultBodyLimit, routing};

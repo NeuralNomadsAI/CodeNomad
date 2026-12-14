@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::{emit_changed, fs_ops};
 use crate::{
     App, Error, error,
-    files::{node_path::Style, paths},
+    fs_util::{node_path::Style, paths},
 };
 
 struct RegistryState {
