@@ -1,5 +1,6 @@
 //! Leaf filesystem utilities shared across server domains: lexical path admission,
 //! symlink guards, Node-compatible path semantics, containment checks, and host/directory identity.
+pub mod ignore;
 pub mod links;
 pub mod node_path;
 pub mod paths;

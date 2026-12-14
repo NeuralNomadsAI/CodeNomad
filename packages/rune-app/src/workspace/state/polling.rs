@@ -5,6 +5,25 @@ use super::{
     State, Tx, background_restore, blank_cleanup, catalogue, idle_markers,
     observation::poll_cached, panel_state, resume,
 };
+use codenomad_client::transport::WorkspaceEvent;
+
+pub(crate) fn event_workspace_id(event: &WorkspaceEvent) -> Option<&str> {
+    match event {
+        WorkspaceEvent::NativeFilesystemChanged { workspace_id }
+        | WorkspaceEvent::FilesChanged { workspace_id, .. }
+        | WorkspaceEvent::WorktreesChanged { workspace_id }
+        | WorkspaceEvent::SessionMoved { workspace_id, .. }
+        | WorkspaceEvent::SessionGoalChanged { workspace_id, .. }
+        | WorkspaceEvent::ServicesConfigChanged { workspace_id }
+        | WorkspaceEvent::ShellExited { workspace_id }
+        | WorkspaceEvent::IntegrationsChanged { workspace_id, .. }
+        | WorkspaceEvent::NativeStreamStatus { workspace_id, .. }
+        | WorkspaceEvent::Stopped { workspace_id, .. } => Some(workspace_id.as_str()),
+        WorkspaceEvent::PluginsChanged { workspace_id, .. }
+        | WorkspaceEvent::McpStatusChanged { workspace_id } => workspace_id.as_deref(),
+        _ => None,
+    }
+}
 
 pub(in crate::workspace) fn settle_prompt_receipts_for_finish(s: &mut State) {
     let Some(ui) = s.workspace.as_ref() else {

@@ -41,18 +41,14 @@ const DEFAULT_IGNORED_DIRECTORIES: [&str; 8] =
 static CACHE: LazyLock<Cache> = LazyLock::new(Cache::default);
 
 pub(crate) fn file_saved(path: &Path, target: &Path) {
-    use crate::fs_util::paths::under;
-    let is_ignore_file = [path, target].into_iter().any(|p| {
-        p.file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case(".gitignore") || n.eq_ignore_ascii_case(".ignore"))
-    });
+    use crate::fs_util::{ignore::ignore_file_scope, paths::under};
+    let ignore_scope_a = ignore_file_scope(path).map(|(dir, _)| dir);
+    let ignore_scope_b = ignore_file_scope(target).map(|(dir, _)| dir);
     CACHE.invalidate(|root| {
         under(root, path)
             || under(root, target)
-            || (is_ignore_file
-                && (path.parent().is_some_and(|dir| under(dir, root))
-                    || target.parent().is_some_and(|dir| under(dir, root))))
+            || ignore_scope_a.is_some_and(|dir| under(dir, root))
+            || ignore_scope_b.is_some_and(|dir| under(dir, root))
     });
 }
 
@@ -70,19 +66,22 @@ pub async fn route(
     let owners = owners(&app, &root);
     let kind = query.kind.unwrap_or("all");
     let app_for_pref = app.clone();
-    let respect_gitignore = tokio::task::spawn_blocking(move || app_for_pref.settings.respect_gitignore())
-        .await
-        .unwrap_or(false);
-    Ok(match search(&CACHE, root, &query.q, query.limit, kind, query.refresh == Some(true), respect_gitignore, owners).await {
-        Ok(entries) => Json(entries).into_response(),
-        Err(Failure::Busy) => (
-            Status::SERVICE_UNAVAILABLE,
-            [(header::RETRY_AFTER, "1"), (header::CONTENT_TYPE, "text/plain")],
-            BUSY_MESSAGE,
-        )
-            .into_response(),
-        Err(Failure::Failed(message)) => error(Status::BAD_REQUEST, &message).into_response(),
-    })
+    let respect_gitignore =
+        tokio::task::spawn_blocking(move || app_for_pref.settings.respect_gitignore()).await.unwrap_or(false);
+    Ok(
+        match search(&CACHE, root, &query.q, query.limit, kind, query.refresh == Some(true), respect_gitignore, owners)
+            .await
+        {
+            Ok(entries) => Json(entries).into_response(),
+            Err(Failure::Busy) => (
+                Status::SERVICE_UNAVAILABLE,
+                [(header::RETRY_AFTER, "1"), (header::CONTENT_TYPE, "text/plain")],
+                BUSY_MESSAGE,
+            )
+                .into_response(),
+            Err(Failure::Failed(message)) => error(Status::BAD_REQUEST, &message).into_response(),
+        },
+    )
 }
 
 /// `fileBrowserRoot`: the workspace folder, or `resolveOwnedWorktree(directory).directory`
@@ -224,7 +223,7 @@ fn read_names(dir: &Path) -> Option<Vec<(std::ffi::OsString, DirEntryKind)>> {
 
 /// `collectCandidates`: depth-first from the end of the queue, pre-filtered by `fuzzysort.single`.
 fn collect(root: &Path, query: &str, filter: &str, respect_gitignore: bool, links: &LinkedRoots) -> Vec<Entry> {
-    use crate::files::ignore::{Decision, IgnoreLayer};
+    use crate::fs_util::ignore::{Decision, IgnoreLayer};
     let prepared = fuzzy::search(query);
     let ancestor_layer = IgnoreLayer::for_ancestors(root, respect_gitignore, true);
     let mut queue = vec![(String::new(), None, true, ancestor_layer)];
@@ -385,9 +384,8 @@ mod tests {
         }
         std::fs::write(target_dir.join("unique-search-target.txt"), "").unwrap();
         let cache = Cache::default();
-        let found = search(&cache, workspace.clone(), "unique-search-target", None, "file", true, false, vec![])
-            .await
-            .unwrap();
+        let found =
+            search(&cache, workspace.clone(), "unique-search-target", None, "file", true, false, vec![]).await.unwrap();
         assert!(found.iter().any(|e| e.name == "unique-search-target.txt"));
         search(&cache, workspace.clone(), "filler", None, "file", true, false, vec![]).await.unwrap();
         assert_eq!(cache.get(&workspace, "file\0filler", &[], cache::now_ms()).unwrap().len(), 8_000);
@@ -400,10 +398,7 @@ mod tests {
         link_dir(&cyclic, &cyclic.join("cycle"));
         let cache = Cache::default();
         assert!(
-            search(&cache, cyclic.clone(), "not-present", None, "all", true, false, vec![])
-                .await
-                .unwrap()
-                .is_empty()
+            search(&cache, cyclic.clone(), "not-present", None, "all", true, false, vec![]).await.unwrap().is_empty()
         );
         let cycles = collect(&cyclic, "cycle", "all", false, &LinkedRoots::default());
         assert_eq!(
@@ -431,8 +426,7 @@ mod tests {
         std::fs::write(root.join(".git").join("needle"), "").unwrap();
         std::fs::write(root.join("Node_Modules").join("needle"), "").unwrap();
         std::fs::write(root.join("src").join("Needle.TS"), "12345").unwrap();
-        let found =
-            search(&Cache::default(), root.clone(), "needle", None, "all", false, false, vec![]).await.unwrap();
+        let found = search(&Cache::default(), root.clone(), "needle", None, "all", false, false, vec![]).await.unwrap();
         assert_eq!(found.len(), 1);
         let entry = &found[0];
         assert_eq!(

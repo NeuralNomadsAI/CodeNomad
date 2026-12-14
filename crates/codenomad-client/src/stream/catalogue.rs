@@ -430,14 +430,10 @@ impl Signals {
             None => false,
         };
         let kind = frame["type"].as_str();
-        let workspace = match kind {
-            Some(
-                "workspace.worktreesChanged"
-                | "workspace.stopped"
-                | "workspace.filesChanged"
-                | "workspace.nativeFilesystemChanged",
-            ) => &frame["workspaceId"],
-            _ => &frame["instanceId"],
+        let workspace = if super::routing::uses_workspace_id(kind) {
+            &frame["workspaceId"]
+        } else {
+            &frame["instanceId"]
         };
         let Some(id) = workspace.as_str().filter(|id| valid_id(id)) else {
             if workspace_event

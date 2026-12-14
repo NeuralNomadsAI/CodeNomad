@@ -8,6 +8,7 @@ mod migrate;
 mod normalize;
 mod patches;
 pub mod profile;
+mod publish;
 mod remote_project_history;
 
 use std::sync::Mutex;
@@ -29,9 +30,11 @@ pub(crate) use normalize::check_memory_patch;
 pub(crate) use normalize::server_log_level;
 use normalize::{
     assert_voice_conversation_patch, check_conversation_default, host_only, normalize_config, normalize_server,
-    sanitize_server, speech_pairing,
+    speech_pairing,
 };
 use patches::{apply_secure_env_vars_mask, preserve_legacy_transcript_defaults, strip_new_object_nulls};
+pub(crate) use publish::publish_with_order;
+use publish::{publish, sanitized};
 
 /// Multi-backend server profiles: guarded like `routes/settings.ts`'s `guardServerProfiles`.
 const SERVER_PROFILES: &[&str] = &["remoteServers"];
@@ -234,14 +237,6 @@ impl Settings {
     /// `getRawConfigOwner`: fresh authority, without normalization or fallbacks.
     pub fn raw_config_owner(&self, name: &str) -> Result<Doc, Unreadable> {
         owner_strict(&document::read(&self.location.config)?, Kind::Config, name)
-    }
-
-    /// Whether `ui.settings.respectGitignore` is enabled (defaults to `false`).
-    pub fn respect_gitignore(&self) -> bool {
-        self.raw_config_owner("ui")
-            .ok()
-            .and_then(|ui| ui.get("settings")?.get("respectGitignore")?.as_bool())
-            .unwrap_or(false)
     }
 
     pub(crate) fn private_state_owner(&self, name: &str) -> Result<Doc, Unreadable> {
@@ -500,67 +495,6 @@ fn owner_strict(doc: &Doc, kind: Kind, name: &str) -> Result<Doc, Unreadable> {
         return Err(Unreadable);
     }
     Ok(value.clone())
-}
-
-/// `SettingsService.publish` for an owner write.
-fn publish(app: &App, kind: Kind, name: &str, value: Value) {
-    publish_with_order(app, kind, name, value, &[]);
-}
-
-pub(crate) fn publish_with_order(app: &App, kind: Kind, name: &str, value: Value, history_order: &[String]) {
-    if kind == Kind::Config && name == "ui" {
-        crate::search::invalidate_all();
-    }
-    if kind == Kind::Config
-        && name == "server"
-        && let Some(map) = value.as_object()
-    {
-        app.releases.record_feed(crate::config::update_feed(map), &app.settings.location.config);
-        if map.get("memoryEnabled") == Some(&Value::Bool(true)) {
-            app.memory_sync.invalidate();
-        }
-    }
-    let (event_type, value) = match kind {
-        Kind::Config => ("storage.configChanged", sanitized(name, value, false)),
-        Kind::State => (
-            "storage.stateChanged",
-            if matches!(name, "sessionFavorites" | "sessionPermissionBlocks") { json!({}) } else { value },
-        ),
-    };
-    let event = json!({"type": event_type, "owner": name, "value": value});
-    if kind == Kind::State
-        && name == "ui"
-        && !history_order.is_empty()
-        && let Some(map) = event["value"].as_object()
-    {
-        #[derive(serde::Serialize)]
-        struct OrderedEvent<'a> {
-            #[serde(rename = "type")]
-            event_type: &'a str,
-            owner: &'a str,
-            value: remote_project_history::OrderedStateOwner<'a>,
-        }
-        if let Ok(text) = serde_json::to_string(&OrderedEvent {
-            event_type,
-            owner: name,
-            value: remote_project_history::OrderedStateOwner(map, history_order),
-        }) {
-            app.emit_serialized(event, text);
-            return;
-        }
-    }
-    app.emit(event);
-}
-fn sanitized(name: &str, value: Value, include_memory: bool) -> Value {
-    match value {
-        Value::Object(mut server) if name == "server" => {
-            if !include_memory {
-                server.remove("memoryEnabled");
-            }
-            Value::Object(sanitize_server(server))
-        }
-        value => value,
-    }
 }
 
 /// `mergePatchOwner` for other domains (memory, SideCars, Stats), published like the reference's.
