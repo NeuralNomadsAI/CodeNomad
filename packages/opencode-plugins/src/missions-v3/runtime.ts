@@ -3,7 +3,7 @@ import type { Goal } from "@opencode/schema/goal"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
-import { MissionAutonomy, activeRun, coordinatorView, newPass, openingInstruction, pendingText } from "./autonomy"
+import { MissionAutonomy, activeRun, newPass, openingInstruction, pendingText } from "./autonomy"
 import { canCheckChildWake, matchesChildWait, pendingChildRepair } from "./child-wait"
 import type { EventEvaluatorDeps } from "./events"
 import { beforeArming } from "./goal-observation"
@@ -106,7 +106,7 @@ export class MissionRuntimeV3 {
         committed: true, store: check ? committed.withReadRetry(2) : committed,
         summary, registered: check?.remaining, inline: check?.inline,
       }),
-      (doc, busyAt) => this.idlePublication.defer(coordinatorView(doc), undefined, busyAt, activeRun(doc)?.startedAt ?? 0),
+      (doc, busyAt) => this.idlePublication.defer(doc, undefined, busyAt, activeRun(doc)?.startedAt ?? 0),
       this.signal, options.reconcileRetryDelayMs)
     const runtime = this
     this.reconciler = new MissionReconciler({
@@ -186,7 +186,7 @@ export class MissionRuntimeV3 {
   private emit(doc: MissionDocV3, before?: MissionDocV3): void {
     this.autonomy.track(doc)
     this.trackChildDelivery(doc)
-    this.idlePublication.changed(coordinatorView(doc))
+    this.idlePublication.changed(doc)
     // Acknowledgement, quota and settlement all lift the same child gate.
     // Explicit tree Resume drains its own snapshot on successful delivery.
     const opening = before?.pendingInstruction
@@ -453,7 +453,7 @@ export class MissionRuntimeV3 {
             }
             return
           }
-          if (matchesChildWait(doc, live) || (pendingChildRepair(doc, live) && !beforeArming(coordinatorView(doc), live))) {
+          if (matchesChildWait(doc, live) || (pendingChildRepair(doc, live) && !beforeArming(doc, live))) {
             const resumed = await this.wake.wakeParentLocked(doc)
             if (resumed.mission.revision !== doc.revision) this.emit(resumed.mission)
           } else if (live && isRestartResumable(doc, live)) {
@@ -694,7 +694,7 @@ export class MissionRuntimeV3 {
       recheckInstruction: (doc: MissionDocV3) => this.wake.recheckInstruction(doc),
       syncParentNode: (doc: MissionDocV3, ts: number, summary?: string) => this.syncParentNode(doc, ts, { summary }),
       confirmIdle: (doc: MissionDocV3, goal: Goal.State | null, busyAt: number, startedAt: number) =>
-        this.idlePublication.defer(coordinatorView(doc), goal?.id, busyAt, startedAt),
+        this.idlePublication.defer(doc, goal?.id, busyAt, startedAt),
     }
   }
 
