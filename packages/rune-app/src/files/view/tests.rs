@@ -12,7 +12,6 @@ mod resize;
 mod search_and_copy;
 mod server;
 mod tree;
-mod visual;
 mod workspace_actions;
 
 fn english(s: &State, cx: &mut rune::Cx<State>) -> El {

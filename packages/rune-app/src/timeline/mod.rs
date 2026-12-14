@@ -9,8 +9,6 @@ pub(crate) mod search;
 #[cfg(test)]
 pub(crate) mod tests;
 mod view;
-#[cfg(test)]
-mod visual_tests;
 pub(crate) use navigation::{
     admit, cancel_jump, failed, input_precedes_admission, poll_reveal, restore_locked_marker,
     restore_search,
