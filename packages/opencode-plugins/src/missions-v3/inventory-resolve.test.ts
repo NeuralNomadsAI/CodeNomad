@@ -138,7 +138,7 @@ for (const ruleKind of ["every", "future at"] as const) {
   })
 }
 
-for (const present of [true, false]) for (const mode of ["normal", "unload", "edit"]) {
+for (const present of [true, false]) for (const mode of ["normal", "unload", "edit", "ready edit", "offline"]) {
   it(`inventory-resolve: deferred reopen check keeps waiting until confirmed (present: ${present}, ${mode})`, async () => {
     const now = 1_760_000_000_000
     const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now: () => now })
@@ -149,10 +149,17 @@ for (const present of [true, false]) for (const mode of ["normal", "unload", "ed
       const pKey = [...h.storageData.keys()].find(k => k.endsWith(`/${p.id}`))!
       const cKey = [...h.storageData.keys()].find(k => k.endsWith(`/${c.id}`))!
       const rawP = h.storageData.get(pKey) as any
-      h.storageData.set(pKey, { ...rawP, nodes: rawP.nodes.map((n: any) => ({ ...n, status: "failed" })) })
+      const initial = mode === "ready edit" ? "ready" : "failed"
+      h.storageData.set(pKey, { ...rawP, nodes: rawP.nodes.map((n: any) => ({ ...n, status: initial })) })
       const rawC = h.storageData.get(cKey) as any
       h.storageData.set(cKey, { ...rawC, schedules: rawC.schedules.map(({ oneShotDueAt: _, ...s }: any) => s) })
       if (!present) h.automations.delete(c.schedules[0].automationID)
+      const api = h.ctx.experimental.automation
+      const list = api.list
+      let failedReads = 0
+      if (mode === "offline") Object.assign(api, {
+        list: () => { failedReads++; return Effect.fail(new Error("offline")) },
+      })
 
       // The first observation precedes the optional edit under the child's lock.
       let enteredLock!: () => void, releaseLock!: () => void
@@ -162,23 +169,32 @@ for (const present of [true, false]) for (const mode of ["normal", "unload", "ed
       const holding = withMissionLifecycleLock(projectToken, c.id, async () => {
         enteredLock()
         await lockHold
-        if (mode === "edit") await harnessStore(h, c).update(c.id, undefined, cur => ({ ...cur, notes: "Edited" }))
+        if (mode.endsWith("edit")) await harnessStore(h, c).update(c.id, undefined, cur => ({ ...cur, notes: "Edited" }))
       })
       await lockEntered
       const promptsBefore = h.prompts.filter(row => row.sessionID === p.sessionID).length
       const wait = await h.callTool("mission_report", { outcome: "progress", summary: "Wait", waitForChildren: true }, p.sessionID)
       assert.equal(wait.waitingForChildren, true)
       // Another Location can observe the parent while this one waits for the child's lock.
+      const peer = new MissionRuntimeV3(h.ctx, harnessStore(h, p), { now: () => now })
       try {
-        const peer = new MissionRuntimeV3(h.ctx, harnessStore(h, p), { now: () => now })
         assert.equal(await peer.autonomy.childChanged(p.id), false)
         const mid = (await h.callRpc("document", { missionID: p.id })).mission
-        assert.deepEqual([mid.autonomy.phase, mid.autonomy.turns, mid.nodes[0].status], ["children", 0, "failed"])
+        assert.deepEqual([mid.autonomy.phase, mid.autonomy.turns, mid.nodes[0].status], ["children", 0, initial])
         assert.equal(h.prompts.filter(row => row.sessionID === p.sessionID).length, promptsBefore)
         if (mode === "unload") await h.dispose()
       } finally { releaseLock() }
 
       await holding
+      if (mode === "offline") {
+        await waitUntil(() => failedReads >= 2, 600)
+        await withMissionLifecycleLock(projectToken, p.id, async () => {
+          const pending = h.storageData.get(pKey) as any
+          assert.deepEqual([pending.autonomy.phase, pending.nodes[0].status], ["children", "failed"])
+        })
+        Object.assign(api, { list })
+        await peer.autonomy.childChanged(p.id)
+      }
       if (present) {
         await waitUntil(() => (h.storageData.get(pKey) as any)?.nodes?.[0]?.status === "ready", 600)
         const after = h.storageData.get(pKey) as any

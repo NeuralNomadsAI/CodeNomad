@@ -167,7 +167,7 @@ export class MissionNativeBridge {
 
   hasFutureLaunch(
     child: MissionDocV3,
-    onChecked?: (doc: MissionDocV3, remaining: boolean, deferred: boolean) => Promise<void>,
+    onChecked?: (doc: MissionDocV3, remaining: boolean) => Promise<void>,
     locked = false,
     onDeferred?: (done: Promise<unknown>) => void,
   ) {
