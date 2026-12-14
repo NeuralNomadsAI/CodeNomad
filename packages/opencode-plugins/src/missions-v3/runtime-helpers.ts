@@ -344,7 +344,7 @@ export class MissionNativeBridge {
     return this.openings.acceptsOpeningSignal(doc, created, idle, deferred, observe)
   }
 
-  retryOpeningStart(doc: MissionDocV3, options: { owned?: boolean; wait?: number; allowCleared?: boolean; created?: number }) {
+  retryOpeningStart(doc: MissionDocV3, options: { owned?: boolean; wait?: number; allowCleared?: boolean } = {}) {
     return this.openings.retryOpeningStart(doc, options)
   }
 
