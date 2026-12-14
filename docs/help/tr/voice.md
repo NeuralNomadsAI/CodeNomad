@@ -16,9 +16,9 @@ Arka uç, paylaşılan varsayılanlar için `OPENAI_API_KEY` ve `OPENAI_BASE_URL
 
 | Ayar | Anlamı / varsayılan |
 | --- | --- |
-| Temel URL | OpenAI uyumlu API kökü, varsayılan `https://api.openai.com/v1`. Giriş `audio/transcriptions`'yi kullanır; çıkış `audio/speech`'yi kullanır. |
-| Transkripsiyon modeli / Giriş modeli | STT uç noktası tarafından kabul edilen model; varsayılan `gpt-4o-mini-transcribe`. |
-| Konuşma modeli / Çıkış modeli | TTS uç noktası tarafından kabul edilen model; varsayılan `gpt-4o-mini-tts`. |
+| Temel URL | OpenAI uyumlu API kökü, varsayılan `https://api.openai.com/v1`. Giriş `audio/transcriptions`'yi kullanır; çıkış `gpt-realtime-*` modelleri için `realtime` (WebSocket, WAV), diğer TTS modelleri için `audio/speech`'yi kullanır. |
+| Transkripsiyon modeli / Giriş modeli | STT uç noktası tarafından kabul edilen model; varsayılan `gpt-transcribe`. |
+| Konuşma modeli / Çıkış modeli | TTS uç noktası tarafından kabul edilen model; varsayılan `gpt-realtime-2.1-mini`. |
 | Varsayılan ses | Sağlayıcının ses tanımlayıcısı; varsayılan `alloy`. Bu bir işletim sistemi ses seçicisi değildir. |
 | Akış | Varsayılan. Sağlayıcı ve tarayıcı seçilen formatı desteklediğinde, ses geldiğinde oynatmayı başlatır. |
 | Tamponlanmış | Oynatmadan önce sesli yanıtın tamamını bekler. |

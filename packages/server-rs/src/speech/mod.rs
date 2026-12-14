@@ -4,6 +4,7 @@ pub mod live;
 #[cfg(test)]
 mod live_tests;
 mod provider;
+mod realtime_tts;
 #[cfg(test)]
 mod tests;
 
@@ -31,7 +32,7 @@ use config::{
     parse_voice_engine, read_desktop_engine, resolve_stt_settings, resolve_tts_settings, write_desktop_consent,
     write_desktop_engine,
 };
-use provider::{ProviderError, SynthesizeInput, TranscribeInput, decode_audio_base64};
+use provider::{ProviderError, SynthesizeBody, SynthesizeInput, TranscribeInput, decode_audio_base64};
 
 const TRANSCRIPTION_BODY_LIMIT: usize = 1024 * 1024;
 const SYNTHESIZE_BODY_LIMIT: usize = 1024 * 1024;
@@ -246,30 +247,35 @@ async fn synthesize_stream(State(app): State<Shared>, request: Request) -> Resul
     principal.live()?;
 
     let cancel = principal.0.clone();
-    let mut upstream = stream_res.response.bytes_stream();
-    let body = Body::from_stream(async_stream::stream! {
-        loop {
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => {
-                    drop(upstream);
-                    yield Err(axum::Error::new(std::io::Error::new(
-                        std::io::ErrorKind::ConnectionAborted,
-                        "speech synthesis stream aborted",
-                    )));
-                    return;
-                }
-                chunk = upstream.next() => match chunk {
-                    Some(Ok(bytes)) => yield Ok(bytes),
-                    Some(Err(err)) => {
-                        yield Err(axum::Error::new(err));
-                        return;
+    let body = match stream_res.body {
+        SynthesizeBody::Buffered(bytes) => Body::from(bytes),
+        SynthesizeBody::Http(response) => {
+            let mut upstream = response.bytes_stream();
+            Body::from_stream(async_stream::stream! {
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {
+                            drop(upstream);
+                            yield Err(axum::Error::new(std::io::Error::new(
+                                std::io::ErrorKind::ConnectionAborted,
+                                "speech synthesis stream aborted",
+                            )));
+                            return;
+                        }
+                        chunk = upstream.next() => match chunk {
+                            Some(Ok(bytes)) => yield Ok(bytes),
+                            Some(Err(err)) => {
+                                yield Err(axum::Error::new(err));
+                                return;
+                            }
+                            None => return,
+                        }
                     }
-                    None => return,
                 }
-            }
+            })
         }
-    });
+    };
 
     Response::builder()
         .status(Status::OK)

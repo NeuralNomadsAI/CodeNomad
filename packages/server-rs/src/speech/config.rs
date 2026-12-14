@@ -16,8 +16,8 @@ use crate::settings::{
 
 pub(super) const DEFAULT_PROVIDER: &str = "openai-compatible";
 pub(super) const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
-pub(super) const DEFAULT_STT_MODEL: &str = "gpt-4o-mini-transcribe";
-pub(super) const DEFAULT_TTS_MODEL: &str = "gpt-4o-mini-tts";
+pub(super) const DEFAULT_STT_MODEL: &str = "gpt-transcribe";
+pub(super) const DEFAULT_TTS_MODEL: &str = "gpt-realtime-2.1-mini";
 pub(super) const DEFAULT_TTS_VOICE: &str = "alloy";
 pub(super) const DEFAULT_TTS_FORMAT: &str = "mp3";
 pub(super) const LIVE_VOICE_NOTICE_VERSION: u64 = 2;

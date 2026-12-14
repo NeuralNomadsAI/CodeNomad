@@ -34,8 +34,13 @@ pub(super) struct SynthesizeInput {
     pub format: Option<&'static str>,
 }
 
+pub(super) enum SynthesizeBody {
+    Http(reqwest::Response),
+    Buffered(Vec<u8>),
+}
+
 pub(super) struct SynthesizeStream {
-    pub response: reqwest::Response,
+    pub body: SynthesizeBody,
     pub mime_type: HeaderValue,
 }
 
@@ -126,7 +131,7 @@ pub(super) fn decode_audio_base64(raw: &str) -> Result<Vec<u8>, ()> {
     Ok(bytes)
 }
 
-fn endpoint_url(base_url: Option<&str>, path: &str) -> Result<Url, ProviderError> {
+pub(super) fn endpoint_url(base_url: Option<&str>, path: &str) -> Result<Url, ProviderError> {
     let raw = base_url.unwrap_or(DEFAULT_BASE_URL);
     let with_slash = if raw.ends_with('/') { raw.to_owned() } else { format!("{raw}/") };
     let base = Url::parse(&with_slash).map_err(|_| ProviderError::Upstream)?;
@@ -169,6 +174,14 @@ fn sanitize_header_filename(raw: &str) -> String {
         .collect()
 }
 
+fn uses_gpt_transcribe(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    lower == "gpt-transcribe"
+        || lower.starts_with("gpt-transcribe-")
+        || lower == "gpt-live-transcribe"
+        || lower.starts_with("gpt-live-transcribe-")
+}
+
 fn build_multipart_body(
     boundary: &str,
     model: &str,
@@ -191,7 +204,8 @@ fn build_multipart_body(
     };
     push_field(&mut body, "model", model);
     if let Some(lang) = language.filter(|s| !s.is_empty()) {
-        push_field(&mut body, "language", lang);
+        let field = if uses_gpt_transcribe(model) { "languages[]" } else { "language" };
+        push_field(&mut body, field, lang);
     }
     if let Some(p) = prompt.filter(|s| !s.is_empty()) {
         push_field(&mut body, "prompt", p);
@@ -313,12 +327,14 @@ pub(super) async fn transcribe(
         .map(str::to_owned)
         .unwrap_or_else(|| format!("prompt-input.{extension}"));
 
-    let (status, bytes) = send_transcription(&url, api_key, settings, &input, &filename, true, cancel).await?;
-    let (status, bytes) = if !(200..300).contains(&status) && is_response_format_rejection(status, &bytes) {
-        send_transcription(&url, api_key, settings, &input, &filename, false, cancel).await?
-    } else {
-        (status, bytes)
-    };
+    let try_verbose = !uses_gpt_transcribe(&settings.stt_model);
+    let (status, bytes) = send_transcription(&url, api_key, settings, &input, &filename, try_verbose, cancel).await?;
+    let (status, bytes) =
+        if try_verbose && !(200..300).contains(&status) && is_response_format_rejection(status, &bytes) {
+            send_transcription(&url, api_key, settings, &input, &filename, false, cancel).await?
+        } else {
+            (status, bytes)
+        };
     if cancel.is_cancelled() {
         return Err(ProviderError::Cancelled);
     }
@@ -328,7 +344,19 @@ pub(super) async fn transcribe(
     let parsed: Value = serde_json::from_slice(&bytes).map_err(|_| ProviderError::Upstream)?;
 
     let text = parsed.get("text").and_then(Value::as_str).ok_or(ProviderError::Upstream)?;
-    let language = parsed.get("language").and_then(Value::as_str).map(str::to_owned).or(input.language);
+    let language = parsed
+        .get("language")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            parsed.get("languages").and_then(Value::as_array).and_then(|arr| {
+                arr.iter().find_map(|item| {
+                    item.get("code").and_then(Value::as_str).or_else(|| item.as_str()).filter(|s| !s.is_empty())
+                })
+            })
+        })
+        .map(str::to_owned)
+        .or(input.language);
     let duration_ms = match parsed.get("duration").and_then(Value::as_f64).filter(|d| d.is_finite()) {
         Some(seconds) => (seconds * 1000.0).round() as i64,
         None => started_at.elapsed().as_millis() as i64,
@@ -366,6 +394,13 @@ pub(super) async fn synthesize_stream(
     if cancel.is_cancelled() {
         return Err(ProviderError::Cancelled);
     }
+    if super::realtime_tts::uses_realtime_tts(&settings.tts_model) {
+        let wav = super::realtime_tts::synthesize_realtime(settings, &input, cancel).await?;
+        return Ok(SynthesizeStream {
+            body: SynthesizeBody::Buffered(wav),
+            mime_type: HeaderValue::from_static("audio/wav"),
+        });
+    }
     let api_key = settings.api_key.as_deref().ok_or(ProviderError::NotConfigured)?;
     let format = input.format.unwrap_or(settings.tts_format);
     let url = endpoint_url(settings.base_url.as_deref(), "audio/speech")?;
@@ -398,5 +433,5 @@ pub(super) async fn synthesize_stream(
         .filter(|s| !s.is_empty() && !s.bytes().any(|b| b < 0x20 || b == 0x7f))
         .and_then(|s| HeaderValue::from_str(s).ok())
         .unwrap_or_else(|| mime_type_for_format(format));
-    Ok(SynthesizeStream { response, mime_type })
+    Ok(SynthesizeStream { body: SynthesizeBody::Http(response), mime_type })
 }

@@ -3,8 +3,8 @@ use crate::backend::{Backend, read_json};
 use serde_json::{Map, Value, json};
 
 pub const DEFAULT_PROVIDER: &str = "openai-compatible";
-pub const DEFAULT_STT_MODEL: &str = "gpt-4o-mini-transcribe";
-pub const DEFAULT_TTS_MODEL: &str = "gpt-4o-mini-tts";
+pub const DEFAULT_STT_MODEL: &str = "gpt-transcribe";
+pub const DEFAULT_TTS_MODEL: &str = "gpt-realtime-2.1-mini";
 pub const DEFAULT_TTS_VOICE: &str = "alloy";
 
 /// ECMAScript `String.prototype.trim()` whitespace (excludes U+0085 NEL, includes U+FEFF BOM).

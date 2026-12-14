@@ -435,6 +435,7 @@ async fn live_voice_openai_handshake_tool_truncate_and_cancel_race() {
         ws.send(WsMessage::Text(json!({ "type": "session.created", "session": {} }).to_string().into())).await.unwrap();
         let update = next_json(&mut ws).await;
         assert_eq!(update["type"], "session.update");
+        assert_eq!(update["session"]["audio"]["input"]["transcription"]["model"], "gpt-transcribe");
         assert_eq!(update["session"]["audio"]["output"]["voice"], "marin");
         ws.send(WsMessage::Text(json!({ "type": "session.updated", "session": {} }).to_string().into())).await.unwrap();
 

@@ -16,9 +16,9 @@
 
 | 設定 | 意味／既定値 |
 | --- | --- |
-| ベース URL | OpenAI 互換 API のルート。既定は `https://api.openai.com/v1`。入力は `audio/transcriptions`、出力は `audio/speech` を使用。 |
-| 文字起こしモデル／入力モデル | STT エンドポイントが受け付けるモデル。既定は `gpt-4o-mini-transcribe`。 |
-| 音声モデル／出力モデル | TTS エンドポイントが受け付けるモデル。既定は `gpt-4o-mini-tts`。 |
+| ベース URL | OpenAI 互換 API のルート。既定は `https://api.openai.com/v1`。入力は `audio/transcriptions`、出力は `gpt-realtime-*` モデルでは `realtime`（WebSocket、WAV）、その他の TTS モデルでは `audio/speech` を使用。 |
+| 文字起こしモデル／入力モデル | STT エンドポイントが受け付けるモデル。既定は `gpt-transcribe`。 |
+| 音声モデル／出力モデル | TTS エンドポイントが受け付けるモデル。既定は `gpt-realtime-2.1-mini`。 |
 | 既定の音声 | プロバイダーの音声識別子。既定は `alloy`。OS の音声ピッカーではありません。 |
 | ストリーミング | 既定値。選択形式にプロバイダーとブラウザーが対応する場合、音声の到着とともに再生を開始。 |
 | バッファ再生 | 音声応答全体を待ってから再生。 |

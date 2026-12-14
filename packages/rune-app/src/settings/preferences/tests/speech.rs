@@ -820,7 +820,7 @@ fn speech_preserves_hidden_draft_and_capabilities_on_error_and_retries_dictation
         assert!(
             rt.accessibility_json()
                 .to_string()
-                .contains("gpt-4o-mini-transcribe-custom"),
+                .contains("gpt-transcribe-custom"),
             "STT model draft should reflect pasted suffix before hiding separateProviders"
         );
         click(&mut rt, "speech-separate-providers");
@@ -875,7 +875,7 @@ fn speech_preserves_hidden_draft_and_capabilities_on_error_and_retries_dictation
         assert!(
             rt.accessibility_json()
                 .to_string()
-                .contains("gpt-4o-mini-transcribe-custom")
+                .contains("gpt-transcribe-custom")
         );
 
         // Dictation toggle failure surfaces alert + speech-dictation-retry and retries on UI owner.

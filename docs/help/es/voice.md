@@ -16,9 +16,9 @@ El backend también puede usar `OPENAI_API_KEY` y `OPENAI_BASE_URL` como valores
 
 | Ajuste | Significado / valor predeterminado |
 | --- | --- |
-| URL base | Raíz API compatible con OpenAI, por defecto `https://api.openai.com/v1`. La entrada usa `audio/transcriptions`; la salida, `audio/speech`. |
-| Modelo de transcripción / Modelo de entrada | Modelo aceptado por el endpoint STT; por defecto `gpt-4o-mini-transcribe`. |
-| Modelo de voz / Modelo de salida | Modelo aceptado por el endpoint TTS; por defecto `gpt-4o-mini-tts`. |
+| URL base | Raíz API compatible con OpenAI, por defecto `https://api.openai.com/v1`. La entrada usa `audio/transcriptions`; la salida usa `realtime` (WebSocket, WAV) para modelos `gpt-realtime-*` y `audio/speech` para otros modelos TTS. |
+| Modelo de transcripción / Modelo de entrada | Modelo aceptado por el endpoint STT; por defecto `gpt-transcribe`. |
+| Modelo de voz / Modelo de salida | Modelo aceptado por el endpoint TTS; por defecto `gpt-realtime-2.1-mini`. |
 | Voz predeterminada | Identificador de voz del proveedor; por defecto `alloy`. No es un selector de voces del sistema operativo. |
 | Streaming | Predeterminado. Empieza a reproducir conforme llega el audio, cuando proveedor y navegador admiten el formato seleccionado. |
 | Con búfer | Espera la respuesta de audio completa antes de reproducir. |

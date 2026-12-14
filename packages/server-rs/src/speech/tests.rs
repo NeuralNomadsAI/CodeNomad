@@ -819,7 +819,7 @@ async fn synthesize_stream_relays_binary_audio_redacts_errors_and_cancels_upstre
 
     let h = Harness::new(
         "speech-tts",
-        Some(&format!("server:\n  speech:\n    apiKey: {secret}\n    baseUrl: http://{up_addr}/v1\n")),
+        Some(&format!("server:\n  speech: {{apiKey: {secret}, baseUrl: 'http://{up_addr}/v1', ttsModel: test-tts}}\n")),
         false,
     );
     let cancel = CancellationToken::new();
@@ -940,7 +940,7 @@ async fn remote_control_admits_speech_routes_and_blocks_local_only_and_removed_r
     let up_addr = up_listener.local_addr().unwrap();
     let up_task = tokio::spawn(async move { axum::serve(up_listener, upstream_router).await.unwrap() });
 
-    let cfg = format!("server:\n  speech:\n    apiKey: sk-remote-test\n    baseUrl: http://{up_addr}/v1\n");
+    let cfg = format!("server:\n  speech: {{apiKey: sk-remote-test, baseUrl: 'http://{up_addr}/v1', ttsModel: tts}}\n");
     let direct = Harness::new("speech-remote-direct", Some(&cfg), false);
     let ingress_h = Harness::new("speech-remote-ingress", Some(&cfg), true);
     for h in [&direct, &ingress_h] {
