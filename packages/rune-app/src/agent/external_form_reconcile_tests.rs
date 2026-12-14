@@ -541,3 +541,126 @@ fn external_form_validation_rejected_offline_reopen_and_workspace_stopped() {
     assert!(h.ui.blocks_prompt(false));
     let _ = covered.forms.pop();
 }
+
+fn assert_external_draft_reconciled_after_renewal(
+    reason: bool,
+    rebind: bool,
+    live_again: bool,
+    restore: bool,
+) {
+    use crate::agent_api::Permission;
+
+    let mut ui = Ui::new(Handle::test_for_session("own"));
+    let mut live = FormsSnapshot::complete(vec![]);
+    let key = ("q".to_string(), "note".to_string());
+    live.scanned_global_directories.push("/wt/sub".into());
+    live.external_permissions_known = true;
+    live.external_permissions_complete = true;
+    live.external_item_directories
+        .push((if reason { "p" } else { "q" }.into(), "/wt/sub".into()));
+    if reason {
+        live.external_permissions.push(Permission {
+            id: "p".into(),
+            session_id: "child".into(),
+            action: "read".into(),
+            resources: vec![],
+            message: String::new(),
+            tool: None,
+            diff: None,
+            can_save: true,
+            supported: true,
+        });
+    } else {
+        live.forms.push(Form {
+            id: "q".into(),
+            title: "Q".into(),
+            owner: FormOwner::OtherSession("child".into()),
+            fields: vec![json!({"key": "note", "type": "string"})],
+            tool: None,
+            infer_websearch: false,
+        });
+    }
+    ui.apply_forms_with_authority(Some(live.clone()), None, false);
+    if reason {
+        ui.reasons.get_mut("p").unwrap().insert("unfinished");
+    } else {
+        ui.drafts.get_mut(&key).unwrap().edit.insert("unfinished");
+    }
+
+    if restore {
+        let mut saved = super::SavedDrafts::default();
+        saved.save("base", "ws", "own", &ui);
+        let (fields, reasons) = saved.take("base", "ws", "next").unwrap();
+        ui = Ui::new(Handle::test_for_session("next"));
+        ui.restore_saved_drafts(fields, reasons);
+    }
+
+    let handle = Handle::test_for_session(ui.session_id());
+    if rebind {
+        ui.rebind(handle);
+    } else {
+        ui.reauthenticate(handle);
+    }
+    assert!(ui.forms.is_empty() && ui.permissions.is_empty());
+    assert!(ui.external_form_ids.is_empty() && ui.external_permission_ids.is_empty());
+
+    let mut unrelated = FormsSnapshot::complete(vec![]);
+    unrelated.scanned_global_directories.push("/repo".into());
+    unrelated.external_permissions_known = true;
+    unrelated.external_permissions_complete = true;
+    ui.apply_permissions(Some(vec![]));
+    ui.apply_forms_with_authority(Some(unrelated), None, false);
+
+    let edit_text = |ui: &Ui| {
+        if reason {
+            ui.reasons.get("p").map(|v| v.text.clone())
+        } else {
+            ui.drafts.get(&key).map(|d| d.edit.text.clone())
+        }
+    };
+    assert_eq!(
+        edit_text(&ui).as_deref(),
+        Some("unfinished"),
+        "edited external draft must survive an unrelated directory sweep after renewal"
+    );
+    assert!(ui.navigation_blocked());
+
+    if live_again {
+        ui.apply_forms_with_authority(Some(live.clone()), None, false);
+        assert_eq!(
+            edit_text(&ui).as_deref(),
+            Some("unfinished"),
+            "returning item must preserve the edited draft after renewal"
+        );
+    }
+
+    live.forms.clear();
+    live.external_permissions.clear();
+    live.external_item_directories.clear();
+    ui.apply_forms_with_authority(Some(live), None, false);
+    assert!(
+        !ui.navigation_blocked() && edit_text(&ui).is_none(),
+        "exact empty directory scan after renewal must retire the external draft"
+    );
+}
+
+#[test]
+fn external_draft_survives_unrelated_scan_and_retires_on_exact_coverage_after_reauthenticate() {
+    assert_external_draft_reconciled_after_renewal(false, false, false, false);
+    assert_external_draft_reconciled_after_renewal(true, false, false, false);
+    assert_external_draft_reconciled_after_renewal(true, false, false, true);
+}
+
+#[test]
+fn external_draft_survives_unrelated_scan_and_retires_on_exact_coverage_after_rebind() {
+    assert_external_draft_reconciled_after_renewal(false, true, false, false);
+    assert_external_draft_reconciled_after_renewal(true, true, false, false);
+}
+
+#[test]
+fn restored_external_draft_survives_renewal_and_item_return_before_exact_retirement() {
+    for rebind in [false, true] {
+        assert_external_draft_reconciled_after_renewal(false, rebind, true, true);
+        assert_external_draft_reconciled_after_renewal(true, rebind, true, true);
+    }
+}
