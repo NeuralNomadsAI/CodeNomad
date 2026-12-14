@@ -174,3 +174,68 @@ fn focus_group_exposes_sidebar_rows_and_activates_them_with_enter() {
     rt.frame(0.01);
     assert_eq!(rt.state, 1);
 }
+
+#[test]
+fn favorites_filter_toggle_exposes_pressed_state_and_activates() {
+    fn find<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if node["key"] == key {
+            return Some(node);
+        }
+        node["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| find(child, key))
+    }
+
+    let mut rt = Runtime::new(
+        false,
+        |active, cx| {
+            layout::render(cx, |_| {
+                filter_favorites_toggle("fav", "Favorites only", *active, |active: &mut bool, _| {
+                    *active = !*active
+                })
+            })
+        },
+        (240.0, 80.0),
+        Env::new(false, 1.0),
+    );
+    let assert_state = |rt: &Runtime<bool>, expected: &str| {
+        let tree = rt.accessibility_json();
+        let node = find(&tree, "fav").expect("favorites toggle node");
+        assert_eq!(node["role"], "button");
+        assert!(
+            node["states"]
+                .as_array()
+                .is_some_and(|states| states.iter().any(|s| s == expected)),
+            "{node}"
+        );
+    };
+
+    rt.frame(0.0);
+    assert_state(&rt, "unchecked");
+
+    let (x, y) = rt.find("fav").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(rt.state);
+    assert_state(&rt, "checked");
+
+    rt.update(|_, tx| tx.focus("fav", true));
+    rt.frame(0.016);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.016);
+    assert!(!rt.state);
+    assert_state(&rt, "unchecked");
+
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text(" ".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.016);
+    assert!(rt.state);
+    assert_state(&rt, "checked");
+}

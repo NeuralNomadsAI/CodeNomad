@@ -12,8 +12,8 @@ use crate::{
     primitives::{TxAction, enter_or_space_action},
     tokens,
 };
-use rune::{Color, El, Icon, Tx, icon, row};
-use rune_kit::{ControlSize, CopyButton, IconButton as KitIconButton, IconButtonVariant, headless};
+use rune::{Color, El, Icon, Tx, icon};
+use rune_kit::{ControlSize, CopyButton, IconButton as KitIconButton, IconButtonVariant};
 use std::rc::Rc;
 
 /// The role and state of an interactive control.
@@ -227,7 +227,6 @@ pub struct IconButton<S: 'static> {
     disabled_opacity: f32,
     rest_ink: Option<Color>,
     fixed_ink: Option<Color>,
-    caption: Option<El>,
     focusable_when_disabled: bool,
     mirror_in_rtl: bool,
     activate_on_space: bool,
@@ -288,7 +287,6 @@ impl<S: 'static> IconButton<S> {
             disabled_opacity: 0.5,
             rest_ink: None,
             fixed_ink: None,
-            caption: None,
             focusable_when_disabled: false,
             mirror_in_rtl: false,
             activate_on_space: true,
@@ -442,11 +440,6 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
-    pub(crate) fn caption(mut self, caption: El) -> Self {
-        self.caption = Some(caption);
-        self
-    }
-
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -585,14 +578,15 @@ impl<S: 'static> IconButton<S> {
             }
         };
 
-        // Disabled profiles use per-element opacity, not Kit's fixed composited layer.
-        // Captioned controls grow with their text instead of imposing a fixed width.
-        let click = self.press.as_ref().map(|action| {
-            let action = action.clone();
-            rune::TxHandler::new(move |s: &mut S, tx| action(s, tx))
-        });
+        let click = (!self.disabled)
+            .then(|| {
+                self.press.as_ref().map(|action| {
+                    let action = action.clone();
+                    rune::TxHandler::new(move |s: &mut S, tx| action(s, tx))
+                })
+            })
+            .flatten();
         let native_toggle = !self.disabled
-            && self.caption.is_none()
             && self.template == self.intent.template()
             && matches!(
                 self.intent,
@@ -610,37 +604,7 @@ impl<S: 'static> IconButton<S> {
                 (fill, k.c.hover, k.c.pressed)
             }
         };
-        let mut btn = if self.disabled || self.caption.is_some() {
-            let mut glyph = glyph();
-            if mirror {
-                glyph = glyph.mirror_in_rtl();
-            }
-            let content = row().center().child(glyph);
-            let content = if let Some(caption) = self.caption {
-                content
-                    .h(height)
-                    .min_w(width)
-                    .px(t.space(Space::Sm).px())
-                    .gap(t.space(Space::Xs).px())
-                    .child(caption)
-            } else {
-                content.size(width, height)
-            };
-            let mut button = headless::Button::new(content)
-                .label(self.label.clone())
-                .disabled(self.disabled && !self.focusable_when_disabled)
-                .aria_disabled(self.disabled && self.focusable_when_disabled)
-                .press_on_return(true);
-            if let Some(click) = click {
-                button = button.on_press(click);
-            }
-            let button = button.build().fill(fill);
-            if self.disabled {
-                button.opacity(self.disabled_opacity)
-            } else {
-                k.interactive_with(button, hover, pressed)
-            }
-        } else if copy && native_glyph {
+        let mut btn = if copy && native_glyph && !self.disabled {
             CopyButton::deferred()
                 .on_copy_handler(click.expect("build_copy supplies a callback"))
                 .label(&self.label)
@@ -661,13 +625,24 @@ impl<S: 'static> IconButton<S> {
             .control_size(size)
             .size_px(width, height)
             .mirror_in_rtl(mirror)
+            .disabled(self.disabled && !self.focusable_when_disabled)
+            .aria_disabled(self.disabled && self.focusable_when_disabled)
             .press_on_return(true);
-            if active_toggle
+            let custom_surface = active_toggle
                 || self.template == IconButtonTemplate::Danger
-                || self.surface != IconButtonSurface::Ghost
-            {
-                button =
-                    button.skin_with(move |skin| skin.fill(fill).hover(hover).pressed(pressed));
+                || self.surface != IconButtonSurface::Ghost;
+            if custom_surface || self.disabled {
+                let disabled = self.disabled;
+                let disabled_opacity = self.disabled_opacity;
+                button = button.skin_with(move |mut skin| {
+                    if custom_surface {
+                        skin = skin.fill(fill).hover(hover).pressed(pressed);
+                    }
+                    if disabled {
+                        skin = skin.disabled_opacity(disabled_opacity);
+                    }
+                    skin
+                });
             }
             // Only the visual toggle follows Kit's active fill. Favorites and
             // neutral disclosures expose state without tinting their surface.
