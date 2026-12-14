@@ -2,23 +2,57 @@
 use crate::{
     Space, kit,
     layout::{self, Layout},
-    markdown, tokens,
+    markdown::{self, ProseAccent},
+    tokens,
 };
 use pulldown_cmark::{Event, Options, Parser, TagEnd};
 use rune::{Align, El, ScrollSpec, Side};
-use rune_kit::{Markdown, MarkdownStyle, popover};
-use std::time::Duration;
+use rune_kit::{Markdown, MarkdownRenderers, MissingImage, popover};
+use std::{cell::RefCell, time::Duration};
 
 pub const KEY: &str = "timeline-peek";
+const CONTENT_KEY: &str = "timeline-peek-md";
 pub const OPEN_DELAY: Duration = Duration::from_millis(200);
+
+struct CachedExcerpt {
+    raw: String,
+    source: String,
+    label: String,
+}
+
+thread_local! {
+    static LAST_EXCERPT: RefCell<Option<CachedExcerpt>> = const { RefCell::new(None) };
+    static PREVIEW_RENDERERS: MarkdownRenderers =
+        MarkdownRenderers::new().with_diagram(|_, _| None);
+    #[cfg(test)]
+    static EXCERPT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 pub fn marker_hover(button: El) -> El {
     button.hover_delays(OPEN_DELAY, Duration::ZERO)
 }
 
 pub fn description(text: &str) -> String {
-    let source = markdown::literal_breaks(text);
-    rendered_words(&source)
+    prepared_excerpt(text).1
+}
+
+fn prepared_excerpt(text: &str) -> (String, String) {
+    LAST_EXCERPT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some(cached) = slot.as_ref().filter(|entry| entry.raw == text) {
+            return (cached.source.clone(), cached.label.clone());
+        }
+        #[cfg(test)]
+        EXCERPT_BUILDS.with(|count| count.set(count.get() + 1));
+        let source = markdown::literal_breaks(text).into_owned();
+        let label = rendered_words(&source);
+        *slot = Some(CachedExcerpt {
+            raw: text.to_owned(),
+            source: source.clone(),
+            label: label.clone(),
+        });
+        (source, label)
+    })
 }
 
 fn rendered_words(source: &str) -> String {
@@ -48,6 +82,7 @@ fn rendered_words(source: &str) -> String {
 pub fn surface(
     marker: &str,
     text: &str,
+    accent: ProseAccent,
     [width, height]: [f32; 2],
     on_scroll: impl Fn(rune::ScrollPos) + 'static,
 ) -> Option<El> {
@@ -59,12 +94,21 @@ pub fn surface(
     let dark = layout::dark();
     let t = tokens(dark);
     let k = &*kit(dark);
-    let source = markdown::literal_breaks(text);
     // Rune caps names inferred from descendants; use the full bounded rendered text.
-    let label = rendered_words(&source);
+    let (source, label) = prepared_excerpt(text);
+    let text_w = (w - 2.0 * t.space(Space::Md).px()).max(0.0);
+    let style = (*markdown::with_prose_accent(accent, || markdown::prose_style(k, dark, false)))
+        .text_width(text_w);
     let content = Markdown::new(source)
-        .style(MarkdownStyle::from_kit(k).syntax_highlight(false))
+        .key(CONTENT_KEY)
+        .style(style)
+        .scroll_wide(true)
+        .wrap_code(true)
+        .wrap_anywhere(true)
+        .renderers(PREVIEW_RENDERERS.with(Clone::clone))
         .images(|_| None)
+        .missing_image(MissingImage::AltText)
+        .quote_frame(markdown::blockquote_frame(dark))
         .tasks_read_only()
         .build(k);
     // Width and maximum height follow timeline-preview.css.
@@ -89,4 +133,87 @@ pub fn surface(
         )
         .anchored_fit(marker, Side::Left, Align::Center, t.space(Space::Xs).px()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepared_excerpt_reuses_cached_active_entry_and_updates_on_change() {
+        LAST_EXCERPT.with(|slot| *slot.borrow_mut() = None);
+        let before = EXCERPT_BUILDS.with(std::cell::Cell::get);
+
+        let first = prepared_excerpt("**Bold** line\nnext");
+        assert_eq!(first.1, "Bold line next");
+        assert_eq!(EXCERPT_BUILDS.with(std::cell::Cell::get), before + 1);
+
+        let second = prepared_excerpt("**Bold** line\nnext");
+        assert_eq!(second, first);
+        assert_eq!(description("**Bold** line\nnext"), first.1);
+        assert_eq!(EXCERPT_BUILDS.with(std::cell::Cell::get), before + 1);
+
+        let updated = prepared_excerpt("# Heading");
+        assert_eq!(updated.1, "Heading");
+        assert_eq!(EXCERPT_BUILDS.with(std::cell::Cell::get), before + 2);
+        LAST_EXCERPT.with(|slot| {
+            assert_eq!(
+                slot.borrow().as_ref().map(|entry| entry.raw.as_str()),
+                Some("# Heading")
+            );
+        });
+    }
+
+    #[test]
+    fn surface_renders_transcript_markdown_without_mermaid_diagrams() {
+        let doc = concat!(
+            "**Bold** text\n\n",
+            "![Preview alt](https://example.invalid/pic.png)\n\n",
+            "```mermaid\nflowchart TD\nA-->B\n```"
+        );
+        let mut rt = rune::Runtime::new(
+            doc,
+            |doc, cx| {
+                layout::render_with_dark(cx, true, |_| {
+                    rune::col()
+                        .w(800.0)
+                        .h(600.0)
+                        .child(rune::el().key("anchor").w(20.0).h(20.0))
+                        .children(surface(
+                            "anchor",
+                            doc,
+                            ProseAccent::User,
+                            [800.0, 600.0],
+                            |_| {},
+                        ))
+                })
+            },
+            (800.0, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.02);
+        rt.frame(0.02);
+        assert!(rt.find(KEY).is_some());
+        assert!(rt.find(CONTENT_KEY).is_some());
+        let elements = rt.elements();
+        assert!(
+            elements.iter().any(|el| el.path.contains(KEY)
+                && el.text.as_deref().is_some_and(|t| t.contains("A-->B"))),
+            "mermaid fence should fall back to code text inside the timeline preview"
+        );
+        assert!(
+            elements.iter().any(|el| el.path.contains(KEY)
+                && el
+                    .text
+                    .as_deref()
+                    .is_some_and(|t| t.contains("Preview alt"))),
+            "images should fall back to plain alt text inside the timeline preview"
+        );
+        assert!(
+            !elements
+                .iter()
+                .any(|el| el.path.contains(KEY) && el.role == "figure"),
+            "timeline preview must not mount rendered Mermaid diagrams"
+        );
+    }
 }

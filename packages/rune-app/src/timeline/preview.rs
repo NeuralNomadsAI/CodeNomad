@@ -552,13 +552,24 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         rune_theme_codenomad::timeline::visible_markers(t.scroll.get().at, t.markers.len());
     let marker = t.markers[visible].iter().find(|m| m.id == id)?;
     let text = preview_text(s, marker)?;
+    let accent = if marker.kind == MarkerKind::User {
+        rune_theme_codenomad::markdown::ProseAccent::User
+    } else {
+        rune_theme_codenomad::markdown::ProseAccent::Assistant
+    };
     let id = id.to_owned();
     let scope = s.input_scope.clone();
     let scroll = t.previews.scroll.0.clone();
     Some(
-        rune_theme_codenomad::timeline::preview::surface(&id, &text, s.window_size, move |at| {
-            scroll.set(at);
-        })?
+        rune_theme_codenomad::timeline::preview::surface(
+            &id,
+            &text,
+            accent,
+            s.window_size,
+            move |at| {
+                scroll.set(at);
+            },
+        )?
         .drawn_rect_into(&t.previews.bounds.0)
         .on_hover_change(move |s: &mut State, inside, _| {
             if s.current_scope(&scope) && owner(s).previews.target.as_ref() == Some(&id) {
