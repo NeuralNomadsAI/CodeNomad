@@ -1,7 +1,9 @@
+import { setImmediate } from "node:timers/promises"
+import { isDeepStrictEqual } from "node:util"
 import type { Plugin } from "@opencode/plugin/effect"
 import { Automation } from "@opencode/schema/automation"
 import { Session } from "@opencode/schema/session"
-import type { Effect } from "effect"
+import { Effect } from "effect"
 import {
   withdrawing, withRegistrationBatch, type Registration, type RegistrationBatch,
 } from "./registration-batches"

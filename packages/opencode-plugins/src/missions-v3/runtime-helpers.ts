@@ -494,6 +494,15 @@ export class MissionNativeBridge {
     return this.scheduleSync.recoverDeadline(current, schedule, origin)
   }
 
+  saveScheduleEdit<T extends { doc: MissionDocV3 }>(
+    previous: MissionDocV3,
+    next: MissionDocV3,
+    save: (doc: MissionDocV3, plan?: CalendarPlan) => Promise<T>,
+    repaired: (doc: MissionDocV3) => Promise<void>,
+  ): Promise<T> {
+    return this.scheduleSync.saveScheduleEdit(previous, next, save, repaired)
+  }
+
   requireScheduleInventory(mission: MissionDocV3, retry = false): Promise<readonly Automation.Info[]> {
     return this.scheduleSync.requireScheduleInventory(mission, retry)
   }
