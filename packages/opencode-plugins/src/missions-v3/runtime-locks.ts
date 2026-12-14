@@ -43,7 +43,7 @@ export type OpeningIdle = {
   record: (pausedWait?: number) => Promise<boolean>
   pausedWait?: number
   replay: (confirmed: MissionDocV3, fromConfirmed: boolean) => Promise<void>
-  takeOver: () => void
+  takeOver: () => boolean | void
 }
 type IdleOrder = { users: number; latest: number; checking: Map<Promise<void>, number> }
 type OpeningProof = { created?: number }
@@ -61,6 +61,7 @@ export type OpeningRead = {
   unproved?: OpeningIdle
   recorded?: boolean
   abandoned?: boolean
+  retainIdle?: (idle: OpeningIdle) => void
 }
 type CoordinatorObservation = {
   // Shared only by observations of the same activation. An overlapping idle
@@ -151,23 +152,22 @@ export function openingReadKey(projectToken: string, id: string, saved: Instruct
   return JSON.stringify([projectToken, id, saved.sessionID, saved.runID, saved.messageID])
 }
 
-export function releaseOpeningRead(key: string, read: OpeningRead, aborted = false) {
-  if (read.restoring || read.result || read.checks || read.verifying) return
-  if (openingReads.get(key) !== read) return
+export function releaseOpeningRead(
+  key: string, read: OpeningRead, aborted = false, retain?: (idle: OpeningIdle) => void,
+) {
+  if (read.restoring || read.result || read.checks || read.verifying || openingReads.get(key) !== read) return false
   openingReads.delete(key)
-  const { confirmed, idle, unproved, abandoned } = read
-  read.idle = undefined
-  read.unproved = undefined
+  const { confirmed, idle, unproved, abandoned, retainIdle } = read
+  read.idle = read.unproved = read.retainIdle = undefined
   read.abandoned = false
   unproved?.discard(false)
-  if (!idle) return
-  if (confirmed) {
-    void idle.replay(confirmed, true).catch(() => undefined)
-    idle.discard(false)
-    return
-  }
-  if (aborted || abandoned) idle.takeOver()
+  if (!idle) return false
+  if (confirmed) { void idle.replay(confirmed, true).catch(() => undefined); idle.discard(false); return false }
+  if (!aborted && !abandoned) { retain?.(idle); idle.discard(false); return false }
+  const taken = idle.takeOver()
   idle.discard(false)
+  if (taken === false) (retain ?? retainIdle)?.(idle)
+  return taken !== false
 }
 
 // Keep the newest valid observation only while checks or their detached
@@ -318,17 +318,9 @@ export async function withInstructionLock(
     try {
       const result = await restore(deadline, pending?.attempt)
       if (!retry || !pending) { handled = true; return }
-      if (typeof result === "object") {
-        handled = true
-        keep = false
-        return handOffDelivery(pending, result.delivered)
-      }
+      if (typeof result === "object") { handled = true; keep = false; return handOffDelivery(pending, result.delivered) }
       if (keep && result !== "unconfirmed" && (result === "waiting" || retry.signal?.aborted)) return
-      if (result !== "unavailable" && result !== "unconfirmed") {
-        handled = !retry.signal?.aborted
-        keep = false
-        return
-      }
+      if (result !== "unavailable" && result !== "unconfirmed") { handled = !retry.signal?.aborted; keep = false; return }
       scheduleInstruction(messageID, pending, result)
       keep = true
     } finally {

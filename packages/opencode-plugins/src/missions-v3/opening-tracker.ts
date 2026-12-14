@@ -4,9 +4,9 @@ import { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { DateTime, Effect } from "effect"
-import { activeRun, pendingText, type DeliveryOwner } from "./autonomy"
+import { activeRun, deliveryOwner, pendingText, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
 import {
-  openingAcknowledgements, readOpeningAck, writeOpeningAck,
+  openingAcknowledgements, preserveInherited, readOpeningAck, writeOpeningAck,
   type OpeningAck,
 } from "./opening-ack"
 import { OpeningBrief } from "./opening-brief"
@@ -167,14 +167,15 @@ export class MissionOpeningTracker {
 
   // A coordinator can enter a child wait before the opening is acknowledged.
   // This still permits settling the receipt, never dispatching a new prompt.
-  sameOpeningTurn(before: MissionDocV3, current: MissionDocV3, pausedWait?: number) {
+  sameOpeningTurn(before: MissionDocV3, current: MissionDocV3, pausedWait?: number, owner?: DeliveryOwner) {
     const state = current.autonomy
+    const sameOwner = owner ? sameDeliveryOwner(current, owner) : this.sessions.sameCoordinator(before, current)
     return current.status === "running" && (state?.phase === "working" || state?.phase === "children")
       && state.turns === before.autonomy?.turns
       // Resume changes since, but preserves the exact acknowledged wait.
       && (pausedWait === undefined ? state.since === before.autonomy.since
         : state.backgroundAt === pausedWait && !!before.pendingInstruction && current.acknowledgedOpeningID === before.pendingInstruction.messageID)
-      && this.sessions.sameCoordinator(before, current) && activeRun(current)?.id === activeRun(before)?.id
+      && sameOwner && activeRun(current)?.id === activeRun(before)?.id
       && isDeepStrictEqual(current.pendingInstruction, before.pendingInstruction)
   }
 
@@ -196,7 +197,7 @@ export class MissionOpeningTracker {
       && (state.since === before.autonomy.since || busyAt >= state.since)
   }
 
-  async openingMessage(doc: MissionDocV3, saved: NonNullable<MissionDocV3["pendingInstruction"]>) {
+  async openingMessage(doc: MissionDocV3, saved: NonNullable<MissionDocV3["pendingInstruction"]>, attested?: DeliveryOwner) {
     const key = openingReadKey(this.store.projectToken, doc.id, saved)
     const read: OpeningRead = openingReads.get(key) ?? {}
     // Delivery and its timestamp can be published separately. Every reader
@@ -206,7 +207,10 @@ export class MissionOpeningTracker {
     if (read.result) {
       // Resume may join after recognition, while the idle still checks
       // the session. Publish the original boundary before confirmation.
-      if (read.restoring && read.proof && doc.autonomy) this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
+      if (read.restoring && read.proof && doc.autonomy) {
+        this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
+        if (read.proof.created !== undefined && attested) this.rememberOpening(doc, undefined, read.proof.created, undefined, attested)
+      }
       return read.result
     }
     const lookup = async () => {
@@ -245,8 +249,10 @@ export class MissionOpeningTracker {
       // The exact message can disappear before the idle's session check or
       // wait write finishes. Neither operation determines delivery.
       if (doc.autonomy) {
-        if (read.restoring) this.recognizeOpening(saved.messageID, proof.created, ack?.at)
-        else this.rememberOpening(doc, undefined, proof.created)
+        if (read.restoring) {
+          this.recognizeOpening(saved.messageID, proof.created, ack?.at)
+          if (proof.created !== undefined && attested) this.rememberOpening(doc, undefined, proof.created, undefined, attested)
+        } else this.rememberOpening(doc, undefined, proof.created, undefined, attested)
       }
       if (read.unproved) {
         const at = openingDispatches.get(saved.messageID)?.at
@@ -264,14 +270,10 @@ export class MissionOpeningTracker {
     try { return await read.result }
     finally {
       read.result = undefined
-      if (!read.restoring && !read.checks) {
-        if (!read.confirmed && read.proof && read.idle) {
-          this.rememberOpening(doc, undefined, read.proof.created, read.idle)
-          read.idle.discard(false)
-          read.idle = undefined
-        }
-        releaseOpeningRead(key, read, this.signal?.aborted)
-      }
+      const retain = !read.confirmed && read.proof
+        ? (idle: OpeningIdle) => this.rememberOpening(doc, undefined, read.proof!.created, idle, attested)
+        : undefined
+      releaseOpeningRead(key, read, this.signal?.aborted, retain)
     }
   }
 
@@ -371,17 +373,15 @@ export class MissionOpeningTracker {
     return dispatch
   }
 
-  private finishOpeningCheck(key: string, read: OpeningRead, doc?: MissionDocV3) {
-    if (read.checks === 1 && !read.result && !read.restoring && !read.confirmed && read.proof && read.idle && doc) {
-      this.rememberOpening(doc, undefined, read.proof.created, read.idle)
-      read.idle.discard(false)
-      read.idle = undefined
-    }
+  private finishOpeningCheck(key: string, read: OpeningRead, doc?: MissionDocV3, owner?: DeliveryOwner) {
     read.checks = (read.checks ?? 1) - 1
-    if (read.checks) return
+    if (read.checks) return false
     read.drained?.()
     read.drained = undefined
-    releaseOpeningRead(key, read, this.signal?.aborted)
+    const retain = !read.confirmed && read.proof && doc
+      ? (idle: OpeningIdle) => this.rememberOpening(doc, undefined, read.proof!.created, idle, owner)
+      : undefined
+    return releaseOpeningRead(key, read, this.signal?.aborted, retain)
   }
 
   async ownsExecution(doc: MissionDocV3, created: number, deferred = false, observe?: (busyAt: number) => void) {
@@ -419,6 +419,7 @@ export class MissionOpeningTracker {
     let dispatch = initialDispatch
     let start = this.openingStart(doc)
     let provedCreated: number | undefined
+    let attested: DeliveryOwner | undefined
     if (saved) {
       // Execution events and background work belong to the session even
       // while an ancestor blocks the next wake.
@@ -455,19 +456,25 @@ export class MissionOpeningTracker {
                   ack.idle = undefined
                 }
                 read.recorded = false
+                let handedOff = false
                 try {
                   if (needsOpeningContext(dispatch?.at, read.proof?.created, Boolean(read.confirmed))) await this.openingMessage(doc, saved)
                   else await this.recordOpeningIdles(doc, read)
                 } finally {
                   reserved = undefined
-                  this.finishOpeningCheck(key, read, doc)
+                  handedOff = this.finishOpeningCheck(key, read, doc)
                 }
-                if (!read.restoring && read.proof) return "confirm" as const
+                if (!handedOff && !read.restoring && read.proof) return "confirm" as const
               }
             }
             return false
           }
-          if (this.sameOpeningTurn(doc, owner.current)) doc = owner.current
+          const ackOwner = ack ? { ...deliveryOwner(doc), inherited: ack.inherited } : undefined
+          if (this.sameOpeningTurn(doc, owner.current, undefined, ackOwner)) {
+            doc = owner.current
+            attested = deliveryOwner(owner.current)
+            preserveInherited(attested, owner.inherited)
+          }
           dispatch = openingDispatches.get(saved.messageID)
           ack = this.openingAck(doc)
           recognized = !!ack || doc.acknowledgedOpeningID === saved.messageID
@@ -506,24 +513,24 @@ export class MissionOpeningTracker {
             openingReads.set(key, read)
             reserved = read
           }
-          let unresolved = false
+          let unresolved = false, handedOff = false
           try {
-            if (needsOpeningContext(dispatch?.at, read.proof?.created, Boolean(read.confirmed))) await this.openingMessage(doc, saved)
+            if (needsOpeningContext(dispatch?.at, read.proof?.created, Boolean(read.confirmed))) await this.openingMessage(doc, saved, attested)
             else await this.recordOpeningIdles(doc, read)
           } finally {
             unresolved = Boolean(read.idle)
             const done = reserved
             reserved = undefined
-            this.finishOpeningCheck(key, done, doc)
+            handedOff = this.finishOpeningCheck(key, done, doc, attested)
           }
           // Hand an unresolved observation to the receipt's bounded retries.
           // Even a rejected execution can have proved the opening itself.
-          if (!read.restoring && read.proof && (candidate !== idle || unresolved || !read.recorded)) return "confirm" as const
+          if (!handedOff && !read.restoring && read.proof && (candidate !== idle || unresolved || !read.recorded)) return "confirm" as const
           return read.recorded ? "recorded" as const : false
         }
         provedCreated = dispatch?.created ?? ack?.created ?? initialDispatch?.created
         if (needsOpeningContext(dispatch?.at, provedCreated)) {
-          const message = await this.openingMessage(doc, saved)
+          const message = await this.openingMessage(doc, saved, attested)
           dispatch = openingDispatches.get(saved.messageID)
           ack = this.openingAck(doc)
           recognized = recognized || !!ack || doc.acknowledgedOpeningID === saved.messageID
@@ -536,11 +543,11 @@ export class MissionOpeningTracker {
           start = this.openingStart(doc, undefined, provedCreated)
         }
       } finally {
-        if (reserved) this.finishOpeningCheck(key, reserved, doc)
+        if (reserved) this.finishOpeningCheck(key, reserved, doc, attested)
       }
     }
     if (start === Infinity) return false
-    const boundary = await this.verifiedOpeningStart(doc, start, deferred, created === undefined, created, undefined, observe, provedCreated)
+    const boundary = await this.verifiedOpeningStart(doc, start, deferred, created === undefined, created, undefined, observe, provedCreated, attested)
     if (typeof boundary !== "number") return boundary
     if (created !== undefined && created < boundary) return false
     return true
@@ -560,7 +567,7 @@ export class MissionOpeningTracker {
 
   private async verifiedOpeningStart(
     doc: MissionDocV3, start: number, deferred = false, idle = false, created?: number,
-    read?: OpeningRead, observe?: (busyAt: number) => void, proved?: number,
+    read?: OpeningRead, observe?: (busyAt: number) => void, proved?: number, attested?: DeliveryOwner,
   ) {
     if (!doc.sessionID || start === Infinity) return false
     const verifying = read?.verifying
@@ -588,7 +595,9 @@ export class MissionOpeningTracker {
         !fencedByOpeningDispatch(read.idle.observed, dispatch, provedAt) &&
         (read.idle.owned || doc.autonomy?.backgroundAt !== undefined || dispatch.background)) {
         const owner = await this.store.assertCoordinator(doc).catch(() => undefined)
-        if (!owner || this.signal?.aborted || !this.sameOpeningTurn(doc, owner.current)) return false
+        if (!owner || this.signal?.aborted || !this.sameOpeningTurn(doc, owner.current, undefined, attested)) return false
+        attested = deliveryOwner(owner.current)
+        preserveInherited(attested, owner.inherited)
         if (read.idle !== verifying) return false
         const target = openingDispatches.get(saved.messageID)
         const targetProof = target?.created ?? current?.proof?.created ?? this.openingAck(doc)?.created ?? provedAt
@@ -598,7 +607,7 @@ export class MissionOpeningTracker {
       }
       // Never join our own read.
       if (current?.result || current?.proof || current?.confirmed) return false
-      const message = await this.openingMessage(doc, saved)
+      const message = await this.openingMessage(doc, saved, attested)
       if (message === "unavailable") return "unavailable" as const
       if (message?.created === undefined || this.signal?.aborted) return false
       const original = this.openingStart(doc, undefined, message.created)

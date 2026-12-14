@@ -3,6 +3,7 @@ import type { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
 import { type MissionAutonomy, activeRun, pendingText } from "./autonomy"
+import { matchesIdleTarget, type IdlePrior, type IdleTarget } from "./idle-handoff"
 import { type IdlePublication } from "./idle-publication"
 import {
   type MissionNativeBridge, renderDescendantContext, renderMissionContext,
@@ -93,7 +94,7 @@ export class MissionIdleHandler {
 
   async handleSessionIdle(
     sessionID: string, backgroundCount: number, ownedBackground = backgroundCount, accounting?: Promise<void>,
-    prior?: { observed: number; at: number },
+    prior?: IdlePrior,
   ): Promise<void> {
     if (this.host.isAborted()) return
     const observed = prior?.observed ?? nextObservation()
@@ -102,6 +103,7 @@ export class MissionIdleHandler {
     const store = this.host.store.withReadRetry()
     const owner = await store.findOwnerBySessionID(sessionID)
     if (!owner || this.host.isAborted()) return
+    if (prior?.target && (owner.node || !matchesIdleTarget(owner.mission, prior.target))) return
     // A task's subagent going idle is its normal end: it returned its result to the coordinator, which records it.
     if (!owner.node) {
       // Reentrant hooks can run in a different Location from the native call.
@@ -135,6 +137,7 @@ export class MissionIdleHandler {
         if (this.host.isAborted()) return
         if (!mission || mission.sessionID !== sessionID || mission.status !== "running" || isShellPass(mission)
           || activeRun(owner.mission)?.id !== activeRun(mission)?.id) return
+        if (prior?.target && !matchesIdleTarget(mission, prior.target)) return
         if (mission.autonomy) {
           if (!order.current() || mission.autonomy.turns !== owner.mission.autonomy?.turns) return
           if (verifiedStart !== undefined) {
@@ -146,7 +149,7 @@ export class MissionIdleHandler {
           } else if (mission.autonomy.since !== owner.mission.autonomy.since) return
           // A hook can observe admission before the lifecycle lock is released.
           const start = this.host.native.openingStart(mission)
-          if (start === Infinity) return
+          if (start === Infinity || (prior?.target && at < start)) return
           this.host.idlePublication.cancel(sessionID, mission.id)
           if (opening !== "recorded") {
             const unavailable = opening === "unavailable" || activity === "unavailable"
@@ -195,10 +198,18 @@ export class MissionIdleHandler {
           )
         },
         takeOver: () => {
-          if (this.host.isAborted() || !order.current()) return
+          if (!order.current()) return true
+          if (this.host.isAborted()) return false
+          const target: IdleTarget | undefined = owner.mission.autonomy ? {
+            missionID: owner.mission.id, sessionID, runID: activeRun(owner.mission)?.id,
+            turns: owner.mission.autonomy.turns, since: owner.mission.autonomy.since,
+            messageID: owner.mission.pendingInstruction?.messageID,
+          } : undefined
           order.retain()
-          void this.handleSessionIdle(sessionID, backgroundCount, ownedBackground, accounting, { observed, at })
-            .catch(() => undefined).finally(order.release)
+          void this.handleSessionIdle(sessionID, backgroundCount, ownedBackground, accounting, {
+            observed, at, target,
+          }).catch(() => undefined).finally(order.release)
+          return true
         },
       }
       try {

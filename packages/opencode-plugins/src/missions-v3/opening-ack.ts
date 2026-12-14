@@ -137,18 +137,19 @@ export function retainOpeningProof(input: {
   const at = dispatch?.at ?? currentAck?.at
   const created = dispatch?.created ?? read?.proof?.created ?? currentAck?.created
   const dispatchAt = at !== undefined && created !== undefined && created < at ? undefined : at
-  const restoredIdle = poppedIdle && read?.idle === poppedIdle ? poppedIdle : undefined
   const liveWork = dispatch ? dispatch.background : validAckBackground(doc, currentAck, openingStart, interrupted)
   const background = retainedBackground(doc, liveWork, created, openingStart, interrupted)
   writeOpeningAck(projectToken, doc, {
     at: dispatchAt,
     created,
-    idle: restoredIdle,
     owner,
     waitSince: read?.waitSince,
     setWaitSince: Boolean(read && (read.waitSince !== undefined || read.recorded)),
     background,
   })
+  if (poppedIdle && read?.idle === poppedIdle) {
+    read.retainIdle = idle => writeOpeningAck(projectToken, doc, { at: dispatchAt, created, idle, owner })
+  }
 }
 
 export function applyConfirmOpening(input: {

@@ -262,7 +262,7 @@ export class MissionNativeBridge {
       return "blocked"
     }
     return this.store.verifyWakePath(checked.current, async () => {
-      const info = await this.verifiedSession(sessionID, doc, undefined, true)
+      const info = await this.verifiedSession(sessionID, checked.current, undefined, true)
       if (info === "unavailable") return info
       const dispatch = doc.pendingInstruction && openingDispatches.get(doc.pendingInstruction.messageID)
       if (dispatch?.confirmed && dispatch.background) {
@@ -335,8 +335,8 @@ export class MissionNativeBridge {
     return this.openings.autonomousBrief(doc, text, emit)
   }
 
-  sameOpeningTurn(before: MissionDocV3, current: MissionDocV3, pausedWait?: number) {
-    return this.openings.sameOpeningTurn(before, current, pausedWait)
+  sameOpeningTurn(before: MissionDocV3, current: MissionDocV3, pausedWait?: number, owner?: DeliveryOwner) {
+    return this.openings.sameOpeningTurn(before, current, pausedWait, owner)
   }
 
   matchesOpeningCompletion(
@@ -366,9 +366,11 @@ export class MissionNativeBridge {
   ) {
     const { id } = observed
     const saved = observed.pendingInstruction!
+    const observedOwner = deliveryOwner(observed)
+    preserveInherited(observedOwner, this.openings.openingAck(observed)?.inherited)
     const samePass = (cur: MissionDocV3 | undefined): cur is MissionDocV3 =>
       cur?.status === "running" && cur.sessionID === saved.sessionID
-      && activeRun(cur)?.id === saved.runID && this.sameCoordinator(observed, cur)
+      && activeRun(cur)?.id === saved.runID && sameDeliveryOwner(cur, observedOwner)
     const active = (cur: MissionDocV3 | undefined): cur is MissionDocV3 =>
       samePass(cur) && isDeepStrictEqual(cur.pendingInstruction, saved)
     const alreadyConfirmed = (cur: MissionDocV3 | undefined): cur is MissionDocV3 =>
@@ -403,7 +405,7 @@ export class MissionNativeBridge {
     }
     const ack = this.openings.openingAck(doc)
     const owner = deliveryOwner(doc)
-    if (ack?.inherited !== undefined) owner.inherited = ack.inherited
+    preserveInherited(owner, ack?.inherited)
     const ackBackground = validAckBackground(doc, ack, (d, b, c) => this.openingStart(d, b, c), this.interrupted(doc))
     if (ack?.background && !ackBackground) ack.background = undefined
     const pending = openingDispatches.get(saved.messageID)
@@ -413,10 +415,7 @@ export class MissionNativeBridge {
       ?? (doc.acknowledgedOpeningID === saved.messageID ? { created: pending?.created } : undefined)
     let poppedIdle: OpeningIdle | undefined
     if (read && ack?.idle) {
-      if (!read.idle || ack.idle.observed > read.idle.observed) {
-        read.idle = ack.idle
-        poppedIdle = ack.idle
-      }
+      if (!read.idle || ack.idle.observed > read.idle.observed) read.idle = poppedIdle = ack.idle
       ack.idle = undefined
     }
     const recognize = (created?: number, at?: number) => {
@@ -426,12 +425,11 @@ export class MissionNativeBridge {
       }
       return recognized
     }
+    let attested = false, confirmed = false, invalidated = false
     const inspect = async () => {
-      const message = await this.openings.openingMessage(doc, saved)
+      const message = await this.openings.openingMessage(doc, saved, attested ? owner : undefined)
       return message && pendingIdle() ? "unavailable" as const : message
     }
-    let confirmed = false
-    let invalidated = false
     try {
       if (read && proof) read.proof = { created: read.proof?.created ?? proof.created }
       if (proof && read?.idle) {
@@ -440,13 +438,15 @@ export class MissionNativeBridge {
         if (ack) recognize(ack.created, ack.at)
         const checked = await this.store.assertCoordinator(doc).catch(() => undefined)
         if (!checked) return { unavailable: doc }
-        if (!this.sameOpeningTurn(doc, checked.current)) {
+        if (!this.sameOpeningTurn(doc, checked.current, undefined, owner)) {
           const state = classifyOpeningOwner(doc, checked.current, owner)
           if (state === "invalid") invalidated = true
           else if (state === "paused") clearLiveBackground(this.store.projectToken, doc)
           return { unavailable: doc }
         }
+        doc = checked.current
         preserveInherited(owner, checked.inherited)
+        attested = true
         if (proof.created !== undefined) {
           await this.openings.recordOpeningIdles(doc, read)
           if (pendingIdle()) return { unavailable: doc }
@@ -478,7 +478,7 @@ export class MissionNativeBridge {
         if (delivery !== "queued" && dispatch?.at !== undefined && doc.autonomy) {
           const openingSince = dispatch.at
           const retained = await this.store.update(id, undefined, cur => {
-            if (!this.sameOpeningTurn(doc, cur)) return cur
+            if (!this.sameOpeningTurn(doc, cur, undefined, owner)) return cur
             return { ...cur, autonomy: { ...cur.autonomy!, openingSince } }
           }, "retry").catch(() => undefined)
           // The shared dispatch still owns the boundary. Keep it through
@@ -533,11 +533,11 @@ export class MissionNativeBridge {
         return true
       }
       if (created !== undefined && !await resolveWaitSince(doc)) return { unavailable: doc }
-      let delivered = await this.confirmInstruction(doc, saved, emit, hold, dispatchAt, created, waitSince)
+      let delivered = await this.confirmInstruction(doc, saved, emit, hold, dispatchAt, created, waitSince, owner)
       if (delivered && typeof delivered === "object" && "verify" in delivered) {
         doc = delivered.verify
         if (!await resolveWaitSince(doc)) return { unavailable: doc }
-        delivered = await this.confirmInstruction(doc, saved, emit, hold, dispatchAt, created, waitSince)
+        delivered = await this.confirmInstruction(doc, saved, emit, hold, dispatchAt, created, waitSince, owner)
         if (delivered && typeof delivered === "object" && "verify" in delivered) return { unavailable: doc }
       }
       if (delivered === "unavailable") return { unavailable: doc }
@@ -553,17 +553,15 @@ export class MissionNativeBridge {
       }
       return { delivered }
     } finally {
-      if (!confirmed && !invalidated) {
-        retainOpeningProof({
-          projectToken: this.store.projectToken, doc, saved, read, initialAck: ack, poppedIdle, owner,
-          interrupted: this.interrupted(doc), openingStart: (d, b, c) => this.openingStart(d, b, c),
-        })
-      }
+      if (!confirmed && !invalidated) retainOpeningProof({
+        projectToken: this.store.projectToken, doc, saved, read, initialAck: ack, poppedIdle, owner,
+        interrupted: this.interrupted(doc), openingStart: (d, b, c) => this.openingStart(d, b, c),
+      })
     }
   }
 
   private async confirmInstruction(doc: MissionDocV3, saved: NonNullable<MissionDocV3["pendingInstruction"]>,
-    emit: (doc: MissionDocV3) => void, hold: boolean, dispatchAt?: number, created?: number, waitSince?: number) {
+    emit: (doc: MissionDocV3) => void, hold: boolean, dispatchAt?: number, created?: number, waitSince?: number, owner?: DeliveryOwner) {
     if (!doc.autonomy && this.signal?.aborted) return
     // Resume acknowledges earlier outcomes, even while the original
     // dispatch is still shared. Its execution can predate that Resume.
@@ -572,7 +570,7 @@ export class MissionNativeBridge {
     const updated = await this.store.confirmOpening(doc.id, cur => applyConfirmOpening({
       doc, cur, saved, hold, since, dispatchAt, created, waitSince,
       sameCoordinator: (a, b) => this.sameCoordinator(a, b),
-      sameOpeningTurn: (a, b) => this.sameOpeningTurn(a, b),
+      sameOpeningTurn: (a, b) => this.sameOpeningTurn(a, b, undefined, owner),
       openingStart: (d, b, c) => this.openingStart(d, b, c),
       interrupted: d => this.interrupted(d),
       onVerify: c => { verify = c },
@@ -591,8 +589,8 @@ export class MissionNativeBridge {
       && (updated.autonomy.phase === "working" || updated.autonomy.phase === "children")) {
       return updated
     }
-    if (doc.autonomy && this.sameCoordinator(doc, updated)) {
-      const state = classifyOpeningOwner(doc, updated)
+    if (doc.autonomy && (owner ? sameDeliveryOwner(updated, owner) : this.sameCoordinator(doc, updated))) {
+      const state = classifyOpeningOwner(doc, updated, owner)
       if (state === "paused") clearLiveBackground(this.store.projectToken, doc)
       if (state !== "invalid") return "held" as const
     }

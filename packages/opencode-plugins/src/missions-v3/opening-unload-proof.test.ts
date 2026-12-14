@@ -2,10 +2,12 @@ import assert from "node:assert/strict"
 import { it } from "node:test"
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises"
 import { DateTime, Effect, type Schema } from "effect"
-import { type OpeningAck } from "./opening-ack"
+import { deliveryOwner } from "./autonomy"
+import { matchesIdleTarget } from "./idle-handoff"
+import { readOpeningAck, retainOpeningProof, type OpeningAck } from "./opening-ack"
 import { MissionNativeBridge } from "./runtime-helpers"
 import { hubSlot } from "./runtime-hub"
-import { nextObservation, openingReadKey, openingReads } from "./runtime-locks"
+import { nextObservation, openingReadKey, openingReads, releaseOpeningRead, type OpeningIdle, type OpeningRead } from "./runtime-locks"
 import { MissionRuntimeV3 } from "./runtime"
 import { missionDocKey, type MissionDocV3 } from "./schema"
 import { openingDispatches } from "./store"
@@ -548,7 +550,7 @@ for (const ownerChanged of [false, true] as const) {
       b.sessions.get(s.sid)!.time = { busy: DateTime.makeUnsafe(s.busy) }
       await new MissionNativeBridge(b.ctx, harnessStore(b, s.m), now).ownsExecution(s.doc(), s.busy)
       assert.equal(openingDispatches.get(s.saved.messageID)?.created, s.created)
-      assert.equal(openingAcks().has(ackKey), false)
+      assert.equal(openingAcks().get(ackKey)?.created, s.created)
 
       if (ownerChanged) {
         const cur = s.doc()
@@ -559,7 +561,7 @@ for (const ownerChanged of [false, true] as const) {
       await waitUntil(() => !openingDispatches.has(s.saved.messageID) && !openingReads.has(s.readKey), 1000)
 
       if (ownerChanged) {
-        assert.equal(openingAcks().has(ackKey), false)
+        assert.equal(readOpeningAck(s.projectToken, s.doc()), undefined)
         return
       }
       assert.equal(openingAcks().get(ackKey)?.created, s.created)
@@ -713,6 +715,265 @@ for (const recovers of [true, false] as const) {
       }
     } finally {
       await a?.dispose(); await b?.dispose()
+    }
+  })
+}
+
+it("memorizes attested dated peer proof during restoreInstruction initial store.get before try/finally", async () => {
+  let time = Date.now(), entered = false
+  const now = () => ++time
+  let hit!: () => void, release!: () => void
+  const waiting = new Promise<void>(r => { hit = r })
+  const gate = new Promise<void>(r => { release = r })
+  const s = await setupPendingOpening(now, false)
+  const ackKey = `${s.projectToken}:${s.m.id}`
+  const attempts: Array<string | undefined> = []
+  let a: MockHarness | undefined, b: MockHarness | undefined, c: MockHarness | undefined
+  try {
+    a = await createMockPluginHarness({
+      autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
+    })
+    const aGet = a.ctx.storage.get
+    Object.assign(a.ctx.storage, {
+      get: (key: string) => {
+        if (key === s.key && !entered) {
+          entered = true; hit()
+          return Effect.promise(() => gate).pipe(Effect.andThen(Effect.fail(new Error("storage offline"))))
+        }
+        return aGet(key)
+      },
+    })
+    await a.callRpc("update", { missionID: s.root.id, scheduleEnabled: true })
+    await waiting
+
+    b = await createMockPluginHarness({
+      autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
+    })
+    Object.assign(b.ctx.session, {
+      context: () => Effect.succeed([{ type: "user", id: s.saved.messageID, time: { created: DateTime.makeUnsafe(s.created) } }]),
+    })
+    b.sessions.get(s.sid)!.time = { busy: DateTime.makeUnsafe(s.busy) }
+    await new MissionNativeBridge(b.ctx, harnessStore(b, s.m), now).ownsExecution(s.doc(), s.busy)
+    assert.equal(openingAcks().get(ackKey)?.created, s.created)
+    assert.equal(openingAcks().get(ackKey)?.inherited, s.root.sessionID)
+
+    await a.dispose()
+    release()
+    await waitUntil(() => !openingDispatches.has(s.saved.messageID) && !openingReads.has(s.readKey), 1000)
+
+    c = await createMockPluginHarness({
+      autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
+    })
+    const cPrompt = c.ctx.session.prompt
+    Object.assign(c.ctx.session, {
+      context: () => Effect.succeed([]),
+      prompt: (i: Parameters<typeof cPrompt>[0]) => { attempts.push(i.id); return cPrompt(i) },
+    })
+    await runtimeFor(c, s.m, now).reconcileStartup({ missionIDs: [s.m.id] })
+    await waitUntil(() => !s.doc().pendingInstruction, 800)
+    assert.deepEqual(attempts, [])
+    assert.equal(s.doc().autonomy!.openingSince, s.created)
+    assert.equal(s.doc().autonomy!.turns, 0)
+  } finally {
+    release()
+    await a?.dispose(); await b?.dispose(); await c?.dispose()
+  }
+})
+
+for (const matchingPin of [true, false] as const) {
+  it(`confirms opening when nativeParentSessionID is pinned between admission and confirmInstruction (${matchingPin ? "same" : "different"} parent)`, async () => {
+    let time = Date.now(), pinned = false
+    const now = () => ++time
+    const s = await setupPendingOpening(now, false)
+    const attempts: Array<string | undefined> = []
+    let a: MockHarness | undefined
+    try {
+      a = await createMockPluginHarness({
+        autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
+        beforeGoalRead: async sessionID => {
+          if (sessionID !== s.sid || pinned) return
+          pinned = true
+          const cur = s.doc()
+          const targetParent = matchingPin ? s.root.sessionID : "sess_other_parent"
+          s.storageData.set(s.key, { ...cur, revision: cur.revision + 1, parentID: null, nativeParentSessionID: targetParent } as unknown as Schema.Json)
+        },
+      })
+      const aPrompt = a.ctx.session.prompt
+      Object.assign(a.ctx.session, {
+        context: () => Effect.succeed([{ type: "user", id: s.saved.messageID, time: { created: DateTime.makeUnsafe(s.created) } }]),
+        prompt: (i: Parameters<typeof aPrompt>[0]) => { attempts.push(i.id); return aPrompt(i) },
+      })
+      await a.callRpc("update", { missionID: s.root.id, scheduleEnabled: true })
+      await waitUntil(() => pinned && !openingDispatches.has(s.saved.messageID) && !openingReads.has(s.readKey), 1000)
+      assert.deepEqual(attempts, [])
+      if (matchingPin) {
+        assert.equal(s.doc().pendingInstruction, undefined)
+        assert.equal(s.doc().autonomy!.openingSince, s.created)
+        assert.equal(s.doc().autonomy!.turns, 0)
+      } else {
+        assert.deepEqual(s.doc().pendingInstruction, s.saved)
+        assert.equal(readOpeningAck(s.projectToken, s.doc()), undefined)
+      }
+    } finally {
+      await a?.dispose()
+    }
+  })
+}
+
+it("guards abandoned takeOver by mission/session/run/turn/message and never replays on turns+1", async () => {
+  let time = Date.now(), failB = true
+  const now = () => ++time
+  const s = await setupPendingOpening(now, true)
+  const base = s.doc()
+  const target = {
+    missionID: base.id, sessionID: s.sid, runID: s.runID,
+    turns: base.autonomy!.turns, since: base.autonomy!.since, messageID: s.saved.messageID,
+  }
+  assert.equal(matchesIdleTarget(base, target), true)
+  assert.equal(matchesIdleTarget({ ...base, pendingInstruction: undefined }, target), true)
+  assert.equal(matchesIdleTarget({ ...base, pendingInstruction: { ...s.saved, messageID: "msg_other" } }, target), false)
+  assert.equal(matchesIdleTarget({ ...base, pendingInstruction: undefined, autonomy: { ...base.autonomy!, turns: 1 } }, target), false)
+  assert.equal(matchesIdleTarget({ ...base, autonomy: { ...base.autonomy!, since: base.autonomy!.since + 1 } }, target), false)
+  assert.equal(matchesIdleTarget({ ...base, sessionID: "sess_other" }, target), false)
+
+  let a: MockHarness | undefined, b: MockHarness | undefined
+  try {
+    a = await createMockPluginHarness({
+      autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
+      failGoalRead: () => true,
+    })
+    Object.assign(a.ctx.session, {
+      context: () => Effect.succeed([{ type: "user", id: s.saved.messageID, time: { created: DateTime.makeUnsafe(s.created) } }]),
+    })
+    await a.callRpc("update", { missionID: s.root.id, scheduleEnabled: true })
+    await waitUntil(() => openingReads.get(s.readKey)?.restoring === true && !openingReads.get(s.readKey)?.result, 800)
+
+    b = await createMockPluginHarness({
+      autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
+    })
+    const bGet = b.ctx.session.get
+    Object.assign(b.ctx.session, {
+      context: () => Effect.succeed([]),
+      get: (i: Parameters<typeof bGet>[0]) => failB ? Effect.fail(new Error("session offline")) : bGet(i),
+    })
+    b.sessions.get(s.sid)!.time = { busy: DateTime.makeUnsafe(s.busy), idle: DateTime.makeUnsafe(now()) }
+    await runtimeFor(b, s.m, now).handleSessionIdle(s.sid, 0)
+    assert.ok(openingReads.get(s.readKey)?.idle)
+
+    const cur = s.doc()
+    s.storageData.set(s.key, {
+      ...cur, revision: cur.revision + 1, pendingInstruction: undefined,
+      autonomy: { ...cur.autonomy!, turns: 1, backgroundAt: undefined, openingSince: undefined },
+    } as unknown as Schema.Json)
+    await a.dispose()
+    failB = false
+    await waitUntil(() => !openingReads.has(s.readKey), 1000)
+    await delay(100)
+    assert.equal(b.prompts.length, 0)
+    assert.equal(s.doc().autonomy!.turns, 1)
+  } finally {
+    await a?.dispose(); await b?.dispose()
+  }
+})
+
+it("relays read.idle once when concurrent ownsExecution finishes last after abandonment", async () => {
+  let time = Date.now(), failB = true, cGets = 0, enteredC = false
+  const now = () => ++time
+  let hitC!: () => void, releaseC!: () => void
+  const waitC = new Promise<void>(r => { hitC = r })
+  const gateC = new Promise<void>(r => { releaseC = r })
+  const s = await setupPendingOpening(now, true)
+  const ackKey = `${s.projectToken}:${s.m.id}`
+  const attempts: Array<string | undefined> = []
+  let a: MockHarness | undefined, b: MockHarness | undefined, c: MockHarness | undefined
+  try {
+    a = await createMockPluginHarness({
+      autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
+      failGoalRead: () => true,
+    })
+    Object.assign(a.ctx.session, {
+      context: () => Effect.succeed([{ type: "user", id: s.saved.messageID, time: { created: DateTime.makeUnsafe(s.created) } }]),
+    })
+    await a.callRpc("update", { missionID: s.root.id, scheduleEnabled: true })
+    await waitUntil(() => openingReads.get(s.readKey)?.restoring === true && openingAcks().has(ackKey), 800)
+
+    b = await createMockPluginHarness({
+      autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
+    })
+    const bGet = b.ctx.session.get
+    const bPrompt = b.ctx.session.prompt
+    Object.assign(b.ctx.session, {
+      context: () => Effect.succeed([]),
+      get: (i: Parameters<typeof bGet>[0]) => failB ? Effect.fail(new Error("session offline")) : bGet(i),
+      prompt: (i: Parameters<typeof bPrompt>[0]) => { attempts.push(i.id); return bPrompt(i) },
+    })
+    b.sessions.get(s.sid)!.time = { busy: DateTime.makeUnsafe(s.busy), idle: DateTime.makeUnsafe(now()) }
+    await runtimeFor(b, s.m, now).handleSessionIdle(s.sid, 0)
+    assert.ok(openingReads.get(s.readKey)?.idle)
+
+    c = await createMockPluginHarness({
+      autonomous: true, skipStartupReconcile: true, now, sessions: s.sessions, storageData: s.storageData,
+      beforeGoalRead: async sessionID => {
+        if (sessionID !== s.sid || enteredC) return
+        enteredC = true; hitC(); await gateC
+      },
+    })
+    const cGet = c.ctx.session.get
+    Object.assign(c.ctx.session, {
+      context: () => Effect.succeed([]),
+      get: (i: Parameters<typeof cGet>[0]) => ++cGets === 1 ? cGet(i) : Effect.fail(new Error("c offline")),
+    })
+    const owning = new MissionNativeBridge(c.ctx, harnessStore(c, s.m), now).ownsExecution(s.doc(), s.busy)
+    await waitC
+
+    await a.dispose()
+    await waitUntil(() => openingReads.get(s.readKey)?.restoring === false && openingReads.get(s.readKey)?.abandoned === true, 1000)
+    failB = false
+    releaseC()
+    await owning
+
+    await waitUntil(() => !s.doc().pendingInstruction && s.doc().autonomy!.backgroundAt === undefined && s.doc().autonomy!.turns === 1, 1500)
+    assert.deepEqual(attempts, [])
+    assert.equal(b.prompts.length, 1)
+    assert.equal(openingAcks().get(ackKey)?.idle, undefined)
+    assert.equal(s.doc().autonomy!.openingSince, undefined)
+    assert.equal(s.doc().autonomy!.turns, 1)
+    assert.equal(s.doc().runs[0]!.id, s.runID)
+  } finally {
+    releaseC()
+    await a?.dispose(); await b?.dispose(); await c?.dispose()
+  }
+})
+
+for (const livePeer of [true, false] as const) {
+  it(`keeps a single owner for poppedIdle on abandonment (${livePeer ? "live takeOver" : "dead peer falls back to ack.idle"})`, async () => {
+    let time = Date.now(), takeOvers = 0, discarded = 0
+    const now = () => ++time
+    const s = await setupPendingOpening(now, false)
+    const ackKey = `${s.projectToken}:${s.m.id}`
+    const poppedIdle: OpeningIdle = {
+      at: now(), observed: nextObservation(), owned: false,
+      adopt: () => undefined, discard: () => { discarded++ },
+      record: async () => false, replay: async () => undefined,
+      takeOver: () => { takeOvers++; return livePeer },
+    }
+    const read: OpeningRead = { restoring: true, proof: { created: s.created }, idle: poppedIdle }
+    openingReads.set(s.readKey, read)
+    try {
+      retainOpeningProof({
+        projectToken: s.projectToken, doc: s.doc(), saved: s.saved, read, poppedIdle,
+        owner: deliveryOwner(s.doc()), interrupted: false, openingStart: () => s.created,
+      })
+      assert.equal(openingAcks().get(ackKey)?.idle, undefined)
+      read.restoring = false
+      const handedOff = releaseOpeningRead(s.readKey, read, true)
+      assert.equal(handedOff, livePeer)
+      assert.equal(takeOvers, 1)
+      assert.equal(discarded, 1)
+      assert.equal(openingAcks().get(ackKey)?.idle, livePeer ? undefined : poppedIdle)
+    } finally {
+      openingReads.delete(s.readKey)
+      openingAcks().delete(ackKey)
     }
   })
 }
