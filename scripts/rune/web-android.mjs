@@ -8,6 +8,7 @@ import {_android} from 'playwright'
 import {createAttestedFetch,verifyLoopbackListenerOwner,verifyPrivateFixtureServer} from '../native-fixture-http.mjs'
 import {androidDevice,hierarchy} from '../../packages/rune-app/fixtures/android-device.mjs'
 import {bundleAssetPaths,workspacePolicy} from './web-workspace-policy.mjs'
+import {browseProject} from './web-launcher.mjs'
 import {command,navigatePair} from './web-live.mjs'
 import {androidLive,androidPrompt} from './web-android-contract.mjs'
 import {chromeMemory,scrollMeasure} from './web-android-metrics.mjs'
@@ -137,7 +138,8 @@ async function runAndroid() {
     assertWebGL(evidence.gpu)
   }
   evidence.memory.launcher=await chromeMemory(run,cdp)
-  const policy=workspacePolicy({origin,project,assets,androidPrompt,mobilePreferences:true})
+  const policy=workspacePolicy({origin,project,assets,smoke:true,browseFolder:true,mobilePreferences:true,
+    androidPrompt:scrollOnly?undefined:androidPrompt})
   const forbidden=[], errors=[]
   page.on('pageerror',error=>errors.push(error.message))
   await page.route('**/*',async route=>{
@@ -150,6 +152,8 @@ async function runAndroid() {
       }
       return route.continue()
     }
+    const json=await policy.synthetic(req)
+    if(json)return route.fulfill({json})
     if(!await policy.request(req)){forbidden.push(p);return route.abort()}
     if(req.method()==='POST'&&p==='/api/workspaces'){
       try{return await attestedFulfillWorkspaceCreation(route,policy)}
@@ -171,16 +175,14 @@ async function runAndroid() {
   const button=name=>page.getByRole('button',{name,exact:true})
   const left=messages['window.menu.leftPanel']
   const row=solid?page.locator('.session-item-base[data-session-id="ses_existing"] .session-item-select'):
-    page.getByRole('region',{name:left,exact:true}).getByRole('listitem',{name:'Existing history',exact:true})
+    page.getByRole('region',{name:left,exact:true}).getByRole('treeitem',{name:'Existing history',exact:true})
   if(solid){
     const folder=page.getByRole('button',{name:'This computer',exact:true}).first()
     await folder.click()
     await page.getByRole('option',{name:'synthetic Select'}).getByRole('button',{name:'Select',exact:true}).click()
   }else{
     await hit(connect)
-    await hit(button(messages['folderSelection.browseMenu.remoteComputer']))
-    await hit(page.getByRole('option',{name:path.basename(project),exact:true}))
-    await hit(button(messages['directoryBrowser.openCurrent']))
+    await browseProject(page,messages,project,hit)
   }
   if(!await row.isVisible()){
     await button(left).waitFor()
@@ -298,6 +300,7 @@ async function runAndroid() {
   evidence.memory.afterCut=await chromeMemory(run,cdp)
   assert(events>0)
   const previous=[...policy.workspaces],beforeRestart=events,restart=performance.now()
+  for(const id of previous)policy.restarting.add(id)
   evidence.restart=await command('restart')
   const restartedPid=Number(evidence.restart?.serverPid)
   assert(Number.isSafeInteger(restartedPid)&&restartedPid>0,'Restarted Android fixture must report owned server PID')
@@ -315,6 +318,8 @@ async function runAndroid() {
   evidence.timings.rustRestartToHistoryMs=performance.now()-restart
   const fresh=[...policy.workspaces].filter(id=>!previous.includes(id))
   if(!solid)assert.equal(fresh.length,1)
+  policy.restarting.clear()
+  for(const id of previous)policy.workspaces.delete(id)
   assert(events>beforeRestart)
   if(!solid)assert.equal(page.url(),url.href)
   assert.equal(await page.evaluate(()=>performance.timeOrigin),documentStarted,'Recovery must preserve the browser document')

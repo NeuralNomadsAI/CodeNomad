@@ -117,7 +117,6 @@ try {
     }
     const owned = u.pathname.match(/^\/api\/workspaces\/([^/]+)\/(.*)$/)
     if (!owned || !policy.workspaces.has(owned[1])) return false
-    if (owned[2] === 'session-favorites') return keys.every(k => k === 'reconcile') && (u.searchParams.get('reconcile') ?? '1') === '1'
     if (owned[2] === 'background-shells') return keys.length === 1 && keys[0] === 'directory' && ownedDir(u.searchParams.get('directory'))
     if (owned[2] === 'files') {
       return keys.every(k => k === 'path' || k === 'directory')
@@ -163,19 +162,13 @@ try {
         return route.abort('blockedbyclient')
       }
     }
-    if (u.search === '' && req.method() === 'GET' && (u.pathname === '/api/sidecars' || u.pathname === '/api/panel-scripts')) {
+    const json = await policy.synthetic(req)
+    if (json) return route.fulfill({json})
+    if (u.search === '' && req.method() === 'GET' && u.pathname === '/api/panel-scripts') {
       return route.fulfill({status: 200, contentType: 'application/json', body: '[]'})
     }
     if (u.search === '' && req.method() === 'GET' && u.pathname === '/api/speech/capabilities') {
       return route.fulfill({status: 200, contentType: 'application/json', body: '{}'})
-    }
-    if (u.search === '' && req.method() === 'PATCH' && u.pathname === '/api/storage/state/ui') {
-      const body = req.postDataBuffer()
-      if (body && body.length > 32768) {
-        forbiddenRequests.push(`${req.method()} ${u.pathname} (oversized)`)
-        return route.abort('blockedbyclient')
-      }
-      return route.fulfill({status: 204, body: ''})
     }
     const allowed = (await policy.request(req, {allowApi: true})) || extraReadAllowed(req, u)
     if (!allowed) {

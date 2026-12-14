@@ -8,7 +8,7 @@
   const list = host.querySelector('ul')
   let index, loading, failed = false, selected = -1, restore
   const normalize = (text) => text.normalize('NFKC').toLocaleLowerCase(document.documentElement.lang)
-  const hide = () => { panel.hidden = true; selected = -1 }
+  const hide = () => { panel.hidden = true; selected = -1; restore = undefined }
   const draw = () => {
     panel.hidden = false
     list.replaceChildren()
@@ -18,8 +18,8 @@
     if (!query) { status.textContent = t.empty; return }
     if (!index) { status.textContent = t.loading; return }
     const needle = normalize(query)
-    const matches = index.filter((entry) => normalize(`${entry.title} ${entry.heading} ${entry.excerpt}`).includes(needle)).slice(0, 30)
-    status.textContent = matches.length ? t.count.replace('{count}', matches.length) : t.noResults.replace('{query}', query)
+    const matches = index.filter((entry) => normalize(`${entry.title} ${entry.heading} ${entry.excerpt}`).includes(needle))
+    status.textContent = matches.length ? t.count.replace('{count}', matches.length) : t.noResults.replace('{query}', () => query)
     for (const entry of matches) {
       const row = document.createElement('li'), link = document.createElement('a')
       link.href = entry.href
@@ -44,10 +44,14 @@
   document.addEventListener('keydown', (event) => {
     if (event.isComposing || event.keyCode === 229) return
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
-      event.preventDefault(); restore = document.activeElement; input.focus(); load(); return
+      event.preventDefault()
+      if (!host.contains(document.activeElement)) restore = document.activeElement
+      if (document.activeElement === input) load()
+      else input.focus()
+      return
     }
     if (!host.contains(event.target) || panel.hidden) return
-    if (event.key === 'Escape') { event.preventDefault(); hide(); (restore || input).focus(); hide(); return }
+    if (event.key === 'Escape') { event.preventDefault(); (restore || input).focus(); hide(); return }
     if (event.target !== input || event.ctrlKey || event.metaKey || event.altKey) return
     const links = [...list.querySelectorAll('a')]
     if (event.key === 'Enter' && selected >= 0) { event.preventDefault(); links[selected].click() }

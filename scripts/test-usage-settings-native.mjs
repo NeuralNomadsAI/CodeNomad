@@ -37,8 +37,9 @@ await withCodenomadRs({
     res.setHeader("content-type", "application/json")
     res.end(JSON.stringify({ data: { limits: [{ type: "TOKENS_LIMIT", unit: 3, number: 5, percentage: 25 }] } }))
   },
-}, async ({ client, openWorkspace, fetch, signal }) => {
+}, async ({ client, openWorkspace, waitForFixtureProvider, fetch, signal }) => {
   const { id, location } = await openWorkspace()
+  await waitForFixtureProvider(location)
   const session = await client.session.create({ location }, { signal })
   const query = new URLSearchParams({ instanceId: id, sessionId: session.id, modelId: "fixture" })
   for (const [providerID, [, expected]] of Object.entries(cases)) {

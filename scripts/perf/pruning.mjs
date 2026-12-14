@@ -2,41 +2,25 @@
 import assert from 'node:assert/strict'
 import {mkdir, readFile, writeFile} from 'node:fs/promises'
 import path from 'node:path'
-import {fileURLToPath} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import {createHash} from 'node:crypto'
 import {fixtureChildPid, spawnFixtureChild, stopFixtureChild} from '../native-fixture-guards.mjs'
-import {assertWorktreeModuleResolution,fixtureFetch,fixtureTarget,resolveWorktreePackage,withoutFixtureProxy,worktreeDependencyRoots} from '../native-fixture-http.mjs'
+import {fixtureFetch,fixtureTarget,resolveWorktreePackage,withoutFixtureProxy} from '../native-fixture-http.mjs'
 import { registerFixtureChild } from '../../packages/rune-app/fixtures/fixture-host.mjs'
 import { fixtureSystemEnvironment } from '../../packages/rune-app/fixtures/private-profile.mjs'
-import { nativePluginBuild } from '../../packages/opencode-plugins/scripts/native-plugin-build.mjs'
 import { resolveOpencodeBun } from '../../packages/opencode-plugins/scripts/opencode-bun.mjs'
 import { privatePath } from './isolation.mjs'
 
-export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } = {}) {
-  const {repoRootReal,nodeModulesReal}=worktreeDependencyRoots()
+export async function preparePruning(root, config, buildEnv, { onBuilderSpawn, spawnBuilder = spawnFixtureChild } = {}) {
   const bun = resolveOpencodeBun()
-  const openCodeUrl = resolveWorktreePackage('@opencode/client')
-  const navigationContractPath = fileURLToPath(new URL('../../packages/opencode-plugins/src/opencode/session-pruning/navigation-contract.ts', import.meta.url))
-  // Verify the actual transitive dependency resolved from navigation-contract.ts stays inside the worktree boundary.
-  assertWorktreeModuleResolution('zod', navigationContractPath)
-  const { OpenCode } = await import(openCodeUrl)
+  const { OpenCode } = await import(resolveWorktreePackage('@opencode/client'))
   root=privatePath(root);config=privatePath(config)
   const folder=privatePath(path.join(root,'pruning-build'))
   await mkdir(folder,{recursive:true})
-  const outfile=path.join(folder,'plugin.mjs')
-  const entryPoint=fileURLToPath(new URL('../../packages/opencode-plugins/src/opencode/codenomad/plugin.ts',import.meta.url))
-  const pluginBuildPath=fileURLToPath(new URL('../../packages/opencode-plugins/scripts/native-plugin-build.mjs',import.meta.url))
-  const buildSpecFile=path.join(folder,'bundle-spec.json')
-  await writeFile(buildSpecFile,JSON.stringify({
-    ...nativePluginBuild,
-    entryPoint,
-    outfile,
-    boundaryRoots:[repoRootReal,nodeModulesReal],
-    banner:'// CodeNomad plugin IDs: ["codenomad","codenomad.missions"]\nimport { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
-  }))
+  const pluginBuildPath = fileURLToPath(new URL('./pruning-build.mjs', import.meta.url))
   const group = process.platform !== 'win32'
   const isolatedBuildEnv = withoutFixtureProxy({ ...(buildEnv ?? fixtureSystemEnvironment()), ...bun.env })
-  const builder = spawnFixtureChild(bun.command, [pluginBuildPath, '--bundle-file', buildSpecFile], {
+  const builder = spawnBuilder(bun.command, [pluginBuildPath, folder], {
     cwd: root, env: isolatedBuildEnv, detached: group, gate: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   })
   const startedBy = new Date()
@@ -65,12 +49,9 @@ export async function preparePruning(root, config, buildEnv, { onBuilderSpawn } 
   ])
   if (buildCode === 124) await stopFixtureChild(builder, buildClosed, 1000, 2000, { group, startedBy })
   assert.equal(buildCode, 0, `Isolated pruning plugin build failed (${buildCode}): ${buildStderr}`)
-  const [{installPruningPresence},{awaitNativePlugin},{navigationWindowResultSchema}]=await Promise.all([
-    import('../../packages/opencode-plugins/src/opencode/pruning-installation.ts'),
-    import('../../packages/opencode-plugins/src/opencode/plugin-activation.ts'),
-    import('../../packages/opencode-plugins/src/opencode/session-pruning/navigation-contract.ts'),
-  ])
-  const bundle=await readFile(outfile)
+  const { installPruningPresence, awaitNativePlugin, navigationWindowResultSchema } =
+    await import(pathToFileURL(path.join(folder, 'runtime.mjs')).href)
+  const bundle=await readFile(path.join(folder,'plugin.mjs'))
   const presence=await installPruningPresence(bundle,{config,data:privatePath(path.join(root,'pruning-data'))})
   const proof={bundleSha256:createHash('sha256').update(bundle).digest('hex'),installedBeforeDaemon:true,activation:null,windows:[],closed:false}
   const save=()=>writeFile(path.join(root,'pruning-proof.json'),JSON.stringify(proof,null,2)+'\n')

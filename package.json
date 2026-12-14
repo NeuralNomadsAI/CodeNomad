@@ -54,6 +54,7 @@
     "google-auth-library": "^10.5.0"
   },
   "devDependencies": {
+    "ajv": "^8.20.0",
     "baseline-browser-mapping": "^2.11.35",
     "marked": "^12.0.2",
     "node-forge": "^1.4.4",

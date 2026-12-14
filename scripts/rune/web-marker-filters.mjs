@@ -37,6 +37,7 @@ export async function markerFilters(page, messages, url, project, {touch, pages,
     assert(response.ok,`The private fixture can save transcript visibility (status ${response.status})`)
   }
   const before=page.viewportSize()
+  const right=touch&&await rail.evaluate(node=>node.getBoundingClientRect().right)
   const closed=[]
   if(touch){
     await page.setViewportSize({width:390,height:844})
@@ -50,6 +51,12 @@ export async function markerFilters(page, messages, url, project, {touch, pages,
       }
     }
   }
+  const refreshed=async()=>{
+    const response=await page.waitForResponse(res=>res.ok()&&res.url().endsWith('/session-history/window'))
+    assert.deepEqual(response.request().postDataJSON(),{sessionID:'ses_existing',target:{kind:'latest'}})
+    assert.equal((await response.json()).status,'window')
+  }
+  let filtersChecked=false
   try{
     await rail.waitFor()
     await top()
@@ -61,27 +68,36 @@ export async function markerFilters(page, messages, url, project, {touch, pages,
     await shown.waitFor()
     // App focus is on the canvas; walk real Tab stops to the visibility button.
     const focusedLabel=()=>page.evaluate(()=>{
-      const key=document.querySelector('canvas')?.getAttribute('aria-activedescendant')
+      const key=document.activeElement?.getAttribute('aria-activedescendant')
       return key?document.getElementById(key)?.getAttribute('aria-label'):null
     })
-    for(let n=0;n<12&&await focusedLabel()!==name('hide');n++)await page.keyboard.press('Tab')
+    for(let n=0;n<12&&await focusedLabel()!==name('hide');n++){
+      await page.keyboard.press('Tab')
+      await page.evaluate(()=>new Promise(requestAnimationFrame))
+    }
     assert.equal(await focusedLabel(),name('hide'))
-    const saved=page.waitForResponse(res=>res.ok()&&res.url().endsWith('/api/storage/config/ui')&&res.request().method()==='PATCH')
-    await page.keyboard.press('Enter')
-    await saved
+    await Promise.all([
+      refreshed(),
+      page.waitForResponse(res=>res.ok()&&res.url().endsWith('/api/storage/config/ui?conditional=atomic-v1')&&res.request().method()==='PATCH'),
+      page.keyboard.press('Enter'),
+    ])
     await popup.getByRole('button',{name:name('show'),exact:true}).waitFor()
     await page.keyboard.press('Escape')
     await popup.waitFor({state:'detached'})
     await reason.first().waitFor({state:'detached'})
-    assert.equal(pages(),count,'Keyboard filters must not page the transcript')
-    await update(true,false)
+    assert.equal(pages(),count+1,'Keyboard filters must refresh the current window without paging')
+    await Promise.all([refreshed(),update(true,false)])
     await reason.first().waitFor()
     if(!touch){
       const tab=page.getByRole('tab',{name:path.basename(project),exact:true})
       await press(button(messages['instanceTabs.new.ariaLabel']))
       const blank=page.getByRole('tab',{name:messages['newTab.title'],exact:true})
       await blank.and(page.locator('[aria-selected="true"]')).waitFor()
-      await update(false)
+      const [updated]=await Promise.all([
+        page.waitForResponse(res=>res.ok()&&res.url().endsWith('/api/storage/config/ui?authoritative=1')&&res.request().method()==='GET'),
+        update(false),
+      ])
+      assert.equal((await updated.json()).settings.showThinkingBlocks,false)
       await press(tab)
       await tab.and(page.locator('[aria-selected="true"]')).waitFor()
       await rail.waitFor()
@@ -94,15 +110,23 @@ export async function markerFilters(page, messages, url, project, {touch, pages,
       await system.waitFor({state:'detached'})
       assert.equal(await reason.count(),0,'The existing tab must reflect filters saved while it was inactive')
     }
+    filtersChecked=true
   }finally{
-    await update(true)
+    if(!touch)await Promise.all([filtersChecked&&refreshed(),update(true)])
+    else if(!filtersChecked)await update(true,false)
     if(touch){
+      // Touch panels remember their state per orientation.
+      for(const toggle of closed){
+        await press(toggle)
+        await toggle.and(page.locator('[aria-expanded="true"]')).waitFor()
+      }
       await page.setViewportSize(before)
-      await page.waitForFunction(({width,height})=>{
+      // The canvas can resize before the mirror publishes the new text bounds.
+      await page.waitForFunction(({width,height,right})=>{
         const canvas=document.querySelector('canvas')?.getBoundingClientRect()
-        return canvas&&Math.abs(canvas.width-width)<=1&&Math.abs(canvas.height-height)<=1
-      },before)
-      for(const toggle of closed)await press(toggle)
+        const nav=document.querySelector('[data-rune-a11y] nav')?.getBoundingClientRect()
+        return canvas&&nav&&Math.abs(canvas.width-width)<=1&&Math.abs(canvas.height-height)<=1&&Math.abs(nav.right-right)<=2
+      },{...before,right})
     }
   }
 }

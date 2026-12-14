@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { closeSync, openSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
@@ -115,7 +116,8 @@ async function createFakeSource(root, { includePublic = true, includeProvider = 
     const publicDir = path.join(fromDir, "public")
     await mkdir(path.join(publicDir, "snippets"), { recursive: true })
     await writeFile(path.join(publicDir, "index.html"), "<!doctype html><title>CodeNomad</title>\n")
-    await writeFile(path.join(publicDir, "boot.js"), "console.log('boot')\n")
+    await writeFile(path.join(publicDir, "boot.js"), "import './app.js'\n")
+    await writeFile(path.join(publicDir, "app.js"), "export default function init() {}\n")
     await writeFile(path.join(publicDir, "app_bg.wasm"), Buffer.from([0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0]))
     await writeFile(path.join(publicDir, "app.d.ts"), "export default function init(): Promise<void>;\n")
     await writeFile(path.join(publicDir, "app.d.ts.br"), Buffer.from([0x1b, 0x00, 0x01]))
@@ -194,9 +196,9 @@ test("stages deterministic payload.zip with root layout, POSIX paths and reprodu
     const bytesB = await readFile(outB)
     const bytesC = await readFile(outC)
     assert.equal(bytesA.equals(bytesB), true, "identical inputs and epoch must produce reproducible payload.zip")
-    assert.equal(bytesA.equals(bytesC), false, "different release epochs must update ZIP mtimes for ETag freshness")
+    assert.equal(bytesA.equals(bytesC), false, "different release epochs must update ZIP mtimes")
     assert.equal(resA.payloadBytes, bytesA.length)
-    assert.equal(resB.publicFilesCount, 5) // app.d.ts and app.d.ts.br are omitted automatically
+    assert.equal(resB.publicFilesCount, 6) // app.d.ts and app.d.ts.br are omitted automatically
     assert.deepEqual(encodeDosDateTime(undefined), { dosTime: 0x0000, dosDate: 0x0021 })
     assert.throws(() => encodeDosDateTime("1e9"), /Invalid sourceDateEpoch/)
     assert.throws(() => encodeDosDateTime("99999999999999"), /out of DOS range|Invalid sourceDateEpoch/)
@@ -211,6 +213,7 @@ test("stages deterministic payload.zip with root layout, POSIX paths and reprodu
         "codenomad-rune.exe",
         "plugins/codenomad/plugin.mjs",
         "plugins/missions/provider.mjs",
+        "public/app.js",
         "public/app_bg.wasm",
         "public/boot.js",
         "public/bundle-manifest.json",
@@ -263,15 +266,27 @@ test("stages a Brotli-only Rune module and refuses a missing or incomplete one",
     const compressed = brotliCompressSync(raw)
     await rm(path.join(publicDir, "app_bg.wasm"))
     const manifestFile = path.join(publicDir, "bundle-manifest.json")
+    const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex")
+    const glue = await readFile(path.join(publicDir, "snippets", "glue.js"))
+    const declaration = await readFile(path.join(publicDir, "app.d.ts"))
     const manifest = JSON.stringify({
       wasmStorage: "brotli",
-      files: [{ file: "app_bg.wasm", raw: raw.length, brotli: compressed.length }],
+      files: [
+        { file: "app_bg.wasm", raw: raw.length, brotli: compressed.length, sha256: sha256(raw) },
+        { file: "app.d.ts", raw: declaration.length, sha256: sha256(declaration) },
+        { file: "snippets/glue.js", raw: glue.length, sha256: sha256(glue) },
+      ],
+      compressed: [{ file: "app_bg.wasm.br", encoding: "br", for: "app_bg.wasm", bytes: compressed.length, sha256: sha256(compressed) }],
     })
     await writeFile(manifestFile, manifest)
     const stage = (dir) => packageWindowsInstaller({ fromDir, stageOnly: true, stageDir: path.join(root, dir) })
     await assert.rejects(() => stage("missing"), /app_bg\.wasm\.br/)
     await writeFile(file, compressed.subarray(0, -1))
     await assert.rejects(() => stage("truncated"), /Invalid Brotli WASM/)
+    const corrupted = Buffer.from(compressed)
+    corrupted[0] ^= 1
+    await writeFile(file, corrupted)
+    await assert.rejects(() => stage("corrupted"), /Invalid Brotli WASM/)
     await writeFile(file, compressed)
     await writeFile(manifestFile, manifest + " ".repeat(64 * 1024))
     await assert.rejects(() => stage("oversized"), /Invalid Brotli WASM/)
@@ -279,6 +294,11 @@ test("stages a Brotli-only Rune module and refuses a missing or incomplete one",
     await stage("complete")
     assert.deepEqual(await readFile(path.join(root, "complete", "public", "app_bg.wasm.br")), compressed)
     await assert.rejects(readFile(path.join(root, "complete", "public", "app_bg.wasm")), { code: "ENOENT" })
+    await writeFile(path.join(publicDir, "snippets", "glue.js"), Buffer.alloc(glue.length))
+    await assert.rejects(() => stage("corrupted-snippet"), /Invalid raw.*snippets\/glue\.js/)
+    await writeFile(path.join(publicDir, "snippets", "glue.js"), glue)
+    await rm(path.join(publicDir, "app.js"))
+    await assert.rejects(() => stage("missing-glue"), /app\.js/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { pruningPages } from "./native-pruning-checks.mjs"
 
 export async function testSessionNavigationNative({ client, location, locationOptions, template, ready }) {
   await ready({ client, location, locationOptions })
@@ -31,10 +32,9 @@ export async function testSessionNavigationNative({ client, location, locationOp
     assert(prior.messages.some(message => message.id === around.messages[0].id), "prior window retains the viewport anchor")
     const following = await rpc("window", { target: around.newer })
     assert(following.messages.some(message => message.id === around.messages.at(-1).id), "next window retains the viewport anchor")
-    let cursor, count = 0, indexedTool, indexedText
+    let count = 0, indexedTool, indexedText
     const checkpoints = []
-    do {
-      const outline = await rpc("outline", cursor ? { cursor } : {})
+    for await (const outline of pruningPages(rpc, "outline")) {
       assert.equal(outline.status, "outline")
       assert.equal(outline.entries.length, Math.min(16384, native.messages.length - count), "structural index does not wait for excerpt pagination")
       assert(outline.entries.every(entry => !("preview" in entry)))
@@ -42,8 +42,7 @@ export async function testSessionNavigationNative({ client, location, locationOp
       indexedText ??= outline.entries.find(entry => entry.id === id(7))
       checkpoints.push(...outline.checkpoints.map(({ changed, ...checkpoint }) => checkpoint))
       count += outline.entries.length
-      cursor = outline.cursor
-    } while (cursor)
+    }
     assert.equal(count, native.messages.length)
     assert.equal(indexedTool?.toolName, nativeTool.name, "outline reads the representative name from native tool storage")
     assert.equal(indexedText?.type, "assistant", "the fixture's template is a native assistant step")

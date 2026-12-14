@@ -6,8 +6,8 @@ import {checkLifecycle,lifecycleFixture} from './web-mission-lifecycle.mjs'
 
 const digest=rows=>createHash('sha256').update(`[${rows.join(',')}]`,'utf16le').digest('base64url')
 const summary=(id,title,revision)=>JSON.stringify({
-  id,title,objective:`Objectif ${title} 🦀`,status:'active',coordinatorSessionId:'ses_existing',
-  actorCount:1,updatedAt:revision,revision,
+  id,title,objective:`Objectif ${title} 🦀`,status:id.startsWith('row-')?'completed':'active',coordinatorSessionId:'ses_existing',
+  actorCount:1,taskCount:id==='gamma'?52:0,updatedAt:revision,revision,
 })
 const initial=[summary('alpha','Alpha 🦀',1),...Array.from({length:49},(_,i)=>summary(`row-${i}`,`Suite ${i}`,1)),summary('beta','Bêta',1)]
 const revised=[summary('alpha','Alpha révisée 🦀',2),...initial.slice(1,50),summary('gamma','Gamma',2)]
@@ -17,24 +17,46 @@ const cleanup=JSON.stringify({
 })
 const tasks=Array.from({length:52},(_,order)=>({
   id:`tsk-${order}`,key:`task-${order}`,title:order===0?'Vérifier la fiche 🦀':order===50?'Tâche suivante':'Étape '+order,
+  ...(order===0?{actorSessionId:'ses_actor'}:{}),
   status:order===50?'needs-input':'ready',blockedBy:order===50?['task-0']:[],role:'specialist',
   order,createdAt:1,updatedAt:1,dependents:order===0?1:0,reportCount:0,outstandingExecution:false,
 }))
 const taskOrder=digest(tasks.map(task=>JSON.stringify(task.key)))
+const taskMarks=tasks.map(({id,key,status,updatedAt,actorSessionId})=>JSON.stringify({id,key,status,updatedAt,actorSessionId}))
 const attention={counts:{notifications:0,blocked:1,failed:0,recovery:0},omitted:1,sequence:digest(['"task-50"'])}
 const taskPage=(offset,end)=>({order:taskOrder,offset,end,total:tasks.length,counts:{ready:51,'needs-input':1},reports:0,attention})
 const descriptor={digest:digest([]),characters:2,total:0,array:true}
 
-export function missionsFixture({page,messages,artifact,project}){
+export function missionsFixture({page,messages,artifact,project,getMeta}){
   let summaries=initial, corrupt=false, held, gammaRevision=6
   const reads=[]
   const lifecycle=lifecycleFixture()
-  function release(){held?.release()}
+  async function hold(source,offset,trigger){
+    const gate=Promise.withResolvers(), arrived=Promise.withResolvers(), delivered=Promise.withResolvers()
+    held={source,offset,gate,arrived,delivered}
+    await trigger()
+    const timer=setTimeout(()=>arrived.reject(new Error(`Missing ${source} window at ${offset}`)),20000)
+    try{await arrived.promise}finally{clearTimeout(timer)}
+  }
+  function release(){
+    const pending=held
+    held=null
+    pending?.gate.resolve()
+    return pending?.delivered.promise
+  }
+  async function respond(route,source,offset,json){
+    const pending=held?.source===source&&held.offset===offset?held:null
+    if(pending){pending.arrived.resolve();await pending.gate.promise}
+    try{await route.fulfill({json})}
+    catch(error){if(!pending)throw error} // The panel can abort a held fetch upon hiding.
+    finally{pending?.delivered.resolve()}
+  }
   async function route(route,path){
     if(path==='/api/meta'){
-      const response=await route.fetch({maxRedirects:0})
+      const response=await getMeta()
+      assert.equal(response.status,200)
       const meta=await response.json()
-      await route.fulfill({response,json:{...meta,capabilities:[...new Set([...(meta.capabilities??[]),'missions'])]}})
+      await route.fulfill({json:{...meta,capabilities:[...new Set([...(meta.capabilities??[]),'missions'])]}})
       return true
     }
     if(path.endsWith('/missions/gamma/control')){
@@ -82,16 +104,16 @@ export function missionsFixture({page,messages,artifact,project}){
       // The first task response races a revision advance; the next header must join that revision.
       if(task?.offset===0&&gammaRevision===6)gammaRevision++
       const text=JSON.stringify(row)
-      await route.fulfill({json:{available:true,version:1,projectID:'fixture-project',source:request.source,missionID,revision:gammaRevision,
+      await respond(route,request.source,offset,{available:true,version:1,projectID:'fixture-project',source:request.source,missionID,revision:gammaRevision,
         ...(request.header?{header:true}:live?{phase:'observed',observedAt:Date.now()}:{}),
         discardedEvents:0,controlUnavailable:false,notificationUnavailable:false,cleanupUnavailable:false,
         page:{digest:digest([text]),total:1,pieces:[{index:0,offset:0,characters:text.length,text}]},
-      }})
+      })
       return true
     }
     const {source,window:{offset,order}}=request
     reads.push({path,source,offset,order})
-    const rows=source==='summaries'?summaries:[cleanup]
+    const rows=source==='summaries'?summaries:source==='task-marks'?taskMarks:[cleanup]
     const actualOrder=digest(rows)
     if(order&&order!==actualOrder){
       await route.fulfill({status:200,json:{available:false,reason:'changed'}})
@@ -100,25 +122,26 @@ export function missionsFixture({page,messages,artifact,project}){
     const selected=rows.slice(offset,offset+50), hash=digest(selected)
     const json={available:true,version:1,projectID:'fixture-project',source,discardedEvents:0,
       controlUnavailable:false,notificationUnavailable:false,cleanupUnavailable:false,
+      ...(source==='task-marks'?{missionID:'gamma',revision:gammaRevision,taskMarksThrough:1}:{}),
       ...(request.initial?{finishHighWater:0}:{}),
       window:{order:actualOrder,offset,end:offset+selected.length,total:rows.length},
       page:{digest:source==='summaries'&&corrupt?digest([]):hash,total:selected.length,
         pieces:selected.map((text,index)=>({index,offset:0,characters:text.length,text})),
       },
     }
-    const pending=source==='summaries'?held:null
-    if(pending){pending.arrive();await pending.gate}
-    try{await route.fulfill({json})}
-    catch(error){if(!pending)throw error} // The panel can abort a held fetch upon hiding.
-    finally{pending?.settled()}
+    await respond(route,source,offset,json)
     return true
   }
   async function check(press){
     assert.equal(await page.evaluate(()=>globalThis.crypto.subtle),undefined)
     const tab=key=>messages[`instanceShell.rightPanel.tabs.${key}`]
-    const more=messages['missionsPanel.pages.more'], retry=messages['missionsPanel.reader.retry']
+    const retry=messages['missionsPanel.reader.retry']
     const refresh=messages['missions.control.refresh'], search=messages['missionsPanel.picker.search']
-    const row=name=>page.getByRole('listitem',{name,exact:true})
+    const tree=page.getByRole('tree',{name:messages['missions.control.mapLabel'],exact:true})
+    const row=name=>tree.getByRole('treeitem',{name,exact:true})
+    // The pending cleanup has its own Retry.
+    const cleanup=JSON.stringify(messages['missions.progress.cleanupHistory'])
+    const retryDirectory=page.getByRole('button',{name:retry,exact:true,disabled:false}).and(page.locator(`:not([aria-label=${cleanup}] *)`))
     const filter=async value=>{
       const input=page.locator('textarea:focus,input:focus')
       for(let i=0;i<72;i++){
@@ -133,79 +156,103 @@ export function missionsFixture({page,messages,artifact,project}){
     if(await toggle.getAttribute('aria-expanded')!=='true')await press(right)
     await page.getByRole('tab',{name:tab('missions'),exact:true}).waitFor()
     assert.equal(reads.length,0,'Status must not request Mission directory pages')
-    await press(tab('missions'),'tab')
+    await hold('summaries',50,()=>press(tab('missions'),'tab'))
     await row('Alpha 🦀').waitFor()
     await filter('Gamma')
     await row('Alpha 🦀').waitFor({state:'detached'})
     await page.waitForFunction(({search,help})=>{
-      const id=document.querySelector('canvas[aria-activedescendant]')?.getAttribute('aria-activedescendant')
-      const field=id&&document.getElementById(id)
+      const id=document.activeElement?.getAttribute('aria-activedescendant')
+      const field=id?document.getElementById(id):document.activeElement
       return field?.getAttribute('aria-label')===search&&field.getAttribute('aria-description')===help
     },{search,help:messages['missionsPanel.pages.searchLoaded']})
     assert.equal(await page.getByText(messages['missionsPanel.picker.noMatch'],{exact:true}).count(),0)
     await page.getByText('Nettoyage vérifié',{exact:true}).waitFor()
     await page.getByText(messages['missions.cleanup.documentPending'],{exact:true}).waitFor()
-    await press(more)
+    await release()
     await page.getByText(messages['missionsPanel.picker.noMatch'],{exact:true}).waitFor()
     await filter('Bêta')
     await row('Bêta').waitFor()
     assert(!reads.some(read=>read.source==='mission'||read.source==='tasks'),'Directory discovery does not prefetch maps')
-    await press('Bêta','listitem')
+    await press('Bêta','treeitem')
 
     // A bad digest never overwrites the retained rows. Retry reads the same first window.
     summaries=revised
     corrupt=true
     await press(refresh)
-    await page.getByRole('button',{name:retry,exact:true}).waitFor()
+    await retryDirectory.waitFor()
     await row('Bêta').waitFor()
     corrupt=false
-    await press(retry)
-    await page.getByRole('button',{name:more,exact:true}).waitFor()
+    // Advance the directory between the two automatic windows.
+    await hold('summaries',0,()=>press(retry,'button',retryDirectory))
     await row('Bêta').waitFor()
     summaries=[...revised.slice(0,50),summary('gamma','Gamma',3)]
-    await press(more)
-    await page.getByRole('button',{name:retry,exact:true}).waitFor()
-    assert.equal(reads.filter(r=>r.source==='summaries').at(-1).offset,50)
-    await press(retry)
-    await page.getByRole('button',{name:more,exact:true}).waitFor()
-    assert.deepEqual(reads.filter(r=>r.source==='summaries').at(-1),{
-      path:reads[0].path,source:'summaries',offset:0,order:undefined,
+    const changed=page.waitForResponse(response=>{
+      if(!response.url().endsWith('/missions/panel-page'))return false
+      const request=response.request().postDataJSON()
+      return request.source==='summaries'&&request.window.order===digest(revised)
     })
+    await release()
+    const reply=await changed
+    assert.equal((await reply.json()).reason,'changed')
     await row('Bêta').waitFor()
-    await press(more)
     await row('Bêta').waitFor({state:'detached'})
+    assert.deepEqual(reads.filter(r=>r.source==='summaries').slice(-3).map(r=>[r.offset,r.order]),[
+      [50,digest(revised)],[0,undefined],[50,digest(summaries)],
+    ])
     await filter('Gamma')
     await row('Gamma').waitFor()
-    await press('Gamma','listitem')
-    await page.getByRole('heading',{name:'Fiche gamma',exact:true}).waitFor()
-    await assertActorActivity(page,messages)
-    assert.equal(await page.getByRole('heading',{name:'Fiche beta',exact:true}).count(),0)
-    await row('Vérifier la fiche 🦀').waitFor()
+    await hold('tasks',50,()=>press('Gamma','treeitem'))
+    await tree.getByRole('treeitem',{name:'Gamma',exact:true,selected:true}).waitFor()
+    const expand=messages['missionsPanel.row.expanderAriaLabel'].replace('{action}',messages['missionsPanel.row.expand']).replace('{title}','Gamma')
+    const disclosure=tree.getByRole('button',{name:expand,exact:true,expanded:false}).or(
+      tree.getByRole('button',{name:messages['sessionList.expand.withChildActivity'].replace('{action}',expand)
+        .replace('{activity}',messages['missionsPanel.row.childActivity.input']),exact:true,expanded:false}))
+    await press(expand,'button',disclosure)
+    await press(messages['missionsPanel.overview'])
+    const overview=page.getByRole('region',{name:messages['missions.control.overview'],exact:true})
+      .filter({has:page.getByRole('heading',{name:messages['missions.control.overview'],exact:true})})
+    await overview.getByRole('button',{name:/^Fiche gamma · /}).waitFor()
+    assert.equal(await overview.getByRole('button',{name:/^Fiche beta · /}).count(),0)
+    await press(messages['missions.control.reader.close'])
+    await assertActorActivity(page,row(tasks[0].title),messages)
     assert.equal(reads.filter(read=>read.source==='mission'&&read.missionID==='gamma').length,2)
-    assert.equal(await row('Étape 51').count(),0,'The far task is outside the virtual viewport')
-    const box=await row('Vérifier la fiche 🦀').boundingBox()
-    await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
-    const scrollTail=async()=>{
-      for(let step=0;step<12&&await row('Étape 51').count()===0;step++){
+    const pinned=row('Étape 51'), next=row('Tâche suivante')
+    // The tree spans all tasks. The browser also clips rows to the scrollport below the toolbar.
+    const visibility=target=>target.evaluateAll(nodes=>new Promise(resolve=>{
+      if(!nodes.length)return resolve([])
+      const observer=new IntersectionObserver(entries=>{
+        observer.disconnect()
+        resolve(entries.map(({target,boundingClientRect:{width,height},intersectionRatio})=>
+          target.isConnected&&width>0&&height>0?intersectionRatio:null))
+      })
+      for(const node of nodes)observer.observe(node)
+    }))
+    await pinned.waitFor({state:'attached'})
+    assert.deepEqual(await visibility(pinned),[0],'The pinned task must start wholly outside the scrollport')
+    const box=await row(tasks[0].title).boundingBox()
+    const scrollTail=async(target,expected)=>{
+      await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
+      for(let step=0;step<12;step++){
+        const ratios=await visibility(target)
+        if(ratios.length===expected&&ratios.every(ratio=>ratio===1))return
         await page.mouse.wheel(0,700)
-        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+        // The scroll-only accessibility mirror commits after the 150 ms settling interval.
+        await page.waitForTimeout(200)
       }
-      await row('Étape 51').waitFor()
+      assert.deepEqual(await visibility(target),Array(expected).fill(1),'Scrolling must fully reveal the requested tasks')
     }
-    await scrollTail()
-    assert.equal(await row('Tâche suivante').count(),0)
-    const detail=page.getByRole('region',{name:messages['missions.control.overview'],exact:true})
+    await scrollTail(pinned,1)
+    assert.equal(await next.count(),0)
+    const detail=tree.getByRole('region',{name:messages['missions.control.overview'],exact:true})
     const attentionLabel=messages['missionsPanel.tasks.attention.one'].replace('{count}','1')
     const attentionAction=detail.getByRole('button',{name:attentionLabel,exact:true})
     await attentionAction.waitFor()
-    const moreTasks=detail.getByRole('button',{name:more,exact:true})
-    const numbered=page.waitForResponse(response=>response.url().endsWith('/missions/panel-page')&&response.request().postDataJSON()?.task?.offset===50)
-    await moreTasks.dispatchEvent('click')
-    await numbered
-    await scrollTail()
-    await row('Tâche suivante').waitFor()
+    await release()
+    await next.waitFor({state:'attached'})
+    await scrollTail(pinned.or(next),2)
     await attentionAction.waitFor({state:'detached'})
-    assert.equal(await row('Étape 51').count(),1,'A pinned task is reconciled into its numbered window')
+    assert.equal(await next.count(),1,'The next task appears once on the numbered page')
+    assert.equal(await pinned.count(),1,'A pinned task is reconciled into its numbered window')
     await checkLifecycle(page,messages,lifecycle.calls)
     await page.waitForFunction(folder=>{
       const raw=sessionStorage.getItem('codenomad.rune.alpha.client-state.v1')
@@ -214,26 +261,19 @@ export function missionsFixture({page,messages,artifact,project}){
     },project)
 
     // Deliver a superseded response after the switch; it must not publish on return.
-    let arrive,unblock,settled
-    const arrived=new Promise(resolve=>{arrive=resolve})
-    const gate=new Promise(resolve=>{unblock=resolve})
-    const delivered=new Promise(resolve=>{settled=resolve})
     summaries=[summary('stale','Résultat périmé',4)]
-    held={arrive,gate,release:unblock,settled}
-    await press(refresh)
-    await arrived
+    await hold('summaries',0,()=>press(refresh))
     await press(tab('status'),'tab')
     await row('Gamma').waitFor({state:'detached'})
     summaries=[summary('alpha','Alpha à jour 🦀',5),...revised.slice(1)]
-    release()
-    await delivered
-    held=null
+    await release()
     await press(tab('missions'),'tab')
     await row('Gamma').waitFor()
     await filter('Alpha')
     await row('Alpha à jour 🦀').waitFor()
-    await row('Gamma').waitFor()
+    await row('Gamma').waitFor({state:'detached'})
     await filter('')
+    await row('Gamma').waitFor()
     assert.equal(await row('Résultat périmé').count(),0)
     await writeFile(`${artifact}.aria.yml`,await page.locator('body').ariaSnapshot())
     await page.screenshot({path:`${artifact}.png`})

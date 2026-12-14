@@ -1,5 +1,6 @@
 // Assemble, verify and zip the Windows installer payload (`payload.zip`) for `codenomad-rune-setup`.
 import { spawnSync } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -7,10 +8,11 @@ import { randomUUID } from "node:crypto"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib"
+import { assertServerPayload, REQUIRED_PLUGIN_FEATURES } from "./package-payload.mjs"
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url))
 export const REQUIRED_EXECUTABLES = ["codenomad-rune.exe", "codenomad-rs.exe"]
-export const REQUIRED_PLUGIN_FEATURES = ["codenomad"]
+export { REQUIRED_PLUGIN_FEATURES }
 const OPTIONAL_PLUGIN_FILES = new Map([["missions", new Set(["provider.mjs"])]])
 const FORBIDDEN_CRT_IMPORT = /^(vcruntime140|msvcp140|ucrtbased|vccorlib140|concrt140|msvcr1[0-4]0)/i
 const FORBIDDEN_EXTENSIONS = new Set([
@@ -257,7 +259,6 @@ async function stagePlugins(pluginsDir, destPluginsDir) {
     const optionalSet = OPTIONAL_PLUGIN_FILES.get(feature) ?? new Set()
     const destFeatureDir = path.join(destPluginsDir, feature)
     await mkdir(destFeatureDir, { recursive: true })
-    let sawPlugin = false
     for (const entry of files) {
       if (entry.isSymbolicLink()) {
         throw new Error(`Symlink not allowed in plugins/${feature}: ${entry.name}`)
@@ -272,10 +273,6 @@ async function stagePlugins(pluginsDir, destPluginsDir) {
       await assertRegularNonEmptyFile(srcFile, `plugins/${feature}/${entry.name}`)
       await copyFile(srcFile, path.join(destFeatureDir, entry.name))
       staged.push(`plugins/${feature}/${entry.name}`)
-      if (entry.name === "plugin.mjs") sawPlugin = true
-    }
-    if (required && !sawPlugin) {
-      throw new Error(`Missing required plugin payload: plugins/${feature}/plugin.mjs`)
     }
   }
   return staged
@@ -388,38 +385,10 @@ export async function stageInstallerPayload(options) {
   let publicFilesCount = 0
   if (publicDir) {
     await assertPlainDirectory(publicDir, "public")
-    await assertRegularNonEmptyFile(path.join(publicDir, "index.html"), "public/index.html")
-    const manifestPath = path.join(publicDir, "bundle-manifest.json")
-    const hasManifest = await lstat(manifestPath).then((s) => s.isFile(), () => false)
-    const manifestBytes = hasManifest ? await readFile(manifestPath) : null
-    const manifest = manifestBytes ? JSON.parse(manifestBytes.toString("utf8")) : null
-    if (manifest?.testSupport === true) {
-      throw new Error("Refusing to package a test-support Rune web bundle in public/")
-    }
-    const hasBoot = await lstat(path.join(publicDir, "boot.js")).then(() => true, () => false)
-    const hasWasm = await lstat(path.join(publicDir, "app_bg.wasm")).then(() => true, () => false)
-    const packed = manifest?.wasmStorage === "brotli"
-    if (hasBoot !== (hasWasm || packed)) {
-      throw new Error("Incomplete Rune web bundle in public/: boot.js and the WASM module must both be present")
-    }
-    if (hasBoot) {
-      await assertRegularNonEmptyFile(path.join(publicDir, "boot.js"), "public/boot.js")
-      const wasm = packed ? "app_bg.wasm.br" : "app_bg.wasm"
-      const file = path.join(publicDir, wasm)
-      await assertRegularNonEmptyFile(file, `public/${wasm}`)
-      if (packed) {
-        const entry = manifest.files?.find((row) => row.file === "app_bg.wasm")
-        const { size } = await lstat(file)
-        if (manifestBytes.length > 64 * 1024 || hasWasm || entry?.brotli !== size ||
-            !Number.isSafeInteger(entry.raw) || entry.raw <= size) {
-          throw new Error("Invalid Brotli WASM representation in public/")
-        }
-      }
-    }
     publicFilesCount = await copyPublicTree(publicDir, path.join(stageDir, "public"))
   }
-
   const files = await collectFilesSorted(stageDir)
+  assertServerPayload(stageDir, files, Boolean(publicDir))
   return { stageDir, files, plugins: stagedPlugins, publicFilesCount, peImports }
 }
 
@@ -455,13 +424,16 @@ export function encodeDosDateTime(epochSeconds) {
   return { dosTime, dosDate }
 }
 
+export async function createDeterministicZip(stageDir, { sourceDateEpoch } = {}) {
+  return encodePayloadZip(stageDir, await collectFilesSorted(stageDir), sourceDateEpoch)
+}
+
 /**
  * Builds a deterministic, streaming-safe ZIP buffer (exact sizes + CRC32 in every local header,
  * UTC DOS timestamp from sourceDateEpoch or 1980-01-01, sorted POSIX paths) compatible with
  * Windows `tar.exe -xf -`.
  */
-export async function createDeterministicZip(stageDir, { sourceDateEpoch } = {}) {
-  const files = (await collectFilesSorted(stageDir)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+export function encodePayloadZip(stageDir, files, sourceDateEpoch) {
   if (files.length === 0) throw new Error("Cannot create payload.zip from an empty staging directory")
   if (files.length >= 0xffff) throw new Error("ZIP64 entry count not supported")
   const { dosTime, dosDate } = encodeDosDateTime(sourceDateEpoch)
@@ -471,13 +443,13 @@ export async function createDeterministicZip(stageDir, { sourceDateEpoch } = {})
   const seenLower = new Set()
   let offset = 0
 
-  for (const rel of files) {
+  for (const rel of files.toSorted()) {
     validateZipEntryName(rel)
     const lower = rel.toLowerCase()
     if (seenLower.has(lower)) throw new Error(`Case-colliding ZIP entry path: ${rel}`)
     seenLower.add(lower)
     const nameBuf = Buffer.from(rel, "utf8")
-    const raw = await readFile(path.join(stageDir, rel))
+    const raw = readFileSync(path.join(stageDir, rel))
     if (raw.length > 0xffffffff) throw new Error(`File exceeds 4 GiB ZIP limit: ${rel}`)
     const checksum = crc32(raw) >>> 0
     const deflated = deflateRawSync(raw, { level: 9 })
@@ -774,7 +746,7 @@ export async function packageWindowsInstaller(opts) {
       cleanStage: ownedTemp ? true : Boolean(opts.cleanStage),
       skipPeCheck: Boolean(opts.skipPeCheck),
     })
-    const zipBuffer = await createDeterministicZip(stageDir, { sourceDateEpoch })
+    const zipBuffer = encodePayloadZip(stageDir, staged.files, sourceDateEpoch)
     await atomicWriteFile(outZip, zipBuffer)
 
     let setupExe = null

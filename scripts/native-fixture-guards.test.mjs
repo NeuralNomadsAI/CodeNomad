@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { fixtureChildPid, fixturePaginationGuard, hardKillFixtureChild, spawnFixtureChild, stopFixtureChild, clearFixtureGitEnvironment } from "./native-fixture-guards.mjs"
+import { startMissionDaemon } from "./native-mission-probes.mjs"
 import { execFileSync, spawn } from "node:child_process"
-import { once } from "node:events"
+import { EventEmitter, once } from "node:events"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -229,15 +230,23 @@ test("hardKillFixtureChild terminates a stubborn owned child tree and confirms i
   }
 })
 
-test("Missions native fixtures stop their owned serve with bounded escalation", () => {
+test("native fixtures require the job supervisor on Windows and macOS", () => {
   const launcherSource = fs.readFileSync(new URL("native-fixture-job.mjs", import.meta.url), "utf8")
   assert.match(launcherSource, /required = process\.platform === "win32" \|\| process\.platform === "darwin"/,
     "native codenomad-fixture-job supervisor must be required on Windows and macOS")
-  for (const script of ["test-missions-v3-native.mjs", "test-mission-goal-restart-native.mjs"]) {
-    const source = fs.readFileSync(new URL(script, import.meta.url), "utf8")
-    assert.match(source, /await stopFixtureChild\(child, stopped\)/, script)
-    assert.doesNotMatch(source, /child\?\.kill\(\)/, `${script} must not await an unbounded close`)
-  }
+})
+
+test("Missions native fixtures stop their owned serve with bounded escalation", { timeout: 5_000 }, async () => {
+  const signals = []
+  const child = Object.assign(new EventEmitter(), {
+    exitCode: null, signalCode: null, stdout: new EventEmitter(), stderr: new EventEmitter(),
+    kill(signal = "SIGTERM") {
+      signals.push(signal)
+      if (signal === "SIGKILL") this.emit("close")
+    },
+  })
+  await assert.rejects(startMissionDaemon({ label: "probe", spawn: () => child, timeoutMs: 0 }), /probe failed/)
+  assert.deepEqual(signals, ["SIGTERM", "SIGKILL"])
 })
 
 test("native pagination rejects cycles instead of looping indefinitely", () => {

@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import {createAttestedFetch,maskSetCookieHeaders,parseCookiePairs,stripFixtureServerSecrets,substitutePlaceholderCookies,verifyLoopbackListenerOwner,verifyPrivateFixtureServer} from '../native-fixture-http.mjs'
 import {launchOwnedChromium} from './web-chromium.mjs'
+import {openTypedProject} from './web-launcher.mjs'
 import {pendingBrowser} from './web-pending-open.mjs'
 import {fileWrapBrowser} from './web-file-wrap.mjs'
 import {mobileDrawersBrowser} from './web-mobile-drawers.mjs'
@@ -93,7 +94,27 @@ const recordCleanupError=(label,error)=>{
   cleanupError??=error
 }
 const results=[]
-const runMode=values['pending-open']?'pending-open':values['file-wrap']?'file-wrap':values['mobile-drawers']?'mobile-drawers':'restore'
+const runMode=['pending-open','file-wrap','mobile-drawers','keyboard-viewport','outline'].find(mode=>values[mode])??'restore'
+// Passive reads from the fixture document stay local. The reader and drawers use real file listings.
+const restoreRead=async(req,requested,policy)=>{
+  if(requested.href==='https://api.github.com/repos/NeuralNomadsAI/CodeNomad')
+    return {json:{stargazers_count:0},headers:{'Access-Control-Allow-Origin':url.origin}}
+  const p=requested.pathname,q=requested.searchParams,directory=values.project,location={directory}
+  if(requested.origin!==url.origin||!/^\/(?:api|workspaces)\//.test(p)||!(await req.allHeaders()).cookie)return
+  if(p==='/api/speech/capabilities'&&!q.size)return {json:{available:false,configured:false}}
+  for(const id of policy.workspaces){
+    const api=`/api/workspaces/${id}/`,native=`/workspaces/${id}/instance/api/`
+    if(p===api+'session-favorites'&&!q.size)return {json:{source:'fixture',revision:0,records:{}}}
+    if(!values['file-wrap']&&!values['mobile-drawers']&&p===api+'files'&&q.size===2&&q.get('directory')===directory&&q.get('path')==='.')return {json:[]}
+    if(p===api+'background-shells'&&q.size===1&&q.get('directory')===directory)return {json:{location,data:[]}}
+    if(p===native+'agent'&&q.size===1&&q.get('location[directory]')===directory)return {json:{location,data:[]}}
+    if(values['keyboard-viewport']&&p===native+'provider'&&q.size===1&&q.get('location[directory]')===directory)
+      return {json:{location,data:[{id:'fixture',name:'Fixture'}]}}
+    if(p===native+'session/active'&&q.size===1&&q.get('paginated')==='1')return {json:{data:{},paginated:true,nextCursor:null}}
+    if((p===native+'session/ses_existing/message'||p===native+'session/ses_another/message')&&
+      q.size===2&&q.get('order')==='desc'&&q.get('limit')==='12')return {json:{data:[],cursor:{}}}
+  }
+}
 const attestedFulfillWorkspaceCreation=async(route,policy)=>{
   const req=route.request()
   const headers={...(await req.allHeaders())}
@@ -141,8 +162,8 @@ try {
   })
   const browser=ownedBrowser.browser
   if(values['pending-open']){await pendingBrowser({values,m,out,profile,browser,ownedBrowser,storageState:browserStorageState,realCookieHeader,attestedFetch,writeOutput,appendOutput,recordCleanupError})}
-  else if(values['file-wrap']){await fileWrapBrowser({values,m,out,browser,storageState:browserStorageState,fulfillWorkspaceCreation:attestedFulfillWorkspaceCreation,writeOutput,recordCleanupError,url,root})}
-  else if(values['mobile-drawers']){await mobileDrawersBrowser({values,m,out,browser,storageState:browserStorageState,fulfillWorkspaceCreation:attestedFulfillWorkspaceCreation,writeOutput,recordCleanupError,url,root})}
+  else if(values['file-wrap']){await fileWrapBrowser({values,m,out,browser,storageState:browserStorageState,fulfillWorkspaceCreation:attestedFulfillWorkspaceCreation,restoreRead,writeOutput,recordCleanupError,url,root})}
+  else if(values['mobile-drawers']){await mobileDrawersBrowser({values,m,out,browser,storageState:browserStorageState,fulfillWorkspaceCreation:attestedFulfillWorkspaceCreation,restoreRead,writeOutput,recordCleanupError,url,root})}
   else {
 const KEY='codenomad.rune.alpha.client-state.v1',RELEASED='codenomad.rune.alpha.records-released'
 const PROOF='codenomad.fixture.rune.web-restore-proof.v1'
@@ -166,9 +187,12 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
     let context,page,forbidRelease=false,sequence=0,outlineGate,specError=null,capture=null,localProof=null
     try {
     if(values['keyboard-viewport'])await resetKeyboard()
-    context=await browser.newContext({viewport:{width:spec.width,height:spec.height},deviceScaleFactor:1,colorScheme:spec.colorScheme,isMobile:spec.touch,hasTouch:spec.touch,storageState:browserStorageState})
+    // Keep the launcher's folder controls on screen before entering the short landscape session.
+    const landscape=values['keyboard-viewport']&&spec.width>spec.height
+    const viewport=landscape?{width:spec.height,height:spec.width}:{width:spec.width,height:spec.height}
+    context=await browser.newContext({viewport,deviceScaleFactor:1,colorScheme:spec.colorScheme,isMobile:spec.touch,hasTouch:spec.touch,storageState:browserStorageState})
     page=await context.newPage();page.setDefaultTimeout(20000)
-    const policy=workspacePolicy({origin:url.origin,project:values.project,assets,keyboardActions:Boolean(values['keyboard-viewport'])}),workspaces=policy.workspaces
+    const policy=workspacePolicy({origin:url.origin,project:values.project,assets,typedFolder:true,keyboardActions:Boolean(values['keyboard-viewport'])}),workspaces=policy.workspaces
     const stamp=()=>++sequence
     await page.addInitScript(({key,released,proof})=>{
       globalThis.__runeRestoreQuota=false
@@ -252,10 +276,13 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
     })
     await context.route('**/*',async route=>{
       const req=route.request(),requested=new URL(req.url()),p=requested.pathname,method=req.method()
-      let allowed=await policy.request(req,{forbidRelease})
+      const json=await policy.synthetic(req)
+      const synthetic=json?{json}:method==='GET'&&req.frame?.().url()===url.href&&await restoreRead(req,requested,policy)
+      let allowed=synthetic||await policy.request(req,{forbidRelease})
       const entry={sequence:stamp(),method,path:p,status:allowed?'allowed':'refused',...(requested.searchParams.has('cursor')?{pagination:true}:{})}
       if(record.requests.length<4000)record.requests.push(entry);else allowed=false
       if(!allowed){record.forbidden.push(entry);return route.abort('blockedbyclient')}
+      if(synthetic)return route.fulfill(synthetic)
        if(method==='POST'&&p==='/api/workspaces'){
         try {
           Object.assign(entry,await attestedFulfillWorkspaceCreation(route,policy))
@@ -287,7 +314,7 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       if(await button(left).getAttribute('aria-expanded')!=='true')await press(button(left))
       await sessions.waitFor()
     }
-    const sessionRow=name=>sessions.getByRole('listitem',{name,exact:true})
+    const sessionRow=name=>sessions.getByRole('treeitem',{name,exact:true})
     const connect=async()=>{await press(button(m['folderSelection.servers.dialog.connect']))}
     const boot=async()=>{
       await page.waitForFunction(()=>['ready','failed'].includes(globalThis.__codenomadRuneBoot?.state),undefined,{timeout:60000})
@@ -315,7 +342,10 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
     }
     const type=async(label,text)=>{const input=await field(label);await input.fill(text);assert.equal(await input.inputValue(),text)}
     const reading=async(session,draft)=>{
-      await mirror().getByRole('heading',{name:session==='ses_another'?'Another session':'Existing history',exact:true}).waitFor()
+      const name=session==='ses_another'?'Another session':'Existing history'
+      // Wide layouts expose the current session in the sidebar instead of the header.
+      const heading=mirror().getByRole('heading',{name,exact:true})
+      await heading.or(sessionRow(name).and(page.locator('[aria-selected=true]'))).first().waitFor()
       for(const deadline=Date.now()+15000;!record.history.some(row=>row.sessionID===session&&row.status==='window');){
         assert(Date.now()<deadline,'Restoration must read authoritative history')
         await page.waitForTimeout(20)
@@ -327,10 +357,17 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       },{existing:session==='ses_existing',keyboard:Boolean(values['keyboard-viewport'])})
       if(draft!==undefined)assert.equal(await (await field(m['rune.prompt'])).inputValue(),draft,'Occurrence draft must match exactly')
     }
-    const tab=async index=>{await press(mirror().getByRole('tab',{name:path.basename(values.project),exact:true}).nth(index))}
+    const strip=mirror().getByRole('tablist',{name:m['instanceShell.rightPanel.customize.tabs'],exact:true})
+    const projects=strip.getByRole('tab',{name:path.basename(values.project),exact:true})
+    const tab=index=>press(projects.nth(index))
     const selected=async index=>{
-      await page.waitForFunction(index=>{const list=[...document.querySelectorAll('[data-rune-a11y] [role=tab]')];return list.length===2&&list[index].getAttribute('aria-selected')==='true'},index)
+      await projects.nth(index).and(page.locator('[aria-selected=true]')).waitFor({state:'attached'})
+      assert.equal(await projects.count(),2)
+      assert.equal(await strip.getByRole('tab',{selected:true}).count(),1)
     }
+    const composer=mirror().getByRole('group',{name:m['rune.prompt'],exact:true})
+    const model=composer.getByRole('button',{name:m['modelSelector.trigger.primary'].replace('{model}',m['modelSelector.none']),exact:true})
+    const productPalette=palette.product[spec.colorScheme].colors
     const saved=async expected=>{
       await page.waitForFunction(({key,expected})=>{try{const s=JSON.parse(sessionStorage.getItem(key));return s.session.tabs.length===2&&s.session.activeTabIndex===1&&s.session.tabs[0].drafts.ses_existing===expected[0]&&s.session.tabs[1].drafts.ses_another===expected[1]}catch{return false}},{key:KEY,expected})
       const raw=await page.evaluate(key=>sessionStorage.getItem(key),KEY)
@@ -347,8 +384,8 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       for(const deadline=Date.now()+5000;;){
       const boxes={}
       try {
-      for(const [key,locator] of [['canvas',page.locator('canvas').first()],['model',button(m['rune.model'])],
-        ['composer',mirror().getByRole('group',{name:m['rune.prompt'],exact:true})],['send',button(m['promptInput.overlay.send'])]]) {
+      for(const [key,locator] of [['canvas',page.locator('canvas').first()],['model',model],
+        ['composer',composer],['send',button(m['promptInput.overlay.send'])]]) {
         boxes[key]=await locator.evaluate(el=>{
           const r=el.getBoundingClientRect(),rect=[r.x,r.y,r.width,r.height]
           let left=Math.max(0,r.left),top=Math.max(0,r.top),right=Math.min(innerWidth,r.right),bottom=Math.min(innerHeight,r.bottom)
@@ -363,7 +400,10 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
         assert(rect[2]>0&&rect[3]>0&&clip[2]>0&&clip[3]>=rect[3]-1&&(key==='composer'||clip[2]>=rect[2]-1),`${key} must fit the actual viewport and ancestor clips: ${JSON.stringify(boxes[key])}`)
       }
       const {['space-md']:md,['space-sm']:sm}=palette.numbers[spec.colorScheme]
-      const regions=['model','send'].map(name=>({name,rect:boxes[name].rect,surface:'surface-control',inset:sm}))
+      const regions=[
+        {name:'model',rect:boxes.model.rect,surface:'surface-chrome',inset:sm},
+        {name:'send',rect:boxes.send.rect,surface:'accent-primary',text:'text-inverted',inset:sm},
+      ]
       const [x,y,w]=boxes.composer.rect
       const editor=[x+md,y+md,w-md*2,boxes.send.rect[1]-sm-y-md],clip=boxes.composer.clip
       assert(editor[0]>=clip[0]&&editor[1]>=clip[1]&&editor[0]+editor[2]<=clip[0]+clip[2]+1&&editor[1]+editor[3]<=clip[1]+clip[3]+1,'Actual editor surface must fit its viewport and ancestor clips')
@@ -371,7 +411,7 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       let png,paint;const paintSamples=[]
       for(let sample=0;sample<2;sample++){
         png=await page.screenshot()
-        paint=await assertRenderedTextContrast(imagePage,png,regions,palette[spec.colorScheme])
+        paint=await assertRenderedTextContrast(imagePage,png,regions,productPalette)
         paintSamples.push(paint.map(region=>({name:region.name,drawnInkPixels:region.drawnInkPixels})))
       }
       await writeOutput(`${spec.name}-${stage}.png`,png)
@@ -397,8 +437,13 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       return proof.events.filter(e=>e.sourceDocumentId===documentId)
     }
       await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:60000});await boot();await connect()
-      await type(m['instanceInfo.labels.folder'],values.project);await page.keyboard.press('Enter')
+      await openTypedProject(page,m,values.project,press)
       if(values['keyboard-viewport']){
+        if(landscape){
+          await button(left).waitFor()
+          await page.setViewportSize({width:spec.width,height:spec.height})
+          await page.waitForFunction(height=>document.querySelector('canvas')?.getBoundingClientRect().height===height,spec.height)
+        }
         const headerHeight=palette.numbers[spec.colorScheme]['panel-header-height']
         const panelPad=palette.numbers[spec.colorScheme]['space-sm']
         const composerPad=palette.numbers[spec.colorScheme]['space-md']
@@ -407,14 +452,13 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
         await reading('ses_existing')
         assert.equal(workspaces.size,1,'Keyboard viewport requires a single admitted workspace')
         const [workspaceId]=[...workspaces]
-        const productPalette=palette.product[spec.colorScheme].colors
-        const permission=await keyboardViewport(page,m,{kind:'permission',prefix:'Keyboard passage',heading:'Existing history',headerHeight,panelPad,composerPad,field,workspaceId,imagePage,palette:productPalette})
+        const controls={headerHeight,panelPad,composerPad,field,workspaceId,imagePage,palette:productPalette,composer,model}
+        const permission=await keyboardViewport(page,m,{...controls,kind:'permission',prefix:'Keyboard passage'})
         await openSessions()
-        await press(button(m['rune.more']))
         await press(sessionRow('Another session'))
         await reading('ses_another')
         assert.equal(workspaces.size,1,'Keyboard viewport must stay within its single admitted workspace')
-        const question=await keyboardViewport(page,m,{kind:'question',prefix:'Question passage',heading:'Another session',headerHeight,panelPad,composerPad,field,workspaceId,imagePage,palette:productPalette})
+        const question=await keyboardViewport(page,m,{...controls,kind:'question',prefix:'Question passage'})
         await Promise.all([...responses])
         record.keyboard={permission,question}
         assert.deepEqual(record.errors,[])
@@ -432,8 +476,8 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
         continue
       }
       await press(button(m['instanceTabs.new.ariaLabel']))
-      await type(m['instanceInfo.labels.folder'],values.project);await page.keyboard.press('Enter')
-      await openSessions();await press(button(m['rune.more']));await press(sessionRow('Another session'));await reading('ses_another');await type(m['rune.prompt'],draftB)
+      await openTypedProject(page,m,values.project,press)
+      await openSessions();await press(sessionRow('Another session'));await reading('ses_another');await type(m['rune.prompt'],draftB)
       await selected(1);await saved([draftA,draftB]);await capture('before-reload')
       record.syntheticBFCache=await page.evaluate(({key,released,proof})=>{
         const snapshot=sessionStorage.getItem(key),marker=sessionStorage.getItem(released),documentId=globalThis.__runeRestoreProofDocumentId
@@ -462,7 +506,8 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
         record.inventoryAfterDeparture=await page.evaluate(async()=>{const response=await fetch('/api/workspaces',{credentials:'include'});if(!response.ok)throw Error('Departure inventory refused');return (await response.json()).map(row=>row.id)})
       }
       await connect();await reading('ses_another',draftB);await selected(1)
-      await tab(0);await reading('ses_existing',draftA);await tab(1);await reading('ses_another',draftB);await selected(1)
+      await tab(0);await reading('ses_existing',draftA);await selected(0)
+      await tab(1);await reading('ses_another',draftB);await selected(1)
       await saved([draftA,draftB]);await capture('restored')
       const normalLocal=await localProof(normalDocument)
       const hide=normalLocal.find(e=>e.kind==='pagehide'&&!e.persisted)
@@ -582,6 +627,6 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
   }
   if(!primaryError&&cleanupError)throw cleanupError
 }
-if(runMode==='restore'){
-  console.log(JSON.stringify({runner:'web-restore',contexts:results.map(r=>({context:r.context,result:r.result})),out}))
+if(results.length){
+  console.log(JSON.stringify({runner:'web-restore',mode:runMode,contexts:results.map(r=>({context:r.context,result:r.result})),out}))
 }

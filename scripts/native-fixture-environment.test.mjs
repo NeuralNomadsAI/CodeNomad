@@ -1,15 +1,158 @@
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
+import { once } from "node:events"
 import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { primaryFixture } from "./codenomad-rs-native.mjs"
+import { git } from "./fixtures/workspaces-native.mjs"
 import { assertNoSystemOpenCodeConfig, prepareFixtureDaemonEnvironment, prepareRustFixtureLaunch, systemOpenCodeConfigPaths } from "./native-fixture-environment.mjs"
 import { fixtureJobExecutable } from "./native-fixture-job.mjs"
 import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
 import { fixtureEndpoint } from "./native-fixture-proof.mjs"
 import { createFixtureRoot } from "./native-fixture-root.mjs"
+import { fixtureEnvironment, fixtureToolEnvironment, withProductRuntime } from "./native-product-fixture.mjs"
 import { OpenCode } from "@opencode/client"
+
+for (const mode of ["remove", "discard", "persistent lock", "discard with persistent lock"]) {
+  test(`Windows profile cleanup: ${mode}`, { skip: process.platform !== "win32", timeout: 10_000 }, async () => {
+    const discard = mode.startsWith("discard")
+    const persistent = mode.endsWith("persistent lock")
+    const exitListeners = process.listenerCount("exit")
+    const sharp = fileURLToPath(import.meta.resolve(`@img/sharp-win32-${process.arch}/sharp.node`))
+    const lib = path.join(path.dirname(sharp), "lib")
+    const addon = (await readdir(lib)).find(name => name.endsWith(".node"))
+    const failure = Error("stop after preparation")
+    const writer = Promise.withResolvers()
+    let root, child, closed
+    const prepare = async fixture => {
+      root = fixture.root
+      const { env } = fixture
+      const file = path.join(env.TEMP, ".bun-fixture.node")
+      await copyFile(path.join(lib, addon), file)
+      // Hold the image until cleanup starts, including the writer grace period before discard.
+      child = spawn(process.execPath, ["-e", `
+        const file = process.argv[1]
+        require(file)
+        console.log("loaded")
+        setTimeout(() => process.exit(1), 8000)
+        function release() {
+          if (process.argv[2] === "discard" && require("fs").existsSync(file)) return setTimeout(release, 50)
+          setTimeout(() => process.exit(0), 250)
+        }
+        if (!process.argv[2].endsWith("persistent lock")) release()
+      `, file, mode], {
+        windowsHide: true, env: { ...env, PATH: lib + path.delimiter + env.PATH, ...(globalThis.Bun && { BUN_BE_BUN: "1" }) },
+      })
+      closed = once(child, "close")
+      const [data] = await Promise.race([once(child.stdout, "data"), closed])
+      assert.equal(String(data).trim(), "loaded")
+      throw failure
+    }
+    const abandoned = async () => (await readdir(path.dirname(root))).filter(name => name.startsWith(`${path.basename(root)}.abandoned-`))
+    try {
+      const error = await withProductRuntime(process.execPath, prepare, assert.fail, {
+        cleanup: true, git: false, profileWork: () => discard ? writer.promise : undefined,
+      }).catch(error => error)
+      if (persistent) {
+        assert(error instanceof AggregateError)
+        assert.equal(error.errors[0], failure)
+        assert.match(error.errors[1].code, /^(EPERM|EBUSY|EACCES|ENOTEMPTY)$/)
+      } else {
+        assert.equal(error, failure, error.errors?.[1]?.message)
+        if (!discard) await assert.rejects(stat(root), { code: "ENOENT" })
+        assert.deepEqual(await abandoned(), [])
+      }
+      if (discard) {
+        assert((await stat(root)).isFile())
+        assert.equal(process.listenerCount("exit"), exitListeners + 1)
+        writer.resolve()
+        await new Promise(resolve => setImmediate(resolve))
+        await assert.rejects(stat(root), { code: "ENOENT" })
+        assert.equal(process.listenerCount("exit"), exitListeners)
+      }
+    } finally {
+      writer.resolve()
+      if (child?.exitCode === null) child.kill()
+      await closed
+      if (root) {
+        for (const name of await abandoned()) await rm(path.join(path.dirname(root), name), { recursive: true, force: true })
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+  })
+}
+
+test("noGit keeps Git for setup and only private forge stubs on both runtime paths", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-no-git-"))
+  const endpoint = fixtureEndpoint((_req, res) => res.end())
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    await new Promise(resolve => endpoint.listen(0, "127.0.0.1", resolve))
+    const setup = await fixtureToolEnvironment(root)
+    const options = { noGit: true }
+    const daemon = prepareFixtureDaemonEnvironment(process.execPath, root, setup, root, options)
+    const { env: rust } = prepareRustFixtureLaunch([root, path.join(root, "identity.json"), "0", "fixture"], {
+      ...setup, CNRS_FIXTURE_URL: `http://127.0.0.1:${endpoint.address().port}/`,
+    }, options)
+    const runGit = env => spawnSync("git", ["--version"], { cwd: root, env, windowsHide: true })
+    assert.equal(runGit(setup).status, 0)
+    assert.deepEqual([daemon, rust].map(env => runGit(env).error?.code), ["ENOENT", "ENOENT"])
+    for (const env of [daemon, rust]) {
+      assert.equal(path.dirname(env.PATH), env.TEMP)
+      assert.equal(env.CNRS_FIXTURE_TOOL_DIRS, env.PATH)
+      assert((await readdir(env.PATH)).includes(process.platform === "win32" ? "gh.exe" : "gh"))
+    }
+  } finally {
+    await new Promise(resolve => endpoint.close(resolve))
+    await rm(parent, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test("explicit fixture settings can match the parent without inheriting ambient variables", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-fixture-switch-"))
+  const settings = {
+    OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_FLAGS: "fixture", CNRS_FIXTURE_NO_USER_PATH: "1",
+    npm_config_audit: "false", npm_config_fund: "false", npm_config_registry: "http://127.0.0.1:1234/",
+  }
+  const ambient = { ...settings, FIXTURE_AMBIENT_ONLY: "parent" }
+  const original = Object.fromEntries(Object.keys(ambient).map(key => [key, process.env[key]]))
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    Object.assign(process.env, ambient)
+    const defaults = await fixtureEnvironment(root)
+    for (const key of Object.keys(ambient)) assert.equal(defaults[key], undefined, key)
+    const env = await fixtureEnvironment(root, settings)
+    for (const [key, value] of Object.entries(settings)) assert.equal(env[key], value, key)
+    await assert.rejects(fixtureEnvironment(root, ambient), /inherits only allowlisted/)
+    process.env.npm_config_registry = "https://example.invalid/"
+    await assert.rejects(fixtureEnvironment(root, { npm_config_registry: process.env.npm_config_registry }), /registry must be loopback/)
+    await assert.rejects(fixtureEnvironment(root, { AWS_REGION: "fixture" }), /No Git, cloud or provider/)
+  } finally {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    await rm(parent, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test("restartServer moves requests, diagnostics and shutdown to the same backend", async () => {
+  const backend = pid => ({
+    pid, serverClosed: Promise.resolve(pid), fetch: () => pid, serverOutput: () => pid,
+    unauthenticated: () => pid, backendLog: () => pid, stopServer: () => pid,
+    restart: async () => backend(pid + 1),
+  })
+  const fixture = primaryFixture({}, backend(1))
+  const { fetch, restartServer, serverOutput, unauthenticated, backendLog, stopServer } = fixture
+  const firstClosed = fixture.serverClosed
+  await restartServer()
+  assert.deepEqual([fetch(), fixture.pid, await fixture.serverClosed, serverOutput(), unauthenticated(), backendLog(), stopServer()],
+    [2, 2, 2, 2, 2, 2, 2])
+  assert.equal(await firstClosed, 1)
+})
 
 test("positional launch leaves an existing unmarked directory untouched", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "cn-unmarked-"))
@@ -231,6 +374,23 @@ test("daemon launch shadows forge CLIs and keeps co-located tools", async () => 
     else process.env.CODENOMAD_FIXTURE_JOB_EXE = originalJob
     await rm(parent, { recursive: true, force: true, maxRetries: 5 })
   }
+})
+
+test("ranked history uses a private Git root even inside another checkout", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "cn-ranked-git-"))
+  try {
+    const root = createFixtureRoot(path.join(parent, "fixture"))
+    const setup = await fixtureToolEnvironment(root)
+    git(setup, parent, "init", "--quiet")
+    git(setup, root, "init", "--quiet")
+    const prepare = options => prepareFixtureDaemonEnvironment(process.execPath, root, setup, root, options)
+    const daemon = prepare({ privateGitRoot: true })
+    assert.equal(daemon.GIT_CEILING_DIRECTORIES, undefined)
+    assert.equal(await realpath(git(daemon, daemon.TEMP, "rev-parse", "--show-toplevel")), root)
+    assert.equal(prepare().GIT_CEILING_DIRECTORIES, path.dirname(root))
+    await rm(path.join(root, ".git", "HEAD"))
+    assert.throws(() => prepare({ privateGitRoot: true }), /Git must discover the private fixture checkout/)
+  } finally { await rm(parent, { recursive: true, force: true, maxRetries: 5 }) }
 })
 
 test("daemon Git permits local repositories and refuses network transports", async () => {

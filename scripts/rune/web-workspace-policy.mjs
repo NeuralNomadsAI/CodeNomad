@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {constants as fsConstants} from 'node:fs'
 import {lstat,mkdir,open,readdir,readFile,realpath} from 'node:fs/promises'
 import path from 'node:path'
@@ -190,17 +191,74 @@ function mobileTabs(body,project){
       Object.entries(snapshot.rows).every(([key,row])=>folder(row)&&key===row.key))
 }
 
-export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,menuPrompt,missions=false,mobilePreferences=false,markerFilters=false,keyboardActions=false,subsessions=false,allowOwned}){
+function fixturePlacement(body,project){
+  if(typeof body?.value!=='string'||Object.keys(body).length!==1)return false
+  // Only the menu fixture initializes Git and receives a default worktree directory.
+  let instruction=body.value
+  if(project){
+    const suffix=`\n\nThe default worktree parent for this CodeNomad project is: ${project}${path.sep}.codenomad/worktrees`
+    if(!instruction.endsWith(suffix))return false
+    instruction=instruction.slice(0,-suffix.length)
+  }
+  return createHash('sha256').update(instruction).digest('hex')===
+    'c52a25e5aa7d1042846fee71902e7391097eb26ee5dfdabdb1a41b36b016db07'
+}
+
+export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,menuPrompt,missions=false,mobilePreferences=false,browseFolder=mobilePreferences,typedFolder=false,markerFilters=false,keyboardActions=false,subsessions=false,allowOwned,smoke=false,historySearch=false}){
   const workspaces=new Set(),claims=new Map(),owners=new Map()
+  const androidSend=smoke&&mobilePreferences&&typeof androidPrompt==='string'&&menuPrompt===undefined
   const allowedSessions=new Set(['ses_existing','ses_another','ses_linked','ses_linked_next',...(subsessions?['ses_child','ses_linked_child','ses_child_live']:[])])
-  const historyKeys=new Set(project?[project,path.join(path.dirname(project),'linked')]:[])
+  const historyKeys=new Set(project?[project]:[])
+  if(project&&(!smoke||mobilePreferences||historySearch))historyKeys.add(path.join(path.dirname(project),'linked'))
   const claim=body=>typeof body?.requestId==='string'&&body.requestId.length>0&&body.requestId.length<=128&&body.requestId.trim()===body.requestId
   const creation=body=>body?.path===project&&claim(body)&&Object.keys(body).every(key=>['path','requestId'].includes(key))
-  return {workspaces,
+  return {workspaces,restarting:new Set(),
+    // Fixture-only responses never grant permission to forward a request.
+    async synthetic(req,{mobileDrawers=false}={}){
+      const {origin:base,pathname,search,searchParams}=new URL(req.url())
+      if(base!==origin)return
+      if(req.method()==='GET'){
+        if(!search&&pathname==='/api/sidecars'&&(await req.allHeaders()).cookie)return {sidecars:[]}
+        if(smoke&&!search&&pathname==='/api/speech/capabilities'&&(await req.allHeaders()).cookie)return {}
+        if(!smoke&&!missions&&!mobileDrawers)return
+        const owned=pathname.match(/^\/api\/workspaces\/([^/]+)\/(.+)$/)
+        const native=pathname.match(/^\/workspaces\/([^/]+)\/instance\/api\/(mcp|agent)$/)
+        if(!workspaces.has(owned?.[1]??native?.[1])||!(await req.allHeaders()).cookie)return
+        const route=owned?.[2]
+        if(!search){
+          if((missions||mobileDrawers)&&route==='sessions/ses_existing/goal')return {status:'goal',goal:null}
+          if(missions&&route==='missions/calendars')return {calendars:[]}
+          if((mobileDrawers||missions)&&route==='sessions/ses_existing/automations')return {status:'ok',automations:[]}
+          return
+        }
+        const directory=searchParams.get(native?'location[directory]':'directory')
+        if(searchParams.size!==1||!historyKeys.has(directory))return
+        if(native?.[2]==='agent')return smoke?{data:[]}:undefined
+        const location={directory}
+        if(smoke&&route==='background-shells')return {location,data:[]}
+        if(!(mobileDrawers||missions)||directory!==project)return
+        if(native||route==='background-shells')return {location,data:[]}
+        if(route==='plugin-controls')return {location,runtime:[],configured:{rules:[],sources:[]},controls:[],targets:[]}
+        if(route==='integrations')return {location,catalog:{state:'fresh'},integrations:[]}
+        return
+      }
+      if(search||req.method()!=='PATCH'||pathname!=='/api/storage/state/ui'||!workspaces.size||!project)return
+      const headers=await req.allHeaders()
+      if(!headers.cookie||headers['content-type']?.split(';')[0]!=='application/json')return
+      const raw=req.postDataBuffer()
+      if(!raw||raw.length>32768)return
+      let body
+      try{body=JSON.parse(raw.toString('utf8'))}catch{return}
+      const rows=body?.recentFolders
+      if(!Array.isArray(rows)||rows.length!==1||Object.keys(body).length!==1)return
+      const [row]=rows
+      if(row?.path===project&&Object.keys(row).length===2&&Number.isSafeInteger(row.lastAccessed)&&row.lastAccessed>=0)return body
+    },
     async request(req,{allowApi=true,forbidRelease=false}={}){
       const requested=new URL(req.url()),protectedRoute=/^\/(api|workspaces)(?:\/|$)/.test(requested.pathname)
       if(requested.origin!==origin)return false
       if(protectedRoute&&(!allowApi||!(await req.allHeaders()).cookie))return false
+      if(smoke&&mobilePreferences&&req.method()==='DELETE'&&req.postDataBuffer()!==null)return false
       let body;try{body=req.postDataJSON()}catch{}
        return this.allows(req.method(),requested.pathname,body,{forbidRelease,query:requested.searchParams})
     },
@@ -211,20 +269,27 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
       if(method==='GET'&&(p==='/api/storage/config/ui'||p==='/api/storage/state/ui'))return true
       if(mobilePreferences&&method==='PATCH'&&p==='/api/storage/state/ui')
         return !!mobileTabs(body,project)
+      if(method==='GET'&&p==='/api/panel-scripts')return query.size===0
       if(mobilePreferences&&method==='GET'&&p==='/api/memory/settings')return true
-      if(mobilePreferences&&method==='GET'&&p==='/api/filesystem'){
-        const leaf=project?path.basename(project):null
+      if((browseFolder||typedFolder)&&project&&method==='GET'&&p==='/api/filesystem'){
         const target=query.get('path')
-        return query.get('includeFiles')===''&&[...query.keys()].every(k=>k==='includeFiles'||k==='path')&&
-          (target===null||target==='.'||target===leaf)
+        return query.get('includeFiles')===''&&query.size===(target===null?1:2)&&
+          (target===null||typedFolder&&target===project||browseFolder&&target===path.basename(project)||mobilePreferences&&target==='.')
       }
-      if(markerFilters&&method==='PATCH'&&p==='/api/storage/config/ui')
-        return !!hidesFixtureThinking(body)
+      if(markerFilters&&method==='PATCH'&&p==='/api/storage/config/ui'){
+        if(!query.size)return !!hidesFixtureThinking(body)
+        const settings=body?.settings,defaults=settings?.toolCallExpansionDefaults
+        return query.size===1&&query.get('conditional')==='atomic-v1'&&settings?.showThinkingBlocks===false&&
+          defaults?.preset==='custom'&&Object.keys(body).length===1&&Object.keys(settings).length===2&&Object.keys(defaults).length===1
+      }
       const history=p.match(/^\/api\/storage\/instances\/([^/]+)$/)
       if(history&&workspaces.size){
         let key
         try{key=decodeURIComponent(history[1])}catch{return false}
         if(method==='GET')return historyKeys.has(key)||workspaces.has(history[1])
+        if(method==='PUT'&&androidSend)return !query.size&&key===project&&
+          Array.isArray(body?.messageHistory)&&body.messageHistory.length===1&&body.messageHistory[0]===androidPrompt&&
+          JSON.stringify(body.agentModelSelections)==='{}'&&Object.keys(body).length===2
         if(method==='PUT'&&typeof menuPrompt==='string')return key===project&&
           body?.messageHistory?.[0]===menuPrompt&&Array.isArray(body.messageHistory)&&
           Object.keys(body).every(key=>['messageHistory','agentModelSelections'].includes(key))
@@ -235,9 +300,19 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
       const scoped=p.match(/^\/workspaces\/([^/]+)\/instance\/api\/(.*)$/)
       if(scoped&&workspaces.has(scoped[1])&&allowOwned)
         return allowOwned({method,path:scoped[2],body,query,native:true})
+      if(scoped&&workspaces.has(scoped[1])&&smoke&&mobilePreferences&&(androidSend||typeof menuPrompt==='string')&&
+        query.size===1&&query.get('directory')===project){
+        if(scoped[2]==='experimental/session/ses_existing/instructions/entries/codenomad.voice-mode')
+          return method==='DELETE'&&body==null
+        if(scoped[2]==='experimental/session/ses_existing/instructions/entries/codenomad.session-placement')
+          return method==='PUT'&&fixturePlacement(body,androidSend?undefined:project)
+      }
       if(scoped&&workspaces.has(scoped[1])&&method==='GET'&&/^session\/ses_another\/message\/message-0000[01]$/.test(scoped[2]))return true
       if(scoped&&workspaces.has(scoped[1])&&method==='POST'&&scoped[2]==='session/ses_existing/prompt'){
-        if(typeof menuPrompt==='string')return body?.text===menuPrompt&&body.delivery==='queue'&&body.resume===false&&
+        if(androidSend)return query.size===1&&query.get('directory')===project&&body?.text===androidPrompt&&
+          body.delivery==='steer'&&typeof body.id==='string'&&/^msg_[a-f0-9]{12}[A-Za-z0-9]{14}$/.test(body.id)&&Object.keys(body).length===3
+        if(typeof menuPrompt==='string')return (!smoke||query.size===1&&query.get('directory')===project)&&
+          body?.text===menuPrompt&&body.delivery==='queue'&&body.resume===false&&
           body.files?.length===1&&body.files[0].name==='mobile-menu.txt'&&body.files[0].uri==='data:text/plain;base64,bWVudSBmaWxl'
         return typeof androidPrompt==='string'&&body?.text===androidPrompt&&Object.keys(body).length===1
       }
@@ -246,6 +321,13 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
       if(keyboardActions&&scoped&&workspaces.size===1&&workspaces.has(scoped[1])&&method==='DELETE'&&scoped[2]==='session/ses_another/form/form-keyboard')
         return true
       if(scoped&&workspaces.has(scoped[1])&&method==='GET'){
+        // The forms refresh falls back to the workspace root when the previous worktree inventory disappears.
+        if(smoke&&mobilePreferences&&this.restarting.has(scoped[1])&&scoped[2]==='form')
+          return !query.size&&body==null
+        if(smoke&&scoped[2]==='session/active')return query.size===1&&query.get('paginated')==='1'
+        if(smoke&&(/^session\/ses_(existing|another)\/message$/.test(scoped[2])||
+          mobilePreferences&&menuPrompt===undefined&&scoped[2]==='session/ses_linked_next/message'&&body==null))
+          return query.size===2&&query.get('limit')==='12'&&query.get('order')==='desc'
         if(/^(command|model|session)$/.test(scoped[2]))return true
         const m=scoped[2].match(/^session\/([^/]+)(?:\/(permission|form|inbox))?$/)
         return Boolean(m&&allowedSessions.has(m[1]))
@@ -257,6 +339,8 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
        if(allowOwned)return allowOwned({method,path:owned[2]??'',body,query,native:false})
       if(method==='GET'&&['worktrees','pending-requests'].includes(owned[2]))return true
       if(method==='GET'){
+        if(owned[2]==='session-favorites')return query.size===1&&query.get('reconcile')==='1'||(smoke||subsessions)&&query.size===0
+        if(smoke&&owned[2]==='files')return query.size===2&&query.get('path')==='.'&&historyKeys.has(query.get('directory'))
         const m=owned[2]?.match(/^sessions\/([^/]+)\/permission-(?:mode|receipts)$/)
         if(m&&allowedSessions.has(m[1]))return true
       }
@@ -271,6 +355,12 @@ export function workspacePolicy({origin,project,assets=new Set(),androidPrompt,m
         Object.keys(body).every(key=>['action','expectedRevision','requestId','graceful'].includes(key))&&
         (body.graceful===undefined||body.action==='pause'&&body.graceful===true)
       if(missions&&method==='POST'&&owned[2]==='missions/panel-page'){
+        if(body?.source==='task-marks'){
+          const window=body.window
+          return body.missionID==='gamma'&&query.size===0&&Object.keys(body).length===3&&
+            (window?.offset===0&&Object.keys(window).length===1||window?.offset===50&&Object.keys(window).length===2&&
+              typeof window.order==='string'&&/^[\w-]{43}$/.test(window.order))
+        }
         if(body?.source==='mission')return body.header===true&&['alpha','beta','gamma'].includes(body.missionID)||
           body.missionID==='gamma'&&body.field==='control'&&['receipts','pending'].includes(body.part)&&[0,50].includes(body.window?.offset)
         if(body?.source==='activity')return body.actorOffset===0&&['alpha','beta','gamma'].includes(body.missionID)

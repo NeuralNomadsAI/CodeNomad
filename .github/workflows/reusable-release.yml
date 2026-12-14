@@ -39,15 +39,17 @@ jobs:
   prepare-release:
     runs-on: ubuntu-latest
     outputs:
+      sha: ${{ steps.source.outputs.commit }}
       version: ${{ steps.versions.outputs.version }}
       tag: ${{ steps.versions.outputs.tag }}
       release_name: ${{ steps.versions.outputs.release_name }}
       release_id: ${{ steps.release.outputs.release_id }}
     steps:
       - name: Checkout
+        id: source
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Setup pinned OpenCode Bun
         uses: ./.github/actions/setup-opencode-bun
@@ -72,12 +74,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.versions.outputs.tag }}
-          TARGET: ${{ inputs.ref || github.ref }}
+          TARGET: ${{ steps.source.outputs.commit }}
           IS_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
+          [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
           EXISTING_ID=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-            | jq -r --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)][0].id // empty')
+            | jq -r --arg tag "$TAG" --arg sha "$TARGET" --argjson pre "$IS_PRERELEASE" '
+                [.[][] | select(.tag_name == $tag)]
+                | if length == 0 then empty
+                  elif length == 1 and .[0].target_commitish == $sha and .[0].prerelease == $pre then .[0].id
+                  else error("Conflicting release for " + $tag) end')
           if [ -n "$EXISTING_ID" ]; then
             echo "Release $TAG already exists (id=${EXISTING_ID})"
             echo "release_id=${EXISTING_ID}" >> "$GITHUB_OUTPUT"
@@ -95,7 +102,7 @@ jobs:
             else
               payload_args+=(-F prerelease=false)
               pr_body="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50" \
-                | bun .github/scripts/release-pr-notes.cjs "${GITHUB_SHA}")"
+                | bun .github/scripts/release-pr-notes.cjs "${TARGET}")"
               if [ -n "$pr_body" ]; then
                 payload_args+=(-f body="$pr_body")
               fi
@@ -115,13 +122,17 @@ jobs:
     uses: ./.github/workflows/reusable-rune-release.yml
     with:
       channel: ${{ inputs.prerelease && 'alpha' || 'stable' }}
-      ref: ${{ inputs.ref || github.sha }}
+      ref: ${{ needs.prepare-release.outputs.sha }}
       shared_release_tag: ${{ needs.prepare-release.outputs.tag }}
       publish_release: false
       windows_signing_policy: ${{ inputs.windows_signing_policy }}
     secrets: inherit
 
   publish-release:
+    # The called workflow releases the cross-channel APK lock before this job starts.
+    concurrency:
+      group: rune-release
+      queue: max
     needs:
       - prepare-release
       - rune-release
@@ -133,21 +144,34 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout trusted release checks
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts/rune-release-checks.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Verify and publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+          SHA: ${{ needs.prepare-release.outputs.sha }}
+          ANDROID_VERSION_CODE: ${{ needs.rune-release.outputs.android_version_code }}
+          PLAN_ARTIFACT_ID: ${{ needs.rune-release.outputs.plan_artifact_id }}
+          PLAN_SHA256: ${{ needs.rune-release.outputs.plan_sha256 }}
+          WIN_RELEASE_SIGNED: ${{ needs.rune-release.outputs.win_release_signed }}
           IS_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
           [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
+          [[ "$PLAN_ARTIFACT_ID" =~ ^[0-9]+$ && "$PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          CHANNEL=stable
+          if [[ "$IS_PRERELEASE" == true ]]; then CHANNEL=alpha; fi
+          PLAN_PREFIX="<!-- rune-release-plan: run_id=${GITHUB_RUN_ID} "
+          PLAN_MARKER="${PLAN_PREFIX}plan_artifact_id=${PLAN_ARTIFACT_ID} plan_sha256=${PLAN_SHA256} sha=${SHA} tag=${TAG} channel=${CHANNEL} -->"
           RELEASE=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
-          IS_DRAFT=$(jq -r '.draft' <<< "$RELEASE")
-          if [ "$IS_DRAFT" != "true" ]; then
-            echo "Release ${TAG} (${RELEASE_ID}) is already published."
-            exit 0
-          fi
           ASSETS_JSON=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" | jq '[.[][]]')
           jq -e --argjson pre "$IS_PRERELEASE" '
             all(.[]; .state == "uploaded")
@@ -155,12 +179,28 @@ jobs:
             and any(.[]; .name | startswith("CodeNomad-Server-"))
             and ($pre or (any(.[]; .name == "latest-rune.json") and any(.[]; .name == "latest-rune.json.sig")))
           ' <<< "$ASSETS_JSON" >/dev/null
-          CUR_BODY=$(jq -r '(.body // "") | gsub("\r"; "")' <<< "$RELEASE")
-          CLEAN_BODY=$(awk '!/^<!-- rune-release-(plan|promotion): .* -->$/' <<< "$CUR_BODY")
+          ASSETS_SHA256=$(jq -cj 'sort_by(.name) | map({name, size, digest, label: (.label // "")})' <<< "$ASSETS_JSON" | sha256sum | awk '{print $1}')
+          PROMOTION="<!-- rune-release-promotion: run_id=${GITHUB_RUN_ID} sha=${SHA} tag=${TAG} prerelease=${IS_PRERELEASE} win_release_signed=${WIN_RELEASE_SIGNED} assets_sha256=${ASSETS_SHA256} -->"
+          jq -e --arg tag "$TAG" --arg sha "$SHA" --argjson pre "$IS_PRERELEASE" \
+            --arg prefix "$PLAN_PREFIX" --arg plan "$PLAN_MARKER" --arg promo "$PROMOTION" '
+            (.body | gsub("\r"; "") | split("\n")) as $lines
+            | (.draft | type == "boolean") and .tag_name == $tag and .target_commitish == $sha and .prerelease == $pre
+              and ($lines | map(select(startswith($prefix))) == [$plan])
+              and ($lines | map(select(. == $promo)) | length == 1)
+          ' <<< "$RELEASE" >/dev/null
+          source .github/scripts/rune-release-checks.sh
+          if [[ $(jq -r '.draft' <<< "$RELEASE") == false ]]; then
+            check_tag_binding true
+            echo "Release ${TAG} (${RELEASE_ID}) is already published."
+            exit 0
+          fi
+          ANDROID_ENABLED=true
+          APK_NAME=$(jq -er '.[] | .name | select(startswith("CodeNomad-Rune-android-arm64-"))' <<< "$ASSETS_JSON")
+          check_android_progression
+          check_tag_binding
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
             -F draft=false \
-            -F prerelease="$IS_PRERELEASE" \
-            -f body="$CLEAN_BODY" >/dev/null
+            -F prerelease="$IS_PRERELEASE" >/dev/null
           echo "Published release ${TAG} (${RELEASE_ID})."
 
   update-winget-rune:

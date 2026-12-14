@@ -136,6 +136,7 @@ if ((!code || status.textContent !== t.loading) && await approvalAvailable()) {
           return
         }
         if (state !== 'pending') throw new Error()
+        if (status.textContent !== t.waiting) status.textContent = t.waiting
       }
       if (!cancellation) status.textContent = t.requestExpired
     } catch {

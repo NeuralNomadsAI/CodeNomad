@@ -47,8 +47,7 @@ jobs:
             exit 0
           fi
 
-          normalized=",${ALLOWED_ACTORS},"
-          if [[ "$normalized" == *",${PR_AUTHOR},"* ]]; then
+          if [[ -n "$PR_AUTHOR" && ",$ALLOWED_ACTORS," =~ ,[[:space:]]*"$PR_AUTHOR"[[:space:]]*, ]]; then
             echo "allowed=true" >> "$GITHUB_OUTPUT"
           else
             echo "allowed=false" >> "$GITHUB_OUTPUT"

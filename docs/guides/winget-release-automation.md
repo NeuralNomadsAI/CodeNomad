@@ -21,12 +21,12 @@ CodeNomad publishes WinGet updates from the stable GitHub release pipeline. `.gi
 
 - `WINGET_PACKAGE_IDENTIFIER` (default fallback in workflow: `NeuralNomadsAI.CodeNomad`)
 - `WINGET_FORK_OWNER` (default fallback in workflow: `pascalandr`)
-- `WINGET_WINDOWS_ASSET_NAME_TEMPLATE` (default fallback in workflow: `CodeNomad-Tauri-windows-x64-{version}.exe`)
+- `WINGET_WINDOWS_ASSET_NAME_TEMPLATE`: optional installer template for `v` tags. The `asset_name_template` input takes precedence.
 - `WINGET_RUNE_PACKAGE_IDENTIFIER` (default: `NeuralNomadsAI.CodeNomadRune`): the separate WinGet package for Rune. WinGet Releaser requires an initial version of that package in `microsoft/winget-pkgs`.
 - `WINGET_ASSET_WAIT_TIMEOUT_SECONDS` (optional, default fallback: `900`)
 - `WINGET_ASSET_POLL_INTERVAL_SECONDS` (optional, default fallback: `15`)
 
-`{version}` is taken from the release tag after trimming `v` (Tauri) or `rune-v` (Rune). Both the Rune caller and manual `rune-v` releases use `CodeNomad-Rune-windows-x64-{version}-setup.exe` and the separate Rune package by default. Register the [Rune installer artifact configuration](../../.signpath/artifact-configurations/rune-windows-installer.xml) in SignPath before enabling `SIGNPATH_RELEASE_SIGNING`.
+`{version}` is the release tag without `v` or `rune-v`. By default, `v1.x` uses `CodeNomad-Tauri-windows-x64-{version}.exe`. Stable `v2.0.0` and later versions and all `rune-v` tags use `CodeNomad-Rune-windows-x64-{version}-setup.exe` and the separate Rune package. Register the [Rune installer artifact configuration](../../.signpath/artifact-configurations/rune-windows-installer.xml) in SignPath before enabling `SIGNPATH_RELEASE_SIGNING`.
 
 ## Runtime flow
 

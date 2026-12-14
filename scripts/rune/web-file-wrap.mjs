@@ -1,21 +1,25 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {bundleAssetPaths, workspacePolicy} from './web-workspace-policy.mjs'
+import {openTypedProject} from './web-launcher.mjs'
 
 const file='wrap.txt', key='opencode-session-right-panel-files-word-wrap-v1'
 const windowKey='codenomad.rune.alpha.client-state.v1'
 const wrapKey=on=>`instanceShell.filesShell.${on?'disable':'enable'}WordWrap`
 
-export async function fileWrapBrowser({values,m,out,browser,storageState,fulfillWorkspaceCreation,writeOutput,recordCleanupError,url,root}) {
+export async function fileWrapBrowser({values,m,out,browser,storageState,fulfillWorkspaceCreation,restoreRead,writeOutput,recordCleanupError,url,root}) {
   assert(browser&&typeof fulfillWorkspaceCreation==='function'&&typeof writeOutput==='function','Attested browser, fulfillWorkspaceCreation, and writeOutput required for fileWrapBrowser')
   const assets=await bundleAssetPaths(path.resolve(root,process.env.RUNE_WEB_DIR??'target/rune-web-connected'))
-  const policy=workspacePolicy({origin:url.origin,project:values.project,assets})
+  const policy=workspacePolicy({origin:url.origin,project:values.project,assets,typedFolder:true})
   const proof={headless:true,origin:url.origin,stages:[],refused:[],reads:[],errors:[]}
   let context,primaryError=null,passed=false
   try {
     context=await browser.newContext({viewport:{width:1280,height:900},colorScheme:'light',storageState})
     await context.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),p=u.pathname
+      const json=await policy.synthetic(req)
+      const synthetic=json?{json}:req.method()==='GET'&&req.frame?.().url()===url.href&&await restoreRead(req,u,policy)
+      if(synthetic)return route.fulfill(synthetic)
       let allowed=await policy.request(req)
       if(!allowed&&u.origin===url.origin&&req.method()==='GET'&&(await req.allHeaders()).cookie){
         const [,id,operation]=p.match(/^\/api\/workspaces\/([^/]+)\/(files(?:\/preview)?)$/)??[]
@@ -50,28 +54,19 @@ export async function fileWrapBrowser({values,m,out,browser,storageState,fulfill
         .some(name=>performance.getEntriesByName(name).length))).dispose()
       await press(button(page,m['folderSelection.servers.dialog.connect']))
     }
-    const heading=page=>mirror(page).getByRole('heading',{name:'Existing history',exact:true})
+    const history=(page,selected)=>mirror(page).getByRole('region',{name:m['window.menu.leftPanel'],exact:true})
+      .getByRole('treeitem',{name:'Existing history',exact:true,selected})
     const enter=async page=>{
       await page.goto(url.href,{waitUntil:'domcontentloaded',timeout:60000})
       await boot(page)
-      for(const deadline=Date.now()+20000;;){
-        const input=page.locator('textarea:focus')
-        if(await input.count()&&await input.getAttribute('aria-label')===m['instanceInfo.labels.folder']){
-          await input.fill(values.project)
-          await page.keyboard.press('Enter')
-          break
-        }
-        assert(Date.now()<deadline,'Real project path textarea must be focusable')
-        await page.keyboard.press('Tab')
-        await page.waitForTimeout(20)
-      }
+      await openTypedProject(page,m,values.project,press)
       await mirror(page).getByRole('tab',{name:path.basename(values.project),exact:true}).waitFor()
       const label=m['window.menu.leftPanel'],left=button(page,label)
       await left.waitFor()
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
       if(await left.getAttribute('aria-expanded')!=='true')await press(left)
-      await press(mirror(page).getByRole('region',{name:label,exact:true}).getByRole('listitem',{name:'Existing history',exact:true}))
-      await heading(page).waitFor()
+      await press(history(page))
+      await history(page,true).waitFor()
     }
     const open=async page=>{
       const right=button(page,m['window.menu.rightPanel'])
@@ -107,7 +102,7 @@ export async function fileWrapBrowser({values,m,out,browser,storageState,fulfill
 
     await b.reload({waitUntil:'domcontentloaded',timeout:60000})
     await boot(b)
-    await heading(b).waitFor()
+    await history(b,true).waitFor()
     await open(b)
     await observe(b,true,'b-reloaded-on')
     await press(button(b,m[wrapKey(true)]))
@@ -119,7 +114,7 @@ export async function fileWrapBrowser({values,m,out,browser,storageState,fulfill
 
     const ids=await Promise.all([a,b].map(page=>page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)).session.tabs[0].workspaceId,windowKey)))
     assert.notEqual(ids[0],ids[1],'Tabs own different workspace records')
-    assert(proof.reads.some(read=>read.operation==='files/preview'))
+    assert(ids.every(id=>proof.reads.some(read=>read.workspace===id&&read.operation==='files/preview')))
     assert.deepEqual(proof.refused,[])
     assert.deepEqual(proof.errors,[])
     proof.result='pass'

@@ -63,7 +63,7 @@ function normalizeVersionFromTag(tag) {
   return tag.replace(/^(?:rune-)?v/, "")
 }
 
-function buildMatcher({ version, assetNameTemplate, assetRegex }) {
+function buildMatcher({ tag, version, assetNameTemplate, repositoryTemplate, assetRegex }) {
   if (assetRegex) {
     return {
       description: assetRegex,
@@ -71,7 +71,11 @@ function buildMatcher({ version, assetNameTemplate, assetRegex }) {
     }
   }
 
-  const template = assetNameTemplate || "CodeNomad-Tauri-windows-x64-{version}.exe"
+  const runeTag = /^rune-v/i.test(tag)
+  const defaultTemplate = runeTag || Number(version.split(".")[0]) >= 2
+    ? "CodeNomad-Rune-windows-x64-{version}-setup.exe"
+    : "CodeNomad-Tauri-windows-x64-{version}.exe"
+  const template = assetNameTemplate || (!runeTag && repositoryTemplate) || defaultTemplate
   if (!template.includes("{version}")) {
     throw new Error("asset-name-template must include the {version} placeholder")
   }
@@ -92,8 +96,9 @@ function classifyRuneInstaller(tag, name, version) {
   return isRune
 }
 
-async function githubJson(url, token) {
+async function githubJson(url, token, fetch, signal) {
   const response = await fetch(url, {
+    signal,
     headers: {
       Accept: "application/vnd.github+json",
       "User-Agent": "CodeNomad-winget-release-automation",
@@ -109,7 +114,7 @@ async function githubJson(url, token) {
   return response.json()
 }
 
-async function downloadAndHash(url) {
+async function downloadAndHash(url, fetch) {
   const response = await fetch(url)
   if (!response.ok || !response.body) {
     throw new Error(`Asset download failed (${response.status})`)
@@ -125,8 +130,14 @@ async function downloadAndHash(url) {
   return hash.digest("hex").toUpperCase()
 }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2))
+async function main({
+  argv = process.argv.slice(2),
+  env = process.env,
+  fetch = globalThis.fetch,
+  now = Date.now,
+  wait = sleep,
+} = {}) {
+  const args = parseArgs(argv)
   if (args.help) {
     printHelp()
     return
@@ -144,20 +155,29 @@ async function main() {
 
   const version = normalizeVersionFromTag(tag)
   const matcher = buildMatcher({
+    tag,
     version,
-    assetNameTemplate: args["asset-name-template"],
+    assetNameTemplate: args["asset-name-template"] || env.WINGET_ASSET_NAME_TEMPLATE_INPUT,
+    repositoryTemplate: env.WINGET_WINDOWS_ASSET_NAME_TEMPLATE,
     assetRegex: args["asset-regex"],
   })
 
-  const deadline = Date.now() + timeoutSeconds * 1000
+  const deadline = now() + timeoutSeconds * 1000
+  const signal = AbortSignal.timeout(Math.ceil(timeoutSeconds * 1000))
   const releaseUrl = `https://api.github.com/repos/${repo}/releases/${releaseId}`
-  const token = args.token || process.env.GITHUB_TOKEN || ""
+  const token = args.token || env.GITHUB_TOKEN || ""
 
   let release
   let asset
 
-  while (Date.now() <= deadline) {
-    release = await githubJson(releaseUrl, token)
+  while (now() < deadline) {
+    try {
+      release = await githubJson(releaseUrl, token, fetch, signal)
+    } catch (error) {
+      if (signal.aborted) break
+      throw error
+    }
+    if (now() >= deadline) break
     const matches = (release.assets || []).filter(
       (candidate) => matcher.regex.test(candidate.name) && candidate.state === "uploaded" && candidate.size > 0,
     )
@@ -173,7 +193,8 @@ async function main() {
 
     const visibleAssets = (release.assets || []).map((item) => item.name).join(", ") || "no assets"
     console.error(`Waiting for release asset ${matcher.description} on ${repo}@${tag}; currently saw ${visibleAssets}`)
-    await sleep(pollIntervalSeconds * 1000)
+    const remaining = deadline - now()
+    if (remaining > 0) await wait(Math.min(pollIntervalSeconds * 1000, remaining))
   }
 
   if (!asset || !release) {
@@ -181,7 +202,7 @@ async function main() {
   }
 
   const isRune = classifyRuneInstaller(tag, asset.name, version)
-  const sha256 = await downloadAndHash(asset.browser_download_url)
+  const sha256 = await downloadAndHash(asset.browser_download_url, fetch)
   const result = {
     asset_name: asset.name,
     asset_regex: matcher.regex.source,
@@ -203,6 +224,7 @@ async function main() {
   } else {
     console.error(`Resolved ${result.asset_name} (${result.asset_sha256})`)
   }
+  return result
 }
 
 if (require.main === module) {
@@ -212,4 +234,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { buildMatcher, normalizeVersionFromTag, classifyRuneInstaller }
+module.exports = { buildMatcher, normalizeVersionFromTag, classifyRuneInstaller, main }

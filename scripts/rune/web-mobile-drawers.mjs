@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {bundleAssetPaths, workspacePolicy} from './web-workspace-policy.mjs'
+import {openTypedProject} from './web-launcher.mjs'
 
 function samePath(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false
@@ -9,7 +10,48 @@ function samePath(a, b) {
     : a === b
 }
 
-export async function mobileDrawersBrowser({values, m, out, browser, storageState, fulfillWorkspaceCreation, writeOutput, recordCleanupError, url, root}) {
+const activeDescendant = page => page.evaluate(() => {
+  const active = document.activeElement
+  const id = active?.getAttribute('aria-activedescendant')
+  const el = (id && document.getElementById(id)) || active
+  const role = el?.getAttribute('role') ?? (el?.localName === 'button' ? 'button' : null)
+  return {role, label: el?.getAttribute('aria-label') || el?.textContent?.trim()}
+})
+
+export async function openRightDrawer({mirror, left, right, m, press, waitExpanded}) {
+  await waitExpanded(left, false)
+  await mirror.getByRole('img', {name: m['instanceShell.connection.connected'], exact: true}).waitFor()
+  await press(left)
+  await waitExpanded(left, true)
+  await press(right)
+  await waitExpanded(left, false)
+  await waitExpanded(right, true)
+}
+
+export async function checkDrawerTabs(page, rightRegion, m, press, flush) {
+  const files = m['instanceShell.rightPanel.tabs.files']
+  const status = m['instanceShell.rightPanel.tabs.status']
+  const tab = name => rightRegion.getByRole('tab', {name, exact: true})
+  const checkFocus = async (role, name) => {
+    await flush(page)
+    const focused = await activeDescendant(page)
+    assert.deepEqual(focused, {role, label: name}, `Expected focus on ${name}`)
+    if (role === 'tab') assert.equal(await tab(name).getAttribute('aria-selected'), 'true', `Expected selection on ${name}`)
+    return focused
+  }
+
+  await page.keyboard.press('Tab')
+  await checkFocus('button', m['instanceShell.rightPanel.customize.toggle'])
+  await page.keyboard.press('Tab')
+  const tabFocused = await checkFocus('tab', files)
+  await press(tab(status))
+  await checkFocus('tab', status)
+  await page.keyboard.press('ArrowRight')
+  await checkFocus('tab', files)
+  return tabFocused
+}
+
+export async function mobileDrawersBrowser({values, m, out, browser, storageState, fulfillWorkspaceCreation, restoreRead, writeOutput, recordCleanupError, url, root}) {
   assert(
     browser && typeof fulfillWorkspaceCreation === 'function' && typeof writeOutput === 'function',
     'Attested browser, fulfillWorkspaceCreation, and writeOutput required for mobileDrawersBrowser',
@@ -81,7 +123,7 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
   const inflightRoutes = new Set()
   const createPage = async ({width, height, colorScheme}) => {
     if (cancelled) throw routeError ?? Error('Mobile drawers probe cancelled')
-    const policy = workspacePolicy({origin: url.origin, project: values.project, assets})
+    const policy = workspacePolicy({origin: url.origin, project: values.project, assets, typedFolder: true})
     const task = (async () => {
       const created = await browser.newContext({
         viewport: {width, height},
@@ -110,6 +152,12 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
       const handle = (async () => {
         try {
           const req = route.request(), u = new URL(req.url()), p = u.pathname
+          const json = await policy.synthetic(req, {mobileDrawers: true})
+          const synthetic = json ? {json} : req.method() === 'GET' && req.frame?.().url() === url.href && await restoreRead(req, u, policy)
+          if (synthetic) {
+            await route.fulfill(synthetic)
+            return
+          }
           let allowed = await policy.request(req)
           if (!allowed && u.origin === url.origin && (await req.allHeaders()).cookie) {
             const [, id, tail] = p.match(/^\/api\/workspaces\/([^/]+)\/(files|worktrees\/[^/]+\/git-status)$/) ?? []
@@ -167,17 +215,7 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     await (await page.waitForFunction(() => ['web.handover.done', 'web.gpu.failed', 'web.handover.failed']
       .some(name => performance.getEntriesByName(name).length))).dispose()
     await press(button(page, m['folderSelection.servers.dialog.connect']))
-    for (const deadline = Date.now() + 20000;;) {
-      const input = page.locator('textarea:focus')
-      if (await input.count() && await input.getAttribute('aria-label') === m['instanceInfo.labels.folder']) {
-        await input.fill(values.project)
-        await page.keyboard.press('Enter')
-        break
-      }
-      assert(Date.now() < deadline, 'Project path textarea must be focusable')
-      await page.keyboard.press('Tab')
-      await page.waitForTimeout(20)
-    }
+    await openTypedProject(page, m, values.project, press)
     await mirror(page).getByRole('tab', {name: path.basename(values.project), exact: true}).waitFor()
     await button(page, m['window.menu.leftPanel']).waitFor()
     await flush(page)
@@ -204,10 +242,9 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
 
     await press(button(page, m['sessionList.filter.ariaLabel']))
     await flush(page)
-    const searchGroup = mirror(page).getByRole('group', {name: m['sessionList.filter.ariaLabel'], exact: true})
-    await searchGroup.waitFor({state: 'attached'})
-    const searchBox = await searchGroup.boundingBox()
-    assert(searchBox && searchBox.width > 100, `Search field missing bounds: ${JSON.stringify(searchBox)}`)
+    const searchGroup = leftRegion.getByRole('group', {name: m['sessionList.filter.ariaLabel'], exact: true})
+    const searchBox = await searchGroup.getByRole('textbox', {name: m['sessionList.filter.ariaLabel'], exact: true}).boundingBox()
+    assert(searchBox && searchBox.width > 100 && searchBox.height > 0, `Search field missing bounds: ${JSON.stringify(searchBox)}`)
     await page.mouse.click(searchBox.x + searchBox.width / 2, searchBox.y + searchBox.height / 2)
     await flush(page)
     const searchInput = page.locator(`input[type="search"]:focus[aria-label="${m['sessionList.filter.ariaLabel']}"]`)
@@ -242,41 +279,18 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     await resize(page, {width: 390, height: 844})
     await press(left)
     await waitExpanded(left, true)
-    await press(leftRegion.getByRole('listitem', {name: 'Existing history', exact: true}))
+    await press(leftRegion.getByRole('treeitem', {name: 'Existing history', exact: true}))
     await mirror(page).getByRole('heading', {name: 'Existing history', exact: true}).waitFor()
     await page.waitForFunction(() => (document.querySelector('[data-rune-a11y]')?.textContent ?? '').includes('Existing project history'))
     await flush(page)
-    if ((await left.getAttribute('aria-expanded')) !== 'true') {
-      await press(left)
-      await waitExpanded(left, true)
-    }
-    await press(right)
-    await waitExpanded(left, false)
-    await waitExpanded(right, true)
-    await mirror(page).getByText(m['instanceShell.connection.connected'], {exact: true}).waitFor()
+    await openRightDrawer({mirror: mirror(page), left, right, m, press, waitExpanded})
 
     const rightRegion = mirror(page).getByRole('region', {name: m['window.menu.rightPanel'], exact: true})
     await rightRegion.waitFor({state: 'attached'})
     const rightBox = await rightRegion.boundingBox()
     assert(rightBox && rightBox.width >= 388, `Floating right drawer must fill 390px viewport, got ${JSON.stringify(rightBox)}`)
 
-    // Tab from right toggle must enter the floating right panel tabs instead of trapping on the toggle.
-    await page.keyboard.press('Tab')
-    await flush(page)
-    const tabFocused = await page.evaluate(() => {
-      const active = document.activeElement
-      const id = active?.getAttribute('aria-activedescendant')
-      const el = (id && document.getElementById(id)) || active
-      return {role: el?.getAttribute('role'), label: el?.getAttribute('aria-label') || el?.textContent?.trim()}
-    })
-    assert.equal(tabFocused.role, 'tab', `Tab from floating right toggle must focus a right-panel tab, got ${JSON.stringify(tabFocused)}`)
-    proof.phone.rightTabFocused = tabFocused
-
-    // ArrowRight from the focused Status tab selects Files, confirming real keyboard focus inside the floating panel.
-    await page.keyboard.press('ArrowRight')
-    await flush(page)
-    const filesTab = mirror(page).getByRole('tab', {name: m['instanceShell.rightPanel.tabs.files'], exact: true})
-    assert.equal(await filesTab.getAttribute('aria-selected'), 'true', 'ArrowRight from focused right-panel tab must select Files')
+    proof.phone.rightTabFocused = await checkDrawerTabs(page, rightRegion, m, press, flush)
     const worktreeTrigger = mirror(page).getByRole('combobox', {name: m['gitPanel.worktree'], exact: true})
       .or(button(page, m['gitPanel.worktree']))
     await worktreeTrigger.waitFor({state: 'attached'})
@@ -313,15 +327,6 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     proof.phone.escapeReturnedFocusToToggle = true
 
     // Verify full Tab wrap + F6 containment inside floating Files drawer: every stop stays in right panel or panel toggles.
-    const activeDescendant = () => page.evaluate(() => {
-      const active = document.activeElement
-      const id = active?.getAttribute('aria-activedescendant')
-      const el = (id && document.getElementById(id)) || active
-      return {
-        role: el?.getAttribute('role'),
-        label: el?.getAttribute('aria-label') || el?.textContent?.trim(),
-      }
-    })
     const isInsideFloatingRight = async cur => {
       if (cur.label === m['window.menu.leftPanel'] || cur.label === m['window.menu.rightPanel']) return true
       if (!cur.role || !cur.label) return false
@@ -331,7 +336,7 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     for (let step = 0; step < 24; step++) {
       await page.keyboard.press('Tab')
       await flush(page)
-      const cur = await activeDescendant()
+      const cur = await activeDescendant(page)
       assert(await isInsideFloatingRight(cur), `Tab escaped floating Files drawer to ${JSON.stringify(cur)}`)
       if (cur.label === m['window.menu.leftPanel']) {
         wrappedToLeft = true
@@ -341,11 +346,11 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     assert(wrappedToLeft, 'Tab inside floating Files drawer must wrap back to left panel toggle')
     await page.keyboard.press('F6')
     await flush(page)
-    const afterF6 = await activeDescendant()
+    const afterF6 = await activeDescendant(page)
     assert(await isInsideFloatingRight(afterF6), `F6 escaped floating Files drawer to ${JSON.stringify(afterF6)}`)
     await page.keyboard.press('Shift+Tab')
     await flush(page)
-    const wrappedBack = await activeDescendant()
+    const wrappedBack = await activeDescendant(page)
     const inRightRegion = wrappedBack.role && wrappedBack.label
       ? (await rightRegion.getByRole(wrappedBack.role, {name: wrappedBack.label, exact: true}).count()) > 0
       : false

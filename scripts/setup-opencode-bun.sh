@@ -94,6 +94,7 @@ else
 fi
 
 INSTALL_DIR="$CACHE_ROOT/$VERSION/$TARGET"
+SHIM_DIR="$INSTALL_DIR/shims"
 BIN_PATH="$INSTALL_DIR/$EXE_NAME"
 STAMP_PATH="$INSTALL_DIR/.integrity"
 
@@ -107,7 +108,7 @@ write_atomic() {
 
 ensure_file() {
   local dest="$1" mode="$2" content="$3"
-  if [ -f "$dest" ] && [ "$(cat "$dest")" = "$content" ]; then
+  if [ -f "$dest" ] && printf '%s' "$content" | cmp -s - "$dest"; then
     if [ -n "$mode" ] && [ ! -x "$dest" ]; then chmod "$mode" "$dest"; fi
     return 0
   fi
@@ -115,32 +116,23 @@ ensure_file() {
 }
 
 ensure_shims() {
-  local bun_sh bunx_sh cmd_bun cmd_bunx
-  bun_sh='#!/bin/sh
+  local name subcommand sh cmd
+  for name in bun bunx; do
+    subcommand=""
+    if [ "$name" = bunx ]; then subcommand="x "; fi
+    printf -v sh '#!/bin/sh
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if [ -x "$dir/opencode.exe" ]; then
-  exec env BUN_BE_BUN=1 "$dir/opencode.exe" "$@"
-fi
-exec env BUN_BE_BUN=1 "$dir/opencode" "$@"
-'
-  bunx_sh='#!/bin/sh
-dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if [ -x "$dir/opencode.exe" ]; then
-  exec env BUN_BE_BUN=1 "$dir/opencode.exe" x "$@"
-fi
-exec env BUN_BE_BUN=1 "$dir/opencode" x "$@"
-'
-  ensure_file "$INSTALL_DIR/bun" +x "$bun_sh"
-  ensure_file "$INSTALL_DIR/bunx" +x "$bunx_sh"
-  if [ "$IS_WINDOWS" = 1 ]; then
-    cmd_bun=$'@echo off\r\nsetlocal\r\nset "BUN_BE_BUN=1"\r\n"%~dp0opencode.exe" %*\r\n'
-    cmd_bunx=$'@echo off\r\nsetlocal\r\nset "BUN_BE_BUN=1"\r\n"%~dp0opencode.exe" x %*\r\n'
-    ensure_file "$INSTALL_DIR/bun.cmd" "" "$cmd_bun"
-    ensure_file "$INSTALL_DIR/bunx.cmd" "" "$cmd_bunx"
-  fi
+exec env BUN_BE_BUN=1 "$dir/../%s" %s"$@"
+' "$EXE_NAME" "$subcommand"
+    ensure_file "$SHIM_DIR/$name" +x "$sh"
+    if [ "$IS_WINDOWS" = 1 ]; then
+      printf -v cmd '@echo off\r\nsetlocal\r\nset "BUN_BE_BUN=1"\r\n"%%~dp0..\\opencode.exe" %s%%*\r\n' "$subcommand"
+      ensure_file "$SHIM_DIR/$name.cmd" "" "$cmd"
+    fi
+  done
 }
 
-mkdir -p "$INSTALL_DIR"
+mkdir -p "$SHIM_DIR"
 CURRENT_STAMP=""
 if [ -f "$STAMP_PATH" ]; then
   CURRENT_STAMP=$(tr -d '\r\n' < "$STAMP_PATH")
@@ -172,14 +164,14 @@ ensure_shims
 
 if [ "$ADD_GITHUB_PATH" = 1 ] && [ -n "${GITHUB_PATH:-}" ]; then
   if [ "$IS_WINDOWS" = 1 ] && command -v cygpath >/dev/null 2>&1; then
-    cygpath -w "$INSTALL_DIR" >> "$GITHUB_PATH"
+    cygpath -w "$SHIM_DIR" >> "$GITHUB_PATH"
   else
-    printf '%s\n' "$INSTALL_DIR" >> "$GITHUB_PATH"
+    printf '%s\n' "$SHIM_DIR" >> "$GITHUB_PATH"
   fi
 fi
 
 case "$PRINT_MODE" in
-  dir) printf '%s\n' "$INSTALL_DIR" ;;
+  dir) printf '%s\n' "$SHIM_DIR" ;;
   bin) printf '%s\n' "$BIN_PATH" ;;
   none) ;;
 esac

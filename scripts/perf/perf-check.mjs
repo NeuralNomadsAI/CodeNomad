@@ -3,7 +3,6 @@
 import assert from "node:assert/strict"
 import { appendFileSync, readFileSync, readdirSync } from "node:fs"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { assertRatchet, budgetReport } from "./budget-report.mjs"
 import { byFile, byFunction } from "./coverage-top.mjs"
@@ -20,6 +19,7 @@ const { values, positionals: [directory] } = parseArgs({
   },
 })
 assert(directory, "Pass the benchmark results directory")
+assert(values.client !== "tui", "--client must differ from the tui reference")
 const latencyOnly = values["latency-only"]
 // Solid counters need a checkout that still holds the Solid UI (the legacy branch).
 assert(latencyOnly || values.tree, "Pass --tree <legacy checkout> for Solid counters, or --latency-only")

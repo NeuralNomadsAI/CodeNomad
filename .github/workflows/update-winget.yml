@@ -90,10 +90,8 @@ jobs:
       is_rune: ${{ steps.release_asset.outputs.is_rune }}
       package_identifier: ${{ steps.package.outputs.identifier }}
     env:
-      WINGET_WINDOWS_ASSET_NAME_TEMPLATE: >-
-        ${{ inputs.asset_name_template ||
-        (startsWith(needs.resolve-release.outputs.release_tag, 'rune-v') && 'CodeNomad-Rune-windows-x64-{version}-setup.exe') ||
-        vars.WINGET_WINDOWS_ASSET_NAME_TEMPLATE || 'CodeNomad-Tauri-windows-x64-{version}.exe' }}
+      WINGET_ASSET_NAME_TEMPLATE_INPUT: ${{ inputs.asset_name_template }}
+      WINGET_WINDOWS_ASSET_NAME_TEMPLATE: ${{ vars.WINGET_WINDOWS_ASSET_NAME_TEMPLATE }}
       WINGET_ASSET_WAIT_TIMEOUT_SECONDS: ${{ vars.WINGET_ASSET_WAIT_TIMEOUT_SECONDS || '900' }}
       WINGET_ASSET_POLL_INTERVAL_SECONDS: ${{ vars.WINGET_ASSET_POLL_INTERVAL_SECONDS || '15' }}
     steps:
@@ -118,7 +116,6 @@ jobs:
             --repo "$GITHUB_REPOSITORY"
             --release-id "$RELEASE_ID"
             --tag "$RELEASE_TAG"
-            --asset-name-template "$WINGET_WINDOWS_ASSET_NAME_TEMPLATE"
             --timeout-seconds "$WINGET_ASSET_WAIT_TIMEOUT_SECONDS"
             --poll-interval-seconds "$WINGET_ASSET_POLL_INTERVAL_SECONDS"
             --github-output "$GITHUB_OUTPUT"

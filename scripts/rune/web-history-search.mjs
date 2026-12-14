@@ -29,7 +29,7 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     if(!touch)return locator.click({force:true})
     await locator.waitFor()
     const box=await locator.boundingBox()
-    assert(box)
+    assert(box&&box.y>=0&&box.y+box.height<=page.viewportSize().height,'Tap target must be on screen')
     await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2)
   }
   const press=(root,key)=>activate(root.getByRole('button',{name:messages[key]??key,exact:true}))
@@ -42,7 +42,7 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
   await input.fill('Ex')
   const minimum=messages['messageSection.search.count.minChars'].replace('{count}','3')
   await search.getByText(minimum,{exact:true}).waitFor()
-  await page.locator('[aria-live="polite"]').filter({hasText:minimum}).waitFor({state:'attached'})
+  await search.locator('[aria-live="polite"]').filter({hasText:minimum}).waitFor({state:'attached'})
   const focusLabel=label=>page.waitForFunction(expected=>{
     const active=document.activeElement
     const id=active?.getAttribute('aria-activedescendant')
@@ -75,12 +75,16 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     && (route==='window'||response.request().postDataJSON()?.query==='Existing'))
   const [literal]=await Promise.all([read('query'),input.fill('Existing')])
   assert(literal.ok(),`Literal broker status ${literal.status()}`)
-  await search.getByRole('button',{name:'Existing answer',exact:true}).waitFor()
-  const title=search.getByText(messages['messageSection.search.ariaLabel'],{exact:true})
+  const hitName=(kind,text)=>`${messages['history.'+kind]} ${text}`
+  const answer=hitName('text','Existing answer')
+  await search.getByRole('button',{name:answer,exact:true}).waitFor()
+  const title=search.getByRole('button',{name:messages['messageSection.search.closeAriaLabel'],exact:true})
   const start=await title.boundingBox()
   assert(start)
-  const x=start.x+8,y=start.y+start.height/2
+  // The draggable spacer ends at the close button.
+  const x=start.x-20,y=start.y+start.height/2
   const height=page.viewportSize().height
+  const shiftX=40
   const distance=touch?28:height-20-y
   if(touch){
     const event=(type,dx,dy)=>cdp.send('Input.dispatchTouchEvent',{
@@ -88,26 +92,28 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     })
     await event('touchStart',0,0)
     await event('touchMove',10,14)
-    await event('touchMove',40,distance)
+    await event('touchMove',shiftX,distance)
     assert(await input.evaluate(el=>el===document.activeElement),'Dragging must keep the real search input focused')
     await event('touchEnd')
   }else{
     // Move the window away from the transcript area sampled for active-match ink.
     await page.mouse.move(x,y)
     await page.mouse.down()
-    await page.mouse.move(x+40,y+distance,{steps:5})
+    await page.mouse.move(x+shiftX,y+distance,{steps:5})
     assert(await input.evaluate(el=>el===document.activeElement),'Dragging must keep the real search input focused')
     await page.mouse.up()
   }
-  await title.evaluate((element,start)=>new Promise((resolve,reject)=>{
+  // The desktop drag clamps at the bottom. Its final X distinguishes the last step in the mirror.
+  await title.evaluate((element,{targetX,minY})=>new Promise((resolve,reject)=>{
     const until=performance.now()+3000
     const sample=now=>{
-      if(element.getBoundingClientRect().top>start.y+start.moved)resolve()
+      const {left,top}=element.getBoundingClientRect()
+      if(top>minY&&(targetX===null||Math.abs(left-targetX)<1))resolve()
       else if(now>=until)reject(Error('Dragging the toolbar must move the search window'))
       else requestAnimationFrame(sample)
     }
     requestAnimationFrame(sample)
-  }),{y:start.y,moved:touch?10:80})
+  }),{targetX:touch?null:start.x+shiftX,minY:start.y+(touch?10:80)})
   assert(await input.evaluate(el=>el===document.activeElement),'Releasing the toolbar must keep the query editable')
   let windows=0
   let excerpts=0
@@ -117,14 +123,37 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
   }
   page.on('request',count)
   try{
-    await press(search,'Existing answer')
+    await press(search,answer)
     assert.equal(windows,0,'A resident result needs no window')
+    // Fit all four technical hits before tapping their actual centers.
+    if(touch)await resize({width:844,height:540})
     const technical=search.getByRole('checkbox',{name:messages['history.technical'],exact:true})
-    await Promise.all([read('query'),activate(technical)])
+    const [results]=await Promise.all([read('query'),activate(technical)])
+    assert(results.ok()&&results.request().postDataJSON().includeTechnical)
     await search.getByRole('checkbox',{name:messages['history.technical'],exact:true,checked:true}).waitFor()
     const rail=page.getByRole('navigation',{name:messages['messageTimeline.ariaLabel']})
     const grep=rail.getByRole('button',{name:'grep',exact:true}).first()
-    const toolHit='Existing technical tool match'
+    const toolHit=hitName('tool','Existing technical tool match')
+    const reasoningHit=hitName('reasoning','Existing reasoning match')
+    const argumentsHit=hitName('tool','Existing arguments only')
+    await Promise.all([answer,toolHit,reasoningHit,argumentsHit].map(name=>
+      search.getByRole('button',{name,exact:true}).waitFor()))
+    // On the resized phone the resident match centers after its row is mounted.
+    const conversation=page.getByRole('region',{name:messages['settings.voice.conversation.title'],exact:true})
+    const answerTop=(center=false)=>conversation.evaluate((region,center)=>new Promise((resolve,reject)=>{
+      const until=performance.now()+3000
+      const sample=now=>{
+        const view=region.getBoundingClientRect()
+        const row=[...region.querySelectorAll('p')].find(p=>p.textContent==='Existing answer')?.getBoundingClientRect()
+        if(row?.height&&row.top>=view.top&&row.bottom<=view.bottom){
+          const top=row.top-view.top
+          if(!center||Math.abs(top+row.height/2-view.height/2)<1)return resolve(top)
+        }
+        if(now>=until)return reject(Error('Existing answer did not reach its reading position'))
+        requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+    }),center)
     const toolBody=page.getByText('Found Existing technical tool match',{exact:true}).and(page.locator('p, pre, code'))
     const filtered=search.getByText(messages['history.destinationFiltered'],{exact:true})
     const alert=page.getByRole('alert').filter({hasText:messages['history.destinationFiltered']})
@@ -134,21 +163,37 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
       await source.waitFor()
       assert.equal(await page.getByRole('heading',{name:'Another session',exact:true}).count(),0)
     }
-    const setTool=async mode=>{
-      const response=await attestedPatch('/api/storage/config/ui',{
-        settings:{toolCallExpansionDefaults:{tools:{grep:mode}}},
-      })
+    const setTool=async(mode,expectedTop)=>{
+      const before=windows
+      const [refresh,response]=await Promise.all([
+        page.waitForResponse(r=>r.url().endsWith('/session-history/window')&&r.request().postDataJSON().sessionID==='ses_existing'),
+        attestedPatch('/api/storage/config/ui',{settings:{toolCallExpansionDefaults:{tools:{grep:mode}}}}),
+      ])
       assert(response.ok,`History search config PATCH failed with status ${response.status}`)
+      const target=refresh.request().postDataJSON().target
+      assert.equal(target.kind,'around')
+      assert.match(target.messageID,/^message-0000[0-2]$/)
+      assert.equal((await refresh.json()).status,'window')
+      await grep.waitFor({state:mode==='hidden'?'detached':'visible'})
+      // The rail reflects the filter immediately; Fork requires an installed reader window.
+      await page.getByRole('button',{name:messages['messageItem.actions.forkTitle'],exact:true,disabled:false}).first().waitFor()
+      if(expectedTop!==undefined){
+        const top=await answerTop()
+        assert(Math.abs(top-expectedTop)<1,`Setting grep to ${mode} moved the answer from ${expectedTop} to ${top}`)
+      }
+      assert.equal(windows,before+1,'Changing visibility rereads only the source bookmark')
     }
     await grep.waitFor()
-    await setTool('hidden')
-    await grep.waitFor({state:'detached'})
+    const bookmark=await answerTop(touch)
+    assert.equal(windows,0,'Rendering technical results must keep the resident window')
+    await setTool('hidden',bookmark)
+    const hidden=windows
     await press(search,toolHit)
     await filtered.waitFor()
     assert.equal(await toolBody.count(),0,'A filtered search hit must not reveal a tool')
-    assert.equal(windows,0,'A refused resident jump must keep its window')
-    await setTool('collapsed')
-    await grep.waitFor()
+    assert.equal(windows,hidden,'A refused resident jump must keep its window')
+    await setTool('collapsed',bookmark)
+    const shown=windows
     assert.equal(await toolBody.count(),0,'Showing the tool must leave its group collapsed')
     await installPngReader(page)
     const activeInk=async box=>{
@@ -162,8 +207,8 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
       },(await page.screenshot(box?{clip:box}:{})).toString('base64'))
     }
     for(const [hit,body] of [
-      ['Existing technical tool match','Found Existing technical tool match'],
-      ['Existing reasoning match','Existing reasoning match in the opened card'],
+      [toolHit,'Found Existing technical tool match'],
+      [reasoningHit,'Existing reasoning match in the opened card'],
     ]){
       await press(search,hit)
       await filtered.waitFor({state:'detached'})
@@ -171,10 +216,10 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
       if(touch)continue
       assert(await activeInk(),`The active occurrence is painted for ${hit}`)
     }
-    assert.equal(windows,0,'Revealing technical matches must also stay local')
-    await press(search,'Existing arguments only')
+    assert.equal(windows,shown,'Revealing technical matches must also stay local')
+    await press(search,argumentsHit)
     await rejected()
-    assert.equal(windows,0,'Arguments-only refusal must also stay local')
+    assert.equal(windows,shown,'Arguments-only refusal must also stay local')
     await alert.evaluate(el=>new Promise((resolve,reject)=>{
       const until=performance.now()+3000
       const step=now=>{
@@ -211,15 +256,16 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     const workspace=page.getByRole('option',{name:messages['history.workspace'],exact:true})
     const [ranked]=await Promise.all([read('ranked'),activate(workspace)])
     if(!ranked.ok())assert.fail(`Ranked broker status ${ranked.status()}: ${await ranked.text()}`)
-    await search.getByRole('button',{name:'Existing ranked destination',exact:true}).waitFor()
-    const first=search.getByRole('button',{name:'Existing ranked destination',exact:true})
+    const destinationName=hitName('text','Existing ranked destination')
+    const remoteTool=hitName('tool','Existing remote tool match')
+    const first=search.getByRole('button',{name:destinationName,exact:true})
     await search.locator('[aria-description="Another session · history-linked"]').and(first).waitFor()
-    const rankedNames=await search.getByRole('button').filter({hasText:/^Existing /}).allTextContents()
-    assert.deepEqual(rankedNames.slice(0,2).sort(),['Existing answer','Existing ranked destination'])
-    assert.equal(rankedNames[2],'Existing remote tool match')
+    const rankedNames=await search.getByRole('button').filter({hasText:/Existing /}).allTextContents()
+    assert.deepEqual(rankedNames.slice(0,2).sort(),[answer,destinationName].sort())
+    assert.equal(rankedNames[2],remoteTool)
     if(!touch){
       const remotePreview=page.waitForResponse(response=>response.url().endsWith('/session/ses_another/message/message-00001'))
-      await press(search,'Existing remote tool match')
+      await press(search,remoteTool)
       assert((await remotePreview).ok())
       const release=holdNextAnchor()
       try{
@@ -229,64 +275,91 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
         await page.keyboard.press('Enter')
         assert.equal((await proposed).postDataJSON().sessionID,'ses_another')
         await setTool('hidden')
-        await grep.waitFor({state:'detached'})
       }finally{release()}
       await rejected()
       await search.getByRole('group',{name:'Another session',exact:true}).waitFor()
-      assert.equal(windows,1,'Only the destination preflight may read a window on refusal')
+      assert.equal(windows,shown+2,'Only the destination preflight and the visibility refresh may read windows on refusal')
       await setTool('collapsed')
-      await grep.waitFor()
     }
-    const beforeOpen=touch?0:1
+    const beforeOpen=shown+(touch?0:3)
+    assert.equal(windows,beforeOpen)
     if(touch){
-      await resize({width:844,height:245})
-      const close=search.getByRole('button',{name:messages['messageSection.search.closeAriaLabel'],exact:true})
       const more=search.getByRole('button',{name:messages['history.furtherBack'],exact:true})
-      const short=await search.boundingBox(), toolbar=await close.boundingBox()
-      assert(short&&toolbar&&short.height<245)
-      const bottom=short.y+short.height
-      const inside=async locator=>{
-        const box=await locator.boundingBox()
-        return box&&box.height>0&&box.y+box.height<=bottom
-      }
-      assert(!await inside(more),'The continuation starts below the short window')
-      await cdp.send('Input.synthesizeScrollGesture',{
-        x:short.x+short.width/2,y:bottom-18,yDistance:-350,gestureSourceType:'touch',speed:800,preventFling:true,
-      })
-      await more.waitFor()
-      // Rune may still be returning from elastic overscroll after CDP ends the gesture.
-      // Tap only once the painted button is stable, rather than chasing it with a second tap.
-      await more.evaluate((element,bottom)=>new Promise((resolve,reject)=>{
-        let previous, stable=0, stableSince=0
-        const deadline=performance.now()+3000
-        const sample=now=>{
-          const {x,y,width,height}=element.getBoundingClientRect()
-          const rect=[x,y,width,height].join()
-          if(width>0&&height>0&&y+height<=bottom&&rect===previous){
-            stable++
-            if(stable>=4&&now-stableSince>=200)resolve()
-            else if(now>=deadline)reject(Error('Continuation never settled after the swipe'))
-            else requestAnimationFrame(sample)
-            return
-          }
-          previous=rect
-          stable=0
-          stableSince=now
-          if(now>=deadline)reject(Error('Continuation never settled after the swipe'))
-          else requestAnimationFrame(sample)
+      const model=page.getByRole('button',{name:messages['modelSelector.trigger.primary'].replace('{model}',messages['modelSelector.none']),exact:true})
+      const worktree=page.getByRole('combobox',{name:messages['sessionList.worktree.tooltip'].replace('{worktree}',messages['sessionList.worktree.workspace']),exact:true})
+      let current=ranked
+      for(const [height,x] of [[320,352],[320,160],[245,352]]){
+        await resize({width:844,height})
+        const short=await search.boundingBox(), toolbar=await title.boundingBox()
+        assert(short&&toolbar&&short.y>=0&&short.height<height)
+        const bottom=short.y+short.height
+        const y=height-26
+        assert(y<bottom&&bottom<=height&&x>short.x&&x<short.x+short.width)
+        if(height===320){
+          const underneath=await (x===352?model:worktree).boundingBox()
+          assert(underneath&&x>=underneath.x&&x<underneath.x+underneath.width&&y>=underneath.y&&y<underneath.y+underneath.height,
+            `Swipe at ${x},${y} must cover a live composer selector`)
         }
-        requestAnimationFrame(sample)
-      }),bottom)
-      assert(await inside(more),'Scrolling the window body reveals the continuation')
-      assert.deepEqual(await close.boundingBox(),toolbar,'The toolbar stays fixed while the body scrolls')
-      const [older]=await Promise.all([read('ranked'),activate(more)])
-      assert(older.ok())
-      assert.equal(older.request().postDataJSON().cursor,(await ranked.json()).cursor)
-      await search.getByRole('button',{name:'Existing older result',exact:true}).waitFor()
-      await resize(landscape)
-      await input.fill('Ex')
-      await Promise.all([read('ranked'),input.fill('Existing')])
-      await first.waitFor()
+        const start=await more.boundingBox(), hit=await first.boundingBox()
+        assert(start&&hit&&start.y+start.height>bottom,'The continuation starts below the short window')
+        const swipe=y=>cdp.send('Input.synthesizeScrollGesture',{
+          x,y,yDistance:-160,gestureSourceType:'touch',speed:800,preventFling:true,
+        })
+        await swipe(y)
+        // A gesture starting inside the nested list moves the hits first.
+        await first.evaluate((el,top)=>new Promise((resolve,reject)=>{
+          const end=performance.now()+3000
+          const moved=()=>{
+            if(el.getBoundingClientRect().top<top-1)return resolve()
+            if(performance.now()>end)return reject(Error('Swipe did not scroll the search results'))
+            requestAnimationFrame(moved)
+          }
+          moved()
+        }),hit.y)
+        const assertClosed=async()=>{
+          assert.equal(await page.getByRole('listbox').count(),0,`Swipe at ${x},${y} opened a selector`)
+          assert.equal(await page.locator('[aria-expanded="true"]').and(model.or(worktree)).count(),0)
+          assert.equal(await page.getByText(messages['instanceShell.worktree.create'],{exact:true}).count(),0)
+        }
+        if(height===320){
+          await assertClosed()
+          await swipe(bottom-54)
+        }
+        // Wait for elastic overscroll to settle before the single tap.
+        await more.evaluate((element,bottom)=>new Promise((resolve,reject)=>{
+          let previous,stable=0,stableSince=0
+          const deadline=performance.now()+3000
+          const sample=now=>{
+            const {x,y,width,height}=element.getBoundingClientRect()
+            const rect=[x,y,width,height].join()
+            if(width>0&&height>0&&y+height<=bottom&&rect===previous){
+              if(++stable>=4&&now-stableSince>=200)return resolve()
+            }else{
+              previous=rect
+              stable=0
+              stableSince=now
+            }
+            if(now>=deadline)reject(Error('Continuation never settled after the swipe'))
+            else requestAnimationFrame(sample)
+          }
+          requestAnimationFrame(sample)
+        }),bottom)
+        const end=await more.boundingBox()
+        assert(end&&end.y>=toolbar.y+toolbar.height&&end.y+end.height<=bottom,'Scrolling the body reveals the continuation')
+        assert.deepEqual(await title.boundingBox(),toolbar,'The toolbar stays fixed while the body scrolls')
+        await assertClosed()
+        const [older]=await Promise.all([read('ranked'),activate(more)])
+        assert(older.ok())
+        assert.equal(older.request().postDataJSON().cursor,(await current.json()).cursor)
+        await search.getByRole('button',{name:hitName('text','Existing older result'),exact:true}).waitFor()
+        await resize(landscape)
+        await page.keyboard.press('Control+f')
+        await input.fill('Ex')
+        const [restarted]=await Promise.all([read('ranked'),input.fill('Existing')])
+        assert(restarted.ok())
+        current=restarted
+        await first.waitFor()
+      }
       // The inter-session preview adds content; return to the original mobile viewport.
       await resize(viewport)
     }
@@ -295,7 +368,7 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     void preview.catch(()=>{})
     const details=search.getByRole('group',{name:'Another session',exact:true})
     try{
-      await press(search,'Existing ranked destination')
+      await activate(first)
       await details.getByText(messages['messageSection.search.searching'],{exact:true}).waitFor()
       assert.equal(windows,beforeOpen,'Loading an excerpt must not page the transcript')
     }finally{

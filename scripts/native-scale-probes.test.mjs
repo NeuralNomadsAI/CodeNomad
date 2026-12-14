@@ -2,7 +2,30 @@ import assert from "node:assert/strict"
 import path from "node:path"
 import test from "node:test"
 import { locationKey } from "./native-scale-events.mjs"
-import { activeRootCoverage, assertWebSearchSettings, assertWorktreeInventory, readPages, shellSucceeded } from "./native-scale-probes.mjs"
+import { activeRootCoverage, activeStageSummary, assertWebSearchSettings, assertWorktreeInventory, measurement, readPages, shellSucceeded } from "./native-scale-probes.mjs"
+
+test("active stage p95 uses only the measured interval of each wave", () => {
+  const step = ms => `route-trace active-page step=catalogue elapsed-ms=${ms}\n`
+  const first = { before: step(3000), after: step(3000) + step(10) }
+  const before = first.after + step(2000)
+  const summary = activeStageSummary([first, { before, after: before + step(20) }])
+  assert.deepEqual(summary.catalogue, { count: 2, p50: 10, p95: 20, max: 20 })
+  assert.throws(() => activeStageSummary([{ before, after: step(20) }]), /truncated/)
+})
+
+test("slow warmups stay in the trace but never enter active workload percentiles", () => {
+  const report = { samples: [] }
+  const metrics = measurement(report)
+  for (let wave = 0; wave < 2; wave++) {
+    metrics.record("session/active", 200, 3000, "warmup", 20)
+    for (const ms of [10, 20, 30, 40]) metrics.record("session/active", 200, ms, "workload", 20)
+  }
+  assert.equal(report.samples.length, 10)
+  const group = metrics.summary()["session/active"][20]
+  assert.equal(group.ms.p95, 40)
+  assert.equal(group.okMs.p95, 40)
+  assert.equal(group.statuses[200], 8)
+})
 
 function fixturePages(...pages) {
   const errors = [], routes = []

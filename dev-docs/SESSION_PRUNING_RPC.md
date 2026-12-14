@@ -211,7 +211,17 @@ generation's own interval. Completed direct calls take their stem from
 matches the Code Mode notice by stem in the exclusive interval between the
 call's start and the next eligible Code Mode writer's start, requiring
 each earlier interval to have one matching notice. Errored Code Mode calls
-are excluded from notice pairing. Calls whose stem is
+are excluded from notice pairing.
+
+An eligible Code Mode writer can precede its notice by up to 32 intervening assistant
+rows within 32 MiB. Pairing checks back from the notice through the possible
+writer. On continuation, SQLite checks up to 32 newer assistant rows within
+32 MiB for intervening calls, separately from the older rows. Each intervening
+row's pairing metadata must fit 64 KiB, including rows on the current page.
+`imageReference` reuses its recent-write scan for this check. Incomplete
+coverage or duplicate notices for a job leave its identity unknown.
+
+Calls whose stem is
 unknown remain possible writers of any file. Relative read names and parent
 references resolve lexically against the session directory in the daemon's
 path style (Windows without case); one outside the location has no label and no
@@ -233,10 +243,11 @@ newest 32 assistant rows within 32 MiB must reach the item, with a complete
 notice scan. An undecoded row dated from the read's start (or the generation's
 notice time), or a call from then that may write any file, is `unverifiable`.
 A call to the same stem from then or another notice naming the file later
-returns `changed`. A generation target is also refused as
-`unverifiable` when the scan cuts its range, or while another call that may write
-its file, started before its notice (or at an unknown time) in the item's range or
-later, lacks a completion time or a decoded notice of its own.
+returns `changed`. A generation target is `unverifiable` if the scan cuts
+its range or two jobs report the same file at the same instant. Other calls
+in the item's range or later that may write its file and started before its
+notice (or at an unknown time) each require a completion time and a verified
+completion or error notice.
 The result is a lexical Location-relative path for composer prefill. The RPC
 checks recorded calls and notices only. Opening the file requires normal
 file access checks.

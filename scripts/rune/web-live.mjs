@@ -39,7 +39,7 @@ export async function openSessionSearch(page, sidebar, messages, tap) {
     started=await page.evaluate(()=>performance.now())
     const editor=page.locator('input[type="search"]:focus').and(page.getByRole('searchbox',{name,exact:true}))
     assert.equal(await editor.count(),0,'Opening search must not focus the field')
-    await touch(field,'group')
+    await touch(field.getByRole('textbox',{name,exact:true}),'textbox')
     await editor.waitFor({state:'attached'})
     const semantics=await editor.evaluate(el=>({
       type:el.type,
@@ -75,16 +75,45 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
   await command('cut')
   await connecting.waitFor()
   assert.equal(await text(messages['authRecovery.pairingTitle']).count(),0)
-  let older
-  if(workspaces){
-    const button=page.getByRole('button',{name:messages['rune.older'],exact:true})
-    const disabled=await button.evaluate(el=>el.disabled||el.getAttribute('aria-disabled')==='true')
-    assert.equal(disabled,true,'Older messages button must expose disabled state while reconnecting')
-    older={expected:'disabled',observed:'disabled',status:'pass'}
+  const firstName=messages['messageSection.scroll.toFirstAriaLabel']
+  const first=disabled=>page.getByRole('button',{name:firstName,exact:true,disabled})
+  const hit=async locator=>{
+    const box=await locator.boundingBox();assert(box)
+    await tap(box.x+box.width/2,box.y+box.height/2)
   }
+  const historyTarget=req=>{
+    if(req.method()!=='POST'||!req.url().endsWith('/session-history/window'))return
+    const input=req.postDataJSON()
+    if(input.sessionID==='ses_existing')return input.target.kind
+  }
+  const reads=[]
+  const record=req=>{
+    const kind=historyTarget(req)
+    if(kind==='oldest'||kind==='before')reads.push(kind)
+  }
+  page.on('request',record)
+  try{
+    await hit(first(true))
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    assert(await connecting.isVisible())
+    assert(await first(true).isVisible())
+    assert.deepEqual(reads,[],'Tapping first while reconnecting must not load history')
+  }finally{page.off('request',record)}
   await command('resume')
   await text('Mobile recovered history').waitFor()
   await connecting.waitFor({state:'hidden'})
+  const [response]=await Promise.all([
+    page.waitForResponse(res=>historyTarget(res.request())==='oldest'),
+    hit(first(false)),
+  ])
+  assert.equal(response.status(),200)
+  const oldest=await response.json()
+  assert.equal(oldest.status,'window')
+  assert.equal(oldest.messages[0].id,'message-00000')
+  await text('Mobile history row 0').waitFor()
+  await hit(page.getByRole('button',{name:messages['rune.latest'],exact:true}))
+  await text('Mobile recovered history').waitFor()
+  const older={expected:'disabled',observed:'disabled',status:'pass',resumed:'oldest'}
   const evidence={live:true,recovered:true,older}
   if(revoke){
     const draft='Draft across device revocation'
@@ -102,14 +131,10 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
     const left=page.getByRole('button',{name:messages['window.menu.leftPanel'],exact:true})
     const sidebar=page.getByRole('region',{name:messages['window.menu.leftPanel'],exact:true})
     const search=sidebar.getByRole('button',{name:messages['sessionList.filter.ariaLabel'],exact:true})
-    const hit=async locator=>{
-      const box=await locator.boundingBox();assert(box)
-      await tap(box.x+box.width/2,box.y+box.height/2)
-    }
     await hit(left)
     const searchEditor=await openSessionSearch(page, sidebar, messages, tap)
     await searchEditor.fill('Another session')
-    await sidebar.getByRole('listitem',{name:'Another session',exact:true}).waitFor()
+    await sidebar.getByRole('treeitem',{name:'Another session',exact:true}).waitFor()
     const afterTransport=eventSources()
     const previous=[...workspaces]
     const newHistory=page.waitForResponse(response=>{
@@ -117,15 +142,18 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
       return match&&!previous.includes(match[1])&&response.ok()&&response.request().postDataJSON()?.sessionID==='ses_existing'
     },{timeout:45000})
     void newHistory.catch(()=>{})
+    for(const id of previous)policy.restarting.add(id)
     const {older,witness,serverPid}=await command('restart')
     assert(Number.isSafeInteger(serverPid)&&serverPid>0,'Restarted fixture must report its new owned server PID')
     if(onRestart)await onRestart(serverPid)
     assert(previous.length&&previous.every(id=>older.includes(id)),'Fixture had the browser-owned workspaces before reboot')
-    assert.equal((await (await newHistory).json()).status,'window','Rebind the conversation while search is open')
+    const rebound=await newHistory
+    assert.equal((await rebound.json()).status,'window','Rebind the conversation while search is open')
+    policy.restarting.clear()
     assert.equal(await search.getAttribute('aria-expanded'),'true','Search must stay open through restart')
     await hit(search)
-    await sidebar.getByRole('listitem',{name:'Existing history',exact:true}).waitFor({timeout:45000})
-    await sidebar.getByRole('listitem',{name:'Linked checkout next page',exact:true}).waitFor()
+    await sidebar.getByRole('treeitem',{name:'Existing history',exact:true}).waitFor({timeout:45000})
+    await sidebar.getByRole('treeitem',{name:'Linked checkout next page',exact:true}).waitFor()
     await hit(left)
     await text('Mobile Rust restart history').waitFor({timeout:45000})
     await connecting.waitFor({state:'hidden'})
@@ -137,19 +165,42 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
     assert(ids.includes(witness),'Reopening by folder must leave the other occurrence intact')
     const fresh=[...workspaces].filter(id=>!previous.includes(id))
     assert(fresh.length===1&&ids.includes(fresh[0]),'Browser must claim exactly one new workspace for the active tab')
+    assert.equal(new URL(rebound.url()).pathname,`/api/workspaces/${fresh[0]}/session-history/window`)
+    assert.notEqual(fresh[0],witness)
     for(const id of previous)workspaces.delete(id)
     assert.equal(await (await focus()).inputValue(),draft)
     assert(eventSources()>afterTransport,'Rust restart must open a new EventSource')
     assert.equal(page.url(),url.href)
     evidence.recoveredAfterRustRestart=true
     evidence.ordinaryCatalogueAfterClosingSearch=true
+    const historyUrl=`${url.origin}/api/workspaces/${fresh[0]}/session-history/window`
+    const reread=()=>page.waitForResponse(res=>{
+      if(res.url()!==historyUrl||res.request().method()!=='POST'||!res.ok())return false
+      const input=res.request().postDataJSON()
+      return input.sessionID==='ses_existing'&&input.target.kind==='latest'
+    },{timeout:45000})
+    const verifyRecovery=async (historyRead,before)=>{
+      const body=await (await historyRead).json()
+      assert.equal(body.status,'window')
+      assert(body.latest&&body.messages.some(row=>row.content?.some(part=>part.text==='Mobile Rust restart history')))
+      await connecting.waitFor({state:'hidden'})
+      await text('Mobile Rust restart history').waitFor({timeout:45000})
+      await page.waitForFunction(workspaceId=>{
+        const state=JSON.parse(sessionStorage.getItem('codenomad.rune.alpha.client-state.v1')||'null')?.session
+        const tab=state?.tabs[state.activeTabIndex]
+        return tab?.workspaceId===workspaceId&&tab.activeSessionId==='ses_existing'
+      },fresh[0])
+      assert.equal(await (await focus()).inputValue(),draft)
+      assert.equal(eventSources(),before+1,'Re-pairing must open one real EventSource')
+      assert.equal(page.url(),url.href,'Original document stays on its conversation')
+    }
     // Prepare the pairing link and second tab and restore front focus BEFORE revoking the device,
     // so neither tab creation nor bringToFront can trigger an unintercepted FocusCheck probe.
     const again=new URL(await command('pair'))
     assert.equal(again.origin,url.origin)
     assert.equal(again.pathname,'/remote-pair')
     again.searchParams.set('locale','he')
-    let beforeRevoke=0
+    let beforeRevoke=0,historyRead
     const tab=await context.newPage()
     try {
       const pairFlow=await preparePair(tab, again, {fromLink, waitUntil:'commit'})
@@ -322,6 +373,8 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
             await dialog.waitFor()
             await text(messages['rune.pairing_guide']).waitFor()
             assert.equal(await dialog.getByRole('textbox').count(),0,'Browser pairing never shows a password form')
+            historyRead=reread()
+            void historyRead.catch(()=>{})
           } finally {
             releaseFollowUp.resolve()
             if(heldFollowUp)await followUpSettled.promise
@@ -340,12 +393,40 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
         }
       } finally { await pairFlow.dispose() }
     } finally { await tab.close().catch(()=>{}) }
-    await connecting.waitFor({state:'hidden'})
-    assert.equal(await (await focus()).inputValue(),draft)
-    assert(eventSources()>beforeRevoke,'Re-pairing must open a new real EventSource')
-    assert.equal(page.url(),url.href,'Original document stays on its conversation')
+    await verifyRecovery(historyRead,beforeRevoke)
     evidence.repairedWithDraft=true
     evidence.crossOriginRePairLink=fromLink
+
+    // Leave the device revoked past the longest (4 s) stream retry delay.
+    const later=new URL(await command('pair'))
+    assert.equal(later.origin,url.origin)
+    assert.equal(later.pathname,'/remote-pair')
+    later.searchParams.set('locale','he')
+    const beforeWait=eventSources()
+    await command('revoke')
+    const waiting=page.getByRole('dialog',{name:messages['authRecovery.pairingTitle'],exact:true})
+    await waiting.waitFor()
+    const attempts=[]
+    const observe=req=>{
+      const path=new URL(req.url()).pathname
+      if(path==='/api/meta'||path==='/api/events'||path.endsWith('/session/active')||req.url()===historyUrl)attempts.push(path)
+    }
+    page.on('request',observe)
+    try { await page.waitForTimeout(4500) } finally { page.off('request',observe) }
+    assert.deepEqual(attempts,[],'No automatic stream or history retries while waiting for pairing')
+    assert(await waiting.isVisible())
+    assert.equal(eventSources(),beforeWait)
+    const other=await context.newPage()
+    const resumed=reread()
+    void resumed.catch(()=>{})
+    try {
+      await navigatePair(other,later,{waitUntil:'commit'})
+      await page.bringToFront()
+      await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+      await waiting.waitFor({state:'detached'})
+    } finally { await other.close().catch(()=>{}) }
+    await verifyRecovery(resumed,beforeWait)
+    evidence.suspendedUntilPaired=true
   }
   await command('reset')
   return evidence
@@ -378,13 +459,14 @@ export async function revokedLauncher({context,url,messages}){
       assert(!nodes.some(node=>!node.ignored&&node.name?.value==='Password input'),'The inactive password proxy must stay out of the accessibility tree')
       return generic[0]?.autocomplete??null
     }
-    const serverAddress=page.locator('[data-rune-a11y]').getByRole('textbox',{name:messages['rune.server'],exact:true})
+    const addressLabel=messages['folderSelection.browseMenu.addField']
+    const serverAddress=page.locator('[data-rune-a11y]').getByRole('textbox',{name:addressLabel,exact:true})
     await serverAddress.waitFor()
     assert.notEqual(await serverAddress.getAttribute('aria-disabled'),'true','Launcher server address must be enabled before tapping')
     const addressBox=await serverAddress.boundingBox()
     assert(addressBox&&addressBox.width>0&&addressBox.height>0,`Launcher server address missing bounds: ${JSON.stringify(addressBox)}`)
     await page.touchscreen.tap(addressBox.x+addressBox.width/2,addressBox.y+addressBox.height/2)
-    const urlInput=page.locator('input[type="url"]:focus').and(page.getByRole('textbox',{name:messages['rune.server'],exact:true}))
+    const urlInput=page.locator('input[type="url"]:focus').and(page.getByRole('textbox',{name:addressLabel,exact:true}))
     await urlInput.waitFor({state:'attached'})
     const urlSemantics=await urlInput.evaluate(el=>({
       type:el.type,

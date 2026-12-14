@@ -253,6 +253,12 @@ test("the generated package registers the full native RPC definition", async t =
   assert.doesNotMatch(JSON.stringify(registered.definition), /"pattern":/)
 })
 
+test("the RPC schema rejects Unicode control characters in installer details", () => {
+  const output = { outcome: "failed", detail: "Copy failed" }
+  assertIntegrationRpcOutput("installHost", output)
+  assert.throws(() => assertIntegrationRpcOutput("installHost", { ...output, detail: "Copy\u0085failed" }), /installHost\.output/)
+})
+
 test("the fake installer reports an installed part without a live hello as unknown", async t => {
   const calls = []
   const { call } = harness(t, { calls })

@@ -38,9 +38,10 @@ await withCodenomadRs({
       primary_window: { limit_window_seconds: 18_000, used_percent: quotas[account], reset_at: Math.floor(Date.now() / 1000) + 3600 },
     } }))
   },
-}, async ({ client, root, openWorkspace, fetch, restartServer, requests, signal }) => {
+}, async ({ client, root, openWorkspace, waitForFixtureProvider, fetch, restartServer, requests, signal }) => {
   let workspace = await openWorkspace()
   const location = workspace.location
+  await waitForFixtureProvider(location)
   const native = { signal }
   await client.integration.list({ location }, native)
   const addOAuth = (account, label, activate) => client.credential.create({

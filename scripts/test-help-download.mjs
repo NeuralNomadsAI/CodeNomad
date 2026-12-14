@@ -141,6 +141,11 @@ test("the download page shows the release line once and links every asset in the
     assert.equal(html.split(`<p class="release-line">${line}</p>`).length, 2, `${locale}: one release line`)
     const table = html.replace(PRIMARY, "")
     assert.match(table, /<table>/)
+    const android = table.split("<tr>").find(row => row.includes(release.assets["rune-android-arm64"].url))
+    const preview = unescape(android.split("</td>")[1])
+    for (const suffix of [".apk", "-debug.apk"]) {
+      assert.ok(preview.includes(`CodeNomad-Rune-android-arm64-<version>${suffix}`), `${locale}: Android preview ${suffix}`)
+    }
     for (const entry of downloads) assert.equal(table.split(`href="${release.assets[entry.id].url}"`).length, 2, `${locale}: the table links ${entry.id} once`)
     assert.equal((html.match(/<div data-download-os="[a-z]+" hidden>/g) ?? []).length, 4, "every platform block is hidden until the script selects one")
     const index = JSON.parse(await readFile(join(output, locale, "search-index.json"), "utf8"))

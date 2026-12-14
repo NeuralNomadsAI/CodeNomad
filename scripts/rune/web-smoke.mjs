@@ -8,6 +8,7 @@ import {isExpectedWaitError, now, withBudget} from './web-budget.mjs'
 import {assertRenderedTextContrast} from './text-contrast.mjs'
 import {privateWebFixture,bundleAssetPaths,createPrivateOutputDir,privateChromiumEnv,workspacePolicy,fulfillWorkspaceCreation as defaultFulfillWorkspaceCreation,writePrivateFile} from './web-workspace-policy.mjs'
 import {activateControl,launchOwnedChromium} from './web-chromium.mjs'
+import {browseProject} from './web-launcher.mjs'
 import {createAttestedFetch,maskSetCookieHeaders,parseCookiePairs,stripFixtureServerSecrets,substitutePlaceholderCookies,verifyLoopbackListenerOwner,verifyPrivateFixtureServer} from '../native-fixture-http.mjs'
 import {mobileClientHints, mobileContext, mobileInteraction, mobileTabBar} from './web-mobile.mjs'
 import {openSessionSearch, mobileLive, revokedLauncher} from './web-live.mjs'
@@ -35,7 +36,7 @@ const recallScene = historyReturnOnly || moreActionsOnly
 if(recallScene)assert(values.mobile)
 if(values['paste-only'])assert(!values.connected)
 if(values.missions)assert(values.connected&&!values.mobile&&url.protocol==='http:')
-if(values['git-images'])assert(values.connected&&!values.mobile&&!values.missions)
+if(values['git-images'])assert(values.connected&&!values.mobile&&!values.missions&&!values['history-search'])
 url.searchParams.set('locale', values.locale)
 const catalogueIndex = JSON.parse(await readFile(path.join(root, 'crates/rune-theme-codenomad/assets/catalogues.json'), 'utf8'))
 assert(catalogueIndex.locales.includes(values.locale), 'Select a supported locale from the generated catalogue')
@@ -196,7 +197,8 @@ try {
           static requestPermission() { throw Error('Unexpected system permission request in the mobile smoke') }
         }
       })
-      const missions=values.missions?missionsFixture({page,messages,artifact:path.join(out,`missions-${colorScheme}`),project:values.project}):null
+      const missions=values.missions?missionsFixture({page,messages,artifact:path.join(out,`missions-${colorScheme}`),project:values.project,
+        getMeta:()=>attestedGet('/api/meta',context)}):null
       if(missions)await context.addInitScript(()=>Object.defineProperty(Crypto.prototype,'subtle',{value:undefined}))
       const errors = [], forbiddenRequests = [], routes=[], history=[], settlements=[], streamEvents=[], clientDiagnostics=[]
       let holdOlder
@@ -207,10 +209,12 @@ try {
         if(meta)lastPress={...meta,x,y,requestedAt:Date.now()}
         return page.touchscreen.tap(x,y)
       }
-      const policy=values.connected?workspacePolicy({origin:url.origin,project:values.project,assets,missions:!!missions,mobilePreferences:values.mobile===true,markerFilters:values.timeline,menuPrompt:moreActionsOnly?menuPrompt:undefined}):null
+      const policy=values.connected?workspacePolicy({origin:url.origin,project:values.project,assets,missions:!!missions,smoke:true,
+        historySearch:values['history-search'],browseFolder:true,mobilePreferences:values.mobile===true,markerFilters:values.timeline,menuPrompt:moreActionsOnly?menuPrompt:undefined}):null
       let eventSource=0
       let releaseLinked
       const beforeLinked=values.mobile?new Promise(resolve=>{releaseLinked=resolve}):null
+      const nextPage=values.mobile&&!recallScene?Promise.withResolvers():null
       let markLinked
       const linkedRequested=values.mobile?new Promise(resolve=>{markLinked=resolve}):null
       const failLinkedPage=values.mobile&&!recallScene&&!control&&colorScheme==='light'
@@ -243,8 +247,11 @@ try {
       await context.route('**/*', async route => {
         const requested = new URL(route.request().url())
         const req=route.request(),p=requested.pathname
+        if(values.connected&&req.method()==='GET'&&requested.href==='https://api.github.com/repos/NeuralNomadsAI/CodeNomad')
+          return route.fulfill({json:{stargazers_count:10},headers:{'access-control-allow-origin':url.origin}})
         const protectedRoute=/^\/(api|workspaces)(?:\/|$)/.test(p)
-        const allowed=policy?await policy.request(req,{allowApi:values.connected}):requested.origin===url.origin&&
+        const json=values.connected&&await policy.synthetic(req)
+        const allowed=policy?json||await policy.request(req,{allowApi:values.connected}):requested.origin===url.origin&&
           ['GET','HEAD'].includes(req.method())&&assets.has(p)
         if (!allowed) {
           forbiddenRequests.push({origin: requested.origin, path: requested.pathname})
@@ -253,6 +260,7 @@ try {
         if(protectedRoute){
           assert(routes.length<4000,'Protected browser request bound')
           const entry={at:performance.now(),method:req.method(),path:p,query:requested.search,cookie:true};routes.push(entry)
+          if(json)return route.fulfill({json})
           if(req.method()==='POST'&&p==='/api/workspaces'){
             try{Object.assign(entry,await fulfillWorkspaceCreation(route,policy,context));return}
             catch{errors.push({name:'WorkspaceAdmission',message:'Private workspace response was refused before delivery'});return route.abort('blockedbyclient')}
@@ -295,11 +303,15 @@ try {
             ? route.fulfill({status:res.status,headers:outHeaders,json:{messageHistory:[menuPrompt],agentModelSelections:{}}})
             : route.fulfill({status:res.status,headers:outHeaders,body:bytes})
         }
-        if(values.mobile&&req.method()==='GET'&&p.endsWith('/instance/api/session')&&
-          requested.searchParams.get('directory')===path.join(path.dirname(values.project),'linked')){
+        if(values.mobile&&req.method()==='GET'&&p.endsWith('/instance/api/session')){
           const cursor=requested.searchParams.get('cursor')
-          linkedReads.push(cursor)
-          if(failLinkedPage&&cursor&&linkedReads.length===2)return route.fulfill({status:503})
+          const directory=requested.searchParams.get('directory')
+          // Only the main checkout omits directory on continuation. Keep its second row off-page during search.
+          if(nextPage&&cursor&&directory===null)await nextPage.promise
+          if(directory===path.join(path.dirname(values.project),'linked')){
+            linkedReads.push(cursor)
+            if(failLinkedPage&&cursor&&linkedReads.length===2)return route.fulfill({status:503})
+          }
         }
         await route.continue()
       })
@@ -345,7 +357,7 @@ try {
           const present=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
           if(values.mobile)await page.waitForFunction(()=>['web.handover.done','web.gpu.failed','web.handover.failed']
             .some(name=>performance.getEntriesByName(name).length))
-          const waitStableBox=async(locator,label,{settleMs=values.mobile?180:0,timeoutMs=15000}={})=>{
+          const waitStableBox=async(locator,label,{settleMs=values.mobile?180:0,timeoutMs=15000,bounds={x:0,y:0,width,height}}={})=>{
             const deadline=now()+timeoutMs
             await withBudget(deadline,`${label} waitFor`,ms=>locator.waitFor({state:'attached',timeout:Math.max(1,ms)}))
             const scrollDeadline=Math.min(deadline,now()+1000)
@@ -355,7 +367,8 @@ try {
               const remaining=deadline-now()
               const stepDeadline=Math.min(deadline,now()+250)
               const box=remaining>0?await withBudget(stepDeadline,`${label} boundingBox`,ms=>locator.boundingBox({timeout:Math.max(1,ms)})).catch(err=>{if(isExpectedWaitError(err))return null;throw err}):null
-              const usable=box&&box.width>0&&box.height>0&&box.x>=-1&&box.y>=-1&&box.x+box.width<=width+1&&box.y+box.height<=height+1
+              const usable=box&&box.width>0&&box.height>0&&box.x>=bounds.x-1&&box.y>=bounds.y-1
+                &&box.x+box.width<=bounds.x+bounds.width+1&&box.y+box.height<=bounds.y+bounds.height+1
               if(usable){
                 const same=prev&&Math.abs(box.x-prev.x)<0.5&&Math.abs(box.y-prev.y)<0.5&&Math.abs(box.width-prev.width)<0.5&&Math.abs(box.height-prev.height)<0.5
                 if(same||settleMs===0){
@@ -376,20 +389,7 @@ try {
               await activateControl(page,locator,{touch:false,rect:box})
             }
           }
-          const abbreviateHome = raw => raw
-            .replace(/^\/Users\/[^/]+(?=\/|$)/, '~')
-            .replace(/^\/home\/[^/]+(?=\/|$)/, '~')
-            .replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, '~')
-            .replace(/^[A-Za-z]:\/Users\/[^/]+(?=\/|$)/, '~')
-          const projectButtonLabel = project => `${path.basename(project)} · ${abbreviateHome(project)}`
-          const press=async (label,role='button')=>{
-            const recentLabel=role==='button'&&label===values.project?projectButtonLabel(values.project):null
-            const match=recentLabel
-              ? page.getByRole(role,{name:recentLabel,exact:true}).or(page.getByRole(role,{name:label,exact:true}))
-              : page.getByRole(role,{name:label,exact:true})
-            // The same fixture directory can appear both in Browse and in Recent.
-            const button=recentLabel
-              ? match.and(page.locator(':not([disabled]):not([aria-disabled=true])')).first() : match
+          const press=async (label,role='button',button=page.getByRole(role,{name:label,exact:true,disabled:false}))=>{
             const box=await waitStableBox(button,label)
             await dispatchPress(button,label,role,box)
           }
@@ -437,7 +437,7 @@ try {
             }
             await sessions.waitFor()
           }
-          const row=name=>sessions.getByRole('listitem',{name,exact:true})
+          const row=name=>sessions.getByRole('treeitem',{name,exact:true})
           const select=async(name,id)=>{
             await openSessions()
             try {
@@ -445,8 +445,12 @@ try {
               const box=await waitStableBox(target,name,{settleMs:180})
               const window=page.waitForResponse(res=>res.url().endsWith('/session-history/window')&&res.ok()&&res.request().postDataJSON()?.sessionID===id)
               void window.catch(()=>{})
-              await dispatchPress(target,name,'listitem',box)
+              await dispatchPress(target,name,'treeitem',box)
               assert.equal((await (await window).json()).status,'window')
+              if(!touch&&await waitDrawerSync()){
+                await press(left)
+                await waitDrawerSync(false)
+              }
               await page.getByRole('heading',{name,exact:true}).waitFor()
             } catch(error) {
               throw new Error(`Selecting ${name}: ${error.message}`,{cause:error})
@@ -454,52 +458,23 @@ try {
           }
           const reading=async()=>await page.waitForFunction(()=>document.querySelector('[data-rune-a11y]')?.textContent.includes('Existing project history')&&document.querySelector('[data-rune-a11y]')?.textContent.includes('Existing answer'),undefined,{timeout:30000})
           await press(messages['folderSelection.servers.dialog.connect'])
-          if (values.mobile) {
-            const folderLabel = messages['directoryBrowser.currentFolder.inputAriaLabel']
-            const folderName = path.basename(values.project)
-            const waitFolderValue = expected => page.waitForFunction(
-              ({label, expected}) => [...document.querySelectorAll('input,textarea,[data-rune-a11y] [role="textbox"]')]
-                .some(el => el.getAttribute('aria-label') === label && (el.value ?? el.textContent) === expected),
-              {label: folderLabel, expected},
-              {timeout: 15_000},
-            )
-            const waitBrowse = expectedPath => page.waitForResponse(response => {
-              const requested = new URL(response.url())
-              return requested.pathname === '/api/filesystem' &&
-                requested.searchParams.get('includeFiles') === '' &&
-                requested.searchParams.get('path') === expectedPath &&
-                response.ok()
-            })
-            const rootBrowse = waitBrowse(null)
-            void rootBrowse.catch(() => {})
-            await press(messages['folderSelection.browseMenu.remoteComputer'])
-            await rootBrowse
-            await page.getByRole('option', {name: folderName, exact: true}).waitFor()
-            await waitFolderValue(path.dirname(values.project))
-            const subBrowse = waitBrowse(folderName)
-            void subBrowse.catch(() => {})
-            await press(folderName,'option')
-            await subBrowse
-            await page.getByRole('button', {name: messages['directoryBrowser.goToParent'], exact: true}).waitFor()
-            await waitFolderValue(values.project)
-            folderBrowse = true
-            const synced = page.waitForResponse(response => {
+          await Promise.all([
+            values.mobile && page.waitForResponse(response => {
               const req = response.request()
               if (req.method() !== 'PATCH' || new URL(response.url()).pathname !== '/api/storage/state/ui') return false
               const windows = req.postDataJSON()?.deviceTabs?.mobile?.windows ?? {}
               return response.ok() && Object.values(windows).some(w => w.open.some(tab => tab.path === values.project))
-            })
-            void synced.catch(() => {})
-            await press(messages['directoryBrowser.openCurrent'])
-            await synced
+            }),
+            browseProject(page,messages,values.project,(target,label,role)=>press(label,role,target)),
+          ])
+          folderBrowse = true
+          if (values.mobile) {
             const state = await attestedGet('/api/storage/state/ui', context)
             assert(state.ok, 'Read paired phone history')
             const phone = (await state.json()).deviceTabs?.mobile
             assert.equal(phone?.os, 'web')
-            assert(phone.open.some(tab => phone.rows?.[tab.key]?.path === tab.path),
+            assert(phone.open.some(tab => tab.path === values.project && phone.rows?.[tab.key]?.path === tab.path),
               'An open browser project must also appear in phone recents')
-          } else {
-            await press(values.project)
           }
           if (values.mobile && !recallScene) {
             const right = messages['window.menu.rightPanel']
@@ -564,7 +539,15 @@ try {
               void continuation.catch(()=>{})
               releaseLinked()
               await continuation
-              await press(path.basename(values.project),'tab')
+              const projectName=path.basename(values.project)
+              const strip=page.getByRole('tablist',{name:messages['instanceShell.rightPanel.customize.tabs'],exact:true})
+              const projectTab=strip.getByRole('tab',{name:projectName,exact:true})
+              // Selecting the new tab scrolls the leading edge of the project tab out of the strip.
+              const [bar,tab]=await Promise.all([strip.boundingBox(),projectTab.boundingBox()])
+              const start=Math.max(bar.x,tab.x,0),end=Math.min(bar.x+bar.width,tab.x+tab.width,width)
+              assert(end>start,'The project tab must remain reachable')
+              await tap((start+end)/2,tab.y+tab.height/2,{label:projectName,role:'tab'})
+              await strip.getByRole('tab',{name:projectName,exact:true,selected:true}).waitFor()
               await openSessions()
               linkedAcrossSwitch=true
             }else releaseLinked()
@@ -587,6 +570,7 @@ try {
             assert(routes.some(row=>row.query.includes('search=Another+session')),'Use the native search before loading the next ordinary page')
             await press(messages['sessionList.filter.ariaLabel'])
             await row('Existing history').waitFor()
+            nextPage.resolve()
             if(searchOnly){
               await flushTouches()
               assert.deepEqual(forbiddenRequests,[])
@@ -598,13 +582,10 @@ try {
           }
            if(!values['history-search']){
            releaseLinked?.()
-           await press(messages['rune.more'])
-          if(values.mobile){
-            await row('Another session').waitFor()
-            if(!recallScene){
-              await select('Linked checkout next page','ses_linked_next')
-              await page.getByText('Linked checkout answer',{exact:true}).waitFor()
-            }
+           await row('Another session').waitFor()
+          if(values.mobile&&!recallScene){
+            await select('Linked checkout next page','ses_linked_next')
+            await page.getByText('Linked checkout answer',{exact:true}).waitFor()
           }
           if(recallScene){
             await select('Existing history','ses_existing')
@@ -631,6 +612,15 @@ try {
             const release=Promise.withResolvers()
             const path=res=>res.url().endsWith('/session-history/window')&&res.postDataJSON()?.target?.kind==='before'
             const requestedBody=history.findLast(r=>r.input.sessionID==='ses_existing'&&r.input.target.kind==='latest').body
+            assert.equal(requestedBody.messages.length,12)
+            assert.deepEqual(requestedBody.older,{kind:'before',messageID:requestedBody.messages[0].id})
+            const viewport=page.getByRole('region',{name:messages['settings.voice.conversation.title'],exact:true})
+            const anchor=viewport.getByText('Fixture passage 210',{exact:true})
+            const bounds=await viewport.boundingBox(), initial=await anchor.boundingBox()
+            assert(bounds&&initial&&initial.y+initial.height<bounds.y,'The latest window must overflow before the swipe')
+            const before=[]
+            const record=req=>{if(path(req))before.push(req.postDataJSON())}
+            page.on('request',record)
             const requested=page.waitForRequest(path)
             const received=page.waitForResponse(res=>res.ok()&&path(res.request()))
             void requested.catch(()=>{})
@@ -638,8 +628,10 @@ try {
             const loading=page.locator('[data-rune-a11y]').getByText(messages['history.navigation.loading'],{exact:true}).first()
             holdOlder=release.promise
             const touchAt=(type,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:y?[{x:180,y}]:[]})
+            let held,touching=false
             try{
               await touchAt('touchStart',132)
+              touching=true
               for(let y=156;y<=588;y+=24){
                 await touchAt('touchMove',y)
                 await page.evaluate(()=>new Promise(requestAnimationFrame))
@@ -647,18 +639,34 @@ try {
               assert.deepEqual((await requested).postDataJSON().target,requestedBody.older)
               await loading.waitFor()
               await touchAt('touchEnd')
+              touching=false
               // Let the real renderer settle touch momentum before releasing the held HTTP read.
               await page.waitForTimeout(800)
               await loading.waitFor()
+              held=await anchor.boundingBox()
+              assert(held&&held.y>=bounds.y&&held.y+held.height<=bounds.y+bounds.height&&held.y>initial.y,
+                'The swipe must reveal the first passage while Before is pending')
             }finally{
-              await touchAt('touchEnd').catch(()=>{})
+              if(touching)await touchAt('touchEnd').catch(()=>{})
               release.resolve()
             }
-            assert.equal((await (await received).json()).status,'window')
+            const older=await (await received).json()
+            assert.equal(older.status,'window')
+            assert.equal(older.messages.length,196)
+            assert.deepEqual(older.messages.slice(-12).map(row=>row.id),requestedBody.messages.map(row=>row.id))
             await loading.waitFor({state:'detached'})
+            await viewport.getByText('Fixture passage 209',{exact:true}).waitFor({state:'attached'})
+            // Scroll-only changes reach the accessibility mirror on a throttled frame.
+            await page.waitForTimeout(200)
+            await present()
+            const after=await anchor.boundingBox()
+            assert(after&&Math.abs(after.y-held.y)<=2,`Before moved passage 210 from ${held.y} to ${after?.y}`)
             assert.equal(history.filter(item=>item.input.target.kind==='before').length,1)
             await press(messages['rune.latest'])
             await reading()
+            await page.getByRole('button',{name:messages['rune.latest'],exact:true}).waitFor({state:'detached'})
+            page.off('request',record)
+            assert.deepEqual(before,[{sessionID:'ses_existing',target:requestedBody.older}])
           }
           if(values.timeline&&name==='desktop'){
             const rail=page.getByRole('navigation',{name:messages['messageTimeline.ariaLabel']})
@@ -714,7 +722,9 @@ try {
             await tool.waitFor()
             await page.mouse.move(box.x-40,box.y+25)
             const run=tool.locator('xpath=following-sibling::button[1]')
-            await run.waitFor()
+            // A scrolled-out marker can still have a visible box in the accessibility mirror.
+            const waitForRun=()=>waitStableBox(run,'Timeline text marker',{bounds:box})
+            await waitForRun()
             const before=history.filter(r=>r.input.target.kind==='around').length
             const result=page.waitForResponse(res=>res.url().endsWith('/session-history/window')&&res.ok()
               &&res.request().postDataJSON()?.target?.kind==='around')
@@ -729,7 +739,7 @@ try {
             const reasoningBox=await reasoning.boundingBox()
             assert(reasoningBox)
             await page.mouse.click(reasoningBox.x+reasoningBox.width/2,reasoningBox.y+reasoningBox.height/2)
-            const group=page.getByText('Second fixture reasoning',{exact:true})
+            const group=page.getByRole('button',{name:messages['messageBlock.reasoning.thinkingLabel']+' Second fixture reasoning',exact:true})
             await group.waitFor()
             await reasoning.and(rail.locator(`[aria-description^="${messages['messageTimeline.current']}"]`)).waitFor()
             assert(Math.abs((await group.boundingBox()).y-box.y)<16,'The second reasoning run must land on its own group')
@@ -778,9 +788,28 @@ try {
               }),{text:passage,top:box.y})
               assert(Math.abs((await content.boundingBox()).y-box.y)<65,'Native context must land at its dedicated block')
             }
-            await press(messages['rune.latest'])
+            const readEdge=kind=>page.waitForResponse(res=>res.ok()&&res.url().endsWith('/session-history/window')
+              &&res.request().postDataJSON()?.target?.kind===kind)
+            const latest=page.getByRole('button',{name:messages['rune.latest'],exact:true})
+            const beforeLatest=pages()
+            const [tail]=await Promise.all([readEdge('latest'),press(messages['rune.latest'])])
+            assert.equal((await tail.json()).messages.at(-1).id,'message-00224')
             await reading()
-            const older=page.getByRole('button',{name:messages['rune.older'],exact:true})
+            await latest.waitFor({state:'detached'})
+            const answer=await page.getByRole('paragraph').filter({hasText:'Existing answer'}).boundingBox()
+            assert(answer&&answer.y>=box.y&&answer.y+answer.height<=box.y+box.height,'One Latest click must show the final answer')
+            assert.equal(pages(),beforeLatest+1,'Latest must make exactly one window request')
+            const older=async()=>{
+              const started=page.waitForRequest(req=>req.url().endsWith('/session-history/window')&&req.postDataJSON()?.target?.kind==='before')
+              await page.mouse.move(box.x-130,box.y+55)
+              await page.mouse.wheel(0,-100000)
+              // Measuring previously unmounted rows can move the edge again.
+              for(let i=0;i<8;i++){
+                if(await Promise.race([started,present().then(()=>false)]))break
+                await page.mouse.wheel(0,-150)
+              }
+              return (await started).postDataJSON().target
+            }
             const resident=rail.getByRole('button',{name:'Existing answer',exact:true})
             await page.mouse.move(box.x+10,box.y+10)
             await page.mouse.wheel(0,100000)
@@ -788,9 +817,10 @@ try {
             const release=Promise.withResolvers()
             holdOlder=release.promise
             try{
-              const started=page.waitForRequest(req=>req.url().endsWith('/session-history/window')&&req.postDataJSON()?.target?.kind==='before')
-              await older.click({force:true})
-              await started
+              assert.deepEqual(await older(),(await tail.json()).older)
+              await page.mouse.move(box.x+10,box.y+10)
+              await page.mouse.wheel(0,100000)
+              await resident.waitFor()
               await resident.click({force:true})
               await resident.and(rail.locator(`[aria-description^="${messages['messageTimeline.current']}"]`)).waitFor()
             }finally{release.resolve()}
@@ -798,24 +828,20 @@ try {
             const visible=history.findLast(r=>r.input.target.kind==='latest')
             assert(visible?.body?.older?.messageID,'Latest window must expose an older cursor')
             await page.mouse.wheel(0,-100000)
-            await run.waitFor()
+            await waitForRun()
             const held={release:Promise.withResolvers()}
             holdAnchor=held
             try{
               const anchor=page.waitForRequest(req=>req.url().endsWith('/session-history/window')&&req.postDataJSON()?.target?.kind==='around')
               await run.click({force:true})
               await anchor
-              const started=page.waitForRequest(req=>req.url().endsWith('/session-history/window')&&req.postDataJSON()?.target?.kind==='before')
               const olderWindow=page.waitForResponse(res=>res.url().endsWith('/session-history/window')&&res.ok()
                 &&res.request().postDataJSON()?.target?.kind==='before')
-              await older.click({force:true})
-              assert.deepEqual((await started).postDataJSON().target,visible.body.older)
+              assert.deepEqual(await older(),visible.body.older)
               await olderWindow
             }finally{held.release.resolve();holdAnchor=undefined}
             await press(messages['rune.latest'])
             await reading()
-            const readEdge=kind=>page.waitForResponse(res=>res.ok()&&res.url().endsWith('/session-history/window')
-              &&res.request().postDataJSON()?.target?.kind===kind)
             const oldestRead=readEdge('oldest')
             await press(messages['messageSection.scroll.toFirstAriaLabel'])
             const firstWindow=await (await oldestRead).json()
@@ -834,9 +860,10 @@ try {
             const forwardWindow=await forwardResponse.json()
             await page.getByRole('paragraph').filter({hasText:'Fixture passage 196'}).waitFor()
             await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+            const beforeReturn=pages()
             const backward=readEdge('before')
-            await page.mouse.wheel(0,-100000)
-            await page.mouse.wheel(0,-150)
+            await Promise.all([backward,older()])
+            assert.equal(pages(),beforeReturn+1,'Returning to the previous page must make exactly one window request')
             assert.deepEqual((await backward).request().postDataJSON().target,forwardWindow.older)
             await page.getByRole('paragraph').filter({hasText:'Fixture passage 181'}).waitFor()
             await press(messages['rune.latest'])
@@ -858,7 +885,7 @@ try {
           }
           if(recallScene){
             assert(transcriptWhileRecallHeld && eventSource)
-            const menu=moreActionsOnly?await mobileMoreActions(page,messages,press):undefined
+            const menu=moreActionsOnly?await mobileMoreActions(page,messages,press,values.project):undefined
             assert.deepEqual(forbiddenRequests,[])
             assert.deepEqual(errors,[])
             records.push({name,colorScheme,transcriptWhileRecallHeld,menu,routes,history,pass:true})
@@ -910,7 +937,8 @@ try {
         assert(canvas && canvas.width > 0 && canvas.height > 0, 'Rune must draw an actual canvas')
         assert(canvas.width <= width + 1 && canvas.height <= height + 1, 'Canvas must follow the supplied viewport')
         const snapshot = await page.locator('body').ariaSnapshot()
-        assert(snapshot.includes(messages['rune.latest']), 'Latest control must appear in the real accessibility mirror')
+        if(values.connected)assert(snapshot.includes('Existing answer'),'The mirror must include the last reply')
+        else assert(snapshot.includes(messages['rune.latest']), 'Latest control must appear in the real accessibility mirror')
         await writePrivateFile(path.join(out, `${name}-${colorScheme}.aria.yml`), snapshot, outputRootReal)
         if(!values.connected)await page.waitForLoadState('networkidle', {timeout: 30_000})
         const png = await page.screenshot({scale:'css'})
@@ -923,7 +951,7 @@ try {
             const box = node.getBoundingClientRect()
             return {name, rect: [box.x, box.y, box.width, box.height], surface, text}
           }
-          return [...(title.connected?[crop('header', text => text==='Existing history','surface-shade-light','text-muted')]:[]),
+          return [...(title.connected?[crop('header', text => text==='Existing history','surface-shade-light','text-secondary')]:[]),
             crop('transcript', text => text.includes(title.connected?'Existing answer':'Synthetic message 9998'))]
         }, {connected:values.connected})
         const composerBox = await page.getByRole('group', {name: messages['rune.prompt'], exact: true}).boundingBox()
@@ -974,7 +1002,8 @@ try {
           }
           if(!values['history-search']){
             assert(history.some(row=>row.input.sessionID==='ses_another'&&row.body.messages.length===0))
-            assert(routes.some(row=>row.query.includes('cursor=')))
+            assert(routes.some(row=>row.path.endsWith('/instance/api/session')&&new URLSearchParams(row.query).has('cursor')&&
+              !new URLSearchParams(row.query).has('directory')),'The main checkout must page automatically')
           }
            if(values['history-search']&&(name==='desktop'||name==='phone'))await historySearch(page,messages,touch,{
              attestedPatch:(pathname,body)=>attestedPatch(pathname,body,context),
@@ -989,7 +1018,9 @@ try {
                return ()=>{held.resolve();holdPreview=undefined}
              },
            })
-          const inventory=async()=>{const response=await attestedGet('/api/workspaces',context);assert(response.ok,`Inventory request failed with status ${response.status}`);const rows=await response.json();assert(Array.isArray(rows)&&rows.length<=128);return rows.map(row=>row.id)}
+           assert.deepEqual(forbiddenRequests,[])
+           assert.deepEqual(errors,[])
+           const inventory=async()=>{const response=await attestedGet('/api/workspaces',context);assert(response.ok,`Inventory request failed with status ${response.status}`);const rows=await response.json();assert(Array.isArray(rows)&&rows.length<=128);return rows.map(row=>row.id)}
           const before=await inventory(),owned=[...policy.workspaces],retained=before.filter(id=>!policy.workspaces.has(id))
           assert(owned.length>0&&owned.every(id=>before.includes(id)),'Browser must own its admitted occurrences')
           // Closing a browser context skips pagehide; use the product's ordinary departure first.
@@ -1032,7 +1063,7 @@ try {
           mirror,touches,lastPress,marks}, null, 2), outputRootReal).catch(writeError => console.error(`Failed to write failure artifact: ${writeError.message}`))
         throw error
        } finally {
-         missions?.release();releaseRecall();releaseLinked?.()
+         missions?.release();releaseRecall();releaseLinked?.();nextPage?.resolve()
          try { await context.close() } catch (closeError) {
            console.error(`Failed to close browser context: ${closeError.message}`)
            if (!primaryError) throw closeError

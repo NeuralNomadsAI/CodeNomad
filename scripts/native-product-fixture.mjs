@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 import { captureFixtureOutput, fixtureShuttingDown, onFixtureSignal, registerFixtureChild } from "../packages/rune-app/fixtures/fixture-host.mjs"
 import { createAttestedFetch, createStreamRedactor, redactSecrets, resolveWorktreePackage, stripFixtureServerSecrets, verifyLoopbackListenerOwner } from "./native-fixture-http.mjs"
-import { assertFixtureRegistry, assertNoSystemOpenCodeConfig, setFixtureLocations, setFixtureToolPath } from "./native-fixture-environment.mjs"
+import { assertFixtureRegistry, assertNoSystemOpenCodeConfig, fixtureDaemonSwitches, setFixtureLocations, setFixtureToolPath } from "./native-fixture-environment.mjs"
 import { fixtureOpenCodeFetch } from "./native-fixture-location.mjs"
 import { requireFixtureRoot, setFixtureSubprocessEnvironment, temporaryFixtureRoot } from "./native-fixture-root.mjs"
 import { fixtureChildPid, spawnFixtureChild, stopFixtureChild } from "./native-fixture-guards.mjs"
@@ -72,8 +72,8 @@ export async function fixtureEnvironment(root, extra = {}) {
     npm_config_userconfig: path.join(root, ".npmrc"), npm_config_globalconfig: path.join(root, "global.npmrc"), npm_config_cache: path.join(root, "npm-cache"),
     ...extra,
   })
+  assertFixtureEnvironment(env, extra)
   for (const directory of [env.APPDATA, env.LOCALAPPDATA, env.ProgramData, temp]) await mkdir(directory, { recursive: true })
-  assertFixtureEnvironment(env)
   return setFixtureSubprocessEnvironment(env, root)
 }
 
@@ -85,9 +85,16 @@ export async function fixtureToolEnvironment(root) {
   return env
 }
 
-/** Every key a fixture child receives from this process is allowlisted; the rest is the fixture's own. */
-export function assertFixtureEnvironment(env) {
-  const leaked = Object.keys(env).filter(key => process.env[key] !== undefined && process.env[key] === env[key] && !INHERITED.test(key))
+// These options may coincide with the parent only when the fixture supplies them.
+const explicitSettings = new Set([
+  ...fixtureDaemonSwitches, "npm_config_audit", "npm_config_fund", "npm_config_registry", "CNRS_FIXTURE_NO_USER_PATH",
+])
+
+export function assertFixtureEnvironment(env, extra = {}) {
+  if (env.npm_config_registry !== undefined) assertFixtureRegistry(env.npm_config_registry)
+  const leaked = Object.keys(env).filter(key => !INHERITED.test(key)
+    && !(explicitSettings.has(key) && Object.hasOwn(extra, key) && extra[key] === env[key])
+    && process.env[key] !== undefined && process.env[key] === env[key])
   assert.deepEqual(leaked, [], "A fixture child inherits only allowlisted variables")
   assert(Object.keys(env).every(key => !/^(GIT_|CLOUDSDK_|GOOGLE_|AWS_|AZURE_)|_API_KEY$/i.test(key)), "No Git, cloud or provider credential variable reaches a fixture child")
 }
@@ -123,6 +130,20 @@ async function settledWithin(work, timeout) {
   } finally { timer.abort() }
 }
 
+async function removeProfile(directory) {
+  const options = { recursive: true, force: true }
+  if (process.platform !== "win32") return rm(directory, { ...options, maxRetries: 5 })
+  // Bun on Windows can return EPERM immediately despite rm's maxRetries while an image is loaded.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await rm(directory, options)
+    } catch (error) {
+      if (attempt === 5 || !["EACCES", "EBUSY", "EPERM", "ENOTEMPTY", "EMFILE", "ENFILE"].includes(error.code)) throw error
+      await delay(100 * (attempt + 1))
+    }
+  }
+}
+
 export async function withProductRuntime(cli, prepare, run, options = {}) {
   const { projectConfig = false, registry, cleanup = false, resolveCli, profileWork, afterShutdown } = options
   if (!resolveCli) assert(cli && path.isAbsolute(cli), "Pass an absolute isolated CLI executable path")
@@ -131,8 +152,8 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
   const parent = await fixtureParent({ projectConfig })
   let root, preparation, runtime, removal, unblock, failure
   const startup = new AbortController()
-  const remove = () => root && (removal ??= rm(root, { recursive: true, force: true, maxRetries: 5 }))
-  const discard = () => removal ??= (async () => {
+  const remove = () => root && (removal ??= removeProfile(root))
+  const discard = writer => removal ??= (async () => {
     const abandoned = `${root}.abandoned-${randomUUID()}`
     for (let attempt = 0; ; attempt++) {
       try {
@@ -149,16 +170,19 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
     // Occupy the old path until the writer settles or the process exits.
     writeFileSync(root, "", { flag: "wx" })
     unblock = () => {
+      if (!unblock) return
       process.off("exit", unblock)
+      unblock = undefined
       rmSync(root, { force: true })
     }
     process.once("exit", unblock)
-    await rm(abandoned, { recursive: true, force: true, maxRetries: 5 })
+    void Promise.resolve(writer).then(unblock, unblock).catch(console.error)
+    await removeProfile(abandoned)
   })()
   const untrack = cleanup ? onFixtureSignal(async () => {
-    const finished = await settledWithin(Promise.allSettled([preparation, afterShutdown && runtime, profileWork?.()]), 12_000)
-    if (finished || !root) return remove()
-    await discard()
+    const writers = Promise.allSettled([preparation, afterShutdown && runtime, profileWork?.()])
+    if (await settledWithin(writers, 12_000) || !root) return remove()
+    await discard(writers)
     return unblock
   }, () => startup.abort(), { untilSettled: true }) : undefined
   try {
@@ -179,8 +203,7 @@ export async function withProductRuntime(cli, prepare, run, options = {}) {
       if (cleanup) {
         const writer = profileWork?.()
         if (writer && !await settledWithin(writer, 2_000)) {
-          await discard()
-          void Promise.resolve(writer).catch(() => {}).then(() => unblock?.()).catch(console.error)
+          await discard(writer)
         } else {
           await remove()
         }

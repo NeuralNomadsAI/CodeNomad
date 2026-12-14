@@ -15,7 +15,7 @@ Dieser Leitfaden gilt für CodeNomad 2.0. Wählen Sie auf der [Release-Seite](ht
 | Windows 10 oder neuer | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [Installationsprogramm, x64](release:rune-windows-x64) | Benutzer-Installationsprogramm (`setup.exe`); eingebettete Vorschauen nutzen WebView2. |
 | macOS 14 oder neuer (Vorschauen pro Profil) | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [Archiv, Apple Silicon](release:rune-macos-arm64) · [Archiv, Intel](release:rune-macos-x64) | Entpackt `CodeNomad Rune.app`; eingebettete Vorschauen nutzen WKWebView. |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Erfordert Vulkan/OpenGL-Treiber und WebKitGTK 4.1 für eingebettete Vorschauen. |
-| Android 8.0 (API 26) oder neuer | `CodeNomad-Rune-android-arm64-<version>.apk` | [Signierte APK, arm64](release:rune-android-arm64) | Remote-Client für einen laufenden CodeNomad-Host; siehe [Mobiler Zugriff](mobile.md#android-app). |
+| Android 8.0 (API 26) oder neuer | `CodeNomad-Rune-android-arm64-<version>.apk` oder `CodeNomad-Rune-android-arm64-<version>-debug.apk` | [Signierte APK, arm64](release:rune-android-arm64) | Remote-Client für einen laufenden CodeNomad-Host; siehe [Mobiler Zugriff](mobile.md#android-app). |
 | iPhone und iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [Stabil](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Siehe [Installation auf iPhone und iPad](mobile.md#ios-app). |
 
 Desktop-Releases bündeln die native App, das `codenomad-rs`-Backend und das WebAssembly-Browserpaket – mit In-App-Updates und ohne Node.js oder npm. Native Browser-Automatisierung durch Agenten wird unter Windows, macOS und Linux unterstützt; macOS und Linux nutzen WebKit-Vorschauen mit enginespezifischen Grenzen bei Pixeldichte und Eingabe. Unter Linux brauchen eingebettete Vorschauen ein X11-Fenster; native Wayland-Fenster werden nicht unterstützt. [Plattformdetails](install.md#desktop-downloads).
@@ -60,5 +60,5 @@ Laden Sie nur von dieser Seite oder den [offiziellen Releases](https://github.co
 
 - **Linux**: Machen Sie das AppImage ausführbar (oder starten Sie es mit `--appimage-extract-and-run`, falls FUSE nicht verfügbar ist); siehe [Unter Linux installieren](install.md#linux-install).
 - **macOS**: Entpacken Sie `CodeNomad Rune.app`; blockiert macOS den ersten Start, siehe [macOS-Quarantäne](troubleshooting.md#macos-quarantine).
-- **Android**: Installieren Sie die signierte APK und koppeln Sie sie mit Ihrem Host; siehe [Android-App](mobile.md#android-app).
+- **Android**: Installieren Sie die APK und koppeln Sie sie mit Ihrem Host. Bei einer Vorschauversion mit der Endung `-debug.apk` installieren Sie Updates manuell. Siehe [Android-App](mobile.md#android-app).
 - **Serverhost**: Installieren Sie Git und eine kompatible OpenCode-CLI, siehe [Voraussetzungen](install.md#requirements). Desktop-Nutzer können [OpenCode beim ersten Start auswählen](install.md#first-launch).

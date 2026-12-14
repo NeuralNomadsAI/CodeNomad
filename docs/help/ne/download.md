@@ -15,7 +15,7 @@
 | Windows 10 वा पछिको | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [Installer, x64](release:rune-windows-x64) | प्रति-प्रयोगकर्ता installer (`setup.exe`); एम्बेडेड प्रिभ्यूले WebView2 प्रयोग गर्छ। |
 | macOS 14 वा पछिको (प्रति-प्रोफाइल प्रिभ्यू) | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [Archive, Apple Silicon](release:rune-macos-arm64) · [Archive, Intel](release:rune-macos-x64) | `CodeNomad Rune.app` निकाल्छ; एम्बेडेड प्रिभ्यूले WKWebView प्रयोग गर्छ। |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | एम्बेडेड प्रिभ्यूका लागि Vulkan/OpenGL ड्राइभर र WebKitGTK 4.1 आवश्यक पर्छ। |
-| Android 8.0 (API 26) वा पछिको | `CodeNomad-Rune-android-arm64-<version>.apk` | [Signed APK, arm64](release:rune-android-arm64) | चलिरहेको CodeNomad होस्टका लागि रिमोट क्लाइन्ट; [मोबाइल पहुँच](mobile.md#android-app) हेर्नुहोस्। |
+| Android 8.0 (API 26) वा पछिको | `CodeNomad-Rune-android-arm64-<version>.apk` वा `CodeNomad-Rune-android-arm64-<version>-debug.apk` | [Signed APK, arm64](release:rune-android-arm64) | चलिरहेको CodeNomad होस्टका लागि रिमोट क्लाइन्ट; [मोबाइल पहुँच](mobile.md#android-app) हेर्नुहोस्। |
 | iPhone र iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [स्थिर](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | [iPhone र iPad मा स्थापना](mobile.md#ios-app) हेर्नुहोस्। |
 
 डेस्कटप रिलिजले नेटिभ एप, `codenomad-rs` ब्याकएन्ड र WebAssembly ब्राउजर बन्डल सँगै उपलब्ध गराउँछन्—एपभित्रै अपडेटसहित र Node.js वा npm बिना नै। Windows, macOS र Linux मा एजेन्टद्वारा नेटिभ ब्राउजर स्वचालन समर्थित छ; macOS र Linux ले इन्जिनअनुसार घनत्व र इनपुट सीमाहरू भएका WebKit प्रिभ्यू प्रयोग गर्छन्। Linux मा एम्बेडेड पूर्वावलोकनका लागि X11 सञ्झ्याल चाहिन्छ; नेटिभ Wayland सञ्झ्याल समर्थित छैनन्। [प्लेटफर्म विवरण](install.md#desktop-downloads)।
@@ -60,5 +60,5 @@ Windows मा एउटै आदेशबाट स्थापना गर�
 
 - **Linux**: AppImage लाई executable बनाउनुहोस् (वा FUSE उपलब्ध नभए `--appimage-extract-and-run` सहित चलाउनुहोस्); [Linux मा स्थापना](install.md#linux-install) हेर्नुहोस्।
 - **macOS**: `CodeNomad Rune.app` निकाल्नुहोस्; macOS ले पहिलो सुरुवात रोकेमा [macOS quarantine](troubleshooting.md#macos-quarantine) हेर्नुहोस्।
-- **Android**: साइन गरिएको APK स्थापना गरी आफ्नो होस्टसँग जोडी बनाउनुहोस्; [Android एप](mobile.md#android-app) हेर्नुहोस्।
+- **Android**: APK स्थापना गरी आफ्नो होस्टसँग जोडी बनाउनुहोस्। `-debug.apk` मा अन्त्य हुने पूर्वावलोकन संस्करणका अपडेटहरू म्यानुअल रूपमा स्थापना गर्नुहोस्। [Android एप](mobile.md#android-app) हेर्नुहोस्।
 - **सर्भर होस्ट**: [आवश्यकता](install.md#requirements) अनुसार Git र मिल्दो OpenCode CLI स्थापना गर्नुहोस्। डेस्कटपमा [पहिलो पटक OpenCode छान्नुहोस्](install.md#first-launch)।

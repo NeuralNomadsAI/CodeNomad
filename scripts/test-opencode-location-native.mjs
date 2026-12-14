@@ -121,6 +121,13 @@ await withCodenomadRs({
 
   const changeCount = () => events.filter(event => event.type === "workspace.worktreesChanged" &&
     event.workspaceId === workspace.id).length
+  // The HTTP response can arrive before its inventory event. Fence the count on the same SSE stream.
+  const openAndWaitForStart = async (directory, after) => {
+    const opened = await openWorkspace(directory)
+    await until(() => events.some(event => event.type === "workspace.started" && event.workspace.id === opened.id),
+      `SSE delivers a workspace event after ${after}`, 10_000, signal)
+    return opened
+  }
   const beforeCreate = changeCount()
   const created = await json(fetch(worktrees, post({ slug: "feature/ui", fromSlug: source.slug })), 201)
   await until(() => changeCount() > beforeCreate, "created worktree publication reaches SSE", 10_000, signal)
@@ -133,6 +140,7 @@ await withCodenomadRs({
   assert.ok(await git(repo, "check-ignore", checkout))
   assert.ok((await list()).worktrees.some(tree => tree.slug === created.slug), "create is visible immediately")
 
+  const other = await openAndWaitForStart(linked, "the post-create inventory read")
   const changes = changeCount()
   await git(checkout, "branch", "-m", "feature/renamed")
   const renameScan = refreshes
@@ -154,9 +162,7 @@ await withCodenomadRs({
   assert.equal(renamed.worktrees.find(tree => tree.branch === "feature/renamed")?.slug, created.slug)
   await until(() => changeCount() > changes, "new branch name published", 10_000, signal)
   await list("?fresh=true")
-  const nested = await openWorkspace(path.join(repo, subfolder))
-  await until(() => events.some(event => event.type === "workspace.started" && event.workspace.id === nested.id),
-    "SSE delivers a workspace event published after the unchanged refresh", 10_000, signal)
+  const nested = await openAndWaitForStart(path.join(repo, subfolder), "the unchanged refresh")
   assert.equal(changeCount(), changes + 1, "an unchanged refresh publishes no second inventory event")
   assert.ok(refreshes - renameScan <= 4, "native worktree events don't start a refresh loop")
 
@@ -188,7 +194,6 @@ await withCodenomadRs({
   }
   const nestedList = await json(fetch(`/api/workspaces/${nested.id}/worktrees`))
   assert.equal(nestedList.worktrees.find(tree => tree.slug === created.slug)?.directory, path.join(checkout, subfolder))
-  const other = await openWorkspace(linked)
   const linkedList = await json(fetch(`/api/workspaces/${other.id}/worktrees`))
   assert.equal(linkedList.defaultDirectory, initial.defaultDirectory)
   assert.equal(linkedList.worktrees.find(tree => tree.branch === "main")?.removable, false)

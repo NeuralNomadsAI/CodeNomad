@@ -58,17 +58,16 @@ export function resolveOpencodeBun(env = process.env) {
   const { version, targets } = readOpencodeBunManifest()
   const target = detectTarget()
   const spec = targets[target]
-  if (version && spec) {
-    const dir = path.join(defaultCacheRoot(env), version, target)
-    const exe = path.join(dir, process.platform === "win32" ? "opencode.exe" : "opencode")
-    const stamp = path.join(dir, ".integrity")
-    if (existsSync(exe) && existsSync(stamp) && readFileSync(stamp, "utf8").trim() === spec.integrity) {
-      return { command: exe, env: { BUN_BE_BUN: "1" } }
+  const dirs = version && spec ? [path.join(defaultCacheRoot(env), version, target)] : []
+  for (const entry of (env.PATH || env.Path || "").split(path.delimiter)) {
+    if (!entry) continue
+    dirs.push(entry)
+    if (path.basename(entry) === "shims" && path.basename(path.dirname(entry)) === target) {
+      dirs.push(path.dirname(entry))
     }
   }
-  const pathEntries = (env.PATH || env.Path || "").split(path.delimiter).filter(Boolean)
   const exeName = process.platform === "win32" ? "opencode.exe" : "opencode"
-  for (const dir of pathEntries) {
+  for (const dir of dirs) {
     const candidate = path.join(dir, exeName)
     const stamp = path.join(dir, ".integrity")
     if (!existsSync(candidate) || !existsSync(stamp)) continue

@@ -15,7 +15,7 @@ Esta guía cubre CodeNomad 2.0. Busca la versión preliminar 2.0 más reciente e
 | Windows 10 o posterior | `CodeNomad-Rune-windows-x64-<version>-setup.exe` | [Instalador, x64](release:rune-windows-x64) | Instalador por usuario (`setup.exe`); las vistas previas integradas usan WebView2. |
 | macOS 14 o posterior (vistas previas por perfil) | `CodeNomad-Rune-macos-<arch>-<version>.app.tar.gz` (`arm64` / `x64`) | [Archivo, Apple Silicon](release:rune-macos-arm64) · [Archivo, Intel](release:rune-macos-x64) | Extrae `CodeNomad Rune.app`; las vistas previas integradas usan WKWebView. |
 | Linux (glibc 2.35+ x64 / 2.39+ arm64) | `CodeNomad-Rune-linux-<arch>-<version>.AppImage` (`x64` / `arm64`) | [AppImage, x64](release:rune-linux-x64) · [AppImage, arm64](release:rune-linux-arm64) | Requiere controladores Vulkan/OpenGL y WebKitGTK 4.1 para vistas previas integradas. |
-| Android 8.0 (API 26) o posterior | `CodeNomad-Rune-android-arm64-<version>.apk` | [APK firmado, arm64](release:rune-android-arm64) | Cliente remoto para un anfitrión CodeNomad en ejecución; consulta [Acceso móvil](mobile.md#android-app). |
+| Android 8.0 (API 26) o posterior | `CodeNomad-Rune-android-arm64-<version>.apk` o `CodeNomad-Rune-android-arm64-<version>-debug.apk` | [APK firmado, arm64](release:rune-android-arm64) | Cliente remoto para un anfitrión CodeNomad en ejecución; consulta [Acceso móvil](mobile.md#android-app). |
 | iPhone y iPad | `CodeNomad-Rune-ios-<version>-unsigned.ipa` | [Estable](https://github.com/NeuralNomadsAI/CodeNomad/releases/latest) | Consulta [Instalar en iPhone y iPad](mobile.md#ios-app). |
 
 Las versiones de escritorio incluyen la aplicación nativa, el backend `codenomad-rs` y el paquete de navegador WebAssembly, con actualizaciones integradas y sin requerir Node.js ni npm. La automatización nativa del navegador por agentes es compatible en Windows, macOS y Linux; macOS y Linux usan vistas previas WebKit con límites de densidad y entrada propios del motor. En Linux, las vistas previas integradas requieren una ventana X11; las ventanas nativas de Wayland no son compatibles. [Detalles por plataforma](install.md#desktop-downloads).
@@ -60,5 +60,5 @@ Descarga solo desde esta página o desde las [versiones oficiales](https://githu
 
 - **Linux**: haz ejecutable la AppImage (o ejecútala con `--appimage-extract-and-run` si FUSE no está disponible); consulta [Instalar en Linux](install.md#linux-install).
 - **macOS**: extrae `CodeNomad Rune.app`; si macOS bloquea el primer inicio, consulta [Cuarentena de macOS](troubleshooting.md#macos-quarantine).
-- **Android**: instala el APK firmado y emparéjalo con tu anfitrión; consulta [Aplicación de Android](mobile.md#android-app).
+- **Android**: instala el APK y emparéjalo con tu anfitrión. Si la versión preliminar termina en `-debug.apk`, instala las actualizaciones manualmente. Consulta [Aplicación de Android](mobile.md#android-app).
 - **Host del servidor**: Instala Git y una CLI de OpenCode compatible según los [requisitos](install.md#requirements). En escritorio, [selecciona OpenCode en el primer inicio](install.md#first-launch).

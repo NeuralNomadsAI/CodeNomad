@@ -35,6 +35,13 @@ function assertPathEntry(directory) {
   assert(!directory.includes(path.delimiter), `Fixture PATH entry contains the PATH delimiter: ${directory}`)
 }
 
+function setToolDirectories(env, search, tools) {
+  search.forEach(assertPathEntry)
+  for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key]
+  env.PATH = search.join(path.delimiter)
+  env.CNRS_FIXTURE_TOOL_DIRS = tools.join(path.delimiter)
+}
+
 export function setFixtureToolPath(env) {
   const windows = process.platform === "win32"
   const system = windows
@@ -52,10 +59,7 @@ export function setFixtureToolPath(env) {
   assert(git, "An absolute local Git executable must be on PATH")
   const tools = [...new Set([path.dirname(git), path.dirname(process.execPath)].map(dir => realpathSync.native(dir)))]
   const search = [...new Set([...system.map(dir => realpathSync.native(dir)), ...tools])]
-  search.forEach(assertPathEntry)
-  for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key]
-  env.PATH = search.join(path.delimiter)
-  env.CNRS_FIXTURE_TOOL_DIRS = tools.join(path.delimiter)
+  setToolDirectories(env, search, tools)
 }
 
 export function setFixtureLocations(env, root) {
@@ -89,8 +93,20 @@ function fixtureToolTemp(env, root) {
   return temp
 }
 
-function prependFixtureForgeStubs(env, temp) {
+function setFixtureLaunchPath(env, root, { noGit, mockSpawn, executable }) {
+  if (!noGit) setFixtureToolPath(env)
+  if (mockSpawn && !noGit) return
+  const temp = fixtureToolTemp(env, root)
   const bin = mkdtempSync(path.join(temp, "fixture-forge-"))
+  if (noGit) {
+    // Git can also live in a system or runtime directory.
+    setToolDirectories(env, [bin], [bin])
+  } else {
+    if (executable) shadowOpenCode(env, temp, executable)
+    env.PATH = bin + path.delimiter + env.PATH
+    env.CNRS_FIXTURE_TOOL_DIRS = bin + path.delimiter + env.CNRS_FIXTURE_TOOL_DIRS
+  }
+  if (mockSpawn) return
   const message = "Forge CLI access is unavailable in private fixtures"
   const windows = process.platform === "win32"
   const job = windows ? fixtureJobExecutable() : undefined
@@ -112,11 +128,9 @@ function prependFixtureForgeStubs(env, temp) {
     ? `Rebuild the fixture launcher for private forge CLI stubs: \`${fixtureJobBuildCommand}\``
     : `The fixture temporary directory must allow execution of private forge CLI stubs: ${temp}`)
   if (windows) env.NoDefaultCurrentDirectoryInExePath = "1"
-  env.PATH = bin + path.delimiter + env.PATH
-  env.CNRS_FIXTURE_TOOL_DIRS = bin + path.delimiter + env.CNRS_FIXTURE_TOOL_DIRS
 }
 
-export function prepareRustFixtureLaunch(args, suppliedEnv, { mockSpawn = false } = {}) {
+export function prepareRustFixtureLaunch(args, suppliedEnv, { mockSpawn = false, noGit = false } = {}) {
   assert(args.length === 4 || args.length === 5, "Expected four positional fixture arguments and an optional private root")
   const supplied = path.resolve(args[4] ?? path.dirname(args[1]))
   const root = requireFixtureRoot(supplied)
@@ -134,17 +148,16 @@ export function prepareRustFixtureLaunch(args, suppliedEnv, { mockSpawn = false 
   if (registry !== undefined) env.npm_config_registry = registry
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
-  setFixtureToolPath(env)
-  if (!mockSpawn) prependFixtureForgeStubs(env, fixtureToolTemp(env, root))
+  setFixtureLaunchPath(env, root, { mockSpawn, noGit })
   authorizeFixtureEndpoint(env, root)
   return { args: [rebase(args[0]), rebase(args[1]), args[2], args[3], root], env }
 }
 
-const daemonVariables = [
-  "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG",
-  "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_FFF", "OPENCODE_DISABLE_AUTOUPDATE",
-  "OPENCODE_FLAGS", "OPENCODE_SERVER_PASSWORD",
+export const fixtureDaemonSwitches = [
+  "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG",
+  "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_FFF", "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_FLAGS",
 ]
+const daemonVariables = [...fixtureDaemonSwitches, "OPENCODE_CONFIG_CONTENT", "OPENCODE_SERVER_PASSWORD"]
 
 export function systemOpenCodeConfigPaths(platform = process.platform, env = process.env) {
   if (platform === "win32") {
@@ -183,7 +196,7 @@ function configuredFixtureRegistry(supplied) {
   return registry
 }
 
-export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, directory) {
+export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, directory, { noGit = false, privateGitRoot = false } = {}) {
   assert(isLocalAbsolutePath(executable), "Pass an absolute local OpenCode fixture executable")
   assert(isLocalAbsolutePath(directory), "OpenCode fixture needs an absolute private root")
   const root = requireFixtureRoot(directory)
@@ -217,11 +230,25 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
   env.npm_config_audit = env.npm_config_fund = "false"
   setFixtureLocations(env, root)
   setFixtureSubprocessEnvironment(env, root)
-  setFixtureToolPath(env)
-  const toolTemp = fixtureToolTemp(env, root)
-
+  setFixtureLaunchPath(env, root, { executable, noGit })
   env.GIT_ALLOW_PROTOCOL = "file"
+  if (privateGitRoot) {
+    // Ranked ownership requires native Git discovery. Prove the boundary with the ceiling still in place on every start.
+    const gitDir = path.join(root, ".git")
+    assert(!noGit && lstatSync(gitDir).isDirectory(), "Expected a private Git checkout")
+    const probe = spawnSync("git", ["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"], {
+      cwd: root, env, windowsHide: true, encoding: "utf8", timeout: 5_000,
+    })
+    assert.equal(probe.status, 0, "Git must discover the private fixture checkout")
+    const paths = probe.stdout.trim().split(/\r?\n/).map(value => realpathSync.native(path.resolve(root, value)))
+    assert.deepEqual(paths, [root, gitDir, gitDir], "Git discovery must stop inside the private fixture")
+    delete env.GIT_CEILING_DIRECTORIES
+  }
+  for (const key of Object.keys(env)) if (/^bun_be_bun$/i.test(key)) delete env[key]
+  return env
+}
 
+function shadowOpenCode(env, toolTemp, executable) {
   // Co-located tools stay usable. If an approved tool directory also
   // provides OpenCode, put a private name ahead of that executable.
   const names = /^opencode2?(?:\.(?:exe|com|bat|cmd|ps1))?$/i
@@ -239,7 +266,4 @@ export function prepareFixtureDaemonEnvironment(executable, cwd, supplied, direc
     }
     env.PATH = bin + path.delimiter + env.PATH
   }
-  prependFixtureForgeStubs(env, toolTemp)
-  for (const key of Object.keys(env)) if (/^bun_be_bun$/i.test(key)) delete env[key]
-  return env
 }

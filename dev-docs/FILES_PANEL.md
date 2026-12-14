@@ -71,10 +71,13 @@ focus goes directly to that section's header
 (`packages/rune-app/src/git/binding.rs`, `packages/rune-app/src/git/changes.rs`,
 `packages/rune-app/src/git/view/changes_panel.rs`).
 
-An unstaged Changes preview of a worktree symlink shows its target text.
-Staged diffs check both HEAD and index for symlinks only for recognized image
-filenames. At a non-image path, a staged binary-to-symlink change can show
-the binary fallback (`packages/server-rs/src/git/status_read.rs`).
+Changes and Commits use Git modes to show symlink targets and submodule
+commit IDs as text, even at image paths. An unstaged submodule preview
+compares the index with the submodule's own HEAD. For renames and copies,
+Changes matches the destination's diff record and binary status and reads
+the original object from the source. A staged binary-to-symlink change at
+a non-image path can show the binary fallback
+(`packages/server-rs/src/git/status_read.rs`, `packages/server-rs/src/git/preview.rs`).
 
 ## Folders without a repository
 
@@ -160,15 +163,13 @@ check; stage and unstage can use the reprojected rows while status refreshes
 (`packages/rune-app/src/git/mod.rs`, `packages/rune-app/src/git/actions.rs`).
 When requested, Rust runs `--numstat -z --ignore-all-space` after the ordinary
 unstaged numstat. These separate Git reads can see different file states if
-an edit lands between them. A supported modified tracked text file is flagged
-only when Git omits it from the whitespace pass. A returned
+an edit lands between them. A modified tracked text file qualifies only if
+both sides are regular files and Git omits it from the whitespace pass. A returned
 `0 0` record, staged changes and unmerged or unsupported cases remain visible.
 Detection errors fail open. In the diff reader the same option ignores edge
 spaces and tabs on nonempty sides; the reader distinguishes whitespace-only
-and line-ending/BOM-only changes. Staging uses ordinary `git add`, with
-configured clean filters and newline normalization. Checkout-root commits
-use `git commit`
-(`packages/server-rs/src/git/mod.rs`, `packages/server-rs/src/git/status_read.rs`,
+and line-ending/BOM-only changes
+(`packages/server-rs/src/git/status_read.rs`,
 `packages/rune-app/src/git/changes.rs`, `packages/rune-app/src/git/diff.rs`).
 
 Staged discard confirmation and validation use the unfiltered inventory so
@@ -221,8 +222,8 @@ that path
   refused. The server rechecks both identities under the locks; a conditional
   save compares the supplied version with bytes from the current
   handle, so hard-link aliases share the version check. A conditional save
-  returns 409 for a missing target or mismatched version. Success returns 204
-  with the new `ETag`.
+  returns 409 for a missing target, a mismatched version or a target that
+  grew beyond 5 MiB. Success returns 204 with the new `ETag`.
   Rune sends the exact directory, path and observed version; a reread without
   a usable version stops the editor before dispatching a write
   (`packages/server-rs/src/files/mod.rs`, `crates/codenomad-client/src/files/`).
@@ -245,17 +246,35 @@ that path
   and its `original-path.json`; the HTTP 500 response
   and server log give the backup path
   (`packages/server-rs/src/files/save.rs`).
+- A successful save invalidates cached and in-flight file searches covering
+  the logical path or resolved target, including searches through links from
+  other workspaces (`packages/server-rs/src/search/cache.rs`).
+- Staging passes exact, NUL-delimited names to `git update-index` with the
+  host's clean filters and newline normalization. Staging accepts directories
+  only as indexed gitlinks. If a directory replaces a selected file, staging
+  leaves its children untouched. Checkout-root commits use `git commit`
+  (`packages/server-rs/src/git/mod.rs`, `packages/server-rs/src/git/stage_scope.rs`).
+- Unstage removes the selected index entries before restoring exact file
+  and gitlink entries from the captured HEAD. Selecting both ends of a
+  rename works in either direction between `p` and `p/child`. An unselected
+  ancestor or descendant survives even if indexed after validation. Each
+  request publishes its index changes atomically across command batches.
+  On an unborn branch, unstage uses `git rm --cached`. Working files stay
+  intact (`packages/server-rs/src/git/unstage.rs`, `packages/server-rs/src/git/mod.rs`).
 - Git history pages carry up to 50 commits and pin subsequent pages to the
   initial HEAD. Commit details use full object IDs and accept only paths in the
   commit's changed-file list. Diffs compare against the first parent (an empty
   side for a root commit), preserving rename paths. Image diffs use exact
-  historical bytes from Git; gitlinks show object IDs
+  historical bytes from Git
   (`packages/server-rs/src/git/history.rs`).
 - Changes paths are relative to the browsed folder, including subfolders.
-  Commits paths are relative to the checkout root. Git paths retain literal
-  backslashes on Unix. Stage and unstage use `/literal` routes for paths with
-  edge whitespace or backslashes to preserve those characters
-  (`crates/codenomad-client/src/git.rs`).
+  Commits paths are relative to the checkout root. On POSIX, the server
+  preserves literal backslashes in listings, search, preview, save and Git.
+  For compatibility with servers that treat backslashes as separators on
+  preview or save, the Workspace client skips only names containing them
+  and keeps their siblings visible. Git stage and unstage use `/literal`
+  routes for paths with edge whitespace or backslashes
+  (`crates/codenomad-client/src/files.rs`, `crates/codenomad-client/src/git.rs`).
 
 ## Agent conventions
 

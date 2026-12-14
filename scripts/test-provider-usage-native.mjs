@@ -31,11 +31,11 @@ await withCodenomadRs({
     res.setHeader("content-type", "application/json")
     res.end(quotaPayload)
   },
-}, async ({ client, openWorkspace, fetch, env, providerRequests, signal }) => {
+}, async ({ client, openWorkspace, waitForFixtureProvider, fetch, env, providerRequests, signal }) => {
   const { id, location } = await openWorkspace()
+  await waitForFixtureProvider(location)
   const native = { signal }
   await client.integration.list({ location }, native)
-  await client.provider.list({ location }, native)
   const addOAuth = label => client.credential.create({
     integrationID: "openai", label, activate: true,
     value: { type: "oauth", methodID: "chatgpt-headless", refresh, access, expires: Date.now() + 3_600_000,

@@ -22,6 +22,7 @@ import { crc32, deflateSync } from "node:zlib"
 import { OpenCode } from "@opencode/client"
 import { clearFixtureGitEnvironment, spawnFixtureChild as spawn, stopFixtureChild } from "./native-fixture-guards.mjs"
 import { fixtureEnvironment, fixtureParent } from "./native-product-fixture.mjs"
+import { pruningPages } from "./native-pruning-checks.mjs"
 
 const load = file => import(`../packages/opencode-plugins/src/${file}`)
 const { DesktopPluginLifecycle, prepareDesktopPluginPresence } = await load("opencode/desktop-plugin-lifecycle.ts")
@@ -239,14 +240,11 @@ await lifecycle.setLeaseContent(JSON.stringify({ version: 1, opencode: { "agents
   // Every page, as the panel reads them; each answer is checked against the published contract.
   async function gallery() {
     const entries = []
-    let cursor
-    do {
-      const page = await rpc("images", { sessionID, prompts: true, ...(cursor ? { cursor } : {}) })
+    for await (const page of pruningPages(rpc, "images", { sessionID, prompts: true })) {
       assert.equal(page.status, "page", JSON.stringify(page))
       imagesResultSchema.parse(page)
       entries.push(...page.entries)
-      cursor = page.cursor
-    } while (cursor)
+    }
     return entries
   }
   const pixels = async target => {
