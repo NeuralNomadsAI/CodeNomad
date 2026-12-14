@@ -56,6 +56,19 @@ export function classifyOpeningOwner(
   return "same"
 }
 
+function mergeOpeningIdle(prev: OpeningIdle | undefined, next: OpeningIdle | undefined): OpeningIdle | undefined {
+  if (!prev || !next) return next ?? prev
+  if (next.observed > prev.observed) return next
+  if (next.observed < prev.observed) return prev
+  if (next !== prev) {
+    next.pausedWait ??= prev.pausedWait
+    if (typeof prev.start === "number" && typeof next.start !== "number") next.start = prev.start
+    else next.start ??= prev.start
+    next.owner ??= prev.owner
+  }
+  return next
+}
+
 export function writeOpeningAck(
   projectToken: string,
   doc: MissionDocV3,
@@ -76,9 +89,7 @@ export function writeOpeningAck(
     ? owner.inherited ?? (previous && previous.nativeParentSessionID === undefined && previous.parentID === owner.parentID
       ? previous.inherited : undefined)
     : undefined
-  const nextIdle = options.idle && previous?.idle
-    ? (options.idle.observed >= previous.idle.observed ? options.idle : previous.idle)
-    : options.idle ?? previous?.idle
+  const nextIdle = mergeOpeningIdle(previous?.idle, options.idle)
   const nextBackground = options.background === null ? undefined : options.background ?? previous?.background
   openingAcknowledgements.set(key, {
     pendingInstruction,

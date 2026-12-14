@@ -266,7 +266,8 @@ export class MissionIdleHandler {
         )
         if (!adopted && !replaying) finishCheck?.(opening !== false && opening !== undefined)
         if (opening === false) return
-        if (opening === "confirm" || (opening === "recorded" && !order.current())) {
+        if (opening === "confirm" || (opening === "recorded" && (!order.current() || prior?.opening))) {
+          if (opening === "recorded") this.host.idlePublication.cancel(sessionID, owner.mission.id)
           return this.host.recheckInstruction(owner.mission, "confirm")
         }
         await withMissionLifecycleLock(projectToken, owner.mission.id, () => settle(opening), { duringControl: async () => {
