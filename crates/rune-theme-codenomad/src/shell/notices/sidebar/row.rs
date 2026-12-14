@@ -18,6 +18,63 @@ use std::rc::Rc;
 const EXPANDER_SIZE: f32 = 20.0;
 const EXPANDER_GLYPH: f32 = 14.0;
 const TREE_STEP_PX: f32 = 16.0;
+const INLINE_ACTION_COUNT: usize = 6;
+
+/// Minimum docked row width (px) required to show all inline actions beside the full title
+/// without overlapping any title text.
+pub fn inline_actions_budget(
+    title: &str,
+    depth: usize,
+    has_checkbox: bool,
+    has_expander: bool,
+) -> f32 {
+    let t = tokens(layout::dark());
+    let pad_x = t.space(Space::Sm).px();
+    let gap = t.space(Space::Xs).px();
+    let action_gap = t.space(Space::Xxs).px();
+    let indent = if depth > 0 {
+        depth as f32 * TREE_STEP_PX
+    } else {
+        0.0
+    };
+    let checkbox = if has_checkbox {
+        crate::selection_controls::ROW_CHECKBOX_SIZE + gap
+    } else {
+        0.0
+    };
+    let expander = if has_expander {
+        EXPANDER_SIZE + gap
+    } else {
+        0.0
+    };
+    let title_width = rune::text::measure_with(
+        title,
+        &[],
+        t.text(TextRole::UiSmall),
+        None,
+        rune::text::RichLayoutOptions::new().direction(Direction::Auto),
+    )
+    .0;
+    let select_content = t.length(Length::Icon).px() + t.space(Space::Sm).px() + title_width;
+    let strip = t.space(Space::Xs).px()
+        + INLINE_ACTION_COUNT as f32 * INLINE_ACTION_TARGET
+        + (INLINE_ACTION_COUNT.saturating_sub(1)) as f32 * action_gap;
+    2.0 * pad_x + indent + checkbox + expander + select_content + gap + strip
+}
+
+/// Returns `true` when a docked desktop session row must collapse its actions into the `…`
+/// overflow menu trigger so inline buttons never overlap the row title.
+pub fn compact_desktop_actions(
+    width: f32,
+    title: &str,
+    depth: usize,
+    has_checkbox: bool,
+    has_expander: bool,
+) -> bool {
+    !width.is_finite()
+        || width <= 0.0
+        || inline_actions_budget(title, depth, has_checkbox, has_expander) > width - 0.5
+}
 
 /// Centered session header cluster combining optional status pill (SH3) and heading.
 pub fn header_center(status: Option<El>, heading: El) -> El {

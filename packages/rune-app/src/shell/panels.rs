@@ -89,11 +89,11 @@ impl Panels {
         self.width
     }
 
-    pub(crate) fn right_panel_width(&self) -> f32 {
-        if self.floating == Some(1) {
-            self.floating_width(1)
+    pub(crate) fn panel_width(&self, index: usize) -> f32 {
+        if self.floating == Some(index) {
+            self.floating_width(index)
         } else {
-            self.docked(self.wanted())[1].unwrap_or(self.preferred[1])
+            self.docked(self.wanted())[index].unwrap_or(self.preferred[index])
         }
     }
 

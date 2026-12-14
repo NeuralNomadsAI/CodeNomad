@@ -1537,7 +1537,7 @@ pub(super) fn poll_panels(
         }
     }
     let _ = followed;
-    let wide = s.shell.right_panel_width() >= super::WIDE_THRESHOLD;
+    let wide = s.shell.panel_width(1) >= super::WIDE_THRESHOLD;
     let mut requests = Vec::new();
     strings::with_locale(locale, || {
         for (id, running) in &host.panels {
