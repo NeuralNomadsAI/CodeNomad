@@ -125,7 +125,7 @@ function createLocks() {
     deleting: new Set<string>(), controls: new Map<string, Control>(),
     activeShellRuns: new Map<string, string>(),
     pendingPrompts: new Map<string, Set<AbortController & { hold?: (until: Promise<void>) => void }>>(),
-    idleReads: new Map<string, { renewed: boolean; onIdle?: (owned: boolean, at: number, replay: (handoff?: IdleHandoff) => void, capture?: IdleCapture) => boolean | void }>(),
+    idleReads: new Map<string, { renewed: boolean; onIdle?: (owned: boolean, at: number, replay: (handoff?: IdleHandoff) => void, capture?: IdleCapture) => boolean | "stale" | void }>(),
     openingReads: new Map<string, OpeningRead>(),
     idleOrders: new Map<string, IdleOrder>(),
     observation: 0,

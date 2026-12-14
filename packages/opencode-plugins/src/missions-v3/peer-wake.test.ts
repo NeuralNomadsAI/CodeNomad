@@ -672,3 +672,208 @@ for (const stage of ["capture", "replay"] as const) {
     }
   })
 }
+
+it("ignores an older replayed idle arriving during admission without hijacking the initiating decision", async () => {
+  let now = 1_760_000_000_000
+  let target = ""
+  let reachedGoal = false
+  let delayPeerScan = false
+  let peerScanPaused = false
+  let releaseGoal!: () => void
+  let releasePeerScan!: () => void
+  const goalGate = new Promise<void>(resolve => { releaseGoal = resolve })
+  const peerScanGate = new Promise<void>(resolve => { releasePeerScan = resolve })
+
+  const first = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    now: () => ++now,
+    beforeGoalRead: async sid => {
+      if (sid !== target || reachedGoal) return
+      reachedGoal = true
+      await goalGate
+    },
+  })
+  const peer = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    now: () => ++now,
+    sessions: first.sessions,
+    storageData: first.storageData,
+    goals: first.goals,
+  })
+
+  const peerController = new AbortController()
+  try {
+    const mission = await first.callRpc("create", { title: "Root", objective: "Work" })
+    target = mission.sessionID
+    const peerStore = harnessStore(peer, mission)
+    const baseRetry = peerStore.withReadRetry.bind(peerStore)
+    peerStore.withReadRetry = (retries?: 1 | 2) => {
+      const retried = baseRetry(retries)
+      const findOwner = retried.findOwnerBySessionID.bind(retried)
+      retried.findOwnerBySessionID = async sid => {
+        const found = await findOwner(sid)
+        if (delayPeerScan && !peerScanPaused && sid === target) {
+          peerScanPaused = true
+          await peerScanGate
+        }
+        return found
+      }
+      return retried
+    }
+    const peerRuntime = new MissionRuntimeV3(peer.ctx, peerStore, { now: () => ++now, signal: peerController.signal })
+
+    // An older idle (smaller observed, owned=true) begins before the initiating hook and pauses after releasing store.lock.
+    delayPeerScan = true
+    const olderIdle = peerRuntime.handleSessionIdle(target, 1, 1)
+    await waitUntil(() => peerScanPaused)
+
+    // Initiating hook (larger observed, owned=false) enters admission while olderIdle is still delayed.
+    const initialFirstPrompts = first.prompts.filter(p => p.sessionID === target).length
+    const firstIdle = Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
+    await waitUntil(() => reachedGoal)
+
+    // Older idle reaches idleReads during A's admission: must be ignored as stale and never hijack A into backgroundAt.
+    releasePeerScan()
+    await olderIdle
+    releaseGoal()
+    await firstIdle
+    await setImmediate()
+
+    const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+    assert.equal(saved.autonomy.turns, 1)
+    assert.equal(saved.autonomy.backgroundAt, undefined)
+    assert.equal(first.prompts.filter(p => p.sessionID === target).length, initialFirstPrompts + 1)
+    assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
+  } finally {
+    releasePeerScan()
+    releaseGoal()
+    peerController.abort()
+    await peer.dispose()
+    await first.dispose()
+  }
+})
+
+it("preserves owned background work on ended execution when a prior execution failed before pendingPrompt", async () => {
+  let now = 1_760_000_000_000
+  let target = ""
+  let reachedGoal = false
+  let releaseGoal!: () => void
+  const goalGate = new Promise<void>(resolve => { releaseGoal = resolve })
+
+  const first = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    now: () => ++now,
+    beforeGoalRead: async sid => {
+      if (sid !== target || reachedGoal) return
+      reachedGoal = true
+      await goalGate
+    },
+  })
+  const peer = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    now: () => ++now,
+    sessions: first.sessions,
+    storageData: first.storageData,
+    goals: first.goals,
+  })
+
+  try {
+    const mission = await first.callRpc("create", { title: "Root", objective: "Work" })
+    target = mission.sessionID
+    const key = missionDocKey(projectTokenFor(mission.projectID, mission.projectCanonical), mission.id)
+    const doc = first.storageData.get(key) as { autonomy: { since: number; pendingPrompt?: string } }
+    Object.assign(doc.autonomy, { since: 0, pendingPrompt: "Check" })
+    const busyAt = ++now
+    first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt) }
+
+    const initialFirstPrompts = first.prompts.filter(p => p.sessionID === target).length
+    const firstIdle = Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
+    await waitUntil(() => reachedGoal)
+
+    const session = first.sessions.get(target)!
+    session.time = { busy: DateTime.makeUnsafe(busyAt), idle: DateTime.makeUnsafe(busyAt + 10) }
+    session.outcome = "failed"
+    await Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: [{ sessionID: target }] }))
+    releaseGoal()
+    await firstIdle
+
+    await waitUntil(() => (first.storageData.get(key) as { autonomy?: { backgroundAt?: number } } | undefined)?.autonomy?.backgroundAt !== undefined)
+    await setImmediate()
+    const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+    assert.equal(saved.status, "running")
+    assert.equal(saved.autonomy.pendingPrompt, "Check")
+    assert.equal(saved.autonomy.turns, 0)
+    assert.ok(saved.autonomy.backgroundAt !== undefined)
+    assert.equal(first.prompts.filter(p => p.sessionID === target).length, initialFirstPrompts)
+    assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 0)
+  } finally {
+    releaseGoal()
+    await peer.dispose()
+    await first.dispose()
+  }
+})
+
+it("prefers a distinct live peer over the initiating reader on ended while keeping latest polarity", async () => {
+  let now = 1_760_000_000_000
+  let target = ""
+  let reachedGoal = false
+  let releaseGoal!: () => void
+  const goalGate = new Promise<void>(resolve => { releaseGoal = resolve })
+
+  const first = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    now: () => ++now,
+    beforeGoalRead: async sid => {
+      if (sid !== target || reachedGoal) return
+      reachedGoal = true
+      await goalGate
+    },
+  })
+  const peer = await createMockPluginHarness({
+    autonomous: true,
+    skipStartupReconcile: true,
+    now: () => ++now,
+    sessions: first.sessions,
+    storageData: first.storageData,
+    goals: first.goals,
+  })
+
+  try {
+    const mission = await first.callRpc("create", { title: "Root", objective: "Work" })
+    target = mission.sessionID
+    const key = missionDocKey(projectTokenFor(mission.projectID, mission.projectCanonical), mission.id)
+    const doc = first.storageData.get(key) as { autonomy: { since: number; pendingPrompt?: string } }
+    Object.assign(doc.autonomy, { since: 0, pendingPrompt: "Check" })
+    const busyAt = ++now
+    first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt) }
+
+    const initialFirstPrompts = first.prompts.filter(p => p.sessionID === target).length
+    const firstIdle = Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
+    await waitUntil(() => reachedGoal)
+
+    first.sessions.get(target)!.time = { busy: DateTime.makeUnsafe(busyAt), idle: DateTime.makeUnsafe(busyAt + 10) }
+    // Peer B arrives first with owned=true, then initiating reader A arrives later with owned=false.
+    await Effect.runPromise(peer.idleHooks[0]!({ sessionID: target, background: [{ sessionID: target }] }))
+    await Effect.runPromise(first.idleHooks[0]!({ sessionID: target, background: [] }))
+    releaseGoal()
+    await firstIdle
+
+    await waitUntil(() => peer.prompts.some(p => p.sessionID === target))
+    await setImmediate()
+    const saved = (await peer.callRpc("document", { missionID: mission.id })).mission
+    assert.equal(saved.autonomy.pendingPrompt, undefined)
+    assert.equal(saved.autonomy.backgroundAt, undefined)
+    assert.equal(saved.autonomy.turns, 0)
+    assert.equal(first.prompts.filter(p => p.sessionID === target).length, initialFirstPrompts)
+    assert.equal(peer.prompts.filter(p => p.sessionID === target).length, 1)
+  } finally {
+    releaseGoal()
+    await peer.dispose()
+    await first.dispose()
+  }
+})

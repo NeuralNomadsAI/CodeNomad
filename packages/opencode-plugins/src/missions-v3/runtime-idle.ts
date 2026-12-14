@@ -110,7 +110,7 @@ export class MissionIdleHandler {
       const key = `${this.host.store.projectToken}:${owner.mission.id}`
       const read = idleReads.get(key)
       if (read) {
-        const accepted = read.onIdle
+        const result = read.onIdle
           ? read.onIdle(
             ownedBackground > 0, at,
             handoff => void this.handleSessionIdle(
@@ -121,9 +121,10 @@ export class MissionIdleHandler {
               handoff ? { observed: handoff.observed, at: handoff.at, target: handoff.target, reconcileBusyAt: handoff.reconcileBusyAt } : undefined,
             ).catch(() => undefined),
             { observed, mission: owner.mission, reader: this, alive: () => !this.host.isAborted() },
-          ) !== false
+          )
           : true
-        if (accepted) {
+        if (result === "stale") return
+        if (result !== false) {
           read.renewed = true
           return
         }
@@ -173,13 +174,13 @@ export class MissionIdleHandler {
               }
               const live = await this.host.native.sessionActivity(sessionID, mission)
               if (this.host.isAborted() || live === "unavailable" || live.busyAt !== prior.reconcileBusyAt) return
-              if (this.host.native.terminalOutcome(mission, live)) {
+              if (pendingText(mission) === undefined && this.host.native.terminalOutcome(mission, live)) {
                 await this.host.autonomy.reconcile(mission, { busyAt: prior.reconcileBusyAt })
                 return
               }
             }
             const unavailable = opening === "unavailable" || activity === "unavailable"
-            const result = await this.host.autonomy.idle(mission, owned, unavailable, sharedBusyAt, Boolean(replay))
+            const result = await this.host.autonomy.idle(mission, owned, unavailable, sharedBusyAt, Boolean(replay), observed, this)
             if (result === "unavailable" || result === "clear-unavailable") return result
           }
           if (mission.pendingInstruction) this.host.recheckInstruction(mission, "confirm")
