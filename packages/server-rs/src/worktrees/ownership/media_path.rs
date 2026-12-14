@@ -181,12 +181,9 @@ fn resolve_media_step(
                         }
                         match paths::canonicalize(&*cur) {
                             Ok(real) => {
-                                let allowed = if let Some(anchor) = anchor {
-                                    reject_network_path_against(Some(anchor), &real.to_string_lossy(), &real).is_ok()
-                                } else {
-                                    reject_network_path_against(None, &real.to_string_lossy(), &real).is_ok()
-                                };
-                                if !allowed || (!scope_comps.is_empty() && !real.starts_with(scope)) {
+                                if reject_network_path_against(anchor, &real.to_string_lossy(), &real).is_err()
+                                    || (!scope_comps.is_empty() && !real.starts_with(scope))
+                                {
                                     return Ok(None);
                                 }
                                 *cur = real;

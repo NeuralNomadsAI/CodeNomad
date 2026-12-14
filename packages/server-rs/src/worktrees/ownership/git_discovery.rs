@@ -95,7 +95,9 @@ pub(super) async fn read_common_directory(dir: &Path) -> Result<Option<PathBuf>,
         crate::fs_util::paths::admits_for(Path::new(""), &anchor, &trimmed)
             .then(|| {
                 let path = crate::bench::checked_fixture_path(Path::new(&trimmed)).ok()?;
-                crate::fs_util::paths::canonicalize(path).ok()
+                crate::fs_util::paths::canonicalize(path)
+                    .ok()
+                    .filter(|real| crate::fs_util::paths::admits_canonical(Path::new(""), &anchor, real))
             })
             .flatten()
     })
@@ -346,8 +348,14 @@ fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
         Err(_) => return Err(()),
     };
     let resolved_git = crate::fs_util::paths::canonicalize(&git_dir).map_err(|_| ())?;
+    if !crate::fs_util::paths::admits_canonical(Path::new(""), &root, &resolved_git) {
+        return Err(());
+    }
     let common_raw = crate::worktrees::inventory::layout::resolve_git_pointer(&resolved_git, &common_rel).ok_or(())?;
     let resolved_common = crate::fs_util::paths::canonicalize(&common_raw).map_err(|_| ())?;
+    if !crate::fs_util::paths::admits_canonical(Path::new(""), &root, &resolved_common) {
+        return Err(());
+    }
     if resolved_git != resolved_common {
         let backlink = read_small(&resolved_git.join("gitdir"))?;
         let backlink = strip_eol(&backlink);
@@ -400,6 +408,8 @@ pub(super) async fn repository_root(root: &Path) -> PathBuf {
                 }
                 crate::bench::checked_fixture_path(Path::new(&trimmed))
                     .and_then(crate::fs_util::paths::canonicalize)
+                    .ok()
+                    .filter(|real| crate::fs_util::paths::admits_canonical(Path::new(""), &fallback, real))
                     .unwrap_or(fallback)
             })
             .await

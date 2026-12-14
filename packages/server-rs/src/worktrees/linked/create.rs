@@ -150,6 +150,9 @@ pub(super) async fn create_owned(
                     let common_path = PathBuf::from(&common_norm);
                     let exclude_path = PathBuf::from(&exclude_norm);
                     let Ok(common_canon) = crate::fs_util::paths::canonicalize(&common_path) else { return Ok(()) };
+                    if !crate::fs_util::paths::admits_canonical(std::path::Path::new(""), &anchor, &common_canon) {
+                        return Ok(());
+                    }
                     let rel = match exclude_path
                         .strip_prefix(&common_path)
                         .or_else(|_| exclude_path.strip_prefix(&common_canon))

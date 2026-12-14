@@ -213,7 +213,10 @@ fn physical(scope: &Path, anchor: Option<&Path>, candidate: &str) -> Option<Path
         return None;
     }
     // Resolve exactly the path forwarded to native, including physical symlink/.. semantics.
-    crate::fs_util::paths::canonicalize(candidate).ok().filter(|target| target.starts_with(scope))
+    crate::fs_util::paths::canonicalize(candidate).ok().filter(|target| match anchor {
+        Some(anchor) => crate::fs_util::paths::admits_canonical(scope, anchor, target),
+        None => crate::fs_util::paths::under(scope, target),
+    })
 }
 
 async fn owns_physical(app: &App, workspace: &Workspace, target: &Path) -> Result<bool, Error> {

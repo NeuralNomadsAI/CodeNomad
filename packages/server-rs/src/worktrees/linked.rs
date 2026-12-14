@@ -251,7 +251,8 @@ async fn repo_common(path: &Path, non_git: Status) -> Result<PathBuf, Error> {
         return Err(native_error());
     }
     let common_path = crate::bench::checked_fixture_path(Path::new(normalized.as_ref())).map_err(|_| native_error())?;
-    crate::fs_util::paths::canonicalize(common_path).map_err(|_| native_error())
+    let real = crate::fs_util::paths::canonicalize(common_path).map_err(|_| native_error())?;
+    crate::fs_util::paths::admits_canonical(Path::new(""), path, &real).then_some(real).ok_or_else(native_error)
 }
 
 /// Coordinate session moves and worktree deletions across occurrences of the same repository.

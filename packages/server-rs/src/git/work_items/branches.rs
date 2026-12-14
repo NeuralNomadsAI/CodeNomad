@@ -87,7 +87,11 @@ async fn starts_at_creation(checkout: &Path, common: &mut Option<PathBuf>, refer
             if !crate::fs_util::paths::admits_for(Path::new(""), checkout, normalized.as_ref()) {
                 return Err(branch_conflict());
             }
-            common.insert(crate::fs_util::paths::canonicalize(normalized.as_ref()).map_err(|_| branch_conflict())?)
+            let real = crate::fs_util::paths::canonicalize(normalized.as_ref()).map_err(|_| branch_conflict())?;
+            if !crate::fs_util::paths::admits_canonical(Path::new(""), checkout, &real) {
+                return Err(branch_conflict());
+            }
+            common.insert(real)
         }
     };
     let file = root.join("logs").join(reference);
