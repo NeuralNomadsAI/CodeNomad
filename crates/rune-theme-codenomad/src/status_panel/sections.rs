@@ -45,7 +45,7 @@ pub fn permissions_toggle<S: 'static>(
     for (index, option) in options.iter().enumerate() {
         let active = selected == Some(index);
         let fg = if active {
-            t.color("text-primary")
+            t.color("text-on-accent")
         } else {
             t.color("text-secondary")
         };

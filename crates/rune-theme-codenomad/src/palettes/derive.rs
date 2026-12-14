@@ -495,11 +495,6 @@ pub(super) fn derive_palette_colors(
     } else {
         mix_oklab(surface_secondary, 0.78, text_primary)
     };
-    let icon_toggle_active_ink = mix_oklab(
-        mix_oklab(accent_primary, 0.80, text_on_accent),
-        0.90,
-        surface_base,
-    );
     let tab_active_hover_bg = mix_srgb(text_primary, surface_base, 0.04);
     let tab_inactive_hover_bg = mix_srgb(text_primary, surface_secondary, 0.04);
 
@@ -585,18 +580,9 @@ pub(super) fn derive_palette_colors(
         set("button-primary-text", format_opaque(text_on_accent));
     }
     set("code-block-header-bg", format_opaque(code_block_header_bg));
-    set(
-        "icon-toggle-active-bg",
-        format_rgba(icon_toggle_active_ink, 0.44),
-    );
-    set(
-        "file-row-active-bg",
-        format_rgba(icon_toggle_active_ink, 0.44),
-    );
-    set(
-        "file-row-active-hover-bg",
-        format_rgba(icon_toggle_active_ink, 0.56),
-    );
+    set("icon-toggle-active-bg", format_opaque(accent_primary));
+    set("file-row-active-bg", format_opaque(accent_primary));
+    set("file-row-active-hover-bg", format_opaque(accent_hover));
 
     set(
         "list-item-highlight-bg",

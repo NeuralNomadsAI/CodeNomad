@@ -53,8 +53,8 @@ pub fn select_all_button<S: 'static>(
         .key(key)
 }
 
-/// Header magnifying-glass toggle for sidebar search & filters using the shared `.icon-toggle`
-/// active blue fill (`icon-toggle-active-bg`) when open.
+/// Header magnifying-glass toggle for sidebar search & filters using the shared active accent fill
+/// (`icon-toggle-active-bg`) when open.
 pub fn search_toggle<S: 'static>(
     label: &'static str,
     help: &'static str,

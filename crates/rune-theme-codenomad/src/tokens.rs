@@ -85,16 +85,12 @@ impl Tokens {
     pub fn color(&self, name: &str) -> Color {
         theme(self.dark).color(name)
     }
-    /// Active `.icon-toggle` rest fill (`icon-toggle-active-bg`, ~44%) and Rune hover overlay
-    /// composited over it so the effective hovered alpha matches Solid's 56% target.
+    /// Active toggle rest fill (`icon-toggle-active-bg`, pure `accent-primary`) and hover fill (`accent-hover`).
     pub(crate) fn icon_toggle_active_fills(&self) -> (Color, Color) {
-        Self::toggle_fills(self.color("icon-toggle-active-bg"))
-    }
-
-    pub(crate) fn toggle_fills(active_bg: Color) -> (Color, Color) {
-        let hover_overlay =
-            ((0.56 - active_bg.a).max(0.0) / (1.0 - active_bg.a).max(1e-6)).clamp(0.0, 1.0);
-        (active_bg, active_bg.alpha(hover_overlay))
+        (
+            self.color("icon-toggle-active-bg"),
+            self.color("accent-hover"),
+        )
     }
     /// Standard small separation for floating popovers, overflow menus and tooltips (`4px`).
     pub(crate) fn popover_gap(&self) -> f32 {
