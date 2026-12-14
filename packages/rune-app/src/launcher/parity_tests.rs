@@ -802,7 +802,7 @@ fn disconnected_modal_shows_details_blocks_escape_and_closes_instance_tab() {
         assert!(texts.iter().any(|t| t == "Instance déconnectée"));
         assert!(texts.iter().any(|t| t == "Process exited with code 1"));
         assert!(texts.iter().any(|t| t == "/Users/alice/work/alpha"));
-        assert!(texts.iter().any(|t| t == "Fermer l'instance"));
+        assert!(texts.iter().any(|t| t == "Fermer l'onglet"));
 
         // Modal must survive input_scope renewal (e.g. show_chat/activate transitions).
         rt.update(|s, _| {
@@ -818,7 +818,7 @@ fn disconnected_modal_shows_details_blocks_escape_and_closes_instance_tab() {
         send_key(&mut rt, Key::Escape, Mods::default());
         assert!(disconnected::is_open(&rt.state));
 
-        // Clicking "Fermer l'instance" dismisses the modal AND closes the dead workspace tab.
+        // Clicking "Fermer l'onglet" dismisses the modal AND closes the dead workspace tab.
         click(&mut rt, dialogs::DISCONNECTED_CLOSE_BUTTON);
         assert!(!disconnected::is_open(&rt.state));
         assert!(

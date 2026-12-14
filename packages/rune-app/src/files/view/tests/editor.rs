@@ -763,8 +763,18 @@ fn binary_replacement_keeps_the_draft_visible_and_version_refusal_shows_the_reas
             .await;
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
-            if rt.state.files.as_ref().unwrap().document.error().is_some() {
+            let mut ready = false;
+            rt.update_if(|state, _| {
+                let files = state.files.as_mut().unwrap();
+                let mut changed = files.poll(20.0);
+                if files.document.error().is_some() {
+                    let _ = files.poll(20.0);
+                    changed = true;
+                    ready = true;
+                }
+                changed
+            });
+            if ready {
                 break;
             }
             assert!(Instant::now() < deadline);

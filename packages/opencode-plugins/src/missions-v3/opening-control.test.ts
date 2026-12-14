@@ -2979,11 +2979,18 @@ for (const owned of [true, false]) for (const overlap of owned ? [true, false] :
       let release!: () => void, checking = false, finish!: () => void
       const gate = new Promise<void>(resolve => { release = resolve })
       const hold = new Promise<void>(resolve => { finish = resolve })
-      Object.assign(h.ctx.session, { context: () => {
-        if (hook) confirmed = !current().pendingInstruction
-        const messages = Effect.succeed([{ type: "user", id: saved.messageID, time: { created: DateTime.makeUnsafe(created) } }])
-        return crossing && hook ? Effect.promise(() => hold).pipe(Effect.andThen(messages)) : messages
-      } })
+      const baseGet = h.ctx.session.get
+      Object.assign(h.ctx.session, {
+        get: (input: Parameters<typeof baseGet>[0]) => {
+          if (hook) confirmed = !current().pendingInstruction
+          return baseGet(input)
+        },
+        context: () => {
+          if (hook) confirmed = !current().pendingInstruction
+          const messages = Effect.succeed([{ type: "user", id: saved.messageID, time: { created: DateTime.makeUnsafe(created) } }])
+          return crossing && hook ? Effect.promise(() => hold).pipe(Effect.andThen(messages)) : messages
+        },
+      })
       onGoal = async () => {
         onGoal = undefined
         if (overlap) delayOwnerScan(h)

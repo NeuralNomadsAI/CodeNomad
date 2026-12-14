@@ -252,6 +252,16 @@ fn dispatch_event(subscriptions: &Lock<SubscriptionMap>, watcher_epoch: u64, res
             } else {
                 let structural =
                     matches!(event.kind, EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_)));
+                // Pure folder creation or metadata-only notifications on an already-watched
+                // directory (such as macOS FSEvents delivering a delayed `mkdir` event after
+                // `watch()` starts) do not revoke checkout ownership; delete/rename+recreate also
+                // emits a `structural` event, while `.git`/admin children still trigger via
+                // `child_triggers`.
+                let directory_revoking = !matches!(
+                    event.kind,
+                    EventKind::Create(notify::event::CreateKind::Folder)
+                        | EventKind::Modify(notify::event::ModifyKind::Metadata(_))
+                );
                 let mut map = subscriptions.lock().unwrap();
                 let mut matched = Vec::new();
                 let mut newly_stale = Vec::new();
@@ -263,7 +273,7 @@ fn dispatch_event(subscriptions: &Lock<SubscriptionMap>, watcher_epoch: u64, res
                         is_git_or_admin_entry(simplified) || (structural && parent.is_some_and(is_worktrees_dir));
 
                     // Exact match: the watched directory itself changed/was removed/renamed.
-                    if let Some(ids) = map.by_path.get(&path_key) {
+                    if directory_revoking && let Some(ids) = map.by_path.get(&path_key) {
                         collect_ids(&map, ids, &mut matched);
                     }
                     if structural && map.watched_paths.contains(&path_key) {
@@ -281,13 +291,15 @@ fn dispatch_event(subscriptions: &Lock<SubscriptionMap>, watcher_epoch: u64, res
                     // Ancestor match (unconditional so renaming/removing `<repo>/.codenomad` still
                     // revokes `<repo>/.codenomad/worktrees/<wt>` even when `<repo>` is also watched,
                     // and marks watched paths stale even if `by_path` is transiently empty).
-                    for target in &map.watched_paths {
-                        if target.is_strict_descendant_of(&path_key) {
-                            if let Some(ids) = map.by_path.get(target) {
-                                collect_ids(&map, ids, &mut matched);
-                            }
-                            if structural {
-                                newly_stale.push(target.clone());
+                    if directory_revoking {
+                        for target in &map.watched_paths {
+                            if target.is_strict_descendant_of(&path_key) {
+                                if let Some(ids) = map.by_path.get(target) {
+                                    collect_ids(&map, ids, &mut matched);
+                                }
+                                if structural {
+                                    newly_stale.push(target.clone());
+                                }
                             }
                         }
                     }

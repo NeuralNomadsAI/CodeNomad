@@ -455,7 +455,7 @@ fn filtered_sparse_tail_never_triggers_full_window_mount_fallback() {
             (500.0, 900.0),
             100,
             TailKind::Hidden(100),
-            250,
+            400,
             65,
             175,
         ),

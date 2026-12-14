@@ -31,6 +31,30 @@ fn raw_git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+#[cfg(unix)]
+fn raw_git_with_stdin(dir: &Path, args: &[&str], stdin: &[u8]) -> String {
+    let mut cmd = std::process::Command::new("git");
+    cmd.current_dir(dir).args(args);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            cmd.env_remove(key);
+        }
+    }
+    let mut child = cmd
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
 async fn fake_native(
     State(root): State<PathBuf>,
     Query(query): Query<std::collections::HashMap<String, String>>,
@@ -478,16 +502,24 @@ async fn scoped_commit_checks_the_published_tree_and_rejects_a_moved_ref() {
 #[cfg(unix)]
 #[tokio::test]
 async fn malformed_history_path_never_aliases_a_utf8_filename() {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
     let _serial = test_git_serial().await;
     let f = setup_repo("git-history-invalid-path").await;
     std::fs::write(f.root.join("bad-\u{fffd}"), "different file\n").unwrap();
     raw_git(&f.root, &["add", "."]);
     raw_git(&f.root, &["commit", "-qm", "base"]);
-    std::fs::write(f.root.join(OsStr::from_bytes(b"bad-\xff")), "invalid filename\n").unwrap();
-    raw_git(&f.root, &["add", "."]);
-    raw_git(&f.root, &["commit", "-qm", "invalid name"]);
-    let id = raw_git(&f.root, &["rev-parse", "HEAD"]);
+    let parent = raw_git(&f.root, &["rev-parse", "HEAD"]);
+    // Build the non-UTF-8 tree entry directly in Git's object database so the test works on
+    // UTF-8-enforcing filesystems such as macOS APFS while exercising the same Git history path.
+    let mut tree_input = raw_git(&f.root, &["ls-tree", "-z", &parent]).into_bytes();
+    if !tree_input.is_empty() && !tree_input.ends_with(&[0]) {
+        tree_input.push(0);
+    }
+    let blob = raw_git_with_stdin(&f.root, &["hash-object", "-w", "--stdin"], b"invalid filename\n");
+    tree_input.extend_from_slice(format!("100644 blob {blob}\t").as_bytes());
+    tree_input.extend_from_slice(b"bad-\xff\0");
+    let tree = raw_git_with_stdin(&f.root, &["mktree", "-z"], &tree_input);
+    let id = raw_git_with_stdin(&f.root, &["commit-tree", &tree, "-p", &parent, "-m", "invalid name"], b"");
+    raw_git(&f.root, &["update-ref", "HEAD", &id]);
     let err = history::commit_details(
         State(f.app.clone()),
         Route((f.id.clone(), "root".into(), id)),

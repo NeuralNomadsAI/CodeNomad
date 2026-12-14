@@ -109,6 +109,10 @@ async fn session_shell_dispatches_profile_temp_overrides_and_restores_inherited_
     }
     #[cfg(windows)]
     inherited.insert("SYSTEMROOT".into(), json!(std::env::var("SYSTEMROOT").unwrap()));
+    #[cfg(target_os = "macos")]
+    if let Ok(encoding) = std::env::var("__CF_USER_TEXT_ENCODING") {
+        inherited.insert("__CF_USER_TEXT_ENCODING".into(), json!(encoding));
+    }
     for key in TEMP_KEYS {
         inherited.insert(key.into(), json!(root.join(key)));
     }

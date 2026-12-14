@@ -33,7 +33,7 @@ struct Profile(PathBuf);
 
 impl Profile {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("cn-script-test-{}", uuid::Uuid::new_v4()));
+        let dir = crate::shared::test_dir("script-test");
         fs::create_dir_all(dir.join("panel-extensions/notes")).unwrap();
         Self(dir)
     }

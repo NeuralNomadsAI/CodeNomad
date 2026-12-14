@@ -349,7 +349,6 @@ fn copy_selection(text: &str, resolved: AnsiResolved) -> rune::ClipboardContent 
         key: rune::Key::Command('c'),
         mods: rune::Mods {
             cmd: true,
-            ctrl: true,
             ..Default::default()
         },
     });
