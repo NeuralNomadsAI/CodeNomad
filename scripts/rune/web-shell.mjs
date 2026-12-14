@@ -1,22 +1,55 @@
 import assert from 'node:assert/strict'
 
+const SHARED_WEB_TOKENS = [
+  'button-padding-x',
+  'button-padding-y',
+  'button-radius',
+  'control-height',
+  'font-family-sans',
+  'font-size-base',
+  'font-size-lg',
+  'line-height-normal',
+  'space-md',
+  'space-sm',
+  'space-xl',
+]
+const MODE_WEB_TOKENS = [
+  'border-base',
+  'focus-ring-color',
+  'surface-canvas',
+  'surface-control',
+  'surface-overlay',
+  'text-muted',
+  'text-primary',
+]
+
 export function themeCss(theme) {
-  const palette = appearance => {
-    const tokens = theme.strings[appearance]
-    const extra = {
-      'web-button-border-width': `${theme.metrics[appearance].button.borderTopWidth}px`,
-      'web-outline-width': `${theme.metrics[appearance].input.outlineWidth}px`,
-      'web-outline-offset': `${theme.metrics[appearance].input.outlineOffset}px`,
-    }
-    for (const key of ['surface-canvas', 'text-primary', 'font-family-sans', 'font-size-base', 'space-xl']) {
-      assert(tokens[key], `Missing generated web theme token: ${key}`)
-    }
-    return Object.entries({...tokens, ...extra}).map(([key, value]) => {
-      assert(/^[a-zA-Z0-9_-]+$/.test(key) && !/[{}<>]/.test(value), `Unsafe CSS token: ${key}`)
-      return `--${key}:${value};`
-    }).join('')
-  }
-  return `:root{color-scheme:light;${palette('light')}}\n@media(prefers-color-scheme:dark){:root{color-scheme:dark;${palette('dark')}}}\n`
+  const pick = (source, keys) => keys.map(key => {
+    const value = source?.[key]
+    assert(typeof value === 'string' && value.length > 0, `Missing generated web theme token: ${key}`)
+    return [key, value]
+  })
+  const metrics = appearance => ({
+    'web-button-border-width': `${theme.metrics[appearance].button.borderTopWidth}px`,
+    'web-outline-width': `${theme.metrics[appearance].input.outlineWidth}px`,
+    'web-outline-offset': `${theme.metrics[appearance].input.outlineOffset}px`,
+  })
+  const format = entries => entries.map(([key, value]) => {
+    assert(/^[a-zA-Z0-9_-]+$/.test(key) && !/[{}<>]/.test(value), `Unsafe CSS token: ${key}`)
+    return `--${key}:${value};`
+  }).join('')
+  const lightMetrics = metrics('light')
+  const darkMetrics = metrics('dark')
+  const root = [
+    ...pick(theme.strings.shared, SHARED_WEB_TOKENS),
+    ...pick(theme.strings.light, MODE_WEB_TOKENS),
+    ...Object.entries(lightMetrics),
+  ]
+  const dark = [
+    ...pick(theme.strings.dark, MODE_WEB_TOKENS),
+    ...Object.entries(darkMetrics).filter(([key, value]) => value !== lightMetrics[key]),
+  ]
+  return `:root{color-scheme:light;${format(root)}}\n@media(prefers-color-scheme:dark){:root{color-scheme:dark;${format(dark)}}}\n`
 }
 export const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]))
 export function shell(messages, direction) {
