@@ -6,6 +6,8 @@ Les en-têtes de raisonnement et d’outils indiquent la durée de chaque étape
 
 ## Diagrammes Mermaid {#mermaid}
 
+Les organigrammes larges peuvent s’afficher de haut en bas pour tenir dans la largeur disponible.
+
 CodeNomad dessine les blocs `mermaid` et `mmd` au fil des lignes reçues. Si une ligne ne peut pas être dessinée, le dernier diagramme valide peut rester visible jusqu’à la fermeture du bloc. Utilisez **Afficher la source** / **Afficher le diagramme** dans l’en-tête du code ; Copier conserve le texte source. Les diagrammes d’architecture, kanban et de paquets affichent leur source. Le rendu est local, sans réseau, limité à 50 000 caractères et 500 arêtes.
 
 ## Trouver des conversations et naviguer {#navigate-conversations}

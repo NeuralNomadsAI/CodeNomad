@@ -6,6 +6,8 @@ Los encabezados de razonamiento y de herramientas muestran cuánto duró cada pa
 
 ## Diagramas Mermaid {#mermaid}
 
+Los diagramas de flujo anchos pueden disponerse de arriba abajo para ajustarse al ancho disponible.
+
 CodeNomad dibuja los bloques `mermaid` y `mmd` a medida que llegan líneas completas. Si una línea no se puede dibujar, el último diagrama válido puede seguir visible hasta que se cierre el bloque. Usa **Mostrar código fuente** / **Mostrar diagrama** en la cabecera del código; Copiar conserva el texto fuente. Los diagramas de arquitectura, kanban y paquetes muestran su código fuente. El renderizado es local, sin red, con un límite de 50.000 caracteres y 500 aristas.
 
 ## Buscar y recorrer conversaciones {#navigate-conversations}

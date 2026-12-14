@@ -6,6 +6,8 @@ Kopfzeilen von Denkprozessen und Werkzeugen zeigen, wie lange jeder Schritt geda
 
 ## Mermaid-Diagramme {#mermaid}
 
+Breite Flussdiagramme können von oben nach unten angeordnet werden, damit sie in die verfügbare Breite passen.
+
 CodeNomad zeichnet `mermaid`- und `mmd`-Blöcke, sobald vollständige Zeilen eintreffen. Lässt sich eine Zeile nicht zeichnen, kann bis zum Ende des Blocks das letzte gültige Diagramm sichtbar bleiben. **Quelltext anzeigen** / **Diagramm anzeigen** im Codekopf wechselt die Ansicht; Kopieren übernimmt den Quelltext. Architektur-, Kanban- und Paketdiagramme zeigen ihren Quelltext. Die lokale Darstellung ohne Netzwerk ist auf 50.000 Zeichen und 500 Kanten begrenzt.
 
 ## Unterhaltungen finden und navigieren {#navigate-conversations}

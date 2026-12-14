@@ -336,6 +336,11 @@ pub(crate) fn render_document_markdown<S: 'static>(
                 .quote_frame(blockquote_frame(dark))
                 .on_link_tx(move |state, href, tx| open(state, href, tx))
                 .images(move |src| image(src))
+                .diagram_renderer(|src, ctx| {
+                    let style =
+                        crate::document_reader::fit_diagram(ctx.style.clone(), ctx.available_width);
+                    rune_kit::mermaid::render(src, &style)
+                })
                 .diagram_frame(move |diagram, _| diagram.label(diagram_label))
                 .build(kit)
         })

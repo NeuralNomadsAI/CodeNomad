@@ -606,13 +606,24 @@ pub enum MermaidFallback {
     Failed,
 }
 
-fn mermaid_style(dark: bool) -> MarkdownStyle {
+pub(crate) fn fit_diagram(style: MarkdownStyle, width: Option<f32>) -> MarkdownStyle {
+    // Let Kit turn wide flowcharts first, then fit even the widest remaining branch.
+    match width {
+        Some(w) if w.is_finite() && w > 0.0 => style.diagram_max_width(w).diagram_min_scale(0.0),
+        _ => style,
+    }
+}
+
+fn mermaid_style(dark: bool, key: &str) -> MarkdownStyle {
     let t = tokens(dark);
-    (*markdown_style(dark)).diagram_surface(
+    let style = (*markdown_style(dark)).diagram_surface(
         t.color("surface-inset"),
         rune::Color::TRANSPARENT,
         t.color("surface-inset"),
-    )
+    );
+    // Measure the stable body, including while the web worker is drawing and source is shown.
+    let width = rune::memo::layout_with(key, |rect| rect[2]);
+    fit_diagram(style, width.map(|w| w - 2.0 * t.space(Space::Md).px()))
 }
 
 /// Keep the outer code frame's source, copy action and search highlights. Kit
@@ -645,23 +656,19 @@ pub fn streaming_mermaid(
             painted.set(true);
             card
         })
-        .render(&mermaid_style(dark));
+        .render(&mermaid_style(dark, key));
     drawn
         .get()
         .then_some(preview)
         .ok_or(MermaidFallback::Loading)
 }
 
-pub fn mermaid(dark: bool, text: &str) -> Result<El, MermaidFallback> {
+pub fn mermaid(dark: bool, text: &str, key: &str) -> Result<El, MermaidFallback> {
     if mermaid_limit::over_limit(text) {
         return Err(MermaidFallback::Failed);
     }
-    rune_kit::mermaid::try_render(text, &mermaid_style(dark)).map_err(|error| match error {
-        rune_kit::mermaid::MermaidError::ModuleUnavailable
-            if rune_kit::mermaid::web_ready_generation() == 0 =>
-        {
-            MermaidFallback::Loading
-        }
+    rune_kit::mermaid::try_render(text, &mermaid_style(dark, key)).map_err(|error| match error {
+        rune_kit::mermaid::MermaidError::ModuleUnavailable => MermaidFallback::Loading,
         _ => MermaidFallback::Failed,
     })
 }
@@ -680,9 +687,9 @@ mod mermaid_tests {
 
     #[test]
     fn mermaid_renders_500_edges_and_keeps_501_as_source() {
-        assert!(mermaid(false, &chain_flowchart(500)).is_ok());
+        assert!(mermaid(false, &chain_flowchart(500), "chart").is_ok());
         assert!(matches!(
-            mermaid(false, &chain_flowchart(501)),
+            mermaid(false, &chain_flowchart(501), "chart"),
             Err(MermaidFallback::Failed)
         ));
 

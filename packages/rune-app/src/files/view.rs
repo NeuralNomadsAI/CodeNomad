@@ -536,9 +536,10 @@ fn reader_content(s: &State) -> El {
                     theme::rendered_viewport(
                         dark,
                         if format == Format::Mermaid {
+                            const BODY: &str = "file-mermaid-preview";
                             theme::mermaid_frame(
                                 dark,
-                                theme::mermaid(dark, text)
+                                theme::mermaid(dark, text, BODY)
                                     .map(|diagram| diagram.label(t("markdown.mermaid.diagram")))
                                     .unwrap_or_else(|reason| {
                                         let message =
@@ -547,6 +548,7 @@ fn reader_content(s: &State) -> El {
                                         theme::mermaid_fallback(dark, message, text)
                                     }),
                             )
+                            .key(BODY)
                         } else {
                             let unwrapped = ui.presentation.unwrapped_blocks.clone();
                             let input_scope = s.input_scope.clone();
