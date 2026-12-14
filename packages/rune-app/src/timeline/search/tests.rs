@@ -1287,11 +1287,13 @@ fn history_search_nav_keeps_input_focus_and_escape_respects_ime_and_modifiers() 
     super::super::observe(&mut s, &crate::transport::Event::Connected(backend));
     s.transcript_display.timeline.online = true;
     let mut rt = Runtime::new(s, view, (900.0, 600.0), Env::new(false, 1.0));
+    rt.frame(0.016);
     rt.update(|s, tx| {
         let m = state(s);
         m.open = true;
         m.text = "needle".into();
         m.query = TextEdit::new("needle");
+        m.query.focused = true;
         m.selected = Some(0);
         m.results = Some(Ranked::Ranked {
             version: 1,
