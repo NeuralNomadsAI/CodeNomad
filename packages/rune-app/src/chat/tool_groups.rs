@@ -477,23 +477,22 @@ fn waiting(s: &State, rows: &[Row]) -> HashMap<String, HashSet<String>> {
 }
 
 impl Chunk {
+    pub(super) fn group_id(&self) -> usize {
+        Rc::as_ptr(&self.summary) as usize
+    }
+
     pub(super) fn expanded(&self, s: &State) -> bool {
+        let display = &s.transcript_display;
         if self.summary.search_hit {
-            let search_id = s
-                .transcript_display
-                .search_highlight
-                .as_ref()
-                .map_or(0, |hit| hit.id);
-            return !s
-                .transcript_display
-                .group_search_collapsed(search_id, &self.summary.keys);
+            let id = display.search_highlight.as_ref().map_or(0, |h| h.id);
+            return !display.group_search_collapsed(id, &self.summary.keys);
         }
-        let default_row = match self.summary.kind {
+        let row = match self.summary.kind {
             Kind::Reasoning => TranscriptRow::Thinking,
             Kind::Exploration | Kind::Shell => TranscriptRow::Groups,
         };
-        let default = transcript_mode(s, default_row) == "expanded";
-        s.transcript_display
+        let default = transcript_mode(s, row) == "expanded";
+        display
             .group_expanded(&self.summary.keys)
             .unwrap_or(default)
     }

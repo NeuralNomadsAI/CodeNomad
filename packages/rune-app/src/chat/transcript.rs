@@ -453,6 +453,7 @@ pub fn rows(s: &State, touch: bool) -> El {
     );
     let estimates_version = row_estimates::estimates_version(s, row_keys_ver);
     let groups_est = groups.clone();
+    let group_memo = std::cell::RefCell::new(row_estimates::GroupExpansionMemo::default());
     transcript::message_rows_with_estimates(
         count,
         estimated_height,
@@ -468,10 +469,13 @@ pub fn rows(s: &State, touch: bool) -> El {
             }
         },
         move |s: &State, i| {
+            let mut memo = group_memo.borrow_mut();
             (i < committed)
                 .then(|| s.messages.get(i))
                 .flatten()
-                .and_then(|row| row_estimates::empty_row_estimate(s, row, i, &groups_est))
+                .and_then(|row| {
+                    row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo)
+                })
         },
         estimates_version,
         move |s: &State, i| {
@@ -525,6 +529,7 @@ pub fn rows_for_preview(
     let estimates_version =
         row_estimates::preview_estimates_version(s, session_id.clone(), count, first_ptr, last_ptr);
     let groups_est = groups.clone();
+    let group_memo = std::cell::RefCell::new(row_estimates::GroupExpansionMemo::default());
     transcript::message_rows_with_estimates(
         count,
         estimated_height,
@@ -536,9 +541,12 @@ pub fn rows_for_preview(
                 .into()
         },
         move |s: &State, i| {
+            let mut memo = group_memo.borrow_mut();
             crate::launcher::pending_warm_preview(s)
                 .and_then(|(snap, _)| snap.messages.get(i))
-                .and_then(|row| row_estimates::empty_row_estimate(s, row, i, &groups_est))
+                .and_then(|row| {
+                    row_estimates::empty_row_estimate(s, row, i, &groups_est, &mut memo)
+                })
         },
         estimates_version,
         move |s: &State, i| {

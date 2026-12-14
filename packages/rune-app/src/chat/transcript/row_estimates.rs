@@ -1,13 +1,46 @@
 use super::{PART_LIMIT, paints_message, part_window};
 use crate::{
     State,
-    chat::{anchors, tool_groups::Groups, tools},
+    chat::{
+        anchors,
+        tool_groups::{Chunk, Groups},
+        tools,
+    },
     content::Part,
     settings::TranscriptRow,
 };
 use rune_theme_codenomad::transcript::EMPTY_ROW_ESTIMATE_PX;
+use std::collections::HashMap;
 
-fn row_paints_visible(s: &State, row: &crate::Message, groups: Option<(usize, &Groups)>) -> bool {
+/// Pass-scoped memo of [`Chunk::expanded`] keyed by shared `Rc<Summary>` address so a single long
+/// group spanning `n` messages scans its `summary.keys` at most once per estimate pass instead of
+/// `O(n^2)`. Invalidated automatically whenever [`VisibilityFingerprint`] changes and dropped with
+/// the frame's `virtual_row_estimates` closure (never stored globally).
+#[derive(Default)]
+pub(super) struct GroupExpansionMemo {
+    fingerprint: Option<VisibilityFingerprint>,
+    expanded: HashMap<usize, bool>,
+}
+
+impl GroupExpansionMemo {
+    fn expanded(&mut self, s: &State, chunk: &Chunk) -> bool {
+        let fp = visibility_fingerprint(s);
+        if self.fingerprint != Some(fp) {
+            self.expanded.clear();
+            self.fingerprint = Some(fp);
+        }
+        *self
+            .expanded
+            .entry(chunk.group_id())
+            .or_insert_with(|| chunk.expanded(s))
+    }
+}
+
+fn row_paints_visible(
+    s: &State,
+    row: &crate::Message,
+    mut groups: Option<(usize, &Groups, &mut GroupExpansionMemo)>,
+) -> bool {
     if !paints_message(s, row) {
         return false;
     }
@@ -35,14 +68,14 @@ fn row_paints_visible(s: &State, row: &crate::Message, groups: Option<(usize, &G
                 let visible = match part {
                     Part::Text(body) => !body.text.trim().is_empty(),
                     Part::Skill(_) | Part::File(_) => true,
-                    Part::Tool(tool) => match groups {
+                    Part::Tool(tool) => match groups.as_mut() {
                         None => tools::visible(s, &row.id, tool),
-                        Some((row_index, g)) => {
+                        Some((row_index, g, memo)) => {
                             if tools::visible(s, &row.id, tool) || g.awaiting(&row.id, &tool.id) {
-                                match g.get(row_index, part_index) {
+                                match g.get(*row_index, part_index) {
                                     Some(chunk) => {
                                         group_end = chunk.end;
-                                        chunk.first || chunk.expanded(s)
+                                        chunk.first || memo.expanded(s, chunk)
                                     }
                                     None => true,
                                 }
@@ -52,12 +85,12 @@ fn row_paints_visible(s: &State, row: &crate::Message, groups: Option<(usize, &G
                         }
                     },
                     Part::Reasoning(fragment) if show_reasoning && fragment.visible() => {
-                        match groups {
+                        match groups.as_mut() {
                             None => true,
-                            Some((row_index, g)) => match g.get(row_index, part_index) {
+                            Some((row_index, g, memo)) => match g.get(*row_index, part_index) {
                                 Some(chunk) => {
                                     group_end = chunk.end;
-                                    chunk.first || chunk.expanded(s)
+                                    chunk.first || memo.expanded(s, chunk)
                                 }
                                 None => false,
                             },
@@ -172,8 +205,9 @@ pub(super) fn empty_row_estimate(
     row: &crate::Message,
     index: usize,
     groups: &Groups,
+    memo: &mut GroupExpansionMemo,
 ) -> Option<f32> {
-    (row.completed && !row_paints_visible(s, row, Some((index, groups))))
+    (row.completed && !row_paints_visible(s, row, Some((index, groups, memo))))
         .then_some(EMPTY_ROW_ESTIMATE_PX)
 }
 
@@ -233,23 +267,33 @@ mod tests {
             })),
         ];
         let groups = Groups::project(&s);
+        let mut memo = GroupExpansionMemo::default();
         assert_eq!(
-            empty_row_estimate(&s, &s.messages[0], 0, &groups),
+            empty_row_estimate(&s, &s.messages[0], 0, &groups, &mut memo),
             Some(EMPTY_ROW_ESTIMATE_PX)
         );
         assert_eq!(
-            empty_row_estimate(&s, &s.messages[1], 1, &groups),
+            empty_row_estimate(&s, &s.messages[1], 1, &groups, &mut memo),
             Some(EMPTY_ROW_ESTIMATE_PX)
         );
-        assert_eq!(empty_row_estimate(&s, &s.messages[2], 2, &groups), None);
-        assert_eq!(empty_row_estimate(&s, &s.messages[3], 3, &groups), None);
-        assert_eq!(empty_row_estimate(&s, &s.messages[4], 4, &groups), None);
+        assert_eq!(
+            empty_row_estimate(&s, &s.messages[2], 2, &groups, &mut memo),
+            None
+        );
+        assert_eq!(
+            empty_row_estimate(&s, &s.messages[3], 3, &groups, &mut memo),
+            None
+        );
+        assert_eq!(
+            empty_row_estimate(&s, &s.messages[4], 4, &groups, &mut memo),
+            None
+        );
 
-        // Locally collapsed exploration group: header keeps None, continuation gets 1.0 pt;
-        // once expanded, continuation returns to None.
+        // Multi-row group shares one GroupExpansionMemo entry across all continuations and
+        // invalidates automatically when mode or local expansion toggles change.
         let mut s = crate::init();
-        crate::settings::fixture_transcript(&mut s, json!({ "toolGroupVisibility": "expanded" }));
-        s.messages = (0..3)
+        crate::settings::fixture_transcript(&mut s, json!({ "toolGroupVisibility": "collapsed" }));
+        s.messages = (0..4)
             .map(|i| {
                 decode(json!({
                     "id": format!("g-{i}"),
@@ -259,7 +303,30 @@ mod tests {
                 }))
             })
             .collect();
-        let keys: Vec<String> = (0..3)
+        let groups = Groups::project(&s);
+        let mut memo = GroupExpansionMemo::default();
+        assert_eq!(
+            empty_row_estimate(&s, &s.messages[0], 0, &groups, &mut memo),
+            None
+        );
+        for i in 1..4 {
+            assert_eq!(
+                empty_row_estimate(&s, &s.messages[i], i, &groups, &mut memo),
+                Some(EMPTY_ROW_ESTIMATE_PX)
+            );
+        }
+        assert_eq!(memo.expanded.len(), 1);
+
+        // Reusing the same memo after switching global mode clears stale state immediately.
+        crate::settings::fixture_transcript(&mut s, json!({ "toolGroupVisibility": "expanded" }));
+        assert_eq!(
+            empty_row_estimate(&s, &s.messages[1], 1, &groups, &mut memo),
+            None
+        );
+        assert_eq!(memo.expanded.len(), 1);
+
+        // Local override back to collapsed updates the estimate via fingerprint invalidation.
+        let keys: Vec<String> = (0..4)
             .map(|i| {
                 format!(
                     "group-{}",
@@ -268,21 +335,25 @@ mod tests {
             })
             .collect();
         Display::set_group_expanded(&mut s, &keys, false);
-        let groups = Groups::project(&s);
-        assert_eq!(empty_row_estimate(&s, &s.messages[0], 0, &groups), None);
         assert_eq!(
-            empty_row_estimate(&s, &s.messages[1], 1, &groups),
+            empty_row_estimate(&s, &s.messages[2], 2, &groups, &mut memo),
             Some(EMPTY_ROW_ESTIMATE_PX)
         );
-        Display::set_group_expanded(&mut s, &keys, true);
-        let groups = Groups::project(&s);
-        assert_eq!(empty_row_estimate(&s, &s.messages[1], 1, &groups), None);
     }
 
     #[test]
     fn estimates_version_stays_stable_on_streaming_deltas_and_invalidates_on_visibility_or_completion()
      {
         let mut s = crate::init();
+        crate::settings::fixture_transcript(
+            &mut s,
+            json!({
+                "toolGroupVisibility": "collapsed",
+                "showThinkingBlocks": true,
+                "thinkingBlocksExpansion": "collapsed",
+                "toolCallExpansionDefaults": { "tools": { "read": "collapsed" } }
+            }),
+        );
         let version = |s: &State| {
             let row_keys_ver = s.transcript_display.row_keys_version(
                 s.revision,
@@ -293,6 +364,9 @@ mod tests {
             estimates_version(s, row_keys_ver)
         };
         let initial = version(&s);
+        let initial_fp = visibility_fingerprint(&s);
+        assert!(!initial_fp.groups_expanded);
+        assert!(!initial_fp.thinking_expanded);
 
         // Counter-example: in-place streaming token delta leaves estimates_version unchanged so
         // Rune skips scanning 0..count on every token.
@@ -306,27 +380,67 @@ mod tests {
         let after_completion = version(&s);
         assert_ne!(after_completion, initial);
 
-        // Visibility filter change invalidates estimates.
+        // Group default collapsed -> expanded keeps visibility_mask identical but flips
+        // VisibilityFingerprint::groups_expanded.
         crate::settings::fixture_transcript(
             &mut s,
-            json!({ "toolCallExpansionDefaults": { "tools": { "read": "hidden" } } }),
+            json!({
+                "toolGroupVisibility": "expanded",
+                "showThinkingBlocks": true,
+                "thinkingBlocksExpansion": "collapsed",
+                "toolCallExpansionDefaults": { "tools": { "read": "collapsed" } }
+            }),
+        );
+        let groups_expanded_fp = visibility_fingerprint(&s);
+        assert_eq!(
+            groups_expanded_fp.visibility_mask,
+            initial_fp.visibility_mask
+        );
+        assert!(groups_expanded_fp.groups_expanded);
+        assert!(!groups_expanded_fp.thinking_expanded);
+        let after_groups_mode = version(&s);
+        assert_ne!(after_groups_mode, after_completion);
+
+        // Thinking default collapsed -> expanded also keeps visibility_mask identical while
+        // flipping VisibilityFingerprint::thinking_expanded.
+        crate::settings::fixture_transcript(
+            &mut s,
+            json!({
+                "toolGroupVisibility": "expanded",
+                "showThinkingBlocks": true,
+                "thinkingBlocksExpansion": "expanded",
+                "toolCallExpansionDefaults": { "tools": { "read": "collapsed" } }
+            }),
+        );
+        let thinking_expanded_fp = visibility_fingerprint(&s);
+        assert_eq!(
+            thinking_expanded_fp.visibility_mask,
+            groups_expanded_fp.visibility_mask
+        );
+        assert!(thinking_expanded_fp.thinking_expanded);
+        let after_thinking_mode = version(&s);
+        assert_ne!(after_thinking_mode, after_groups_mode);
+
+        // Hiding a tool changes visibility_mask and invalidates estimates.
+        crate::settings::fixture_transcript(
+            &mut s,
+            json!({
+                "toolGroupVisibility": "expanded",
+                "showThinkingBlocks": true,
+                "thinkingBlocksExpansion": "expanded",
+                "toolCallExpansionDefaults": { "tools": { "read": "hidden" } }
+            }),
+        );
+        let hidden_fp = visibility_fingerprint(&s);
+        assert_ne!(
+            hidden_fp.visibility_mask,
+            thinking_expanded_fp.visibility_mask
         );
         let after_filter = version(&s);
-        assert_ne!(after_filter, after_completion);
-
-        // Group default expanded vs collapsed changes VisibilityFingerprint even when mask matches.
-        let before_group_mode = visibility_fingerprint(&s);
-        crate::settings::fixture_transcript(&mut s, json!({ "toolGroupVisibility": "expanded" }));
-        let expanded_fp = visibility_fingerprint(&s);
-        assert_ne!(
-            expanded_fp.groups_expanded,
-            before_group_mode.groups_expanded
-        );
-        assert_ne!(version(&s), after_filter);
+        assert_ne!(after_filter, after_thinking_mode);
 
         // Local group toggle invalidates estimates.
-        let after_group_mode = version(&s);
         Display::set_group_expanded(&mut s, &[String::from("group-1")], false);
-        assert_ne!(version(&s), after_group_mode);
+        assert_ne!(version(&s), after_filter);
     }
 }
