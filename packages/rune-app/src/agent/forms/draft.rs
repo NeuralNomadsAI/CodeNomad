@@ -1,6 +1,6 @@
 //! Form field draft state, custom-entry line parsing, and bounded provenance tracking.
 use super::super::string_constraints;
-use super::{FieldKind, NormalizedOption, external_url};
+use super::{FieldKind, NormalizedOption};
 use crate::agent_api::FormOwner;
 use rune::edit::TextEdit;
 use serde_json::Value;
