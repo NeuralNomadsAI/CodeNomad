@@ -23,9 +23,23 @@ fn session_has_blocking_activity(s: &State, session_id: &str) -> bool {
 }
 
 pub(crate) fn session_parent_id(s: &State, session_id: &str) -> Option<String> {
+    if let Some(l) = s.screen.launcher()
+        && let (Some(conn), Some(project)) = (&l.connection, &l.project)
+        && let Some(parent) = conn.session_parent_id(project, session_id)
+    {
+        return Some(parent);
+    }
     let ui = s.workspace.as_ref()?;
     let entry = ui.entries.get(ui.active)?;
     entry.idle_markers.parent_id(session_id).map(str::to_owned)
+}
+
+impl State {
+    pub(crate) fn active_is_child(&self, agent: Option<&crate::agent::Ui>) -> bool {
+        let active = super::super::active_session(self);
+        agent.is_some_and(|a| a.is_child && active.is_none_or(|id| id == a.session_id()))
+            || active.is_some_and(|id| session_parent_id(self, id).is_some())
+    }
 }
 
 pub(crate) fn session_children_ids(s: &State, parent_id: &str) -> Vec<String> {

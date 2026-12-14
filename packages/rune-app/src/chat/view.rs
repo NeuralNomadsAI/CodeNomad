@@ -357,7 +357,10 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                 )
             }))
             .child(
-                agent_view::view(s, cx).on_layout_tx(move |s: &mut State, rect, tx| {
+                agent_view::view(s, cx, crate::workspace::active_session(s), |id| {
+                    crate::workspace::session_parent_id(s, id)
+                })
+                .on_layout_tx(move |s: &mut State, rect, tx| {
                     if !s.screen.is_launcher() {
                         chat::ToolDiffPreferences::agent_panel_layout(s, rect, scroll_stack, tx);
                     } else {

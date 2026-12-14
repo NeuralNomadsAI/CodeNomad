@@ -314,7 +314,6 @@
     "packages/rune-app/src": [
       "agent <-> chat",
       "agent <-> launcher",
-      "agent <-> workspace",
       "chat <-> composer",
       "chat <-> files",
       "chat <-> git",
