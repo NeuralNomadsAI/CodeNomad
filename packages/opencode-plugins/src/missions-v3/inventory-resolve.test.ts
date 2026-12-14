@@ -167,11 +167,14 @@ for (const present of [true, false]) {
       const promptsBefore = h.prompts.filter(row => row.sessionID === p.sessionID).length
       const wait = await h.callTool("mission_report", { outcome: "progress", summary: "Wait", waitForChildren: true }, p.sessionID)
       assert.equal(wait.waitingForChildren, true)
-      const mid = (await h.callRpc("document", { missionID: p.id })).mission
-      assert.deepEqual([mid.autonomy.phase, mid.autonomy.turns, mid.nodes[0].status], ["children", 0, "failed"])
-      assert.equal(h.prompts.filter(row => row.sessionID === p.sessionID).length, promptsBefore)
+      // Another Location can observe the parent while this one waits for the child's lock.
+      try {
+        assert.equal(await runtimeFor(h, p).autonomy.childChanged(p.id), false)
+        const mid = (await h.callRpc("document", { missionID: p.id })).mission
+        assert.deepEqual([mid.autonomy.phase, mid.autonomy.turns, mid.nodes[0].status], ["children", 0, "failed"])
+        assert.equal(h.prompts.filter(row => row.sessionID === p.sessionID).length, promptsBefore)
+      } finally { releaseLock() }
 
-      releaseLock()
       await holding
       if (present) {
         await waitUntil(() => (h.storageData.get(pKey) as any)?.nodes?.[0]?.status === "ready", 600)

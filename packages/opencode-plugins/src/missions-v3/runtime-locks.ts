@@ -117,6 +117,7 @@ function createLocks() {
     instructionLock: createKeyedLock(),
     instructionRetries: new Map<string, InstructionRetry>(),
     instructionConfirming: new Map<string, Promise<unknown>>(),
+    calendarChecks: new Map<string, number>(),
     deleting: new Set<string>(), controls: new Map<string, Control>(),
     activeShellRuns: new Map<string, string>(),
     pendingPrompts: new Map<string, Set<AbortController & { hold?: (until: Promise<void>) => void }>>(),
@@ -135,12 +136,20 @@ const idleOrders = locks.idleOrders ??= new Map()
 const instructionLock = locks.instructionLock ??= createKeyedLock()
 const instructionRetries = locks.instructionRetries ??= new Map()
 const instructionConfirming = locks.instructionConfirming ??= new Map()
+const calendarChecks = locks.calendarChecks ??= new Map()
 
-/** A confirm-only check never dispatches a prompt or awaits Resume. Wait for
- * any in-flight confirm check on the same message before checking the lock. */
-export async function awaitConfirmingInstruction(messageID: string) {
-  while (instructionConfirming.has(messageID)) {
-    await instructionConfirming.get(messageID)
+export function calendarCheck(project: string, parent: string, child: MissionDocV3) {
+  const key = JSON.stringify([project, parent, child.id, child.sessionID])
+  return {
+    pending: calendarChecks.has(key),
+    async track(done: Promise<unknown>) {
+      calendarChecks.set(key, (calendarChecks.get(key) ?? 0) + 1)
+      try { await done } finally {
+        const remaining = calendarChecks.get(key)! - 1
+        if (remaining) calendarChecks.set(key, remaining)
+        else calendarChecks.delete(key)
+      }
+    },
   }
 }
 
@@ -244,6 +253,7 @@ function scheduleInstruction(messageID: string, pending: InstructionRetry, resul
   clearTimeout(pending.timer)
   pending.deadline = Date.now() + pending.delay
   const timer = setTimeout(() => {
+    instructionConfirming.delete(messageID)
     void instructionLock(messageID, async () => {
       if (instructionRetries.get(messageID)?.timer !== timer) return
       try {
@@ -276,6 +286,9 @@ export async function withInstructionLock(
 ) {
   const { messageID } = saved
   const key = openingReadKey(projectToken, id, saved)
+  // Resume can wait for a chain of confirmations, never for a queued dispatch:
+  // the dispatch may itself need the tree reservation held by Resume.
+  while (!retry && instructionConfirming.has(messageID)) await instructionConfirming.get(messageID)
   const busy = instructionLock.busy(messageID)
   if (busy && !retry) return
   // A reader arriving while another Location is reading must be eligible
@@ -321,13 +334,13 @@ export async function withInstructionLock(
       if (!keep) finishInstruction(messageID, key)
     }
   })
-  if (retry?.confirm && !busy) {
+  if (retry?.confirm && (!busy || instructionConfirming.has(messageID))) {
     const tracked = checked.catch(() => undefined)
     instructionConfirming.set(messageID, tracked)
-    return checked.finally(() => {
+    void tracked.then(() => {
       if (instructionConfirming.get(messageID) === tracked) instructionConfirming.delete(messageID)
     })
-  }
+  } else instructionConfirming.delete(messageID)
   if (!busy) return checked
   void checked.catch(() => undefined)
 }

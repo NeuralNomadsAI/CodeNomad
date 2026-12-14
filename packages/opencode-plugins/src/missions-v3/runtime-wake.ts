@@ -5,7 +5,7 @@ import { canCheckChildWake, sameChildWake, wakeForChildren } from "./child-wait"
 import { matchesArming } from "./goal-observation"
 import { MissionNativeBridge } from "./runtime-helpers"
 import {
-  awaitConfirmingInstruction, childInterrupts, deferForTree, lifecycleBusy, withGoalControl, withInstructionLock,
+  childInterrupts, deferForTree, lifecycleBusy, withGoalControl, withInstructionLock,
   withMissionLifecycleLock, type InstructionResult, type TreeReplay,
 } from "./runtime-locks"
 import {
@@ -195,8 +195,6 @@ export class MissionWakeCoordinator {
         await this.host.syncParentNode(synced, this.host.now(), { committed: true })
       }
     }
-    // A confirm-only check never dispatches a prompt or awaits Resume.
-    await awaitConfirmingInstruction(instruction.messageID)
     // Pause while the message lock still owns the dispatch. The store
     // carries its boundary into the restored receipt on every pause path.
     let acquired = false

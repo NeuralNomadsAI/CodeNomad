@@ -6,7 +6,7 @@ import { Effect } from "effect"
 import type { Plugin } from "@opencode/plugin/effect"
 import { firstLaunchStatus, isRunningShellPass, lastPassOutcome, type MissionNativeBridge } from "./runtime-helpers"
 import { hubSlot } from "./runtime-hub"
-import { idleReads, withMissionLifecycleLock } from "./runtime-locks"
+import { calendarCheck, idleReads, withMissionLifecycleLock } from "./runtime-locks"
 import { MISSION_SUMMARY_MAX, activeRun, trimText, type Autonomy, type MissionDocV3 } from "./schema"
 import { requireRevision, type MissionStoreV3 } from "./store"
 
@@ -207,7 +207,6 @@ export class MissionAutonomy {
     opening?: { owner: MissionDocV3; messageID: string }
   }>()
   private readonly watchedTurns = new Map<string, Pick<Autonomy, "since" | "turns" | "retryAt">>()
-  private readonly pendingChecks = new Map<string, Set<Promise<unknown>>>()
 
   constructor(
     private readonly ctx: Plugin.Context,
@@ -223,7 +222,7 @@ export class MissionAutonomy {
   ) {
     signal?.addEventListener("abort", () => {
       for (const timer of this.timers.values()) clearTimeout(timer)
-      for (const map of [this.timers, this.owners, this.accounts, this.watchedTurns, this.pendingChecks]) map.clear()
+      for (const map of [this.timers, this.owners, this.accounts, this.watchedTurns]) map.clear()
     }, { once: true })
   }
 
@@ -428,15 +427,14 @@ export class MissionAutonomy {
   private async canAdvance(parentID: string, child: MissionDocV3, status: string, newWait = false) {
     // A published failure releases the current wait. A later request can
     // discover a registration that has become visible again.
-    const key = `${parentID}:${child.id}`, pendingDeferred = !newWait && (this.pendingChecks.get(key)?.size ?? 0) > 0
+    const check = calendarCheck(this.store.projectToken, parentID, child)
+    const pendingDeferred = !newWait && check.pending
     const reopen = (newWait || pendingDeferred) && status === "failed" && firstLaunchStatus(child) === "ready"
     if (!reopen && !["pending", "ready", "running"].includes(status)) return false
     if (child.status === "idle") {
       if (pendingDeferred) return true
-      let confirmed = false, release: (() => void) | undefined
+      let confirmed = false
       return this.native.hasFutureLaunch(child, async (checked, remaining, deferred) => {
-        if (deferred) release?.()
-        confirmed = remaining
         if (checked !== child) this.emit(checked)
         const projected = firstLaunchStatus(checked, remaining)
         if (projected && projected !== status && !(status === "pending" && projected === "ready")) {
@@ -444,11 +442,11 @@ export class MissionAutonomy {
         } else if (checked !== child && !remaining) {
           await this.syncParent({ ...checked, status: lastPassOutcome(checked) ?? "failed" }, undefined, { remaining, inline: !deferred })
         }
+        confirmed = remaining
       }, false, reopen ? done => {
-        const set = this.pendingChecks.get(key) ?? new Set<Promise<unknown>>()
-        this.pendingChecks.set(key, set.add(done))
-        release = () => { if (set.delete(done) && !set.size) this.pendingChecks.delete(key) }
-        void done.finally(() => { release?.(); if (!confirmed && !this.signal?.aborted) void this.childChanged(parentID).catch(() => undefined) })
+        void check.track(done).then(() => {
+          if (!confirmed && !this.signal?.aborted) void this.childChanged(parentID).catch(() => undefined)
+        })
       } : undefined)
     }
     if (child.status !== "running") return false
