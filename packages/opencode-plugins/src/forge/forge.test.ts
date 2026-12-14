@@ -8,16 +8,21 @@ import { after, describe, it } from "node:test"
 import { ForgeRepositoryOpener, forgeWebUrl } from "./open-repository"
 import { parseRemoteUrl, readForgeRemote } from "./remote"
 import { SharedLoads } from "./shared-loads"
-import { parseIncludedResponse, readBoundedText, teaTransport, type ProcessRunner } from "./transport"
+import { anonymousTransport, includedCliTransport, parseIncludedResponse, preferCli, readBoundedText, teaTransport, type ProcessRunner } from "./transport"
 
 const roots: string[] = []
 after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
 
+function git(directory: string, ...args: string[]) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)))
+  execFileSync("git", ["-C", directory, ...args], { env, windowsHide: true })
+}
+
 function checkout(remotes: Record<string, string>): string {
   const directory = mkdtempSync(path.join(tmpdir(), "codenomad-forge-"))
   roots.push(directory)
-  execFileSync("git", ["init", "-q", directory])
-  for (const [name, url] of Object.entries(remotes)) execFileSync("git", ["-C", directory, "remote", "add", name, url])
+  git(directory, "init", "-q")
+  for (const [name, url] of Object.entries(remotes)) git(directory, "remote", "add", name, url)
   return directory
 }
 
@@ -86,8 +91,8 @@ describe("forge remotes", () => {
 
   it("finds a partial clone's remote, listed with its filter", async () => {
     const root = checkout({ origin: "https://github.com/team/app.git" })
-    execFileSync("git", ["-C", root, "config", "remote.origin.promisor", "true"])
-    execFileSync("git", ["-C", root, "config", "remote.origin.partialclonefilter", "blob:none"])
+    git(root, "config", "remote.origin.promisor", "true")
+    git(root, "config", "remote.origin.partialclonefilter", "blob:none")
     assert.deepEqual(await readForgeRemote(root), { host: "github.com", path: "team/app", name: "origin" })
   })
 
@@ -98,10 +103,11 @@ describe("forge remotes", () => {
   })
 
   it("repository detection ignores inherited Git directory redirection and observes cancellation", async () => {
-    const root = checkout({ origin: "https://gitlab.com/group/project.git" }), foreign = checkout({ origin: "https://github.com/other/repo.git" })
+    const foreign = checkout({ origin: "https://github.com/other/repo.git" })
     const previous = process.env.GIT_DIR
     try {
       process.env.GIT_DIR = path.join(foreign, ".git")
+      const root = checkout({ origin: "https://gitlab.com/group/project.git" })
       assert.deepEqual(await readForgeRemote(root), { host: "gitlab.com", path: "group/project", name: "origin" })
       const controller = new AbortController(); controller.abort(new Error("cancelled"))
       await assert.rejects(readForgeRemote(root, controller.signal), /cancelled/)
@@ -110,6 +116,17 @@ describe("forge remotes", () => {
 })
 
 describe("forge transports", () => {
+  it("falls back for both concurrent public reads when the CLI is absent", async () => {
+    const missing = cli(() => ({ code: "ENOENT" }))
+    const api = web(() => ({ status: 200, body: [] }))
+    const base = "https://api.github.com/"
+    const transport = preferCli(includedCliTransport("gh", "github.com", missing.run), anonymousTransport(base, api.fetcher))!
+    const paths = ["repos/o/r/issues", "repos/o/r/pulls"]
+    const reads = await Promise.allSettled(paths.map(path => transport.request(path, new AbortController().signal)))
+    assert.deepEqual(reads.map(read => read.status), ["fulfilled", "fulfilled"])
+    assert.deepEqual(api.urls.sort(), paths.map(path => base + path))
+  })
+
   it("parses the status, headers and body that gh and glab print with -i", () => {
     const response = parseIncludedResponse(included(200, { "X-Total": "3", Link: "<x>; rel=next" }, [{ a: 1 }]))
     assert.deepEqual([response?.status, response?.headers.get("x-total"), response?.body], [200, "3", '[{"a":1}]'])

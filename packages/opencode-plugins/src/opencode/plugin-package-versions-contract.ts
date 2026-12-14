@@ -51,11 +51,12 @@ function stripNamedPrefix(spec: string): string {
   return rest && validPackageName(name) ? rest : spec
 }
 
-function isScpGitUrl(spec: string): boolean {
+function isScpGitUrl(spec: string, excludedHost?: string): boolean {
   const match = SCP_GIT_URL.exec(spec)
   if (!match) return false
   const [, , host, rawPath] = match
   if (!host || !host.includes(".") || host.startsWith(".") || host.endsWith(".") || host.startsWith("-") || host.endsWith("-")) return false
+  if (host.toLowerCase().replace(/^www\./, "") === excludedHost) return false
   const pathPart = stripFragment(rawPath!).replace(/\/+$/, "")
   if (!pathPart || pathPart.startsWith("//") || /^\d+$/.test(pathPart) || isTarballPath(pathPart)) return false
   const isDotGit = /\.git$/i.test(pathPart)
@@ -67,6 +68,13 @@ function isHostedRepoPath(host: string, pathname: string): boolean {
   const normalized = pathname.replace(/^\/+|\/+$/g, "")
   if (!normalized || isTarballPath(normalized)) return false
   const parts = normalized.split("/")
+  if (host === HOSTED_PROVIDER_HOST.sourcehut) {
+    const [user, project, section] = parts
+    if (!project || section !== undefined && section !== "tree") return false
+    try {
+      return validSegment(decodeURIComponent(user).replace(/^~/, "")) && validSegment(decodeURIComponent(project.replace(/\.git$/i, "")))
+    } catch { return false }
+  }
   if (parts.some(part => !validSegment(part))) return false
   if (host === "gist.github.com") {
     return (parts.length === 1 || parts.length === 2) && parts[parts.length - 1]!.toLowerCase() !== ".git"
@@ -87,6 +95,7 @@ const HOSTED_PROVIDER_HOST: Record<string, string> = {
   gitlab: "gitlab.com",
   bitbucket: "bitbucket.org",
   gist: "gist.github.com",
+  sourcehut: "git.sr.ht",
 }
 
 /** Classifies npm/OpenCode Git plugin specifiers without external parser dependencies. */
@@ -123,18 +132,19 @@ export function isGitPluginTarget(target: string): boolean {
   if (lower.startsWith("ssh://")) {
     const rest = spec.slice("ssh://".length)
     if (!rest) return false
-    if (isScpGitUrl(rest)) return true
+    // SourceHut supports git+ssh, but the server does not classify plain ssh as Git.
+    if (isScpGitUrl(rest, HOSTED_PROVIDER_HOST.sourcehut)) return true
     try {
       const url = new URL(spec)
       const host = url.hostname.toLowerCase().replace(/^www\./, "")
       const pathname = url.pathname.replace(/\/+$/, "")
-      if (!host || !pathname || isTarballPath(pathname)) return false
+      if (!host || host === HOSTED_PROVIDER_HOST.sourcehut || !pathname || isTarballPath(pathname)) return false
       if (/\.git$/i.test(pathname) && pathname.length > 5 && !pathname.endsWith("/.git")) return true
       return HOSTED_GIT_HOSTS.has(host) && isHostedRepoPath(host, pathname)
     } catch { return false }
   }
 
-  const hosted = /^(github|gitlab|bitbucket|gist):(.+)$/i.exec(spec)
+  const hosted = /^(github|gitlab|bitbucket|gist|sourcehut):(.+)$/i.exec(spec)
   if (hosted) {
     const host = HOSTED_PROVIDER_HOST[hosted[1]!.toLowerCase()]!
     const pathPart = stripFragment(hosted[2]!)
@@ -149,8 +159,9 @@ export function isGitPluginTarget(target: string): boolean {
       const url = new URL(spec)
       const pathname = url.pathname.replace(/\/+$/, "")
       if (!url.hostname || !pathname || isTarballPath(pathname)) return false
-      if (/\.git$/i.test(pathname)) return pathname.length > 5 && !pathname.endsWith("/.git")
       const host = url.hostname.toLowerCase().replace(/^www\./, "")
+      if (host === HOSTED_PROVIDER_HOST.sourcehut) return url.protocol === "https:" && isHostedRepoPath(host, pathname)
+      if (/\.git$/i.test(pathname)) return pathname.length > 5 && !pathname.endsWith("/.git")
       return HOSTED_GIT_HOSTS.has(host) && isHostedRepoPath(host, pathname)
     } catch { return false }
   }

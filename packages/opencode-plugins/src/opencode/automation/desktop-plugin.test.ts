@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -118,12 +118,13 @@ test("browser installation preserves user-authored and empty entries", async () 
 
 test("WSL discovery entry uses native URLs and lease paths, not host UNC paths", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-browser-wsl-"))
+  const config = path.join(root, "config")
   let cleanup: (() => Promise<void>) | undefined
   try {
     cleanup = await installDesktopPluginPresence("automation", Buffer.from("fixture"), {
-      config: root, data: path.join(root, "data"), nativeData: "/home/fixture/user data/codenomad",
+      config, data: path.join(root, "data"), nativeData: "/home/fixture/user data/codenomad",
     })
-    const source = await readFile(path.join(root, "plugins", "codenomad-automation.ts"), "utf8")
+    const source = await readFile(path.join(config, "plugins", "codenomad-automation.ts"), "utf8")
     assert.match(source, /file:\/\/\/home\/fixture\/user%20data\/codenomad\/automation\/[a-f\d]+\.mjs/)
     assert.match(source, /desktopPlugin\("\/home\/fixture\/user data\/codenomad\/automation\/presence"\)/)
     assert(!source.includes(root))
@@ -132,12 +133,13 @@ test("WSL discovery entry uses native URLs and lease paths, not host UNC paths",
 
 test("installation upgrades only the recognizable generated automation shim in the selected namespace", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-automation-upgrade-"))
+  const config = path.join(root, "config")
   let cleanup: (() => Promise<void>) | undefined
   try {
-    await mkdir(path.join(root, "plugins"))
-    const entry = path.join(root, "plugins", "codenomad-automation.ts")
+    await mkdir(path.join(config, "plugins"), { recursive: true })
+    const entry = path.join(config, "plugins", "codenomad-automation.ts")
     await writeFile(entry, 'export { default } from "file:///C:/CodeNomad/resources/server/dist/opencode/automation-plugin.js"\n')
-    cleanup = await installDesktopPluginPresence("automation", Buffer.from("fixture"), { config: root, data: path.join(root, "data") })
+    cleanup = await installDesktopPluginPresence("automation", Buffer.from("fixture"), { config, data: path.join(root, "data") })
     assert.match(await readFile(entry, "utf8"), /^\/\/ Managed by CodeNomad: automation lifecycle v1/)
   } finally { await cleanup?.(); await rm(root, { recursive: true, force: true }) }
 })
@@ -180,8 +182,10 @@ test("watched-root storage migrates heartbeats without losing a live older backe
   const disposals: Array<() => Promise<void>> = []
   let stop: (() => Promise<void>) | undefined
   try {
-    const old = await installDesktopPluginPresence("automation", Buffer.from("old bundle"), { config, data: oldData })
+    const seed = path.join(root, "seed")
+    const old = await installDesktopPluginPresence("automation", Buffer.from("old bundle"), { config: seed, data: oldData })
     disposals.push(old)
+    await rename(path.join(seed, "plugins"), path.join(config, "plugins"))
     const original = await readdir(oldLeases)
     const latest = await installDesktopPluginPresence("automation", Buffer.from("new bundle"), { config, data })
     disposals.push(latest)

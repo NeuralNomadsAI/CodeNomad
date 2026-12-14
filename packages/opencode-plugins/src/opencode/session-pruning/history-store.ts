@@ -17,6 +17,11 @@ const cursorSchema = contractSchema(Schema.Struct({
   binding: Schema.String,
 }))
 
+// Match Rune's literal highlights. Both substitutions preserve UTF-16 offsets.
+function foldLiteral(text: string): string {
+  return text.toLowerCase().replaceAll("ς", "σ").replaceAll("ſ", "s")
+}
+
 function mapLowerOffset(text: string, lowerIndex: number): number {
   let lowerOffset = 0
   let index = 0
@@ -31,7 +36,7 @@ function mapLowerOffset(text: string, lowerIndex: number): number {
 }
 
 function excerpt(text: string, query: string): string | undefined {
-  const lower = text.toLowerCase()
+  const lower = foldLiteral(text)
   const lowerIndex = lower.indexOf(query)
   if (lowerIndex < 0) return undefined
   const index = lower.length === text.length ? lowerIndex : mapLowerOffset(text, lowerIndex)
@@ -83,7 +88,7 @@ export async function queryHistoryPage(db: DatabaseSync, scope: HistoryScope, in
     ${range}${seek} ORDER BY ${position} ${newestFirst ? "DESC" : "ASC"} LIMIT ${rowLimit}`)
   let after = cursor.after
   const started = performance.now()
-  const query = input.query.trim().toLowerCase()
+  const query = foldLiteral(input.query.trim())
   for (const row of rows.iterate(...(countMessagesOnly ? [] : [MAX_MESSAGE_BYTES]), ...params, cursor.through,
     ...(cursor.after === null ? [] : [cursor.after]))) {
     signal.throwIfAborted()

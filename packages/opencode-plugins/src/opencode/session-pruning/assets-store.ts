@@ -4,6 +4,7 @@ import { setImmediate as yieldTurn } from "node:timers/promises"
 import { Schema } from "effect"
 import { contractSchema, intRange, nonNegativeInt, strExact } from "../../schema-contract"
 import { BEFORE_REVERT, ownedSession } from "./navigation-scope"
+import { sliceUtf16Safe } from "./history-content"
 import type { HistoryScope } from "./history-store"
 import { ASSET_URI_LIMIT, isEmbeddedAsset, type AssetTarget, type AssetsResult, type AssetReadResult } from "./assets-contract"
 import { mediaBlobBase64, mediaBlobSizes, mediaDataUri, mediaDataUriLength, toolMediaHash } from "./media-blob"
@@ -29,7 +30,7 @@ function files(data: Record<string, any>) {
       const file = tool.state.content[index]
       if (file?.type === "file" && typeof file.uri === "string" && typeof file.mime === "string"
         && /^[\w.+-]+\/[\w.+-]+$/.test(file.mime) && file.mime.length <= 128) {
-        entries.push({ part, index, tool: String(tool.name ?? tool.tool ?? "").slice(0, 256), file })
+        entries.push({ part, index, tool: sliceUtf16Safe(String(tool.name ?? tool.tool ?? ""), 0, 256), file })
         if (entries.length === 100000) throw new Error("Asset limit")
       }
     }
@@ -80,8 +81,9 @@ export async function listSessionAssets(db: DatabaseSync, scope: HistoryScope, c
       for (let index = offset; index < assets.length; index++) {
         const asset = assets[index]
         if (entries.length === 64) return page(sequence, index)
+        const suffix = ` · ${asset.index + 1}`
         entries.push({ target: { messageID: String(row.id), part: asset.part, index: asset.index, digest: hash(asset.file.uri) },
-          name: typeof asset.file.name === "string" ? asset.file.name.slice(0, 256) : `${asset.tool} · ${asset.index + 1}`,
+          name: typeof asset.file.name === "string" ? sliceUtf16Safe(asset.file.name, 0, 256) : sliceUtf16Safe(asset.tool, 0, 256 - suffix.length) + suffix,
           tool: asset.tool, mime: asset.file.mime, available: asset.available })
       }
       await yieldTurn(undefined, { signal })

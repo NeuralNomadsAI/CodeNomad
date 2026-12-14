@@ -86,9 +86,9 @@ export function keyChord(chord: string, platform: NodeJS.Platform = process.plat
     ?? Object.values(NAMED).find(definition => definition.key.toLowerCase() === main.toLowerCase() && definition.key.length > 1)
   let definition = named ?? character(main)
   if (!definition) throw new Error(`Unknown key ${JSON.stringify(main)}; use a character or a key name such as Enter, Escape, Tab or ArrowDown`)
-  // Shift+a types "A", like a physical keyboard.
-  if (modifiers.includes("Shift") && definition.text && /^[a-z]$/.test(definition.text)) {
-    definition = { ...definition, key: definition.text.toUpperCase(), text: definition.text.toUpperCase() }
+  if (modifiers.includes("Shift") && !named) {
+    const key = /^[0-9]$/.test(main) ? SHIFTED_DIGITS[Number(main)] : PUNCTUATION[main]?.[2] ?? main.toUpperCase()
+    definition = { ...definition, key, text: key }
   }
   const events: KeyEvent[] = []
   let bits = 0

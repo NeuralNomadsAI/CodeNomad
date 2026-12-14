@@ -43,6 +43,39 @@ async function requestFile(lease: string) {
 }
 const scopeNamespace = (root: string, location = root) => path.join(root, "readiness", createHash("sha256").update(location).digest("hex"))
 
+for (const replacement of [false, true]) test(`fresh proof after recreating presence with the same lease (replacement: ${replacement})`, async t => {
+  const { root, lease, owner } = await fixture(t)
+  const scope = registeredReadiness(root, root, () => {})
+  t.after(() => scope.close())
+  const challenge = async () => {
+    const pending = owner.prepare(root, AbortSignal.timeout(2_000), () => {})
+    await requestFile(lease)
+    await scope.reconcile([path.basename(lease)])
+    return pending
+  }
+  const first = await challenge()
+  await fs.rm(root, { recursive: true })
+  await fs.mkdir(root)
+  await fs.writeFile(lease, "")
+  const marker = path.join(root, `${first.incarnation}.scope`)
+  const claim = path.join(scopeNamespace(root), `${first.incarnation}.claim`)
+  if (replacement) {
+    await fs.mkdir(scopeNamespace(root), { recursive: true })
+    await fs.writeFile(marker, "foreign scope")
+    await fs.writeFile(claim, "foreign reservation")
+  }
+  const next = await challenge()
+  assert.notEqual(next.incarnation, first.incarnation)
+  assert.notEqual(next.nonce, first.nonce)
+  await scope.close()
+  await assert.rejects(fs.lstat(path.join(root, `${next.incarnation}.scope`)), { code: "ENOENT" })
+  assert.deepEqual(await fs.readdir(scopeNamespace(root)), replacement ? [path.basename(claim)] : [])
+  if (replacement) {
+    assert.equal(await fs.readFile(marker, "utf8"), "foreign scope")
+    assert.equal(await fs.readFile(claim, "utf8"), "foreign reservation")
+  }
+})
+
 test("real exclusive request collision preserves foreign request and ACK through owner close", async t => {
   const f = await fixture(t), original = fs.open
   let collided = ""
@@ -219,6 +252,38 @@ test("inert scope namespace has a finite admission bound and preserves crash res
   await fresh.close(); assert.equal((await fs.readdir(namespace)).length, 255)
 })
 
+function lockClaimOnce(t: TestContext, replace?: () => Promise<void>) {
+  const { rm } = fs
+  let blocked = false
+  t.mock.method(fs, "rm", async (...args: Parameters<typeof rm>) => {
+    if (!blocked && String(args[0]).endsWith(".claim")) {
+      blocked = true
+      await replace?.()
+      throw Object.assign(new Error("claim busy"), { code: "EBUSY" })
+    }
+    return rm(...args)
+  })
+  return () => blocked
+}
+
+test("a transient lock on the last reservation leaves room for reactivation", async t => {
+  const { root } = await fixture(t)
+  const namespace = scopeNamespace(root)
+  await fs.mkdir(namespace, { recursive: true })
+  const residues = Array.from({ length: 255 }, () => `${randomUUID()}.claim`)
+  for (const name of residues) await fs.writeFile(path.join(namespace, name), "residue")
+  const first = registeredReadiness(root, root, () => {})
+  await first.reconcile([])
+  const blocked = lockClaimOnce(t)
+  try { await first.close() }
+  finally { t.mock.restoreAll() }
+  assert.ok(blocked())
+  const next = registeredReadiness(root, root, () => {})
+  try { await next.reconcile([]) }
+  finally { await next.close() }
+  assert.deepEqual((await fs.readdir(namespace)).sort(), residues.sort())
+})
+
 test("historical backend presence entries cannot prevent a Location from registering readiness", async t => {
   const f = await fixture(t)
   for (let i = 0; i < 445; i++) {
@@ -251,14 +316,21 @@ test("a full registration namespace is isolated to its exact native Location", a
   assert.equal((await fs.readdir(scopeNamespace(f.root))).length, 0)
 })
 
-test("registration reservation replacement survives scope close", async t => {
+for (const timing of ["before close", "during a transient lock"]) test(`registration reservation replaced ${timing} survives close`, async t => {
   const f = await fixture(t), scope = registeredReadiness(f.root, f.root, () => {})
   t.after(() => scope.close())
   await scope.reconcile([])
   const namespace = scopeNamespace(f.root)
   const file = path.join(namespace, (await fs.readdir(namespace))[0])
-  await fs.rm(file); await fs.writeFile(file, "foreign reservation")
-  await scope.close()
+  const { rm } = fs
+  const replace = async () => {
+    await rm(file)
+    await fs.writeFile(file, "foreign reservation", { flag: "wx" })
+  }
+  if (timing === "before close") await replace()
+  else lockClaimOnce(t, replace)
+  try { await scope.close() }
+  finally { t.mock.restoreAll() }
   assert.equal(await fs.readFile(file, "utf8"), "foreign reservation")
 })
 

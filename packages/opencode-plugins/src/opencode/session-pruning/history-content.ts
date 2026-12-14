@@ -1,4 +1,5 @@
 import { storageDirectory } from "./storage-path"
+import { activeAssistantSQL, ordinaryTextSQL } from "./outline-layout"
 import type { HistoryHit } from "./history-contract"
 import type { HistoryScope } from "./history-store"
 
@@ -26,11 +27,15 @@ export const textProjection = `CASE WHEN json_valid(m.data) THEN (
     CASE WHEN json_type(b, '$.content') = 'array' THEN json_object('content', json((
       SELECT json_group_array(CASE WHEN p.type = 'object' THEN
         CASE WHEN json_extract(p.value, '$.type') = 'text' AND json_type(p.value, '$.text') = 'text'
+          AND (m.type <> 'assistant' OR ${activeAssistantSQL("b")} OR ${ordinaryTextSQL("p.value")})
           THEN json_object('type', 'text', 'text', json_extract(p.value, '$.text')) END END)
       FROM json_each(b, '$.content') p
     ))) WHEN m.type != 'assistant' THEN json_object(
       'text', CASE WHEN json_type(b, '$.text') = 'text' THEN json_extract(b, '$.text') END,
       'summary', CASE WHEN json_type(b, '$.summary') = 'text' THEN json_extract(b, '$.summary') END,
+      'description', CASE WHEN m.type = 'system' AND json_type(b, '$.description') = 'text' THEN json_extract(b, '$.description') END,
+      'error', CASE WHEN m.type = 'compaction' AND json_type(b, '$.error.message') = 'text'
+        THEN json_object('message', json_extract(b, '$.error.message')) END,
       'command', CASE WHEN json_type(b, '$.command') = 'text' THEN json_extract(b, '$.command') END,
       'output', json_object('output', CASE WHEN json_type(b, '$.output.output') = 'text' THEN json_extract(b, '$.output.output') END)
     ) END END
@@ -61,7 +66,12 @@ export function sliceUtf16Safe(text: string, start: number, maxLength: number): 
 export function historyContent(data: any, role: unknown): any[] {
   if (!data || typeof data !== "object") throw new Error("Unsupported history content")
   if (role === "assistant" && !Array.isArray(data.content)) throw new Error("Unsupported assistant content")
-  return Array.isArray(data.content) ? data.content : [data.text, data.summary, data.command, data.output?.output]
+  // Match textProjection on full reads. Null slots preserve the native indices used for jumps.
+  if (role === "assistant" && data.time?.completed != null) {
+    return data.content.map((part: any) => part?.type === "text" && (part.synthetic || part.ignored) ? null : part)
+  }
+  return Array.isArray(data.content) ? data.content : [data.text, data.summary, data.command, data.output?.output,
+    role === "system" && data.description, role === "compaction" && data.error?.message]
     .filter((text): text is string => typeof text === "string").map(text => ({ type: "text", text }))
 }
 
@@ -79,7 +89,7 @@ export function* historyTexts(content: any[], includeTechnical: boolean): Genera
     const kind = part.type
     if (kind !== "text" && (!includeTechnical || (kind !== "tool" && kind !== "reasoning"))) continue
     const texts = kind === "tool"
-      ? [part.tool, part.name, JSON.stringify(part.input ?? part.state?.input), part.state?.error, ...(Array.isArray(part.state?.content)
+      ? [part.tool, part.name, JSON.stringify(part.input ?? part.state?.input), part.state?.error?.message ?? part.state?.error, ...(Array.isArray(part.state?.content)
         ? part.state.content.filter((p: any) => p?.type === "text").map((p: any) => p.text) : []), ...diffTexts(part.state?.metadata)]
       : [part.text]
     for (const text of texts) if (typeof text === "string") yield { partIndex, kind, text }

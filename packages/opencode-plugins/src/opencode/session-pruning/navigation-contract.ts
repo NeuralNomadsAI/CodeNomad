@@ -121,15 +121,27 @@ export const OUTLINE_LAYOUT_PATTERN = new RegExp(`^(?:[RTX]{0,${MESSAGE_DISPLAY_
  * `tools`), and whether the first displayed run after them `continues` the
  * native run before them, so the markers after them keep native ordinals.
  */
-export const outlineLayoutEntrySchema = contractSchema(Schema.Struct({
+const layoutFields = {
   ...outlineEntryShape,
   layout: Schema.optional(Schema.String.check(Schema.isPattern(OUTLINE_LAYOUT_PATTERN))),
   omitted: Schema.optional(Schema.Struct({ reasoning: count, text: count, continues: Schema.Boolean })),
-}).check(Schema.makeFilter(
-  entry => (entry.omitted !== undefined) === Boolean(entry.layout?.includes("-")),
+}
+const matchingGap = Schema.makeFilter(
+  (entry: { omitted?: unknown; layout?: string }) => (entry.omitted !== undefined) === Boolean(entry.layout?.includes("-")),
   { expected: "omitted runs accompany exactly a layout around omitted parts" },
-)))
-export type OutlineEntry = ContractOutput<typeof outlineLayoutEntrySchema>
+)
+export const outlineLayoutEntrySchema = contractSchema(Schema.Struct(layoutFields).check(matchingGap))
+// Names follow displayed X markers, not native ordinals across an omission.
+const namedLayout = contractSchema(Schema.Struct({
+  ...layoutFields,
+  toolNames: Schema.optional(Schema.Array(strMax(256)).check(Schema.isMaxLength(MESSAGE_DISPLAY_LIMIT))),
+}).check(matchingGap, Schema.makeFilter(entry => {
+  if (entry.tools <= 1) return entry.toolNames === undefined
+  const visible = entry.layout?.match(/X/g)?.length ?? 0
+  return entry.type === "assistant" && visible <= entry.tools && (entry.omitted !== undefined || visible === entry.tools)
+    && entry.toolNames?.length === visible
+}, { expected: "one name per visible tool in multi-tool steps" })))
+export type OutlineEntry = ContractOutput<typeof namedLayout>
 const outlinePageSchema = <S extends Schema.Codec<any, any>>(entry: S) => contractSchema(Schema.Union([
   pruningBlockedSchema.schema,
   Schema.Struct({
@@ -142,7 +154,8 @@ const outlinePageSchema = <S extends Schema.Codec<any, any>>(entry: S) => contra
 ]))
 export const outlineResultSchema = outlinePageSchema(outlineEntrySchema.schema)
 export const outlineLayoutResultSchema = outlinePageSchema(outlineLayoutEntrySchema.schema)
-export type OutlineResult = ContractOutput<typeof outlineLayoutResultSchema>
+export const outlineLayoutToolsResultSchema = outlinePageSchema(namedLayout.schema)
+export type OutlineResult = ContractOutput<typeof outlineLayoutToolsResultSchema>
 export const outlinePreviewInputSchema = contractSchema(Schema.Struct({
   sessionID: id,
   messageIDs: Schema.Array(id).check(Schema.isMinLength(1), Schema.isMaxLength(12)),

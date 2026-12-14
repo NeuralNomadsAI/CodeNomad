@@ -1,9 +1,47 @@
 import path from "node:path"
+import fs from "node:fs/promises"
 import { createHash } from "node:crypto"
 import type { ServiceConnection } from "../workspaces/opencode-service"
 import type { ServiceLaunchSpec } from "../workspaces/spawn"
 import type { DesktopPluginPaths } from "./desktop-plugin-installation"
 import { assertNativePluginPath, resolveDesktopPluginWslPath, type WslPathExecutor } from "./desktop-plugin-wsl-paths"
+
+// Resolve aliases before comparing depth: the namespace or its lease directory
+// may not exist yet, and a junction can change the number of parent components.
+async function physicalPath(directory: string): Promise<string> {
+  try { return await fs.realpath(directory) }
+  catch (error) {
+    const parent = path.dirname(directory)
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === directory) throw error
+    return path.join(await physicalPath(parent), path.basename(directory))
+  }
+}
+
+async function directoryIdentity(dir: string) {
+  try { return await fs.stat(dir, { bigint: true }) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+  }
+}
+
+async function sameDirectory(root: string, ancestor: string): Promise<boolean> {
+  if (root === ancestor) return true
+  const [watched, candidate] = await Promise.all([directoryIdentity(root), directoryIdentity(ancestor)])
+  if (watched && candidate) return watched.dev === candidate.dev && watched.ino === candidate.ino
+  if (watched || candidate) return false
+  // Uppercase missing components to avoid context-dependent lowercase mappings.
+  if (path.dirname(root) === root || path.basename(root).toUpperCase() !== path.basename(ancestor).toUpperCase()) return false
+  return sameDirectory(path.dirname(root), path.dirname(ancestor))
+}
+
+export async function watchedPluginStorage(config: string, ...directories: string[]): Promise<boolean> {
+  const [root, ...targets] = await Promise.all([config, ...directories].map(physicalPath))
+  if (path.dirname(root) === root) throw new Error("OpenCode discovery root has no unwatched parent")
+  const depth = root.split(path.sep).length
+  const ancestors = new Set(targets.map(target => target.split(path.sep).slice(0, depth).join(path.sep)))
+  for (const ancestor of ancestors) if (await sameDirectory(root, ancestor)) return true
+  return false
+}
 
 // Native config.get returns discovery sources in precedence order. The first
 // directory is the global discovery root, including OPENCODE_CONFIG_DIR when
@@ -43,8 +81,16 @@ export async function resolveDesktopPluginPaths(
   if (paths.dirname(config) === config) throw new Error("OpenCode discovery root has no unwatched parent")
   const identity = launch.kind !== "wsl" && launch.platform === "win32" ? config.toLowerCase() : config
   const namespace = createHash("sha256").update(identity).digest("hex")
-  const data = paths.join(paths.dirname(config), ".codenomad", namespace)
-  if (launch.kind !== "wsl") return { config, data }
+  const sibling = paths.basename(config).toLowerCase() === ".codenomad" ? ".codenomad-plugins" : ".codenomad"
+  const data = paths.join(paths.dirname(config), sibling, namespace)
+  if (launch.kind !== "wsl") {
+    if (paths === path && await watchedPluginStorage(config, data)) {
+      throw new Error("OpenCode plugin storage must stay outside the discovery root")
+    }
+    connection.assertCurrent()
+    if (deadlineAt <= Date.now()) throw new Error("Desktop plugin path resolution timed out")
+    return { config, data }
+  }
   const resolvedData = await resolveNativePath!(data, connection.assertCurrent)
   connection.assertCurrent()
   const relative = path.posix.relative(config, resolvedData.native)

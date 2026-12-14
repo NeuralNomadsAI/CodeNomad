@@ -5,8 +5,8 @@ import type { HistoryScope } from "./history-store"
 import type { AssetReadResult, AssetTarget } from "./assets-contract"
 import { assetBytes, cursorSchema, hash, listed, MESSAGE_LIMIT, storedAsset } from "./assets-store"
 import { GALLERY_RESPONSE_LIMIT, type GalleryEntry, type GenerationTarget, type ImageReferenceResult, type ImagesResult } from "./assets-gallery-contract"
-import { after, annotate, coverage, generationState, imageCalls, interval, isGalleryFile, key, labelOf, promptFields, relativeInside, resolveName,
-  sameFile, visible, writes, writesAnyFile, type Coverage, type ImageCall, type Part } from "./assets-gallery-proof"
+import { after, annotate, coverage, galleryRowReader, generationState, imageCalls, interval, isGalleryFile, key, labelOf, promptFields, relativeInside, resolveName,
+  sameCall, sameFile, visible, writes, writesAnyFile, type Coverage, type GalleryRow, type ImageCall, type Part } from "./assets-gallery-proof"
 import { messageStorage } from "./message-storage"
 
 // The image gallery (dev-docs/SESSION_PRUNING_RPC.md#image-gallery): image `read` parts and
@@ -25,7 +25,7 @@ const throughOf = (db: DatabaseSync, sessionID: string, boundary: string | undef
   FROM session_message WHERE session_id=? AND type IN ('assistant','synthetic')${visible(boundary)}`).get(sessionID, ...after(boundary))?.value)
 const operationTime = (part: Part) => Number.isFinite(part.time?.ran) ? part.time.ran as number : Number.isFinite(part.time?.created) ? part.time.created as number : null
 const generationDigest = (call: ImageCall, job: unknown) => hash(call.direct
-  ? `${String(call.part.id ?? "")}\u0000${typeof job === "string" ? job : ""}`
+  ? `${String(call.part.id ?? "")}\u0000${call.status === "completed" ? call.job ?? "" : ""}`
   : `${String(call.part.id ?? "")}\u0000${call.callIndex}\u0000${typeof job === "string" ? job : ""}`)
 
 /** One page: `windowMessages` only narrows the window for tests that compare page sizes. */
@@ -42,8 +42,8 @@ export async function listGalleryImages(db: DatabaseSync, scope: HistoryScope, c
     const storage = messageStorage(db)
     const rows = db.prepare(`SELECT id,seq,${storage.bytes()} AS bytes FROM ${storage.table} WHERE ${where}
       AND seq<=? AND seq<=? ORDER BY seq DESC LIMIT ?`).all(...params, through, previous?.sequence ?? through, Math.min(windowMessages, WINDOW_MESSAGES))
-    const read = db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
-    const preloaded = new Map<string, any>()
+    const read = galleryRowReader(db, storage.table)
+    const preloaded = new Map<string, GalleryRow>()
     type WindowItem = { part: number; imageCall?: ImageCall; index?: number }
     const window: Array<{ id: string; seq: number; data: any; items: WindowItem[] }> = []
     let examined = 0, next: { sequence: number; offset: number } | undefined
@@ -54,12 +54,12 @@ export async function listGalleryImages(db: DatabaseSync, scope: HistoryScope, c
       // A row the byte budget refuses is the continuation; every admitted row is emitted first.
       if (examined && examined + bytes > WINDOW_BYTES) { next = { sequence: seq, offset: 0 }; break }
       examined += bytes
-      const stored = read.get(sessionID, row.id)?.data
-      if (typeof stored !== "string") return { status: "blocked", reason: "unsupported_storage" }
-      const data = JSON.parse(stored)
+      const loaded = read(sessionID, row.id)
+      if (!loaded) return { status: "blocked", reason: "unsupported_storage" }
+      const { data } = loaded
       const files = listed(db, data)
       if (!files) return { status: "blocked", reason: "unsupported_storage" }
-      preloaded.set(String(row.id), data)
+      preloaded.set(String(row.id), loaded)
       const calls: WindowItem[] = (Array.isArray(data.content) ? data.content as Part[] : [])
         .flatMap((part, index) => imageCalls(part, scope.directory).map(imageCall => ({ part: index, imageCall })))
       const items: WindowItem[] = [...calls, ...files.filter(file => isGalleryFile(data.content[file.part], file.file)).map<WindowItem>(file => ({ part: file.part, index: file.index }))]
@@ -67,7 +67,7 @@ export async function listGalleryImages(db: DatabaseSync, scope: HistoryScope, c
       window.push({ id: String(row.id), seq, data, items })
       await yieldTurn(undefined, { signal })
     }
-    const cov = coverage(db, scope.directory, sessionID, boundary, window[0]?.seq ?? 0, through, preloaded, window.length)
+    const cov = coverage(db, scope.directory, sessionID, boundary, window[0]?.seq ?? 0, through, preloaded)
     const entries: GalleryEntry[] = []
     let size = 256
     emit: for (const { id, seq, data, items } of window) {
@@ -129,14 +129,19 @@ export async function galleryImageReference(db: DatabaseSync, scope: HistoryScop
   try {
     const { boundary } = owned(db, scope), sessionID = scope.sessionID!
     const through = throughOf(db, sessionID, boundary)
-    let seq: number, file: string | undefined, start: number, pending: (later: Coverage) => boolean = () => false
+    // The later-write check already covers every intervening call up to the snapshot.
+    const recent = () => coverage(db, scope.directory, sessionID, boundary, through, through, new Map())
+    const proof = (seq: number, data: Part, later: Coverage) => coverage(db, scope.directory, sessionID, boundary, seq, through,
+      new Map([[target.messageID, { data, projectable: later.rows.find(row => row.seq === seq)?.projectable ?? false }]]), later)
+    let seq: number, file: string | undefined, start: number, later: Coverage
     if ("index" in target) {
       const found = storedAsset(db, sessionID, boundary, target)
       if (found.status !== "file") return refused(found.status === "unavailable" ? "changed" : found.status === "limit" ? "unverifiable" : "missing")
       if (!isGalleryFile(found.tool, found.file)) return refused("not-gallery")
       if (!present(found.tool, found.file)) return refused("missing")
       seq = found.seq; file = resolveName(scope.directory, found.file.name)
-      const cov = coverage(db, scope.directory, sessionID, boundary, seq, through, new Map([[target.messageID, found.data]]), 1)
+      later = recent()
+      const cov = proof(seq, found.data, later)
       const span = interval(found.tool)
       if (annotate(cov, scope.directory, sessionID, seq, found.tool, file).origin !== "proven" || !span) return refused("unverifiable")
       start = span.start
@@ -150,29 +155,32 @@ export async function galleryImageReference(db: DatabaseSync, scope: HistoryScop
       const matched = imageCalls(part, scope.directory).find(entry => target.call === undefined ? entry.direct : entry.callIndex === target.call)
       if (!matched) return refused("changed")
       seq = Number(row.seq)
-      const cov = coverage(db, scope.directory, sessionID, boundary, seq, through, new Map([[target.messageID, data]]), 1), state = generationState(cov, matched, seq)
+      later = recent()
+      const cov = proof(seq, data, later)
+      const state = generationState(cov, matched, seq)
+      if (!matched.direct && state.job === undefined) return refused("unverifiable")
       if (generationDigest(matched, state.job) !== target.digest) return refused("changed")
       if (state.outcome !== "completed" || !state.notice?.file) return refused("unverifiable")
       file = state.notice.file; start = state.notice.time
-      // Another call to the same file started before our notice, still without its own notice or completion time, may write it later.
+      if (cov.notices.some(notice => notice.job !== state.job && notice.time === start && sameFile(notice.file, file!))) return refused("unverifiable")
+      // Cancellation can be reported before a write settles. Only a verified completion or error rules it out.
       const floor = cov.floorFor(seq), own = matched, written = file
       if (floor === Infinity) return refused("unverifiable")
       const settled = (source: Coverage, entry: { seq: number; call: ImageCall }) => {
-        const job = generationState(source, entry.call, entry.seq).job
-        return typeof job === "string" && [...cov.notices, ...source.notices].some(notice => notice.job === job)
+        const { outcome } = generationState(source, entry.call, entry.seq)
+        return outcome === "completed" || outcome === "error"
       }
-      pending = later => [...cov.calls.filter(entry => entry.seq >= floor && entry.seq < seq).map(entry => ({ entry, source: cov })),
-        ...later.calls.filter(entry => entry.seq >= seq).map(entry => ({ entry, source: later }))]
-        .some(({ entry, source }) => !(entry.seq === seq && entry.call.id === own.id) && writes(entry.call, written) && !(Number(entry.call.part.time?.ran) >= start)
+      const pending = [...cov.calls.filter(entry => entry.seq >= floor && entry.seq <= seq).map(entry => ({ entry, source: cov })),
+        ...later.calls.filter(entry => entry.seq > seq).map(entry => ({ entry, source: later }))]
+        .some(({ entry, source }) => !sameCall(entry.call, own) && writes(entry.call, written) && !(Number(entry.call.part.time?.ran) >= start)
           && (!Number.isFinite(entry.call.part.time?.completed) || !settled(source, entry)))
+      if (pending) return refused("unverifiable")
     }
     const relative = relativeInside(scope.directory, file)
     if (!relative) return refused("outside")
-    // No later write: the newest assistant rows down to the item (32 messages, 32 MiB) and the notices of that range.
-    const later = coverage(db, scope.directory, sessionID, boundary, through, through, new Map(), 0)
     // A later call that may write any file leaves the reference unverifiable; one to this file changed it.
     const sinceStart = (entry: { call: ImageCall }) => !(Number(entry.call.part.time?.ran) < start)
-    if (!(later.floor <= seq) || later.capped || later.undecoded.some(row => !(row.time < start)) || pending(later)
+    if (!(later.floor <= seq) || later.capped || later.undecoded.some(row => !(row.time < start))
       || later.calls.some(entry => entry.seq >= seq && writesAnyFile(entry.call) && sinceStart(entry))) return refused("unverifiable")
     if (later.calls.some(entry => entry.seq >= seq && writes(entry.call, file!) && sinceStart(entry))
       || later.notices.some(notice => sameFile(notice.file, file!) && notice.time > start)) return refused("changed")

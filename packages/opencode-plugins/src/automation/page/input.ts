@@ -29,14 +29,15 @@ export async function aim(session: PageSession, ref: string, backendNodeId: numb
 /** Refuses a point that another element covers, instead of acting on whatever is on top. */
 async function assertReceives(session: PageSession, ref: string, backendNodeId: number, point: Point, wheel?: boolean): Promise<void> {
   // Like real events, hit testing passes through `pointer-events: none` layers (toasts, overlays' gaps).
-  const hitNode = await session.driver.hitTest(Math.floor(point.x), Math.floor(point.y)).catch(error => { if (error instanceof PageDriverUnsupportedError) throw error; return undefined })
+  const hitNode = await session.driver.hitTest(Math.floor(point.x), Math.floor(point.y))
   await session.checkpoint()
-  if (typeof hitNode !== "number" || hitNode === backendNodeId) return
+  if (hitNode === backendNodeId) return
+  if (hitNode === undefined) throw new Error(`Cannot confirm the pointer target for ${ref}; inspect again`)
   const target = await resolveElement(session, ref, backendNodeId)
-  const other = await resolveElement(session, ref, hitNode).catch(() => undefined)
-  if (!other) return
+  const other = await resolveElement(session, ref, hitNode)
   const covered = await callOn(session, ref, target, wheel ? "receives-wheel" : "receives", [new Handle(other)])
   if (typeof covered === "string") throw new Error(`${ref} is covered by ${covered}; close or move it first, then inspect again`)
+  if (covered !== null) throw new Error(`Cannot confirm the pointer target for ${ref}; inspect again`)
 }
 
 function area(quad: number[]): number {
@@ -51,9 +52,10 @@ function area(quad: number[]): number {
 const BUTTONS = { left: 1, right: 2, middle: 4 } as const
 export type MouseButton = keyof typeof BUTTONS
 
-export async function clickAt(session: PageSession, point: Point, button: MouseButton = "left", target?: InputTarget): Promise<void> {
+export async function clickAt(session: PageSession, point: Point, button: MouseButton = "left", target?: InputTarget & { backendNodeId: number }): Promise<void> {
   await markedInput(session, async dispatch => {
     await dispatch("pointer", { type: "mouseMoved", ...point }, target)
+    if (target) await assertReceives(session, target.ref, target.backendNodeId, point)
     await dispatch("pointer", { type: "mousePressed", ...point, button, buttons: BUTTONS[button], clickCount: 1 }, target)
     await dispatch("pointer", { type: "mouseReleased", ...point, button, buttons: 0, clickCount: 1 }, target)
   })

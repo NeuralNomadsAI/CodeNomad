@@ -147,10 +147,11 @@ export function preferCli(cli: ForgeTransport | undefined, anonymous: ForgeTrans
   return {
     get access() { return current!.access },
     async request(path, signal) {
+      const transport = current!
       try {
-        return await current!.request(path, signal)
+        return await transport.request(path, signal)
       } catch (error) {
-        if (!(error instanceof ForgeCliUnavailable) || !anonymous || current === anonymous) throw error
+        if (!(error instanceof ForgeCliUnavailable) || !anonymous || transport === anonymous) throw error
         current = anonymous
         return anonymous.request(path, signal)
       }

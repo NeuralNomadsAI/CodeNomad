@@ -12,7 +12,8 @@ const PRESENCE_READY_POLL_MS = 100
 import { isLegacyAutomationPlugin } from "./automation-plugin"
 import { type DesktopPluginNativePath } from "./desktop-plugin-wsl-paths"
 import { installDesktopPluginArtifact } from "./desktop-plugin-artifact"
-import { parseManagedDesktopPluginEntry } from "./desktop-plugin-managed"
+import { MAX_MANAGED_ENTRY_BYTES, parseManagedDesktopPluginEntry } from "./desktop-plugin-managed"
+import { watchedPluginStorage } from "./desktop-plugin-paths"
 import { ownReadiness } from "./desktop-plugin-readiness"
 
 export interface DesktopPluginPaths {
@@ -33,11 +34,6 @@ async function managedStorage(feature: DesktopPluginFeature, existing: string | 
   if (!paths.resolveNativePath) throw new Error("Missing managed WSL plugin path resolver")
   const resolved = await paths.resolveNativePath(nativeDirectory, assertCurrent)
   return { directory: resolved.host, nativeDirectory, presenceDirectories: presenceDirectories as string[] }
-}
-
-function within(directory: string, root: string): boolean {
-  const relative = path.relative(root, directory)
-  return relative === "" || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
 }
 
 // Atomic replacement: readers see the previous or the next content, never a partial one.
@@ -77,10 +73,15 @@ export async function installDesktopPluginPresence(
   }
   const storage = await managedStorage(feature, existing, marker, paths, assertCurrent)
   assertCurrent()
-  const retainStorage = storage && !within(storage.directory, paths.config)
+  const watched = (directory: string) => watchedPluginStorage(paths.config, directory, path.join(directory, "presence"))
+  const retainStorage = storage && !await watched(storage.directory)
   const directory = retainStorage ? storage.directory : path.join(paths.data, feature)
   const nativeDirectory = retainStorage ? storage.nativeDirectory : (paths.nativeData ? path.posix.join(paths.nativeData, feature) : directory)
   const leases = path.join(directory, "presence")
+  if (!retainStorage && await watched(directory)) {
+    throw new Error("OpenCode plugin storage must stay outside the discovery root")
+  }
+  assertCurrent()
   const nativeLeases = paths.nativeData ? path.posix.join(nativeDirectory, "presence") : leases
   const plugin = path.join(directory, `${hash}.mjs`)
   const pluginUrl = paths.nativeData
@@ -89,6 +90,11 @@ export async function installDesktopPluginPresence(
   const presenceDirectories = [...new Set([nativeLeases, ...(storage?.presenceDirectories ?? [])])]
   const exportName = feature === "missions" ? "missionsPlugin" : "desktopPlugin"
   const source = `${marker}import { ${exportName} } from ${JSON.stringify(pluginUrl)}\nexport default ${exportName}(${JSON.stringify(presenceDirectories.length === 1 ? nativeLeases : presenceDirectories)})\n`
+  // Validate the merged paths before creating a lease; never drop an older reader to make room.
+  if (Buffer.byteLength(source) > MAX_MANAGED_ENTRY_BYTES) throw new Error("Managed CodeNomad plugin entry exceeds size limit")
+  if (!parseManagedDesktopPluginEntry(feature, source, paths.nativeData ? path.posix : path)) {
+    throw new Error("Invalid managed CodeNomad plugin entry")
+  }
   await fs.mkdir(leases, { recursive: true })
   assertCurrent()
   await fs.mkdir(path.dirname(entry), { recursive: true })

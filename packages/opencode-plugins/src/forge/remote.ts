@@ -69,13 +69,12 @@ function parseGitRemoteUrl(url: string, forIdentity: boolean): ForgeRemote | und
  */
 export async function readForgeRemote(directory: string, signal?: AbortSignal): Promise<(ForgeRemote & { name: string }) | undefined> {
   const expires = performance.now() + 10_000
-  const cleared = Object.fromEntries(Object.keys(process.env).filter(key => key.toUpperCase().startsWith("GIT_")).map(key => [key, undefined]))
   const read = async (args: string[]) => {
     signal?.throwIfAborted()
     const timeout = Math.floor(expires - performance.now())
     if (timeout <= 0) throw new Error("Forge remote discovery timeout")
     const output = await runGitProcess(directory, args, { priority: "foreground", timeout,
-      env: { ...cleared, GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } }).catch(() => "")
+      env: { GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } }).catch(() => "")
     signal?.throwIfAborted()
     if (performance.now() >= expires) throw new Error("Forge remote discovery timeout")
     return output
