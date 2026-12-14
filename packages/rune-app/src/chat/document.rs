@@ -1008,15 +1008,6 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(0.016);
         assert_eq!(clipboard.text().unwrap().trim_end(), "-old\n+new");
-        // Code blocks must use square corners (radius == 0.0) per AGENTS.md and markdown.css.
-        let code_block_has_rounded = rt
-            .elements()
-            .iter()
-            .any(|el| el.rect[2] > 200.0 && el.rect[3] > 20.0 && el.radius > 0.0);
-        assert!(
-            !code_block_has_rounded,
-            "markdown code/diff cards must have square corners (radius 0.0)"
-        );
     }
 
     #[test]

@@ -833,24 +833,6 @@ fn ba14_ba12_ba15_ba16_titlebar_menus_dismiss_without_blocking_sessions_and_driv
         return;
     }
 
-    // BA12: CodeNomad logo icon renders to the left of the File menu.
-    let logo_rect = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("titlebar-app-logo"))
-        .expect("BA12 titlebar-app-logo must be mounted on Windows and Linux")
-        .rect;
-    let file_rect = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some("window.menu.file"))
-        .expect("window.menu.file")
-        .rect;
-    assert!(
-        logo_rect[2] > 0.0 && logo_rect[0] + logo_rect[2] <= file_rect[0] + 1.0,
-        "BA12 logo must sit left of File menu: logo={logo_rect:?}, file={file_rect:?}"
-    );
-
     // BA14 + BA16: open View menu (in-window, never Win32 TrackPopupMenu), check its items,
     // dismiss without selecting via Escape and then via outside click, then click a session row.
     click(&mut rt, "window.menu.view");

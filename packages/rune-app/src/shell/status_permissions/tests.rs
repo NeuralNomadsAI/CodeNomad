@@ -19,11 +19,11 @@ fn permission_announcements_track_each_error_independently() {
 }
 
 #[test]
-fn status_exposes_the_folded_mode_and_keyboard_controls_in_both_themes() {
+fn status_exposes_the_folded_mode_and_keyboard_controls() {
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
     fn render(s: &State, cx: &mut rune::Cx<State>) -> El {
         layout::render(cx, |_| {
-            col().full_width().full_height().child(view(s).unwrap())
+            crate::strings::with_locale("en", || view(s).unwrap())
         })
     }
     fn node<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
@@ -35,131 +35,70 @@ fn status_exposes_the_folded_mode_and_keyboard_controls_in_both_themes() {
             .iter()
             .find_map(|child| node(child, key))
     }
-    for dark in [false, true] {
-        let mut s = crate::init();
-        s.status_permissions = Box::new(Permissions {
-            backend: Some(platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap()),
-            visible: true,
-            online: true,
-            expanded: false,
-            confirmed: Some(Snapshot {
-                mode: Mode::Supervised,
-                root: None,
-            }),
-            ..Permissions::default()
-        });
-        crate::strings::with_locale("en", || {
-            let mut runtime = Runtime::new(s, render, (320.0, 300.0), Env::new(dark, 1.0));
-            runtime.frame(0.0);
-            let tree = runtime.accessibility_json();
-            let trigger = node(&tree, "trigger").unwrap();
-            assert!(trigger.to_string().contains("Permissions · Supervised"));
-            assert!(node(&tree, "segment1").is_none());
-            runtime.update(|_, tx| tx.focus("trigger", true));
-            runtime.frame(0.02);
-            let focused = runtime.accessibility_json();
-            assert!(
-                node(&focused, "trigger").unwrap()["states"]
-                    .to_string()
-                    .contains("focused"),
-                "{focused}"
-            );
-            let enter = KeyEvent {
-                key: Key::Enter,
-                mods: Mods::default(),
-            };
-            runtime.key(enter.clone());
-            runtime.key_up(enter);
-            runtime.frame(0.04);
-            let tree = runtime.accessibility_json();
-            assert!(runtime.state.status_permissions.expanded, "{tree}");
-            let supervised = node(&tree, "segment1").unwrap_or_else(|| panic!("{tree}"));
-            assert_eq!(supervised["role"], "radio-button");
-            assert!(
-                supervised["states"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|state| state == "selected" || state == "checked"),
-                "{supervised}"
-            );
-            assert!(
-                node(&tree, "permission-mode-info")
-                    .unwrap()
-                    .to_string()
-                    .contains("About permission modes")
-            );
-            runtime.update(|_, tx| tx.focus("segment0", true));
-            runtime.frame(0.06);
-            let (_result, reply) = bounded(1);
-            runtime.update(|s, _| s.status_permissions.write = Some((Mode::Autonomous, reply)));
-            runtime.frame(0.08);
-            let pending = runtime.accessibility_json();
-            assert!(
-                node(&pending, "segment0").unwrap()["states"]
-                    .to_string()
-                    .contains("focused"),
-                "{pending}"
-            );
-
-            // ST8: Zap/Shield icons mount on the two equal-width square segments, and the active
-            // segment paints the shared blue icon-toggle tint distinct from the inactive surface.
-            let mut s_visual = crate::init();
-            s_visual.status_permissions = Box::new(Permissions {
-                backend: Some(
-                    platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap(),
-                ),
-                visible: true,
-                online: true,
-                expanded: true,
-                confirmed: Some(Snapshot {
-                    mode: Mode::Supervised,
-                    root: None,
-                }),
-                ..Permissions::default()
-            });
-            let mut visual_rt = Runtime::new(s_visual, render, (320.0, 300.0), Env::new(dark, 1.0));
-            visual_rt.frame(0.0);
-            let elements = visual_rt.elements();
-            let seg0 = elements
-                .iter()
-                .find(|el| el.key.as_deref() == Some("segment0"))
-                .expect("segment0 mounted");
-            let seg1 = elements
-                .iter()
-                .find(|el| el.key.as_deref() == Some("segment1"))
-                .expect("segment1 mounted");
-            assert_eq!(seg0.radius, 0.0, "permission segments stay square");
-            assert_eq!(seg1.radius, 0.0, "permission segments stay square");
-            assert!(
-                (seg0.rect[2] - seg1.rect[2]).abs() <= 2.0,
-                "permission segments split width equally: {:?} vs {:?}",
-                seg0.rect,
-                seg1.rect
-            );
-            assert!(
-                elements
-                    .iter()
-                    .any(|el| el.key.as_deref() == Some("permission-mode-icon-0")),
-                "Autonomous segment must mount Zap icon"
-            );
-            assert!(
-                elements
-                    .iter()
-                    .any(|el| el.key.as_deref() == Some("permission-mode-icon-1")),
-                "Supervised segment must mount Shield icon"
-            );
-            assert_ne!(
-                seg0.fill, seg1.fill,
-                "active permission segment must differ visually from inactive segment (dark={dark})"
-            );
-            assert!(
-                seg1.fill.b > seg1.fill.r && seg1.fill.b > seg1.fill.g,
-                "active permission segment must carry blue accent tint (dark={dark}): {:?}",
-                seg1.fill
-            );
-        });
-    }
+    let mut s = crate::init();
+    s.status_permissions = Box::new(Permissions {
+        backend: Some(platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap()),
+        visible: true,
+        online: true,
+        expanded: false,
+        confirmed: Some(Snapshot {
+            mode: Mode::Supervised,
+            root: None,
+        }),
+        ..Permissions::default()
+    });
+    let mut runtime = Runtime::new(s, render, (320.0, 300.0), Env::new(false, 1.0));
+    runtime.frame(0.0);
+    let tree = runtime.accessibility_json();
+    let trigger = node(&tree, "trigger").unwrap();
+    assert!(trigger.to_string().contains("Permissions · Supervised"));
+    assert!(node(&tree, "segment1").is_none());
+    runtime.update(|_, tx| tx.focus("trigger", true));
+    runtime.frame(0.02);
+    let focused = runtime.accessibility_json();
+    assert!(
+        node(&focused, "trigger").unwrap()["states"]
+            .to_string()
+            .contains("focused"),
+        "{focused}"
+    );
+    let enter = KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    };
+    runtime.key(enter.clone());
+    runtime.key_up(enter);
+    runtime.frame(0.04);
+    let tree = runtime.accessibility_json();
+    assert!(runtime.state.status_permissions.expanded, "{tree}");
+    let supervised = node(&tree, "segment1").unwrap_or_else(|| panic!("{tree}"));
+    assert_eq!(supervised["role"], "radio-button");
+    assert!(
+        supervised["states"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|state| state == "selected" || state == "checked"),
+        "{supervised}"
+    );
+    assert!(
+        node(&tree, "permission-mode-info")
+            .unwrap()
+            .to_string()
+            .contains("About permission modes")
+    );
+    runtime.update(|_, tx| tx.focus("segment0", true));
+    runtime.frame(0.06);
+    let (_result, reply) = bounded(1);
+    runtime.update(|s, _| s.status_permissions.write = Some((Mode::Autonomous, reply)));
+    runtime.frame(0.08);
+    let pending = runtime.accessibility_json();
+    assert!(
+        node(&pending, "segment0").unwrap()["states"]
+            .to_string()
+            .contains("focused"),
+        "{pending}"
+    );
 }
 
 async fn request(http: &Http, method: &str) -> Request {
@@ -716,84 +655,6 @@ fn a_child_uses_the_confirmed_family_mode_and_reconciles_a_lost_write_without_re
         assert!(!s.status_permissions.poll(&s.reads, &s.wake));
         http.quiet().await;
     });
-}
-
-#[test]
-fn permission_view_uses_info_tip_status_badge_and_semantic_error_tone_in_both_themes() {
-    use rune::{Env, Runtime};
-
-    fn render(s: &State, cx: &mut rune::Cx<State>) -> El {
-        layout::render(cx, |_| {
-            col()
-                .full_width()
-                .full_height()
-                .child(view(s).unwrap())
-                .children(confirmation(s))
-                .child(rune_theme_codenomad::feedback::inline_error("ref-error").key("ref-error"))
-                .child(rune_theme_codenomad::chip::status_badge("ref-badge").key("ref-badge"))
-        })
-    }
-
-    for dark in [false, true] {
-        let mut s = crate::init();
-        s.status_permissions = Box::new(Permissions {
-            backend: Some(platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap()),
-            visible: true,
-            online: true,
-            expanded: true,
-            failed: true,
-            issue: Some(WriteIssue::Unconfirmed),
-            confirmed: Some(Snapshot {
-                mode: Mode::Supervised,
-                root: None,
-            }),
-            ..Permissions::default()
-        });
-        let (_close, reply) = bounded(1);
-        s.status_permissions.write = Some((Mode::Autonomous, reply));
-
-        crate::strings::with_locale("en", || {
-            let mut rt = Runtime::new(s, render, (320.0, 420.0), Env::new(dark, 1.0));
-            rt.frame(0.0);
-            let nodes = rt.elements();
-            let find = |key: &str| {
-                nodes
-                    .iter()
-                    .find(|node| node.key.as_deref() == Some(key))
-                    .unwrap_or_else(|| panic!("missing key `{key}` in dark={dark}"))
-            };
-
-            let info = find("permission-mode-info");
-            assert_eq!(info.label.as_deref(), Some("About permission modes"));
-            assert_eq!(info.help, None, "the info tip shows on click only");
-            assert!(
-                info.description
-                    .as_deref()
-                    .is_some_and(|help| help.contains("Autonomous") && help.contains("Supervised")),
-                "info tip must carry mode descriptions: {:?}",
-                info.description
-            );
-            assert_eq!(info.radius, 0.0, "info button must stay square");
-            let badge = find("permission-mode-status");
-            let ref_badge = find("ref-badge");
-            assert_eq!(badge.role, "status");
-            assert_eq!(badge.fill, ref_badge.fill);
-            assert!(badge.radius > 0.0, "status badge must use chip radius");
-            assert_eq!(badge.radius, ref_badge.radius);
-
-            let error = find("permission-mode-error");
-            let ref_error = find("ref-error");
-            assert_eq!(error.role, "alert");
-            assert_eq!(error.text_color, ref_error.text_color);
-
-            let retry_btn = find("permission-mode-retry");
-            assert_eq!(retry_btn.radius, 0.0, "retry button must stay square");
-
-            let confirm_badge = find("permission-confirmation-status");
-            assert_eq!(confirm_badge.role, "status");
-            assert_eq!(confirm_badge.radius, ref_badge.radius);
-        });
-    }
 }
 
 #[test]

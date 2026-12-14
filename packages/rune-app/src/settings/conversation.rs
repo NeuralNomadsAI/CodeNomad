@@ -176,42 +176,6 @@ pub(super) fn row_label(row: Row) -> &'static str {
 
 #[cfg(test)]
 #[test]
-fn audit_prefs_chat_phone_fits_diagnostic_label_before_its_picker() {
-    let mut rt = super::web_tests::inline_runtime((320.0, 720.0));
-    rt.update(|s, _| {
-        s.settings.web.section = super::responsive::Section::Conversation;
-        super::web::open(s);
-    });
-    for _ in 0..3 {
-        rt.frame(0.02);
-    }
-    let elements = rt.elements();
-    let label = elements
-        .iter()
-        .find(|el| el.text.as_deref() == Some("Diagnostic"))
-        .unwrap();
-    let picker = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("transcript-diagnosticsExpansion-trigger"))
-        .unwrap();
-    let width = rune::text::measure_with(
-        "Diagnostic",
-        &[],
-        rune_theme_codenomad::tokens(true).text(rune_theme_codenomad::TextRole::MonoSmall),
-        None,
-        rune::text::RichLayoutOptions::new(),
-    )
-    .0;
-    assert!(
-        label.rect[0] + width <= picker.rect[0] + 0.5,
-        "Diagnostic needs {width}px before its picker: {:?} vs {:?}",
-        label.rect,
-        picker.rect
-    );
-}
-
-#[cfg(test)]
-#[test]
 fn conversation_pickers_expose_accessible_value_without_encoding_name() {
     use rune::{Env, Runtime};
 

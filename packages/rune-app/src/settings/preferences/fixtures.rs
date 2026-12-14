@@ -54,14 +54,6 @@ impl Preferences {
         }));
     }
 
-    #[cfg(test)]
-    pub(in crate::settings) fn fixture_multi_backend_disabled(&mut self, locale: &str) {
-        self.config.snapshot = Some(json!({"settings":{"locale":locale,"multiBackend":false}}));
-        self.state.snapshot = Some(
-            json!({"appearancePreferences":{"mode":"system","light":{"scheme":{"id":"light"}},"dark":{"scheme":{"id":"classic"}}}}),
-        );
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub(in crate::settings) fn fixture(&mut self) {
         self.fixture_locale("en");

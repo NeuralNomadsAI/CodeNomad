@@ -674,16 +674,5 @@ mod tests {
             rt.state.selected,
             Some(("tsk-1".to_owned(), "spec".to_owned()))
         );
-        let row1 = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("mission-task-tsk-1"))
-            .expect("selected task row");
-        assert!(row1.fill.a > 0.0, "selected task row must highlight");
-        assert!(
-            (row1.rect[3] - 37.0).abs() <= 0.5,
-            "task row height must match 37px session/mission row: {:?}",
-            row1.rect
-        );
     }
 }

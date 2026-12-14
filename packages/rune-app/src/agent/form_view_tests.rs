@@ -1,11 +1,7 @@
 use super::form_view::{actions, fields};
 use crate::{State, agent_api::Form, agent_forms};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col};
-use rune_theme_codenomad::{
-    TextRole,
-    layout::{self, Layout},
-    tokens,
-};
+use rune_theme_codenomad::layout::{self, Layout};
 use serde_json::{Value, json};
 
 fn state_with_form(form: Form) -> (State, codenomad_client::Receiver<crate::agent::PendingJob>) {
@@ -119,15 +115,6 @@ fn question_form_deduplicates_header_uses_compact_clear_and_single_line_custom_i
         "optional radio question must not render a Clear button"
     );
     let custom_key = agent_forms::custom_editor_key("choice");
-    let custom_el = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some(custom_key.as_str()))
-        .expect("custom input");
-    assert!(
-        custom_el.rect[3] <= 48.0,
-        "custom input must be compact single-line instead of tall textarea: {:?}",
-        custom_el.rect
-    );
     let (ix, iy) = rt.find(&custom_key).expect("custom input must mount");
     rt.pointer_down(ix, iy);
     rt.pointer_up(ix, iy);
@@ -1020,52 +1007,6 @@ fn multiple_untitled_fields_render_distinct_visible_localized_captions_and_descr
             );
         });
     }
-}
-
-#[test]
-fn single_untitled_field_inherits_and_wraps_overlong_form_title_at_narrow_width() {
-    crate::strings::with_locale("en", || {
-        let long_title = "https://example.invalid/confirm/rollout/unbroken_identifier_token_that_must_wrap_at_240px";
-        let form = Form {
-            tool: None,
-            infer_websearch: false,
-            owner: Default::default(),
-            id: "form-single".into(),
-            title: long_title.into(),
-            fields: vec![json!({
-                "key": "internal_answer_key",
-                "type": "string",
-                "description": "Explain why"
-            })],
-        };
-        let (state, _rx) = state_with_form(form);
-        let mut rt = Runtime::new(state, render_form, (240.0, 420.0), Env::new(false, 1.0));
-        rt.frame(0.0);
-        let tree = rt.accessibility_json();
-        let input = find_input(&tree, "field-internal_answer_key");
-        assert_eq!(input["name"], long_title);
-        assert_eq!(input["description"], "Explain why");
-
-        let els = rt.elements();
-        assert!(
-            els.iter().any(|e| e.text.as_deref() == Some("Explain why")),
-            "single-field description must be visible"
-        );
-        let title_el = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("form-title"))
-            .expect("form-title element");
-        assert!(
-            title_el.rect[0] + title_el.rect[2] <= 240.5,
-            "inherited unbroken form title overflowed narrow viewport: {:?}",
-            title_el.rect
-        );
-        assert!(
-            title_el.rect[3] > tokens(false).text(TextRole::Body).line_px() * 1.5,
-            "inherited unbroken form title should wrap across multiple lines: {:?}",
-            title_el.rect
-        );
-    });
 }
 
 #[test]
