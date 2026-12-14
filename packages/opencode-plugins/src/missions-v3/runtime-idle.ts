@@ -2,12 +2,13 @@ import type { Plugin } from "@opencode/plugin/effect"
 import type { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
-import { type MissionAutonomy, activeRun, pendingText } from "./autonomy"
+import { type MissionAutonomy, activeRun, deliveryOwner, pendingText, sameDeliveryOwner } from "./autonomy"
+import { matchesIdleTarget, type IdlePrior, type IdleTarget } from "./idle-handoff"
 import { type IdlePublication } from "./idle-publication"
+import { preserveInherited } from "./opening-ack"
 import {
   type MissionNativeBridge, projectMissionLinks, projectMissionSummary, projectParentLinks, renderDescendantContext, renderMissionContext,
 } from "./runtime-helpers"
-import { matchesIdleTarget, type IdlePrior } from "./idle-handoff"
 import {
   idleReads, nextObservation, observeIdle, pendingResume, withGoalControl, withMissionLifecycleLock,
   type IdleOrderHandle, type OpeningIdle,
@@ -105,12 +106,13 @@ export class MissionIdleHandler {
     const owner = await store.findOwnerBySessionID(sessionID)
     if (!owner || this.host.isAborted()) return
     if (prior?.target && (owner.node || !matchesIdleTarget(owner.mission, prior.target))) return
+    if (prior?.opening?.owner && !sameDeliveryOwner(owner.mission, prior.opening.owner)) return
     // A task's subagent going idle is its normal end: it returned its result to the coordinator, which records it.
     if (!owner.node) {
       // Reentrant hooks can run in a different Location from the native call.
       const key = `${this.host.store.projectToken}:${owner.mission.id}`
       const read = idleReads.get(key)
-      if (read) {
+      if (read && !prior?.opening) {
         const result = read.onIdle
           ? read.onIdle(
             ownedBackground > 0, at,
@@ -137,7 +139,9 @@ export class MissionIdleHandler {
       const turn = JSON.stringify([key, sessionID, activeRun(owner.mission)?.id, owner.mission.autonomy?.turns])
       const order = observeIdle(turn, observed)
       const finishCheck = owner.mission.autonomy ? order.beginCheck() : undefined
-      let adopted = false, replaying = false
+      let adopted = false, replaying = false, verifiedBusy: number | undefined
+      const idleOwner = owner.mission.autonomy ? deliveryOwner(owner.mission) : undefined
+      if (idleOwner) preserveInherited(idleOwner, prior?.opening?.owner?.inherited)
       const settle = async (
         opening: boolean | { busyAt: number } | "recorded" | "unavailable" | undefined,
         verifiedStart?: number, replay?: { wait?: number; allowCleared?: boolean },
@@ -159,9 +163,20 @@ export class MissionIdleHandler {
           if (verifiedStart !== undefined) {
             if (!this.host.native.matchesOpeningCompletion(owner.mission, mission, verifiedStart, {
               owned, wait: replay?.wait, allowCleared: replay?.allowCleared,
+              pausedWait: idle.pausedWait, owner: idle.owner,
             })) return
             if (order.later().length) return "deferred"
             order.accept()
+          } else if (prior?.opening && !mission.pendingInstruction) {
+            const busyAt = verifiedBusy ?? (typeof opening === "object" ? opening.busyAt : undefined)
+            if (busyAt === undefined || at < busyAt) return
+            if (!owner.mission.pendingInstruction && mission.autonomy.since !== owner.mission.autonomy.since) return
+            const clearedByConfirm = prior.opening.wait !== undefined && mission.autonomy.backgroundAt === undefined
+              && prior.target?.pausedWait === undefined
+            if (!this.host.native.matchesOpeningCompletion(prior.opening.doc, mission, busyAt, {
+              owned, wait: prior.opening.wait, allowCleared: clearedByConfirm,
+              pausedWait: prior.target?.pausedWait, owner: prior.opening.owner,
+            })) return
           } else if (mission.autonomy.since !== owner.mission.autonomy.since) return
           // A hook can observe admission before the lifecycle lock is released.
           const start = this.host.native.openingStart(mission)
@@ -197,7 +212,7 @@ export class MissionIdleHandler {
         })
       }
       const idle: OpeningIdle = {
-        at, observed, owned,
+        at, observed, owned, owner: idleOwner, pausedWait: prior?.target?.pausedWait,
         adopt: () => {
           if (adopted) return
           adopted = true
@@ -210,7 +225,7 @@ export class MissionIdleHandler {
           order.release()
         },
         record: async pausedWait => {
-          const current = await this.host.autonomy.recordOpeningBackground(owner.mission, owned, pausedWait)
+          const current = await this.host.autonomy.recordOpeningBackground(owner.mission, owned, pausedWait, idle.owner)
           // Confirmation can beat the owner scan as well as the session read.
           if (current && !current.pendingInstruction) void idle.replay(current, false).catch(() => undefined)
           return !current
@@ -225,14 +240,30 @@ export class MissionIdleHandler {
             { owned, wait, finishCheck: valid => finishCheck?.(valid) },
           )
         },
-        takeOver: () => {
-          if (!this.host.isAborted()) {
-            void this.handleSessionIdle(sessionID, backgroundCount, ownedBackground, accounting).catch(() => undefined)
-          }
+        takeOver: pausedWait => {
+          if (!order.current()) return true
+          if (this.host.isAborted()) return false
+          const wait = pausedWait ?? idle.pausedWait
+          const target: IdleTarget | undefined = owner.mission.autonomy ? {
+            missionID: owner.mission.id, sessionID, runID: activeRun(owner.mission)?.id,
+            turns: owner.mission.autonomy.turns, since: owner.mission.autonomy.since,
+            messageID: owner.mission.pendingInstruction?.messageID,
+            pausedWait: wait,
+          } : undefined
+          const opening = owner.mission.pendingInstruction
+            ? { doc: owner.mission, wait: wait ?? owner.mission.autonomy?.backgroundAt, owner: idle.owner }
+            : undefined
+          order.retain()
+          void this.handleSessionIdle(sessionID, backgroundCount, ownedBackground, accounting, {
+            observed, at, target, opening,
+          }).catch(() => undefined).finally(order.release)
+          return true
         },
       }
       try {
-        const opening = owner.mission.autonomy && await this.host.native.acceptsOpeningSignal(owner.mission, undefined, idle)
+        const opening = owner.mission.autonomy && await this.host.native.acceptsOpeningSignal(
+          owner.mission, undefined, idle, false, busyAt => { verifiedBusy = busyAt },
+        )
         if (!adopted && !replaying) finishCheck?.(opening !== false && opening !== undefined)
         if (opening === false) return
         if (opening === "confirm" || (opening === "recorded" && !order.current())) {
@@ -248,7 +279,7 @@ export class MissionIdleHandler {
           const resume = pendingResume(projectToken, owner.mission.id)
           if (resume && owner.mission.status === "running") {
             if (owner.mission.pendingInstruction) {
-              if (opening === true) await this.host.autonomy.recordOpeningBackground(owner.mission, owned)
+              if (opening === true) await this.host.autonomy.recordOpeningBackground(owner.mission, owned, undefined, idle.owner)
               return
             }
             order.retain()
