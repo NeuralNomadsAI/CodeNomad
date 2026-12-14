@@ -144,7 +144,10 @@ pub async fn resolve(directory: &str) -> Result<String> {
         GitRead::NotRepository => return local(dir),
         GitRead::Failed => return Err(unreadable()),
     };
-    if !Path::new(&common).is_absolute() || common.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f) {
+    if !Path::new(&common).is_absolute()
+        || common.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f)
+        || !crate::fs_util::paths::admits_for(Path::new(""), dir, &common)
+    {
         return Err(fail(Code::Unreadable, "Invalid memory repository path"));
     }
     let common_path = Path::new(&common);

@@ -323,24 +323,33 @@ pub fn admits_for_any(scope: &Path, anchors: &[&Path], candidate: &str) -> bool 
     false
 }
 
+/// Post-canonicalization confinement check: verifies `real` stays within `scope` (requiring
+/// [`under(scope, real)`] when `scope` is non-empty, or [`workspace_absolute`] when `scope` is
+/// empty) and, on Windows, shares `anchor`'s `(server, share)` whenever `real` is a UNC path.
+pub fn admits_canonical(scope: &Path, anchor: &Path, real: &Path) -> bool {
+    let Some(real_str) = real.to_str() else { return false };
+    let in_scope = if scope.as_os_str().is_empty() { workspace_absolute(real_str) } else { under(scope, real) };
+    if !in_scope {
+        return false;
+    }
+    #[cfg(windows)]
+    if unc_share_absolute(real_str) && !same_unc_share(anchor, real) {
+        return false;
+    }
+    #[cfg(not(windows))]
+    let _ = anchor;
+    true
+}
+
 /// Canonicalizes `path` only after verifying [`admits_scoped_for(scope, anchor, path)`], then
-/// confirms the resolved target stays within `scope` (and, if UNC, on `anchor`'s share).
+/// confirms the resolved target satisfies [`admits_canonical(scope, anchor, &real)`].
 pub fn canonical_for(scope: &Path, anchor: &Path, path: impl AsRef<Path>) -> Option<PathBuf> {
     let path = path.as_ref();
     if !admits_scoped_for(scope, anchor, path.to_str()?) {
         return None;
     }
     let real = canonicalize(path).ok()?;
-    let real_str = real.to_str()?;
-    let in_scope = if scope.as_os_str().is_empty() { workspace_absolute(real_str) } else { under(scope, &real) };
-    if !in_scope {
-        return None;
-    }
-    #[cfg(windows)]
-    if unc_share_absolute(real_str) && !same_unc_share(anchor, &real) {
-        return None;
-    }
-    Some(real)
+    admits_canonical(scope, anchor, &real).then_some(real)
 }
 
 /// The physical path of a lexically admitted `path`; `None` without any
@@ -605,6 +614,10 @@ mod tests {
         assert!(!admits_for(unc_root, unc_root, unc_sibling));
         assert!(admits_scoped_for(unc_root, unc_root, r"Q:\project\sub"));
         assert!(!admits_scoped_for(local_root, local_root, r"D:\other"));
+        assert!(!admits_canonical(unc_root, unc_root, Path::new(r"C:\outside\dir")));
+        assert!(admits_canonical(unc_root, unc_root, Path::new(unc_sub)));
+        assert!(!admits_canonical(unc_root, unc_root, Path::new(unc_sibling)));
+        assert!(!admits_canonical(anywhere, local_root, Path::new(unc_sub)));
 
         // `resolve_workspace_dir` rejects out-of-scope UNC shares before any I/O.
         assert_eq!(resolve_workspace_dir(local_root, unc_other_host), None);

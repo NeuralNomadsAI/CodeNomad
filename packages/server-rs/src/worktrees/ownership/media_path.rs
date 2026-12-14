@@ -50,7 +50,27 @@ fn resolve_media_step(
     use std::path::Component;
     match component {
         Component::Prefix(prefix) => cur.push(prefix.as_os_str()),
-        Component::RootDir => cur.push(component.as_os_str()),
+        Component::RootDir => {
+            cur.push(component.as_os_str());
+            #[cfg(windows)]
+            if scope_comps.is_empty()
+                && matches!(
+                    cur.components().next(),
+                    Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))
+                )
+            {
+                match paths::canonicalize(&*cur) {
+                    Ok(real) => {
+                        if reject_network_path_against(anchor, &real.to_string_lossy(), &real).is_err() {
+                            return Ok(None);
+                        }
+                        *cur = real;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                    Err(_) => return Err(()),
+                }
+            }
+        }
         Component::CurDir => {}
         Component::Normal(seg) => {
             #[cfg(windows)]
@@ -280,7 +300,9 @@ pub(crate) fn resolve_media_path_checked(
                     }
                 }
                 effective_raw = std::borrow::Cow::Owned(rebased);
-            } else if scope_is_unc {
+            } else if scope_is_unc
+                || real_drive.as_ref().and_then(|r| r.to_str()).is_some_and(paths::unc_share_absolute)
+            {
                 return Ok(None);
             } else {
                 effective_raw = std::borrow::Cow::Borrowed(Path::new(raw));

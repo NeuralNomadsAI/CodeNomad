@@ -615,9 +615,7 @@ async fn resolve_checked_in(
         }
         Err(_) => None,
     };
-    if target.as_ref().is_some_and(|path| {
-        !path.to_str().is_some_and(|s| crate::fs_util::paths::admits_scoped_for(&app.scope, root, s))
-    }) {
+    if target.as_ref().is_some_and(|path| !crate::fs_util::paths::admits_canonical(&app.scope, root, path)) {
         return Ok(None);
     }
     if target.as_deref() == Some(root.as_path()) {
@@ -639,7 +637,7 @@ async fn resolve_checked_in(
         }
     }
     let resolved = resolve_directory(directory).ok_or(())?;
-    if !resolved.to_str().is_some_and(|s| crate::fs_util::paths::admits_scoped_for(&app.scope, root, s)) {
+    if !crate::fs_util::paths::admits_canonical(&app.scope, root, &resolved) {
         return Ok(None);
     }
     use super::inventory::{HttpSnapshot, ReadMode, http_read};

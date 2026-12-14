@@ -224,8 +224,7 @@ pub(super) fn physical(scope: &Path, anchor: &Path, s: &str) -> Option<PathBuf> 
     }
     let path = crate::bench::checked_fixture_path(Path::new(s)).ok()?;
     let real = crate::fs_util::paths::canonicalize(path).ok().filter(|p| p.is_dir())?;
-    let real_str = real.to_str()?;
-    crate::fs_util::paths::admits_scoped_for(scope, anchor, real_str).then_some(real)
+    crate::fs_util::paths::admits_canonical(scope, anchor, &real).then_some(real)
 }
 /// Like [`physical`], normalizing Git for Windows forward-slash UNC output (`//server/share/…`).
 pub(super) fn physical_git(scope: &Path, anchor: &Path, s: &str) -> Option<PathBuf> {

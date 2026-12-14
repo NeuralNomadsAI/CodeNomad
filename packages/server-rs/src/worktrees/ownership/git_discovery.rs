@@ -330,7 +330,8 @@ fn strict_discover_common_directory(dir: &Path) -> Result<Option<PathBuf>, ()> {
     let entry_meta = std::fs::symlink_metadata(&entry).map_err(|_| ())?;
     if entry_meta.file_type().is_symlink() {
         let link_target = std::fs::read_link(&entry).map_err(|_| ())?;
-        reject_network_path_against(Some(&root), &link_target.to_string_lossy(), &link_target)?;
+        let simplified = crate::fs_util::paths::simplify(&link_target);
+        reject_network_path_against(Some(&root), &simplified.to_string_lossy(), &simplified)?;
     }
     let git_dir = if std::fs::metadata(&entry).map_err(|_| ())?.is_dir() {
         entry
