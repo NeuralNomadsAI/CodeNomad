@@ -145,6 +145,14 @@ impl Reader {
     }
 
     pub(crate) fn keep_search_position(s: &mut State) {
+        if !s
+            .transcript_display
+            .search_highlight
+            .as_ref()
+            .is_some_and(|hit| s.transcript_display.timeline.resuming_search(hit.id))
+        {
+            return;
+        }
         let reading = s.transcript_display.reading();
         let top = s.tool_diff_preferences.history_bounds.get()[1];
         if let Some(reader) = &mut s.reader

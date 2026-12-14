@@ -74,10 +74,17 @@ pub(crate) fn oldest(s: &mut State, tx: &mut Tx) -> bool {
             cancel_page(s);
         }
         crate::timeline::cancel_jump(s);
+        let at_top = s.transcript_display.reading().at_top_settled();
         s.transcript_display.reading_mut().go_to_top();
         if s.reader.as_ref().is_some_and(Reader::defers_scroll) {
             // The local First action owns the next measured position, just like a wheel gesture.
-            s.transcript_display.reading().note_pending_manual_scroll();
+            // If the viewport is already settled at 0.0, scroll_to_instant emits no offset update.
+            let reading = s.transcript_display.reading();
+            if at_top {
+                reading.bump_manual_scroll();
+            } else {
+                reading.note_pending_manual_scroll();
+            }
         }
         tx.instant();
         tx.scroll_to_instant("history", 0.0, 0.0);

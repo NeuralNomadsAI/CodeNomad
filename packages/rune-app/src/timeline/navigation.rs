@@ -84,6 +84,7 @@ impl Navigation {
 }
 
 pub(crate) fn cancel_jump(s: &mut State) {
+    reader::Reader::keep_search_position(s);
     s.transcript_display.reading_mut().cancel_user_lookup();
     if let Some(hit) = &mut s.transcript_display.search_highlight {
         hit.restore_pending = false;
@@ -113,11 +114,7 @@ pub(crate) fn input_precedes_admission(s: &State, tx: &mut Tx) -> bool {
 
 pub(super) fn cancel_search(s: &mut State) {
     // The match may have finished centering since the filter request was issued.
-    if let Some(hit) = &s.transcript_display.search_highlight
-        && s.transcript_display.timeline.resuming_search(hit.id)
-    {
-        reader::Reader::keep_search_position(s);
-    }
+    reader::Reader::keep_search_position(s);
     let jump = &mut owner(s).jump;
     jump.resume_hit = None;
     if matches!(
