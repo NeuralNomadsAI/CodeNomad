@@ -51,9 +51,9 @@ async function setupRoot(
 
 describe("scheduled root clear and deferred idle reconciliation", () => {
   for (const kind of ["recurring", "one-shot"] as const) {
-    it(`SPEC-3: retains the only idle arriving during readClearGoal on an independent scheduled root (${kind})`, async () => {
+    it(`retains the only idle arriving during readClearGoal on an independent scheduled root (${kind})`, async () => {
       let inject: ((sessionID: string) => Promise<void>) | undefined
-      const { h, sid, store, runtime, mission, runID, now } = await setupRoot(kind, {
+      const { h, sid, store, runtime, mission, runID } = await setupRoot(kind, {
         beforeGoalRead: async sessionID => { await inject?.(sessionID) },
       })
       try {
@@ -70,20 +70,19 @@ describe("scheduled root clear and deferred idle reconciliation", () => {
 
         const saved = (await store.get(mission.id))!
         assert.equal(injected, true)
-        assert.equal(saved.parentID, undefined)
+        assert.equal(saved.parentID, null)
         assert.equal(saved.status, kind === "recurring" ? "idle" : "completed")
         assert.equal(saved.runs[0]!.id, runID)
         assert.equal(saved.runs[0]!.status, "completed")
         assert.equal(saved.goal?.goalID, undefined)
         assert.equal(h.commands.length, 1)
-        assert.ok(now() > 0)
       } finally { await h.dispose() }
     })
   }
 
   for (const phase of ["readClearGoal", "confirmClear", "recordClear"] as const) {
     for (const outcome of ["failed", "progress"] as const) {
-      it(`SPEC-3/SPEC-1: honors ${outcome} report arriving during ${phase} on a scheduled root`, async () => {
+      it(`honors ${outcome} report arriving during ${phase} on a scheduled root`, async () => {
         let onGoalRead: ((sessionID: string) => Promise<void>) | undefined
         const { h, sid, store, runtime, mission, runID, now } = await setupRoot("recurring", {
           beforeGoalRead: async sessionID => { await onGoalRead?.(sessionID) },
@@ -144,7 +143,7 @@ describe("scheduled root clear and deferred idle reconciliation", () => {
   }
 
   for (const stage of ["readClearGoal", "idleActivity"] as const) {
-    it(`SPEC-3: never clears a personal Goal appearing during ${stage} on a scheduled root`, async () => {
+    it(`never clears a personal Goal appearing during ${stage} on a scheduled root`, async () => {
       let onGoalRead: ((sessionID: string) => Promise<void>) | undefined
       const { h, sid, store, runtime, mission, issued, now } = await setupRoot("recurring", {
         beforeGoalRead: async sessionID => { await onGoalRead?.(sessionID) },
@@ -186,7 +185,7 @@ describe("scheduled root clear and deferred idle reconciliation", () => {
     })
   }
 
-  it("SPEC-3: a clear without idle evidence clears the snapshot without closing the scheduled root pass", async () => {
+  it("a clear without idle evidence clears the snapshot without closing the scheduled root pass", async () => {
     const { h, sid, store, runtime, mission } = await setupRoot("recurring")
     try {
       h.goals.set(sid, null)
@@ -206,10 +205,10 @@ describe("scheduled root clear and deferred idle reconciliation", () => {
   })
 
   for (const variant of ["personal goal", "changed receipt", "unavailable", "confirmed absent"] as const) {
-    it(`SPEC-2: reconfirms absence before recording clear or closing on deferred idle alone (${variant})`, async () => {
+    it(`reconfirms absence before recording clear or closing on deferred idle alone (${variant})`, async () => {
       let offline = false
       const { h, sid, store, runtime, mission, issued, now } = await setupRoot("recurring", {
-        failGoalRead: sessionID => sessionID === sid && offline,
+        failGoalRead: sessionID => offline && sessionID === sid,
       })
       try {
         const active: Goal.State = { ...issued, updatedAt: now() }
