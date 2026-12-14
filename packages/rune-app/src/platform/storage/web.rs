@@ -436,9 +436,7 @@ impl Store {
         let generation = self.staged.admit();
         let store = self.clone();
         async move {
-            let Some(generation) = generation else {
-                return Ok(false);
-            };
+            let generation = generation.ok_or("snapshot store unavailable")?;
             if !store.staged.allows(generation) || store.staged.payload.borrow().0 != bytes {
                 return Ok(false);
             }
@@ -473,9 +471,11 @@ impl Store {
         }
     }
 
-    pub fn stage(&self, bytes: &[u8], records: &[(Backend, String)], retain_records: bool) {
+    pub fn retain_records(&self, retain: bool) {
+        self.staged.retain_records.set(retain);
+    }
+    pub fn stage(&self, bytes: &[u8], records: &[(Backend, String)]) {
         let mut payload = self.staged.payload.borrow_mut();
-        self.staged.retain_records.set(retain_records);
         payload.1 = records.to_vec();
         if bytes.is_empty() {
             payload.0.clear();

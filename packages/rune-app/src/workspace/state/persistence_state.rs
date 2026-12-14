@@ -136,6 +136,8 @@ impl Ui {
         #[cfg(target_arch = "wasm32")]
         if let Some(store) = &self.persistence.store {
             store.watch_openings(self.openings.clone());
+            // In-memory-only drafts can change without altering the serialized revision.
+            store.retain_records(self.persistence.partial || self.has_unsaved_large_drafts());
         }
         let stashed_key = stashed.map(|s| (s.tab_key.as_str(), s.project.id.as_str()));
         let same_stashed = self
@@ -173,7 +175,7 @@ impl Ui {
                 records.push((stashed.backend.clone(), stashed.project.id.clone()));
             }
             if self.persistence.suppresses_snapshot(self.revision) {
-                store.stage(&[], &records, self.has_unsaved_large_drafts());
+                store.stage(&[], &records);
                 self.staged_revision = Some(self.revision);
                 self.staged_stashed = stashed.map(|s| (s.tab_key.clone(), s.project.id.clone()));
                 return;
@@ -184,16 +186,14 @@ impl Ui {
                     bytes
                 }
                 Err(_) => {
-                    store.stage(&[], &[], true);
+                    store.stage(&[], &[]);
+                    store.retain_records(true);
                     self.persistence.write_error = true;
                     return;
                 }
             };
-            store.stage(
-                &bytes,
-                &records,
-                self.persistence.partial || self.has_unsaved_large_drafts(),
-            );
+            store.stage(&bytes, &records);
+            store.retain_records(self.persistence.partial || self.has_unsaved_large_drafts());
             self.staged_revision = Some(self.revision);
             self.staged_stashed = stashed.map(|s| (s.tab_key.clone(), s.project.id.clone()));
         }

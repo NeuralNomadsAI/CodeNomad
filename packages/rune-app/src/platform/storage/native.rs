@@ -1375,9 +1375,7 @@ impl Store {
         let staged_seq = self.staged_seq.clone();
         let gate = self.gate.clone();
         async move {
-            let Some(generation) = generation else {
-                return Ok(false);
-            };
+            let generation = generation.ok_or("snapshot store unavailable")?;
             tokio::task::spawn_blocking(move || {
                 let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
                 if !gate
@@ -1549,7 +1547,7 @@ mod tests {
             assert_eq!(store.load_outlines().await.unwrap(), None);
             assert_eq!(store.load_file_drafts().await.unwrap(), None);
             store.stage(b"blocked", &[]);
-            store.save(b"blocked".to_vec()).await.unwrap();
+            assert!(store.save(b"blocked".to_vec()).await.is_err());
             assert_eq!(store.load().await.unwrap(), None);
 
             let enabled = store
