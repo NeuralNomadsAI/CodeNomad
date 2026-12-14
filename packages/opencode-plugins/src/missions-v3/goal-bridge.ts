@@ -22,7 +22,7 @@ type ApplyExecution = (
   sessionID: string,
   execution: MissionExecutionV3 | undefined,
   retryRead?: boolean,
-) => Promise<"applied" | "unchanged" | "unavailable">
+) => Promise<void | "unavailable">
 
 const createGoalRpc = (ctx: Plugin.Context) => ctx.rpc(Goal.Definition)
 

@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises"
 import { isDeepStrictEqual } from "node:util"
 import type { Plugin } from "@opencode/plugin/effect"
 import { Automation } from "@opencode/schema/automation"
@@ -6,7 +7,7 @@ import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { DateTime, Effect, Predicate, Scheduler } from "effect"
 import { activeRun, canSettleOpening, deliveryOwner, newPass, pendingText, renewedBackgroundAt, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
-import { MissionGoalBridge, goalSnapshot, issuedGoal, openingBinding, type ArmGoalResult } from "./goal-bridge"
+import { MissionGoalBridge, issuedGoal, matchesOpening, type ArmGoalResult } from "./goal-bridge"
 import { OpeningBrief } from "./opening-brief"
 import { takeRegistrationDeadlines, type Withdrawals } from "./registration-batches"
 import {
@@ -14,7 +15,7 @@ import {
 } from "./runtime-format"
 import { hubSlot } from "./runtime-hub"
 import {
-  childInterrupts, deferForTree, idleReads, nextObservation, pendingPrompts,
+  childInterrupts, deferForTree, idleReads, markGoalControl, nextObservation, pendingPrompts,
   openingReadKey, openingReads, releaseOpeningRead, withMissionLifecycleLock,
   type OpeningIdle, type OpeningRead, type TreeReplay,
 } from "./runtime-locks"
