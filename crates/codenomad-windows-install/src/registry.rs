@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use windows::UI::Notifications::ToastNotificationManager;
 use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::core::HSTRING;
-use windows_registry::CURRENT_USER;
+use windows_registry::{CURRENT_USER, Value};
 
 use crate::{EXE, PUBLISHER, Product};
 
@@ -26,6 +26,34 @@ pub fn write_entry(p: &Product, root: &Path, size_kb: u32) -> Result<(), String>
     let key = CURRENT_USER
         .create(entry_key(p))
         .map_err(|e| format!("uninstall entry: {e}"))?;
+    write_entry_to(
+        p,
+        root,
+        size_kb,
+        |name| match key.get_value(name) {
+            Ok(value) => Ok(Some(value)),
+            Err(e) if e.code() == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND.to_hresult() => {
+                Ok(None)
+            }
+            Err(e) => Err(e.to_string()),
+        },
+        |name, value| {
+            match value {
+                Some(value) => key.set_value(name, value),
+                None => key.remove_value(name),
+            }
+            .map_err(|e| e.to_string())
+        },
+    )
+}
+
+fn write_entry_to(
+    p: &Product,
+    root: &Path,
+    size_kb: u32,
+    read: impl Fn(&str) -> Result<Option<Value>, String>,
+    mut write: impl FnMut(&str, Option<&Value>) -> Result<(), String>,
+) -> Result<(), String> {
     let exe = root.join(EXE);
     let exe = exe.to_string_lossy();
     let strings = [
@@ -40,13 +68,26 @@ pub fn write_entry(p: &Product, root: &Path, size_kb: u32) -> Result<(), String>
             format!("\"{exe}\" --uninstall --quiet"),
         ),
     ];
-    for (name, value) in strings {
-        key.set_string(name, value)
-            .map_err(|e| format!("uninstall entry {name}: {e}"))?;
-    }
-    for (name, value) in [("NoModify", 1), ("NoRepair", 1), ("EstimatedSize", size_kb)] {
-        key.set_u32(name, value)
-            .map_err(|e| format!("uninstall entry {name}: {e}"))?;
+    let numbers = [("NoModify", 1), ("NoRepair", 1), ("EstimatedSize", size_kb)];
+    let values = strings
+        .into_iter()
+        .map(|(name, s)| (name, Value::from(s.as_str())))
+        .chain(numbers.into_iter().map(|(name, n)| (name, Value::from(n))));
+    // Keep the original value and type, including absence, for each successful write.
+    let mut saved = Vec::new();
+    for (name, value) in values {
+        match read(name).and_then(|before| write(name, Some(&value)).map(|()| before)) {
+            Ok(before) => saved.push((name, before)),
+            Err(e) => {
+                let mut why = format!("uninstall entry {name}: {e}");
+                for (field, before) in saved.into_iter().rev() {
+                    if let Err(e) = write(field, before.as_ref()) {
+                        why.push_str(&format!("; couldn't restore uninstall entry {field}: {e}"));
+                    }
+                }
+                return Err(why);
+            }
+        }
     }
     Ok(())
 }
@@ -106,4 +147,40 @@ fn keep_windows_runtime() {
     static KEPT: std::sync::Once = std::sync::Once::new();
     // SAFETY: no preconditions; the cookie is deliberately never released.
     KEPT.call_once(|| _ = unsafe { CoIncrementMTAUsage() });
+}
+
+#[test]
+fn failed_entry_write_restores_types_and_removes_new_values() {
+    use std::{cell::RefCell, collections::BTreeMap};
+
+    let before = BTreeMap::from([
+        ("DisplayVersion".to_owned(), Value::from("old")),
+        ("InstallLocation".to_owned(), Value::from([1u8, 2, 3])),
+        ("NoModify".to_owned(), Value::from(7u32)),
+    ]);
+    let fields = RefCell::new(before.clone());
+    let result = write_entry_to(
+        &Product::release("new"),
+        Path::new("app"),
+        123,
+        |name| Ok(fields.borrow().get(name).cloned()),
+        |name, value| {
+            let mut fields = fields.borrow_mut();
+            if name == "EstimatedSize" {
+                assert_eq!(fields["DisplayVersion"], Value::from("new"));
+                assert_eq!(fields["InstallLocation"], Value::from("app"));
+                assert_eq!(fields["NoModify"], Value::from(1u32));
+                assert_eq!(fields["NoRepair"], Value::from(1u32));
+                return Err("full".into());
+            }
+            if let Some(value) = value {
+                fields.insert(name.to_owned(), value.clone());
+            } else {
+                fields.remove(name);
+            }
+            Ok(())
+        },
+    );
+    assert_eq!(result.unwrap_err(), "uninstall entry EstimatedSize: full");
+    assert_eq!(fields.into_inner(), before);
 }

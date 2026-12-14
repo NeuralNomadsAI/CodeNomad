@@ -1,14 +1,31 @@
 use super::*;
+use std::time::{Duration, Instant};
 use webkit2gtk::{
-    UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime,
-    WindowPropertiesExt,
+    UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript,
+    UserScriptInjectionTime, WindowPropertiesExt,
 };
 
-pub(super) fn install_feature_fallback(view: &WebView) {
+#[derive(Default)]
+pub(super) struct Pump {
+    windows: Cell<usize>,
+    last_close: Cell<Option<Instant>>,
+}
+
+impl Pump {
+    pub(super) fn active(&self) -> bool {
+        // The opener's postMessage and window.closed updates can arrive after GTK destroy.
+        self.windows.get() > 0
+            || self
+                .last_close
+                .get()
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(200))
+    }
+}
+
+pub(super) fn install_feature_fallback(view: &WebView, manager: &UserContentManager) {
     if view
         .window_properties()
         .is_some_and(|p| !p.has_property("is-popup", None))
-        && let Some(manager) = view.user_content_manager()
     {
         manager.add_script(&UserScript::new(
             include_str!("../webkit-popup.js"),
@@ -27,6 +44,7 @@ pub(super) fn create(
     origin: Option<String>,
 ) -> Option<gtk::Widget> {
     let owner = opener.toplevel()?.downcast::<gtk::Window>().ok()?;
+    let pump = parent.try_borrow().ok()?.popup_pump.clone();
     let child = WebView::builder()
         .related_view(opener)
         .user_content_manager(&opener.user_content_manager()?)
@@ -38,6 +56,8 @@ pub(super) fn create(
         disposed: false,
         allow_next_offline_load: false,
         load_failed: false,
+        history_flags: (false, false),
+        popup_pump: pump.clone(),
         allowed_sidecar_scope: None,
         current_origin: origin,
         pending_initial_url: None,
@@ -52,7 +72,11 @@ pub(super) fn create(
     window.set_transient_for(Some(&owner));
     window.set_destroy_with_parent(true);
     window.add(&child);
+    // Include the interval between `create` and `ready-to-show`, even for a tab candidate.
+    pump.windows.set(pump.windows.get() + 1);
     window.connect_destroy(move |_| {
+        pump.windows.set(pump.windows.get() - 1);
+        pump.last_close.set(Some(Instant::now()));
         if let Ok(mut state) = state.try_borrow_mut() {
             state.disposed = true;
         }

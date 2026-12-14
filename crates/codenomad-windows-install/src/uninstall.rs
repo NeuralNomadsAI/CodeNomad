@@ -44,7 +44,13 @@ pub fn run_if_asked(p: &Product) {
         if !quiet && !ask(p, MB_YESNO | MB_ICONQUESTION, &question(p, &root)) {
             return Ok(2);
         }
-        remove(p, &root).map(|()| 0)
+        if !crate::close_running(&root, CLOSE_GRACE) {
+            return Err("a running copy did not close".into());
+        }
+        remove(&root, || {
+            crate::unregister(p, &root);
+        })
+        .map(|()| 0)
     });
     let code = outcome.unwrap_or_else(|why| {
         if !quiet {
@@ -76,35 +82,10 @@ fn check(p: &Product, root: &Path) -> Result<(), String> {
     root::check_installed(root).map_err(|why| format!("its folder cannot be removed ({why})"))
 }
 
-fn remove(p: &Product, root: &Path) -> Result<(), String> {
-    if !crate::close_running(root, CLOSE_GRACE) {
-        return Err("a running copy did not close".into());
-    }
-    crate::unregister(p, root);
-    for left in setup_folders(root) {
-        crate::remove_dir(&left);
-    }
+pub(crate) fn remove(root: &Path, unregister: impl FnOnce()) -> Result<(), String> {
+    unregister();
+    // Only the setup that created a staging directory or backup can identify it.
     remove_after_exit(root).map_err(|e| format!("the files could not be removed ({e})"))
-}
-
-/// The setup's folders beside the install (`.<name>.setup-*`, `.<name>.old-*`), which an
-/// interrupted install leaves, and no other sibling.
-fn setup_folders(root: &Path) -> Vec<PathBuf> {
-    let (Some(name), Some(parent)) = (root.file_name(), root.parent()) else {
-        return Vec::new();
-    };
-    let prefix = format!(".{}.", name.to_string_lossy());
-    let ours = |file: &str| {
-        file.strip_prefix(&prefix)
-            .is_some_and(|rest| rest.starts_with("setup-") || rest.starts_with("old-"))
-    };
-    std::fs::read_dir(parent)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| ours(&e.file_name().to_string_lossy()) && !root::is_link(&e.path()))
-        .map(|e| e.path())
-        .collect()
 }
 
 /// Starts a command that deletes `root` once nothing holds it, trying for a minute and stopping
@@ -114,7 +95,7 @@ fn setup_folders(root: &Path) -> Vec<PathBuf> {
 ///
 /// `CREATE_NO_WINDOW` alone: with `DETACHED_PROCESS` Windows ignores it, and each `ping` the
 /// command starts would open a console window of its own.
-pub(crate) fn remove_after_exit(root: &Path) -> std::io::Result<()> {
+fn remove_after_exit(root: &Path) -> std::io::Result<()> {
     let system = std::env::var_os("SystemRoot")
         .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
         .join("System32");

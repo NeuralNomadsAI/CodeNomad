@@ -1,5 +1,6 @@
+use crate::markdown_math::DisplayScan;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
-use std::{borrow::Cow, cell::RefCell, mem::size_of, ops::Range};
+use std::{borrow::Cow, cell::RefCell, mem::size_of};
 
 pub(super) const MAX_PREFIX_ENTRIES: usize = 16;
 pub(super) const MAX_PREFIX_ENTRY_BYTES: usize = 128 * 1024;
@@ -246,50 +247,23 @@ fn tail_compatible(tail: &str, ends_with_list: bool, ends_with_indented_code: bo
     true
 }
 
-fn has_open_standalone_math(prefix: &str, code_ranges: &[Range<usize>]) -> bool {
-    if !prefix.contains("$$") && !prefix.contains("\\[") {
-        return false;
-    }
-    let mut opener: Option<&'static str> = None;
-    let mut offset = 0usize;
-    for line in prefix.split_inclusive('\n') {
-        let start = offset;
-        offset += line.len();
-        let candidate = code_ranges.partition_point(|r| r.end <= start);
-        if code_ranges.get(candidate).is_some_and(|r| r.start < offset) {
-            opener = None;
-            continue;
-        }
-        let delimiter = line.trim();
-        if let Some(closer) = opener {
-            if delimiter == closer {
-                opener = None;
-            }
-        } else if matches!(line.trim_end(), "$$" | "\\[") {
-            opener = Some(if delimiter == "$$" { "$$" } else { "\\]" });
-        }
-    }
-    opener.is_some()
-}
-
 fn find_commit_boundary(chunk: &str) -> Option<CommitSplit> {
     if !has_blank_line(chunk) {
         return None;
     }
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
-    let track_math_code = chunk.contains("$$") || chunk.contains("\\[");
-    let mut code_ranges = Vec::new();
+    let mut display = (chunk.contains("$$") || chunk.contains("\\[")).then(DisplayScan::default);
     let mut blocks = Vec::new();
     let mut depth = 0usize;
     let mut current: Option<(usize, bool, bool)> = None;
 
     for (event, range) in Parser::new_ext(chunk, options).into_offset_iter() {
+        if let Some(scan) = &mut display {
+            scan.observe(&event, &range);
+        }
         match event {
             Event::Start(tag) => {
-                if track_math_code && matches!(tag, Tag::CodeBlock(_)) {
-                    code_ranges.push(range.clone());
-                }
                 if depth == 0 {
                     let is_list = matches!(tag, Tag::List(_));
                     let is_indented_code = matches!(tag, Tag::CodeBlock(CodeBlockKind::Indented));
@@ -326,6 +300,7 @@ fn find_commit_boundary(chunk: &str) -> Option<CommitSplit> {
         return None;
     }
 
+    let pairs = display.map(|scan| scan.pairs(chunk));
     for i in (0..blocks.len() - 1).rev() {
         let next_start = blocks[i + 1].start;
         let split = line_start(chunk, next_start);
@@ -349,7 +324,7 @@ fn find_commit_boundary(chunk: &str) -> Option<CommitSplit> {
         if !tail_compatible(tail, blocks[i].is_list, blocks[i].is_indented_code) {
             continue;
         }
-        if has_open_standalone_math(prefix, &code_ranges) {
+        if pairs.as_ref().is_some_and(|pairs| pairs.crosses(split)) {
             continue;
         }
         return Some(CommitSplit {

@@ -6,6 +6,8 @@ use rune_kit::{MarkdownStyle, code_editor, syntax};
 
 mod details;
 pub mod editor;
+#[cfg(test)]
+mod image_tests;
 pub(crate) mod mermaid_limit;
 mod toolbar;
 pub use details::DetailsState;
@@ -84,20 +86,33 @@ pub fn image<S: 'static>(
     };
     let pixels = rune::el()
         .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+        .instant_changes()
         .role("img")
         .label(path);
     let [out, fit, into, group] = crate::attachment::zoom_labels(locale);
-    rune_kit::image_zoom::Stage::new(lens, natural, pixels)
+    let stage = rune_kit::image_zoom::Stage::new(lens, natural, pixels)
         .grows(
             path.rsplit('.')
                 .next()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("svg")),
         )
-        .labels(into, out, fit, group)
-        .build_auto(zoom, &kit(crate::layout::dark()))
-        // A fresh StageZoom needs its own layout notification even when the
-        // replacement image arrives in a viewport of exactly the same size.
-        .key(format!("file-image-{:?}", image.id()))
+        .labels(into, out, fit, group);
+    let kit = kit(crate::layout::dark());
+    let key = format!("file-image-{:?}", image.id());
+    let [_, top, width, height] = rune::memo::layout(&key).unwrap_or_default();
+    if width <= 0.0 || height <= 0.0 {
+        // Measure the first frame without clamping a returning reader's saved pan to zero.
+        return stage.build_auto(&Default::default(), &kit).key(key);
+    }
+    // Kit clamps pan to the fitted footprint. Fit above the floating controls
+    // so the bottom edge stays reachable even at maximum pan.
+    let available = rune::memo::layout_in(&key, "preview-controls")
+        .map_or(height, |bar| (bar[1] - top).max(0.0));
+    stage
+        .build(zoom, &kit, [width, available])
+        .h_full()
+        .min_w(0.0)
+        .key(key)
 }
 pub fn header(
     title: &str,

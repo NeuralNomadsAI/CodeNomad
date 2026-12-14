@@ -10,7 +10,7 @@
 //!   opening its own window with its own arguments and environment.
 //! - When `focus_existing` is `true`, the owner replies `FOCUS <pid>\n`; the new launch verifies
 //!   `<pid>` matches the pipe server PID, calls `AllowSetForegroundWindow(pid)`, writes `OK\n`,
-//!   and exits only after the owner invokes `on_focus()` and replies `DONE\n`.
+//!   and exits only after the owner dispatches focus to a live window and replies `DONE\n`.
 //! - When the owning window closes or crashes, any surviving window for the same scope acquires
 //!   the mutex (`WAIT_OBJECT_0` / `WAIT_ABANDONED_0`) and takes over serving.
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
@@ -82,6 +82,19 @@ pub enum AttachProbe {
     Ready(AttachTarget),
     Wait,
     None,
+}
+
+#[cfg(any(windows, all(unix, not(target_os = "android"))))]
+fn dispatch_focus(enabled: &AtomicBool, focus: impl FnOnce()) -> bool {
+    use std::sync::atomic::Ordering;
+
+    // Release clears the flag before removing the window. It can win either while
+    // waiting for OK or while the callback is acquiring the window handle.
+    if !enabled.load(Ordering::Acquire) {
+        return false;
+    }
+    focus();
+    enabled.load(Ordering::Acquire)
 }
 
 #[cfg(any(windows, all(unix, not(target_os = "android"))))]

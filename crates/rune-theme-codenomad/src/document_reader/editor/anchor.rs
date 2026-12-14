@@ -193,10 +193,19 @@ impl SourceLayout {
             let trimmed = raw.trim_end_matches('\r');
             if target <= line_end {
                 let byte = trimmed.floor_char_boundary(target - line_start);
-                if self.wrap_width.is_some() {
-                    return Some((0.0, y + self.snapshot(trimmed).y_for_byte(byte)));
+                // Mandatory breaks can start a new visual row even without wrapping.
+                let mut start = 0;
+                if !is_plain_single_row(trimmed, self.wrap_width) {
+                    let row = self.snapshot(trimmed).visual_row_for_byte(byte)?;
+                    y += row.y;
+                    start = row.byte_start;
                 }
-                return Some((rune::text::advance(&trimmed[..byte], self.style), y));
+                let x = if self.wrap_width.is_none() && start < byte {
+                    rune::text::advance(&trimmed[start..byte], self.style)
+                } else {
+                    0.0
+                };
+                return Some((x, y));
             }
             y += self.line_height(trimmed);
             line_start = line_end + 1;
@@ -348,6 +357,22 @@ mod tests {
             SourceLayout::new(false, &text, true, Some(f32::INFINITY)).width_key(),
             0
         );
+    }
+
+    #[test]
+    fn unwrapped_search_follows_unicode_line_separator() {
+        for sep in ['\u{2028}', '\u{2029}'] {
+            let text = format!("long prefix{sep}cible");
+            let layout = SourceLayout::new(false, &text, false, Some(220.0));
+            let offset = text.find("cible").unwrap();
+            let anchor = LineAnchor::new(0, utf16_units(&text[..offset]));
+            let target = layout.restore(&text, anchor).unwrap();
+            assert!(target > layout.padding);
+            assert_eq!(layout.offset_position(&text, offset), Some((0.0, target)));
+            let (x, _) = layout.offset_position("cible", 1).unwrap();
+            assert!(x > 0.0);
+            assert_eq!(layout.offset_position(&text, offset + 1), Some((x, target)));
+        }
     }
 
     #[test]

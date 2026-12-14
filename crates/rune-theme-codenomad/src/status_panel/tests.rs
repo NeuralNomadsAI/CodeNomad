@@ -3,6 +3,162 @@ use crate::{Length, layout, tokens};
 use rune::{Env, Runtime, col};
 
 #[test]
+fn busy_review_freezes_trust() {
+    for busy in [false, true] {
+        let mut rt = Runtime::new(
+            (busy, 0usize),
+            |state, cx| {
+                layout::render(cx, |_| {
+                    extension_review(
+                        "Demo",
+                        "Author",
+                        None,
+                        |_, _| {},
+                        None,
+                        "Permissions",
+                        &[],
+                        "Warning",
+                        "Trust author",
+                        true,
+                        "Install",
+                        "Cancel",
+                        state.0,
+                        |s: &mut (bool, usize), _| s.1 += 1,
+                        |_, _| {},
+                        |_, _| {},
+                    )
+                })
+            },
+            (288.0, 400.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let key = "panel-extension-trust";
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.01);
+        let expected = usize::from(!busy);
+        assert_eq!(rt.state.1, expected, "click, busy={busy}");
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.02);
+        let space: rune::KeyEvent = rune::Key::Text(" ".into()).into();
+        rt.key(space.clone());
+        rt.key_up(space);
+        rt.frame(0.03);
+        assert_eq!(rt.state.1, 2 * expected, "Space, busy={busy}");
+    }
+}
+
+#[test]
+fn grips_identify_the_section_they_move() {
+    let mut rt = Runtime::new(
+        0i8,
+        |_, cx| {
+            layout::render(cx, |_| {
+                status_section_header(
+                    "tokens",
+                    "Jetons",
+                    false,
+                    None,
+                    None,
+                    None,
+                    "Réordonner",
+                    false,
+                    |_, _| {},
+                    |_, _, _| {},
+                    |s: &mut i8, step, _| *s += step,
+                )
+            })
+        },
+        (320.0, 160.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let key = "status-grip-tokens";
+    let grip = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap();
+    let name = grip.label.unwrap();
+    assert!(
+        name.contains("Jetons") && name.contains("Réordonner"),
+        "{name}"
+    );
+    rt.update(|_, tx| tx.focus(key, true));
+    rt.frame(0.01);
+    rt.key(rune::Key::Down.into());
+    rt.frame(0.02);
+    assert_eq!(rt.state, 1);
+}
+
+#[test]
+fn automation_schedule_does_not_cover_touch_actions() {
+    for width in [360.0, crate::shell::PANEL_MIN[1]] {
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    let line = automation_row::<()>(
+                        "a",
+                        "Active",
+                        AutomationBadgeTone::Active,
+                        "Check",
+                        "10:00 AM · 363×",
+                        "Check",
+                        false,
+                        false,
+                        |_, _| {},
+                        Some(("Run", Box::new(|_, _| {}))),
+                        Some((false, "Pause", Box::new(|_, _| {}))),
+                        "Delete",
+                        |_, _| {},
+                    );
+                    status_section_item(
+                        "automations",
+                        rune::el(),
+                        Some(automations_block("Automations", [line])),
+                    )
+                })
+            },
+            (width, 160.0),
+            Env::new(true, 1.0),
+        );
+        rt.set_touch_controls(true);
+        rt.frame(0.0);
+        let title = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref() == Some("Check"))
+            .unwrap()
+            .rect;
+        let [tx, ty, tw, th] = title;
+        let meta = rt.presented("automation-meta-a").unwrap().0;
+        let [x, y, w, h] = meta;
+        assert!(tw > 0.0 && tx + tw <= width && w > 0.0 && x + w <= width);
+        assert!(
+            tx + tw <= x || ty + th <= y,
+            "title={title:?}, meta={meta:?}"
+        );
+        for key in [
+            "automation-run-a",
+            "automation-toggle-a",
+            "automation-delete-a",
+        ] {
+            let action = rt.presented(key).unwrap().0;
+            let [ax, ay, aw, ah] = action;
+            assert!(
+                ax + aw <= width
+                    && (x + w <= ax || y + h <= ay || ay + ah <= y)
+                    && (tx + tw <= ax || ty + th <= ay || ay + ah <= ty),
+                "width={width}, title={title:?}, meta={meta:?}, {key}={action:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn plugin_menu_scrolls_to_actions_when_the_window_is_short() {
     let mut rt = Runtime::new(
         true,

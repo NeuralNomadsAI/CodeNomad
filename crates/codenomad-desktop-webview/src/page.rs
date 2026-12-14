@@ -56,7 +56,10 @@ pub enum PageOp {
     Viewport,
     ReleaseHandles,
     Checkpoint,
-    History,
+    History {
+        /// Retain the origin and both neighbours for this traversal on WebKit.
+        capture: bool,
+    },
     Resolve {
         node: u64,
     },
@@ -141,7 +144,7 @@ impl PageOp {
             | Self::Viewport
             | Self::ReleaseHandles
             | Self::Checkpoint
-            | Self::History
+            | Self::History { .. }
             | Self::Screenshot
             | Self::SetFileChooserIntercept { .. } => Ok(()),
             Self::Resolve { node }
@@ -366,7 +369,7 @@ pub(crate) fn webkit_request_json(
         | PageOp::Keyboard(_)
         | PageOp::InsertText { .. }
         | PageOp::Screenshot
-        | PageOp::History
+        | PageOp::History { .. }
         | PageOp::SetFileChooserIntercept { .. }
         | PageOp::DescribeFileInput { .. }
         | PageOp::SetFileInputFiles { .. }

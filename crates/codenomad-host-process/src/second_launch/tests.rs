@@ -40,6 +40,24 @@ fn no_running_owner_returns_false_immediately() {
 }
 
 #[test]
+fn closing_during_focus_dispatch_keeps_the_new_launch_alive() {
+    let scope = unique_scope("closing");
+    let focus = Arc::new(AtomicBool::new(true));
+    let closing = Arc::clone(&focus);
+    let _owner = LaunchCoordinator::start(&scope, Arc::clone(&focus), move || {
+        // Window release wins the race to the registered handle after the focus offer.
+        closing.store(false, Ordering::Release);
+    })
+    .unwrap();
+    wait_for_owner(&scope);
+    assert_eq!(
+        LaunchCoordinator::try_enter(&scope, true),
+        SecondLaunch::Proceed
+    );
+    assert!(!focus.load(Ordering::Acquire));
+}
+
+#[test]
 fn coordinator_respects_live_toggle_and_transfers_ownership_on_close() {
     let scope = unique_scope("handoff");
     let focus_a = Arc::new(AtomicBool::new(false));
@@ -170,6 +188,41 @@ fn second_launch_attaches_to_owner_when_focus_disabled_or_new_window_requested()
     );
 
     drop(owner);
+}
+
+#[test]
+#[cfg(windows)]
+fn busy_renewal_is_transient_but_an_owner_refusal_is_final() {
+    use std::{sync::mpsc, thread};
+
+    let scope = unique_scope("busy");
+    let (entered, active) = mpsc::channel();
+    let (release, proceed) = mpsc::channel();
+    let first = AtomicBool::new(true);
+    let _owner = LaunchCoordinator::start_with_attach_and_renew(
+        &scope,
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(Mutex::new(AttachState::Inactive)),
+        || {},
+        move || {
+            if first.swap(false, Ordering::AcqRel) {
+                entered.send(()).unwrap();
+                proceed.recv_timeout(Duration::from_secs(3)).unwrap();
+                return Some(AttachState::Booting);
+            }
+            None
+        },
+    )
+    .unwrap();
+    wait_for_owner(&scope);
+    let peer = scope.clone();
+    let request = thread::spawn(move || LaunchCoordinator::request_renew(&peer));
+    active.recv_timeout(Duration::from_secs(2)).unwrap();
+    let concurrent = LaunchCoordinator::request_renew(&scope);
+    release.send(()).unwrap();
+    assert_eq!(request.join().unwrap(), AttachProbe::Wait);
+    assert_eq!(concurrent, AttachProbe::Wait);
+    assert_eq!(LaunchCoordinator::request_renew(&scope), AttachProbe::None);
 }
 
 #[test]

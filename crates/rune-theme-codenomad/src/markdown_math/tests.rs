@@ -41,6 +41,59 @@ fn rewrites_inline_and_display_math_cleanly() {
 }
 
 #[test]
+fn nested_fraction_preserves_denominator_grouping() {
+    assert_eq!(rewrite(r"$\frac{1}{2+3}$"), "`1/(2+3)`");
+    assert_eq!(rewrite(r"$\frac{1}{\frac{2}{3}}$"), "`1/(2/3)`");
+    assert_eq!(rewrite(r"$\dfrac{1}{(2/3)}$"), "`1/(2/3)`");
+    assert_eq!(rewrite(r"$\frac{1}{2\cdot3}^2$"), "`(1/(2·3))²`");
+}
+
+#[test]
+fn display_delimiters_inside_code_and_containers_stay_literal() {
+    for prefix in [
+        "$$`$$`\n$$",
+        "$$<code>$$</code>\n$$",
+        "`start\n$$\nend`",
+        "> $$x^2\n> $$",
+        "- $$x^2\n  $$\n\n  tail",
+    ] {
+        let source = format!("{prefix}\n\nTexte\n\n$$\ny^2\n$$");
+        assert_eq!(
+            rewrite(&source),
+            format!("{prefix}\n\nTexte\n\n```math\ny²\n```")
+        );
+    }
+}
+
+#[test]
+fn literal_display_pair_preserves_currency_at_both_edges() {
+    for pair in [
+        "$$$5 `cost`\n$$",
+        "$$5$ `cost`\n$$",
+        "$$\n`cost` $5\n$$",
+        "$$\n`cost` $5$$",
+        "$$\n<code>cost</code> $5$$",
+    ] {
+        assert_eq!(rewrite(pair), pair);
+    }
+}
+
+#[test]
+fn inline_math_only_rewrites_outside_literal_display_pairs() {
+    for middle in ["\n$$\n`cost` $5\n$$\n", "\n\n$$\n`cost` $5$$\n\n"] {
+        assert_eq!(
+            rewrite(&format!("$x^2${middle}$y^2$")),
+            format!("`x²`{middle}`y²`")
+        );
+    }
+    let pair = "$$\n`cost` $a^2$\n$$";
+    assert_eq!(
+        rewrite(&format!("{pair}\n$b^2$\n{pair}")),
+        format!("{pair}\n`b²`\n{pair}")
+    );
+}
+
+#[test]
 fn currency_shell_vars_and_code_stay_untouched() {
     for sample in [
         "Cost is $5 or $10.00 today.",

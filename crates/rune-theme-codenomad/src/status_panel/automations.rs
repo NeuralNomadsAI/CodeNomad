@@ -88,11 +88,14 @@ pub fn automation_row<S: 'static>(
         24.0
     };
     let summary_key = format!("automation-summary-{id}");
+    // Reserve room for the badge and title before fitting the schedule and action strip.
     let summary_btn = row()
         .key(&summary_key)
         .grow(1.0)
-        .min_w(0.0)
+        .shrink()
+        .min_w(160.0)
         .min_h(summary_min_h)
+        .flex_wrap()
         .items_center()
         .gap(t.space(Space::Sm).px())
         .role("button")
@@ -114,13 +117,16 @@ pub fn automation_row<S: 'static>(
                 .truncate()
                 .grow(1.0)
                 .shrink()
-                .min_w(0.0),
+                .min_w(48.0),
         )
         .children((!meta.is_empty()).then(|| {
             text(meta)
                 .key(format!("automation-meta-{id}"))
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted"))
+                .truncate()
+                .shrink()
+                .min_w(0.0)
         }));
     let (heading, details) = tooltip.split_once('\n').unwrap_or((tooltip, ""));
     let summary_btn = overlays::row_hint(
@@ -132,17 +138,12 @@ pub fn automation_row<S: 'static>(
         overlays::HintKind::Summary,
     );
 
-    let mut line = row()
-        .key(format!("automation-row-{id}"))
-        .full_width()
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .py(t.space(Space::Xs).px())
-        .child(summary_btn);
+    let gap = t.space(Space::Xs).px();
+    let mut actions = row().items_center().gap(gap);
 
     if let Some((run_label, on_run)) = run_action {
         let on_run = Rc::new(on_run);
-        line = line.child(
+        actions = actions.child(
             compact_ghost_button(&PLAY, run_label, busy, move |s, tx| on_run(s, tx))
                 .key(format!("automation-run-{id}")),
         );
@@ -151,17 +152,27 @@ pub fn automation_row<S: 'static>(
     if let Some((paused, toggle_label, on_toggle)) = pause_action {
         let glyph = if paused { &PLAY } else { &PAUSE };
         let on_toggle = Rc::new(on_toggle);
-        line = line.child(
+        actions = actions.child(
             compact_ghost_button(glyph, toggle_label, busy, move |s, tx| on_toggle(s, tx))
                 .key(format!("automation-toggle-{id}")),
         );
     }
 
-    line = line.child(
+    actions = actions.child(
         compact_ghost_danger_button(&TRASH_2, delete_label, busy, on_delete)
             .key(format!("automation-delete-{id}")),
     );
 
+    let mut line = row()
+        .key(format!("automation-row-{id}"))
+        .full_width()
+        .flex_wrap()
+        .justify_end()
+        .items_center()
+        .gap(gap)
+        .py(gap)
+        .child(summary_btn)
+        .child(actions);
     if show_divider {
         line = line
             .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))

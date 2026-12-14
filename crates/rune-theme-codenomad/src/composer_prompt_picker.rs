@@ -100,6 +100,7 @@ pub fn picker_row<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let secondary = secondary.filter(|s| !s.trim().is_empty());
+    let badge = badge.filter(|s| !s.trim().is_empty());
     let (glyph, icon_color) = match kind {
         RowKind::Command => (&COMMAND_LINES, t.color("accent-primary")),
         RowKind::Folder => (&FOLDER, t.color("accent-primary")),
@@ -128,7 +129,7 @@ pub fn picker_row<S: 'static>(
                 .min_w(0.0)
                 .a11y_hidden(),
         );
-    if let Some(badge_text) = badge.filter(|s| !s.trim().is_empty()) {
+    if let Some(badge_text) = badge {
         let badge_style = TextStyle::new(
             t.number("font-size-xs").px(),
             t.number("font-weight-medium").px(),
@@ -167,7 +168,12 @@ pub fn picker_row<S: 'static>(
 
     let (bg, hover) = option_row_colors(dark, selected, false, false);
 
-    let row = row();
+    // File and folder labels already include the parent directory.
+    let description = match kind {
+        RowKind::File | RowKind::Folder => secondary.filter(|s| !accessible_label.starts_with(s)),
+        _ => secondary,
+    };
+    let row = super::model_picker::picker_option(accessible_label, badge, description);
     let (row, icon_height, icon_top) = if secondary.is_some() {
         (
             row.min_h(DESCRIBED_ROW_MIN_HEIGHT)
@@ -186,8 +192,6 @@ pub fn picker_row<S: 'static>(
         .min_w(0.0)
         .px(t.space(Space::Md).px())
         .gap(t.space(Space::Sm).px())
-        .role("option")
-        .label(accessible_label)
         .focus_selected(selected)
         .fill(bg)
         .cursor(rune::Cursor::Pointer)
@@ -291,4 +295,32 @@ pub fn popover<S: 'static>(
         None,
         false,
     ));
+}
+
+#[test]
+fn mention_exposes_subagent_badge_and_purpose() {
+    let mut rt = rune::Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                col().role("listbox").child(picker_row(
+                    "mention-0".into(),
+                    RowKind::Agent,
+                    "Scout",
+                    Some("Find files"),
+                    Some("Subagent"),
+                    "Scout",
+                    true,
+                    |_: &mut (), _| {},
+                ))
+            })
+        },
+        (340.0, 120.0),
+        rune::Env::default(),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let option = &tree["children"][0]["children"][0];
+    assert_eq!(option["name"], "Scout, Subagent");
+    assert_eq!(option["description"], "Find files");
 }

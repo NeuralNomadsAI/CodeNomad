@@ -2,6 +2,7 @@ use super::*;
 use crate::button::{Button, ButtonVariant, confirm_footer};
 use rune::{TextEdit, Tx};
 use rune_kit::TextArea;
+pub use rune_kit::code_editor::{FoldByteMap, FoldMap, FoldRange};
 use std::sync::OnceLock;
 
 mod anchor;

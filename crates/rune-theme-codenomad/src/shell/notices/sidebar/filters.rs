@@ -36,18 +36,21 @@ pub fn select_all_button<S: 'static>(
             Length::Control
         })
         .px();
-    crate::icon_button::IconButton::action(glyph, label)
+    let visual = crate::icon_button::IconButton::<S>::action(glyph, label)
         .profile(crate::icon_button::IconButtonProfile::CompactBordered)
-        .key(key)
         .help(tooltip)
         .size(side)
         .icon_size(MENU_ITEM_GLYPH)
         .disabled(disabled)
         .disabled_opacity(0.45)
         .focus_ring_role("accent-primary")
-        .activate_on_space(false)
-        .on_press_tx(on_press)
-        .build()
+        .build();
+    crate::selection_controls::Checkbox::new(label, state == SelectAllState::All)
+        .indeterminate(state == SelectAllState::Partial)
+        .disabled(disabled)
+        .on_toggle_tx(on_press)
+        .build_with_visual(visual)
+        .key(key)
 }
 
 /// Header magnifying-glass toggle for sidebar search & filters using the shared `.icon-toggle`

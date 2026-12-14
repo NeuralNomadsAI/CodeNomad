@@ -444,6 +444,26 @@ fn rtl_overflow_scroll_and_drag_reorder_work_in_dark_and_light() {
 }
 
 #[test]
+fn keyboard_reorder_moves_the_focused_tab_from_its_title_or_close_button() {
+    for focus in ["t-tab-1", "c-tab-1"] {
+        let mut rt = runtime(StripApp::new("en", false, 3), 800.0);
+        rt.update(|_, tx| tx.focus(focus, true));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Right,
+            mods: Mods {
+                alt: true,
+                shift: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.state.order(), ["tab-0", "tab-2", "tab-1"], "{focus}");
+        assert_eq!(rt.state.active, "tab-0");
+    }
+}
+
+#[test]
 fn keyboard_alt_shift_arrows_reorder_tabs_in_ltr_and_rtl() {
     let mut mods = Mods::default();
     mods.alt = true;

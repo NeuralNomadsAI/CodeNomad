@@ -6,7 +6,12 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 pub use rune_psychoscript::{Completer, Data, Script, Sources};
 use rune_psychoscript::{HostCtx, HostNode, JsError, JsResult, ScriptOptions, Val};
-use rune_theme_codenomad::{layout, panel_script};
+use rune_theme_codenomad::{
+    Space,
+    layout::{self, Layout},
+    panel_script,
+    section_header::{HeaderScale, SectionHeader},
+};
 
 /// One capability of the application, by the name a manifest's `permissions` gives it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -574,16 +579,23 @@ impl Panel {
                         .filter(|n| n.is_finite() && *n >= 0.0)
                         .map(|n| (n as u64).to_string())
                 });
-                let press = args.press_later("onToggle");
                 let body = std::mem::take(&mut args.children);
+                let Some(press) = args.press_later("onToggle") else {
+                    let mut header = SectionHeader::new(title).scale(HeaderScale::Label);
+                    if let Some(count) = count.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+                        header = header.counter(count);
+                    }
+                    return Ok(rune::col()
+                        .separate(Space::Xs)
+                        .child(header.build())
+                        .children(body));
+                };
                 Ok(panel_script::section::<S>(
                     &title,
                     open,
                     count.as_deref(),
                     move |s, tx| {
-                        if let Some(press) = &press {
-                            press.run(s, tx, Vec::new());
-                        }
+                        press.run(s, tx, Vec::new());
                     },
                     body,
                 ))
@@ -1412,6 +1424,44 @@ mod tests {
     }
 
     #[test]
+    fn a_section_without_a_toggle_handler_keeps_its_content_reachable() {
+        let panel = Panel::new::<Panel>(
+            "sections",
+            Sources::single(
+                r#"
+                const ui = require("@rune/ui");
+                module.exports = {
+                    render() {
+                        return ui.col([
+                            ui.section("Notes", {}, [ui.text("Meeting notes")]),
+                            ui.section("Files", { open: true, count: 7 }, [ui.text("Project files")]),
+                            ui.section("Tasks", { open: false }, [ui.text("Review draft")]),
+                        ]);
+                    }
+                };
+                "#,
+            ),
+            &[Permission::SessionContext],
+            Context::default(),
+            Rc::new(Lent::default()),
+        );
+        let mut rt = Runtime::new(
+            panel,
+            |panel, cx| rune_theme_codenomad::layout::render(cx, |cx| panel.script().view(cx)),
+            (320.0, 240.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let a11y = rt.accessibility_json().to_string();
+        assert!(a11y.contains("Meeting notes"), "{a11y}");
+        assert!(a11y.contains("Project files"), "{a11y}");
+        assert!(a11y.contains("Tasks"), "{a11y}");
+        assert!(a11y.contains("Review draft"), "{a11y}");
+        assert!(a11y.contains(r#""name":"7""#), "{a11y}");
+        assert!(!rt.elements().iter().any(|el| el.role == "button"));
+    }
+
+    #[test]
     fn badge_section_tab_badge_clipboard_and_links_work_end_to_end() {
         let lent = Rc::new(Lent::default());
         let src = r#"
@@ -1465,6 +1515,19 @@ mod tests {
         assert!(a11y.contains("consumed 2026-12-10"));
         assert!(a11y.contains("Handoffs"));
         assert!(a11y.contains("CodeNomad Rust Rewrite Impact"));
+
+        let [x, y, w, h] = rt
+            .elements()
+            .iter()
+            .find(|el| el.role == "button" && el.label.as_deref() == Some("Handoffs (2)"))
+            .expect("the section has a toggle")
+            .rect;
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(0.05);
+        let collapsed = rt.accessibility_json().to_string();
+        assert!(collapsed.contains("Handoffs"));
+        assert!(!collapsed.contains("CodeNomad Rust Rewrite Impact"));
 
         rt.state.script().call("actions", []).unwrap();
         rt.frame(0.1);

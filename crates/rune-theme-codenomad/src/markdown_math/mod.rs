@@ -12,7 +12,7 @@ mod tests;
 pub(crate) use format::format_math;
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
-use scan::{display_block_lines, escaped, scan_inline_run, standalone_display_blocks};
+use scan::escaped;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -21,14 +21,18 @@ struct Replacement {
     content: String,
 }
 
+struct HtmlCode {
+    name: &'static str,
+    depth: usize,
+    start: usize,
+}
+
 #[derive(Default)]
 struct Scan {
     runs: Vec<Range<usize>>,
     run: Option<Range<usize>>,
     opaque: Vec<Range<usize>>,
     elements: Vec<Range<usize>>,
-    para_clean: Option<bool>,
-    blocks: Vec<(Range<usize>, Vec<Range<usize>>)>,
 }
 
 impl Scan {
@@ -36,6 +40,97 @@ impl Scan {
         if let Some(run) = self.run.take() {
             self.runs.push(run);
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct DisplayScan {
+    protected: Vec<Range<usize>>,
+    html_code: Option<HtmlCode>,
+    paragraphs: Vec<Range<usize>>,
+    containers: usize,
+}
+
+impl DisplayScan {
+    // Links and images arrive at their opening event, HTML code at its closing
+    // event. Keep the outer span in either nesting order.
+    fn protect(&mut self, mut span: Range<usize>) {
+        while let Some(last) = self.protected.last()
+            && last.end > span.start
+        {
+            span.start = span.start.min(last.start);
+            span.end = span.end.max(last.end);
+            self.protected.pop();
+        }
+        self.protected.push(span);
+    }
+
+    // Both callers feed their existing CommonMark pass. Report a completed HTML
+    // span so the inline math scan can protect its contents too.
+    pub(crate) fn observe(
+        &mut self,
+        event: &Event<'_>,
+        range: &Range<usize>,
+    ) -> Option<Range<usize>> {
+        match event {
+            Event::Start(Tag::BlockQuote(_) | Tag::List(_)) => self.containers += 1,
+            Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_)) => {
+                self.containers = self.containers.saturating_sub(1);
+            }
+            Event::End(TagEnd::Paragraph) => {
+                self.html_code = None;
+                if self.containers == 0 {
+                    self.paragraphs.push(range.clone());
+                }
+            }
+            Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock) => {
+                self.html_code = None;
+                self.protect(range.clone());
+            }
+            Event::Code(_) | Event::Start(Tag::Image { .. } | Tag::Link { .. }) => {
+                self.protect(range.clone());
+            }
+            Event::InlineHtml(tag) => return self.inline_html(tag, range),
+            Event::End(TagEnd::Heading(_) | TagEnd::TableCell | TagEnd::Item) => {
+                self.html_code = None;
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn inline_html(&mut self, tag: &str, range: &Range<usize>) -> Option<Range<usize>> {
+        // CommonMark emits the two tags separately, with ordinary text between them.
+        let tag = tag.trim_end_matches('>').trim_end();
+        if let Some(close) = tag.strip_prefix("</")
+            && let Some(active) = &mut self.html_code
+            && close.eq_ignore_ascii_case(active.name)
+        {
+            active.depth -= 1;
+            if active.depth == 0 {
+                let span = active.start..range.end;
+                self.html_code = None;
+                self.protect(span.clone());
+                return Some(span);
+            }
+        } else if !tag.ends_with('/')
+            && let Some(open) = tag
+                .strip_prefix('<')
+                .and_then(|s| s.split_ascii_whitespace().next())
+            && let Some(name) = ["code", "kbd"]
+                .into_iter()
+                .find(|name| open.eq_ignore_ascii_case(name))
+        {
+            let active = self.html_code.get_or_insert(HtmlCode {
+                name,
+                depth: 0,
+                start: range.start,
+            });
+            if active.name == name {
+                active.depth += 1;
+            }
+        }
+        None
     }
 }
 
@@ -49,13 +144,17 @@ pub(crate) fn rewrite(source: &str) -> Cow<'_, str> {
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     let mut scan = Scan::default();
+    let mut display = DisplayScan::default();
     let mut code_depth = 0usize;
     let mut image_depth = 0usize;
-    let mut quote_depth = 0usize;
-    let mut list_depth = 0usize;
     let mut link = None;
 
     for (ev, r) in Parser::new_ext(source, options).into_offset_iter() {
+        let html_span = if image_depth == 0 {
+            display.observe(&ev, &r)
+        } else {
+            None
+        };
         match &ev {
             Event::Start(Tag::CodeBlock(_)) => {
                 code_depth += 1;
@@ -70,9 +169,6 @@ pub(crate) fn rewrite(source: &str) -> Cow<'_, str> {
             Event::Start(Tag::Image { .. }) => {
                 image_depth += 1;
                 scan.opaque.push(r.clone());
-                if let Some(clean) = &mut scan.para_clean {
-                    *clean = false;
-                }
                 continue;
             }
             Event::End(TagEnd::Image) => {
@@ -80,48 +176,31 @@ pub(crate) fn rewrite(source: &str) -> Cow<'_, str> {
                 continue;
             }
             _ if image_depth > 0 => continue,
-            Event::Start(Tag::BlockQuote(_)) => {
-                quote_depth += 1;
-                scan.end_run();
-                continue;
-            }
-            Event::End(TagEnd::BlockQuote(_)) => {
-                quote_depth = quote_depth.saturating_sub(1);
-                scan.end_run();
-                continue;
-            }
-            Event::Start(Tag::List(_)) => {
-                list_depth += 1;
-                scan.end_run();
-                continue;
-            }
-            Event::End(TagEnd::List(_)) => {
-                list_depth = list_depth.saturating_sub(1);
-                scan.end_run();
-                continue;
-            }
             _ => {}
         }
 
         let inline = match &ev {
-            Event::Code(_) | Event::Html(_) => {
-                scan.opaque.push(r.clone());
-                if let Some(clean) = &mut scan.para_clean {
-                    *clean = false;
-                }
-                true
-            }
-            Event::InlineHtml(_) => {
-                scan.opaque.push(r.clone());
-                true
-            }
-            Event::Start(Tag::Link {
+            Event::Code(_)
+            | Event::Html(_)
+            | Event::Start(Tag::Link {
                 link_type: LinkType::Autolink | LinkType::Email,
                 ..
             }) => {
                 scan.opaque.push(r.clone());
-                if let Some(clean) = &mut scan.para_clean {
-                    *clean = false;
+                true
+            }
+            Event::InlineHtml(_) => {
+                if let Some(span) = html_span {
+                    while scan
+                        .opaque
+                        .last()
+                        .is_some_and(|inner| inner.start >= span.start)
+                    {
+                        scan.opaque.pop();
+                    }
+                    scan.opaque.push(span);
+                } else {
+                    scan.opaque.push(r.clone());
                 }
                 true
             }
@@ -147,21 +226,6 @@ pub(crate) fn rewrite(source: &str) -> Cow<'_, str> {
                 }
                 true
             }
-            Event::Start(Tag::Paragraph) => {
-                if quote_depth == 0 && list_depth == 0 {
-                    scan.para_clean = Some(true);
-                }
-                false
-            }
-            Event::End(TagEnd::Paragraph) => {
-                scan.end_run();
-                if scan.para_clean.take() == Some(true)
-                    && let Some(lines) = display_block_lines(source, r.clone())
-                {
-                    scan.blocks.push((r, lines));
-                }
-                continue;
-            }
             _ => false,
         };
 
@@ -185,37 +249,12 @@ pub(crate) fn rewrite(source: &str) -> Cow<'_, str> {
     scan.end_run();
     scan.opaque.sort_by_key(|r| (r.start, r.end));
 
-    let mut replacements = standalone_display_blocks(source, options);
-    for (range, lines) in &scan.blocks {
-        let tex = lines
-            .iter()
-            .map(|line| source[line.clone()].trim())
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let rendered = format_math_multiline(&tex);
-        if !rendered.is_empty() {
-            let mut content = fenced_math_block(&rendered);
-            if range.end < source.len() && !source[range.end..].starts_with(['\n', '\r']) {
-                content.push('\n');
-            }
-            replacements.push(Replacement {
-                range: range.clone(),
-                content,
-            });
-        }
-    }
-
+    let pairs = display.pairs(source);
     let mut inline_spans = Vec::new();
     for run in scan.runs {
-        if !scan
-            .blocks
-            .iter()
-            .any(|(block, _)| block.start <= run.start && run.end <= block.end)
-        {
-            scan_inline_run(source, run, &scan.opaque, &mut inline_spans);
-        }
+        pairs.scan_inline(source, run, &scan.opaque, &mut inline_spans);
     }
+    let mut replacements = pairs.render(source);
 
     let apart = |a: &Range<usize>, b: &Range<usize>| a.end <= b.start || b.end <= a.start;
     let holds = |a: &Range<usize>, b: &Range<usize>| a.start <= b.start && b.end <= a.end;

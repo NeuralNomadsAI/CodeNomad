@@ -893,3 +893,107 @@ fn commit_input_avoids_double_border_and_diff_header_keeps_close_on_top_row() {
         .expect("recovery-path");
     assert!(recovery.help.is_some());
 }
+
+#[test]
+fn discard_scrolls_to_the_full_deletion_warning_after_eight_paths() {
+    let mut paths: Vec<_> = (1..=8).map(|i| format!("modified-{i}.rs")).collect();
+    let warning = format!("{}untracked.rs · Delete", "x".repeat(90));
+    paths.push(warning.clone());
+    let mut rt = rune::Runtime::new(
+        paths,
+        |paths, cx| {
+            crate::layout::render(cx, |_| {
+                let modal = discard_confirmation(
+                    "Discard changes",
+                    "This cannot be undone.",
+                    "Changes · 9 changed files",
+                    paths,
+                    "Cancel",
+                    "Discard",
+                    false,
+                    false,
+                    |_: &mut Vec<String>, _| {},
+                    |_, _| panic!("unexpected discard"),
+                );
+                crate::layout::with_overlays(col().w_full().h_full(), vec![modal])
+            })
+        },
+        (360.0, 320.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    assert_eq!(rt.presented_focus_key(), Some(DISCARD_CANCEL));
+    rt.update(|_, tx| tx.focus("git-discard-paths", true));
+    rt.frame(0.0);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::End,
+        mods: Default::default(),
+    });
+    rt.frame(0.016);
+    assert!(rt.accessibility_json().to_string().contains(&warning));
+    let last = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_ref() == Some(&warning))
+        .unwrap();
+    assert!(last.rect[3] > tokens(false).text(TextRole::Small).line_px());
+    assert!(last.visible[3] >= last.rect[3] - 1.0);
+    assert!(rt.find(DISCARD_CONFIRM).unwrap().1 < 320.0);
+}
+
+#[test]
+fn split_wrap_explanation_is_reachable_by_tab_without_enabling_wrap() {
+    for split in [false, true] {
+        let mut rt = rune::Runtime::new(
+            (split, 0usize),
+            |&(split, _), cx| {
+                crate::layout::render(cx, |_| {
+                    chrome()
+                        .child(
+                            header_icon_button(
+                                &FOLD_VERTICAL,
+                                "Context",
+                                false,
+                                Some(false),
+                                |_: &mut (bool, usize), _| {},
+                            )
+                            .key("context"),
+                        )
+                        .child(
+                            header_icon_button_with_help(
+                                &WRAP_TEXT,
+                                "Wrap",
+                                split.then(|| "Unified view only".into()),
+                                split,
+                                Some(true),
+                                |s: &mut (bool, usize), _| s.1 += 1,
+                            )
+                            .key("wrap"),
+                        )
+                })
+            },
+            (420.0, 120.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("context", true));
+        rt.frame(0.0);
+        let mut press = |key| {
+            let event = rune::KeyEvent {
+                key,
+                mods: rune::Mods::default(),
+            };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.0);
+            rt.elements().into_iter().find(|e| e.focused).unwrap()
+        };
+        let focused = press(rune::Key::Tab);
+        assert_eq!(focused.key.as_deref(), Some("wrap"), "split={split}");
+        if split {
+            assert_eq!(focused.help.as_deref(), Some("Unified view only"));
+        }
+        press(rune::Key::Enter);
+        assert_eq!(rt.state.1, usize::from(!split));
+    }
+}

@@ -9,6 +9,7 @@ use std::{borrow::Cow, cell::Cell, rc::Rc};
 
 pub const VIEWPORT: &str = "timeline";
 const RAIL_WIDTH: f32 = 32.0;
+const NAVIGATION_SLOT: &str = "transcript-scroll-controls-slot";
 pub use rune::ScrollPos as ScrollPosition;
 pub use rune::{GesturePhase, ScrollSource, WheelEvent};
 pub use wheel::RailWheelOverride;
@@ -110,9 +111,9 @@ pub fn navigation_status(label: &'static str) -> El {
     )
     .wheel_passes_below()
     .anchored(
-        "oldest",
+        NAVIGATION_SLOT,
         rune::Side::Top,
-        rune::Align::Start,
+        rune::Align::Center,
         tokens(dark).space(Space::Xs).px(),
     )
 }
@@ -246,7 +247,8 @@ pub fn rail_column(rail: El, scroll_corner: Option<El>) -> El {
         .h_full()
         .min_h(0.0)
         .child(rail_slot(rail).grow(1.0))
-        .children(scroll_corner)
+        // The corner and the floating transcript controls occupy the same navigation slot.
+        .children(scroll_corner.map(|corner| rune::row().key(NAVIGATION_SLOT).child(corner)))
 }
 
 /// Compact two-button scroll corner (`⤒` / `⤓`) at the foot of the timeline rail column,
@@ -429,7 +431,9 @@ pub fn view<S: 'static>(
                             if event.key != rune::Key::Enter {
                                 return false;
                             }
-                            on_enter(s, &enter, tx);
+                            if !tx.key_repeat() {
+                                on_enter(s, &enter, tx);
+                            }
                             true
                         });
                     decorate(s, i, button)
@@ -599,6 +603,82 @@ mod tests {
     use super::*;
     use crate::layout::Layout;
     use std::cell::Cell;
+
+    #[test]
+    fn held_enter_starts_one_jump() {
+        let mut rt = rune::Runtime::new(
+            0usize,
+            |_, _| {
+                let rail = view(
+                    800.0,
+                    "en",
+                    1,
+                    0,
+                    |_: &usize, _| Cow::Borrowed("target"),
+                    |_, _| Marker {
+                        label: Cow::Borrowed("Earlier message"),
+                        current: "Current",
+                        glyph: &icons::USER,
+                        tone: "message-user-border",
+                        active: false,
+                        search: SearchMark::None,
+                    },
+                    |jumps, _, _| *jumps += 1,
+                    |_, _, el| el,
+                );
+                rail_slot(rail.unwrap())
+            },
+            (800.0, 200.0),
+            rune::Env::default(),
+        );
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("target", true));
+        rt.frame(0.016);
+        rt.key(rune::Key::Enter.into());
+        rt.frame(0.016);
+        assert_eq!(rt.state, 1);
+        rt.repeat_key(rune::Key::Enter.into());
+        rt.frame(0.016);
+        assert_eq!(rt.state, 1);
+    }
+
+    #[test]
+    fn paging_status_follows_the_scroll_controls() {
+        fn idle(_: &mut bool, _: &mut Tx) {}
+        let mut rt = rune::Runtime::new(
+            true,
+            |&in_corner, cx| {
+                layout::render(cx, |_| {
+                    let body = if in_corner {
+                        let corner =
+                            scroll_corner("First", false, true, idle, "Latest", false, idle);
+                        session_with_rail(rune::el(), Some(rail_column(rune::el(), Some(corner))))
+                    } else {
+                        let first =
+                            crate::transcript::scroll_button("oldest", "First", true, true, idle);
+                        transcript_lane_with_controls(
+                            rune::el(),
+                            crate::transcript::scroll_controls("en", Some(first), None),
+                        )
+                    };
+                    layout::with_overlays(body, vec![navigation_status("Loading history")])
+                })
+            },
+            (800.0, 400.0),
+            rune::Env::default(),
+        );
+        for (in_corner, first) in [(true, "composer-scroll-first"), (false, "oldest")] {
+            rt.update(|state, _| *state = in_corner);
+            for _ in 0..4 {
+                rt.frame(0.016);
+            }
+            let [x, y, width, _] = rt.presented(first).unwrap().0;
+            let [left, top, w, h] = rt.presented("history-navigation-status").unwrap().0;
+            assert!(w > 0.0 && h > 0.0);
+            assert!(left < x + width && left + w > x);
+            assert!((0.0..=12.0).contains(&(y - top - h)));
+        }
+    }
 
     #[test]
     fn overlay_thumb_keeps_icons_centered_in_a_32_point_rail() {

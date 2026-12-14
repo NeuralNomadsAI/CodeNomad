@@ -16,6 +16,12 @@ mod android_install_impl;
 mod linux_impl;
 #[cfg(target_os = "macos")]
 mod macos_impl;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    all(test, target_os = "windows")
+))]
+mod webkit_history;
 #[cfg(target_os = "windows")]
 mod windows_impl;
 
@@ -249,17 +255,105 @@ pub enum WebViewEvent {
     NavigationBlocked,
 }
 
-/// A pending parent transfer needs the one-shot initialization result even if
-/// the first page fills the queue with navigation events before the first poll.
+/// Preserve initialization, document invalidation, completion, URL and history
+/// independently: a burst of one kind must not erase the last of another.
 #[cfg(any(test, target_os = "windows", target_os = "linux", target_os = "macos"))]
 fn queue_event(events: &mut std::collections::VecDeque<WebViewEvent>, event: WebViewEvent) {
     if events.len() >= 128 {
-        let index = events
-            .iter()
-            .position(|e| !matches!(e, WebViewEvent::Ready | WebViewEvent::InitFailed(_)));
-        events.remove(index.unwrap_or(0));
+        use std::mem::discriminant;
+        let stale = events.iter().enumerate().position(|(i, queued)| {
+            // Two starts tell the bridge that another navigation superseded its request,
+            // even when both loaded the same URL.
+            let is_start = matches!(queued, WebViewEvent::NavigationStarting(_));
+            matches!(
+                queued,
+                WebViewEvent::NavigationBlocked | WebViewEvent::NewWindowRequested(_)
+            ) || events
+                .range(i + 1..)
+                .chain([&event])
+                .filter(|newer| discriminant(queued) == discriminant(*newer))
+                .nth(usize::from(is_start))
+                .is_some()
+        });
+        events.remove(stale.expect("more events than event kinds"));
     }
     events.push_back(event);
+}
+
+#[test]
+fn history_burst_preserves_evidence_of_a_superseded_navigation() {
+    use WebViewEvent::*;
+    let mut events = std::collections::VecDeque::new();
+    for path in ["a", "b"] {
+        queue_event(
+            &mut events,
+            NavigationStarting(format!("https://example.test/{path}")),
+        );
+    }
+    queue_event(
+        &mut events,
+        NavigationCompleted {
+            success: true,
+            can_go_back: true,
+            can_go_forward: false,
+        },
+    );
+    for _ in 0..256 {
+        queue_event(
+            &mut events,
+            HistoryChanged {
+                can_go_back: true,
+                can_go_forward: false,
+            },
+        );
+    }
+    assert!(events.len() <= 128);
+    assert_eq!(
+        events[0],
+        NavigationStarting("https://example.test/a".into())
+    );
+    assert_eq!(
+        events[1],
+        NavigationStarting("https://example.test/b".into())
+    );
+    assert!(matches!(
+        events[2],
+        NavigationCompleted { success: true, .. }
+    ));
+}
+
+#[test]
+fn navigation_survives_a_burst_before_poll() {
+    use WebViewEvent::*;
+    let mut events = std::collections::VecDeque::new();
+    let start = NavigationStarting("https://example.test/".into());
+    let completed = NavigationCompleted {
+        success: true,
+        can_go_back: false,
+        can_go_forward: false,
+    };
+    let history = HistoryChanged {
+        can_go_back: true,
+        can_go_forward: false,
+    };
+    for event in [Ready, start.clone(), completed.clone(), history.clone()] {
+        queue_event(&mut events, event);
+    }
+    for i in 0..256 {
+        queue_event(
+            &mut events,
+            SourceChanged(format!("https://example.test/{i}")),
+        );
+    }
+    for _ in 0..256 {
+        queue_event(&mut events, history.clone());
+    }
+    assert!(events.len() <= 128);
+    assert_eq!(events[0], Ready);
+    assert_eq!(events[1], start);
+    assert_eq!(events[2], completed);
+    assert_eq!(events[3], SourceChanged("https://example.test/255".into()));
+    assert_eq!(events.back(), Some(&history));
 }
 
 #[test]
@@ -355,6 +449,12 @@ impl EmbeddedWebView {
     ) -> Result<(), WebViewError> {
         self.inner
             .page_op(op, expected_document, Box::new(callback))
+    }
+
+    /// Agent traversal of the neighbour captured by `PageOp::History`.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn traverse_history(&self, forward: bool) -> Result<(), WebViewError> {
+        self.inner.traverse_history(forward)
     }
 
     /// Read buffered raw CDP diagnostic events after sequence `after` (Windows WebView2 only).
@@ -655,6 +755,12 @@ impl EmbeddedWebView {
             target_os = "android"
         ))]
         self.inner.reload();
+    }
+
+    /// Keep polling GLib for related GTK windows and their final replies, even with a hidden opener.
+    #[cfg(target_os = "linux")]
+    pub fn needs_popup_pump(&self) -> bool {
+        self.inner.needs_popup_pump()
     }
 
     pub fn poll_events(&mut self) -> Vec<WebViewEvent> {

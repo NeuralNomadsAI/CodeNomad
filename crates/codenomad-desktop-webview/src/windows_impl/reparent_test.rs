@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -81,13 +81,12 @@ fn evaluate(host: &PlatformWebView, expression: &str) -> Value {
 
 fn live_page(main: &Parent, name: &str) -> (PlatformWebView, std::path::PathBuf) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        let _ = socket.read(&mut [0; 4096]).unwrap();
-        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
-            <!doctype html><body style='height:5000px'><input id='field'><input id='check' type='checkbox'><input id='upload' type='file'>").unwrap();
-    });
+    let addr = listener.local_addr().unwrap();
+    let url = format!("http://{addr}/");
+    // Reproduce WebView2 abandoning a speculative connection before the real request.
+    drop(TcpStream::connect_timeout(&addr, Duration::from_secs(1)).unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let mut connections = Vec::new();
     let dir = std::env::temp_dir().join(format!("cn-{name}-{}", std::process::id()));
     let mut guest = PlatformWebView::create(
         CreateConfig {
@@ -113,6 +112,20 @@ fn live_page(main: &Parent, name: &str) -> (PlatformWebView, std::path::PathBuf)
     guest.set_bounds(bounds, 1.0).unwrap();
     guest.set_visible(true);
     pump_until(|| {
+        // Share the navigation deadline; an idle socket must not stall other requests.
+        if let Ok((socket, _)) = listener.accept() {
+            socket.set_nonblocking(true).unwrap();
+            connections.push(socket);
+        }
+        connections.retain_mut(|socket| match socket.read(&mut [0; 4096]) {
+            Err(e) => e.kind() == std::io::ErrorKind::WouldBlock,
+            Ok(0) => false,
+            Ok(_) => {
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
+                    <!doctype html><body style='height:5000px'><input id='field'><input id='check' type='checkbox'><input id='upload' type='file'>").unwrap();
+                false
+            }
+        });
         guest
             .poll_events()
             .iter()

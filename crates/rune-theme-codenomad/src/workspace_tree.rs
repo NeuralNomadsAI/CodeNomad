@@ -71,6 +71,8 @@ fn row_label_style(t: &crate::Tokens) -> TextStyle {
     TextStyle::new(m("fontSize"), m("fontWeight")).lh(m("lineHeight"))
 }
 
+const INDENT_LANE_FRACTION: f32 = 1.0 / 3.0;
+
 pub fn action_budget(label: &str, depth: usize, busy: bool, actions: f32, rtl: bool) -> f32 {
     let t = tokens(crate::layout::dark());
     let m = |name| t.metric("workspaceRow", name).px();
@@ -87,15 +89,16 @@ pub fn action_budget(label: &str, depth: usize, busy: bool, actions: f32, rtl: b
         rune::text::RichLayoutOptions::new().direction(direction),
     )
     .0;
-    m("base")
-        + depth as f32 * m("step")
-        + m("paddingInlineEnd")
-        + m("chevron")
-        + m("icon")
+    let content = m("icon")
         + (3.0 + f32::from(u8::from(busy))) * m("columnGap")
         + if busy { m("busy") } else { 0.0 }
         + label_width
-        + actions
+        + actions;
+    // At the fit threshold the lane takes its fraction of (content + lane),
+    // subject to the same chevron minimum and depth maximum as the row.
+    let lane = (content * INDENT_LANE_FRACTION / (1.0 - INDENT_LANE_FRACTION))
+        .clamp(m("chevron"), m("chevron") + depth as f32 * m("step"));
+    m("base") + m("paddingInlineEnd") + lane + content
 }
 
 pub fn action_glyph(glyph: &'static Icon) -> El {
@@ -139,7 +142,7 @@ pub fn rows<S: 'static>(
 pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
     let t = tokens(dark);
     let m = |name| t.metric("workspaceRow", name).px();
-    let start = m("base") + row.depth as f32 * m("step");
+    let indent = row.depth as f32 * m("step");
     let end = m("paddingInlineEnd");
     let ink = t.color(if row.selected {
         "text-primary"
@@ -163,7 +166,7 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
             .min_h(m("minHeight"))
             .pt(m("paddingTop"))
             .pb(m("paddingBottom"))
-            .pl(start)
+            .pl(m("base"))
             .pr(end)
             .gap(m("columnGap"))
             .center_y()
@@ -191,7 +194,15 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
                 .group_opacity(0.0, 1.0)
                 .a11y_hidden()
         }))
-        .child(lane.key("chevron").a11y_hidden())
+        // Bound the visual indent by the panel width while retaining the full tree level.
+        .child(
+            rune::row()
+                .w_frac(INDENT_LANE_FRACTION)
+                .min_w(m("chevron"))
+                .max_w(indent + m("chevron"))
+                .justify_end()
+                .child(lane.key("chevron").a11y_hidden()),
+        )
         .child(
             icon(row.icon, m("icon"))
                 .key("icon")

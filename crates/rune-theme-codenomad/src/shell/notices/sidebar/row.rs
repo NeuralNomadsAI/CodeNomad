@@ -291,7 +291,21 @@ pub fn session_row<S: 'static>(
         t.space(Space::Xs).px()
     };
     let pad_x = t.space(Space::Sm).px();
-    let indent = pad_x + (slots.depth as f32) * TREE_STEP_PX;
+    let gap = t.space(Space::Xs).px();
+    let action_gap = t.space(Space::Xxs).px();
+    // Let indentation shrink before the disclosure slides under the hover strip.
+    let indent = (slots.depth > 0).then(|| {
+        rune::el()
+            .w(slots.depth as f32 * TREE_STEP_PX - gap)
+            .shrink()
+            .a11y_hidden()
+    });
+    let inline = slots.overflow_trigger.is_none() && !slots.inline_actions.is_empty();
+    let min_select_width = if inline {
+        slots.inline_actions.len() as f32 * (INLINE_ACTION_TARGET + action_gap) - action_gap
+    } else {
+        0.0
+    };
     let glyph = if is_subsession {
         &icons::BOT
     } else {
@@ -329,9 +343,10 @@ pub fn session_row<S: 'static>(
             .focus_selected(selected)
             .disabled(disabled)
             .label(title)
+            .w(0.0)
             .grow(1.0)
             .shrink()
-            .min_w(0.0)
+            .min_w(min_select_width)
             .min_h(min_h)
             .py(pad_y)
             .items_center()
@@ -387,8 +402,9 @@ pub fn session_row<S: 'static>(
         .w_full()
         .min_w(0.0)
         .min_h((min_h - pad_y * 2.0).max(0.0))
-        .gap(t.space(Space::Xs).px())
+        .gap(gap)
         .items_center()
+        .children(indent)
         .children(slots.checkbox)
         .children(slots.expander)
         .child(select_btn);
@@ -401,26 +417,25 @@ pub fn session_row<S: 'static>(
         top = top.child(pill);
     }
 
-    let inline_overlay =
-        if slots.overflow_trigger.is_none() && !slots.inline_actions.is_empty() && reveal_actions {
-            Some(
-                RowActions::new(RowActionReveal::Always)
-                    .gap(t.space(Space::Xxs).px())
-                    .overlay(
-                        pad_x,
-                        t.color("surface-secondary"),
-                        if selected {
-                            active_bg
-                        } else {
-                            t.color("surface-hover-overlay")
-                        },
-                    )
-                    .children(slots.inline_actions)
-                    .build_for(dark),
-            )
-        } else {
-            None
-        };
+    let inline_overlay = if inline && reveal_actions {
+        Some(
+            RowActions::new(RowActionReveal::Always)
+                .gap(action_gap)
+                .overlay(
+                    pad_x,
+                    t.color("surface-secondary"),
+                    if selected {
+                        active_bg
+                    } else {
+                        t.color("surface-hover-overlay")
+                    },
+                )
+                .children(slots.inline_actions)
+                .build_for(dark),
+        )
+    } else {
+        None
+    };
 
     if let Some(trigger) = slots.overflow_trigger {
         if comfortable {
@@ -457,8 +472,7 @@ pub fn session_row<S: 'static>(
         false,
     )
     .min_h(min_h)
-    .pl(indent)
-    .pr(pad_x)
+    .px(pad_x)
     .child(top)
     .children(inline_overlay);
 

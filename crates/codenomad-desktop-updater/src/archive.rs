@@ -42,8 +42,8 @@ pub fn macos_app_bundle_from_exe(exe: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Validates that `path` is a plain absolute path to an existing regular file (not a symlink)
-/// inside a real parent directory (not a symlink), suitable for Linux AppImage replacement.
+/// Requires a plain absolute path to a regular file inside a real parent directory.
+/// Linux also requires at least one execute bit, as for AppImage relaunch.
 pub fn validate_linux_appimage_target(path: &Path) -> Result<PathBuf, UpdateError> {
     validate_plain_absolute_path(path, "APPIMAGE")?;
     let meta = fs::symlink_metadata(path).map_err(|err| UpdateError::InvalidInstallOption {
@@ -52,6 +52,12 @@ pub fn validate_linux_appimage_target(path: &Path) -> Result<PathBuf, UpdateErro
     if meta.file_type().is_symlink() || !meta.file_type().is_file() {
         return Err(UpdateError::InvalidInstallOption {
             reason: "APPIMAGE must point to a regular file, not a symlink or directory".into(),
+        });
+    }
+    #[cfg(target_os = "linux")]
+    if std::os::unix::fs::MetadataExt::mode(&meta) & 0o111 == 0 {
+        return Err(UpdateError::InvalidInstallOption {
+            reason: "APPIMAGE must be executable".into(),
         });
     }
     let Some(parent) = path.parent() else {

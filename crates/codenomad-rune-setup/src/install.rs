@@ -149,8 +149,9 @@ fn install_payload(
             p.name
         ));
     }
-    place(payload, root, log)?;
-    windows_install::register(p, root, desktop_shortcut)?;
+    place_and_register(payload, root, log, || {
+        windows_install::register(p, root, desktop_shortcut)
+    })?;
     log(&format!(
         "registered {} (Start menu{}, Apps & features)",
         p.name,
@@ -159,9 +160,18 @@ fn install_payload(
     Ok(())
 }
 
-/// Puts the install folder `payload` zips at `root`. A version already there is replaced with
-/// renames on one volume and comes back if the new one cannot take its place.
-pub(crate) fn place(payload: &[u8], root: &Path, log: &dyn Fn(&str)) -> Result<(), String> {
+#[cfg(test)]
+fn place(payload: &[u8], root: &Path, log: &dyn Fn(&str)) -> Result<(), String> {
+    place_and_register(payload, root, log, || Ok(()))
+}
+
+/// Keep the previous install beside the new one until registration succeeds.
+fn place_and_register(
+    payload: &[u8],
+    root: &Path,
+    log: &dyn Fn(&str),
+    register: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     if payload.is_empty() {
         return Err(
             "This setup was built without the application, so there is nothing to install.".into(),
@@ -172,7 +182,9 @@ pub(crate) fn place(payload: &[u8], root: &Path, log: &dyn Fn(&str)) -> Result<(
         .ok_or("The install folder has no parent folder.")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     let staging = beside(root, &format!("setup-{}", std::process::id()));
-    let result = unpack(payload, &staging).and_then(|app| swap(root, &app, log));
+    // PIDs are reused. Only unpack into and clean up a directory we just created.
+    std::fs::create_dir(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+    let result = unpack(payload, &staging).and_then(|app| swap(root, &app, log, register));
     windows_install::remove_dir(&staging);
     result
 }
@@ -182,7 +194,6 @@ pub(crate) fn place(payload: &[u8], root: &Path, log: &dyn Fn(&str)) -> Result<(
 /// arrives as `??`: so the zip goes in on standard input and `staging` is the working directory,
 /// and no path is an argument.
 fn unpack(payload: &[u8], staging: &Path) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(staging).map_err(|e| format!("{}: {e}", staging.display()))?;
     let zip = staging.join("payload.zip");
     std::fs::write(&zip, payload).map_err(|e| format!("couldn't write the application: {e}"))?;
     let archive =
@@ -218,22 +229,39 @@ fn unpack(payload: &[u8], staging: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn swap(root: &Path, app: &Path, log: &dyn Fn(&str)) -> Result<(), String> {
-    if !root.exists() {
-        return rename(app, root)
-            .map_err(|e| format!("couldn't put the application in {}: {e}", root.display()));
-    }
+fn swap(
+    root: &Path,
+    app: &Path,
+    log: &dyn Fn(&str),
+    register: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let replacing = root
+        .try_exists()
+        .map_err(|e| format!("{}: {e}", root.display()))?;
     let old = beside(root, &format!("old-{}", std::process::id()));
-    rename(root, &old).map_err(|e| format!("couldn't move the installed version aside: {e}"))?;
-    if let Err(e) = rename(app, root) {
-        let kept = match rename(&old, root) {
-            Ok(()) => "the installed version is as it was".to_owned(),
-            Err(back) => format!("the installed version is now in {} ({back})", old.display()),
+    if replacing {
+        rename(root, &old)
+            .map_err(|e| format!("couldn't move the installed version aside: {e}"))?;
+    }
+    let result = rename(app, root)
+        .map_err(|e| format!("couldn't put the application in {}: {e}", root.display()))
+        .and_then(|()| {
+            register().map_err(|why| match rename(root, app) {
+                Ok(()) => why,
+                Err(e) => format!("{why}; couldn't move the new version aside: {e}"),
+            })
+        });
+    if !replacing {
+        return result;
+    }
+    if let Err(why) = result {
+        return match rename(&old, root) {
+            Ok(()) => Err(why),
+            Err(e) => Err(format!(
+                "{why}; the installed version is now in {} ({e})",
+                old.display()
+            )),
         };
-        return Err(format!(
-            "couldn't put the application in {}: {e}; {kept}",
-            root.display()
-        ));
     }
     log("replaced the installed version");
     windows_install::remove_dir(&old);
@@ -338,6 +366,48 @@ mod tests {
         assert_eq!(left_beside(&root), Vec::<String>::new());
         windows_install::remove_dir(&dir);
         windows_install::remove_dir(&other);
+    }
+
+    #[test]
+    fn a_stale_setup_folder_cannot_supply_or_supplement_a_payload() {
+        let (dir, good) = scratch("stale", &[(EXE, "new")]);
+        let (other, bad) = scratch("stale-bad", &[("readme.txt", "no exe")]);
+        let root = dir.join("app");
+        let stale = beside(&root, &format!("setup-{}", std::process::id()));
+        std::fs::create_dir(&stale).unwrap();
+        std::fs::write(stale.join(EXE), "old").unwrap();
+        std::fs::write(stale.join("obsolete.txt"), "keep").unwrap();
+
+        assert!(place(&bad, &root, &|_| {}).is_err());
+        assert!(place(&good, &root, &|_| {}).is_err());
+        assert!(!root.exists());
+        assert_eq!(std::fs::read(stale.join("obsolete.txt")).unwrap(), b"keep");
+        windows_install::remove_dir(&dir);
+        windows_install::remove_dir(&other);
+    }
+
+    #[test]
+    fn registration_failure_restores_the_previous_folder_or_absence() {
+        let (dir, payload) = scratch("rollback", &[(EXE, "new")]);
+        let root = dir.join("app");
+        for replacing in [false, true] {
+            if replacing {
+                std::fs::create_dir(&root).unwrap();
+                std::fs::write(root.join(EXE), "old").unwrap();
+            }
+            let result = place_and_register(&payload, &root, &|_| {}, || {
+                assert_eq!(std::fs::read(root.join(EXE)).unwrap(), b"new");
+                Err("registration failed".into())
+            });
+            assert_eq!(result, Err("registration failed".into()));
+            if replacing {
+                assert_eq!(std::fs::read(root.join(EXE)).unwrap(), b"old");
+            } else {
+                assert!(!root.exists());
+            }
+            assert!(left_beside(&root).is_empty());
+        }
+        windows_install::remove_dir(&dir);
     }
 
     #[test]

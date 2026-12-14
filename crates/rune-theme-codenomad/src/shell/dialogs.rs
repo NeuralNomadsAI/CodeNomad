@@ -9,7 +9,7 @@ use crate::{
         clamped_modal_width,
     },
 };
-use rune::{El, KeyEvent, Tx, col, text};
+use rune::{El, KeyEvent, ScrollSpec, Tx, col, text};
 use std::rc::Rc;
 
 pub const RENAME_DIALOG: &str = "session-rename-dialog";
@@ -144,28 +144,34 @@ pub(in crate::shell) fn delete_dialog_card<S: 'static>(
         .title_role(TextRole::Label)
         .pad_uniform(Space::Sm)
         .build_for(dark);
-    let mut body = col().full_width().pad(Space::Md).separate(Space::Md).child(
-        text(message)
+    let inset = t.space(Space::Md).px();
+    let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
+    let paragraph = |s: &str| {
+        text(s)
             .text_role(TextRole::Small)
             .color(t.color("text-secondary"))
-            .wrap(),
-    );
-    if let Some(detail) = detail.filter(|d| !d.is_empty()) {
-        body = body.child(
-            text(detail)
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
-                .wrap(),
-        );
-    }
-    let body = body.child(confirm_footer(cancel_btn, confirm_btn));
+            .wrap_anywhere()
+    };
+    let body = col()
+        .full_width()
+        .min_h(0.0)
+        .shrink()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .pad(Space::Md)
+        .separate(Space::Md)
+        .child(paragraph(message))
+        .children(detail.filter(|s| !s.is_empty()).map(paragraph));
     // Solid opens the delete confirmation with dismissible: false, so outside clicks stay inert.
     let dialog = WindowFrame::new(title)
         .alert()
         .key(DELETE_DIALOG)
         .width_px(width)
+        .max_height_px(vh * 0.8)
         .header(header)
         .child(body)
+        .footer(confirm_footer(cancel_btn, confirm_btn).px(inset).pb(inset))
         .elevation(WindowElevation::Overlay)
         .build_for(dark);
     (dialog, width)
@@ -247,6 +253,54 @@ mod tests {
             viewport.1 * 0.5,
             card.rect
         );
+    }
+
+    #[test]
+    fn delete_session_keeps_both_actions_reachable_with_a_long_title() {
+        const VP: (f32, f32) = (320.0, 360.0);
+        let message = crate::catalogue::format(
+            "en",
+            "sessionList.delete.confirmMessage",
+            &[("label", &"Alpha ".repeat(250))],
+        );
+        let mut rt = rune::Runtime::new(
+            (message, None::<&'static str>),
+            |s, cx| {
+                layout::render(cx, |_| {
+                    col().w_full().h_full().child(delete_dialog(
+                        "Delete session",
+                        &s.0,
+                        None,
+                        "Cancel",
+                        "Delete",
+                        VP,
+                        |_: &mut (String, Option<&'static str>), _, _| false,
+                        |s, _| s.1 = Some(DELETE_CANCEL),
+                        |s, _| s.1 = Some(DELETE_CONFIRM),
+                    ))
+                })
+            },
+            VP,
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        for key in [DELETE_CANCEL, DELETE_CONFIRM] {
+            let [x, y, w, h] = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect;
+            assert!(
+                x >= 0.0 && y >= 0.0 && x + w <= VP.0 && y + h <= VP.1,
+                "{key}"
+            );
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.016);
+            assert_eq!(rt.state.1, Some(key));
+        }
     }
 
     #[test]

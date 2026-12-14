@@ -723,7 +723,10 @@ fn patch_file_card_toggle_scales_in_touch_mode_and_diff_frame_mounts_literal_pat
 
     let touch_target = tokens(true).length(crate::Length::TouchTarget).px();
     rt.set_touch_controls(true);
-    rt.frame(0.016);
+    // Let the presented bounds settle after the touch-mode transition.
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
     let touch = rt.presented("patch-toggle-1").expect("touch toggle").0;
     assert_eq!(touch[2], touch_target);
     assert_eq!(touch[3], touch_target);

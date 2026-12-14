@@ -6,6 +6,9 @@ use crate::{
 use rune::{El, ScrollSpec};
 use std::ops::Range;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy)]
 pub struct Query<'a> {
     pub terms: &'a [String],
@@ -96,22 +99,24 @@ pub(crate) fn highlights<'a>(
     text: &str,
     query: Query<'a>,
 ) -> impl Iterator<Item = rune::TextHighlight> + 'a {
+    highlight_ranges(query, query.ranges(text, 512))
+}
+
+fn highlight_ranges(
+    query: Query<'_>,
+    ranges: Vec<Range<usize>>,
+) -> impl Iterator<Item = rune::TextHighlight> {
     let t = tokens(layout::dark());
-    query
-        .ranges(text, 512)
-        .into_iter()
-        .enumerate()
-        .map(move |(i, range)| {
-            if query.active && i == 0 && query.claimed.is_none_or(|claimed| !claimed.replace(true))
-            {
-                rune::TextHighlight::new(range, t.color("transcript-search-active"))
-                    .radius(0.0)
-                    .color(t.color("transcript-search-active-ink"))
-                    .key("history-search-match")
-            } else {
-                rune::TextHighlight::new(range, t.color("transcript-search-mark")).radius(0.0)
-            }
-        })
+    ranges.into_iter().enumerate().map(move |(i, range)| {
+        if query.active && i == 0 && query.claimed.is_none_or(|claimed| !claimed.replace(true)) {
+            rune::TextHighlight::new(range, t.color("transcript-search-active"))
+                .radius(0.0)
+                .color(t.color("transcript-search-active-ink"))
+                .key("history-search-match")
+        } else {
+            rune::TextHighlight::new(range, t.color("transcript-search-mark")).radius(0.0)
+        }
+    })
 }
 
 pub fn terms(query: &str) -> Vec<String> {
@@ -181,34 +186,58 @@ fn ranked_ranges(text: &str, terms: &[String], limit: usize) -> Vec<Range<usize>
 }
 
 pub fn normalize_excerpt(text: &str) -> String {
+    compact_excerpt(text, &mut [])
+}
+
+fn compact_excerpt(text: &str, matches: &mut [Range<usize>]) -> String {
+    // Expanding folds can share a source character. Only starts and ends separately stay ordered.
+    let (mut start, mut end) = (0usize, 0usize);
+    let mut project = |at, offset| {
+        while let Some(hit) = matches.get_mut(start).filter(|hit| hit.start <= at) {
+            hit.start = offset;
+            start += 1;
+        }
+        while let Some(hit) = matches.get_mut(end).filter(|hit| hit.end <= at) {
+            hit.end = offset;
+            end += 1;
+        }
+    };
     let mut out = String::with_capacity(text.len());
-    for word in text.split_ascii_whitespace() {
-        if !out.is_empty() {
+    for (at, ch) in text.trim_ascii_end().char_indices() {
+        project(at, out.len());
+        if !ch.is_ascii_whitespace() {
+            out.push(ch);
+        } else if !out.is_empty() && !out.ends_with(' ') {
             out.push(' ');
         }
-        out.push_str(word);
     }
+    project(text.len(), out.len());
     out
 }
 
-pub fn excerpt(text: &str, terms: &[String], ranked: bool) -> El {
-    let query = (!terms.is_empty()).then_some(Query {
+fn excerpt_query(terms: &[String], ranked: bool) -> Query<'_> {
+    Query {
         terms,
         ranked,
         active: false,
         claimed: None,
-    });
-    ink(
-        rune::text(text).w_full().min_w(0.0).wrap_anywhere(),
-        text,
-        query,
-    )
+    }
+}
+
+fn excerpt_text(text: &str) -> El {
+    rune::text(text).w_full().min_w(0.0).wrap_anywhere()
+}
+
+pub fn excerpt(text: &str, terms: &[String], ranked: bool) -> El {
+    ink(excerpt_text(text), text, Some(excerpt_query(terms, ranked)))
 }
 
 pub fn result_button(kind: &str, text: &str, terms: &[String], ranked: bool, selected: bool) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let normalized = normalize_excerpt(text);
+    let query = excerpt_query(terms, ranked);
+    let mut matches = query.ranges(text, 512);
+    let normalized = compact_excerpt(text, &mut matches);
     let label = if normalized.is_empty() {
         kind.to_owned()
     } else {
@@ -236,7 +265,11 @@ pub fn result_button(kind: &str, text: &str, terms: &[String], ranked: bool, sel
             .color(t.color("text-muted"))
             .a11y_hidden(),
     )
-    .child(excerpt(&normalized, terms, ranked).a11y_hidden());
+    .child(
+        excerpt_text(&normalized)
+            .text_highlights(highlight_ranges(query, matches))
+            .a11y_hidden(),
+    );
     if let Some(hover) = hover {
         item = item.hover(hover);
     }
@@ -360,7 +393,10 @@ pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f
             .child(panel);
     }
     let width = (w - 2.0 * inset).min(POPOVER_MAX_WIDTH);
-    let available = h - 2.0 * inset;
+    // Borrow up to one header's height so short windows still have touchable results.
+    let extra = (180.0 - (h - 2.0 * inset)).clamp(0.0, top.clamp(0.0, 60.0));
+    let min_y = inset - extra;
+    let available = h - min_y - inset;
     // Anchor the search popover to the left edge of the transcript instead of centering it.
     let [x, y] = position.unwrap_or([left + inset, top + inset]);
     panel
@@ -368,7 +404,7 @@ pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f
         .max_h(available)
         .pin(
             Some((x - left).clamp(inset, (w - width - inset).max(inset))),
-            Some((y - top).clamp(inset, (h - height.min(available) - inset).max(inset))),
+            Some((y - top).clamp(min_y, (h - height.min(available) - inset).max(min_y))),
             None,
             None,
         )
@@ -446,6 +482,7 @@ pub fn results() -> El {
         .w_full()
         .min_w(0.0)
         .shrink()
+        .min_h(56.0)
         .max_h(RESULTS_MAX_HEIGHT)
         .scroll(ScrollSpec {
             stick_bottom: false,

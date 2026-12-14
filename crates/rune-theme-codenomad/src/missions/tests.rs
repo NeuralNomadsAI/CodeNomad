@@ -9,6 +9,27 @@ use crate::{
 use rune::{col, row};
 
 #[test]
+fn playbook_button_announces_the_visible_scenario() {
+    let mut rt = rune::Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                playbook_chip::<()>("Débogage", "Scénario", |_, _| {})
+            })
+        },
+        (320.0, 100.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let button = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "button")
+        .unwrap();
+    assert_eq!(button.label.as_deref(), Some("Débogage"));
+}
+
+#[test]
 fn mission_status_tones_resolve_in_both_appearances() {
     let tones = [
         StatusTone::Running,
@@ -527,9 +548,10 @@ fn toolbar_menu_trigger_respects_touch_mode_and_header_band_wraps_narrow() {
             |&touch, _| {
                 layout::with_appearance(true, || {
                     layout::with_touch_controls(touch, || {
-                        toolbar_menu_trigger("More")
+                        let trigger = toolbar_menu_trigger("More")
                             .build(false, None)
-                            .key("more-btn")
+                            .key("more-btn");
+                        row().center_y().child(trigger)
                     })
                 })
             },
@@ -561,7 +583,7 @@ fn toolbar_menu_trigger_respects_touch_mode_and_header_band_wraps_narrow() {
                     )
                     .field_size(FieldSize::Compact)
                     .build();
-                    header_band(
+                    let header = header_band(
                         "Actions",
                         toolbar_icon_button::<TextEdit>(
                             &PLUS,
@@ -594,7 +616,8 @@ fn toolbar_menu_trigger_respects_touch_mode_and_header_band_wraps_narrow() {
                             "Actions", "Start", "Stop", "Overview", "Open", "Delete", "More",
                         ),
                         Some(search),
-                    )
+                    );
+                    col().child(header)
                 })
             },
             (width, 160.0),

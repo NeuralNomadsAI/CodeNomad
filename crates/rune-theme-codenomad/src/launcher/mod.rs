@@ -31,7 +31,6 @@ use crate::{
     tokens,
 };
 use rune::{Color, El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
-use std::rc::Rc;
 
 /// Mirrors `@media (max-width: 639px)` in `styles/components/folder-home.css`.
 pub const MOBILE_BREAKPOINT: f32 = 640.0;
@@ -726,33 +725,25 @@ pub fn recent_row<S: 'static>(
         .child(meta_content);
 
     let dark = dark();
-    let mut primary = crate::list_row::apply_focus_ring(
-        col()
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .separate(Space::Xs)
-            .py(pad_y)
-            .role("button")
-            .label(a11y_label)
-            .help(open_elsewhere.unwrap_or(a11y_label))
-            .disabled(disabled)
-            .key(primary_key.to_owned()),
-        dark,
-        crate::list_row::RowFocusRing::Default,
-    )
-    .child(title_line)
-    .child(path_line);
+    let mut primary = crate::list_row::ListRow::button(a11y_label)
+        .key(primary_key)
+        .selection(crate::list_row::RowSelection::Transparent)
+        .help(open_elsewhere.unwrap_or(a11y_label))
+        .disabled(disabled)
+        .on_press_tx(on_open);
     if let Some(elsewhere_label) = open_elsewhere {
         primary = primary.description(elsewhere_label);
     }
-    if !disabled {
-        let action = Rc::new(on_open);
-        let on_press = action.clone();
-        primary = primary
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-            .on_key(layout::enter_action(action));
-    }
+    // Keep the full-row target behind the inline badge so the Web mirror sees two buttons.
+    let details = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .separate(Space::Xs)
+        .py(pad_y)
+        .child(crate::shell::cover(primary.build_for(dark)))
+        .child(title_line)
+        .child(path_line);
 
     let mut line = crate::list_row::apply_divider(
         row()
@@ -763,7 +754,7 @@ pub fn recent_row<S: 'static>(
             .min_w(0.0)
             .hover_group()
             .role("listitem")
-            .child(primary),
+            .child(details),
         dark,
         crate::list_row::RowDivider::Base,
     );

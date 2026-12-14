@@ -77,16 +77,11 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
             println!("project-tabs-close:{id}");
         };
         let strip = if s.primitive {
-            tabs::tab(
-                &s.locale,
-                &items[0],
-                s.active == items[0].id,
-                true,
-                select,
-                close,
-            )
+            items
+                .first()
+                .map(|item| tabs::tab(&s.locale, item, s.active == item.id, true, select, close))
         } else {
-            tabs::strip(
+            Some(tabs::strip(
                 cx.touch_controls(),
                 &s.locale,
                 &items,
@@ -106,7 +101,7 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
                     println!("project-tabs-new");
                 },
                 [],
-            )
+            ))
         };
         rune::row()
             .w_full()
@@ -117,7 +112,7 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
                 0.0
             })
             .fill(tokens(cx.system_dark()).color("surface-secondary"))
-            .child(strip)
+            .children(strip)
     })
 }
 fn main() {
@@ -131,4 +126,24 @@ fn main() {
         init,
         view,
     ));
+}
+
+#[test]
+fn primitive_can_close_the_last_tab() {
+    let gallery = Gallery {
+        locale: "en".into(),
+        rows: vec![("tab-0".into(), "Alpha".into())],
+        active: "tab-0".into(),
+        next: 1,
+        primitive: true,
+        halo: false,
+    };
+    let mut rt = rune::Runtime::new(gallery, view, (400.0, 80.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    let (x, y) = rt.find("c-tab-0").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(rt.state.rows.is_empty());
+    assert!(rt.find("t-tab-0").is_none());
 }

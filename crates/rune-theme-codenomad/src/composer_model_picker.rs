@@ -337,6 +337,18 @@ pub fn model_favorite_button<S: 'static>(
         .build()
 }
 
+pub(super) fn picker_option(name: &str, badge: Option<&str>, subtitle: Option<&str>) -> El {
+    let option = row().role("option");
+    let option = match badge {
+        Some(badge) => option.label(format!("{name}, {badge}")),
+        None => option.label(name),
+    };
+    match subtitle {
+        Some(detail) => option.description(detail),
+        None => option,
+    }
+}
+
 /// Left-aligned selectable row inside model, agent, and thinking pickers (`min-h: 40px`,
 /// right-aligned blue checkmark, optional inline badge and trailing star toggle).
 #[allow(clippy::too_many_arguments)]
@@ -355,7 +367,9 @@ fn model_picker_row_inner<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
 
-    let title = if let Some(badge_text) = badge.filter(|s| !s.trim().is_empty()) {
+    let badge = badge.filter(|s| !s.trim().is_empty());
+    let subtitle = subtitle.filter(|s| !s.trim().is_empty());
+    let title = if let Some(badge_text) = badge {
         let badge_style = TextStyle::new(
             t.number("font-size-xs").px(),
             t.number("font-weight-medium").px(),
@@ -402,7 +416,7 @@ fn model_picker_row_inner<S: 'static>(
         .items_start()
         .gap(2.0)
         .child(title);
-    if let Some(sub) = subtitle.filter(|s| !s.trim().is_empty()) {
+    if let Some(sub) = subtitle {
         copy = copy.child(
             text(sub)
                 .font(t.text(TextRole::Small))
@@ -415,13 +429,7 @@ fn model_picker_row_inner<S: 'static>(
     let check = option_check_slot(dark, selected, true);
     let (bg, hover) = option_row_colors(dark, selected, highlighted, disabled);
 
-    let option_label = if let Some(badge_text) = badge.filter(|s| !s.trim().is_empty()) {
-        format!("{name}, {badge_text}")
-    } else {
-        name.to_owned()
-    };
-
-    let mut option = row()
+    let mut option = picker_option(name, badge, subtitle)
         .key(key)
         .grow(1.0)
         .shrink()
@@ -436,8 +444,6 @@ fn model_picker_row_inner<S: 'static>(
         .py(t.space(Space::Sm).px())
         .items_center()
         .gap(t.space(Space::Sm).px())
-        .role("option")
-        .label(option_label)
         .focus_selected(selected)
         .disabled(disabled)
         .aria_disabled(disabled)
@@ -561,4 +567,39 @@ pub fn model_picker_row<S: 'static>(
 /// Empty-state row shown when the search filter matches no models.
 pub fn model_picker_empty(message: &str) -> El {
     empty_row("model-picker-empty", message, false)
+}
+
+#[test]
+fn homonymous_models_expose_their_distinct_ids() {
+    let ids = ["provider/base", "provider/fast"];
+    let mut rt = rune::Runtime::new(
+        ids,
+        |ids, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .role("listbox")
+                    .children(ids.iter().enumerate().map(|(i, id)| {
+                        model_picker_row(
+                            format!("choice-{i}"),
+                            "Example",
+                            Some(id),
+                            false,
+                            false,
+                            false,
+                            |_: &mut [&str; 2], _| {},
+                            |_, _, _| {},
+                        )
+                    }))
+            })
+        },
+        (340.0, 200.0),
+        rune::Env::default(),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let options = &tree["children"][0]["children"];
+    for (i, id) in ids.iter().enumerate() {
+        assert_eq!(options[i]["name"], "Example");
+        assert_eq!(options[i]["description"], *id);
+    }
 }

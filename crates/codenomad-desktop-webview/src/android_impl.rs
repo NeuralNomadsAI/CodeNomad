@@ -465,23 +465,29 @@ pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeUpd
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_neuralnomads_codenomad_rune_WebViewHost_nativeDetach(
     env: *mut JNIEnv,
-    _host_obj: jobject,
+    host_obj: jobject,
 ) {
-    let previous = HOST.lock().ok().and_then(|mut guard| guard.take());
-    if let Some(prev) = previous
-        && !env.is_null()
-        && !prev.obj.is_null()
-    {
-        // SAFETY: `env` is valid and `prev.obj` is a live JNI GlobalRef.
-        unsafe {
-            if let Some(del_global) = (**env).DeleteGlobalRef {
-                del_global(env, prev.obj);
-            }
-        }
+    if env.is_null() || host_obj.is_null() {
+        return;
     }
-    if let Ok(mut active) = ACTIVE.lock() {
-        *active = None;
-    }
+    // SAFETY: ART supplies the current thread's JNI environment and local receiver.
+    let jni = unsafe { &**env };
+    let (Some(same), Some(delete)) = (jni.IsSameObject, jni.DeleteGlobalRef) else {
+        return;
+    };
+    let (previous, _view) = {
+        let Ok(mut host) = HOST.lock() else { return };
+        // SAFETY: HOST keeps the global reference live for the identity check.
+        let Some(previous) = host.take_if(|h| unsafe { same(env, h.obj, host_obj) == JNI_TRUE })
+        else {
+            return;
+        };
+        // Keep attach blocked until the old view is removed; drop its wake outside both locks.
+        let view = ACTIVE.lock().ok().and_then(|mut active| active.take());
+        (previous, view)
+    };
+    // SAFETY: we exclusively own the global reference taken from HOST.
+    unsafe { delete(env, previous.obj) };
 }
 
 #[unsafe(no_mangle)]
@@ -859,3 +865,7 @@ impl Drop for PlatformWebView {
         self.close();
     }
 }
+
+#[cfg(test)]
+#[path = "android_impl/tests.rs"]
+mod tests;

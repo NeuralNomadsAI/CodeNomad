@@ -189,6 +189,7 @@ fn select_with_disabled_reason_stays_reachable_and_inert() {
     rt.frame(0.02);
     rt.update(|_, tx| tx.focus("native-scope-trigger", true));
     rt.frame(0.02);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("native-scope-trigger")));
     rt.key(KeyEvent {
         key: Key::Enter,
         mods: Mods::default(),

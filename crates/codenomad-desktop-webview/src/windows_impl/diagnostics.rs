@@ -126,17 +126,48 @@ fn shrink(method: &str, mut params: Value, max_text: usize) -> Value {
     params
 }
 
+#[derive(Default)]
+struct RequestWindow {
+    keys: HashSet<Arc<str>>,
+    order: VecDeque<Arc<str>>,
+}
+
+impl RequestWindow {
+    fn remember(&mut self, key: Arc<str>) -> bool {
+        if !self.keys.insert(key.clone()) {
+            return false;
+        }
+        if self.order.len() == spec().max_events
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.keys.remove(&oldest);
+        }
+        self.order.push_back(key);
+        true
+    }
+}
+
+struct Event {
+    sequence: u64,
+    method: String,
+    params: Value,
+    session: Option<String>,
+    size: usize,
+    timestamp_ms: Option<u64>,
+}
+
 struct State {
     instance: u64,
     epoch: u64,
     sequence: u64,
     delivered: u64,
     lost_messages: u64,
-    lost_requests: HashSet<String>,
-    ended_requests: HashSet<String>,
+    lost_requests: u64,
+    recent_losses: RequestWindow,
+    ended_requests: RequestWindow,
     navigation: Option<u64>,
     tallies: [(usize, usize); 2],
-    events: VecDeque<(u64, String, Value, Option<String>, usize)>,
+    events: VecDeque<Event>,
     contexts: VecDeque<(Option<String>, i64, bool)>,
 }
 
@@ -149,8 +180,9 @@ impl State {
             sequence: 0,
             delivered: 0,
             lost_messages: 0,
-            lost_requests: HashSet::new(),
-            ended_requests: HashSet::new(),
+            lost_requests: 0,
+            recent_losses: RequestWindow::default(),
+            ended_requests: RequestWindow::default(),
             navigation: None,
             tallies: [(0, 0); 2],
             events: VecDeque::new(),
@@ -198,25 +230,23 @@ impl State {
             self.lost_messages += 1;
             return;
         }
-        if self.lost_requests.len() >= spec.max_events
-            || self.ended_requests.len() >= spec.max_events
-        {
-            return;
-        }
         if method == "Target.detachedFromTarget"
             && let Some(frame) = params["sessionId"].as_str()
         {
-            self.ended_requests.insert(format!("{frame}:*"));
+            self.ended_requests.remember(format!("{frame}:*").into());
+            return;
         }
         let (Class::Network, Some(request)) = (class_of(method), params["requestId"].as_str())
         else {
             return;
         };
-        let key = format!("{}:{request}", session.unwrap_or_default());
-        if spec.ending_events.iter().any(|event| event == method) {
-            self.ended_requests.insert(key.clone());
+        let key: Arc<str> = format!("{}:{request}", session.unwrap_or_default()).into();
+        if self.recent_losses.remember(key.clone()) {
+            self.lost_requests += 1;
         }
-        self.lost_requests.insert(key);
+        if spec.ending_events.iter().any(|event| event == method) {
+            self.ended_requests.remember(key);
+        }
     }
 }
 
@@ -252,13 +282,19 @@ impl Buffer {
         let class = class_of(method) as usize;
         buffer.sequence += 1;
         let sequence = buffer.sequence;
-        buffer.events.push_back((
+        buffer.events.push_back(Event {
             sequence,
-            method.to_string(),
-            value,
-            session.map(str::to_string),
+            method: method.to_string(),
+            params: value,
+            session: session.map(str::to_string),
             size,
-        ));
+            timestamp_ms: (method == "Network.webSocketCreated").then(|| {
+                std::time::UNIX_EPOCH
+                    .elapsed()
+                    .unwrap_or_default()
+                    .as_millis() as u64
+            }),
+        });
         buffer.tallies[class].0 += 1;
         buffer.tallies[class].1 += size;
         while buffer.tallies[class].0 > spec.max_events || buffer.tallies[class].1 > spec.max_bytes
@@ -266,18 +302,17 @@ impl Buffer {
             let Some(index) = buffer
                 .events
                 .iter()
-                .position(|(_, method, ..)| class_of(method) as usize == class)
+                .position(|event| class_of(&event.method) as usize == class)
             else {
                 break;
             };
-            let Some((sequence, method, params, session, bytes)) = buffer.events.remove(index)
-            else {
+            let Some(event) = buffer.events.remove(index) else {
                 break;
             };
             buffer.tallies[class].0 -= 1;
-            buffer.tallies[class].1 -= bytes;
-            if sequence > buffer.delivered {
-                buffer.lose(&method, &params, session.as_deref());
+            buffer.tallies[class].1 -= event.size;
+            if event.sequence > buffer.delivered {
+                buffer.lose(&event.method, &event.params, event.session.as_deref());
             }
         }
     }
@@ -295,8 +330,9 @@ impl Buffer {
             buffer.epoch += 1;
             buffer.delivered = buffer.sequence;
             buffer.lost_messages = 0;
-            buffer.lost_requests.clear();
-            buffer.ended_requests.clear();
+            buffer.lost_requests = 0;
+            buffer.recent_losses = RequestWindow::default();
+            buffer.ended_requests = RequestWindow::default();
         }
     }
 
@@ -316,31 +352,34 @@ impl Buffer {
         let first = buffer
             .events
             .front()
-            .map_or(buffer.sequence + 1, |(sequence, ..)| *sequence);
+            .map_or(buffer.sequence + 1, |event| event.sequence);
         let mut next = after.max(first.saturating_sub(1));
         let (mut events, mut bytes) = (Vec::new(), 0);
-        for (sequence, method, params, session, size) in &buffer.events {
-            if *sequence <= after {
+        for entry in &buffer.events {
+            if entry.sequence <= after {
                 continue;
             }
-            if events.len() >= spec.max_read || bytes + size > spec.max_read_bytes {
+            if events.len() >= spec.max_read || bytes + entry.size > spec.max_read_bytes {
                 break;
             }
-            let mut event = json!({ "method": method, "params": params });
-            if let Some(session) = session {
+            let mut event = json!({ "method": entry.method, "params": entry.params });
+            if let Some(session) = &entry.session {
                 event["session"] = json!(session);
             }
+            if let Some(timestamp) = entry.timestamp_ms {
+                event["timestampMs"] = json!(timestamp);
+            }
             events.push(event);
-            bytes += size;
-            next = *sequence;
+            bytes += entry.size;
+            next = entry.sequence;
         }
         buffer.delivered = buffer.delivered.max(next);
         json!({
             "epoch": format!("{}:{}", buffer.instance, buffer.epoch),
             "events": events,
             "next": next,
-            "lost": { "messages": buffer.lost_messages, "requests": buffer.lost_requests.len() },
-            "lostRequests": buffer.ended_requests.iter().collect::<Vec<_>>(),
+            "lost": { "messages": buffer.lost_messages, "requests": buffer.lost_requests },
+            "lostRequests": buffer.ended_requests.order.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
             "more": next < buffer.sequence,
             "contexts": buffer.contexts.iter().map(|(session, id, page)| {
                 let mut context = json!({ "id": id, "page": page });
@@ -518,6 +557,64 @@ mod tests {
         let reopened = buffer.read(0);
         assert_ne!(reopened["epoch"], after["epoch"]);
         assert!(reopened["events"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn recent_endings_survive_more_than_one_buffer_of_losses() {
+        let buffer = Buffer::new();
+        let max = spec().max_events;
+        for i in 0..max {
+            buffer.record(
+                "Network.loadingFinished",
+                &format!(r#"{{"requestId":"{i}"}}"#),
+                None,
+            );
+        }
+        buffer.record(
+            "Network.loadingFailed",
+            r#"{"requestId":"live"}"#,
+            Some("child"),
+        );
+        buffer.record(
+            "Network.loadingFinished",
+            r#"{"requestId":"live"}"#,
+            Some("child"),
+        );
+        buffer.record(
+            "Target.detachedFromTarget",
+            r#"{"sessionId":"frame"}"#,
+            None,
+        );
+        for _ in 0..max {
+            buffer.record(
+                "Network.responseReceivedExtraInfo",
+                r#"{"requestId":"x"}"#,
+                None,
+            );
+        }
+        let read = buffer.read(0);
+        assert_eq!(read["lost"]["requests"], max + 1);
+        let endings = read["lostRequests"].as_array().unwrap();
+        assert_eq!(endings.len(), max);
+        assert!(endings.contains(&json!("child:live")));
+        assert!(endings.contains(&json!("frame:*")));
+        assert!(!endings.contains(&json!(":0")));
+        buffer.restart(None);
+        let read = buffer.read(0);
+        assert_eq!(read["lost"]["requests"], 0);
+        assert_eq!(read["lostRequests"], json!([]));
+    }
+
+    #[test]
+    fn websocket_creation_keeps_its_capture_time() {
+        let buffer = Buffer::new();
+        let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+        let before = now();
+        buffer.record("Network.webSocketCreated", r#"{"requestId":"ws"}"#, None);
+        let after = now();
+        let timestamp = buffer.read(0)["events"][0]["timestampMs"].as_u64().unwrap();
+        assert!((before..=after).contains(&timestamp));
+        assert_eq!(buffer.read(0)["events"][0]["timestampMs"], timestamp);
     }
 
     #[test]

@@ -275,6 +275,7 @@ pub fn extension_review<S: 'static>(
         .child(customize_paragraph(warning, "text-primary"))
         .child(
             crate::selection_controls::Checkbox::new(trust_label, trusted)
+                .disabled(busy)
                 .primary_label()
                 .wrapping_label()
                 .top_aligned()

@@ -1,7 +1,10 @@
 mod io;
 mod security;
 
-use super::{AttachProbe, AttachState, SecondLaunch, format_attach_line, parse_attach_response};
+use super::{
+    AttachProbe, AttachState, SecondLaunch, dispatch_focus, format_attach_line,
+    parse_attach_response,
+};
 use io::{connect_client, create_pipe, read_overlapped, write_overlapped};
 use security::{
     MutexGuard, OwnedHandle, create_event, object_names, peer_matches_current_user,
@@ -17,8 +20,8 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
-        WAIT_ABANDONED_0, WAIT_OBJECT_0,
+        ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, WAIT_ABANDONED_0,
+        WAIT_OBJECT_0,
     },
     Storage::FileSystem::{
         CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, SECURITY_IDENTIFICATION,
@@ -100,18 +103,22 @@ fn serve_client(
     let Some(ack_len) = read_overlapped(pipe, &mut ack, Some(stop_event), IO_TIMEOUT) else {
         return;
     };
-    if !ack[..ack_len].starts_with(b"OK\n") {
+    if !ack[..ack_len].starts_with(b"OK\n") || !dispatch_focus(focus_existing, on_focus) {
         return;
     }
-    on_focus();
     if write_overlapped(pipe, b"DONE\n", Some(stop_event), IO_TIMEOUT) {
         let mut eof = [0u8; 4];
         let _ = read_overlapped(pipe, &mut eof, Some(stop_event), IO_TIMEOUT);
     }
 }
 
-fn connect_owner_pipe(scope_id: &str) -> Option<(OwnedHandle, u32)> {
-    let (_, pipe_name) = object_names(scope_id)?;
+enum ConnectError {
+    Busy,
+    Unavailable,
+}
+
+fn connect_owner_pipe(scope_id: &str) -> Result<(OwnedHandle, u32), ConnectError> {
+    let (_, pipe_name) = object_names(scope_id).ok_or(ConnectError::Unavailable)?;
     let deadline = Instant::now() + CONNECT_DEADLINE;
     let pipe = loop {
         // SAFETY: `pipe_name` is NUL-terminated; SQOS_IDENTIFICATION prevents impersonation.
@@ -131,10 +138,12 @@ fn connect_owner_pipe(scope_id: &str) -> Option<(OwnedHandle, u32)> {
         }
         // SAFETY: Reads last Win32 error; OwnedHandle::new did not clobber it.
         let err = unsafe { GetLastError() };
-        if err == ERROR_FILE_NOT_FOUND || err != ERROR_PIPE_BUSY {
-            return None;
+        if err != ERROR_PIPE_BUSY {
+            return Err(ConnectError::Unavailable);
         }
-        let remaining = deadline.checked_duration_since(Instant::now())?;
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(ConnectError::Busy)?;
         let wait_ms = remaining.as_millis().clamp(1, 200) as u32;
         // SAFETY: `pipe_name` is NUL-terminated.
         unsafe {
@@ -146,9 +155,9 @@ fn connect_owner_pipe(scope_id: &str) -> Option<(OwnedHandle, u32)> {
     if unsafe { GetNamedPipeServerProcessId(pipe.raw(), &mut server_pid) } == 0
         || !peer_matches_current_user(server_pid)
     {
-        return None;
+        return Err(ConnectError::Unavailable);
     }
-    Some((pipe, server_pid))
+    Ok((pipe, server_pid))
 }
 
 pub fn query_attach(scope_id: &str) -> AttachProbe {
@@ -160,8 +169,10 @@ pub fn request_renew(scope_id: &str) -> AttachProbe {
 }
 
 fn query_command(scope_id: &str, command: &[u8], read_timeout: Duration) -> AttachProbe {
-    let Some((pipe, _)) = connect_owner_pipe(scope_id) else {
-        return AttachProbe::None;
+    let (pipe, _) = match connect_owner_pipe(scope_id) {
+        Ok(owner) => owner,
+        Err(ConnectError::Busy) if command == b"RENEW\n" => return AttachProbe::Wait,
+        Err(_) => return AttachProbe::None,
     };
     if !write_overlapped(pipe.raw(), command, None, IO_TIMEOUT) {
         return AttachProbe::None;
@@ -183,7 +194,7 @@ pub fn try_enter(scope_id: &str, allow_focus: bool) -> SecondLaunch {
             AttachProbe::Wait | AttachProbe::None => SecondLaunch::Proceed,
         };
     }
-    let Some((pipe, server_pid)) = connect_owner_pipe(scope_id) else {
+    let Ok((pipe, server_pid)) = connect_owner_pipe(scope_id) else {
         return SecondLaunch::Proceed;
     };
     if !write_overlapped(pipe.raw(), b"ASK\n", None, IO_TIMEOUT) {
@@ -239,7 +250,7 @@ pub(super) fn pipe_ready(scope_id: &str) -> bool {
         return true;
     }
     // SAFETY: Reads the last Win32 error from WaitNamedPipeW.
-    unsafe { GetLastError() != ERROR_FILE_NOT_FOUND }
+    unsafe { GetLastError() != windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND }
 }
 
 pub struct Coordinator {

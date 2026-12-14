@@ -42,20 +42,22 @@ fn toolbar_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let side = if layout::touch_controls() {
+    button
+        .profile(IconButtonProfile::ControlToolbar)
+        .size(toolbar_button_side())
+        .disabled(disabled)
+        .on_press_tx(press)
+        .build()
+        .key(key)
+}
+
+fn toolbar_button_side() -> f32 {
+    let t = tokens(layout::dark());
+    if layout::touch_controls() {
         t.length(Length::TouchTarget).px()
     } else {
         t.space(Space::Lg).px() * 2.0
-    };
-    button
-        .profile(IconButtonProfile::ControlToolbar)
-        .size(side)
-        .disabled(disabled)
-        .on_press_tx(press)
-        .build_for(dark)
-        .key(key)
+    }
 }
 
 /// Session header globe button toggling Web Preview <-> Chat.
@@ -192,22 +194,35 @@ pub fn toolbar<S: 'static>(
         submit_for_btn,
     );
     if compact {
+        // Wrap at the actual width. When the guest needs the remaining height,
+        // only navigation scrolls; the address and close button stay in place.
+        let buttons = row()
+            .full_width()
+            .flex_wrap()
+            .separate(Space::Xs)
+            .children(navigation)
+            .children(extra_controls);
         let controls = row()
             .full_width()
+            .shrink()
+            .min_h(toolbar_button_side())
             .items_start()
             .separate(Space::Xs)
             .child(
-                row()
+                col()
+                    .key("web-preview-navigation")
                     .grow(1.0)
                     .shrink()
                     .min_w(0.0)
-                    .flex_wrap()
-                    .separate(Space::Xs)
-                    .children(navigation)
-                    .children(extra_controls),
+                    .self_stretch()
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(buttons)
+                    .hover_scrollbar(),
             )
             .child(close_button);
-        toolbar_surface(col().separate(Space::Xs), title)
+        toolbar_surface(col().shrink().separate(Space::Xs), title)
             .child(controls)
             .child(
                 row()
@@ -290,8 +305,9 @@ pub fn dismiss_toolbar(title: &str, close_button: El) -> El {
 
 fn toolbar_height() -> f32 {
     let t = tokens(layout::dark());
-    (t.space(Space::Lg).px() + t.space(Space::Sm).px()) * 2.0
-        + t.metric("windowIconFocus", "outlineWidth").px()
+    // The boxed address field surrounds its touch-sized clear button with a 1px border.
+    let address_row = toolbar_button_side() + if layout::touch_controls() { 2.0 } else { 0.0 };
+    address_row + t.space(Space::Sm).px() * 2.0 + 1.0
 }
 
 pub fn compact_toolbar(width: f32) -> bool {
@@ -303,8 +319,8 @@ pub fn minimum_session_height(compact: bool) -> f32 {
         + minimum_canvas_height()
         + if compact {
             let t = tokens(layout::dark());
-            // Two extra rows leave room for navigation to wrap at high zoom.
-            (t.space(Space::Lg).px() * 2.0 + t.space(Space::Xs).px()) * 2.0
+            // Reserve two navigation rows before scrolling overflow.
+            (toolbar_button_side() + t.space(Space::Xs).px()) * 2.0
         } else {
             0.0
         }
@@ -614,30 +630,32 @@ pub fn sidecar_list_row(
     let info = col()
         .grow(1.0)
         .shrink()
-        .min_w(0.0)
+        .min_w(160.0)
         .separate(Space::Xs)
         .child(
             text(name)
                 .text_role(TextRole::Body)
                 .color(t.color("text-primary"))
-                .wrap(),
+                .wrap_anywhere(),
         )
         .child(
             text(endpoint)
                 .text_role(TextRole::MonoSmall)
                 .color(t.color("text-secondary"))
                 .literal_direction()
-                .wrap(),
+                .wrap_anywhere(),
         )
         .child(
             text(base_detail)
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted"))
                 .literal_direction()
-                .wrap(),
+                .wrap_anywhere(),
         );
     let right = row()
         .center_y()
+        .shrink()
+        .min_w(0.0)
         .flex_wrap()
         .separate(Space::Xs)
         .child(sidecar_status_badge(status_label, running))
@@ -857,6 +875,145 @@ mod tests {
         assert_eq!(rt.presented_focus_key(), Some(VIEWPORT_TRIGGER));
     }
 
+    type PreviewState = (TextEdit, bool);
+
+    fn preview_toolbar((edit, compact): &PreviewState, base: Option<&str>) -> El {
+        fn noop(_: &mut PreviewState, _: &mut Tx) {}
+        let picker = viewport_picker(
+            "Viewport size",
+            "Emulation hint",
+            &["Responsive", "Desktop", "Mobile"],
+            ("Responsive", ViewportIcon::Responsive),
+            false,
+            noop,
+            noop,
+            |_, _, _| {},
+            None,
+        );
+        toolbar(
+            "Web preview",
+            *compact,
+            base,
+            edit,
+            "Preview URL",
+            "https://staging.example.com",
+            true,
+            false,
+            false,
+            "Back",
+            "Forward",
+            "Refresh",
+            "Go",
+            "Clear",
+            noop,
+            noop,
+            noop,
+            |s| &mut s.0,
+            noop,
+            [
+                picker,
+                comment_button("Comment", false, false, noop),
+                detach_button("Floating window", false, noop),
+            ],
+            crate::window_control::close_button(
+                crate::window_control::CloseKind::Window,
+                "Close",
+                noop,
+            )
+            .key("preview-test-close"),
+        )
+    }
+
+    #[test]
+    fn preview_reserves_the_guest_above_the_composer_with_mouse_or_touch() {
+        for width in [240.0, 640.0, 180.0] {
+            for touch in [false, true] {
+                let compact = compact_toolbar(width);
+                let reserve =
+                    layout::with_touch_controls(touch, || minimum_session_height(compact));
+                let mut rt = Runtime::new(
+                    (TextEdit::new("https://example.test/"), compact),
+                    |state, cx| {
+                        layout::render(cx, |_| {
+                            let bar = preview_toolbar(state, None);
+                            let preview =
+                                viewport_shell(bar, None, el(), |_: &mut PreviewState, _, tx| {
+                                    tx.live_only()
+                                });
+                            let session = crate::interruption::SessionLayout::default();
+                            crate::interruption::session_surface(session)
+                                .child(in_session(preview, session, state.1))
+                                .child(el().key("composer").h(44.0))
+                        })
+                    },
+                    (width, reserve + 44.0),
+                    Env::new(true, 1.0),
+                );
+                rt.set_touch_controls(touch);
+                rt.frame(0.0);
+                let bar = rt.presented("web-preview-toolbar").unwrap().0;
+                let guest = rt.presented("web-preview-viewport").unwrap().0;
+                let dock = rt.presented("composer").unwrap().0;
+                let min = minimum_canvas_height();
+                assert!(
+                    bar[3] + min <= reserve && guest[3] >= min && guest[1] + guest[3] <= dock[1],
+                    "{width}px touch={touch} reserve={reserve} bar={bar:?} guest={guest:?} composer={dock:?}"
+                );
+                if compact {
+                    let (x, y) = rt.find("web-preview-navigation").unwrap();
+                    rt.set_wheel_glide(false);
+                    rt.wheel(x, y, -200.0);
+                    for _ in 0..20 {
+                        rt.frame(1.0 / 60.0);
+                    }
+                    let detach = rt
+                        .elements()
+                        .into_iter()
+                        .find(|e| e.key.as_deref() == Some("web-preview-detach"))
+                        .unwrap();
+                    assert!(
+                        detach.visible[3] >= detach.rect[3] - 0.5,
+                        "{width}px touch={touch} last control {:?} visible {:?}",
+                        detach.rect,
+                        detach.visible
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_compact_navigation_scrollbar_reveals_detach() {
+        let mut rt = Runtime::new(
+            (TextEdit::new("https://example.test/"), true),
+            |state, cx| {
+                layout::render(cx, |_| {
+                    let bar = preview_toolbar(state, None);
+                    viewport_shell(bar, None, el(), |_: &mut PreviewState, _, tx| {
+                        tx.live_only()
+                    })
+                })
+            },
+            (155.0, minimum_session_height(true)),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let [_, top, _, height] = rt.presented("web-preview-navigation").unwrap().0;
+        assert!(rt.presented("web-preview-detach").unwrap().0[1] >= top + height);
+        let (x, y) = rt.find("web-preview-navigation").unwrap();
+        rt.pointer_move(x, y);
+        for _ in 0..20 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (x, y) = rt.find("thumb").expect("navigation scrollbar on hover");
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, top + height);
+        rt.pointer_up(x, top + height);
+        rt.frame(0.1);
+        let [_, y, _, h] = rt.presented("web-preview-detach").unwrap().0;
+        assert!(y >= top && y + h <= top + height + 0.5);
+    }
+
     #[test]
     fn preview_still_has_a_viewport_in_a_short_scrolling_session() {
         let mut rt = Runtime::new(
@@ -1000,50 +1157,10 @@ mod tests {
         assert!(!compact_toolbar(540.0));
 
         let mut rt = Runtime::new(
-            TextEdit::new("http://localhost:3000/"),
-            |edit, cx| {
+            (TextEdit::new("http://localhost:3000/"), true),
+            |state, cx| {
                 layout::render(cx, |_| {
-                    let picker = viewport_picker(
-                        "Viewport size",
-                        "Emulation hint",
-                        &["Responsive", "Desktop", "Mobile"],
-                        ("Responsive", ViewportIcon::Responsive),
-                        false,
-                        |_: &mut TextEdit, _| {},
-                        |_, _| {},
-                        |_, _, _| {},
-                        None,
-                    );
-                    let detach = detach_button("Floating window", false, |_: &mut TextEdit, _| {});
-                    let comment = comment_button("Comment", false, false, |_: &mut TextEdit, _| {});
-                    toolbar(
-                        "Web preview",
-                        true,
-                        Some("docs:4000/sidecars/docs"),
-                        edit,
-                        "Preview URL",
-                        "https://staging.example.com",
-                        true,
-                        false,
-                        false,
-                        "Back",
-                        "Forward",
-                        "Refresh",
-                        "Go",
-                        "Clear",
-                        |_, _| {},
-                        |_, _| {},
-                        |_, _| {},
-                        |e| e,
-                        |_, _| {},
-                        [picker, comment, detach],
-                        crate::window_control::close_button(
-                            crate::window_control::CloseKind::Window,
-                            "Close",
-                            |_: &mut TextEdit, _| {},
-                        )
-                        .key("preview-test-close"),
-                    )
+                    preview_toolbar(state, Some("docs:4000/sidecars/docs"))
                 })
             },
             (220.0, 320.0),

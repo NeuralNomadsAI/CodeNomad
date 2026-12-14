@@ -578,7 +578,7 @@ pub fn header(left: bool, right: bool, touch: bool, actions: impl IntoIterator<I
         )
 }
 
-/// Compact muted single-line session title rendered in the lower band of the fixed 60 px header
+/// Compact single-line session title rendered in the lower band of the fixed 60 px header
 /// when the left sidebar is collapsed or on narrow viewports, matching Solid
 /// `.session-header-active-title` (`13px`, weight `500`, `max-width: 32rem`).
 pub fn header_active_title(title: &str) -> El {
@@ -587,7 +587,6 @@ pub fn header_active_title(title: &str) -> El {
     text(title)
         .font(font)
         .color(t.color("text-secondary"))
-        .opacity(0.5)
         .max_w(512.0)
         .truncate()
         .shrink()

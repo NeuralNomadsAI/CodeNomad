@@ -28,6 +28,7 @@ pub fn header_icon_button_with_help<S: 'static>(
     let mut button = IconButton::new(glyph, name, ButtonIntent::value_toggle(active))
         .profile(crate::icon_button::IconButtonProfile::CanvasToolbar)
         .disabled(disabled)
+        .focusable_when_disabled(help.is_some())
         .on_press_tx(press);
     if let Some(help) = help {
         button = button.help(help.clone()).description(help);
