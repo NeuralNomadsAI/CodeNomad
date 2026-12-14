@@ -265,6 +265,11 @@ impl Ui {
             } if workspace_id == self.backend.workspace && session_id == self.backend.session => {
                 self.close_reader();
             }
+            WorkspaceEvent::UiPreferencesChanged if !self.stopped => {
+                self.tree.invalidate_all();
+                self.pending = None;
+                self.due = Some(0.0);
+            }
             WorkspaceEvent::NativeFilesystemChanged { workspace_id }
             | WorkspaceEvent::WorktreesChanged { workspace_id }
                 if workspace_id == self.backend.workspace && !self.stopped =>

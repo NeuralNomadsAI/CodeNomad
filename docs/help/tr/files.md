@@ -17,6 +17,8 @@
 
 Genişletilmiş klasörler mod değişikliklerinden etkilenmez. Görünür Çalışma alanı klasörleri, arka uç ana bilgisayarında oluşturulan, düzenlenen, yeniden adlandırılan veya silinen dosyaları kendiliğinden algılar; sürekli etkinlik sırasında bu en fazla beş saniyede bir olur. Daraltılmış klasörler ve diğer çalışma ağaçları yalnızca onları gösterdiğinizde yeniden okunur.
 
+Git tarafından yok sayılan dosya ve klasörler varsayılan olarak görünür kalır. Bunları Çalışma alanı ve `@` dosya aramasından gizlemek için **Ayarlar → Gelişmiş → .gitignore dosyalarını dikkate al** seçeneğini açın. `.ignore` kuralları (`!` olumsuzlama dahil) `@` dosya aramasında her zaman geçerlidir ve ikisi de eşleştiğinde `.gitignore` kurallarını geçersiz kılar.
+
 Satır eylemleri arasında **Yolu kopyala** ve istemcinin arka uç yollarının açılmasını desteklediği durumlarda **Varsayılan uygulamayla aç**, **Klasörde göster**, **Dosya yöneticisinde aç** ve **Burada terminal aç** gibi dosya yöneticisi/düzenleyici/terminal eylemleri bulunur. Alan sınırlı olduğunda eylemler **{name} için daha fazla eylem** öğesine taşınabilir; dosya veya klasör adı `{name}`'nin yerine geçer. Uzak bir tarayıcı, sunucu yolunun yerel aygıt yolu olduğunu varsayamaz; bkz. [Uzaktan Kontrol](remote-control.md). Android'de aygıt dosyası eklemek ve ekleri veya tanılama raporlarını kaydetmek yerel Android sistem dosya seçicisini (Storage Access Framework) açar.
 
 Workspace `.mmd` dosyaları diyagram olarak açılır. Düzenlemek için **Kaynağı göster**, geçerli taslağı önizlemek için **Diyagramı göster** kullanın; Kaydet açık bir işlem olarak kalır. Aynı [Mermaid biçimleri ve sınırları](conversations.md#mermaid) geçerlidir.

@@ -4,6 +4,8 @@
   "advancedSettings.environmentVariables.title": "Variables de entorno",
   "advancedSettings.hideDiffWhitespace.subtitle": "Oculta los archivos no preparados cuyos únicos cambios son espacios o finales de línea, e ignora la sangría y los espacios finales en los diffs. Los archivos preparados siguen visibles.",
   "advancedSettings.hideDiffWhitespace.title": "Ocultar cambios solo de espacios",
+  "advancedSettings.respectGitignore.subtitle": "Oculta los archivos y carpetas ignorados por Git en el panel de archivos y en la búsqueda de archivos @. Las reglas de negación en .ignore siguen aplicándose a la búsqueda @.",
+  "advancedSettings.respectGitignore.title": "Respetar archivos .gitignore",
   "advancedSettings.unavailable": "Rune aún no aplica este ajuste.",
   "agentSelector.badge.subagent": "subagente",
   "agentSelector.none": "Ninguno",

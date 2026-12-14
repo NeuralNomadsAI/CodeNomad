@@ -125,6 +125,7 @@ L’éditeur de configuration nécessite une connexion à un service OpenCode en
 | Focaliser la fenêtre existante au second lancement | Bureau natif seulement ; change le comportement de fenêtre au second lancement, pas la création d’onglets. |
 | Solde de crédits du fournisseur | Affiche les soldes complémentaires dans Utilisation ; n’achète pas de crédits et ne change pas de compte. |
 | Masquer les changements d’espaces | Omet les fichiers non indexés ne différant que par espaces/fins de ligne de Changements et ses actions groupées ; les fichiers indexés restent visibles. Voir [Fichiers](files.md). |
+| Respecter les fichiers .gitignore | Désactivé par défaut. Activé, masque les fichiers et dossiers ignorés par Git dans le panneau Fichiers (Espace de travail) et la recherche `@` ; les règles `.ignore` (y compris les négations `!`) s’appliquent toujours à la recherche `@`. Voir [Fichiers](files.md). |
 | Retenir les longues réponses de l’assistant | Arrête le suivi automatique lorsqu’une réponse en cours dépasse la zone visible. |
 | Variables d’environnement | Appliquées côté serveur avant chaque prompt ou commande de session ; les lectures ne mettent pas à jour une exécution déjà active. Voir [Configuration d’OpenCode](opencode.md). |
 

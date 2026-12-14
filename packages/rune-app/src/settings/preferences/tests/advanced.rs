@@ -177,6 +177,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
             (Toggle::SecondLaunch, true),
             (Toggle::ProviderBalance, true),
             (Toggle::Whitespace, false),
+            (Toggle::RespectGitignore, true),
             (Toggle::LongReplies, false),
         ] {
             assert_ne!(prefs.advanced_toggle(toggle), Some(value));
@@ -189,6 +190,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
             "autoCleanupBlankSessions": false,
             "keepUnseenSubagentIdleStatus": false,
             "hideDiffWhitespaceChanges": false,
+            "respectGitignore": true,
             "showProviderUsageCreditBalance": true,
             "holdLongAssistantReplies": false
         }});
@@ -199,6 +201,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
         req.reply(200, expected).await;
         wait_until(|| prefs.poll()).await;
         assert_eq!(prefs.advanced_toggle(Toggle::ProviderBalance), Some(true));
+        assert_eq!(prefs.advanced_toggle(Toggle::RespectGitignore), Some(true));
         assert_eq!(prefs.advanced_toggle(Toggle::LongReplies), Some(false));
         assert_eq!(
             prefs.advanced_toggle(Toggle::SecondLaunch),

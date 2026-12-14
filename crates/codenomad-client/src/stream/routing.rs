@@ -368,6 +368,18 @@ fn parse_temporary_changed(value: &Value) -> Option<WorkspaceEvent> {
     Some(WorkspaceEvent::TemporaryChanged { folders })
 }
 
+pub(super) fn uses_workspace_id(kind: Option<&str>) -> bool {
+    matches!(
+        kind,
+        Some(
+            "workspace.worktreesChanged"
+                | "workspace.stopped"
+                | "workspace.filesChanged"
+                | "workspace.nativeFilesystemChanged"
+        )
+    )
+}
+
 pub(super) fn parse_workspace_event(value: &Value) -> Option<WorkspaceEvent> {
     let id = value["workspaceId"]
         .as_str()
@@ -379,6 +391,9 @@ pub(super) fn parse_workspace_event(value: &Value) -> Option<WorkspaceEvent> {
             temporary_retained: value["temporaryRetained"].as_bool().unwrap_or(false),
         }),
         "workspace.worktreesChanged" => Some(WorkspaceEvent::WorktreesChanged {
+            workspace_id: id.into(),
+        }),
+        "workspace.nativeFilesystemChanged" => Some(WorkspaceEvent::NativeFilesystemChanged {
             workspace_id: id.into(),
         }),
         "workspace.filesChanged" => {

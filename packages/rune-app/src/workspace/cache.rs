@@ -237,11 +237,16 @@ impl Cache {
             event,
             codenomad_client::transport::WorkspaceEvent::UiPreferencesChanged
         ) {
+            let mut delivered = false;
             if let Some(git) = &mut self.git.owner {
                 git.event(event);
-                return true;
+                delivered = true;
             }
-            return false;
+            if let Some(files) = &mut self.files {
+                files.event(event.clone());
+                delivered = true;
+            }
+            return delivered;
         }
         let Some(target) = super::state::event_workspace_id(event) else {
             return false;

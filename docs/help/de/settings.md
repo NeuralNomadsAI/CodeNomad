@@ -125,6 +125,7 @@ Für Konfigurationsdateien muss eine Verbindung zu einem laufenden OpenCode-Dien
 | Vorhandenes Fenster beim zweiten Start fokussieren | Nur nativer Desktop; ändert Zweitstartverhalten, nicht Tab-Erstellung. |
 | Anbieterguthaben | Zeigt zusätzliche Guthaben unter Nutzung; kauft keine Guthaben und wechselt keine Konten. |
 | Reine Leerraumänderungen ausblenden | Lässt nicht gestagte reine Leerraum-/Zeilenende-Dateien in Änderungen und Sammelaktionen weg; gestagte bleiben sichtbar. Siehe [Dateien](files.md). |
+| .gitignore-Dateien beachten | Standardmäßig aus. Aktiviert blendet von Git ignorierte Dateien und Ordner im Dateipanel (Arbeitsbereich) und in der `@`-Dateisuche aus; `.ignore`-Regeln (einschließlich `!`-Negationen) gelten immer für die `@`-Suche. Siehe [Dateien](files.md). |
 | Lange Assistentenantworten anhalten | Stoppt automatisches Folgen, wenn eine gestreamte Antwort über die Ansicht hinauswächst. |
 | Umgebungsvariablen | Serverseitig vor jedem Prompt/Sitzungsbefehl angewandt; Lesen aktualisiert keine bereits laufende Ausführung. Siehe [OpenCode-Einrichtung](opencode.md). |
 

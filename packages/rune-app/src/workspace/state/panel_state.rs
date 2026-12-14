@@ -1,4 +1,4 @@
-use super::{State, Tab, Ui};
+use super::{State, Tab, Ui, event_workspace_id};
 use crate::{missions, workspace::RightPanelTab};
 use codenomad_client::transport::WorkspaceEvent;
 use rune::{El, edit::TextEdit};
@@ -901,24 +901,6 @@ pub(crate) fn mission_event(s: &mut State, event: Option<&WorkspaceEvent>) {
     }
 }
 
-pub(crate) fn event_workspace_id(event: &WorkspaceEvent) -> Option<&str> {
-    match event {
-        WorkspaceEvent::NativeFilesystemChanged { workspace_id }
-        | WorkspaceEvent::FilesChanged { workspace_id, .. }
-        | WorkspaceEvent::WorktreesChanged { workspace_id }
-        | WorkspaceEvent::SessionMoved { workspace_id, .. }
-        | WorkspaceEvent::SessionGoalChanged { workspace_id, .. }
-        | WorkspaceEvent::ServicesConfigChanged { workspace_id }
-        | WorkspaceEvent::ShellExited { workspace_id }
-        | WorkspaceEvent::IntegrationsChanged { workspace_id, .. }
-        | WorkspaceEvent::NativeStreamStatus { workspace_id, .. }
-        | WorkspaceEvent::Stopped { workspace_id, .. } => Some(workspace_id.as_str()),
-        WorkspaceEvent::PluginsChanged { workspace_id, .. }
-        | WorkspaceEvent::McpStatusChanged { workspace_id } => workspace_id.as_deref(),
-        _ => None,
-    }
-}
-
 fn catalogue_scope(s: &State) -> Option<(String, Option<String>)> {
     let launcher = s.screen.launcher()?;
     let selected = launcher.saved_server.as_ref()?;
@@ -958,6 +940,10 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
             }
             if active_detached && s.git.owner.is_some() {
                 crate::git::event(s, event);
+                delivered = true;
+            }
+            if active_detached && let Some(files) = &mut s.files {
+                files.event(event.clone());
                 delivered = true;
             }
             continue;

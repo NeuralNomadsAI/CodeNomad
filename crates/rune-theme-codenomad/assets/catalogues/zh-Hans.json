@@ -4,6 +4,8 @@
   "advancedSettings.environmentVariables.title": "环境变量",
   "advancedSettings.hideDiffWhitespace.subtitle": "隐藏仅空白或换行符有变化的未暂存文件，并在差异中忽略缩进和行尾空格。已暂存的文件保持可见。",
   "advancedSettings.hideDiffWhitespace.title": "隐藏仅空白的更改",
+  "advancedSettings.respectGitignore.subtitle": "在文件面板和 @ 文件搜索中隐藏被 Git 忽略的文件和文件夹。.ignore 中的反向规则仍适用于 @ 搜索。",
+  "advancedSettings.respectGitignore.title": "遵循 .gitignore 文件",
   "advancedSettings.unavailable": "Rune 尚未应用此设置。",
   "agentSelector.badge.subagent": "子智能体",
   "agentSelector.none": "无",

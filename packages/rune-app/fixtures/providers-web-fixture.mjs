@@ -802,7 +802,7 @@ try {
       'Auto-cleanup blank sessions',
       'Keep subagent idle markers',
       'Provider credit balance',
-      'Hide whitespace-only changes',
+      'Hide whitespace-only changes','Respect .gitignore files',
       'Hold long assistant replies',
     ])
     for (const setting of await page.getByRole('checkbox').all()) {

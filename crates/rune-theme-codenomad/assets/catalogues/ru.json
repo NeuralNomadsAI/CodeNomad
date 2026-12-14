@@ -4,6 +4,8 @@
   "advancedSettings.environmentVariables.title": "Переменные окружения",
   "advancedSettings.hideDiffWhitespace.subtitle": "Скрывает неиндексированные файлы, в которых изменились только пробелы или окончания строк, и игнорирует отступы и пробелы в конце строк в diff. Индексированные файлы остаются видимыми.",
   "advancedSettings.hideDiffWhitespace.title": "Скрывать изменения только пробелов",
+  "advancedSettings.respectGitignore.subtitle": "Скрывает игнорируемые Git файлы и папки на панели файлов и в поиске файлов @. Правила исключения с ! в .ignore по-прежнему действуют в поиске @.",
+  "advancedSettings.respectGitignore.title": "Учитывать файлы .gitignore",
   "advancedSettings.unavailable": "Rune пока не применяет этот параметр.",
   "agentSelector.badge.subagent": "субагент",
   "agentSelector.none": "Нет",

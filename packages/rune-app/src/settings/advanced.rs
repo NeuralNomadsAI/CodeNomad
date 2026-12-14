@@ -12,16 +12,18 @@ pub(super) enum Toggle {
     SecondLaunch,
     ProviderBalance,
     Whitespace,
+    RespectGitignore,
     LongReplies,
 }
 
 impl Toggle {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::EmptySessions,
         Self::UnseenSubagents,
         Self::SecondLaunch,
         Self::ProviderBalance,
         Self::Whitespace,
+        Self::RespectGitignore,
         Self::LongReplies,
     ];
 
@@ -32,12 +34,16 @@ impl Toggle {
             Self::SecondLaunch => "focusExistingWindowOnSecondLaunch",
             Self::ProviderBalance => "showProviderUsageCreditBalance",
             Self::Whitespace => "hideDiffWhitespaceChanges",
+            Self::RespectGitignore => "respectGitignore",
             Self::LongReplies => "holdLongAssistantReplies",
         }
     }
 
     pub fn default_value(self) -> bool {
-        !matches!(self, Self::SecondLaunch | Self::ProviderBalance)
+        !matches!(
+            self,
+            Self::SecondLaunch | Self::ProviderBalance | Self::RespectGitignore
+        )
     }
 
     pub fn supported(self) -> bool {
@@ -69,6 +75,10 @@ impl Toggle {
             Self::Whitespace => (
                 "advancedSettings.hideDiffWhitespace.title",
                 "advancedSettings.hideDiffWhitespace.subtitle",
+            ),
+            Self::RespectGitignore => (
+                "advancedSettings.respectGitignore.title",
+                "advancedSettings.respectGitignore.subtitle",
             ),
             Self::LongReplies => (
                 "settings.behavior.holdLongAssistantReplies.title",
