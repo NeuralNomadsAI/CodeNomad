@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { type MissionAutonomy, activeRun, pendingText } from "./autonomy"
 import { type IdlePublication } from "./idle-publication"
 import {
-  type MissionNativeBridge, renderDescendantContext, renderMissionContext,
+  type MissionNativeBridge, projectMissionLinks, projectMissionSummary, projectParentLinks, renderDescendantContext, renderMissionContext,
 } from "./runtime-helpers"
 import {
   idleReads, nextObservation, observeIdle, pendingResume, withGoalControl, withMissionLifecycleLock,
@@ -48,8 +48,9 @@ export class MissionIdleHandler {
     const direct = findOwnerInDocs(docs, sessionID)
     if (direct) {
       this.host.autonomy.bindUsage(sessionID, direct.mission, docs, step)
+      const view = !direct.node ? projectMissionLinks(direct.mission, docs) : direct.mission
       return !direct.node
-        ? { role: "coordinator", missionID: direct.mission.id, snippet: renderMissionContext(direct.mission) }
+        ? { role: "coordinator", missionID: direct.mission.id, snippet: renderMissionContext(view) }
         : { role: "task", missionID: direct.mission.id, taskKey: direct.node.key, taskID: direct.node.id,
           workerOrder: direct.order, snippet: renderMissionContext(direct.mission, direct.node) }
     }
@@ -278,17 +279,37 @@ export class MissionIdleHandler {
     })
   }
 
+  async readDocument(missionID: string, compact = false): Promise<MissionDocV3 | undefined> {
+    const doc = await this.host.store.get(missionID)
+    if (!doc) return undefined
+    if (compact) return projectMissionSummary(doc)
+    const childIDs = new Set<string>()
+    for (const node of doc.nodes) {
+      if (node.kind === "mission" && node.childMissionID !== doc.id
+        && node.status !== "completed" && node.status !== "failed" && node.status !== "cancelled") {
+        childIDs.add(node.childMissionID)
+      }
+    }
+    if (!childIDs.size) return projectMissionSummary(doc)
+    const children = new Map<string, MissionDocV3>()
+    for (const childID of childIDs) {
+      const child = await this.host.store.get(childID).catch(() => undefined)
+      if (child) children.set(child.id, child)
+    }
+    return projectMissionLinks(doc, [], children)
+  }
+
   async readTree(missionID?: string, callerSessionID?: string): Promise<{ mission?: MissionDocV3; tree: MissionDocV3[]; rollup?: MissionTreeRollup }> {
-    const all = await this.host.store.list()
     const targetID = missionID ?? (callerSessionID ? (await this.host.store.findBySessionID(callerSessionID))?.id : undefined)
-    if (!targetID) return { tree: all }
+    if (!targetID) return { tree: projectParentLinks(await this.host.store.list()) }
     const found = await this.host.store.treeOf(targetID)
     if (!found) throw new MissionStoreError("not-found", `Mission ${targetID} not found`)
-    return { mission: found.root, tree: found.docs, rollup: found.rollup }
+    const tree = projectParentLinks(found.docs)
+    return { mission: tree[0], tree, rollup: found.rollup }
   }
 
   async listWithRollups(): Promise<Array<{ mission: MissionDocV3; rollup: MissionTreeRollup }>> {
-    const all = await this.host.store.list()
+    const all = projectParentLinks(await this.host.store.list())
     return all.map(mission => ({ mission, rollup: computeRollup(mission.id, all) }))
   }
 }
