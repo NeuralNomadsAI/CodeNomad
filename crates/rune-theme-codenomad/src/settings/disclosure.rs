@@ -208,19 +208,18 @@ fn disclosure_group<S: 'static>(
     toggle: impl Fn(&mut S) + 'static,
     header: impl FnOnce(El, El) -> El,
 ) -> El {
-    let kit = crate::kit(layout::dark());
     let trigger = row()
         .shrink()
         .min_w(0.0)
         .min_h(28.0)
         .center_y()
-        .hover(kit.c.hover)
-        .child(inner)
-        .focus_ring(2.0, 2.0, kit.c.border_focus);
-    let (trigger, content) = rune_kit::headless::Disclosure::new("settings", open)
+        .child(inner);
+    let (trigger, content) = crate::disclosure::Disclosure::new(open)
+        .key("settings")
         .trigger_key("trigger")
         .content_key("content")
         .label(label)
+        .focus_ring(crate::disclosure::FocusRing::Outset)
         .trigger(trigger)
         .content_with(|| col().full_width().min_w(0.0).child(body))
         .on_toggle(toggle)

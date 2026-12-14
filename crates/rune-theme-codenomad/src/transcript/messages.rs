@@ -1,16 +1,15 @@
 use super::{
     icons::ARROW_DOWN,
-    typography::{HEADER_BAR_MIN_HEIGHT, TIMESTAMP_FONT_SIZE, focus_outline, hover_actions},
+    typography::{HEADER_BAR_MIN_HEIGHT, TIMESTAMP_FONT_SIZE, hover_actions},
 };
 use crate::{
     Space,
-    layout::{self, Layout, dark},
+    layout::{Layout, dark},
     shell::icons as shell_icons,
     timeline::icons as timeline_icons,
     tokens,
 };
 use rune::{El, TextStyle, Tx, col, icon, row, text};
-use std::rc::Rc;
 
 const SPEAKER_ICON_SIZE: f32 = 14.0;
 const SCROLL_BUTTON_SIZE: f32 = 28.0;
@@ -163,44 +162,34 @@ pub fn system_card<S: 'static>(
     body: Option<El>,
 ) -> El {
     let t = tokens(dark());
-    let (outline, _) = focus_outline();
     let size = t.number("font-size-xs").px();
     let lh = (size * t.number("line-height-tight").px()).ceil();
     let label_font = TextStyle::new(size, t.number("font-weight-medium").px()).lh(lh);
     let desc_font = TextStyle::new(size, t.number("font-weight-regular").px()).lh(lh);
     let fg = t.color("text-secondary");
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
-    let on_press = action.clone();
-    let toggle = row()
+    let toggle = crate::disclosure::DisclosureHeader::new(expanded)
         .key(format!("toggle-{key}"))
-        .w_full()
         .min_h(HEADER_BAR_MIN_HEIGHT)
-        .items_center()
         .gap(t.space(Space::Sm).px())
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
-        .role("button")
-        .expanded(expanded)
-        .focusable(true)
-        .hover(t.color("message-part-hover"))
-        .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-        .on_key(layout::enter_action(action))
-        .child(crate::disclosure::transcript_chevron(expanded))
+        .chevron(crate::disclosure::transcript_chevron(expanded))
         .child(
             icon(&timeline_icons::INFO, SPEAKER_ICON_SIZE)
                 .color(fg)
                 .a11y_hidden(),
         )
         .child(text(label).font(label_font).color(fg).nowrap())
-        .children(description.map(|desc| {
+        .maybe_child(description.map(|desc| {
             text(desc)
                 .font(desc_font)
                 .color(fg)
                 .min_w(0.0)
                 .grow(1.0)
                 .truncate()
-        }));
+        }))
+        .on_toggle(press)
+        .build();
     let body_el = body.map(|body| {
         col()
             .w_full()

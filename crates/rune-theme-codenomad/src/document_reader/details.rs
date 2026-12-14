@@ -1,6 +1,6 @@
 use crate::{Length, Space, kit, layout::Layout, tokens};
 use pulldown_cmark::{BrokenLink, Event, Options, Parser};
-use rune::{El, Key, Mods, Tx};
+use rune::{El, Tx};
 use std::{
     borrow::Cow,
     cell::RefCell,
@@ -317,9 +317,7 @@ pub(super) fn render<S: 'static>(
                     tx.instant();
                 };
                 let click = self.state.clone();
-                let key = self.state.clone();
                 let disclosure_key = format!("markdown-details-{index}");
-                let trigger = format!("{disclosure_key}/trigger");
                 let kit = kit(self.dark);
                 let t = tokens(self.dark);
                 let header = rune::row()
@@ -352,30 +350,18 @@ pub(super) fn render<S: 'static>(
                             )
                             .a11y_hidden(),
                     );
-                let header = kit.focus_ring(header, 2.0, 2.0);
-                let disclosure = rune_kit::headless::Disclosure::new(disclosure_key, open)
+                let disclosure = crate::disclosure::Disclosure::<S>::new(open)
+                    .key(disclosure_key)
                     .trigger_key("trigger")
                     .content_key("content")
                     .label(title)
+                    .hover(crate::disclosure::HoverFill::None)
+                    .focus_ring(crate::disclosure::FocusRing::Outset)
                     .trigger(header)
                     .content_with(|| self.section::<S>(item.body, item.close, &item.children))
-                    .on_toggle_tx(move |_: &mut S, tx| toggle(&click, tx));
-                view = view.child(disclosure.build().w_full().on_key(
-                    move |_: &mut S, event, tx| {
-                        if event.mods == Mods::default()
-                            && tx.focus_within(&trigger)
-                            && (event.key == Key::Enter
-                                || matches!(&event.key, Key::Text(s) if s == " "))
-                        {
-                            if !tx.key_repeat() {
-                                toggle(&key, tx);
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    },
-                ));
+                    .on_toggle_tx(move |_: &mut S, tx| toggle(&click, tx))
+                    .build_for(self.dark);
+                view = view.child(disclosure);
             }
             self.prose(view, cursor, to)
         }
@@ -505,7 +491,7 @@ pub(super) fn image_sources(source: &str, collect: &mut impl FnMut(&str)) {
 mod tests {
     use super::*;
     use pulldown_cmark::Tag;
-    use rune::{Env, KeyEvent, Runtime};
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     #[test]
     fn details_use_the_summary_and_toggle_the_body_with_pointer_and_keyboard() {

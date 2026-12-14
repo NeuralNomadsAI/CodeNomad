@@ -1,7 +1,7 @@
 use super::{PAUSE, PLAY, TRASH_2, compact_ghost_button, compact_ghost_danger_button, overlays};
 use crate::{
     Length, Space, TextRole,
-    layout::{self, Layout, enter_action},
+    layout::{self, Layout},
     tokens,
 };
 use rune::{El, TextStyle, Tx, col, row, text};
@@ -181,16 +181,6 @@ pub fn automation_row<S: 'static>(
     line
 }
 
-/// Collapsible completed-automations toggle row matching `.session-automations-done-toggle`.
-pub fn automations_done_toggle<S: 'static>(
-    label: &str,
-    expanded: bool,
-    show_divider: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    automations_done_toggle_with_clear(label, expanded, show_divider, press, None)
-}
-
 /// Collapsible completed-automations toggle row with an optional trailing trash button
 /// to delete all finished automations at once.
 pub fn automations_done_toggle_with_clear<S: 'static>(
@@ -202,34 +192,24 @@ pub fn automations_done_toggle_with_clear<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let chev = crate::disclosure::chevron_rtl(expanded, 12.0).color(t.color("text-muted"));
-    let action = Rc::new(press);
-    let on_press = action.clone();
     let toggle_min_h = if layout::touch_controls() {
         t.length(Length::TouchTarget).px()
     } else {
         26.0
     };
-    let toggle_btn = row()
+    let clear_btn = clear_done.map(|(clear_label, busy, on_clear)| {
+        let on_clear = Rc::new(on_clear);
+        compact_ghost_danger_button(&TRASH_2, clear_label, busy, move |s, tx| on_clear(s, tx))
+            .key("status-automations-clear-done")
+    });
+    let bar = crate::disclosure::DisclosureHeader::new(expanded)
         .key("status-automations-done-toggle")
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(toggle_min_h)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .py(t.space(Space::Xs).px())
-        .role("button")
+        .row_key("status-automations-done-row")
         .label(label)
-        .expanded(expanded)
-        .focusable(true)
-        .focus_ring(
-            t.metric("windowIconFocus", "outlineWidth").px(),
-            -1.0,
-            t.color("focus-ring-color"),
-        )
-        .hover(t.color("surface-hover-overlay"))
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-        .on_key(enter_action(action))
-        .child(chev)
+        .min_h(toggle_min_h)
+        .py(t.space(Space::Xs).px())
+        .row_gap(t.space(Space::Xs).px())
+        .chevron(chev)
         .child(
             text(label)
                 .text_role(TextRole::Small)
@@ -238,24 +218,14 @@ pub fn automations_done_toggle_with_clear<S: 'static>(
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),
-        );
-    let mut bar = row()
-        .key("status-automations-done-row")
-        .full_width()
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .child(toggle_btn);
-    if let Some((clear_label, busy, on_clear)) = clear_done {
-        let on_clear = Rc::new(on_clear);
-        bar = bar.child(
-            compact_ghost_danger_button(&TRASH_2, clear_label, busy, move |s, tx| on_clear(s, tx))
-                .key("status-automations-clear-done"),
-        );
-    }
+        )
+        .maybe_trailing(clear_btn)
+        .on_toggle_tx(press)
+        .build();
     if show_divider {
-        bar = bar
-            .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
-            .border_layout();
+        bar.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
+            .border_layout()
+    } else {
+        bar
     }
-    bar
 }

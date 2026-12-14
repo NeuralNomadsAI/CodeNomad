@@ -510,34 +510,25 @@ pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
             }
         }
     };
-    let click = spec.on_toggle.clone();
-    let toggle_action = spec.on_toggle;
-    let key_action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| toggle_action(s));
-    let toggle = rune::row()
+    let on_toggle = spec.on_toggle;
+    let toggle = crate::disclosure::DisclosureHeader::new(!spec.collapsed)
         .key("pending-toggle")
-        .role("button")
         .label(spec.toggle_label)
         .help(spec.toggle_tooltip)
-        .expanded(!spec.collapsed)
-        .focusable(true)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .center_y()
+        .grow_trigger(true)
         .gap(gap)
         .px(t.space(Space::Xs).px())
         .py(t.space(Space::Xxs).px())
-        .radius(0.0)
-        .hover(t.color("surface-hover"))
-        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-        .on_press(move |s: &mut S| click(s))
-        .on_key(crate::primitives::enter_or_space_action(key_action))
-        .child(
+        .hover(crate::disclosure::HoverFill::Surface)
+        .chevron(
             crate::disclosure::selector_chevron(spec.collapsed, 14.0)
                 .color(t.color("text-secondary")),
         )
         .child(rune::icon(kind_icon, 18.0).color(accent).a11y_hidden())
-        .child(title_col);
+        .child(title_col)
+        .on_toggle(move |s: &mut S| on_toggle(s))
+        .build()
+        .radius(0.0);
     let mut top = rune::row()
         .w_full()
         .center_y()

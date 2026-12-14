@@ -2,12 +2,11 @@
 //! bottom-left wrap rail, and desktop hover/focus-revealed header actions.
 use crate::{
     Space, git_panel, kit,
-    layout::{self, Layout, dark},
+    layout::{Layout, dark},
     tokens, transcript,
 };
-use rune::{Color, El, ScrollSpec, Span, TextStyle, Tx, col, row, text};
+use rune::{Color, El, ScrollSpec, Span, TextStyle, col, row, text};
 use rune_kit::{ControlSize, syntax};
-use std::rc::Rc;
 
 const HEADER_BAR_MIN_HEIGHT: f32 = 26.0;
 const OUTPUT_RAIL_WIDTH: f32 = 26.0;
@@ -21,12 +20,6 @@ const JSON_DARK_LITERAL: u32 = 0x79B8FF;
 const JSON_LIGHT_KEY: u32 = 0x024C1A;
 const JSON_LIGHT_STRING: u32 = 0x032563;
 const JSON_LIGHT_LITERAL: u32 = 0x023B95;
-
-fn focus_outline() -> f32 {
-    tokens(dark())
-        .metric("windowIconFocus", "outlineWidth")
-        .px()
-}
 
 fn header_title_font() -> TextStyle {
     let t = tokens(dark());
@@ -76,50 +69,27 @@ pub fn tool_header<S: 'static>(
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     let t = tokens(dark());
-    let outline = focus_outline();
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
-    let on_press = action.clone();
-    let toggle = row()
+    crate::disclosure::DisclosureHeader::new(expanded)
         .key(toggle_key)
-        .grow(1.0)
-        .min_w(0.0)
         .min_h(HEADER_BAR_MIN_HEIGHT)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
         .py(t.space(Space::Xs).px())
         .pr(t.space(Space::Sm).px())
-        .role("button")
-        .expanded(expanded)
-        .focusable(true)
-        .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-        .on_key(layout::enter_action(action))
-        .child(crate::disclosure::transcript_chevron(expanded))
+        .hover(crate::disclosure::HoverFill::None)
+        .chevron(crate::disclosure::transcript_chevron(expanded))
         .child(transcript::part_header_text(tool_type, detail))
-        .child(status);
-    let mut header = row()
-        .w_full()
-        .items_center()
-        .gap(t.space(Space::Xxs).px())
-        .pr(t.space(Space::Md).px())
-        .hover_group()
-        .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
-        .hover(t.color("message-part-hover"))
-        .child(toggle)
-        .children(pinned_actions);
-    if !actions.is_empty() {
-        let rest_opacity = if reveal_actions { 1.0 } else { 0.0 };
-        header = header.child(
-            row()
-                .key(actions_key)
-                .items_center()
-                .gap(t.space(Space::Xxs).px())
-                .motion(rune::Spring::NONE)
-                .group_opacity(rest_opacity, 1.0)
-                .children(actions),
-        );
-    }
-    header
+        .child(status)
+        .row_pr(t.space(Space::Md).px())
+        .row_hover(crate::disclosure::HoverFill::Overlay)
+        .instant_hover(true)
+        .trailing(pinned_actions)
+        .hover_actions_keyed(
+            actions_key,
+            actions,
+            t.space(Space::Xxs).px(),
+            reveal_actions,
+        )
+        .on_toggle(press)
+        .build()
 }
 
 /// Borderless tool container with a flush `1px border-base` `surface-code` inset body matching
@@ -183,25 +153,20 @@ pub fn io_section_header<S: 'static>(
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     let t = tokens(dark());
-    let outline = focus_outline();
-    let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
-    let on_press = action.clone();
-    let mut toggle = row()
+    let lang = language
+        .map(str::trim)
+        .filter(|lang| !lang.is_empty())
+        .map(|lang| {
+            text(lang.to_uppercase())
+                .font(io_language_font())
+                .color(t.color("text-primary"))
+        });
+    crate::disclosure::DisclosureHeader::new(expanded)
         .key(toggle_key)
-        .grow(1.0)
-        .min_w(0.0)
         .min_h(HEADER_BAR_MIN_HEIGHT)
-        .items_center()
         .gap(t.space(Space::Sm).px())
         .px(t.space(Space::Sm).px())
-        .role("button")
-        .expanded(expanded)
-        .focusable(true)
-        .hover(t.color("message-part-hover"))
-        .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| on_press(s, tx))
-        .on_key(layout::enter_action(action))
-        .child(crate::disclosure::transcript_chevron(expanded))
+        .chevron(crate::disclosure::transcript_chevron(expanded))
         .child(
             text(title)
                 .font(header_title_font())
@@ -209,23 +174,15 @@ pub fn io_section_header<S: 'static>(
                 .truncate()
                 .shrink()
                 .min_w(0.0),
-        );
-    if let Some(lang) = language.map(str::trim).filter(|lang| !lang.is_empty()) {
-        toggle = toggle.child(
-            text(lang.to_uppercase())
-                .font(io_language_font())
-                .color(t.color("text-primary")),
-        );
-    }
-    row()
-        .w_full()
-        .min_h(HEADER_BAR_MIN_HEIGHT)
-        .items_center()
-        .gap(t.space(Space::Xs).px())
-        .pr(t.space(Space::Xs).px())
-        .fill(t.color("surface-secondary"))
-        .child(toggle)
-        .children(action_el)
+        )
+        .maybe_child(lang)
+        .row_min_h(HEADER_BAR_MIN_HEIGHT)
+        .row_gap(t.space(Space::Xs).px())
+        .row_pr(t.space(Space::Xs).px())
+        .row_fill(t.color("surface-secondary"))
+        .maybe_trailing(action_el)
+        .on_toggle(press)
+        .build()
 }
 
 /// Top-bordered separator between stacked IO sections inside a single `.tool-call-body` frame.

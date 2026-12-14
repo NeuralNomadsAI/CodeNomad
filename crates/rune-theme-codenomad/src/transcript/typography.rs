@@ -4,14 +4,6 @@ use rune::{El, Span, TextStyle, rich, row, text};
 pub(super) const TIMESTAMP_FONT_SIZE: f32 = 11.0;
 pub(super) const HEADER_BAR_MIN_HEIGHT: f32 = 26.0;
 
-pub(super) fn focus_outline() -> (f32, f32) {
-    let t = tokens(dark());
-    (
-        t.metric("windowIconFocus", "outlineWidth").px(),
-        t.metric("windowIconFocus", "outlineOffset").px(),
-    )
-}
-
 pub(super) fn header_type_font() -> TextStyle {
     let t = tokens(dark());
     let size = t.number("font-size-sm").px();

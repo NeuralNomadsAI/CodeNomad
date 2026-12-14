@@ -34,25 +34,16 @@ pub fn change_section_button<S: 'static>(
     let title = |property| t.metric("gitSectionTitle", property).px();
     let title_font =
         rune::TextStyle::new(title("fontSize"), title("fontWeight")).lh(title("lineHeight"));
-    let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
     let label = format!("{name} · {count}");
     let ink = t.color("text-secondary");
     let counter = crate::chip::section_counter(count, true);
-    let press = Rc::new(press);
-    let key_press = press.clone();
-    row()
-        .full_width()
+    crate::disclosure::DisclosureHeader::new(open)
+        .label(label)
         .px(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
-        .items_center()
         .gap(t.metric("gitSection", "columnGap").px())
-        .hover(t.color("surface-hover"))
-        .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
-        .role("button")
-        .label(label)
-        .expanded(open)
-        .focusable(true)
-        .child(crate::disclosure::chevron(open, t.length(crate::Length::Icon).px()).color(ink))
+        .hover(crate::disclosure::HoverFill::Surface)
+        .chevron(crate::disclosure::chevron(open, t.length(crate::Length::Icon).px()).color(ink))
         .child(
             text(name.to_uppercase())
                 .key("git-section-title")
@@ -63,16 +54,8 @@ pub fn change_section_button<S: 'static>(
                 .a11y_hidden(),
         )
         .child(counter)
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
-        .on_key(move |s: &mut S, key, tx| {
-            if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                key_press(s, tx);
-            }
-            true
-        })
+        .on_toggle_tx(press)
+        .build()
 }
 
 pub fn panel_more_button<S: 'static>(

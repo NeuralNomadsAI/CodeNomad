@@ -383,18 +383,9 @@ pub fn remote_address_disclosure_toggle<S: 'static>(
     expanded: bool,
     on_toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let kit = &*crate::kit(dark);
-    let toggle = std::rc::Rc::new(on_toggle);
-    let press = toggle.clone();
+    let t = tokens(layout::dark());
     let arrow = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-secondary"));
-    row()
-        .key(key)
-        .role("button")
-        .label(label)
-        .expanded(expanded)
-        .focusable(true)
+    let trigger = row()
         .cursor(rune::Cursor::Pointer)
         .full_width()
         .min_w(0.0)
@@ -406,8 +397,6 @@ pub fn remote_address_disclosure_toggle<S: 'static>(
         .separate(Space::Sm)
         .fill(t.color("surface-inset"))
         .border(1.0, t.color("border-base"))
-        .hover(t.color("surface-hover-overlay"))
-        .focus_ring(2.0, 2.0, kit.c.border_focus)
         .child(el().w(16.0).a11y_hidden())
         .child(
             row().grow(1.0).shrink().min_w(0.0).center().child(
@@ -418,26 +407,12 @@ pub fn remote_address_disclosure_toggle<S: 'static>(
                     .a11y_hidden(),
             ),
         )
-        .child(el().size(16.0, 16.0).center().a11y_hidden().child(arrow))
-        .on_press(move |s: &mut S| press(s))
-        .on_key(move |s, event, tx| {
-            if event.mods != rune::Mods::default() {
-                return false;
-            }
-            match event.key {
-                rune::Key::Enter => {
-                    if !tx.key_repeat() {
-                        toggle(s);
-                    }
-                    true
-                }
-                rune::Key::Text(ref ch) if ch == " " => {
-                    if !tx.key_repeat() {
-                        toggle(s);
-                    }
-                    true
-                }
-                _ => false,
-            }
-        })
+        .child(el().size(16.0, 16.0).center().a11y_hidden().child(arrow));
+    crate::disclosure::Disclosure::new(expanded)
+        .key(key)
+        .label(label)
+        .focus_ring(crate::disclosure::FocusRing::Outset)
+        .trigger(trigger)
+        .on_toggle(on_toggle)
+        .build_trigger()
 }
