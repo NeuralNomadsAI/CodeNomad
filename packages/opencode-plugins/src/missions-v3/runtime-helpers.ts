@@ -167,10 +167,11 @@ export class MissionNativeBridge {
 
   hasFutureLaunch(
     child: MissionDocV3,
-    onChecked?: (doc: MissionDocV3, remaining: boolean, deferred: boolean) => Promise<void>,
+    onChecked?: (doc: MissionDocV3, remaining: boolean) => Promise<void>,
     locked = false,
+    onDeferred?: (done: Promise<unknown>) => void,
   ) {
-    return this.scheduleSync.hasFutureLaunch(child, onChecked, locked)
+    return this.scheduleSync.hasFutureLaunch(child, onChecked, locked, onDeferred)
   }
 
   verifyCadence(mission: MissionDocV3, schedule: MissionScheduleV3, origin?: string): Promise<boolean> {
@@ -356,13 +357,13 @@ export class MissionNativeBridge {
   ) {
     const { id } = observed
     const saved = observed.pendingInstruction!
-    const active = (cur: MissionDocV3 | undefined): cur is MissionDocV3 =>
-      cur?.status === "running" && isDeepStrictEqual(cur.pendingInstruction, saved) && cur.sessionID === saved.sessionID
+    const samePass = (cur: MissionDocV3 | undefined): cur is MissionDocV3 =>
+      cur?.status === "running" && cur.sessionID === saved.sessionID
       && activeRun(cur)?.id === saved.runID && this.sameCoordinator(observed, cur)
-    const reload = async () => {
-      const next = await this.store.get(id, true).catch(() => "unavailable" as const)
-      return next === "unavailable" ? next : active(next) ? next : undefined
-    }
+    const active = (cur: MissionDocV3 | undefined): cur is MissionDocV3 =>
+      samePass(cur) && isDeepStrictEqual(cur.pendingInstruction, saved)
+    const alreadyConfirmed = (cur: MissionDocV3 | undefined): cur is MissionDocV3 =>
+      samePass(cur) && !cur.pendingInstruction
     // A release may be the only wake. Retry its reads within the shared
     // budget; an explicit Resume can roll back before dispatch instead.
     const initial = await this.store.get(id, true).catch(error => {
@@ -370,6 +371,7 @@ export class MissionNativeBridge {
       return "unavailable" as const
     })
     if (initial === "unavailable") return { unavailable: observed, readFailed: true }
+    if (alreadyConfirmed(initial)) return { delivered: initial, confirmed: true as const }
     if (!active(initial)) return
     let doc: MissionDocV3 = initial
     const read = openingReads.get(openingReadKey(this.store.projectToken, id, saved))
@@ -384,9 +386,10 @@ export class MissionNativeBridge {
       await new Promise<void>(resolve => { read.drained = resolve })
     }
     if (waited) {
-      const fresh = await reload()
+      const fresh = await this.store.get(id, true).catch(() => "unavailable" as const)
       if (fresh === "unavailable") return { unavailable: doc }
-      if (!fresh) return
+      if (alreadyConfirmed(fresh)) return { delivered: fresh, confirmed: true as const }
+      if (!active(fresh)) return
       doc = fresh
     }
     const ack = this.openings.openingAck(doc)

@@ -157,7 +157,7 @@ export class MissionScheduleSync {
     // Unknown and elapsed countdowns can retain a historical ID. Only a
     // matching native action or an in-flight call can still deliver them.
     const live = await this.confirmInventory(child.sessionID)
-    if (!live || this.signal?.aborted) return { remaining: true, elapsed: [] }
+    if (!live || this.signal?.aborted) return { remaining: true, elapsed: [], uncertain: !available }
     const missing = check.filter(s => !pending(s) && !live.some(row => row.id === s.automationID
       && ownedScheduleID(child, row) === s.id && matchesRule(s, row)))
     return { remaining: available || missing.length < check.length, elapsed: missing.filter(s => !awaitingDeadline(s)) }
@@ -172,43 +172,45 @@ export class MissionScheduleSync {
   }
 
   async hasFutureLaunch(
-    child: MissionDocV3, onChecked?: (doc: MissionDocV3, remaining: boolean, deferred: boolean) => Promise<void>, locked = false,
+    child: MissionDocV3, onChecked?: (doc: MissionDocV3, remaining: boolean) => Promise<void>, locked = false,
+    onDeferred?: (done: Promise<unknown>) => void,
   ) {
     if (!child.sessionID) return false
     const project = this.store.projectToken
     const plan = this.launchCheck(child)
-    if (!plan.check.length || (plan.available && !onChecked)) return plan.available
-    const deferred = !!onChecked && !locked && (lifecycleBusy(project, child.id) || isPausing(project, child.id))
+    if (!plan.check.length) {
+      if (onChecked) await onChecked(child, plan.available)
+      return plan.available
+    }
+    if (plan.available && !onChecked) return true
+    if (onDeferred && !locked && (lifecycleBusy(project, child.id) || isPausing(project, child.id))) {
+      // The edit can await this parent. Re-enter from the parent after the
+      // child lock drains, with fresh revisions and no nested wake.
+      onDeferred(setImmediate().then(() => withMissionLifecycleLock(project, child.id, async () => {}, "after-control")))
+      return true
+    }
     const inspect = async () => {
-      const { remaining, elapsed } = await this.inspectLaunches(child, plan)
-      if (this.signal?.aborted) return true
+      const { remaining, elapsed, uncertain } = await this.inspectLaunches(child, plan)
+      if (this.signal?.aborted || uncertain) return true
       if (!onChecked) return remaining
       if (!elapsed.length) {
         // A missing historical ID still fences a new countdown. Settle
         // only its parent link, keeping the original receipt intact.
-        await onChecked(child, remaining, deferred)
+        await onChecked(child, remaining)
         return remaining
       }
       const retired = await this.retireMissing(child, elapsed)
       if (!retired) return true
       const future = remaining || retired.schedules.some(s => s.enabled && elapsed.some(old => old.id === s.id))
-      await onChecked(retired, future, deferred)
+      await onChecked(retired, future)
       return future
     }
     if (!onChecked || locked) return inspect()
-    // A child edit can await this parent. Finish the check after the edit
-    // releases its lock, only for the calendar and link we observed.
-    const current = async () => {
+    return withMissionLifecycleLock(project, child.id, async () => {
       const latest = await this.store.get(child.id, true)
       if (latest?.revision !== child.revision || latest.parentID !== child.parentID || !sameCalendar(child, latest)) return true
       return inspect()
-    }
-    if (deferred) {
-      void setImmediate().then(() => !this.signal?.aborted && withMissionLifecycleLock(project, child.id, current, "after-control"))
-        .catch(() => undefined)
-      return true
-    }
-    return withMissionLifecycleLock(project, child.id, current)
+    })
   }
 
   private async uniqueRegistration(mission: MissionDocV3, schedule: MissionScheduleV3, origin?: string) {
@@ -408,31 +410,35 @@ export class MissionScheduleSync {
       return result
     } finally {
       if (!published && (withdrawals.size || staged.size || previous.sessionID !== sessionID)) {
-        const current = await this.store.get(next.id, true).catch(() => undefined)
-        if (current) {
-          for (const rule of staged.values()) {
-            if (!current.schedules.some(s => s.automationID === rule.id || (current.sessionID === sessionID
-              && s.id === ownedScheduleID(next, rule) && matchesRule(s, rule)))) await this.removeOwned(next, rule.id)
+        try {
+          const current = await this.store.get(next.id, true).catch(() => undefined)
+          if (current) {
+            for (const rule of staged.values()) {
+              if (!current.schedules.some(s => s.automationID === rule.id || (current.sessionID === sessionID
+                && s.id === ownedScheduleID(next, rule) && matchesRule(s, rule)))) await this.removeOwned(next, rule.id)
+            }
+            if (withdrawals.size && current.sessionID === sessionID) {
+              // Staged cleanup can await a child report. Bind compensation
+              // to the withdrawn rule under the lock, not the earlier revision.
+              const calendar = deadlines.size ? await this.store.update(current.id, undefined, cur => {
+                if (cur.sessionID !== sessionID) throw new MissionStoreError("conflict", "Mission coordinator changed")
+                const schedules = cur.schedules.map(s => {
+                  const receipt = deadlines.get(s.id)
+                  if (!receipt || !withdrawals.has(receipt.automationID)
+                    || !previous.schedules.some(old => isDeepStrictEqual(old, s))) return s
+                  return { ...s, oneShotDueAt: receipt.oneShotDueAt, automationID: schedulesActive(cur) ? receipt.automationID : s.automationID }
+                })
+                return { ...cur, schedules }
+              }, "retry") : current
+              const restored = await this.registerCalendar(calendar, { receiptPolicy: "retry", withdrawals })
+              if (restored.revision !== current.revision) await repaired(restored)
+            }
+            if (current.sessionID !== sessionID && previous.sessionID !== sessionID) {
+              await this.store.cleanupUnclaimedSessions([sessionID], id => this.removeSessionFn(id))
+            }
           }
-          if (withdrawals.size && current.sessionID === sessionID) {
-            // Staged cleanup can await a child report. Bind compensation
-            // to the withdrawn rule under the lock, not the earlier revision.
-            const calendar = deadlines.size ? await this.store.update(current.id, undefined, cur => {
-              if (cur.sessionID !== sessionID) throw new MissionStoreError("conflict", "Mission coordinator changed")
-              const schedules = cur.schedules.map(s => {
-                const receipt = deadlines.get(s.id)
-                if (!receipt || !withdrawals.has(receipt.automationID)
-                  || !previous.schedules.some(old => isDeepStrictEqual(old, s))) return s
-                return { ...s, oneShotDueAt: receipt.oneShotDueAt, automationID: schedulesActive(cur) ? receipt.automationID : s.automationID }
-              })
-              return { ...cur, schedules }
-            }, "retry") : current
-            const restored = await this.registerCalendar(calendar, { receiptPolicy: "retry", withdrawals })
-            if (restored.revision !== current.revision) await repaired(restored)
-          }
-          if (current.sessionID !== sessionID && previous.sessionID !== sessionID) {
-            await this.store.cleanupUnclaimedSessions([sessionID], id => this.removeSessionFn(id))
-          }
+        } catch (error) {
+          console.warn("Mission schedule edit rollback failed", error)
         }
       }
     }

@@ -46,17 +46,18 @@ export class MissionWakeCoordinator {
 
   constructor(private readonly host: MissionWakeHost) {}
 
-  async checkAutonomousParent(parent: MissionDocV3) {
+  async checkAutonomousParent(parent: MissionDocV3, failed?: MissionDocV3) {
     if (parent.status !== "running" || parent.autonomy?.phase !== "children" || this.host.isAborted()) return false
+    const check = () => this.host.autonomy.childChanged(parent.id, failed && { parentRevision: parent.revision, child: failed })
     // A tree reservation may be waiting for this child to return.
     if (deferForTree(this.host.store.projectToken, parent.id, async () => {
-      setImmediate(() => void this.host.autonomy.childChanged(parent.id).catch(() => undefined))
+      setImmediate(() => void check().catch(() => undefined))
     })) return false
     if (lifecycleBusy(this.host.store.projectToken, parent.id)) {
-      void this.host.autonomy.childChanged(parent.id).catch(() => undefined)
+      void check().catch(() => undefined)
       return false
     }
-    return this.host.autonomy.childChanged(parent.id)
+    return check()
   }
 
   /** Let the child mutation return before taking the parent's lifecycle lock.
@@ -106,7 +107,7 @@ export class MissionWakeCoordinator {
       const result = await this.host.native.restoreInstruction(doc, replay, saved => {
         if (!this.host.isAborted()) this.host.emit(saved, doc)
       }, restore, mode, "retry")
-      if (!result) return
+      if (!result || result.confirmed) return
       if (deadline !== undefined && !result.delivered) return "waiting"
       if (result.unconfirmed) return "unconfirmed"
       // The retry and its delivery proof belong to the message, even if
@@ -124,7 +125,7 @@ export class MissionWakeCoordinator {
     const restore = (replay?: TreeReplay): Promise<void> => withInstructionLock(this.host.store.projectToken, doc.id, instruction,
       (deadline, attempt) => check(replay, deadline, attempt), {
         read: attempt => check(undefined, undefined, attempt), signal: this.host.signal, delay: DEFAULT_RECONCILE_RETRY_DELAY_MS,
-        project: this.host.store.projectToken, mission: doc.id,
+        project: this.host.store.projectToken, mission: doc.id, confirm: mode === "confirm",
         takeOver: delivered => {
           if (delivered.id !== doc.id || !this.host.native.sameCoordinator(doc, delivered)
             || activeRun(delivered)?.id !== instruction.runID || delivered.autonomy?.turns !== doc.autonomy?.turns) return false

@@ -1,4 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
+import { createCalendarChecks } from "./calendar-checks"
 import { beforeArming, confirmsCreation, contradictedReadback, goalReadback, matchesArming, matchesDispatch, observedPassID, type GoalArming } from "./goal-observation"
 import { hubSlot } from "./runtime-hub"
 import { MissionStoreError, openingDispatches, requireRevision, type MissionStoreV3 } from "./store"
@@ -118,6 +119,8 @@ function createLocks() {
     scheduleTickLock: createKeyedLock(), missionLifecycleLock: createKeyedLock(), treeLock: createKeyedLock(),
     instructionLock: createKeyedLock(),
     instructionRetries: new Map<string, InstructionRetry>(),
+    instructionConfirming: new Map<string, Promise<unknown>>(),
+    calendarChecks: createCalendarChecks(),
     deleting: new Set<string>(), controls: new Map<string, Control>(),
     activeShellRuns: new Map<string, string>(),
     pendingPrompts: new Map<string, Set<AbortController & { hold?: (until: Promise<void>) => void }>>(),
@@ -135,6 +138,8 @@ export const openingReads = locks.openingReads ??= new Map()
 const idleOrders = locks.idleOrders ??= new Map()
 const instructionLock = locks.instructionLock ??= createKeyedLock()
 const instructionRetries = locks.instructionRetries ??= new Map()
+const instructionConfirming = locks.instructionConfirming ??= new Map()
+export const calendarCheck = locks.calendarChecks ??= createCalendarChecks()
 
 export function nextObservation() {
   return (locks.observation = (locks.observation ?? 0) + 1)
@@ -236,6 +241,7 @@ function scheduleInstruction(messageID: string, pending: InstructionRetry, resul
   clearTimeout(pending.timer)
   pending.deadline = Date.now() + pending.delay
   const timer = setTimeout(() => {
+    instructionConfirming.delete(messageID)
     void instructionLock(messageID, async () => {
       if (instructionRetries.get(messageID)?.timer !== timer) return
       try {
@@ -264,10 +270,13 @@ function scheduleInstruction(messageID: string, pending: InstructionRetry, resul
 export async function withInstructionLock(
   projectToken: string, id: string, saved: Instruction,
   restore: (deadline?: number, attempt?: number) => Promise<InstructionResult>,
-  retry?: Pick<InstructionRetry, "delay" | "project" | "mission"> & InstructionReader & { signal?: AbortSignal },
+  retry?: Pick<InstructionRetry, "delay" | "project" | "mission"> & InstructionReader & { signal?: AbortSignal; confirm?: boolean },
 ) {
   const { messageID } = saved
   const key = openingReadKey(projectToken, id, saved)
+  // Resume can wait for a chain of confirmations, never for a queued dispatch:
+  // the dispatch may itself need the tree reservation held by Resume.
+  while (!retry && instructionConfirming.has(messageID)) await instructionConfirming.get(messageID)
   const busy = instructionLock.busy(messageID)
   if (busy && !retry) return
   // A reader arriving while another Location is reading must be eligible
@@ -313,6 +322,13 @@ export async function withInstructionLock(
       if (!keep) finishInstruction(messageID, key)
     }
   })
+  if (retry?.confirm && (!busy || instructionConfirming.has(messageID))) {
+    const tracked = checked.catch(() => undefined)
+    instructionConfirming.set(messageID, tracked)
+    void tracked.then(() => {
+      if (instructionConfirming.get(messageID) === tracked) instructionConfirming.delete(messageID)
+    })
+  } else instructionConfirming.delete(messageID)
   if (!busy) return checked
   void checked.catch(() => undefined)
 }
