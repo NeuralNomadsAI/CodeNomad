@@ -224,6 +224,42 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
     }
   })
 
+  it("avoids double inventory on targeted readTree and skips parent reads for coherent terminal children on startup", async () => {
+    const h = await createMockPluginHarness({ skipStartupReconcile: true })
+    try {
+      const parent: MissionDocV3 = await h.callRpc("create", brief)
+      const child: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, ...brief })
+      await h.callTool("mission_report", { outcome: "completed", summary: "Done" }, child.sessionID!)
+      const store = harnessStore(h, parent)
+      const parentKey = missionDocKey(store.projectToken, parent.id)
+      let scans = 0, parentGets = 0
+      const { scan, get } = h.ctx.storage
+      Object.assign(h.ctx.storage, {
+        scan: (input: Parameters<typeof scan>[0]) => {
+          scans++
+          return scan(input)
+        },
+        get: (key: string) => {
+          if (key === parentKey) parentGets++
+          return get(key)
+        },
+      })
+      try {
+        await h.callRpc("get", { missionID: parent.id })
+        assert.equal(scans, 1)
+
+        parentGets = 0
+        await new MissionRuntimeV3(h.ctx, store).reconcileStartup({ retryDelayMs: 0, maxUnavailableRetries: 0 })
+        // Only the parent's own reconcileMissionLocked reads parentKey; coherent child skips parent lookup.
+        assert.equal(parentGets, 1)
+      } finally {
+        Object.assign(h.ctx.storage, { scan, get })
+      }
+    } finally {
+      await h.dispose()
+    }
+  })
+
   it("ignores terminal repair when storage read transiently fails without aborting other Missions", async () => {
     const h = await createMockPluginHarness({ skipStartupReconcile: true })
     try {
@@ -237,7 +273,7 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
         get: (key: string) => key === parentKey ? Effect.fail(new Error("offline")) : get(key),
       })
       try {
-        const count = await new MissionRuntimeV3(h.ctx, store).reconcileStartup({ retryDelayMs: 0, maxUnavailableRetries: 0 })
+        const count = await new MissionRuntimeV3(h.ctx, store).reconcileStartup({ missionIDs: [child.id], retryDelayMs: 0, maxUnavailableRetries: 0 })
         assert.equal(count, 0)
       } finally {
         Object.assign(h.ctx.storage, { get })

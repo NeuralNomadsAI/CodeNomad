@@ -123,7 +123,7 @@ export class MissionRuntimeV3 {
       trackChildDelivery: doc => this.trackChildDelivery(doc),
       ensureRootCoordinator: (doc, caller, native) => this.ensureRootCoordinator(doc, caller, native),
       ensureCalendarCoordinator: (doc, status) => this.ensureCalendarCoordinator(doc, status),
-      reconcileCalendarLink: (before, child) => this.reconcileCalendarLink(before, child),
+      reconcileCalendarLink: (before, child, checkTerminalLink) => this.reconcileCalendarLink(before, child, checkTerminalLink),
       syncParentNode: (child, ts, opts) => this.syncParentNode(child, ts, opts),
       recheckInstruction: (doc, trigger) => this.wake.recheckInstruction(doc, trigger),
       recheckDeferredTicks: (doc, opts) => this.wake.recheckDeferredTicks(doc, opts),
@@ -311,7 +311,7 @@ export class MissionRuntimeV3 {
 
   /** A repair can lose or restore the only coordinator registration while a
    * shell keeps the calendar idle. Recheck even after a lost publication. */
-  private async reconcileCalendarLink(before: MissionDocV3, child: MissionDocV3) {
+  private async reconcileCalendarLink(before: MissionDocV3, child: MissionDocV3, checkTerminalLink = false) {
     if (!child.parentID) return child
     // Both compensation and startup own the child's lifecycle lock. Retire
     // missing due receipts before publishing, even if a sibling can launch.
@@ -321,7 +321,7 @@ export class MissionRuntimeV3 {
     }, true)
     if (before.status !== current.status || firstLaunchStatus(current)) {
       await this.syncParentNode(current, this.now(), { committed: true, registered, reconcileResult: true })
-    } else {
+    } else if (checkTerminalLink) {
       const terminal = terminalChildLink(current)
       if (terminal && current.parentID) {
         const parent = await this.store.withReadRetry(2).get(current.parentID, true)

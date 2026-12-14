@@ -863,7 +863,7 @@ export class MissionStoreV3 {
         // Isolate failures just as for per-Mission goal reconciliation.
         await this.promoteUnlocked(id).catch(() => undefined)
       }
-      return { ids: only ?? docs.map(doc => doc.id), waiting: docs.filter(doc => doc.goal?.childWait || doc.autonomy?.phase === "children") }
+      return { ids: only ?? docs.map(doc => doc.id), waiting: docs.filter(doc => doc.goal?.childWait || doc.autonomy?.phase === "children"), docs }
     })
   }
 

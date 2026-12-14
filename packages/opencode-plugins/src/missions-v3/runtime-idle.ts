@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { type MissionAutonomy, activeRun, pendingText } from "./autonomy"
 import { type IdlePublication } from "./idle-publication"
 import {
-  type MissionNativeBridge, projectParentLinks, renderDescendantContext, renderMissionContext,
+  type MissionNativeBridge, projectMissionLinks, projectParentLinks, renderDescendantContext, renderMissionContext,
 } from "./runtime-helpers"
 import {
   idleReads, nextObservation, observeIdle, pendingResume, withGoalControl, withMissionLifecycleLock,
@@ -48,9 +48,7 @@ export class MissionIdleHandler {
     const direct = findOwnerInDocs(docs, sessionID)
     if (direct) {
       this.host.autonomy.bindUsage(sessionID, direct.mission, docs, step)
-      const view = !direct.node && direct.mission.nodes.some(n => n.kind === "mission")
-        ? projectParentLinks(docs).find(d => d.id === direct.mission.id) ?? direct.mission
-        : direct.mission
+      const view = !direct.node ? projectMissionLinks(direct.mission, docs) : direct.mission
       return !direct.node
         ? { role: "coordinator", missionID: direct.mission.id, snippet: renderMissionContext(view) }
         : { role: "task", missionID: direct.mission.id, taskKey: direct.node.key, taskID: direct.node.id,
@@ -282,9 +280,8 @@ export class MissionIdleHandler {
   }
 
   async readTree(missionID?: string, callerSessionID?: string): Promise<{ mission?: MissionDocV3; tree: MissionDocV3[]; rollup?: MissionTreeRollup }> {
-    const all = await this.host.store.list()
     const targetID = missionID ?? (callerSessionID ? (await this.host.store.findBySessionID(callerSessionID))?.id : undefined)
-    if (!targetID) return { tree: projectParentLinks(all) }
+    if (!targetID) return { tree: projectParentLinks(await this.host.store.list()) }
     const found = await this.host.store.treeOf(targetID)
     if (!found) throw new MissionStoreError("not-found", `Mission ${targetID} not found`)
     const tree = projectParentLinks(found.docs)

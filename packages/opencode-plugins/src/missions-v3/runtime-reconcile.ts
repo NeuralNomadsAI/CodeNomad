@@ -8,7 +8,7 @@ import {
 import { beforeArming, confirmsCreation, contradictedReadback, lostRestartResume, matchesArming, pendingActivation, withoutOwnership } from "./goal-observation"
 import { type IdlePublication, type IdleCheck, type IdleResult } from "./idle-publication"
 import {
-  isRestartResumable, isRunningShellPass, issuedGoal,
+  driftedTerminalChildIDs, isRestartResumable, isRunningShellPass, issuedGoal,
   type MissionNativeBridge, goalSnapshot, reactivatedSchedules, type DueCaller,
 } from "./runtime-helpers"
 import {
@@ -79,7 +79,7 @@ export interface MissionReconcilerHost {
     native?: MissionNativeBridge,
   ): Promise<{ mission: MissionDocV3; moved?: boolean; error?: unknown }>
   ensureCalendarCoordinator(doc: MissionDocV3, status?: MissionDocV3["status"]): Promise<MissionDocV3>
-  reconcileCalendarLink(before: MissionDocV3, child: MissionDocV3): Promise<MissionDocV3>
+  reconcileCalendarLink(before: MissionDocV3, child: MissionDocV3, checkTerminalLink?: boolean): Promise<MissionDocV3>
   syncParentNode(child: MissionDocV3, ts: number, options?: {
     committed?: boolean; store?: MissionStoreV3; summary?: string; registered?: boolean; inline?: boolean; reconcileResult?: boolean
   }): Promise<void>
@@ -552,11 +552,13 @@ export class MissionReconciler {
     const maxUnavailableRetries = options.maxUnavailableRetries ?? DEFAULT_RECONCILE_UNAVAILABLE_RETRIES
 
     let pending: readonly string[] = []
+    let drifted = new Set<string>()
     for (let attempt = 0; attempt <= 1; attempt++) {
       if (this.host.isAborted()) return 0
       try {
-        const { ids, waiting } = await this.host.store.startupInventory(options.missionIDs)
+        const { ids, waiting, docs } = await this.host.store.startupInventory(options.missionIDs)
         pending = ids
+        drifted = driftedTerminalChildIDs(docs)
         for (const doc of waiting) this.host.trackChildDelivery(doc)
         break
       } catch {
@@ -568,7 +570,8 @@ export class MissionReconciler {
     const queued: Promise<void>[] = []
     const reconcile = async (id: string) => {
       try {
-        const { result: outcome, mission } = await withMissionLifecycleLock(this.host.store.projectToken, id, () => this.reconcileMissionLocked(id))
+        const checkTerminalLink = options.missionIDs !== undefined || drifted.has(id)
+        const { result: outcome, mission } = await withMissionLifecycleLock(this.host.store.projectToken, id, () => this.reconcileMissionLocked(id, checkTerminalLink))
         if (mission?.status === "running" && mission.autonomy?.phase === "budget") {
           await this.host.controlMission(id, "pause", { expectedRevision: mission.revision })
         }
@@ -597,7 +600,7 @@ export class MissionReconciler {
     return reconciled
   }
 
-  private async reconcileMissionLocked(missionID: string): Promise<{ result: Reconciliation; mission?: MissionDocV3 }> {
+  private async reconcileMissionLocked(missionID: string, checkTerminalLink = false): Promise<{ result: Reconciliation; mission?: MissionDocV3 }> {
     if (this.host.isAborted()) return { result: "noop" }
     let doc = await this.host.store.get(missionID, true).catch(() => "unavailable" as const)
     if (doc === "unavailable") return { result: "unavailable" }
@@ -620,7 +623,7 @@ export class MissionReconciler {
     const pending = calendar.status === "idle" && calendar.schedules.some(s =>
       s.enabled && s.trigger.type === "at" && s.lastTickAt === undefined)
     const synced = await this.host.native.reconcileAutomations(pending ? calendar : (await this.host.ensureRootCoordinator(calendar)).mission)
-    const current = await this.host.reconcileCalendarLink(doc, synced)
+    const current = await this.host.reconcileCalendarLink(doc, synced, checkTerminalLink)
     if (current.revision !== doc.revision) this.host.emit(current)
     // A peer may have created the receipt after our startup inventory.
     else if (current.goal?.childWait || current.autonomy?.phase === "children") this.host.trackChildDelivery(current)
