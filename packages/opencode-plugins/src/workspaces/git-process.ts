@@ -85,7 +85,9 @@ export function runGitProcess(directory: string, args: string[], options: GitPro
     pending.set(id, { resolve, reject })
     current.ref()
     try {
-      current.postMessage({ id, directory, args, ...options, env: { ...process.env, ...options.env } } satisfies GitRequest)
+      // Inherited Git settings can redirect even an explicit `git -C` to another checkout.
+      const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)))
+      current.postMessage({ id, directory, args, ...options, env: { ...env, ...options.env } } satisfies GitRequest)
     } catch (error) {
       pending.delete(id)
       if (pending.size === 0) current.unref()

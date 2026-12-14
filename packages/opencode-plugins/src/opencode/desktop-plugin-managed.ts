@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url"
 import { readDesktopPluginFile } from "./desktop-plugin-artifact"
 import { assertNativePluginPath } from "./desktop-plugin-wsl-paths"
 
+export const MAX_MANAGED_ENTRY_BYTES = 64 * 1024
+
 export interface ManagedDesktopPlugin {
   entry: string
   plugin: string
@@ -128,7 +130,7 @@ export async function readManagedDesktopPlugins(options: {
     if (!feature) continue
     try {
       options.assertCurrent()
-      const source = await readDesktopPluginFile(path.join(hostDirectory, name), 64 * 1024)
+      const source = await readDesktopPluginFile(path.join(hostDirectory, name), MAX_MANAGED_ENTRY_BYTES)
       if (!source) continue
       const parsed = parseManagedDesktopPluginEntry(feature, source.toString("utf8"), options.paths)
       if (!parsed) continue

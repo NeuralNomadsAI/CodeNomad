@@ -90,6 +90,7 @@ function acquireSnapshot(directory: string) {
     if (!entry.readinessWakes?.size) return
     if (leaseHint) (entry.pendingLeaseHints ??= new Set()).add(leaseHint)
     if (entry.wakeTimer !== undefined) return
+    // Keep this one turn referenced: a lost wake would also swallow every coalesced hint.
     entry.wakeTimer = setImmediate(() => {
       entry.wakeTimer = undefined
       const hints = entry.pendingLeaseHints && entry.pendingLeaseHints.size > 0
@@ -98,7 +99,6 @@ function acquireSnapshot(directory: string) {
       entry.pendingLeaseHints?.clear()
       for (const wake of [...(entry.readinessWakes ?? [])]) wake(hints)
     })
-    entry.wakeTimer.unref?.()
   }
   const watchPrepareDir = (lease: string) => {
     if (WATCH_RECURSIVE || !entry.readinessWakes?.size || !LEASE.test(lease)) return
@@ -189,7 +189,12 @@ function acquireSnapshot(directory: string) {
       for (const lease of entry.leases) {
         if (entry.marked.has(lease) || !followers.length || !followers.every(follower => follower.acknowledged.has(lease))) continue
         entry.marked.add(lease)
-        const writing = fs.writeFile(path.join(directory, `${lease}${PRESENCE_READY_SUFFIX}`), "")
+        // Registration can outlive the lease in the shared scan.
+        const file = path.join(directory, lease)
+        const writing = fs.stat(file).then(info => {
+          if (isLiveLease(info)) return fs.writeFile(`${file}${PRESENCE_READY_SUFFIX}`, "")
+          entry.marked.delete(lease)
+        })
           .catch(() => { entry.marked.delete(lease) })
           .finally(() => { writes.delete(writing) })
         writes.add(writing)
@@ -205,11 +210,16 @@ function acquireSnapshot(directory: string) {
   }
 }
 
+function isLiveLease(info: fsSync.Stats, now = Date.now()) {
+  const age = now - info.mtimeMs
+  return info.isFile() && age >= -1_000 && age < PRESENCE_EXPIRY_MS
+}
+
 async function activeLeases(directory: string, now = Date.now()): Promise<string[]> {
   const names = await fs.readdir(directory).catch(() => [])
   const active = await Promise.all(names.filter(name => LEASE.test(name)).map(async name => {
     const entry = await fs.stat(path.join(directory, name)).catch(() => undefined)
-    return entry?.isFile() && now - entry.mtimeMs < PRESENCE_EXPIRY_MS ? name : undefined
+    return entry && isLiveLease(entry, now) ? name : undefined
   }))
   return active.filter((name): name is string => name !== undefined)
 }
@@ -260,7 +270,7 @@ async function readBoundedLeaseFile(file: string): Promise<string | undefined> {
   if (!handle) return undefined
   try {
     const stat = await handle.stat()
-    if (!stat.isFile() || stat.size <= 0 || stat.size > AGENTS_LEASE_MAX_BYTES) return undefined
+    if (!isLiveLease(stat) || stat.size <= 0 || stat.size > AGENTS_LEASE_MAX_BYTES) return undefined
     const chunks: Buffer[] = []
     let total = 0
     while (total <= AGENTS_LEASE_MAX_BYTES) {
@@ -287,7 +297,7 @@ async function readLeaseState(directory: string, now = Date.now()): Promise<Leas
   const contents = await Promise.all(names.map(async name => {
     const file = path.join(directory, name)
     const entry = await fs.stat(file).catch(() => undefined)
-    if (!entry?.isFile() || now - entry.mtimeMs >= PRESENCE_EXPIRY_MS || entry.size <= 0 || entry.size > AGENTS_LEASE_MAX_BYTES) {
+    if (!entry || !isLiveLease(entry, now) || entry.size <= 0 || entry.size > AGENTS_LEASE_MAX_BYTES) {
       return undefined
     }
     return readBoundedLeaseFile(file)
@@ -395,9 +405,9 @@ export async function followPresence(
     }
   }
   const reconcileReadiness = (hints?: ReadonlySet<string>) => {
-    if (stopped || !started) return
+    if (stopped) return
     if (hints) for (const hint of hints) pendingHints.add(hint)
-    if (pending) {
+    if (!started || pending) {
       readinessDirty = true
       return
     }
@@ -423,6 +433,18 @@ export async function followPresence(
       runTrailing()
     })
   }
+  let disposing = false
+  const unregister = async () => {
+    disposing = true
+    follower.acknowledged = new Set()
+    try { await readiness?.close() }
+    finally {
+      readiness = undefined
+      await dispose?.()
+      dispose = undefined
+      disposing = false
+    }
+  }
   const reconcile = (): Promise<void> => {
     if (pending) {
       if (pendingKind === "full") return pending
@@ -441,17 +463,16 @@ export async function followPresence(
       const observed = stopped ? [] : await Promise.all(readers.map(reader => reader.read()))
       lastPrimaryLeases = observed[0] ?? []
       const active = !stopped && observed.some(leases => leases.length > 0)
+      // Finish a failed disposal before accepting a returning lease.
+      if (disposing) await unregister()
       if ((active || registerWithoutPresence()) && !dispose && !stopped) {
         dispose = await register()
         if (readinessLocation && directories[0]) readiness = registeredReadiness(directories[0], readinessLocation, () => {
           if (stopped || !dispose) throw new Error("Pruning readiness scope disposed")
-        })
+        }, reconcileReadiness)
       }
       if (dispose && (stopped || (!active && !await retainWithoutPresence() && !registerWithoutPresence()))) {
-        await readiness?.close()
-        readiness = undefined
-        await dispose()
-        dispose = undefined
+        await unregister()
       }
       if (!stopped && dispose && readiness) {
         primary?.syncReadinessWatchers(lastPrimaryLeases)
@@ -477,20 +498,19 @@ export async function followPresence(
     readers.forEach(reader => reader.release())
   }
   try {
+    // Subscribe before the first scan, but replay queued wakes only after successful startup.
+    if (readinessLocation && primary) unwatchReadiness = primary.watchReadiness(reconcileReadiness)
     await reconcile()
   } catch (error) {
     stopped = true
     readinessDirty = false
     fullReconcileDirty = false
-    try { await readiness?.close(); await dispose?.() }
+    try { await unregister() }
     finally { releaseReaders() }
     throw error
   }
   started = true
-  if (readinessLocation && primary) {
-    unwatchReadiness = primary.watchReadiness(hints => reconcileReadiness(hints))
-    if (lastPrimaryLeases.length > 0) primary.syncReadinessWatchers(lastPrimaryLeases)
-  }
+  runTrailing()
   const timer = setInterval(() => void reconcile().catch(onError), PRESENCE_INTERVAL_MS)
   timer.unref?.()
   const stop = () => cleanup ??= (async () => {

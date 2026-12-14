@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
+import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import { randomUUID } from "node:crypto"
 import path from "node:path"
@@ -7,9 +8,9 @@ import os from "node:os"
 import { syncBuiltinESMExports } from "node:module"
 import { performance } from "node:perf_hooks"
 import { setTimeout as delay } from "node:timers/promises"
-import { ownReadiness, registeredReadiness, READINESS_MAX_PENDING } from "./desktop-plugin-readiness"
+import { ownReadiness, registeredReadiness, READINESS_MAX_PENDING, READINESS_WAIT_MS } from "./desktop-plugin-readiness"
 import { DesktopPluginLifecycle, type DesktopPluginReadinessTarget } from "./desktop-plugin-lifecycle"
-import { followPresence, PRESENCE_READY_SUFFIX } from "./desktop-plugin-presence"
+import { followPresence, PRESENCE_INTERVAL_MS, PRESENCE_READY_SUFFIX } from "./desktop-plugin-presence"
 import { installDesktopPluginPresence } from "./desktop-plugin-installation"
 import type { ServiceConnection } from "../workspaces/opencode-service"
 
@@ -27,7 +28,10 @@ async function fixture(t: TestContext) {
   const request = () => until(async () => {
     const names = await fs.readdir(`${lease}.prepare`).catch(() => [])
     const name = names.find(name => name.endsWith(".json"))
-    return name ? { file: path.join(`${lease}.prepare`, name), value: JSON.parse(await fs.readFile(path.join(`${lease}.prepare`, name), "utf8")) } : undefined
+    if (!name) return
+    const file = path.join(`${lease}.prepare`, name)
+    const text = await fs.readFile(file, "utf8")
+    if (text) return { file, value: JSON.parse(text) }
   })
   return { root, lease, owner, request }
 }
@@ -157,21 +161,25 @@ test("targeted lifecycle uses captured connection and exact Location, independen
       return { location, data: [{ id: "codenomad-session-pruning", state: { status: "active" } }] }
     } } },
   } as unknown as ServiceConnection
-  t.after(async () => { await Promise.all(followers.map(stop => stop())); await lifecycle.stop() })
-  const prepared = await lifecycle.prepare({ config: path.join(f.root, "config"), data: path.join(f.root, "data") }, connection.assertCurrent, connection)
-  prepared.commit(); await prepared.release()
-  const target = (directory: string): DesktopPluginReadinessTarget => ({ connection, location: { directory }, signal: AbortSignal.timeout(5_000), assertCurrent() { if (!placement) throw new Error("placement replaced") } })
-  await lifecycle.ready(target(path.join(f.root, "A")))
-  await lifecycle.ready()
-  await lifecycle.ready(target(path.join(f.root, "B")))
-  assert.deepEqual(seen, [path.join(f.root, "A"), path.join(f.root, "B")])
-  placement = false
-  await assert.rejects(lifecycle.ready(target(f.root)), /placement replaced/)
-  placement = true; activeConnection = false
-  await assert.rejects(lifecycle.ready(target(f.root)), /connection replaced/)
-  assert.equal(reads, 2)
-  activeConnection = true
-  await assert.rejects(lifecycle.ready({ ...target(f.root), connection: { ...connection } }), /captured connection/)
+  try {
+    const prepared = await lifecycle.prepare({ config: path.join(f.root, "config"), data: path.join(f.root, "data") }, connection.assertCurrent, connection)
+    prepared.commit(); await prepared.release()
+    const target = (directory: string): DesktopPluginReadinessTarget => ({ connection, location: { directory }, signal: AbortSignal.timeout(5_000), assertCurrent() { if (!placement) throw new Error("placement replaced") } })
+    await lifecycle.ready(target(path.join(f.root, "A")))
+    await lifecycle.ready()
+    await lifecycle.ready(target(path.join(f.root, "B")))
+    assert.deepEqual(seen, [path.join(f.root, "A"), path.join(f.root, "B")])
+    placement = false
+    await assert.rejects(lifecycle.ready(target(f.root)), /placement replaced/)
+    placement = true; activeConnection = false
+    await assert.rejects(lifecycle.ready(target(f.root)), /connection replaced/)
+    assert.equal(reads, 2)
+    activeConnection = true
+    await assert.rejects(lifecycle.ready({ ...target(f.root), connection: { ...connection } }), /captured connection/)
+  } finally {
+    try { await Promise.all(followers.map(stop => stop())) }
+    finally { await lifecycle.stop() }
+  }
 })
 
 test("plugin active without a current presence follower and false global marker cannot prepare", async t => {
@@ -369,44 +377,161 @@ test("readiness never rejects and settles at once when the backend stops before 
   assert.ok(Date.now() - started < 1_000, "disposal ends the bounded wait")
 })
 
+test("a request published during the initial scan reaches the starting follower", async t => {
+  const f = await fixture(t)
+  const { lstat } = fs
+  let preparing: ReturnType<typeof f.owner.prepare> | undefined
+  t.mock.method(fs, "lstat", async (...args: Parameters<typeof lstat>) => {
+    try { return await lstat(...args) }
+    catch (error) {
+      if (!preparing && args[0] === `${f.lease}.prepare` && (error as NodeJS.ErrnoException).code === "ENOENT") {
+        // Hold the real miss until the request is on disk.
+        preparing = f.owner.prepare(f.root, AbortSignal.timeout(1_500), () => {})
+        await f.request()
+      }
+      throw error
+    }
+  })
+  const stop = await followPresence(f.root, async () => () => {}, undefined, undefined, f.root)
+  try {
+    assert.ok(preparing)
+    assert.equal((await preparing).directory, f.root)
+  } finally { await stop() }
+})
+
+for (const publishAfter of [1, 2]) test(`incomplete publication finishes after read ${publishAfter} with the writer still open`, async t => {
+  const f = await fixture(t)
+  const nonce = randomUUID()
+  const request = { version: 1, nonce, lease: path.basename(f.lease), directory: f.root, expires: Date.now() + 1_500 }
+  const file = path.join(`${f.lease}.prepare`, nonce)
+  await fs.mkdir(`${f.lease}.prepare`)
+  const writer = await fs.open(`${file}.json`, "wx")
+  const { open } = fs
+  let reads = 0
+  let wake = false
+  const scope = registeredReadiness(f.root, f.root, () => {}, () => { wake = true })
+  try {
+    t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args)
+      if (args[0] === `${file}.json` && args[1] === "r" && ++reads === publishAfter) {
+        const close = handle.close.bind(handle)
+        t.mock.method(handle, "close", async () => {
+          await close()
+          await writer.writeFile(JSON.stringify(request))
+        })
+      }
+      return handle
+    })
+    // No watcher here: only the scope's own retries can request another scan.
+    await scope.reconcile([request.lease])
+    await until(async () => {
+      if (wake) {
+        wake = false
+        await scope.reconcile([request.lease])
+      }
+      return (await fs.stat(`${file}.ack`).catch(() => undefined))?.size
+    }, request.expires - Date.now())
+    assert.ok(reads > publishAfter)
+    assert.ok(Date.now() < request.expires)
+    const ack = JSON.parse(await fs.readFile(`${file}.ack`, "utf8"))
+    assert.deepEqual(ack, { ...request, incarnation: ack.incarnation })
+    assert.ok(ack.incarnation)
+  } finally {
+    try { await scope.close() }
+    finally { await writer.close() }
+  }
+})
+
+test("an invalid publication neither holds valid ACKs nor keeps waking a closed or exhausted scope", async t => {
+  const f = await fixture(t)
+  const lease = path.basename(f.lease)
+  const nonce = randomUUID()
+  const folder = `${f.lease}.prepare`
+  await fs.mkdir(folder)
+  await fs.writeFile(path.join(folder, `${randomUUID()}.json`), "{")
+  await fs.writeFile(path.join(folder, `${nonce}.json`), JSON.stringify({
+    version: 1, nonce, lease, directory: f.root, expires: Date.now() + 1_500,
+  }))
+  let now = 0, wakes = 0
+  t.mock.method(performance, "now", () => now)
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const scope = registeredReadiness(f.root, f.root, () => {}, () => { wakes++ })
+  try {
+    await scope.reconcile([lease])
+    assert.deepEqual((await fs.readdir(folder)).filter(name => name.endsWith(".ack")), [`${nonce}.ack`])
+    assert.equal(wakes, 0)
+    now += READINESS_WAIT_MS
+    t.mock.timers.tick(READINESS_WAIT_MS)
+    assert.equal(wakes, 1)
+    await scope.reconcile([lease])
+    t.mock.timers.tick(READINESS_WAIT_MS)
+    assert.equal(wakes, 1, "an unchanged malformed file exhausts its retry window")
+    await fs.writeFile(path.join(folder, `${randomUUID()}.json`), "")
+    await scope.reconcile([lease])
+    await scope.close()
+    t.mock.timers.tick(READINESS_WAIT_MS)
+    assert.equal(wakes, 1, "close cancels the new publication's pending retry")
+  } finally {
+    t.mock.timers.reset()
+    await scope.close()
+  }
+})
+
 test("followPresence answers sequential readiness challenges via watcher without waiting for the 2s presence interval", async t => {
   const f = await fixture(t)
   const location = path.join(f.root, "project")
   const stop = await followPresence(f.root, async () => () => {}, console.error, async () => false, location)
-  t.after(stop)
-  const started = Date.now()
-  const nonces = new Set<string>()
-  for (let i = 0; i < 4; i++) {
-    const ack = await f.owner.prepare(location, AbortSignal.timeout(1_500), () => {})
-    assert.equal(ack.directory, location)
-    assert.equal(ack.lease, path.basename(f.lease))
-    nonces.add(ack.nonce)
-  }
-  const elapsed = Date.now() - started
-  assert.equal(nonces.size, 4, "each sequential challenge must remain fresh with a distinct nonce")
-  assert.ok(elapsed < 1_500, `4 sequential readiness challenges should not wait on the 2s interval (took ${elapsed}ms)`)
-  await stop()
+  try {
+    const started = Date.now()
+    const nonces = new Set<string>()
+    for (let i = 0; i < 4; i++) {
+      const ack = await f.owner.prepare(location, AbortSignal.timeout(1_500), () => {})
+      assert.equal(ack.directory, location)
+      assert.equal(ack.lease, path.basename(f.lease))
+      nonces.add(ack.nonce)
+    }
+    const elapsed = Date.now() - started
+    assert.equal(nonces.size, 4, "each sequential challenge must remain fresh with a distinct nonce")
+    assert.ok(elapsed < 1_500, `4 sequential readiness challenges should not wait on the 2s interval (took ${elapsed}ms)`)
+  } finally { await stop() }
 })
 
 test("followPresence startup failure does not leak watchers or race readiness reconciliation against close", async t => {
   const f = await fixture(t)
   const location = path.join(f.root, "project")
   // Block readiness namespace creation by placing a regular file where `readiness` dir belongs.
-  await fs.writeFile(path.join(f.root, "readiness"), "blocker")
+  const blocker = path.join(f.root, "readiness")
+  await fs.writeFile(blocker, "blocker")
+  const publish = async () => {
+    const nonce = randomUUID()
+    await fs.mkdir(`${f.lease}.prepare`, { recursive: true })
+    await fs.writeFile(path.join(`${f.lease}.prepare`, `${nonce}.json`),
+      JSON.stringify({ version: 1, nonce, lease: path.basename(f.lease), directory: location, expires: Date.now() + 4_000 }))
+  }
+  const { watch } = fsSync
+  const watchers = new Set<fsSync.FSWatcher>()
+  let notified = false
+  t.mock.method(fsSync, "watch", (...args: Parameters<typeof watch>) => {
+    const watcher = watch(...args)
+    watchers.add(watcher)
+    watcher.on("change", () => { notified = true })
+    watcher.on("close", () => watchers.delete(watcher))
+    return watcher
+  })
   let disposed = 0
   let errors = 0
-  await assert.rejects(
-    followPresence(f.root, async () => () => { disposed++ }, () => { errors++ }, async () => false, location),
-  )
+  await assert.rejects(followPresence(f.root, async () => {
+    await publish()
+    await until(async () => notified, 1_500)
+    return () => { disposed++ }
+  }, () => { errors++ }, async () => false, location), /Invalid readiness directory/)
+  assert.ok(notified)
+  await fs.rm(blocker)
+  await publish()
+  await delay(60)
+  assert.equal(watchers.size, 0, "failed startup must close all native watchers")
   assert.equal(disposed, 1, "failed initial readiness must dispose the registration once")
   assert.equal(errors, 0, "no trailing watcher error may fire after startup failure")
-  // A challenge written after startup failure must not wake any leaked watcher or produce an ACK.
-  await fs.mkdir(`${f.lease}.prepare`, { recursive: true })
-  await fs.writeFile(
-    path.join(`${f.lease}.prepare`, `${randomUUID()}.json`),
-    JSON.stringify({ version: 1, nonce: randomUUID(), lease: path.basename(f.lease), directory: location, expires: Date.now() + 4_000 }),
-  )
-  await delay(60)
   assert.equal((await fs.readdir(`${f.lease}.prepare`)).filter(name => name.endsWith(".ack")).length, 0)
   assert.equal((await fs.readdir(f.root)).some(name => name.endsWith(".scope")), false)
 })
@@ -415,8 +540,6 @@ test("stop.reconcile called during an in-flight readiness pass runs a full recon
   const f = await fixture(t)
   const location = path.join(f.root, "project")
   let disposed = 0
-  const stop = await followPresence(f.root, async () => () => { disposed++ }, console.error, async () => false, location)
-  t.after(stop)
   // Block the watcher-triggered readiness pass when opening the `.ack` file.
   let enterAck!: () => void
   let releaseAck!: () => void
@@ -433,32 +556,38 @@ test("stop.reconcile called during an in-flight readiness pass runs a full recon
     return originalOpen(...args)
   })
   syncBuiltinESMExports()
-  t.after(() => { releaseAck(); t.mock.restoreAll(); syncBuiltinESMExports() })
+  const started = Date.now()
+  const stop = await followPresence(f.root, async () => () => { disposed++ }, console.error, async () => false, location)
+  try {
+    const preparing = f.owner.prepare(location, AbortSignal.timeout(3_000), () => {})
+    await Promise.race([ackEntered, preparing])
+    assert.ok(heldOnce && Date.now() - started < PRESENCE_INTERVAL_MS, "the watcher must enter before the periodic scan")
+    let fullPassScans = 0
+    const originalReaddir = fs.readdir
+    t.mock.method(fs, "readdir", (...args: Parameters<typeof fs.readdir>) => {
+      if (args[0] === f.root) fullPassScans++
+      return originalReaddir(...args)
+    })
+    syncBuiltinESMExports()
 
-  const preparing = f.owner.prepare(location, AbortSignal.timeout(3_000), () => {})
-  await ackEntered
-  let fullPassScans = 0
-  const originalReaddir = fs.readdir
-  t.mock.method(fs, "readdir", (...args: Parameters<typeof fs.readdir>) => {
-    if (args[0] === f.root) fullPassScans++
-    return originalReaddir(...args)
-  })
-  syncBuiltinESMExports()
+    // Remove the lease and advance past the shared observation TTL so a full reconciliation observes it.
+    const origPerfNow = performance.now.bind(performance)
+    let offset = 0
+    t.mock.method(performance, "now", () => origPerfNow() + offset)
+    await fs.rm(f.lease)
+    offset = 5_000
 
-  // Remove the lease and advance past the shared observation TTL so a full reconciliation observes it.
-  const origPerfNow = performance.now.bind(performance)
-  let offset = 0
-  t.mock.method(performance, "now", () => origPerfNow() + offset)
-  await fs.rm(f.lease)
-  offset = 5_000
-
-  const fullReconcile = stop.reconcile()
-  assert.equal(disposed, 0, "full reconcile must wait for the in-flight readiness pass to finish")
-  releaseAck()
-  // Removing the lease mid-challenge may fail the caller's readiness check; we assert the full reconcile completes.
-  await preparing.catch(() => {})
-  await fullReconcile
-  assert.equal(fullPassScans, 1, "stop.reconcile() must execute a full presence scan rather than returning the readiness pass")
-  assert.equal(disposed, 1, "full reconcile must observe the removed lease and dispose the registration")
-  await stop()
+    const fullReconcile = stop.reconcile()
+    assert.equal(disposed, 0, "full reconcile must wait for the in-flight readiness pass to finish")
+    releaseAck()
+    await fullReconcile
+    assert.ok(Date.now() - started < PRESENCE_INTERVAL_MS, "full reconciliation must finish before the periodic scan")
+    assert.equal(fullPassScans, 1, "stop.reconcile() must execute a full presence scan rather than returning the readiness pass")
+    assert.equal(disposed, 1, "full reconcile must observe the removed lease and dispose the registration")
+    await preparing.catch(error => assert.match(error.message, /Readiness lease expired/))
+  } finally {
+    releaseAck()
+    try { await stop() }
+    finally { t.mock.restoreAll(); syncBuiltinESMExports() }
+  }
 })

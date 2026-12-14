@@ -72,6 +72,33 @@ test("inline, split and mixed messages share history, ranked search, navigation 
   }
 })
 
+test("history skips a malformed mixed inline tail without losing other messages", async t => {
+  const f = fixture(t)
+  split(f.db, 1)
+  f.db.prepare("INSERT INTO session_message VALUES('ok','s','user',0,1,1,?)").run(JSON.stringify({ text: "needle" }))
+  f.db.prepare("UPDATE session_message SET data=? WHERE id='m'").run(JSON.stringify({ content: ["scalar"] }))
+  const hits: string[] = []
+  let cursor: string | undefined, skipped = 0
+  do {
+    const page = await queryHistoryPage(f.db, f.scope, { purpose: "search", query: "needle", includeTechnical: false, cursor }, signal())
+    hits.push(...page.hits.map(h => h.messageID))
+    skipped += page.skipped
+    cursor = page.cursor ?? undefined
+  } while (cursor)
+  assert.equal(skipped, 1)
+  assert.deepEqual(hits, ["ok"])
+})
+
+test("history skips a mixed tail containing a JSON string masquerading as a part", async t => {
+  const f = fixture(t)
+  split(f.db, 1)
+  const encoded = JSON.stringify({ type: "text", text: "invented" })
+  f.db.prepare("UPDATE session_message SET data=? WHERE id='m'").run(JSON.stringify({ content: [encoded] }))
+  const page = await queryHistoryPage(f.db, f.scope, { purpose: "search", query: "invented", includeTechnical: true }, signal())
+  assert.deepEqual(page.hits, [])
+  assert.equal(page.skipped, 1)
+})
+
 test("split pruning preserves retained bytes, native ordinals and inline tail, with atomic replay receipts", t => {
   const f = fixture(t)
   split(f.db, 3)
@@ -384,7 +411,7 @@ test("filtered pagination advances across >32768 hidden rows with unpainted boun
       if (msg.id === "new-visible" || msg.id === "old-visible") {
         if (!seenVisibleBack.includes(msg.id)) seenVisibleBack.push(msg.id)
         if (msg.id === "new-visible") {
-          assert.ok(msg.priorTurnUsage && msg.priorTurnUsage.tokens.input > 0, "new-visible must retain priorTurnUsage across hidden boundary")
+          assert.equal(msg.priorTurnUsage, undefined, "a 32,900-row gap exceeds the usage scan limit")
         }
       } else {
         assertUnpaintedShell(msg)

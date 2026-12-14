@@ -10,10 +10,12 @@ const CHOOSE = `${LABEL}
       if (!select.multiple && picked.length !== 1) throw new Error("codenomad:single");
     };
     validate();
+    const values = picked.map(option => option.value);
     select.focus();
     guard?.();
     const current = select.options;
-    if (!select.isConnected || current.length !== options.length || options.some((option, index) => current[index] !== option))
+    if (!select.isConnected || current.length !== options.length || options.some((option, index) => current[index] !== option)
+      || picked.some((option, index) => option.value !== values[index]))
       throw new Error("codenomad:options-changed");
     validate();
     if (options.some(option => option.selected !== picked.includes(option))) {
@@ -41,7 +43,7 @@ const TEXT_FIELD = `const textField = item => item instanceof HTMLInputElement |
   || (item instanceof HTMLElement && item.isContentEditable);`
 
 const HIT_ANCESTRY = `const hit = args[0] && (args[0].nodeType === Node.ELEMENT_NODE ? args[0] : args[0].parentElement);
-   if (!hit) return null;
+   if (!hit || !hit.isConnected) throw new Error("codenomad:gone");
    const parent = node => {
      if (node.nodeType === 9) { try { return node.defaultView && node.defaultView.frameElement; } catch { return null; } }
      return node.assignedSlot || node.parentNode || (node.nodeType === 11 ? node.host : null);
@@ -160,7 +162,7 @@ export const ELEMENT_FUNCTIONS = {
    return null;`,
   "read-value": `const value = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value : element.innerText || element.textContent || "";
   if (element instanceof HTMLInputElement && element.type === "password") return "•".repeat(Math.min(value.length, 16));
-  return value.length > ${VALUE_LIMIT} ? value.slice(0, ${VALUE_LIMIT - 1}) + "…" : value;`,
+  return value.length > ${VALUE_LIMIT} ? value.slice(0, ${VALUE_LIMIT - 1}).replace(/[\\uD800-\\uDBFF]$/, "") + "…" : value;`,
     receives: POINTER_COVER,
   "receives-wheel": WHEEL_COVER,
   contains: `const needle = String(args[0]).replace(/\\s+/g, " ").trim().toLowerCase();

@@ -61,9 +61,14 @@ export async function registerBrowserGuide(ctx: Plugin.Context): Promise<() => P
       for (let index = messages.length - 1; index >= 0; index--) {
         const message = messages[index]
         if (message.role !== "system" || !message.content.some(part => part.type === "text" && guideUpdate.test(part.text))) continue
-        const content = message.content
-          .map(part => part.type === "text" ? { ...part, text: keepLatest(part.text) } : part)
-          .filter(part => part.type !== "text" || part.text !== "")
+        const content = message.content.slice()
+        for (let i = content.length - 1; i >= 0; i--) {
+          const part = content[i]
+          if (part.type !== "text") continue
+          const text = keepLatest(part.text)
+          if (text) content[i] = { ...part, text }
+          else content.splice(i, 1)
+        }
         if (content.length || message.tools) messages[index] = { ...message, content }
         else messages.splice(index, 1)
       }

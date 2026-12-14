@@ -21,8 +21,11 @@ export function revision(content: unknown): string {
 
 export function previewContent(data: unknown) {
   const parsed = assistantDataSchema.safeParse(data)
-  if (!parsed.success || parsed.data.content.some(part => part.type === "tool"
-    && !["completed", "error"].includes(String((part.state as { status?: unknown } | undefined)?.status)))) {
+  if (!parsed.success || parsed.data.content.some(part => {
+    if (part.type !== "tool") return false
+    const status = (part.state as { status?: unknown } | undefined)?.status
+    return status !== "completed" && status !== "error"
+  })) {
     return { status: "blocked", reason: "not_deletable" } as const
   }
   const parts = parsed.data.content.flatMap((part, index) => part.type === "text" ? [] : [{

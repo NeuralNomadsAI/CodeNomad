@@ -1,4 +1,4 @@
-import { computeAccessibleName, computeAccessibleDescription, getRole, isInaccessible } from "dom-accessibility-api"
+import { computeAccessibleName, computeAccessibleDescription, getRole, isSubtreeInaccessible } from "dom-accessibility-api"
 import { readCalls } from "./calls.generated"
 import type { SemanticNode, PageOperation } from "../protocol"
 import { shadowRoot } from "./shadow"
@@ -6,15 +6,17 @@ import { geometry, scrollIntoView, hitTest, activeElement, GeometryUnsupportedEr
 
 type State = {
   document: Document; token: string; next: number; ids: WeakMap<Node,number>; nodes: Map<number,WeakRef<Node>>
+  handles: Map<number,WeakRef<Node>>
   observers: Set<{observer: MutationObserver; root: WeakRef<Node>}>; observed: WeakSet<Node>
   roots: WeakMap<Element,WeakRef<ShadowRoot>>
   hides: WeakMap<Document,()=>void>
 }
 const MAX_NODES = 20_000
+const TREE_BYTES = 8 * 1024 * 1024
 const KEY = "__codenomadWebkitReadV1"
 const token = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 const globalState = globalThis as typeof globalThis & { [KEY]?: State }
-function makeState(): State { return {document,token:token(),next:0,ids:new WeakMap(),nodes:new Map(),observers:new Set(),observed:new WeakSet(),roots:new WeakMap(),hides:new WeakMap()} }
+function makeState(): State { return {document,token:token(),next:0,ids:new WeakMap(),nodes:new Map(),handles:new Map(),observers:new Set(),observed:new WeakSet(),roots:new WeakMap(),hides:new WeakMap()} }
 function parent(node: Node): Node | null {
   if (node.nodeType === 9) { try { return (node as Document).defaultView?.frameElement ?? null } catch { return null } }
   return (node as Element).assignedSlot ?? node.parentNode ?? (node.nodeType === 11 ? (node as ShadowRoot).host : null)
@@ -27,7 +29,7 @@ function live(node: Node): boolean {
 }
 function retire(state: State, node: Node) {
   const id = state.ids.get(node)
-  if (id !== undefined) { state.nodes.delete(id); state.ids.delete(node) }
+  if (id !== undefined) { state.nodes.delete(id); state.handles.delete(id); state.ids.delete(node) }
   for (const child of Array.from(node.childNodes)) retire(state, child)
   if (node.nodeType === 1) { const root=shadowRoot(node as Element,state.roots); if(root) retire(state,root) }
   if (node.nodeType === 1 && ["iframe","frame"].includes((node as Element).localName)) {
@@ -68,44 +70,101 @@ function flush(state: State) {
   }
   for (const [id, reference] of state.nodes) { const node = reference.deref(); if (!node || !live(node)) { if (node) state.ids.delete(node); state.nodes.delete(id) } }
 }
-function id(state: State,node: Node): number {
+// Operations can target nodes outside the semantic tree, including the HTML root used by wait.
+function id(state: State,node: Node, index=state.handles): number {
   const existing=state.ids.get(node)
-  if (existing !== undefined) return existing
-  if (state.nodes.size >= MAX_NODES) throw new Error("WebKit semantic identity table exceeds 20000 nodes")
-  const value=++state.next; state.ids.set(node,value); state.nodes.set(value,new WeakRef(node)); return value
+  if (existing !== undefined && (index.has(existing) || (index === state.handles && state.nodes.has(existing)))) return existing
+  if (index.size >= MAX_NODES) throw new Error("WebKit semantic identity table exceeds 20000 nodes")
+  const value=existing ?? ++state.next
+  state.ids.set(node,value)
+  index.set(value,state.nodes.get(value) ?? new WeakRef(node))
+  return value
 }
-function lookup(state: State,value: number): Node | undefined { const node=state.nodes.get(value)?.deref(); return node && live(node) && state.ids.get(node) === value ? node : undefined }
+function lookup(state: State,value: number): Node | undefined {
+  const node=(state.nodes.get(value) ?? state.handles.get(value))?.deref()
+  return node && live(node) && state.ids.get(node) === value ? node : undefined
+}
 function handle(state: State,node: Node): string { return `${state.token}:${id(state,node)}` }
 function fromHandle(state: State,value: string): Node | undefined { const prefix=`${state.token}:`; return value.startsWith(prefix) ? lookup(state,Number(value.slice(prefix.length))) : undefined }
-function hidden(element: Element): boolean {
-  if (isInaccessible(element)) return true
+function excluded(element: Element): boolean {
+  if (["script","style","template","noscript","head"].includes(element.localName)) return true
   for (let node: Node | null=element; node; node=parent(node)) {
     if (node.nodeType !== 1) continue
     const item=node as Element
-    if (item.ownerDocument.defaultView!.getComputedStyle(item).display === "none") return true
-    if (item.hasAttribute("inert") || item.getAttribute("aria-hidden") === "true") return true
-    if (item.localName === "details" && !item.hasAttribute("open")) {
-      const summary=Array.from(item.children).find(child=>child.localName === "summary")
-      if (element !== item && (!summary || (element !== summary && !summary.contains(element)))) return true
-    }
+    if (item.hasAttribute("inert") || isSubtreeInaccessible(item)) return true
   }
   return false
+}
+function children(element: Element,shadow?: ShadowRoot): Node[] {
+  if (element.localName === "details" && !element.hasAttribute("open")) {
+    const summary=Array.from(element.children).find(child=>child.localName === "summary")
+    return summary ? [summary] : []
+  }
+  if (element.localName === "option" && element.getAttribute("label")) return []
+  const assigned=element.localName === "slot" ? (element as HTMLSlotElement).assignedNodes({flatten:true}) : []
+  return assigned.length ? assigned : Array.from(shadow?.childNodes ?? element.childNodes)
 }
 const collapse=(text: string)=>text.replace(/\s+/g," ").trim()
 function composedText(root: Node,state:State): string {
   if (root.nodeType === 3) return root.textContent ?? ""
-  if (root.nodeType === 1 && (["script","style","template","noscript","head"].includes((root as Element).localName) || hidden(root as Element))) return " "
-  const element=root.nodeType === 1 ? root as Element : undefined
-  if (element?.localName === "br") return " "
-  if (element && ["iframe","frame"].includes(element.localName)) {
+  if (root.nodeType !== 1) return ""
+  const element=root as Element
+  if (excluded(element) || element.localName === "br") return " "
+  const { visibility, display }=element.ownerDocument.defaultView!.getComputedStyle(element)
+  if (visibility !== "hidden" && element.localName === "option") return ` ${(element as HTMLOptionElement).label} `
+  if (["iframe","frame"].includes(element.localName)) {
+    if (visibility === "hidden") return " "
     try { const body=(element as HTMLIFrameElement).contentDocument?.body; return body ? ` ${composedText(body,state)} ` : " " } catch { return " " }
   }
-  const assigned=element?.localName === "slot" ? (element as HTMLSlotElement).assignedNodes({flatten:true}) : []
-  const text=Array.from(assigned.length ? assigned : (element && shadowRoot(element,state.roots))?.childNodes ?? root.childNodes).map(node=>composedText(node,state)).join("")
-  const display=element?.ownerDocument.defaultView!.getComputedStyle(element).display ?? ""
+  const text=children(element,shadowRoot(element,state.roots))
+    .map(node=>visibility === "hidden" && node.nodeType === 3 ? "" : composedText(node,state)).join("")
   return /^(block|flow-root|flex|grid|table|list-item)/.test(display) ? ` ${text} ` : text
 }
-function role(element: Element): string {
+// Give dom-accessibility-api the displayed children at each source, including labels and
+// selected options reached indirectly. Stable wrappers preserve its cycle detection.
+function textAlternatives() {
+  const views=new WeakMap<Element,Element>(), originals=new WeakMap<Element,Element>()
+  function content(element: Element): Node[] {
+    if (element.localName === "option" && element.getAttribute("label"))
+      return [element.ownerDocument.createTextNode((element as HTMLOptionElement).label)]
+    return children(element).map(child=>child.nodeType === 1 ? view(child as Element) : child)
+  }
+  const view=(item: Element): Element => {
+    const cached=views.get(item)
+    if (cached) return cached
+    const wrapped=new Proxy(item,{
+      get(element,key) {
+        if (key === "childNodes") return content(element)
+        if (key === "assignedNodes") return () => content(element)
+        if (key === "getRootNode") return () => ({
+          getElementById(id: string) {
+            const source=(element.getRootNode() as Document | ShadowRoot).getElementById(id)
+            return source && view(source)
+          },
+        })
+        if (key === "querySelectorAll") return (selector: string) => Array.from(element.querySelectorAll(selector),view)
+        const value=Reflect.get(element,key)
+        if ((key === "labels" || key === "selectedOptions") && value) return Array.from(value,view)
+        return typeof value === "function" ? value.bind(element) : value
+      },
+    })
+    views.set(item,wrapped)
+    originals.set(wrapped,item)
+    return wrapped
+  }
+  const options={
+    computedStyleSupportsPseudoElements:false,
+    getComputedStyle(item: Element) {
+      const element=originals.get(item) ?? item
+      return element.ownerDocument.defaultView!.getComputedStyle(element)
+    },
+  }
+  return (element: Element) => {
+    const source=view(element)
+    return {name:computeAccessibleName(source,options), description:computeAccessibleDescription(source,options)}
+  }
+}
+function role(element: Element,name: string): string {
   const tag=element.localName, type=(element as HTMLInputElement).type
   if (element.getAttribute("role")?.trim()) return getRole(element) ?? "generic"
   if (tag === "input") {
@@ -119,7 +178,7 @@ function role(element: Element): string {
   if (tag === "iframe" || tag === "frame") return "Iframe"
   let value=getRole(element) ?? "generic"
   if (["html","body","label","legend"].includes(tag)) value=tag === "label" ? "LabelText" : "generic"
-  if (value === "region" && !computeAccessibleName(element)) value="generic"
+  if (value === "region" && !name) value="generic"
   if ((tag === "header" || tag === "footer") && element.parentElement?.closest("article,aside,main,nav,section")) value="generic"
   return value
 }
@@ -129,10 +188,12 @@ function ariaDisabled(element: Element): boolean {
   }
   return false
 }
-function semanticTree(state: State): SemanticNode[] {
+function semanticTree(state: State,index: State["nodes"]): SemanticNode[] {
   const nodes: SemanticNode[]=[], seen=new Set<Node>()
-  const add=(node: Node, parentId?: string): SemanticNode => {
-    const key=id(state,node), result: SemanticNode={id:String(key),node:key,...(parentId ? {parent:parentId}:{}),children:[]}
+  const alternatives=textAlternatives()
+  const add=(node: Node, owner?: SemanticNode): SemanticNode => {
+    const key=id(state,node,index), result: SemanticNode={id:String(key),node:key,...(owner ? {parent:owner.id}:{}),children:[]}
+    owner?.children!.push(result.id!)
     nodes.push(result); return result
   }
   const boundary=(owner: SemanticNode,name: string,description: string) => {
@@ -140,29 +201,35 @@ function semanticTree(state: State): SemanticNode[] {
     owner.children!.push(key)
     nodes.push({id:key,parent:owner.id,role:"note",name,description})
   }
-  const visit=(node: Node,parentId?: string): SemanticNode | undefined => {
+  const visit=(node: Node,owner?: SemanticNode): void => {
     if (seen.has(node)) return
     seen.add(node)
     if (node.nodeType === 3) {
       if (!collapse(node.textContent ?? "")) return
-      const result=add(node,parentId); result.role="StaticText"; result.name=node.textContent ?? ""; return result
+      const result=add(node,owner); result.role="StaticText"; result.name=node.textContent ?? ""; return
     }
     if (node.nodeType === 9) {
       const doc=node as Document; watch(state,doc)
-      const result=add(node,parentId); result.role="RootWebArea"; result.name=doc.title
-      if (doc.body) { const child=visit(doc.body,result.id); if (child) result.children!.push(child.id!) }
-      return result
+      const result=add(node,owner); result.role="RootWebArea"; result.name=doc.title
+      if (doc.body) visit(doc.body,result)
+      return
     }
     if (node.nodeType !== 1) return
     const element=node as Element
-    if (["script","style","template","noscript","head"].includes(element.localName) || hidden(element)) return
-    const result=add(node,parentId), currentRole=role(element)
-    result.role=currentRole
-    let name=computeAccessibleName(element)
+    if (excluded(element)) return
     const shadow=shadowRoot(element,state.roots)
-    if (!name && shadow && ["button","link","checkbox","tab","heading"].includes(currentRole)) name=collapse(composedText(element,state))
-    result.name=name
-    result.description=computeAccessibleDescription(element)
+    if (shadow) watch(state,shadow)
+    // A descendant can override inherited visibility. Skip the hidden owner and its direct text.
+    if (element.ownerDocument.defaultView!.getComputedStyle(element).visibility === "hidden") {
+      for (const child of children(element,shadow)) if (child.nodeType === 1) visit(child,owner)
+      return
+    }
+    const {name,description}=alternatives(element)
+    const result=add(node,owner), currentRole=role(element,name)
+    result.role=currentRole
+    result.name=!name && shadow && ["button","link","checkbox","tab","heading"].includes(currentRole)
+      ? collapse(composedText(element,state)) : name
+    result.description=description
     const properties: NonNullable<SemanticNode['properties']>=[]
     const property=(name: string,value: unknown)=>properties.push({name,value})
     const attr=(name: string)=>element.getAttribute(`aria-${name}`)
@@ -193,20 +260,17 @@ function semanticTree(state: State): SemanticNode[] {
     else if (attr("valuetext") !== null || attr("valuenow") !== null) result.value=attr("valuetext") ?? attr("valuenow")
     result.properties=properties
     if (tag === "iframe" || tag === "frame") {
-      try {
-        const child=(element as HTMLIFrameElement).contentDocument
-        if (!child) throw new Error("cross-origin")
-        const nested=visit(child,result.id); if (nested) result.children!.push(nested.id!)
-      } catch { delete result.node; boundary(result,"Cross-origin frame (unavailable)","Frame contents cannot be traversed") }
-      return result
+      let child: Document | null = null
+      try { child=(element as HTMLIFrameElement).contentDocument } catch { /* opaque frame */ }
+      if (child) visit(child,result)
+      else { delete result.node; boundary(result,"Cross-origin frame (unavailable)","Frame contents cannot be traversed") }
+      return
     }
-    if (!shadow && element.getAttribute("data-codenomad-shadow-boundary") === "closed") { boundary(result,"Closed shadow root (unavailable)","Closed shadow capture could not be validated"); return result }
-    if (shadow) watch(state,shadow)
-    const children=tag === "slot" && (element as HTMLSlotElement).assignedNodes({flatten:true}).length ? (element as HTMLSlotElement).assignedNodes({flatten:true}) : Array.from(shadow?.childNodes ?? element.childNodes)
-    for (const child of children) { const nested=visit(child,result.id); if (nested) result.children!.push(nested.id!) }
-    return result
+    if (!shadow && element.getAttribute("data-codenomad-shadow-boundary") === "closed") { boundary(result,"Closed shadow root (unavailable)","Closed shadow capture could not be validated"); return }
+    for (const child of children(element,shadow)) visit(child,result)
   }
   visit(document)
+  if (nodes.length > MAX_NODES) throw new Error("WebKit semantic tree exceeds 20000 nodes")
   return nodes
 }
 
@@ -220,9 +284,19 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
     return {document:state.token,result:{}}
   let result: Record<string,unknown>
   try { switch (operation.op) {
-    case "tree": result={nodes:semanticTree(state)}; break
+    case "tree": {
+      // Publish only a complete snapshot. Weak IDs stay stable across visibility changes.
+      const index: State["nodes"]=new Map()
+      result={nodes:semanticTree(state,index)}
+      const raw=JSON.stringify({document:state.token,result})
+      if (raw.length > TREE_BYTES || new TextEncoder().encode(raw).length > TREE_BYTES)
+        throw new Error("The native preview accessibility tree is too large")
+      state.nodes=index
+      state.handles.clear()
+      break
+    }
     case "checkpoint": result={}; break
-    case "release-handles": result={}; break // All entries are weak; numeric document identity remains stable.
+    case "release-handles": state.handles.clear(); result={}; break
     case "resolve": { const node=lookup(state,operation.node); result=node ? {handle:handle(state,node)} : {}; break }
     case "viewport": result={width:innerWidth,height:innerHeight}; break
     case "geometry": {const node=lookup(state,operation.node);result=node ? {quads:geometry(node)} : {};break}
@@ -239,8 +313,9 @@ export function read(operation: PageOperation & {expectedDocument?: string}): {d
       if (!node) { result={exception:"codenomad:gone"}; break }
       if(operation.function === "contains") {
         const needle=collapse(String(operation.args[0])).toLowerCase()
-        result={value:semanticTree(state).some(item=>{
-          const target=item.node ? lookup(state,item.node) : undefined
+        const index: State["nodes"]=new Map()
+        result={value:semanticTree(state,index).some(item=>{
+          const target=item.node ? index.get(item.node)?.deref() : undefined
           const element=target?.nodeType === 1 ? target as Element : undefined
           const attributes=element ? ['aria-label','title','placeholder'].map(name=>element.getAttribute(name)) : []
           if(element && ['input','textarea'].includes(element.localName)) attributes.push((element as HTMLInputElement).value)

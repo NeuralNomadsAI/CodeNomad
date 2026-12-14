@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { validateClaimFence, type StorageIdentity } from "./claim-fence"
-import { pruneTransaction } from "./transaction"
+import { pruneBatchSlice, pruneTransaction } from "./transaction"
+import { pruneBatchSchema } from "./history-contract"
 import { revision } from "./planner"
 import { storageDirectory } from "./storage-path"
 
@@ -79,6 +80,53 @@ test("commit and receipt are atomic, and repeated delivery never deletes a secon
     assert.deepEqual(JSON.parse(db.prepare("SELECT data FROM session_message").get()!.data as string).content, [content[1]])
     assert.equal(db.isTransaction, false)
   } finally { db.close() }
+})
+
+function observePrune(prune: (db: DatabaseSync) => string | undefined) {
+  const db = fixture()
+  try {
+    const status = prune(db)
+    const saved = JSON.parse(String(db.prepare("SELECT data FROM session_message").get()!.data))
+    const receipts = db.prepare("SELECT count(*) AS n FROM kv WHERE key LIKE 'receipt/%'").get()!.n
+    return { status, content: saved.content, receipts }
+  } finally { db.close() }
+}
+
+test("batch requires both confirmed category counts before deleting technical parts", () => {
+  const submit = (toolCount: number, reasoningCount: number) => observePrune(db => {
+    const { sessionID, candidates } = pruneBatchSchema.parse({
+      sessionID: "s", candidates: [{ messageID: "m", revision: input.revision, toolCount, reasoningCount }],
+    })
+    const slice = pruneBatchSlice(db, sessionID, candidates, 0, () => validateClaimFence(db, sessionID, identity), "receipt/")
+    return slice.entries[0]?.result.status
+  })
+  assert.deepEqual(submit(0, 1), { status: "pruned", content: [content[1]], receipts: 1 })
+  assert.deepEqual(submit(0, 0), { status: "blocked", content, receipts: 0 })
+  assert.deepEqual(submit(1, 0), { status: "blocked", content, receipts: 0 })
+})
+
+test("batch replays a whole-message receipt before recounting the remaining parts", () => {
+  const db = fixture()
+  try {
+    const authorize = () => validateClaimFence(db, "s", identity)
+    const target = { messageID: "m", revision: input.revision }
+    const result = pruneTransaction(db, { sessionID: "s", ...target }, authorize, "receipt/", true)
+    assert.equal(result.status, "pruned")
+    const retry = pruneBatchSlice(db, "s", [{ ...target, toolCount: 0, reasoningCount: 1 }], 0, authorize, "receipt/")
+    assert.deepEqual(retry.entries[0]?.result, result)
+  } finally { db.close() }
+})
+
+test("a non-string tool status cannot certify completion for pruning", () => {
+  const parts = (status: unknown) => [{ type: "tool", id: "call_1", tool: "read", state: { status, content: [] } }, content[1]]
+  const submit = (status: unknown) => observePrune(db => {
+    db.prepare("UPDATE session_message SET data=?").run(JSON.stringify({ time: { completed: 1 }, content: parts(status) }))
+    return pruneTransaction(db, { ...input, revision: revision(parts(status)) },
+      () => validateClaimFence(db, "s", identity), "receipt/").status
+  })
+  assert.deepEqual(submit("completed"), { status: "pruned", content: [content[1]], receipts: 1 })
+  assert.deepEqual(submit("running"), { status: "blocked", content: parts("running"), receipts: 0 })
+  assert.deepEqual(submit(["completed"]), { status: "blocked", content: parts(["completed"]), receipts: 0 })
 })
 
 test("a failed receipt insert rolls back the content change", () => {

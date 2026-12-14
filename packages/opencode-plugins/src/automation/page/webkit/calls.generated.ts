@@ -9,10 +9,12 @@ export const readCalls = {
       if (!select.multiple && picked.length !== 1) throw new Error("codenomad:single");
     };
     validate();
+    const values = picked.map(option => option.value);
     select.focus();
     guard?.();
     const current = select.options;
-    if (!select.isConnected || current.length !== options.length || options.some((option, index) => current[index] !== option))
+    if (!select.isConnected || current.length !== options.length || options.some((option, index) => current[index] !== option)
+      || picked.some((option, index) => option.value !== values[index]))
       throw new Error("codenomad:options-changed");
     validate();
     if (options.some(option => option.selected !== picked.includes(option))) {
@@ -49,10 +51,12 @@ export const readCalls = {
       if (!select.multiple && picked.length !== 1) throw new Error("codenomad:single");
     };
     validate();
+    const values = picked.map(option => option.value);
     select.focus();
     guard?.();
     const current = select.options;
-    if (!select.isConnected || current.length !== options.length || options.some((option, index) => current[index] !== option))
+    if (!select.isConnected || current.length !== options.length || options.some((option, index) => current[index] !== option)
+      || picked.some((option, index) => option.value !== values[index]))
       throw new Error("codenomad:options-changed");
     validate();
     if (options.some(option => option.selected !== picked.includes(option))) {
@@ -85,10 +89,12 @@ export const readCalls = {
       if (!select.multiple && picked.length !== 1) throw new Error("codenomad:single");
     };
     validate();
+    const values = picked.map(option => option.value);
     select.focus();
     guard?.();
     const current = select.options;
-    if (!select.isConnected || current.length !== options.length || options.some((option, index) => current[index] !== option))
+    if (!select.isConnected || current.length !== options.length || options.some((option, index) => current[index] !== option)
+      || picked.some((option, index) => option.value !== values[index]))
       throw new Error("codenomad:options-changed");
     validate();
     if (options.some(option => option.selected !== picked.includes(option))) {
@@ -181,9 +187,9 @@ export const readCalls = {
    return null; },
 "read-value": function (...args) { const element=this.nodeType===1?this:this.parentElement; if (!element || !element.isConnected) throw new Error("codenomad:gone"); const document=element.ownerDocument; const { HTMLInputElement, HTMLTextAreaElement, HTMLLabelElement, HTMLSelectElement, HTMLElement, SVGElement, Node, Event, MouseEvent } = document.defaultView; const getSelection=()=>document.defaultView.getSelection(); const value = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value : element.innerText || element.textContent || "";
   if (element instanceof HTMLInputElement && element.type === "password") return "•".repeat(Math.min(value.length, 16));
-  return value.length > 200 ? value.slice(0, 199) + "…" : value; },
+  return value.length > 200 ? value.slice(0, 199).replace(/[\uD800-\uDBFF]$/, "") + "…" : value; },
 "receives": function (...args) { const element=this.nodeType===1?this:this.parentElement; if (!element || !element.isConnected) throw new Error("codenomad:gone"); const document=element.ownerDocument; const { HTMLInputElement, HTMLTextAreaElement, HTMLLabelElement, HTMLSelectElement, HTMLElement, SVGElement, Node, Event, MouseEvent } = document.defaultView; const getSelection=()=>document.defaultView.getSelection(); const hit = args[0] && (args[0].nodeType === Node.ELEMENT_NODE ? args[0] : args[0].parentElement);
-   if (!hit) return null;
+   if (!hit || !hit.isConnected) throw new Error("codenomad:gone");
    const parent = node => {
      if (node.nodeType === 9) { try { return node.defaultView && node.defaultView.frameElement; } catch { return null; } }
      return node.assignedSlot || node.parentNode || (node.nodeType === 11 ? node.host : null);
@@ -205,7 +211,7 @@ export const readCalls = {
    const name = (blocker.getAttribute("aria-label") || blocker.getAttribute("title") || blocker.innerText || "").replace(/\s+/g, " ").trim().slice(0, 60);
    return blocker.tagName.toLowerCase() + (name ? " " + JSON.stringify(name) : ""); },
 "receives-wheel": function (...args) { const element=this.nodeType===1?this:this.parentElement; if (!element || !element.isConnected) throw new Error("codenomad:gone"); const document=element.ownerDocument; const { HTMLInputElement, HTMLTextAreaElement, HTMLLabelElement, HTMLSelectElement, HTMLElement, SVGElement, Node, Event, MouseEvent } = document.defaultView; const getSelection=()=>document.defaultView.getSelection(); const hit = args[0] && (args[0].nodeType === Node.ELEMENT_NODE ? args[0] : args[0].parentElement);
-   if (!hit) return null;
+   if (!hit || !hit.isConnected) throw new Error("codenomad:gone");
    const parent = node => {
      if (node.nodeType === 9) { try { return node.defaultView && node.defaultView.frameElement; } catch { return null; } }
      return node.assignedSlot || node.parentNode || (node.nodeType === 11 ? node.host : null);

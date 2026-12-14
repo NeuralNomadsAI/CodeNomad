@@ -3,8 +3,9 @@ import { setImmediate as yieldTurn } from "node:timers/promises"
 import { BEFORE_REVERT, ownedSession } from "./navigation-scope"
 import { projectStoredMedia } from "./media-blob"
 import { messageStorage } from "./message-storage"
+import { activeAssistantSQL, markerRuns, nonBlankTextSQL, ordinaryTextSQL } from "./outline-layout"
 import type { HistoryScope } from "./history-store"
-import { navigationWindowResultSchema, WINDOW_FILTER_TOOLS, type NavigationTarget, type NavigationWindowResult, type WindowFilter } from "./navigation-contract"
+import { MESSAGE_DISPLAY_LIMIT, MESSAGE_DISPLAY_TAIL, navigationWindowResultSchema, WINDOW_FILTER_TOOLS, type NavigationTarget, type NavigationWindowResult, type WindowFilter } from "./navigation-contract"
 import { projectStoredUserFiles, USER_WINDOW_INPUT } from "./user-files"
 import { USER_FILES_REFERENCE } from "./user-file-contract"
 export { readSessionOutline } from "./outline-index"
@@ -44,9 +45,9 @@ function expandConcreteToolNames(buckets: Iterable<string>): string[] {
 function buildVisiblePartPredicates(filter: WindowFilter, jsonCol: string, typeExpr: string): string[] {
   const hiddenSet = new Set<string>(filter.hideTools ?? [])
   const hideTask = Boolean(filter.hideAllTools || hiddenSet.has("task"))
-  const visibleText = `length(trim(coalesce(json_extract(${jsonCol},'$.text'),''),char(32,9,10,13)))>0`
+  const visibleText = nonBlankTextSQL(jsonCol)
   const visibleParts: string[] = [
-    `(${typeExpr}='text' AND coalesce(json_extract(${jsonCol},'$.synthetic'),0)=0 AND coalesce(json_extract(${jsonCol},'$.ignored'),0)=0 AND ${visibleText})`,
+    `(${typeExpr}='text' AND ${ordinaryTextSQL(jsonCol)} AND ${visibleText})`,
     hideTask
       ? `${typeExpr} IN ('file','skill','shell')`
       : `${typeExpr} IN ('file','skill','shell','subagent_report')`,
@@ -85,9 +86,10 @@ function buildKeepSql(filter: WindowFilter, split = false): string {
   const hiddenSet = new Set<string>(filter.hideTools ?? [])
   const hideTask = Boolean(filter.hideAllTools || hiddenSet.has("task"))
   const inlineParts = buildVisiblePartPredicates(filter, "value", "json_extract(value,'$.type')")
-  const assistantKeep = split
-    ? `(json_type(data,'$.time.completed') IS NULL OR coalesce(json_type(data,'$.error'),'null')<>'null' OR EXISTS (SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND (${buildVisiblePartPredicates(filter, "p.data", "p.type").join(" OR ")})) OR (coalesce(json_array_length(data,'$.content'),0)>0 AND EXISTS (SELECT 1 FROM json_each(data,'$.content') WHERE ${inlineParts.join(" OR ")})))`
-    : `(json_type(data,'$.time.completed') IS NULL OR coalesce(json_type(data,'$.error'),'null')<>'null' OR EXISTS (SELECT 1 FROM json_each(data,'$.content') WHERE ${inlineParts.join(" OR ")}))`
+  const inlineKeep = `EXISTS (SELECT 1 FROM json_each(data,'$.content') WHERE type='object' AND (${inlineParts.join(" OR ")}))`
+  const assistantKeep = `${activeAssistantSQL("data")} OR coalesce(json_type(data,'$.error'),'null')<>'null' OR ` + (split
+    ? `EXISTS (SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND (${buildVisiblePartPredicates(filter, "p.data", "p.type").join(" OR ")})) OR (coalesce(json_array_length(data,'$.content'),0)>0 AND ${inlineKeep})`
+    : inlineKeep)
   return `CASE
     WHEN type IN ('user','compaction','shell') THEN 1
     WHEN type='system' THEN ${filter.hideSystem ? 0 : 1}
@@ -98,92 +100,86 @@ function buildKeepSql(filter: WindowFilter, split = false): string {
   END`
 }
 
-function isNonBlankText(value: unknown): boolean {
-  return typeof value === "string" && value.replace(/^[\s\ufeff]+|[\s\ufeff]+$/g, "").length > 0
-}
-
-function isBoundaryPart(item: unknown): boolean {
-  if (!item || typeof item !== "object") return false
-  const part = item as Record<string, unknown>
-  if (part.type === "text") return !part.synthetic && !part.ignored && isNonBlankText(part.text)
-  if (part.type === "file") return typeof part.name === "string" && part.name.length > 0
-  return false
+function isNonBlankText(value: unknown): value is string {
+  return typeof value === "string" && /\P{White_Space}/u.test(value)
 }
 
 function addUsageFromRow(
   acc: { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; cost: number; any: boolean },
   data: Record<string, unknown>,
-): void {
-  const tokens = data.tokens as Record<string, unknown> | undefined
-  if (!tokens || typeof tokens !== "object") return
-  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0)
-  const cache = (tokens.cache && typeof tokens.cache === "object" ? tokens.cache : {}) as Record<string, unknown>
-  acc.input += num(tokens.input)
-  acc.output += num(tokens.output)
-  acc.reasoning += num(tokens.reasoning)
-  acc.cacheRead += num(cache.read)
-  acc.cacheWrite += num(cache.write)
-  acc.cost += num(data.cost)
-  acc.any = true
+): boolean {
+  if (data.invalid) return false
+  const cost = data.cost ?? 0
+  if (typeof cost !== "number" || cost < 0 || !Number.isFinite(acc.cost + cost)) return false
+  acc.cost += cost
+  acc.any ||= data.tokens !== null || data.cost !== null
+  const tokens = data.tokens as Record<string, unknown> | null
+  if (tokens === null) return true
+  const { cache = {} } = tokens
+  if (!cache || typeof cache !== "object" || Array.isArray(cache)) return false
+  const { read, write } = cache as Record<string, unknown>
+  const counts = { input: tokens.input, output: tokens.output, reasoning: tokens.reasoning, cacheRead: read, cacheWrite: write }
+  let present = false
+  for (const key of Object.keys(counts) as Array<keyof typeof counts>) {
+    const value = counts[key]
+    if (value === undefined) continue
+    if (typeof value !== "number" || value < 0 || !Number.isSafeInteger(value) || !Number.isSafeInteger(acc[key] + value)) return false
+    acc[key] += value
+    present = true
+  }
+  return present
 }
 
-function computePriorTurnUsage(
+function startsUsageTurn(type: unknown): boolean {
+  return type === "user" || type === "shell"
+}
+
+async function computePriorTurnUsage(
   db: DatabaseSync,
   table: string,
-  split: boolean,
   where: string,
   params: SQLInputValue[],
   afterSeq: number | undefined,
   beforeSeq: number,
-): Record<string, unknown> | undefined {
+  signal: AbortSignal,
+  joinAt?: { id: string; seq: number },
+): Promise<Record<string, unknown> | undefined> {
   const gapClause = afterSeq === undefined ? "AND seq < ?" : "AND seq > ? AND seq < ?"
-  const gapArgs: SQLInputValue[] = afterSeq === undefined ? [beforeSeq] : [afterSeq, beforeSeq]
-  const skipped = split
-    ? db.prepare(
-      `SELECT type,data,
-        EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND (
-          (p.type='text' AND coalesce(json_extract(p.data,'$.synthetic'),0)=0 AND coalesce(json_extract(p.data,'$.ignored'),0)=0 AND length(trim(coalesce(json_extract(p.data,'$.text'),''),char(32,9,10,13)))>0)
-          OR (p.type='file' AND json_type(p.data,'$.name')='text' AND length(json_extract(p.data,'$.name'))>0)
-        )) AS split_boundary,
-        EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id) AS has_split_parts,
-        EXISTS(SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND p.type IN ('tool','reasoning')) AS split_technical
-      FROM session_message WHERE ${where} ${gapClause} ORDER BY seq DESC LIMIT 256`,
-    ).all(...params, ...gapArgs) as Array<{ type?: unknown; data?: unknown; split_boundary?: unknown; has_split_parts?: unknown; split_technical?: unknown }>
-    : db.prepare(
-      `SELECT type,data FROM ${table} WHERE ${where} ${gapClause} ORDER BY seq DESC LIMIT 256`,
-    ).all(...params, ...gapArgs) as Array<{ type?: unknown; data?: unknown; split_boundary?: unknown; has_split_parts?: unknown; split_technical?: unknown }>
-  if (skipped.length === 0) return undefined
+  const gapArgs = afterSeq === undefined ? params : [...params, afterSeq]
+  // The checked envelope validates both stores without assembling hidden tool outputs.
+  // Checked split ordinals are safe integers. Shift them below the inline array's zero index.
+  const split = table !== "session_message"
+  const parts = `SELECT key AS pos, CASE WHEN type='object' THEN CASE WHEN json_type(value,'$.type')='text'
+      THEN json_extract(value,'$.type') END END AS part_type, value FROM json_each(data,'$.content')
+    ${split ? `UNION ALL SELECT p.ordinal-9007199254740992,p.type,CASE WHEN p.type IN ('text','file','reasoning') THEN p.data END
+      FROM session_part p WHERE p.message_id=candidate.id` : ""}`
+  // Only work following the last answer contributes on a boundary row. Empty reasoning
+  // contributes on a traversable step but never separates two answers.
+  const kind = `WITH kinds AS MATERIALIZED (SELECT pos, CASE
+    WHEN part_type IS NULL OR part_type='' THEN 'invalid'
+    WHEN part_type='tool' THEN 'work'
+    WHEN part_type='reasoning' THEN CASE WHEN ${nonBlankTextSQL("value")} THEN 'work' ELSE 'emptyReasoning' END
+    WHEN part_type='text' AND ${ordinaryTextSQL("value")} AND ${nonBlankTextSQL("value", true)} THEN 'answer'
+    WHEN part_type='file' AND json_type(value,'$.name')='text' AND length(json_extract(value,'$.name'))>0 THEN 'answer'
+    ELSE 'other' END AS kind FROM (${parts}))
+    SELECT CASE
+      WHEN max(kind='invalid') THEN 'invalid'
+      WHEN max(kind='answer') THEN CASE WHEN max(pos) FILTER (WHERE kind='work') > max(pos) FILTER (WHERE kind='answer')
+        THEN 'suffix' ELSE 'answer' END
+      WHEN max(kind IN ('work','emptyReasoning')) THEN 'work'
+      WHEN count(*)>0 THEN 'other' END FROM kinds`
+  // Check optional fields before json_extract maps booleans to integers and absent keys to NULL.
+  const skipped = db.prepare(`SELECT seq,type, CASE WHEN type='assistant' THEN (
+    WITH message(data) AS MATERIALIZED (SELECT candidate.${split ? "codenomad_envelope" : "data"})
+    SELECT CASE WHEN NOT json_valid(data) THEN NULL WHEN json_type(data,'$.content')='array' THEN json_object(
+      'invalid',json_type(data,'$.tokens')<>'object' OR json_type(data,'$.cost') NOT IN ('integer','real'),
+      'tokens',json_extract(data,'$.tokens'), 'cost',json_extract(data,'$.cost'),
+      'text',${nonBlankTextSQL("data", true)},
+      'kind',(${kind})
+    ) END FROM message
+  ) END AS usage FROM ${table} candidate WHERE ${where} ${gapClause} ORDER BY seq DESC LIMIT ${FILTER_MAX_SCAN}`)
   const acc = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0, any: false }
-  for (const row of skipped) {
-    if (row.type === "user" || row.type === "compaction" || row.type === "shell") break
-    if (row.type !== "assistant" || typeof row.data !== "string") continue
-    if (Number(row.split_boundary) === 1) break
-    let parsed: Record<string, unknown>
-    try {
-      parsed = JSON.parse(row.data) as Record<string, unknown>
-    } catch {
-      continue
-    }
-    const content = Array.isArray(parsed.content) ? parsed.content : []
-    const hasSplitTechnical = Number(row.split_technical) === 1
-    if (content.length === 0 && Number(row.has_split_parts) !== 1 && isNonBlankText(parsed.text)) break
-    let hasTechnical = hasSplitTechnical
-    let hitBoundary = false
-    for (const part of content) {
-      if (isBoundaryPart(part)) {
-        hitBoundary = true
-        break
-      }
-      if (part && typeof part === "object") {
-        const kind = (part as Record<string, unknown>).type
-        if (kind === "tool" || kind === "reasoning") hasTechnical = true
-      }
-    }
-    if (hitBoundary) break
-    if (hasTechnical) addUsageFromRow(acc, parsed)
-  }
-  if (!acc.any) return undefined
-  return {
+  const totals = () => ({
     tokens: {
       input: acc.input,
       output: acc.output,
@@ -191,79 +187,140 @@ function computePriorTurnUsage(
       cache: { read: acc.cacheRead, write: acc.cacheWrite },
     },
     cost: acc.cost,
+  })
+  let gap: { priorGapAfter: string; priorGapUsage: ReturnType<typeof totals> } | undefined
+  let scanned = 0
+  let turnStarted = performance.now()
+  for (const row of skipped.iterate(...gapArgs, beforeSeq)) {
+    signal.throwIfAborted()
+    if (++scanned % FILTER_SCAN_BATCH === 0 || performance.now() - turnStarted >= 8) {
+      await yieldTurn(undefined, { signal })
+      turnStarted = performance.now()
+    }
+    // The overlap cursor is an actual row on both pages, even if a forced
+    // assistant earlier in the turn is now outside the normal filter.
+    if (joinAt && row.seq === joinAt.seq) gap = { priorGapAfter: joinAt.id, priorGapUsage: totals() }
+    if (startsUsageTurn(row.type)) break
+    if (row.type === "assistant") {
+      // An unreadable assistant can hide either usage or the turn boundary.
+      if (typeof row.usage !== "string") return gap
+      const usage = JSON.parse(row.usage)
+      if (usage.kind === "invalid") return gap
+      if (usage.kind === "answer" || (usage.kind === null && usage.text)) break
+      if ((usage.kind === "work" || usage.kind === "suffix") && !addUsageFromRow(acc, usage)) return gap
+      if (usage.kind === "suffix") break
+    }
+    if (scanned === FILTER_MAX_SCAN) {
+      const older = db.prepare(`SELECT type FROM session_message WHERE ${where} ${gapClause} ORDER BY seq DESC LIMIT 1`)
+        .get(...gapArgs, row.seq)
+      if (older && !startsUsageTurn(older.type)) return gap
+    }
+  }
+  if (joinAt && joinAt.seq === afterSeq) return { priorGapAfter: joinAt.id, priorGapUsage: totals() }
+  if (!acc.any) return gap
+  return { priorTurnUsage: totals(), ...(afterSeq === undefined ? { priorTurnComplete: true, ...gap } : {}) }
+}
+
+// The outline counts tools and reasoning before the window applies user filters.
+// Locate its tail in native coordinates, excluding non-display and suppressed text.
+function outlineTail(parts: unknown[]): number | undefined {
+  if (parts.length <= MESSAGE_DISPLAY_LIMIT) return
+  let count = 0, tail = 0
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i] as Record<string, unknown> | null
+    if (part?.type !== "tool" && part?.type !== "reasoning"
+      && !(part?.type === "text" && typeof part.text === "string" && !part.synthetic && !part.ignored)) continue
+    if (++count === MESSAGE_DISPLAY_TAIL) tail = i
+    if (count > MESSAGE_DISPLAY_LIMIT) return tail
   }
 }
 
-function stripHiddenAssistantParts(data: Record<string, unknown>, filter: WindowFilter): Record<string, unknown> {
+function stripHiddenAssistantParts(data: Record<string, unknown>, filter?: WindowFilter): Record<string, unknown> {
+  // Only this projection can attest to a hidden suffix.
+  delete data.hiddenTechnicalAfter
+  delete data.separatedAnswer
+  delete data.priorTurnComplete
+  delete data.continuationPartIndex
   const time = data.time as Record<string, unknown> | undefined
   if (time?.completed == null || !Array.isArray(data.content)) return data
+  if (!filter && !data.content.some(part => part?.type === "text" && (part.synthetic || part.ignored))) return data
   let stripped = false
-  let nativeToolOrd = 0
-  let textRuns = 0
-  let reasoningRuns = 0
-  let currentFamily: "text" | "reasoning" | null = null
+  let answered = false
+  let separated = false
+  let displayParts = 0
+  let hiddenTechnicalAfter: number | undefined
+  let tail = filter && outlineTail(data.content)
+  const advance = markerRuns()
   const kept: unknown[] = []
   for (let i = 0; i < data.content.length; i++) {
     const item = data.content[i]
     if (item && typeof item === "object") {
       const part = item as Record<string, unknown>
-      if (part.type === "reasoning") {
-        const visible = isNonBlankText(part.text)
-        let runOrd: number | undefined
-        if (visible) {
-          if (currentFamily !== "reasoning") {
-            reasoningRuns++
-            currentFamily = "reasoning"
-          }
-          runOrd = reasoningRuns - 1
-        }
-        if (filter.hideReasoning) {
+      if (part.type === "text" || part.type === "reasoning") {
+        const text = part.type === "text"
+        if (text && (part.synthetic || part.ignored)) {
           stripped = true
           continue
         }
-        if (stripped) {
-          kept.push(runOrd !== undefined ? { ...part, partIndex: i, reasoningRunOrdinal: runOrd } : { ...part, partIndex: i })
-        } else {
-          kept.push(part)
+        const value = part.text
+        const visible = isNonBlankText(value)
+        const run = visible ? advance(text ? "T" : "R") : undefined
+        if (tail !== undefined && i >= tail && run) {
+          if (!run.starts && (text || !filter?.hideReasoning)) data.continuationPartIndex = i
+          tail = undefined
         }
+        // U+FEFF has a visual marker but doesn't end a response for usage.
+        if (text && visible && /[^\p{White_Space}\ufeff]/u.test(value)) {
+          if (separated) data.separatedAnswer = true
+          answered = true
+          hiddenTechnicalAfter = undefined
+        }
+        if (!text && filter?.hideReasoning) {
+          if (run) {
+            separated ||= answered
+            hiddenTechnicalAfter = displayParts
+          }
+          // Empty reasoning counts only if the entire step can be traversed.
+          else if (!answered) hiddenTechnicalAfter ??= 0
+          stripped = true
+          continue
+        }
+        if (!text || typeof value === "string") displayParts++
+        const field = text ? "textRunOrdinal" : "reasoningRunOrdinal"
+        kept.push(!stripped ? part : run ? { ...part, partIndex: i, [field]: run.ordinal } : { ...part, partIndex: i })
         continue
       }
       if (part.type === "tool") {
-        const toolOrd = nativeToolOrd++
-        currentFamily = null
+        if (tail !== undefined && i >= tail) tail = undefined
+        const toolOrd = advance("X")!.ordinal
         const status = (part.state as Record<string, unknown> | undefined)?.status
         const active = status == null || status === "pending" || status === "running" || status === "streaming"
-        if (!active && isToolHidden(part.name ?? part.tool, filter)) {
+        if (filter && !active && isToolHidden(part.name ?? part.tool, filter)) {
+          separated ||= answered
+          hiddenTechnicalAfter = displayParts
           stripped = true
           continue
         }
+        displayParts++
         kept.push(stripped ? { ...part, partIndex: i, toolOrdinal: toolOrd } : part)
         continue
       }
-      if (part.type === "text") {
-        let runOrd: number | undefined
-        if (isNonBlankText(part.text)) {
-          if (currentFamily !== "text") {
-            textRuns++
-            currentFamily = "text"
-          }
-          runOrd = textRuns - 1
-        }
-        if (stripped) {
-          kept.push(runOrd !== undefined ? { ...part, partIndex: i, textRunOrdinal: runOrd } : { ...part, partIndex: i })
-        } else {
-          kept.push(part)
-        }
-        continue
+      if (part.type === "file" && typeof part.name === "string" && part.name.length) {
+        answered = true
+        hiddenTechnicalAfter = undefined
       }
-      currentFamily = null
       kept.push(stripped ? { ...part, partIndex: i } : part)
     } else {
-      currentFamily = null
       kept.push(item)
     }
   }
-  return stripped ? { ...data, content: kept } : data
+  if (!stripped) {
+    delete data.continuationPartIndex
+    return data
+  }
+  return hiddenTechnicalAfter === undefined
+    ? { ...data, content: kept }
+    : { ...data, content: kept, hiddenTechnicalAfter }
 }
 
 export async function readNavigationWindow(
@@ -542,7 +599,9 @@ export async function readNavigationWindow(
             : read!.get(scope.sessionID!, String(row.id))?.data
         if (typeof rawData !== "string") return { status: "blocked", reason: "conflict" }
         const parsed = JSON.parse(rawData) as Record<string, unknown>
-        const prepared = activeFilter && row.type === "assistant"
+        delete parsed.priorGapUsage
+        delete parsed.priorGapAfter
+        const prepared = row.type === "assistant"
           ? stripHiddenAssistantParts(parsed, activeFilter)
           : parsed
         const measuredBytes = prepared === parsed ? Number(row.bytes) : Buffer.byteLength(JSON.stringify(prepared))
@@ -700,19 +759,28 @@ export async function readNavigationWindow(
         }
         return null
       }
-      const attachPriorUsage = (): { status: "blocked"; reason: "unsupported_storage" } | null => {
+      const attachPriorUsage = async (): Promise<{ status: "blocked"; reason: "unsupported_storage" } | null> => {
         while (true) {
-          let trimmedLo = false
-          let prevVisibleSeq: number | undefined
+          let recomputeEdges = false
+          let previous: { id: string; seq: number } | undefined
           for (let idx = lo; idx <= hi; idx++) {
             const row = rows[idx]!
             const rowSeq = Number(row.seq)
             if (boundarySeqs.has(rowSeq)) continue
             const entry = projectedByIdx.get(idx)!
-            if (row.type === "assistant" && (prevVisibleSeq === undefined || rowSeq > prevVisibleSeq + 1)) {
-              const priorTurnUsage = computePriorTurnUsage(db, storage.table, storage.split, where, params, prevVisibleSeq, rowSeq)
-              if (priorTurnUsage) {
-                const withUsage = { ...entry.base, priorTurnUsage }
+            const cursor = target.kind === "after" && idx > cut && !previous
+              ? { id: target.messageID, seq: sequence! } : undefined
+            const assistant = row.type === "assistant"
+            const boundary = startsUsageTurn(row.type)
+            // End an unfinished interval on the outgoing cursor. A later page
+            // can then complete it without guessing which assistant was retained.
+            const trailing = idx === hi && !assistant && !boundary && (filteredHasNewer || hi < rows.length - 1)
+              ? previous ?? cursor : undefined
+            if (trailing || (assistant && (!previous || rowSeq > previous.seq + 1))) {
+              const summary = await computePriorTurnUsage(db, storage.table, where, params,
+                (trailing ?? previous)?.seq, rowSeq, signal, trailing ?? cursor)
+              if (summary) {
+                const withUsage = { ...entry.base, ...summary }
                 const updatedBytes = Math.max(entry.baseBytes, Buffer.byteLength(JSON.stringify(withUsage)))
                 if (updatedBytes > MESSAGE_BYTES) {
                   return { status: "blocked", reason: "unsupported_storage" }
@@ -722,25 +790,28 @@ export async function readNavigationWindow(
                   while (windowBytes + delta > windowBudget) {
                     const side = trimOneForBudget()
                     if (!side) return { status: "blocked", reason: "unsupported_storage" }
-                    if (side === "lo") trimmedLo = true
+                    if (side === "lo" || idx > hi) recomputeEdges = true
                     if (idx < lo || idx > hi) break
                   }
-                  if (idx < lo || idx > hi) {
-                    if (trimmedLo) break
-                    continue
-                  }
+                  if (idx < lo || idx > hi) break
                   windowBytes += delta
                   entry.bytes = updatedBytes
                 }
                 entry.message = withUsage
+              } else if (entry.message !== entry.base) {
+                // Trimming the previous visible row can widen the gap to an unreadable step.
+                windowBytes -= entry.bytes - entry.baseBytes
+                entry.bytes = entry.baseBytes
+                entry.message = entry.base
               }
             }
-            prevVisibleSeq = rowSeq
+            // Notices keep the interval open until an assistant or turn boundary.
+            if (assistant || boundary) previous = { id: String(row.id), seq: rowSeq }
           }
-          if (!trimmedLo) return null
+          if (!recomputeEdges) return null
         }
       }
-      const usageErr = attachPriorUsage()
+      const usageErr = await attachPriorUsage()
       if (usageErr) return usageErr
       if (lo > 0) filteredHasOlder = true
       if (hi < rows.length - 1) filteredHasNewer = true

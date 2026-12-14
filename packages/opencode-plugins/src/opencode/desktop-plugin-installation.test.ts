@@ -243,14 +243,18 @@ test("WSL preserves existing outside-root native storage with a drive-backed con
 test("WSL canonical storage inside config migrates without modifying older leases", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codenomad-wsl-migration-"))
   const config = path.join(root, "config"), oldData = path.join(config, "watched"), data = path.join(root, "outside")
+  const seed = path.join(root, "seed")
   const disposals: Array<() => Promise<void>> = []
   t.after(async () => { await Promise.all(disposals.map(dispose => dispose())); await rm(root, { recursive: true, force: true }) })
+  await mkdir(path.join(config, "plugins"), { recursive: true })
   for (const feature of ["automation", "session-pruning", "memory"] as const) {
     // The old spelling appears outside config, but distro realpath resolves it
     // into the watched directory. Host containment must use that resolved path.
     disposals.push(await installDesktopPluginPresence(feature, Buffer.from("old"), {
-      config, data: oldData, nativeData: "/old-alias",
+      config: seed, data: oldData, nativeData: "/old-alias",
     }))
+    const entry = path.join(config, "plugins", `codenomad-${feature}.ts`)
+    await fs.rename(path.join(seed, "plugins", path.basename(entry)), entry)
     const oldLeases = path.join(oldData, feature, "presence")
     const original = await readdir(oldLeases)
     const paths = {
@@ -260,7 +264,6 @@ test("WSL canonical storage inside config migrates without modifying older lease
         : { native, host: path.join(data, feature) },
     }
     disposals.push(await installDesktopPluginPresence(feature, Buffer.from("new"), paths))
-    const entry = path.join(config, "plugins", `codenomad-${feature}.ts`)
     const source = await readFile(entry, "utf8")
     assert.ok(source.includes(JSON.stringify([`/canonical/outside/${feature}/presence`, `/old-alias/${feature}/presence`])))
     assert.deepEqual(await readdir(oldLeases), original)

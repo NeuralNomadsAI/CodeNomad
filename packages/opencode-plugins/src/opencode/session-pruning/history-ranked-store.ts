@@ -5,7 +5,7 @@ import { contractSchema, nonNegativeInt, strExact, type ContractOutput } from ".
 import { createHash } from "node:crypto"
 import { decodeRankedCursor, encodeRankedCursor, RankedHistoryRestartError } from "./history-ranked-cursor"
 import type { HistoryScope } from "./history-store"
-import { historyContent, historyScopeSQL, historyTexts, HISTORY_SLICE_MS, MAX_MESSAGE_BYTES, textProjection } from "./history-content"
+import { historyContent, historyScopeSQL, historyTexts, HISTORY_SLICE_MS, MAX_MESSAGE_BYTES, sliceUtf16Safe, textProjection } from "./history-content"
 import { compareRank, dateBounds, diverseHits, idfWeights, rankedExcerpt, termMask, searchTerms, termScore, textJudge, type Rank } from "./history-ranking"
 import { mayContainHistoryTerms } from "./history-ranked-prefilter"
 import type { HistoryRankedInput, HistoryRankedPage } from "./history-ranked-contract"
@@ -134,7 +134,7 @@ export async function queryRankedHistory(db: DatabaseSync, scope: HistoryScope, 
         let owner = owners.get(sessionID)
         if (!owner) {
           if (owners.size === RANKED_LIMITS.sessions) { cap("session_limit"); break scan }
-          owner = { sessionID, directory: String(row.directory), title: String(row.title ?? "").slice(0, 4096),
+          owner = { sessionID, directory: String(row.directory), title: sliceUtf16Safe(String(row.title ?? ""), 0, 4096),
             ...(typeof row.workspace_id === "string" ? { workspaceID: row.workspace_id } : {}), scanned: 0, tools: 0, reasoning: 0, skipped: 0,
             candidates: 0, judged: 0, matchedMessages: 0, prefilterBypassed: 0 }
           owners.set(sessionID, owner)
@@ -251,11 +251,23 @@ export async function queryRankedHistory(db: DatabaseSync, scope: HistoryScope, 
     result.sessions = []
   }
   signal.throwIfAborted()
+  // Sessions can move during the physical checks. Recheck all contributors in
+  // one snapshot, keeping only the exact directories that passed those checks.
+  if (result.sessions.length) {
+    const ids = result.sessions.map(owner => owner.sessionID)
+    const current = db.prepare(`SELECT s.id,s.directory FROM json_each(?) ids CROSS JOIN session_v2 s ON s.id=ids.value
+      WHERE ${where}`).all(JSON.stringify(ids), ...params)
+    const placements = new Map(current.map(row => [row.id, row.directory]))
+    result.sessions = result.sessions.filter(owner => placements.get(owner.sessionID) === owner.directory)
+  }
   validateHorizon()
   for (const key of ["scanned", "candidates", "judged", "skipped", "prefilterBypassed"] as const) result[key] = result.sessions.reduce((sum, owner) => sum + owner[key], 0)
   result.matchedSessions = result.sessions.filter(owner => owner.matchedMessages > 0).length
   const ownedIDs = new Set(result.sessions.map(owner => owner.sessionID))
   result.hits = diverseHits(judged.filter(entry => ownedIDs.has(entry.sessionID)), input.limit).map(entry => entry.hit)
-  if (hasOlder && rootOwned) result.cursor = encodeRankedCursor(binding, { through, before, sentinel, examined: result.examinedBefore + result.scanned })
+  if (hasOlder && rootOwned) {
+    if (before === continuation?.before) throw new RankedHistoryRestartError()
+    result.cursor = encodeRankedCursor(binding, { through, before, sentinel, examined: result.examinedBefore + result.scanned })
+  }
   return result
 }

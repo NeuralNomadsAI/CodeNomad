@@ -85,7 +85,7 @@ test("the hit test looks where the scrolled document shows the aimed point", asy
   const { session, inputs, hits } = clickFixture([[10, 10, 30, 10, 30, 30, 10, 30]], undefined, false,
     { cssLayoutViewport: { clientWidth: 100, clientHeight: 100, pageX: 5, pageY: 2900 } })
   await performAction(session, click)
-  assert.deepEqual(hits, [[25, 2920]])
+  assert.deepEqual(hits, [[25, 2920], [25, 2920]], "confirm the same point before and after hover")
   assert.deepEqual(inputs, ["mouseMoved", "mousePressed", "mouseReleased"])
 })
 

@@ -107,7 +107,7 @@ async function click(session: PageSession, action: Target & { button?: MouseButt
   if (point === null) {
     if (action.button && action.button !== "left") throw new Error(`${action.ref} has no visible box to ${action.button}-click`)
     await callOn(session, action.ref, element, "programmatic-click", [])
-  } else if (point) await clickAt(session, point, action.button, { ref: action.ref, handle: element })
+  } else if (point) await clickAt(session, point, action.button, { ref: action.ref, backendNodeId: action.backendNodeId, handle: element })
   else throw new Error(`${action.ref} has no visible box to click`)
   return {}
 }

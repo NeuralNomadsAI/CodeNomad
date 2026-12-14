@@ -9,7 +9,7 @@ import { pruningDatabasePath } from "./database-path"
 import { readLocationRef, sameLocation } from "./location"
 import { historyQuerySchema, historyNativeResultSchema, pruneBatchSchema, pruneKindBatchSchema, pruneBatchResultSchema } from "./history-contract"
 import { queryBoundHistory, pruneBoundBatch } from "./history-service"
-import { navigationWindowFilteredInputSchema, navigationWindowInputSchema, navigationWindowResultSchema, outlineInputSchema, outlineLayoutResultSchema, outlineResultSchema, outlinePreviewInputSchema, outlinePreviewResultSchema, sessionAttachmentInputSchema, sessionAttachmentResultSchema } from "./navigation-contract"
+import { navigationWindowFilteredInputSchema, navigationWindowInputSchema, navigationWindowResultSchema, outlineInputSchema, outlineLayoutResultSchema, outlineLayoutToolsResultSchema, outlineResultSchema, outlinePreviewInputSchema, outlinePreviewResultSchema, sessionAttachmentInputSchema, sessionAttachmentResultSchema } from "./navigation-contract"
 import { readOutlinePreviews } from "./outline-preview"
 import { readNavigationWindow, readSessionOutline } from "./navigation-store"
 import { withHistoryDatabase } from "./history-database"
@@ -38,6 +38,7 @@ export const SessionPruningRpc = Rpc.define({ ...pruningRpcDefinition, methods: 
   outline: { input: outlineInputSchema, output: outlineResultSchema },
   // Versioned rather than extending `outline`, whose older callers reject new keys.
   outlineLayout: { input: outlineInputSchema, output: outlineLayoutResultSchema },
+  outlineLayoutToolsV1: { input: outlineInputSchema, output: outlineLayoutToolsResultSchema },
   outlinePreview: { input: outlinePreviewInputSchema, output: outlinePreviewResultSchema },
   assets: { input: assetsInputSchema, output: assetsResultSchema },
   assetRead: { input: assetReadInputSchema, output: assetReadResultSchema },
@@ -76,6 +77,8 @@ export default Plugin.define({
         (db, scope) => readSessionOutline(db, scope, input.cursor, call.signal, input.after, input.known), readOpts),
       outlineLayout: (input, call) => withHistoryDatabase(ctx, input.sessionID, call.signal,
         (db, scope) => readSessionOutline(db, scope, input.cursor, call.signal, input.after, input.known, true), readOpts),
+      outlineLayoutToolsV1: (input, call) => withHistoryDatabase(ctx, input.sessionID, call.signal,
+        (db, scope) => readSessionOutline(db, scope, input.cursor, call.signal, input.after, input.known, "tools"), readOpts),
       outlinePreview: (input, call) => withHistoryDatabase(ctx, input.sessionID, call.signal,
         (db, scope) => readOutlinePreviews(db, scope, input.messageIDs, call.signal), readOpts),
       history: (input, call) => queryBoundHistory(ctx, input, call.signal),

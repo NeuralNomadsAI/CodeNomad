@@ -13,7 +13,7 @@ import { installDesktopPluginPresence } from "./desktop-plugin-installation"
 import { resolveDesktopPluginPaths } from "./desktop-plugin-paths"
 
 const bundle = Buffer.from("export const desktopPlugin = () => ({ id: 'isolated-fixture' })")
-const pathsFor = (root: string) => ({ config: root, data: path.join(root, ".codenomad") })
+const pathsFor = (root: string) => ({ config: path.join(root, "config"), data: path.join(root, ".codenomad") })
 const leasesFor = (root: string, feature: string) => path.join(root, ".codenomad", feature, "presence")
 const entryFor = (root: string, feature: string) => path.join(root, "plugins", `codenomad-${feature}.ts`)
 function gate() {
@@ -93,7 +93,7 @@ test("stale preparation releases its first lease but preserves another backend's
   resume.release()
   await rejected
   assert.equal((await readdir(leasesFor(root, "session-pruning"))).length, 1)
-  await assert.rejects(readFile(entryFor(root, "automation")), { code: "ENOENT" })
+  await assert.rejects(readFile(entryFor(paths.config, "automation")), { code: "ENOENT" })
 })
 
 test("a valid overlapping claim for the same namespace survives the stale attempt", async (t) => {
@@ -143,7 +143,7 @@ test("a stale attempt cannot release a previously committed lease of this backen
   resume.release()
   await rejected
   assert.deepEqual(await readdir(leasesFor(root, "session-pruning")), originalLeases)
-  await assert.rejects(readFile(entryFor(root, "automation")), { code: "ENOENT" })
+  await assert.rejects(readFile(entryFor(pathsFor(root).config, "automation")), { code: "ENOENT" })
 })
 
 test("stopping during pending installation cannot publish or resurrect a lease", async (t) => {
@@ -159,7 +159,7 @@ test("stopping during pending installation cannot publish or resurrect a lease",
   const stopping = lifecycle.stop()
   resume.release()
   await Promise.all([stopping, rejected])
-  await assert.rejects(readFile(entryFor(root, "automation")), { code: "ENOENT" })
+  await assert.rejects(readFile(entryFor(pathsFor(root).config, "automation")), { code: "ENOENT" })
   await assert.rejects(readdir(leasesFor(root, "automation")), { code: "ENOENT" })
   await assert.rejects(lifecycle.start(pathsFor(root)), /has stopped/)
 })
@@ -172,5 +172,5 @@ test("installer invalidation after lease creation removes that lease before publ
     if (existsSync(leases) && readdirSync(leases).length) throw new Error("connection superseded")
   }), /connection superseded/)
   assert.deepEqual(await readdir(leases), [])
-  await assert.rejects(readFile(entryFor(root, "automation")), { code: "ENOENT" })
+  await assert.rejects(readFile(entryFor(pathsFor(root).config, "automation")), { code: "ENOENT" })
 })

@@ -111,6 +111,54 @@ test("scope shares directory boundaries, native workspace and project/global iso
   } finally { db.close() }
 })
 
+test("ranked publication excludes a contributor moved to another workspace after judging", async () => {
+  const db = fixture()
+  try {
+    insert(db, "m", "needle")
+    const input = historyRankedInputSchema.parse({ version: 1, query: "needle" })
+    let checks = 0
+    const page = await queryRankedHistory(db, scope, input, new AbortController().signal, async (_, fresh) => {
+      if (fresh === true && ++checks === 2) db.exec("UPDATE session_v2 SET workspace_id='other' WHERE id='s'")
+      return "owned"
+    })
+    const current = await search(db, "needle")
+    assert.equal(current.scanned, 0)
+    const published = ({ sessions, hits, scanned, candidates, judged, matchedSessions }: typeof page) =>
+      ({ sessions, hits, scanned, candidates, judged, matchedSessions })
+    assert.deepEqual(published(page), published(current))
+  } finally { db.close() }
+})
+
+test("ranked publication drops a move to an unchecked subdirectory during the root check", async () => {
+  const db = fixture()
+  try {
+    db.exec("INSERT INTO session_v2 VALUES ('peer','/repo',NULL,'p','Peer')")
+    insert(db, "stable", "needle", "peer", 1)
+    insert(db, "moved", "needle", "s", 2)
+    const input = historyRankedInputSchema.parse({ version: 1, query: "needle", limit: 1 })
+    const page = await queryRankedHistory(db, scope, input, new AbortController().signal, async (_, fresh) => {
+      if (fresh === "root") db.exec("UPDATE session_v2 SET directory='/repo/moved' WHERE id='s'")
+      return "owned"
+    })
+    assert.deepEqual(page.sessions.map(session => session.sessionID), ["peer"])
+    assert.deepEqual(page.hits.map(hit => hit.messageID), ["stable"])
+    assert.equal(page.scanned, 1)
+  } finally { db.close() }
+})
+
+test("ranked publication keeps a complete Unicode title prefix at the RPC length limit", async () => {
+  const db = fixture()
+  try {
+    insert(db, "m", "needle")
+    for (const length of [4094, 4095]) {
+      db.prepare("UPDATE session_v2 SET title=?").run("a".repeat(length) + "😀")
+      const page = await search(db, "needle")
+      assert.equal(page.hits[0].messageID, "m")
+      assert.equal(page.sessions[0].title.slice(length), length === 4094 ? "😀" : "")
+    }
+  } finally { db.close() }
+})
+
 test("ranking searches older rows before choosing hits, with rare terms, phrase bonus and session diversity", async () => {
   const db = fixture()
   try {
@@ -230,6 +278,30 @@ test("total scan and body-judging time budgets report partial coverage", async t
     assert.equal(result.capped, true)
     assert(result.caps.includes("scan_time"))
     assert(result.caps.includes("total_time"))
+  } finally { db.close() }
+})
+
+test("ranked continuation never returns its input cursor when setup consumes the scan budget", async t => {
+  const db = fixture()
+  try {
+    insert(db, "m", "needle")
+    let now = 0, slow = false
+    t.mock.method(performance, "now", () => now)
+    const prepare = db.prepare.bind(db)
+    t.mock.method(db, "prepare", (sql: string) => {
+      if (slow) { now += RANKED_LIMITS.scanMs; slow = false }
+      return prepare(sql)
+    })
+    slow = true
+    const first = await search(db, "needle")
+    assert(first.cursor)
+    assert.equal(first.scanned, 0)
+    assert.deepEqual(first.caps, ["scan_time"])
+    slow = true
+    await assert.rejects(search(db, "needle", { cursor: first.cursor }), { name: "RankedHistoryRestartError" })
+    const normal = await search(db, "needle", { cursor: first.cursor })
+    assert.equal(normal.hits[0].messageID, "m")
+    assert.equal(normal.cursor, null)
   } finally { db.close() }
 })
 

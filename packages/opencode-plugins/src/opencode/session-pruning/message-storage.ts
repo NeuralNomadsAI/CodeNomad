@@ -78,7 +78,7 @@ export function messageStorage(db: DatabaseSync) {
         const has = `EXISTS(SELECT 1 FROM session_part p WHERE ${owner})`
         const invalid = `EXISTS(SELECT 1 FROM ${parts("session_id,ordinal,type,call_id,data")} WHERE session_id IS NOT raw.session_id
           OR typeof(ordinal)<>'integer' OR ordinal<0 OR ordinal>9007199254740991 OR typeof(data)<>'text'
-          OR CASE WHEN json_valid(data) THEN json_type(data)<>'object' OR json_extract(data,'$.type') IS NOT type
+          OR CASE WHEN json_valid(data) THEN json_type(data,'$.type') IS NOT 'text' OR json_extract(data,'$.type') IS NOT type
             OR CASE WHEN type='tool' THEN json_type(data,'$.id') IS NOT 'text' OR call_id IS NOT json_extract(data,'$.id')
               ELSE call_id IS NOT NULL END ELSE 1 END)`
         // With no inline tail, aggregate the ordinal index directly. The mixed
@@ -87,16 +87,19 @@ export function messageStorage(db: DatabaseSync) {
           THEN (SELECT json_group_array(json(data)) FROM ${parts("data")})
           ELSE ${nativeAssistantContentSQL("raw.id", "raw.data")} END`
         const merged = `json_set(raw.data,'$.content',json(${content}))`
-        const data = `CASE WHEN ${has} THEN CASE WHEN raw.type='assistant' AND ${count}<=${PARTS}
+        const checked = (projection: string) => `CASE WHEN ${has} THEN CASE WHEN raw.type='assistant' AND ${count}<=${PARTS}
           AND ${bytes}<=${LIMIT} THEN CASE WHEN json_valid(raw.data) THEN CASE
-            WHEN json_type(raw.data,'$.content')='array' AND NOT ${invalid} THEN ${merged} END END END
+            WHEN json_type(raw.data,'$.content')='array' AND NOT ${invalid}
+              AND NOT EXISTS(SELECT 1 FROM json_each(raw.data,'$.content') tail WHERE tail.type<>'object')
+            THEN ${projection} END END END
           ELSE CASE WHEN octet_length(raw.data)<=${LIMIT} THEN raw.data END END`
         const names = db.prepare("PRAGMA table_info(session_message)").all().map(column => String(column.name))
-        if (names.includes("codenomad_stored_bytes")) throw new Error("Unsupported native message columns")
-        const fields = names.map(name => name === "data" ? `${data} AS data`
+        if (names.some(name => /^codenomad_(stored_bytes|envelope)$/i.test(name))) throw new Error("Unsupported native message columns")
+        const fields = names.map(name => name === "data" ? `${checked(merged)} AS data`
           : name === "time_updated" ? `max(raw.time_updated,coalesce((SELECT max(time_updated) FROM ${parts("time_updated")}),raw.time_updated)) AS time_updated`
             : `raw.${quote(name)}`)
         known = { version, split: true, table: `(SELECT raw.rowid AS rowid,${fields.join(",")},
+          ${checked("raw.data")} AS codenomad_envelope,
           CASE WHEN ${has} THEN ${bytes} ELSE octet_length(raw.data) END AS codenomad_stored_bytes
           FROM session_message raw)` }
       }

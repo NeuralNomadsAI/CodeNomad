@@ -23465,16 +23465,16 @@
         },
         {
           "type": "keyDown",
-          "key": "1",
+          "key": "!",
           "code": "Digit1",
           "windowsVirtualKeyCode": 49,
           "modifiers": 8,
-          "text": "1",
-          "unmodifiedText": "1"
+          "text": "!",
+          "unmodifiedText": "!"
         },
         {
           "type": "keyUp",
-          "key": "1",
+          "key": "!",
           "code": "Digit1",
           "windowsVirtualKeyCode": 49,
           "modifiers": 8
@@ -23503,16 +23503,16 @@
         },
         {
           "type": "keyDown",
-          "key": "1",
+          "key": "!",
           "code": "Digit1",
           "windowsVirtualKeyCode": 49,
           "modifiers": 8,
-          "text": "1",
-          "unmodifiedText": "1"
+          "text": "!",
+          "unmodifiedText": "!"
         },
         {
           "type": "keyUp",
-          "key": "1",
+          "key": "!",
           "code": "Digit1",
           "windowsVirtualKeyCode": 49,
           "modifiers": 8
@@ -23741,6 +23741,14 @@
           "checkpoint": true
         },
         {
+          "op": "hit-test",
+          "x": 460,
+          "y": 268
+        },
+        {
+          "checkpoint": true
+        },
+        {
           "checkpoint": true
         },
         {
@@ -23879,6 +23887,14 @@
             "y": 268,
             "timestamp": 1700000000.5
           }
+        },
+        {
+          "checkpoint": true
+        },
+        {
+          "op": "hit-test",
+          "x": 460,
+          "y": 268
         },
         {
           "checkpoint": true
@@ -25592,6 +25608,14 @@
           "checkpoint": true
         },
         {
+          "op": "hit-test",
+          "x": 460,
+          "y": 268
+        },
+        {
+          "checkpoint": true
+        },
+        {
           "op": "pointer",
           "event": {
             "type": "mousePressed",
@@ -25689,6 +25713,14 @@
             "x": 460,
             "y": 268
           }
+        },
+        {
+          "checkpoint": true
+        },
+        {
+          "op": "hit-test",
+          "x": 460,
+          "y": 268
         },
         {
           "checkpoint": true

@@ -71,6 +71,56 @@ test("counts and searches beyond 200 messages without returning transcripts", as
   } finally { db.close() }
 })
 
+test("history finds native tool error messages only in technical search", async () => {
+  const db = fixture(0)
+  try {
+    const insert = db.prepare("INSERT INTO session_message VALUES (?, 's', 'assistant', ?, ?)")
+    const message = "Synthetic refusal"
+    for (const [seq, error] of [message, { type: "ToolError", message, response: { body: "opaque detail" } }].entries()) {
+      insert.run(`err-${seq}`, seq, JSON.stringify({ content: [
+        { type: "text", text: "Before" },
+        { type: "tool", id: "call_1", name: "read", time: { created: 1, completed: 2 }, state: { status: "error", input: {}, error } },
+      ] }))
+    }
+    const hits = async (query: string, includeTechnical: boolean) =>
+      (await all(db, scope, { purpose: "search", query, includeTechnical })).flatMap(p => p.hits)
+    assert.deepEqual(await hits("refusal", false), [])
+    assert.deepEqual(await hits("opaque detail", true), [])
+    assert.deepEqual((await hits("refusal", true)).map(h => [h.messageID, h.kind, h.partIndex, h.excerpt]), [
+      ["err-1", "tool", 1, message], ["err-0", "tool", 1, message],
+    ])
+  } finally { db.close() }
+})
+
+for (const [role, field, value] of [
+  ["compaction", "error", { status: "failed", reason: "auto", error: { type: "Error", message: "needle" } }],
+  ["system", "description", { text: "model-facing update", description: "needle" }],
+] as const) test(`history finds readable ${role} ${field} with and without technical content`, async () => {
+  const db = fixture(0)
+  try {
+    db.prepare("INSERT INTO session_message VALUES ('m', 's', ?, 1, ?)").run(role, JSON.stringify(value))
+    const results = []
+    for (const includeTechnical of [false, true]) {
+      const pages = await all(db, scope, { purpose: "search", query: "needle", includeTechnical })
+      assert.equal(pages[0].scanned, 1)
+      assert.equal(pages[0].skipped, 0)
+      results.push(pages.flatMap(p => p.hits.map(h => h.excerpt)))
+    }
+    assert.deepEqual(results, [["needle"], ["needle"]])
+  } finally { db.close() }
+})
+
+test("history matches literal final sigma and long s like transcript highlights", async () => {
+  const db = fixture(0)
+  try {
+    db.prepare("INSERT INTO session_message VALUES ('m', 's', 'user', 1, ?)").run(JSON.stringify({ text: "Ο ΛΟΓΟΣ ſample" }))
+    const hits = async (query: string) => (await all(db, scope, { purpose: "search", query })).flatMap(p => p.hits).length
+    assert.equal(await hits("λόγος"), 0)
+    assert.equal(await hits("λογος"), 1)
+    assert.deepEqual([await hits("λογοσ"), await hits("sample")], [1, 1])
+  } finally { db.close() }
+})
+
 test("searches edit diffs stored in tool metadata", async () => {
   const db = fixture(0)
   try {

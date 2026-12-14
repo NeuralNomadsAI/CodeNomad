@@ -3,6 +3,7 @@ import path from "node:path"
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { messageStorage } from "./message-storage"
 import { MESSAGE_LIMIT } from "./assets-store"
+import { sliceUtf16Safe } from "./history-content"
 import { BEFORE_REVERT } from "./navigation-scope"
 
 // Generation annotations of the image gallery, proven from the transcript alone
@@ -21,7 +22,6 @@ const IMAGE_MIME = /^image\/(png|jpeg|gif|webp|avif)$/
 export type Part = Record<string, any>
 type Span = { start: number; end: number }
 export interface ImageCall {
-  readonly id: string
   readonly callIndex?: number
   readonly direct: boolean
   readonly part: Part
@@ -32,9 +32,13 @@ export interface ImageCall {
   readonly model?: string
 }
 type Call = { seq: number; call: ImageCall }
+type AssistantRow = { seq: number; bytes: number; projectable: boolean }
+export type GalleryRow = { data: Part; projectable: boolean }
 type Notice = { seq: number; time: number; job: string; state: unknown; stem?: string; file?: string; model?: string }
 export interface Coverage {
   floor: number
+  firstUnseen: number
+  rows: AssistantRow[]
   floorFor(seq: number): number
   calls: Call[]
   notices: Notice[]
@@ -62,24 +66,27 @@ export function relativeInside(directory: string, file: string | undefined) {
   const relative = P.relative(directory, file)
   return relative && relative !== ".." && !relative.startsWith(`..${P.sep}`) && !P.isAbsolute(relative) ? relative : undefined
 }
-export const labelOf = (file: string) => P.basename(file, P.extname(file)).slice(0, 128)
+export const labelOf = (file: string) => sliceUtf16Safe(P.basename(file, P.extname(file)), 0, 128)
 /** A tool part's execution interval; missing or inconsistent times give none. */
 export function interval(part: Part | undefined): Span | undefined {
   const start = part?.time?.ran, end = part?.time?.completed
   return Number.isFinite(start) && Number.isFinite(end) && start <= end ? { start, end } : undefined
 }
 const homeRelative = (value: string) => /^~(?:[\\/]|$)/.test(value)
+const jobID = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined
+// The target message is preloaded into its proof, so each part object is
+// the exact stored slot, even when two slots have the same native ID.
+export const sameCall = (a: ImageCall, b: ImageCall) => a.part === b.part && a.callIndex === b.callIndex
 /** Normalized image tool calls from either a direct tool part (historical) or a Code Mode `execute` part. */
 export function imageCalls(part: Part | undefined, directory: string): ImageCall[] {
   if (part?.type !== "tool") return []
   if (isImageTool(part.name)) {
     const status = part.state?.status
     return [{
-      id: String(part.id ?? ""),
       direct: true,
       part,
       status,
-      job: typeof part.state?.metadata?.jobID === "string" ? part.state.metadata.jobID : undefined,
+      job: jobID(part.state?.metadata?.jobID),
       stem: status === "completed" && typeof part.state.metadata?.path === "string" ? norm(part.state.metadata.path) : undefined,
       input: part.state?.input && typeof part.state.input === "object" ? part.state.input : undefined,
       model: typeof part.state?.metadata?.model === "string" ? part.state.metadata.model : undefined,
@@ -95,7 +102,6 @@ export function imageCalls(part: Part | undefined, directory: string): ImageCall
     const resolved = status === "completed" && typeof input?.path === "string" && input.path && !homeRelative(input.path)
       ? resolveName(directory, input.path) : undefined
     result.push({
-      id: `${String(part.id ?? "")}\u0000${callIndex}`,
       callIndex,
       direct: false,
       part,
@@ -129,40 +135,42 @@ export function promptFields(call: ImageCall, notice?: Notice) {
       fields.promptTruncated = true
     }
   }
-  if (typeof model === "string") fields.model = model.slice(0, 256)
+  if (typeof model === "string") fields.model = sliceUtf16Safe(model, 0, 256)
   return fields
 }
 
 /**
- * Proof coverage below `top`: the window rows the caller already loaded, then up to
- * 32 older assistant rows within 32 MiB, each size-checked before its JSON loads; an
- * oversized row or the budget stops the scan. Then one notice scan from the lowest
- * covered `seq` to `through`, decoded by SQLite only for rows of at most 64 KiB.
+ * Proof coverage below `top`: the preloaded window plus up to 32 older assistant
+ * rows within 32 MiB of additional JSON. An oversized row stops the scan.
+ * One notice scan from the lowest covered `seq` to `through`, decoded by
+ * SQLite only for rows of at most 64 KiB.
  */
 export function coverage(db: DatabaseSync, directory: string, sessionID: string, boundary: string | undefined, top: number, through: number,
-  preloaded: Map<string, any>, windowRows: number): Coverage {
+  preloaded: Map<string, GalleryRow>, recent?: Coverage): Coverage {
   const storage = messageStorage(db)
+  const limit = preloaded.size + LOOKBACK_MESSAGES
   const rows = db.prepare(`SELECT id,seq,${storage.bytes()} AS bytes FROM ${storage.table} WHERE session_id=? AND type='assistant'
-    AND seq<=?${visible(boundary)} ORDER BY seq DESC LIMIT ?`).all(sessionID, top, ...after(boundary), windowRows + LOOKBACK_MESSAGES)
-  const read = db.prepare(`SELECT data FROM ${storage.table} WHERE session_id=? AND id=?`)
-  const calls: Call[] = [], scanned: Array<{ seq: number; bytes: number }> = []
+    AND seq<=?${visible(boundary)} ORDER BY seq DESC LIMIT ?`).all(sessionID, top, ...after(boundary), limit)
+  const read = galleryRowReader(db, storage.table)
+  const calls: Call[] = [], scanned: AssistantRow[] = []
   let budget = 0, stopped = false
   for (const row of rows) {
     const seq = Number(row.seq), bytes = Number(row.bytes)
-    let data = preloaded.get(String(row.id))
-    if (data === undefined) {
+    let loaded = preloaded.get(String(row.id))
+    if (loaded === undefined) {
       if (bytes > MESSAGE_LIMIT || budget + bytes > LOOKBACK_BYTES) { stopped = true; break }
       budget += bytes
-      const stored = read.get(sessionID, row.id)?.data
-      if (typeof stored !== "string") { stopped = true; break }
-      data = JSON.parse(stored)
+      loaded = read(sessionID, row.id)
+      if (!loaded) { stopped = true; break }
     }
-    scanned.push({ seq, bytes })
+    const { data, projectable } = loaded
+    scanned.push({ seq, bytes, projectable })
     for (const part of Array.isArray(data?.content) ? data.content : []) {
       for (const call of imageCalls(part, directory)) calls.push({ seq, call })
     }
   }
-  const reachedStart = !stopped && rows.length < windowRows + LOOKBACK_MESSAGES
+  const reachedStart = !stopped && (rows.length < limit || !db.prepare(`SELECT 1 FROM session_message
+    WHERE session_id=? AND type='assistant' AND seq<? LIMIT 1`).get(sessionID, rows.at(-1)!.seq))
   const floor = reachedStart ? 0 : scanned.at(-1)?.seq ?? Infinity
   // An item's range: its own message and the 31 assistant messages before it, within 32 MiB.
   // A range the stopped scan cut short gives no floor: nothing below the stop is known.
@@ -194,7 +202,90 @@ export function coverage(db: DatabaseSync, directory: string, sessionID: string,
       ? P.normalize(named) : undefined
     return { seq: Number(row.seq), time: Number(row.time), job: row.job as string, state: row.state, stem, file, model: saved?.[2] }
   })
-  return { floor, floorFor, calls, notices, undecoded, capped }
+  // A newer page may contain a retry whose notice is visible here. Check
+  // only as far as the last relevant notice, without shortening the lookback.
+  let firstUnseen = Infinity, until = top
+  if (!capped && top < through) {
+    const stems = new Set(calls.flatMap(({ call }) => !call.direct && call.stem ? [call.stem] : []))
+    for (const notice of notices) if (notice.seq > until && notice.stem && stems.has(notice.stem)) until = notice.seq
+  }
+  const forward: AssistantRow[] = []
+  if (until > top) {
+    if (!recent) firstUnseen = interveningCalls(db, directory, sessionID, boundary, top, until, calls, forward)
+    else if (recent.floor > top) firstUnseen = top + 1
+    else {
+      for (const row of recent.rows) if (row.seq > top && row.seq <= until) forward.push(row)
+      for (const entry of recent.calls) if (entry.seq > top && entry.seq <= until) calls.push(entry)
+    }
+  }
+  return { floor, firstUnseen, rows: scanned.concat(forward).sort((a, b) => b.seq - a.seq), floorFor, calls, notices, undecoded, capped }
+}
+
+// Use the same metadata limit whether the assistant is loaded in full or
+// projected across a page boundary. Materialize split storage only once.
+function pairingQuery(table: string) {
+  return `WITH message(data) AS MATERIALIZED (SELECT data FROM ${table} WHERE session_id=? AND id=?),
+    image(name) AS (SELECT value FROM json_each(?)),
+    projection(parts) AS MATERIALIZED (
+      SELECT CASE WHEN json_valid(data) THEN CASE WHEN json_type(data,'$.content')='array' THEN (
+        SELECT json_group_array(json_object(
+          'type','tool','name',p.value->'$.name','time',json_object('ran',p.value->'$.time.ran'),
+          'state',json_object('status',p.value->'$.state.status','metadata',json_object(
+            'jobID',p.value->'$.state.metadata.jobID','path',p.value->'$.state.metadata.path',
+            'toolCalls',json((SELECT json_group_array(json_object(
+              'tool',c.value->'$.tool','status',c.value->'$.status','input',json_object('path',c.value->'$.input.path')))
+              FROM json_each(CASE WHEN json_type(p.value,'$.state.metadata.toolCalls')='array' THEN p.value END,'$.state.metadata.toolCalls') c
+              WHERE c.type='object' AND json_extract(c.value,'$.tool') IN image))))))
+        FROM json_each(data,'$.content') p WHERE p.type='object' AND json_extract(p.value,'$.type')='tool'
+          AND (json_extract(p.value,'$.name')='execute' OR json_extract(p.value,'$.name') IN image)
+      ) END END FROM message)`
+}
+const imageNames = JSON.stringify([...IMAGE_TOOLS])
+export function galleryRowReader(db: DatabaseSync, table: string) {
+  const read = db.prepare(`${pairingQuery(table)} SELECT data,octet_length(parts)<=? AS ok FROM message,projection`)
+  return (sessionID: string, id: SQLInputValue) => {
+    const row = read.get(sessionID, id, imageNames, NOTICE_ROW_LIMIT)
+    if (typeof row?.data === "string") return { data: JSON.parse(row.data), projectable: !!row.ok }
+  }
+}
+
+/** Continuations only: inspect up to 32 newer assistants / 32 MiB inside
+ * SQLite. Only pairing metadata (at most 64 KiB per row) leaves SQLite.
+ * The first unchecked assistant fences all notices at or beyond its seq. */
+function interveningCalls(db: DatabaseSync, directory: string, sessionID: string, boundary: string | undefined,
+  top: number, until: number, calls: Call[], forward: AssistantRow[]) {
+  const storage = messageStorage(db)
+  const rows = db.prepare(`SELECT id,seq,${storage.split ? storage.bytes() : "octet_length(data)"} AS bytes
+    FROM ${storage.table} WHERE session_id=? AND type='assistant' AND seq>? AND seq<=?${visible(boundary)}
+    ORDER BY seq LIMIT ?`).all(sessionID, top, until, ...after(boundary), LOOKBACK_MESSAGES + 1)
+  if (!rows.length) return Infinity
+  const project = db.prepare(`${pairingQuery(storage.table)} SELECT CASE WHEN octet_length(parts)<=? THEN parts END AS parts FROM projection`)
+  let bytes = 0
+  for (const [index, row] of rows.entries()) {
+    const seq = Number(row.seq), size = Number(row.bytes)
+    if (index === LOOKBACK_MESSAGES || size > MESSAGE_LIMIT || bytes + size > LOOKBACK_BYTES) return seq
+    bytes += size
+    const parts = project.get(sessionID, row.id, imageNames, NOTICE_ROW_LIMIT)?.parts
+    if (typeof parts !== "string") return seq
+    forward.push({ seq, bytes: size, projectable: true })
+    for (const part of JSON.parse(parts)) {
+      for (const call of imageCalls(part, directory)) calls.push({ seq, call })
+    }
+  }
+  return Infinity
+}
+
+// The writer can precede 32 intervening rows. Walk back from the notice
+// through those rows AND the possible writer, even at a page boundary.
+function noticeFloor(cov: Coverage, notice: number) {
+  if (notice >= cov.firstUnseen) return Infinity
+  let count = 0, bytes = 0
+  for (const row of cov.rows) {
+    if (row.seq >= notice) continue
+    if (++count > LOOKBACK_MESSAGES || bytes + row.bytes > LOOKBACK_BYTES) return row.seq
+    bytes += row.bytes
+  }
+  return cov.floor === 0 ? 0 : Infinity
 }
 
 /**
@@ -205,7 +296,13 @@ function matchCodeModeNotice(cov: Coverage, seq: number, call: ImageCall): Notic
   const stem = call.stem, ran = call.part.time?.ran, floor = cov.floorFor(seq)
   if (call.direct || call.status !== "completed" || stem === undefined || !Number.isFinite(ran) || floor === Infinity || cov.capped) return undefined
   if (cov.undecoded.some(row => !(row.time < ran))) return undefined
-  const scoped = cov.calls.filter(entry => entry.seq >= floor)
+  const notices = cov.notices.filter(notice => notice.stem === stem)
+  const first = notices.find(notice => notice.seq >= seq && notice.time > ran)
+  if (!first) return undefined
+  const earliest = noticeFloor(cov, first.seq)
+  if (earliest > seq) return undefined
+  const start = Math.min(floor, earliest), end = notices.at(-1)!.seq
+  const scoped = cov.calls.filter(entry => entry.seq >= start && entry.seq <= end)
   // Any direct call without a jobID that could write this stem breaks uniqueness.
   if (scoped.some(entry => entry.call.direct && entry.call.job === undefined && writesStem(entry.call, stem))) return undefined
   const competitors = scoped.filter(entry => !entry.call.direct && entry.call.status !== "error" && writesStem(entry.call, stem))
@@ -214,16 +311,18 @@ function matchCodeModeNotice(cov: Coverage, seq: number, call: ImageCall): Notic
   for (let i = 1; i < competitors.length; i++) {
     if (Number(competitors[i - 1].call.part.time.ran) === Number(competitors[i].call.part.time.ran)) return undefined
   }
-  const index = competitors.findIndex(entry => entry.seq === seq && entry.call.id === call.id)
+  const index = competitors.findIndex(entry => entry.seq === seq && sameCall(entry.call, call))
   if (index < 0) return undefined
   const directJobs = new Set(cov.calls.flatMap(entry => entry.call.direct && entry.call.job ? [entry.call.job] : []))
-  const stemNotices = cov.notices.filter(notice => notice.stem === stem && !directJobs.has(notice.job))
+  const stemNotices = notices.filter(notice => !directJobs.has(notice.job))
   // Every earlier call to the same stem must have settled in its exclusive window before the next started.
   for (let i = 0; i <= index; i++) {
     const current = competitors[i], start = Number(current.call.part.time.ran)
     const end = i + 1 < competitors.length ? Number(competitors[i + 1].call.part.time.ran) : Infinity
     const matched = stemNotices.filter(notice => notice.time > start && notice.time < end)
-    if (matched.length !== 1 || matched[0].seq < current.seq) return undefined
+    if (matched.length !== 1 || !jobID(matched[0].job) || matched[0].seq < current.seq || noticeFloor(cov, matched[0].seq) > current.seq) return undefined
+    if (cov.notices.some(notice => notice !== matched[0] && notice.job === matched[0].job)) return undefined
+    if (cov.rows.some(row => row.seq > current.seq && row.seq < matched[0].seq && !row.projectable)) return undefined
     if (i === index) return matched[0]
   }
   return undefined
@@ -282,6 +381,7 @@ export function generationState(cov: Coverage, call: ImageCall, seq: number) {
   if (call.direct) {
     const job = call.job
     if (typeof job !== "string") return { tool: "unknown", outcome: "none" } as const
+    if (cov.calls.some(entry => entry.call.job === job && !sameCall(entry.call, call))) return { tool, outcome: "unknown" } as const
     const own = cov.notices.filter(notice => notice.job === job), ran = call.part.time?.ran
     // An undecodable row created at or after the call started may be another notice of this job.
     const hidden = !Number.isFinite(ran) || cov.undecoded.some(row => !(row.time < ran))

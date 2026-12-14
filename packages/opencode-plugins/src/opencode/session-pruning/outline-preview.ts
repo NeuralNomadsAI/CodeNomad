@@ -8,6 +8,13 @@ import { messageStorage } from "./message-storage"
 /** Demand-only excerpts, independent of index geometry and transcript windows. */
 export async function readOutlinePreviews(db: DatabaseSync, scope: HistoryScope, ids: string[], signal: AbortSignal): Promise<OutlinePreviewResult> {
   signal.throwIfAborted()
+  db.exec("BEGIN")
+  try {
+    return await readPreviewBatch(db, scope, ids, signal)
+  } finally { db.exec("ROLLBACK") }
+}
+
+async function readPreviewBatch(db: DatabaseSync, scope: HistoryScope, ids: string[], signal: AbortSignal): Promise<OutlinePreviewResult> {
   const boundary = ownedSession(db, scope)
   const params: SQLInputValue[] = [scope.sessionID!, ...(boundary ? [boundary] : [])]
   const storage = messageStorage(db)
