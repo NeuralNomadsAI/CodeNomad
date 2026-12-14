@@ -659,17 +659,14 @@ impl Default for ConnectionState {
 /// RAII fence held while a local manual credential/integration mutation is in flight.
 pub(crate) struct ManualGuard {
     state: Arc<ConnectionState>,
-    released: bool,
 }
 
 impl Drop for ManualGuard {
     fn drop(&mut self) {
-        if !self.released {
-            self.released = true;
-            let mut inner = self.state.inner.lock().unwrap();
-            inner.manual = inner.manual.saturating_sub(1);
-            inner.epoch = inner.epoch.saturating_add(1);
-        }
+        let mut inner = self.state.inner.lock().unwrap();
+        inner.manual = inner.manual.saturating_sub(1);
+        inner.epoch = inner.epoch.saturating_add(1);
+        inner.marks.manual_change(now_ms());
     }
 }
 
@@ -737,7 +734,7 @@ impl AccountService {
             inner.marks.manual_change(now_ms());
         }
         drop(activate);
-        ManualGuard { state, released: false }
+        ManualGuard { state }
     }
 
     pub(crate) fn is_enabled(&self, app: &App, integration_id: &str) -> bool {
