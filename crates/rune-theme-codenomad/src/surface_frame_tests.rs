@@ -472,22 +472,99 @@ fn badge_row(kind: SessionBadgeKind, label: &'static str, selected: bool) -> El 
     )
 }
 
-fn assert_badge_readable(rt: Runtime<Scene>, label: &str) {
-    let rect = rt
-        .elements()
+fn assert_glyph_pixels_painted(mut rt: Runtime<Scene>, rect: [f32; 4], label: &str) {
+    let painted = pixels(&rt);
+    rt.instances
+        .retain(|i| i.params[1] != rune::render::KIND_GLYPH);
+    let background = pixels(&rt);
+    let mut rows = rect[1].floor().max(0.0) as usize..(rect[1] + rect[3]).ceil().min(64.0) as usize;
+    let cols = rect[0].floor().max(0.0) as usize..(rect[0] + rect[2]).ceil().min(320.0) as usize;
+    let painted_any = rows.any(|row| {
+        cols.clone().any(|col| {
+            let i = (row * 320 + col) * 4;
+            painted[i..i + 3] != background[i..i + 3]
+        })
+    });
+    assert!(
+        painted_any,
+        "{}: no painted glyph pixels inside {rect:?} for {label:?}",
+        rt.state.0.id
+    );
+}
+
+fn assert_badge_theme_text_color(rt: Runtime<Scene>, label: &str, token: &str) {
+    let palette = rt.state.0;
+    let expected = palette.theme().color(token);
+    assert_ne!(
+        expected,
+        palette.theme().color("text-primary"),
+        "{}: badge test token {token} should differ from text-primary",
+        palette.id
+    );
+    let expected_fill = if rt.srgb_blend() {
+        expected.premul_srgb(1.0)
+    } else {
+        expected.premul(1.0)
+    };
+    let elements = rt.elements();
+    let badge = elements
         .iter()
-        .find(|e| e.text.as_deref() == Some(label))
-        .unwrap()
-        .rect;
-    assert_readable(rt, rect);
+        .find(|e| e.key.as_deref() == Some("badge"))
+        .unwrap_or_else(|| panic!("{}: missing badge element", palette.id));
+    let badge_prefix = format!("{}/", badge.path);
+    let text_el = elements
+        .iter()
+        .find(|e| e.path.starts_with(&badge_prefix) && e.text.as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("{}: missing badge label {label:?}", palette.id));
+    let rect = text_el.rect;
+    assert!(
+        rect[2] > 0.0 && rect[3] > 0.0,
+        "{}: empty badge label rect {rect:?} for {label:?}",
+        palette.id
+    );
+    let x_range = rect[0]..=rect[0] + rect[2];
+    let y_range = rect[1]..=rect[1] + rect[3];
+    let mut glyphs = 0usize;
+    for inst in &rt.instances {
+        if inst.params[1] != rune::render::KIND_GLYPH {
+            continue;
+        }
+        let cx = inst.rect[0] + inst.rect[2] * 0.5;
+        let cy = inst.rect[1] + inst.rect[3] * 0.5;
+        if x_range.contains(&cx) && y_range.contains(&cy) {
+            glyphs += 1;
+            assert!(
+                inst.fill
+                    .iter()
+                    .zip(expected_fill)
+                    .all(|(actual, want)| (actual - want).abs() <= 1e-4),
+                "{}: badge {label:?} glyph fill {:?} != expected {:?} ({token})",
+                palette.id,
+                inst.fill,
+                expected_fill
+            );
+        }
+    }
+    assert!(
+        glyphs > 0,
+        "{}: no painted glyphs inside badge label rect {rect:?} for {label:?}",
+        palette.id
+    );
+    assert_glyph_pixels_painted(rt, rect, label);
 }
 
 #[test]
-fn compacting_badge_stays_readable_on_a_selected_session() {
-    let rt = scene(palette("porcelain"), || {
+fn compacting_badge_uses_theme_text_color_on_a_selected_session() {
+    let porcelain = palette("porcelain");
+    let rt = scene(porcelain, || {
         badge_row(SessionBadgeKind::Compacting, "Compacting", true)
     });
-    assert_badge_readable(rt, "COMPACTING");
+    let selected_fill = porcelain.theme().color("session-user-active-bg");
+    assert!(
+        rt.elements().iter().any(|e| e.fill == selected_fill),
+        "selected session row should paint its active fill"
+    );
+    assert_badge_theme_text_color(rt, "COMPACTING", "session-status-compacting-fg");
 }
 
 fn sage_high_contrast() -> &'static crate::palettes::Palette {
@@ -496,16 +573,22 @@ fn sage_high_contrast() -> &'static crate::palettes::Palette {
 }
 
 #[test]
-fn interrupted_badge_is_readable_on_an_unselected_docked_row() {
+fn interrupted_badge_uses_theme_text_color_on_an_unselected_docked_row() {
     let rt = scene(sage_high_contrast(), || {
         badge_row(SessionBadgeKind::Interrupted, "Interrupted", false)
     });
-    assert_badge_readable(rt, "INTERRUPTED");
+    assert_badge_theme_text_color(rt, "INTERRUPTED", "status-warning");
 }
 
 #[test]
-fn interrupted_badge_is_readable_on_an_unselected_floating_row() {
-    let rt = scene(sage_high_contrast(), || {
+fn interrupted_badge_uses_theme_text_color_on_an_unselected_floating_row() {
+    let high = sage_high_contrast();
+    assert_ne!(
+        high.theme().color("surface-canvas"),
+        high.theme().color("surface-secondary"),
+        "floating and docked supports should use distinct surface colors"
+    );
+    let rt = scene(high, || {
         col()
             .w_full()
             .fill(tokens(layout::dark()).color("surface-canvas"))
@@ -515,18 +598,34 @@ fn interrupted_badge_is_readable_on_an_unselected_floating_row() {
                 false,
             ))
     });
-    assert_badge_readable(rt, "INTERRUPTED");
+    assert_badge_theme_text_color(rt, "INTERRUPTED", "status-warning");
 }
 
 #[test]
-fn idle_badge_is_readable_when_hovered() {
+fn idle_badge_uses_theme_text_color_when_hovered() {
     let mut rt = scene(palette("sage"), || {
         badge_row(SessionBadgeKind::Idle, "Idle", false)
     });
+    let rest = pixels(&rt);
     let (x, y) = rt.find("badge").unwrap();
     rt.pointer_move(x, y);
     rt.frame(2.0);
-    assert_badge_readable(rt, "IDLE");
+    let badge = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("badge"))
+        .unwrap();
+    assert!(
+        badge.hover >= 0.99,
+        "idle badge did not settle into hover state (hover={})",
+        badge.hover
+    );
+    assert_ne!(
+        pixels(&rt),
+        rest,
+        "hovering the idle badge should change the rendered frame"
+    );
+    assert_badge_theme_text_color(rt, "IDLE", "session-status-idle-fg");
 }
 
 fn send(shell: bool) -> El {
