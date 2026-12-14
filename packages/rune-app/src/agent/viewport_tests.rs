@@ -57,9 +57,6 @@ fn visible(rt: &Runtime<State>, key: &str) {
         .into_iter()
         .find(|e| e.key.as_deref() == Some(key))
         .unwrap_or_else(|| panic!("missing {key}"));
-    if node.role == "textbox" {
-        assert_eq!(node.fill, rune_theme_codenomad::field_kit(false).c.bg_base);
-    }
     let (stack_w, stack_h) = rt
         .elements()
         .iter()

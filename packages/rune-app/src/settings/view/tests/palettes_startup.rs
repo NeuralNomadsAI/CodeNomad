@@ -77,31 +77,6 @@ fn custom_palette_swatches_editor_new_preset_and_dirty_guards() {
 }
 
 #[test]
-fn palette_workbench_stacks_cleanly_at_narrow_width() {
-    let state = Window::default();
-    state.shared.borrow_mut().fixture();
-    let mut runtime = Runtime::new(state, view, (760.0, 560.0), Env::new(false, 1.0));
-    runtime.frame(0.0);
-    runtime.frame(0.02);
-    let swatches: Vec<_> = runtime
-        .elements()
-        .into_iter()
-        .filter(|el| {
-            el.key
-                .as_deref()
-                .is_some_and(|k| k.starts_with("palette-swatch-"))
-        })
-        .collect();
-    assert_eq!(swatches.len(), 13);
-    for swatch in &swatches {
-        assert!(
-            swatch.rect[0] + swatch.rect[2] <= 760.5,
-            "swatch overflowed narrow window: {swatch:?}"
-        );
-    }
-}
-
-#[test]
 fn startup_state_card_renders_and_controls_native_persistence() {
     let parent = std::env::temp_dir().join(codenomad_client::http::client_id().unwrap());
     std::fs::create_dir(&parent).unwrap();

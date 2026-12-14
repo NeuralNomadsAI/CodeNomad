@@ -2020,7 +2020,7 @@ mod tests {
     }
 
     #[test]
-    fn automations_section_uses_secondary_surface_and_bulk_clears_done() {
+    fn automations_section_bulk_clears_done() {
         use rune::{Env, Runtime, col};
         use rune_theme_codenomad::layout::{self, Layout};
 

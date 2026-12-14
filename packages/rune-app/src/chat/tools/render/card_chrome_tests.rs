@@ -1,6 +1,5 @@
 use crate::{Phase, chat::actions::Display, init, strings::with_locale};
 use rune::{Env, Runtime};
-use rune_theme_codenomad::layout::Layout;
 use serde_json::json;
 
 #[test]

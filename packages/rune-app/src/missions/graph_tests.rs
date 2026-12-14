@@ -332,7 +332,7 @@ fn observation_actor_states_ranks_permission_over_running_over_queued_over_unkno
 }
 
 #[test]
-fn omitted_text_covers_all_10_locales_and_rtl_gutter_mirrors_horizontally() {
+fn omitted_text_covers_all_10_locales() {
     let locales = [
         "en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans",
     ];

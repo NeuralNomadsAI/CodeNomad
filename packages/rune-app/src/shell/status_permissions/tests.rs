@@ -18,6 +18,89 @@ fn permission_announcements_track_each_error_independently() {
     assert!(owner.new_errors().eq(["permissions.changeFailed"]));
 }
 
+#[test]
+fn status_exposes_the_folded_mode_and_keyboard_controls() {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+    fn render(s: &State, cx: &mut rune::Cx<State>) -> El {
+        layout::render(cx, |_| {
+            crate::strings::with_locale("en", || view(s).unwrap())
+        })
+    }
+    fn node<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if tree["key"] == key {
+            return Some(tree);
+        }
+        tree["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| node(child, key))
+    }
+    let mut s = crate::init();
+    s.status_permissions = Box::new(Permissions {
+        backend: Some(platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap()),
+        visible: true,
+        online: true,
+        expanded: false,
+        confirmed: Some(Snapshot {
+            mode: Mode::Supervised,
+            root: None,
+        }),
+        ..Permissions::default()
+    });
+    let mut runtime = Runtime::new(s, render, (320.0, 300.0), Env::new(false, 1.0));
+    runtime.frame(0.0);
+    let tree = runtime.accessibility_json();
+    let trigger = node(&tree, "trigger").unwrap();
+    assert!(trigger.to_string().contains("Permissions · Supervised"));
+    assert!(node(&tree, "segment1").is_none());
+    runtime.update(|_, tx| tx.focus("trigger", true));
+    runtime.frame(0.02);
+    let focused = runtime.accessibility_json();
+    assert!(
+        node(&focused, "trigger").unwrap()["states"]
+            .to_string()
+            .contains("focused"),
+        "{focused}"
+    );
+    let enter = KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    };
+    runtime.key(enter.clone());
+    runtime.key_up(enter);
+    runtime.frame(0.04);
+    let tree = runtime.accessibility_json();
+    assert!(runtime.state.status_permissions.expanded, "{tree}");
+    let supervised = node(&tree, "segment1").unwrap_or_else(|| panic!("{tree}"));
+    assert_eq!(supervised["role"], "radio-button");
+    assert!(
+        supervised["states"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|state| state == "selected" || state == "checked"),
+        "{supervised}"
+    );
+    assert!(
+        node(&tree, "permission-mode-info")
+            .unwrap()
+            .to_string()
+            .contains("About permission modes")
+    );
+    runtime.update(|_, tx| tx.focus("segment0", true));
+    runtime.frame(0.06);
+    let (_result, reply) = bounded(1);
+    runtime.update(|s, _| s.status_permissions.write = Some((Mode::Autonomous, reply)));
+    runtime.frame(0.08);
+    let pending = runtime.accessibility_json();
+    assert!(
+        node(&pending, "segment0").unwrap()["states"]
+            .to_string()
+            .contains("focused"),
+        "{pending}"
+    );
+}
+
 async fn request(http: &Http, method: &str) -> Request {
     let request = http.accept().await;
     assert!(request.header.starts_with(&format!(

@@ -1155,3 +1155,56 @@ fn native_thinking_survives_preferences_refresh() {
         );
     }
 }
+
+#[test]
+fn agent_menu_filters_by_description_and_commits_on_enter() {
+    use codenomad_client::prompt_catalogue::Named;
+
+    let (mut rt, _rx) = chat_runtime((960.0, 640.0));
+    let (handle, jobs_rx, _results_tx) = crate::agent::Handle::test_with_jobs();
+    let mut ui = crate::agent::Ui::new(handle);
+    ui.fixture_ready();
+    ui.current_agent = Some("build".into());
+    ui.agents = vec![
+        Named {
+            id: "build".into(),
+            name: "Build".into(),
+            description: "Default coding agent".into(),
+            primary: true,
+            model: None,
+        },
+        Named {
+            id: "plan".into(),
+            name: "Plan".into(),
+            description: "Read-only planning mode".into(),
+            primary: true,
+            model: None,
+        },
+    ];
+    rt.update(|s, _| s.agent = Some(ui));
+    rt.frame(0.02);
+
+    click(&mut rt, "composer-agent-selector");
+    assert!(rt.find("composer-agent-menu").is_some());
+    assert!(rt.find("agent-search").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Read-only planning mode"))
+    );
+
+    for ch in "planning".chars() {
+        press_key(&mut rt, Key::Text(ch.to_string()));
+    }
+    assert!(rt.find("agent-option-build").is_none());
+    assert!(rt.find("agent-option-plan").is_some());
+    press_key(&mut rt, Key::Enter);
+    assert!(rt.find("composer-agent-menu").is_none());
+    let mut chosen = None;
+    while let Ok(job) = jobs_rx.try_recv() {
+        if let crate::agent::Job::Act(crate::agent_api::Action::Agent(id), _) = job {
+            chosen = Some(id);
+        }
+    }
+    assert_eq!(chosen.as_deref(), Some("plan"));
+}
