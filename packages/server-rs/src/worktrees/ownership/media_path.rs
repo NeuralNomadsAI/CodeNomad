@@ -402,7 +402,7 @@ pub(crate) async fn media_directory_with_slot(
         let held = slot.clone();
         let Some(root_id) = tokio::task::spawn_blocking(move || {
             let _slot = held;
-            crate::files::directory_identity(&root_path).ok()
+            crate::fs_util::directory_identity(&root_path).ok()
         })
         .await
         .ok()
@@ -433,7 +433,7 @@ pub(crate) async fn media_directory_with_slot(
         let held = slot.clone();
         let Some(root_id) = tokio::task::spawn_blocking(move || {
             let _slot = held;
-            crate::files::directory_identity(&root_path).ok()
+            crate::fs_util::directory_identity(&root_path).ok()
         })
         .await
         .ok()

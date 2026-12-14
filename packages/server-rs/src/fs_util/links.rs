@@ -5,7 +5,7 @@
 //! refusals of `files::workspace_path`/`relative` (`..` past the root,
 //! absolute paths outside it, network and device spellings, reserved names,
 //! `.git` components) and a resolved target inside the project's own `.git`.
-use crate::{Error, error, files};
+use crate::{Error, error};
 use axum::http::StatusCode as Status;
 use std::{
     io::Read,
@@ -22,7 +22,7 @@ fn changed() -> Error {
 
 fn resolve_parent(parent: &Path, conditional: bool) -> Result<PathBuf, Error> {
     let real = dunce::canonicalize(parent)
-        .map_err(|err| if conditional && files::is_missing_or_not_dir(&err) { changed() } else { unavailable() })?;
+        .map_err(|err| if conditional && super::is_missing_or_not_dir(&err) { changed() } else { unavailable() })?;
     if !std::fs::metadata(&real).is_ok_and(|m| m.is_dir()) {
         return Err(if conditional { changed() } else { unavailable() });
     }
@@ -83,15 +83,15 @@ pub fn guard_resolved(base: &Path, real: &Path) -> Result<(), Error> {
             }
             if cfg!(windows) {
                 let inside = inside.to_str().ok_or_else(unavailable)?.replace('\\', "/");
-                return files::relative(&inside, true).map(|_| ());
+                return super::relative(&inside, true).map(|_| ());
             }
             for component in inside.components() {
                 match component {
                     std::path::Component::Normal(part) => {
                         let name = part.to_str().ok_or_else(unavailable)?;
-                        files::check_component(name)?;
+                        super::check_component(name)?;
                     }
-                    _ => return Err(files::invalid()),
+                    _ => return Err(super::invalid()),
                 }
             }
             Ok(())

@@ -23,7 +23,7 @@ use super::{
         AGENTS, MANIFEST, MODULE, MODULES, OPENCODE, Record, read, save, valid_files, valid_manifest, with_store_lock,
     },
 };
-use crate::{Shared, auth::Principal, files::paths};
+use crate::{Shared, auth::Principal, fs_util::paths};
 
 const REQUEST_LIMIT: usize = 4096;
 const MANIFEST_LIMIT: usize = 4096;

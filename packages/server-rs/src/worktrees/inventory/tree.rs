@@ -156,7 +156,7 @@ impl Tree {
             && self.identity.is_some()
             && self.layout.live()
             && self.link_live()
-            && crate::files::directory_identity(dir).ok() == self.identity
+            && crate::fs_util::directory_identity(dir).ok() == self.identity
     }
 
     pub(crate) fn live_for(&self, opened: &Path) -> bool {
@@ -216,7 +216,7 @@ impl Tree {
             && self.identity.is_some()
             && self.layout.live()
             && self.link_live()
-            && crate::files::directory_identity(&self.path).ok() == self.identity
+            && crate::fs_util::directory_identity(&self.path).ok() == self.identity
     }
 
     /// History search provenance (`query`/`ranked`): admits a sibling worktree whose projected
@@ -234,7 +234,7 @@ impl Tree {
                 && self.layout.live()
                 && target_layout.live()
                 && dunce::canonicalize(link_path).ok().as_ref() == Some(target)
-                && crate::files::directory_identity(target).ok().as_deref() == Some(target_id.as_str());
+                && crate::fs_util::directory_identity(target).ok().as_deref() == Some(target_id.as_str());
         }
         let project_missing = self.nested_missing
             || std::fs::symlink_metadata(&self.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
@@ -247,7 +247,7 @@ impl Tree {
             && if project_missing {
                 std::fs::symlink_metadata(&self.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             } else {
-                self.identity.is_some() && crate::files::directory_identity(&self.path).ok() == self.identity
+                self.identity.is_some() && crate::fs_util::directory_identity(&self.path).ok() == self.identity
             }
     }
 
@@ -446,7 +446,7 @@ mod tests {
             head: None,
             nested_missing: false,
             removable: slug != "root",
-            identity: Some(crate::files::directory_identity(&path).unwrap()),
+            identity: Some(crate::fs_util::directory_identity(&path).unwrap()),
             path,
             layout,
             projected_link: None,

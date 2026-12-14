@@ -1,6 +1,6 @@
 //! Workspace-scoped Git discard (`POST /api/workspaces/:id/worktrees/:slug/git-discard`).
 use super::{TWO_MIB, bad, conflict, head_exists, notify, repo_target, run, user_command};
-use crate::{Error, Shared, files};
+use crate::{Error, Shared, fs_util};
 use axum::{
     Json,
     extract::{Path as Route, State},
@@ -86,7 +86,7 @@ fn parse_head_tree_entries(bytes: &[u8], in_head: &mut HashSet<String>) -> Resul
 }
 
 fn verify_canonical_parent(canon_root: &Path, root: &Path, rel: &str) -> Result<(), Error> {
-    let full = crate::files::links::target(root, rel);
+    let full = crate::fs_util::links::target(root, rel);
     let parent = full.parent().ok_or_else(|| bad("Failed to discard untracked file"))?;
     let canon_parent = dunce::canonicalize(parent).map_err(|_| bad("Failed to discard untracked file"))?;
     let mut expected = canon_root.to_path_buf();
@@ -110,7 +110,7 @@ fn require_directory_parents(root: &Path, relative: &str) -> Result<(), Error> {
     for parent in target.ancestors().skip(1).take_while(|parent| *parent != root) {
         match std::fs::symlink_metadata(parent) {
             Ok(meta) if meta.is_dir() => {}
-            Err(err) if crate::files::is_missing_or_not_dir(&err) => {}
+            Err(err) if crate::fs_util::is_missing_or_not_dir(&err) => {}
             _ => return Err(conflict("Cannot discard: a parent path is not a directory")),
         }
     }
@@ -161,15 +161,15 @@ async fn discard_inner(
     let w_check = w.clone();
     let items = body.paths;
     let validated = tokio::task::spawn_blocking(move || -> Result<Vec<String>, Error> {
-        files::root(&w_check)?;
+        fs_util::root(&w_check)?;
         let mut seen = HashSet::with_capacity(items.len());
         let mut validated = Vec::with_capacity(items.len());
         for raw in items {
-            let p = files::git_relative(&raw)?;
+            let p = fs_util::git_relative(&raw)?;
             require_directory_parents(&w_check.path, &p)?;
-            crate::files::links::guard(&w_check.path, &p)?;
+            crate::fs_util::links::guard(&w_check.path, &p)?;
             if seen.insert(p.clone()) {
-                let target = crate::files::links::target(&w_check.path, &p);
+                let target = crate::fs_util::links::target(&w_check.path, &p);
                 if std::fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir())
                     || std::fs::metadata(&target).is_ok_and(|m| m.is_dir())
                 {
@@ -374,9 +374,9 @@ async fn discard_inner(
                 let canon_root =
                     dunce::canonicalize(&root_path).map_err(|_| bad("Failed to discard untracked file"))?;
                 for p in remove_untracked {
-                    crate::files::links::guard(&root_path, &p)?;
+                    crate::fs_util::links::guard(&root_path, &p)?;
                     verify_canonical_parent(&canon_root, &root_path, &p)?;
-                    let full = crate::files::links::target(&root_path, &p);
+                    let full = crate::fs_util::links::target(&root_path, &p);
                     if std::fs::metadata(&full).is_ok_and(|m| m.is_dir()) {
                         return Err(bad("Discarding requires individual files"));
                     }

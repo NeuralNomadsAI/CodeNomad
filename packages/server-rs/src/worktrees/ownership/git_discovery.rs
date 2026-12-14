@@ -38,7 +38,7 @@ pub fn resolve_directory(directory: &str) -> Option<PathBuf> {
         return None;
     }
     let raw = trimmed;
-    let style = crate::files::node_path::Style::host();
+    let style = crate::fs_util::node_path::Style::host();
     let absolute = if style.is_absolute(raw) {
         style.normalize(raw)
     } else {
@@ -66,7 +66,7 @@ pub fn resolve_directory(directory: &str) -> Option<PathBuf> {
 }
 /// `isPathWithinWorktree` (host paths).
 pub fn within(root: &Path, candidate: &Path) -> bool {
-    let style = crate::files::node_path::Style::host();
+    let style = crate::fs_util::node_path::Style::host();
     let relative = style.relative(&root.to_string_lossy(), &candidate.to_string_lossy());
     relative.is_empty()
         || relative != ".."

@@ -40,7 +40,7 @@ use super::{
 };
 use crate::{
     App, Workspace,
-    files::node_path::Style,
+    fs_util::node_path::Style,
     opencode::Endpoint,
     opencode_settings::{Scope, assert_current, fail, has_control_chars, native_get},
     subagent_depth::{Fail, document::Document, fs, resolve_targets, rules},
@@ -95,7 +95,7 @@ fn check_cancelled(cancel: Option<&CancellationToken>) -> Result<(), Fail> {
 /// Resolves an owned service directory without spawning `git rev-parse` for the unused checkout
 /// path when `directory` is already the canonical workspace root (`worktrees::ownership::resolve`).
 async fn resolve_owned_directory(app: &App, workspace: &Workspace, directory: &str) -> Option<String> {
-    if !crate::files::paths::under(&app.scope, Path::new(directory)) {
+    if !crate::fs_util::paths::under(&app.scope, Path::new(directory)) {
         return None;
     }
     let dir = directory.to_owned();

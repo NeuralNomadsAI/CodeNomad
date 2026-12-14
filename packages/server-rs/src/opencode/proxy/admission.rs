@@ -290,7 +290,7 @@ pub(super) async fn admit_location_and_session(
                         let _slot = held_slot;
                         crate::worktrees::ownership::resolve_media_path(&scope, &raw).and_then(
                             |(resolved, anchor)| {
-                                let identity = crate::files::directory_identity(&anchor).ok()?;
+                                let identity = crate::fs_util::directory_identity(&anchor).ok()?;
                                 Some((resolved, anchor, identity))
                             },
                         )

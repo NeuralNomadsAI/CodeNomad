@@ -270,8 +270,8 @@ pub(super) fn is_instruction_entry(route: &str, method: &Method) -> bool {
 
 pub(super) fn same_directory(scope: &std::path::Path, native: &str, supplied: &str) -> bool {
     native == supplied
-        || crate::files::paths::canonical(scope, native)
-            .zip(crate::files::paths::canonical(scope, supplied))
+        || crate::fs_util::paths::canonical(scope, native)
+            .zip(crate::fs_util::paths::canonical(scope, supplied))
             .is_some_and(|(a, b)| a == b)
 }
 
@@ -460,10 +460,10 @@ pub(super) fn directory_identity(
     let (resolved, anchor) = if message_list {
         crate::worktrees::ownership::resolve_media_path(scope, raw)?
     } else {
-        let path = crate::files::paths::canonical(scope, raw)?;
+        let path = crate::fs_util::paths::canonical(scope, raw)?;
         (path.clone(), path)
     };
-    let identity = crate::files::host_identity(&anchor).ok()?;
+    let identity = crate::fs_util::host_identity(&anchor).ok()?;
     Some((resolved, anchor, identity))
 }
 

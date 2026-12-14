@@ -253,7 +253,7 @@ impl Batch<'_> {
     /// `outsideHistory`: an absent direct child of a canonical folder outside the checkout,
     /// or an existing folder of another repository.
     async fn outside(&self, candidate: &str) -> Result<Option<String>, ()> {
-        if !crate::files::paths::local_absolute(candidate)
+        if !crate::fs_util::paths::local_absolute(candidate)
             || crate::bench::checked_fixture_path(Path::new(candidate)).is_err()
         {
             return Ok(None);
@@ -296,7 +296,7 @@ impl Batch<'_> {
         None
     }
     async fn classify(&self, candidate: &str, optional: bool) -> Candidate {
-        if !crate::files::paths::local_absolute(candidate)
+        if !crate::fs_util::paths::local_absolute(candidate)
             || crate::bench::checked_fixture_path(Path::new(candidate)).is_err()
         {
             return Candidate::Error(if optional { "unverified" } else { "not-owned" });

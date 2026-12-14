@@ -39,7 +39,7 @@ pub fn routes() -> axum::Router<Shared> {
         .route("/api/workspaces/{id}/git-init", post(init))
 }
 
-use crate::{Error, Shared, Workspace, error, files, shared::read_capped, worktrees};
+use crate::{Error, Shared, Workspace, error, fs_util, shared::read_capped, worktrees};
 use axum::{
     Json,
     extract::{Path as Route, State},
@@ -604,16 +604,17 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
     app.workspace(&id)?;
     let w_check = w.clone();
     let (validated, dir_candidates) = tokio::task::spawn_blocking(move || -> Result<_, Error> {
-        files::root(&w_check)?;
+        fs_util::root(&w_check)?;
         let mut seen = std::collections::HashSet::with_capacity(items.len());
         let mut validated = Vec::with_capacity(items.len());
         let mut dir_candidates = Vec::new();
         for p in items {
-            let p = files::git_relative(&p)?;
-            crate::files::links::guard(&w_check.path, &p)?;
+            let p = fs_util::git_relative(&p)?;
+            crate::fs_util::links::guard(&w_check.path, &p)?;
             if seen.insert(p.clone()) {
                 // Check directories against gitlinks and selected file/directory replacements.
-                if std::fs::symlink_metadata(crate::files::links::target(&w_check.path, &p)).is_ok_and(|m| m.is_dir()) {
+                if std::fs::symlink_metadata(crate::fs_util::links::target(&w_check.path, &p)).is_ok_and(|m| m.is_dir())
+                {
                     dir_candidates.push(p.clone());
                 }
                 validated.push(p);
@@ -795,8 +796,8 @@ pub async fn init(
     let requested = body.directory;
     let w_for_check = w.clone();
     let identity = tokio::task::spawn_blocking(move || {
-        files::directory(&w_for_check, Some(&requested)).map_err(|_| ())?;
-        files::host_identity(&w_for_check.path).map_err(|_| ())
+        fs_util::directory(&w_for_check, Some(&requested)).map_err(|_| ())?;
+        fs_util::host_identity(&w_for_check.path).map_err(|_| ())
     })
     .await
     .map_err(|_| mismatch())?
@@ -833,8 +834,8 @@ pub async fn init(
     let w_for_recheck = w.clone();
     let expected_identity = identity.clone();
     tokio::task::spawn_blocking(move || {
-        files::directory(&w_for_recheck, Some(&target)).map_err(|_| ())?;
-        if files::host_identity(&w_for_recheck.path).ok().as_ref() != Some(&expected_identity) {
+        fs_util::directory(&w_for_recheck, Some(&target)).map_err(|_| ())?;
+        if fs_util::host_identity(&w_for_recheck.path).ok().as_ref() != Some(&expected_identity) {
             return Err(());
         }
         Ok(())
@@ -1011,7 +1012,7 @@ mod tests {
             native,
             PathBuf::new(),
             None,
-            files::watch::Watches::new(tx),
+            crate::files::watch::Watches::new(tx),
         ));
         let id = Uuid::new_v4();
         app.inner.lock().unwrap().workspaces.push(Workspace {
@@ -1329,7 +1330,7 @@ mod tests {
                 native,
                 PathBuf::new(),
                 None,
-                files::watch::Watches::new(tx),
+                crate::files::watch::Watches::new(tx),
             ));
             let id = Uuid::new_v4();
             app.inner.lock().unwrap().workspaces.push(Workspace {
@@ -1457,7 +1458,7 @@ mod tests {
             native,
             PathBuf::new(),
             None,
-            files::watch::Watches::new(tx),
+            crate::files::watch::Watches::new(tx),
         ));
         let id = Uuid::new_v4();
         app.inner.lock().unwrap().workspaces.push(Workspace {

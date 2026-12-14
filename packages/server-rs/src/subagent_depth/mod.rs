@@ -8,7 +8,7 @@ mod jsonc_edit;
 mod jsonc_value;
 pub(crate) mod rules;
 
-use crate::files::node_path::Style;
+use crate::fs_util::node_path::Style;
 use crate::shared::fastify;
 use crate::{App, Error, Shared, Workspace, error};
 use axum::{

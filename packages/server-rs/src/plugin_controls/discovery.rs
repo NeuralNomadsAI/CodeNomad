@@ -12,7 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::bench::checked_fixture_path as confined;
-use crate::{extensions::artifact, files::node_path::Style};
+use crate::{extensions::artifact, fs_util::node_path::Style};
 
 pub(super) const DISCOVERY_MAX_CHILDREN: usize = 256;
 

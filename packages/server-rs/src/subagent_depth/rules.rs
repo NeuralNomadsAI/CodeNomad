@@ -1,6 +1,6 @@
 //! `native-experimental-settings.ts`, `experimental-layers.ts` and `subagent-nesting.ts`.
 
-use crate::files::node_path::Style;
+use crate::fs_util::node_path::Style;
 use crate::subagent_depth::document::{self as doc, DocError, Document, R};
 use crate::subagent_depth::jsonc::{J, Seg, Text, utf16};
 use serde_json::Value;

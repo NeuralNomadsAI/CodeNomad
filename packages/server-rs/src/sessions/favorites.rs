@@ -80,7 +80,7 @@ async fn belonging(app: &App, session: &Value, workspace: &Workspace) -> bool {
 }
 /// Matches TS `canonicalWorktreeIdentity(workspace.path)` hashed with SHA-256 hex.
 fn key_for_path(path: &FsPath) -> String {
-    let normalized = crate::files::node_path::Style::host().normalize(&path.to_string_lossy());
+    let normalized = crate::fs_util::node_path::Style::host().normalize(&path.to_string_lossy());
     let identity = if cfg!(windows) { normalized.to_lowercase() } else { normalized };
     format!("{:x}", Sha256::digest(identity.as_bytes()))
 }
@@ -104,7 +104,7 @@ fn state_yaml_stamp(state_path: &FsPath) -> Result<String, ()> {
         Err(_) => return Err(()),
     };
     let meta = if link.file_type().is_symlink() { std::fs::metadata(state_path).map_err(|_| ())? } else { link };
-    let identity = crate::files::host_identity(state_path).map_err(|_| ())?;
+    let identity = crate::fs_util::host_identity(state_path).map_err(|_| ())?;
     let modified =
         meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos());
     let created = meta.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos());

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Value, json};
 
 use crate::{
-    files::node_path::Style,
+    fs_util::node_path::Style,
     subagent_depth::{document::decode, jsonc},
 };
 

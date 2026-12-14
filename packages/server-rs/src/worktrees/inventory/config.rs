@@ -202,7 +202,7 @@ fn admit_local_path(path: &Path) -> bool {
     if text.starts_with("//") {
         return false;
     }
-    crate::files::paths::local_absolute(text)
+    crate::fs_util::paths::local_absolute(text)
 }
 
 fn is_rejected_raw_path(raw: &str) -> bool {

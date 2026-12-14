@@ -458,7 +458,7 @@ impl CheckoutWatcherRegistry {
                 if self.watch_in_state(&mut state, &key, &os_path, epoch).is_ok() {
                     if let Some(entry) = state.entries.get_mut(&key) {
                         entry.watched = true;
-                        entry.identity = crate::files::directory_identity(&os_path).ok();
+                        entry.identity = crate::fs_util::directory_identity(&os_path).ok();
                     }
                 } else {
                     // Existing subscribers were already tripped by the error; mark the path stale
@@ -471,7 +471,7 @@ impl CheckoutWatcherRegistry {
         let mut newly_added: Vec<WatchKey> = Vec::new();
         for (key, os_path) in &watch_paths {
             let is_stale = self.subscriptions.lock().unwrap().stale_paths.contains(key);
-            let current_identity = crate::files::directory_identity(os_path).ok();
+            let current_identity = crate::fs_util::directory_identity(os_path).ok();
             let needs_watch = match state.entries.get(key) {
                 None => true,
                 Some(entry) => {
@@ -538,7 +538,7 @@ impl CheckoutWatcherRegistry {
                 if let Some(entry) = state.entries.get_mut(key) {
                     entry.os_path = os_path.clone();
                     entry.watched = true;
-                    entry.identity = crate::files::directory_identity(os_path).ok();
+                    entry.identity = crate::fs_util::directory_identity(os_path).ok();
                 }
             }
         }
@@ -1005,7 +1005,7 @@ mod tests {
         let parent = crate::shared::test_dir("watch-silent-identity-parent");
         let dir = parent.join("checkout");
         std::fs::create_dir_all(&dir).unwrap();
-        let old_id = crate::files::directory_identity(&dir).unwrap();
+        let old_id = crate::fs_util::directory_identity(&dir).unwrap();
 
         let lease1 = registry.subscribe_blocking(vec![dir.clone()]).unwrap();
         // Matching in-memory identity succeeds on the syscall-free fast path.
@@ -1019,7 +1019,7 @@ mod tests {
         let moved_aside = parent.join("checkout-old");
         std::fs::rename(&dir, &moved_aside).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
-        let new_id = crate::files::directory_identity(&dir).unwrap();
+        let new_id = crate::fs_util::directory_identity(&dir).unwrap();
         assert_ne!(old_id, new_id, "recreated directory must have a fresh directory identity");
 
         // No Remove event was injected; `try_subscribe_fast` must still reject the stale entry

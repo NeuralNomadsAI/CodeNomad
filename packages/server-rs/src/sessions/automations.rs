@@ -21,8 +21,8 @@ use tokio::time::{Instant, timeout_at};
 use crate::{
     App, Shared, Workspace,
     auth::Principal,
-    error, files,
-    files::node_path::Style,
+    error, fs_util,
+    fs_util::node_path::Style,
     opencode::{self, Endpoint},
     worktrees::ownership,
 };
@@ -221,7 +221,7 @@ fn session_directory(session: &Value) -> Option<&str> {
     session["location"]["directory"]
         .as_str()
         .or_else(|| session["directory"].as_str())
-        .filter(|dir| files::paths::local_absolute(dir))
+        .filter(|dir| fs_util::paths::local_absolute(dir))
 }
 
 fn same_directory(left: &str, right: &str) -> bool {
@@ -243,7 +243,7 @@ fn same_directory_for(style: Style, left: &str, right: &str) -> bool {
 }
 
 async fn owned_location(app: &App, workspace: &Workspace, dir: &str) -> bool {
-    if !files::paths::local_absolute(dir) {
+    if !fs_util::paths::local_absolute(dir) {
         return false;
     }
     ownership::resolve(app, workspace, dir).await.is_some()

@@ -2,7 +2,7 @@ use super::{Target, current, directory, mode, mode_locked, session_lock};
 use crate::{
     App, Error, Shared, Workspace,
     auth::Principal,
-    error, files,
+    error, fs_util,
     opencode::{self, proof_read::ProofReadBudget},
     worktrees::{fence, ownership},
 };
@@ -96,7 +96,7 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
             .map_err(|_| super::unavailable())?
             .ok_or_else(foreign)?;
         for path in [owned.directory.into(), owned.checkout.clone()] {
-            let identity = files::host_identity(&path).map_err(|_| foreign())?;
+            let identity = fs_util::host_identity(&path).map_err(|_| foreign())?;
             paths.push((path, identity));
         }
         checkouts.push(fence::identity(&owned.checkout));
@@ -152,7 +152,7 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
                     && p_task.live().is_ok()
                     && current(&app_task, &endpoint_task)
                     && workspace_current(&app_task, &workspace)
-                    && paths.iter().all(|(path, identity)| files::host_identity(path).as_ref().ok() == Some(identity))
+                    && paths.iter().all(|(path, identity)| fs_util::host_identity(path).as_ref().ok() == Some(identity))
             };
             let target = Target {
                 app: &app_task,
@@ -184,7 +184,7 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
                 && p.live().is_ok()
                 && current(app, &endpoint)
                 && workspace_current(app, &workspace)
-                && paths.iter().all(|(path, identity)| files::host_identity(path).as_ref().ok() == Some(identity))
+                && paths.iter().all(|(path, identity)| fs_util::host_identity(path).as_ref().ok() == Some(identity))
         };
         let target = Target {
             app,
@@ -200,7 +200,7 @@ async fn run(app: &Shared, wid: &str, id: &str, p: &Principal, request: Request)
 }
 
 async fn owned_location(app: &App, workspace: &Workspace, dir: &str) -> Option<ownership::Owned> {
-    if !files::paths::local_absolute(dir) {
+    if !fs_util::paths::local_absolute(dir) {
         return None;
     }
     ownership::resolve(app, workspace, dir).await
