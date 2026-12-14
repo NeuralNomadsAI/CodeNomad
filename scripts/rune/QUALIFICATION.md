@@ -89,18 +89,6 @@ node packages/rune-app/fixtures/tool-progress-sse.mjs "$env:CARGO_TARGET_DIR/deb
 
 `pending-live-fixture.mjs --opencode <exécutable-absolu>` utilise un OpenCode privé, le serveur Rust et Rune sans fenêtre. Il vérifie trois décisions d’autorisation dans le fil et deux règlements de Forms dans le dock, et écrit ses preuves dans son profil jetable `scripts/perf/run/trial-rune-live-*`.
 
-## Comparaison de captures
-
-`qualify-pixels.mjs` compare deux vraies captures fournies par leur fixture. Son seuil est un argument obligatoire, choisi lors de la qualification du composant. Le rapport décrit la proportion de pixels RGBA différents ; les dimensions doivent correspondre. Exemple de commande à compléter avec le seuil revu du composant :
-
-```text
-node scripts/rune/qualify-pixels.mjs --component <identité> --theme light --solid <capture-Solid.png> --rune <capture-Rune.png> --max-diff-ratio <seuil-revu> --report <rapport.json>
-```
-
-La matrice CI doit être exécutée sur ses trois runners pour qualifier les dépendances natives, le GPU offscreen et les différences de rendu propres aux plateformes. Les arbres et images produits servent de preuves à cette qualification.
-
-La galerie `workspace-tree-row` produit vingt scènes natives clair/sombre, LTR/RTL sur chaque OS. Les actions fournies par la galerie et l'image figée d'activité gardent ce périmètre ; l'arbre complet, les autres dimensions, les animations et le miroir DOM demandent leurs qualifications.
-
 ## Latence face à la TUI
 
 Le banc `scripts/perf/bench.mjs` définit le protocole : marqueurs `MARKER` de `scripts/perf/lib.mjs`, dates de réception et d'affichage, touches pendant les flux concurrents, contrôle des marqueurs attendus et mesures de p95. `perf-check.mjs` exige trois tours distincts aux niveaux 8 et 32 ; `budget-report.mjs` rapporte les ratios CodeNomad/TUI avec le plancher commun de 50 ms et les budgets existants.

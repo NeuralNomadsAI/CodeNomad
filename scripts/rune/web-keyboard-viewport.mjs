@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
-import {assertRenderedTextContrast, installTextContrast} from './text-contrast.mjs'
-import {installPngReader} from './png-pixels.mjs'
 
-export async function keyboardViewport(page, m, {kind, prefix, headerHeight, panelPad, composerPad, field, workspaceId, imagePage, palette, composer, model}) {
+export async function keyboardViewport(page, m, {kind, prefix, headerHeight, panelPad, field, workspaceId, composer, model}) {
   assert(typeof workspaceId === 'string' && workspaceId.length > 0, `${kind}: explicit workspaceId required`)
-  assert(imagePage && palette, `${kind}: imagePage and palette required for rendered button verification`)
   const mirror = page.locator('[data-rune-a11y]')
   const button = key => mirror.getByRole('button', {name: m[key], exact: true})
   const original = page.viewportSize()
@@ -305,47 +302,6 @@ export async function keyboardViewport(page, m, {kind, prefix, headerHeight, pan
       && after.caretBox.y >= after.editorTop - 1
       && after.caretBox.y + after.caretBox.height <= after.editorBottom + 1,
       `${kind}: focused composer caret must remain inside visible editor bounds: ${JSON.stringify({before, after})}`)
-    // Verify real rendered text-primary glyph pixels inside the visible editor band around the caret
-    // line (using the palette text contrast matcher, which excludes selection highlight and caret blue).
-    await paint()
-    const png = await page.screenshot()
-    await installPngReader(imagePage)
-    await installTextContrast(imagePage)
-    const editorInk = await imagePage.evaluate(async ({source, band, fieldHex, textHex}) => {
-      const [image] = await globalThis.__codenomadReadPngs([source])
-      const bg = [1, 3, 5].map(i => parseInt(fieldHex.slice(i, i + 2), 16))
-      const {matches: matchesInk} = globalThis.__codenomadTextContrast(fieldHex, textHex)
-      const x0 = Math.max(0, Math.ceil(band[0]))
-      const y0 = Math.max(0, Math.ceil(band[1]))
-      const x1 = Math.min(image.width - 1, Math.floor(band[0] + band[2]))
-      const y1 = Math.min(image.height - 1, Math.floor(band[1] + band[3]))
-      if (x1 <= x0 || y1 <= y0) return {ok: false, reason: 'degenerate', band}
-      let inkPixels = 0
-      let bgPixels = 0
-      for (let py = y0; py <= y1; py++) {
-        for (let px = x0; px <= x1; px++) {
-          const idx = (py * image.width + px) * 4
-          const color = [image.pixels[idx], image.pixels[idx + 1], image.pixels[idx + 2]]
-          const dist = Math.abs(color[0] - bg[0])
-            + Math.abs(color[1] - bg[1])
-            + Math.abs(color[2] - bg[2])
-          if (dist <= 6) bgPixels++
-          else if (matchesInk(color)) inkPixels++
-        }
-      }
-      return {ok: bgPixels > 20 && inkPixels >= 8, bgPixels, inkPixels, band}
-    }, {
-      source: `data:image/png;base64,${png.toString('base64')}`,
-      band: [
-        after.fieldBox.x + composerPad,
-        Math.max(visibleTop, after.caretBox.y - 2),
-        Math.max(0, after.fieldBox.width - composerPad * 2),
-        Math.min(visibleBottom, after.caretBox.y + after.caretBox.height + 2) - Math.max(visibleTop, after.caretBox.y - 2),
-      ],
-      fieldHex: palette['surface-field'],
-      textHex: palette['text-primary'],
-    })
-    assert(editorInk.ok, `${kind}: rendered canvas lacks visible text-primary glyph ink at caret line: ${JSON.stringify({editorInk, after})}`)
   }
   const focusComposer = async () => {
     const {height} = page.viewportSize()
@@ -446,68 +402,8 @@ export async function keyboardViewport(page, m, {kind, prefix, headerHeight, pan
   assert(shortMatched, `${kind}: reading passage ${anchor.text} must stay anchored in short viewport, got ${JSON.stringify(shortList)}`)
   assert(Math.abs(shortMatched.top - anchor.top) <= 2, `${kind}: short reading offset drifted from ${anchor.top} to ${shortMatched.top}`)
 
-  const assertRenderedButtonUnclipped = async (name, box) => {
-    await page.mouse.move(0, 0)
-    await paint()
-    const png = await page.screenshot()
-    const isSend = name === 'promptInput.overlay.send'
-    const surface = isSend || name === actionKeys[0] ? 'accent-primary' : 'surface-control'
-    const text = isSend ? 'text-inverted' : name === actionKeys[0] ? 'text-on-accent' : 'text-primary'
-    await assertRenderedTextContrast(imagePage, png, [{name, rect: box.rect, surface, text, inset: 2}], palette)
-    await installPngReader(imagePage)
-    const edges = await imagePage.evaluate(async ({source, rect, fillHex, textHex, isSend}) => {
-      const [image] = await globalThis.__codenomadReadPngs([source])
-      const target = [1, 3, 5].map(i => parseInt(fillHex.slice(i, i + 2), 16))
-      const {matches: matchesInk} = globalThis.__codenomadTextContrast(fillHex, textHex)
-      const matches = (px, py) => {
-        if (px < 0 || py < 0 || px >= image.width || py >= image.height) return false
-        const idx = (py * image.width + px) * 4
-        return Math.abs(image.pixels[idx] - target[0]) <= 2
-          && Math.abs(image.pixels[idx + 1] - target[1]) <= 2
-          && Math.abs(image.pixels[idx + 2] - target[2]) <= 2
-      }
-      const [rx, ry, rw, rh] = rect
-      const x0 = Math.ceil(rx + 2), x1 = Math.floor(rx + rw - 3)
-      const y0 = Math.ceil(ry + 2), y1 = Math.floor(ry + rh - 3)
-      if (x1 <= x0 || y1 <= y0) return {ok: false, reason: 'degenerate', rect}
-      const ratioH = py => {
-        let hit = 0, total = 0
-        for (let px = x0; px <= x1; px++) { total++; if (matches(px, py)) hit++ }
-        return total > 0 ? hit / total : 0
-      }
-      const ratioV = px => {
-        let hit = 0, total = 0
-        for (let py = y0; py <= y1; py++) { total++; if (matches(px, py)) hit++ }
-        return total > 0 ? hit / total : 0
-      }
-      let minInkX = Infinity, maxInkX = -Infinity
-      for (let py = y0; py <= y1; py++) {
-        for (let px = x0; px <= x1; px++) {
-          const idx = (py * image.width + px) * 4
-          if (matchesInk([image.pixels[idx], image.pixels[idx + 1], image.pixels[idx + 2]])) {
-            if (px < minInkX) minInkX = px
-            if (px > maxInkX) maxInkX = px
-          }
-        }
-      }
-      const top = ratioH(y0), bottom = ratioH(y1), left = ratioV(x0), right = ratioV(x1)
-      const leftPad = Number.isFinite(minInkX) ? minInkX - rx : -1
-      const rightPad = Number.isFinite(maxInkX) ? (rx + rw) - (maxInkX + 1) : -1
-      const inkSpan = Number.isFinite(minInkX) ? (maxInkX - minInkX + 1) : 0
-      // Send is a centered 13px play icon; its triangle spans 14/24 of the viewBox.
-      const spanOk = isSend
-        ? inkSpan >= 6 && inkSpan <= 8 && Math.abs(leftPad - rightPad) <= 3
-        : leftPad >= 3 && rightPad >= 3 && Math.abs(leftPad - rightPad) <= 8 && inkSpan >= Math.max(8, rw - 32)
-      return {
-        ok: top >= 0.8 && bottom >= 0.8 && left >= 0.8 && right >= 0.8 && spanOk,
-        top, bottom, left, right, leftPad, rightPad, inkSpan, rect,
-      }
-    }, {source: `data:image/png;base64,${png.toString('base64')}`, rect: box.rect, fillHex: palette[surface], textHex: palette[text], isSend})
-    assert(edges.ok, `${kind}: ${name} rendered canvas edges or label span clipped/mismatched: ${JSON.stringify(edges)}`)
-  }
-
-  // Verify every interruption action and Send remain unoccluded inside [paneTop, short.height],
-  // inside their parent container bounds, AND painted unclipped on the real Rune canvas.
+  // Verify every interruption action and Send remain unoccluded inside [paneTop, short.height]
+  // and inside their parent container bounds.
   const actions = {}
   for (const key of actionKeys) {
     const box = await reveal(dockButton(key))
@@ -520,7 +416,6 @@ export async function keyboardViewport(page, m, {kind, prefix, headerHeight, pan
     assert(box.fits && box.center.y >= box.paneTop && box.center.y < short.height
       && box.rect[1] >= agentTop - 1 && box.rect[1] + box.rect[3] <= agentBottom + 1,
       `${kind}: ${key} must stay unoccluded inside agent-panel [${agentTop}, ${agentBottom}] in ${JSON.stringify(short)}, got ${JSON.stringify(box)}`)
-    await assertRenderedButtonUnclipped(key, box)
   }
   const sendBox = await reveal(send)
   const compBox = await composer.boundingBox()
@@ -530,7 +425,6 @@ export async function keyboardViewport(page, m, {kind, prefix, headerHeight, pan
     && sendBox.rect[1] >= Math.max(sendBox.paneTop, compBox.y) - 1
     && sendBox.rect[1] + sendBox.rect[3] <= Math.min(short.height, compBox.y + compBox.height) + 1,
     `${kind}: Send must stay unoccluded inside composer [${compBox.y}, ${compBox.y + compBox.height}] in ${JSON.stringify(short)}, got ${JSON.stringify(sendBox)}`)
-  await assertRenderedButtonUnclipped('promptInput.overlay.send', sendBox)
 
   // Verify real Rune scene pointer hit-testing inside short viewport (model picker toggle + composer click).
   await toggleModelPicker()

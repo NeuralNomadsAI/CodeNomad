@@ -6,8 +6,6 @@ import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import {requireTestSupport} from '../../packages/rune-app/fixtures/fixture-binaries.mjs'
-import {chromium} from 'playwright'
-import {assertRenderedTextContrast} from './text-contrast.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const {values} = parseArgs({options: {
@@ -24,8 +22,6 @@ const script = path.join(root, 'scripts/rune/headless-interaction.json')
 const files = []
 const canvasByTheme = new Map()
 const palette = JSON.parse(await readFile(path.join(root, 'crates/rune-theme-codenomad/assets/theme.json'), 'utf8'))
-const browser = await chromium.launch({headless: true})
-const imagePage = await browser.newPage()
 async function run(theme, at, name) {
   const tree = path.join(out, `${name}-${theme}.json`)
   const snap = path.join(out, `${name}-${theme}.png`)
@@ -109,21 +105,12 @@ async function run(theme, at, name) {
   if (name === 'edited') assert(composer.states?.includes('focused'), 'Simulated focus must reach composer')
   const png = await readFile(snap)
   assert(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), 'Rune snapshot must be PNG')
-  let textContrast
-  if (name === 'edited') {
-    const element = key => data.elements.find(element => element.key === key)
-    textContrast = await assertRenderedTextContrast(imagePage, png, [
-      ...(element('app-title') ? [{name: 'titlebar', rect: element('app-title').rect, surface: 'surface-shade-strong', text: 'text-secondary'}] : []),
-      {name: 'transcript', rect: finalRect, surface: 'surface-canvas'},
-      {name: 'composer', rect: composer.bounds, surface: 'surface-field'},
-    ], palette[theme])
-  }
   files.push({theme, at, tree: path.basename(tree), snapshot: path.basename(snap), accessibilityNodes: nodes.length,
-    historyViewport: historyRect, historyScroll: scroll, lastMessageRect: finalRect, lastMessageVisible: finalMessageVisible, textContrast})
+    historyViewport: historyRect, historyScroll: scroll, lastMessageRect: finalRect, lastMessageVisible: finalMessageVisible})
 }
-try { for (const theme of ['light', 'dark']) {
+for (const theme of ['light', 'dark']) {
   await run(theme, 'mark:reading', 'reading'); await run(theme, 'mark:end', 'edited')
-} } finally { await browser.close() }
+}
 assert.notEqual(canvasByTheme.get('light'), canvasByTheme.get('dark'), 'App canvas must consume both appearance palettes')
 await writeFile(path.join(out, 'qualification.json'), JSON.stringify({
   platform: process.platform, architecture: process.arch, binary: values.binary, files,

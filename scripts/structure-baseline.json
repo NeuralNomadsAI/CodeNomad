@@ -305,7 +305,7 @@
     "scripts/native-fixture-http.mjs": 974,
     "scripts/native-fixture-process.mjs": 1140,
     "scripts/rune/package-windows-installer.mjs": 861,
-    "scripts/rune/web-smoke.mjs": 1096
+    "scripts/rune/web-smoke.mjs": 1075
   },
   "cycles": {
     "packages/rune-app/src": [

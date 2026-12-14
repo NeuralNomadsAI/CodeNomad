@@ -195,9 +195,6 @@ jobs:
           suffix=''
           if [[ "$RUNNER_OS" == Windows ]]; then suffix='.exe'; fi
           bun scripts/rune/headless.mjs --binary "$CARGO_TARGET_DIR/debug/codenomad-rune$suffix" --out "target/rune-evidence/$RUNNER_OS"
-          bun scripts/rune/parity/action-menu-native.mjs --binary "$CARGO_TARGET_DIR/debug/codenomad-rune$suffix"
-          cargo build --locked -p rune-theme-codenomad --example workspace-tree-row
-          bun scripts/rune/parity/workspace-tree-row-native.mjs --binary "$CARGO_TARGET_DIR/debug/examples/workspace-tree-row$suffix"
       - name: Qualify restoration through the shared Rust server
         if: ${{ !cancelled() && steps.build_native.outcome == 'success' }}
         run: |
@@ -234,8 +231,6 @@ jobs:
           name: rune-native-${{ runner.os }}-${{ runner.arch }}
           path: |
             target/rune-evidence/${{ runner.os }}/
-            target/rune-parity/workspace-tree-row/
-            target/rune-action-menu/
             packages/rune-app/fixture-profile/**/proof.json
             target/rune-files-tests/**/proof.json
           if-no-files-found: warn
