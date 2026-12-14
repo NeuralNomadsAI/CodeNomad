@@ -1,7 +1,9 @@
 use super::parse::parse_patch;
 use super::preferences::Preferences;
-use crate::components::diff::{DiffMode, DiffState};
-use rune_theme_codenomad::layout::DrawnRect;
+use rune_theme_codenomad::{
+    git_diff::{DiffMode, DiffState},
+    layout::DrawnRect,
+};
 use std::{
     collections::VecDeque,
     rc::{Rc, Weak},

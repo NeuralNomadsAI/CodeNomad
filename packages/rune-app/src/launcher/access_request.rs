@@ -1,5 +1,5 @@
 use super::{Launcher, Reply, State, TextEdit, Tx};
-use crate::{components::button_tx, screen, strings::t};
+use crate::{screen, strings::t};
 use codenomad_client::{Receiver, Sender, bounded, device_approval};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
@@ -296,12 +296,12 @@ pub(super) fn view(s: &State, l: &Launcher, busy: bool) -> Option<El> {
     let scope = &s.input_scope;
     if l.access_request.incoming.is_none() {
         return available(l).then(|| {
-            button_tx(
-                "request-device-access",
+            layout::button_tx(
                 t("remoteControl.approval.request"),
                 busy,
                 screen::action_tx(scope, request),
             )
+            .key("request-device-access")
         });
     }
     Some(
@@ -313,12 +313,12 @@ pub(super) fn view(s: &State, l: &Launcher, busy: bool) -> Option<El> {
                 }
             }))
             .children(l.access_request.cancellable().then(|| {
-                button_tx(
-                    "cancel-device-access",
+                layout::button_tx(
                     t("alertDialog.actions.cancel"),
                     false,
                     screen::action_tx(scope, cancel),
                 )
+                .key("cancel-device-access")
             })),
     )
 }

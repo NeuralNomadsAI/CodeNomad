@@ -7,7 +7,6 @@ use chat::connection::retry_connection;
 #[cfg(any(test, target_arch = "wasm32"))]
 use chat::events::poll_chat;
 pub(crate) use chat::{actions as transcript_state, transcript, transport};
-mod components;
 mod composer;
 mod files;
 #[cfg(any(test, feature = "test-support"))]

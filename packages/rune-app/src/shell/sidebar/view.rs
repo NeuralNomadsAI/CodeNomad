@@ -6,7 +6,6 @@ use super::{
 };
 use crate::{
     State,
-    components::button_tx,
     launcher::{self, search::Search},
     screen::{self, Editor},
     shell::session_actions::{self, ArchiveFilter, SessionSort},
@@ -259,30 +258,32 @@ pub fn view(
         let footer = layout::action_row()
             .pad(Space::Sm)
             .key("sessions-footer")
-            .child(button_tx(
-                "refresh-sessions",
-                t(if show_retry {
-                    "sessionList.loadError.retry"
-                } else {
-                    "missionsPanel.pages.more"
-                }),
-                !workspace::input_ready(s) || search_pending,
-                screen::action_tx(scope, move |s, tx| {
-                    if let Some(l) = s.screen.launcher_mut()
-                        && (!catalogue_retry && (search_failed || can_continue_search))
-                    {
-                        if can_continue_search {
-                            l.search_results.advance();
-                        } else {
-                            l.search_results.invalidate();
-                        }
-                        (s.wake)();
-                        tx.instant();
+            .child(
+                layout::button_tx(
+                    t(if show_retry {
+                        "sessionList.loadError.retry"
                     } else {
-                        launcher::list(s, false);
-                    }
-                }),
-            ));
+                        "missionsPanel.pages.more"
+                    }),
+                    !workspace::input_ready(s) || search_pending,
+                    screen::action_tx(scope, move |s, tx| {
+                        if let Some(l) = s.screen.launcher_mut()
+                            && (!catalogue_retry && (search_failed || can_continue_search))
+                        {
+                            if can_continue_search {
+                                l.search_results.advance();
+                            } else {
+                                l.search_results.invalidate();
+                            }
+                            (s.wake)();
+                            tx.instant();
+                        } else {
+                            launcher::list(s, false);
+                        }
+                    }),
+                )
+                .key("refresh-sessions"),
+            );
         items = items.child(footer);
     }
     let mut pane = col()
@@ -310,12 +311,14 @@ pub fn view(
                         .build(&field_kit(layout::dark()))
                         .key("session-title"),
                 )
-                .child(button_tx(
-                    "create-session",
-                    t("rune.create"),
-                    disabled || l.creation_uncertain || l.title.text.trim().is_empty(),
-                    screen::action_tx(scope, launcher::create),
-                )),
+                .child(
+                    layout::button_tx(
+                        t("rune.create"),
+                        disabled || l.creation_uncertain || l.title.text.trim().is_empty(),
+                        screen::action_tx(scope, launcher::create),
+                    )
+                    .key("create-session"),
+                ),
         );
     }
     let open_menu_overlay = l

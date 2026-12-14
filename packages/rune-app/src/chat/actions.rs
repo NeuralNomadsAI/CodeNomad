@@ -566,7 +566,7 @@ impl Display {
     pub(super) fn sync_diff_modes(
         &mut self,
         epoch: u64,
-        mode: impl Fn(bool) -> crate::components::diff::DiffMode,
+        mode: impl Fn(bool) -> rune_theme_codenomad::git_diff::DiffMode,
     ) {
         let (current, cards) = &self.active.compact_diffs;
         self.diffs

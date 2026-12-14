@@ -1,6 +1,6 @@
-use crate::components::diff;
+use rune_theme_codenomad::git_diff;
 
-pub(super) fn parse_patch(patch: &str, path: &str) -> Vec<diff::FileDiff> {
+pub(super) fn parse_patch(patch: &str, path: &str) -> Vec<git_diff::FileDiff> {
     let mut patch = patch.trim_start();
     if let Some((fence, body)) = patch.split_once('\n')
         && fence.starts_with("```")
@@ -58,11 +58,11 @@ pub(super) fn parse_patch(patch: &str, path: &str) -> Vec<diff::FileDiff> {
     }
 }
 
-fn parse_complete(patch: &str) -> Vec<diff::FileDiff> {
+fn parse_complete(patch: &str) -> Vec<git_diff::FileDiff> {
     let Some(expected) = check_patch(patch) else {
         return vec![];
     };
-    let files = diff::parse(patch);
+    let files = git_diff::parse(patch);
     if files.iter().map(|file| file.hunks.len()).sum::<usize>() == expected {
         files
     } else {

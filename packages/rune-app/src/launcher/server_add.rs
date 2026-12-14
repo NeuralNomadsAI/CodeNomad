@@ -643,16 +643,15 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
             && secret_entry_allowed(l)
             && codenomad_client::device_approval::https_origin(&state.input.text).is_some())
         .then(|| {
-            crate::components::button_tx(
-                "browse-request-device-access",
+            layout::button_tx(
                 t("remoteControl.approval.request"),
                 field_disabled,
                 screen::action_tx(&scope, request_access),
             )
+            .key("browse-request-device-access")
         });
         let cancel = state.access_request.cancellable().then(|| {
-            crate::components::button_tx(
-                "browse-cancel-device-access",
+            layout::button_tx(
                 t("alertDialog.actions.cancel"),
                 false,
                 screen::action_tx(&scope, |s, _| {
@@ -664,6 +663,7 @@ pub(crate) fn view(s: &State, disabled: bool, stacked_browse_height: Option<f32>
                     }
                 }),
             )
+            .key("browse-cancel-device-access")
         });
         rune::col()
             .full_width()

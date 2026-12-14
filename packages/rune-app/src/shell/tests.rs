@@ -440,16 +440,11 @@ fn keyboard_focus_wraps_at_the_visible_floating_drawer_edges() {
 #[test]
 fn tab_after_a_background_click_returns_to_the_floating_drawer() {
     fn render(s: &State, cx: &mut Cx<State>) -> El {
-        use rune_theme_codenomad::layout::Layout;
+        use rune_theme_codenomad::layout::{self, Layout};
         rune::col()
             .full_width()
             .full_height()
-            .child(crate::components::button(
-                "outside",
-                "Outside",
-                false,
-                |_| {},
-            ))
+            .child(layout::button("Outside", false, |_: &mut State| {}).key("outside"))
             .child(english(s, cx).remaining())
     }
     let mut state = init();

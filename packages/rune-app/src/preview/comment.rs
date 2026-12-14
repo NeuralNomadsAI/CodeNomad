@@ -1,5 +1,5 @@
 use super::{ViewKind, active_session_id, bridge::Element, conflict_for_active, is_occluded};
-use crate::{State as App, components::button_tx, screen, strings::t};
+use crate::{State as App, screen, strings::t};
 use rune::{El, Key, Mods, Tx, edit::TextEdit};
 use rune_theme_codenomad::{
     Space, field_kit,
@@ -250,12 +250,12 @@ pub(crate) fn overlay(s: &App, layer: &mut Vec<El>) {
         .child(target_summary)
         .child(input)
         .child(rune_theme_codenomad::button::confirm_footer(
-            button_tx(
-                "preview-comment-cancel",
+            layout::button_tx(
                 t("sessionPreview.comment.cancel"),
                 false,
                 screen::action_tx(&scope, cancel),
-            ),
+            )
+            .key("preview-comment-cancel"),
             layout::primary_button_tx(
                 t("sessionPreview.comment.add"),
                 s.preview.comment.draft.text.trim().is_empty()

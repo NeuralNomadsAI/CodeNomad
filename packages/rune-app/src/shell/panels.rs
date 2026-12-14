@@ -5,7 +5,7 @@ use super::{connection, panel_keys, right_panel, sidebar};
 use crate::{State, strings};
 use rune::{El, Tx, text};
 use rune_theme_codenomad::{
-    layout::Layout,
+    layout::{self, Layout},
     shell::{
         self, CENTER_MIN, PANEL_DEFAULT, PANEL_MIN,
         icons::{LEFT, RIGHT},
@@ -1118,12 +1118,12 @@ fn connection_retry(s: &State) -> Option<El> {
     #[cfg(target_arch = "wasm32")]
     let failed = failed || s.phase == crate::Phase::RestoreFailed;
     failed.then(|| {
-        crate::components::button_tx(
-            "connection-retry",
+        layout::button_tx(
             strings::t("sessionList.loadError.retry"),
             false,
             crate::screen::action_tx(&s.input_scope, crate::retry_connection),
         )
+        .key("connection-retry")
     })
 }
 

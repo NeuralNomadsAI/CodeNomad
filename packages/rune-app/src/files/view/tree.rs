@@ -1,4 +1,4 @@
-use crate::{State, components::button_tx, screen, strings::t};
+use crate::{State, screen, strings::t};
 use rune::El;
 use rune_theme_codenomad::{
     Space, document_reader as theme, git_panel,
@@ -169,12 +169,12 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
         }));
         let press = retry.clone();
         status.push(git_panel::note(message, "alert"));
-        let control = button_tx(
-            &format!("file-retry-{path}"),
+        let control = layout::button_tx(
             t("instanceShell.rightPanel.actions.refresh"),
             ui.stopped,
             move |s, tx| press(s, tx),
-        );
+        )
+        .key(format!("file-retry-{path}"));
         let control = if ui.stopped {
             control
         } else {

@@ -138,7 +138,7 @@ fn each_behavior_command_saves_its_preference_and_preserves_independent_choices(
                 break;
             }
             if command.starts_with("diff-view-") {
-                use crate::components::diff::DiffMode;
+                use rune_theme_codenomad::git_diff::DiffMode;
                 let mode = if command == "diff-view-split" {
                     DiffMode::Split
                 } else {

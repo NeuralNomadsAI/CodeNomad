@@ -1,12 +1,13 @@
 use crate::{
     State,
     agent_api::FormOwner,
-    components::{button, button_tx},
     strings::{locale, t},
 };
 use rune::{Cx, El, Key, KeyEvent, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, form_controls, git_panel, interruption, layout::Layout, shell,
+    Space, TextRole, catalogue, form_controls, git_panel, interruption,
+    layout::{self, Layout},
+    shell,
 };
 use std::rc::Rc;
 
@@ -347,16 +348,18 @@ pub fn view(
                 "agent-error",
                 t("rune.control_error"),
             ))
-            .child(button(
-                "controls-refresh",
-                t("rune.refresh_controls"),
-                a.busy,
-                crate::screen::action(&scope, |s: &mut State| {
-                    if let Some(a) = s.agent.as_mut() {
-                        a.refresh_controls()
-                    }
-                }),
-            ))
+            .child(
+                layout::button(
+                    t("rune.refresh_controls"),
+                    a.busy,
+                    crate::screen::action(&scope, |s: &mut State| {
+                        if let Some(a) = s.agent.as_mut() {
+                            a.refresh_controls()
+                        }
+                    }),
+                )
+                .key("controls-refresh"),
+            )
     });
     if !pending {
         if let Some(row) = error_row {
@@ -651,32 +654,36 @@ pub fn view(
                 ));
                 let deny_id = p.id.clone();
                 let once_id = p.id.clone();
-                let mut buttons = vec![button_tx(
-                    "reject",
-                    t("permissionApproval.actions.deny"),
-                    !a.can_reply_permission(p, "reject"),
-                    crate::screen::action_tx(&scope, move |s: &mut State, tx| {
-                        if let Some(a) = s.agent.as_mut()
-                            && a.reply_permission(deny_id.clone(), "reject")
-                        {
-                            tx.focus("pending-toggle", tx.focus_visible());
-                        }
-                    }),
-                )];
-                if p.can_save {
-                    let always_id = p.id.clone();
-                    buttons.push(button_tx(
-                        "allow_always",
-                        t("permissionApproval.actions.alwaysAllow"),
-                        !a.can_reply_permission(p, "always"),
+                let mut buttons = vec![
+                    layout::button_tx(
+                        t("permissionApproval.actions.deny"),
+                        !a.can_reply_permission(p, "reject"),
                         crate::screen::action_tx(&scope, move |s: &mut State, tx| {
                             if let Some(a) = s.agent.as_mut()
-                                && a.reply_permission(always_id.clone(), "always")
+                                && a.reply_permission(deny_id.clone(), "reject")
                             {
                                 tx.focus("pending-toggle", tx.focus_visible());
                             }
                         }),
-                    ));
+                    )
+                    .key("reject"),
+                ];
+                if p.can_save {
+                    let always_id = p.id.clone();
+                    buttons.push(
+                        layout::button_tx(
+                            t("permissionApproval.actions.alwaysAllow"),
+                            !a.can_reply_permission(p, "always"),
+                            crate::screen::action_tx(&scope, move |s: &mut State, tx| {
+                                if let Some(a) = s.agent.as_mut()
+                                    && a.reply_permission(always_id.clone(), "always")
+                                {
+                                    tx.focus("pending-toggle", tx.focus_visible());
+                                }
+                            }),
+                        )
+                        .key("allow_always"),
+                    );
                 }
                 buttons.push(form_controls::primary_button_tx(
                     "allow_once",

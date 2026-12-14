@@ -1,6 +1,7 @@
-use crate::components::diff::{DiffMode, DiffOptions, DiffState, FileDiff, parse};
 use codenomad_client::git::Diff;
-use rune_theme_codenomad::git_diff::{Image, ImageCache};
+use rune_theme_codenomad::git_diff::{
+    DiffMode, DiffOptions, DiffState, FileDiff, Image, ImageCache, parse,
+};
 use std::borrow::Cow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -355,7 +356,7 @@ mod tests {
         reader
             .replace(text("a\nnew\nz\n"), "x.rs", false, &cache)
             .unwrap();
-        let range = crate::components::diff::LineRange::line(0, LineRef::new(Side::New, 3));
+        let range = rune_theme_codenomad::git_diff::LineRange::line(0, LineRef::new(Side::New, 3));
         reader.state.set_selection(Some(range));
         reader
             .replace(text("a\nedited\nz\n"), "x.rs", false, &cache)

@@ -442,12 +442,14 @@ pub fn view(
         if has_context {
             context = context.child(theme_composer::context_divider());
         }
-        context = context.child(crate::components::button_tx(
-            "placement-retry",
-            t("sessionList.loadError.retry"),
-            s.screen.launcher().is_some_and(|launcher| launcher.pending),
-            screen::action_tx(&scope, |s, _| crate::launcher::placement::retry(s)),
-        ));
+        context = context.child(
+            layout::button_tx(
+                t("sessionList.loadError.retry"),
+                s.screen.launcher().is_some_and(|launcher| launcher.pending),
+                screen::action_tx(&scope, |s, _| crate::launcher::placement::retry(s)),
+            )
+            .key("placement-retry"),
+        );
         has_context = true;
     }
     if !s.composer.shell_mode && s.composer.picker.command_unavailable(&s.draft.text) {
