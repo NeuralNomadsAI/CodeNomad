@@ -111,7 +111,13 @@ export async function mobileLive({page,context,url,messages,revoke,eventSources,
   assert.equal(oldest.status,'window')
   assert.equal(oldest.messages[0].id,'message-00000')
   await text('Mobile history row 0').waitFor()
-  await hit(page.getByRole('button',{name:messages['rune.latest'],exact:true}))
+  // The first row can mount before scrolling finishes. Its neighbour then moves to the centre.
+  await page.getByRole('button',{name:firstName,exact:true}).waitFor({state:'hidden'})
+  const [latest]=await Promise.all([
+    page.waitForResponse(res=>historyTarget(res.request())==='latest'),
+    hit(page.getByRole('button',{name:messages['rune.latest'],exact:true})),
+  ])
+  assert.equal(latest.status(),200)
   await text('Mobile recovered history').waitFor()
   const older={expected:'disabled',observed:'disabled',status:'pass',resumed:'oldest'}
   const evidence={live:true,recovered:true,older}
