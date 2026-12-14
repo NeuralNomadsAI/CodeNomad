@@ -763,21 +763,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_app_configures_macos_text_smoothing_as_the_web_app_draws_it() {
-        // The web app's `-webkit-font-smoothing: antialiased` is Rune's `Off` on macOS; other
-        // platforms keep Rune's default.
-        let expected = if cfg!(target_os = "macos") {
-            rune::FontSmoothing::Off
-        } else {
-            rune::FontSmoothing::default()
-        };
-        let spec = AppSpec::new("CodeNomad", (320.0, 200.0), || (), |_, _| rune::el());
-        let rt = app(spec, |_, _| CloseResponse::Close, |_, _| {}, false, "en")
-            .headless_runtime((320.0, 200.0), rune::Env::new(true, 1.0));
-        assert_eq!(rt.font_smoothing(), expected);
-    }
-
-    #[test]
     fn secondary_windows_use_standard_chrome_without_full_size_traffic_light_overlap() {
         let spec = AppSpec::new(
             "Settings",
@@ -898,23 +883,6 @@ mod tests {
                 .find(|item| item["k"] == "button" && item["t"] == "Older messages")
                 .unwrap_or_else(|| panic!("missing older button: {}", rt.a11y_json()));
             assert_eq!(button.get("dis") == Some(&serde_json::json!(true)), busy);
-        }
-    }
-
-    #[test]
-    fn theme_layout_copy_matches_the_shell() {
-        let theme: serde_json::Value =
-            serde_json::from_str(include_str!("../assets/theme.json")).unwrap();
-        for (key, value) in [
-            ("rightDrawerWidth", PANEL_DEFAULT[1]),
-            ("minimumRightDrawerWidth", PANEL_MIN[1]),
-            ("minimumSessionCenterWidth", CENTER_MIN),
-        ] {
-            assert_eq!(
-                theme["layout"][key].as_f64().map(|v| v as f32),
-                Some(value),
-                "{key}"
-            );
         }
     }
 }

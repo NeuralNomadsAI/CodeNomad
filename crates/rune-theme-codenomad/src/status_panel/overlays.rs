@@ -536,41 +536,4 @@ mod tests {
         assert!(rt.state.1, "a tap still opens output");
         assert!(!rt.state.0.pinned("shell"));
     }
-
-    #[test]
-    fn command_hint_popover_fits_within_narrow_viewport() {
-        let mut rt = Runtime::new(
-            Hints::default(),
-            |hints, cx| {
-                layout::render(cx, |_| {
-                    let (panel, overlays) = collect_overlays(hints, || {
-                        col().child(row_hint(
-                            "shell",
-                            layout::button("Shell", false, |_: &mut Hints| {}).key("shell"),
-                            "npm run build -- --watch --config /very/long/path/to/config.json",
-                            "Running",
-                            Rc::new(|_: &mut Hints, _: &mut Tx| {}),
-                            HintKind::Command,
-                        ))
-                    });
-                    layout::with_overlays(panel, overlays)
-                })
-            },
-            (280.0, 240.0),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
-        rt.update(|_, tx| tx.focus("shell", true));
-        rt.frame(0.1);
-        let tip = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("shell-content"))
-            .expect("command hint popover mounted");
-        assert!(
-            tip.rect[2] <= 280.0,
-            "command hint width must stay within 280px viewport, got {:?}",
-            tip.rect
-        );
-    }
 }

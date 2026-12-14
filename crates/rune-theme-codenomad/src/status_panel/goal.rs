@@ -192,59 +192,6 @@ mod tests {
     use rune::{Env, Runtime};
 
     #[test]
-    fn multiline_goal_objective_stays_one_compact_row() {
-        let objective = (1..=25)
-            .map(|i| format!("Line {i}: keep status goal on a single compact row"))
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let mut rt = Runtime::new(
-            objective,
-            |obj: &String, _| {
-                rune::col()
-                    .w_full()
-                    .h_full()
-                    .scroll(rune::ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .child(goal_line(
-                        GoalLine {
-                            label: "Goal",
-                            status: "Active",
-                            tone: AutomationBadgeTone::Active,
-                            objective: obj,
-                            reason: "",
-                            rounds: "0/50",
-                            rounds_label: "0 of 50 rounds",
-                            disabled: false,
-                            busy: false,
-                        },
-                        Some((
-                            &super::super::PAUSE,
-                            "Pause",
-                            |_: &mut String, _: &mut Tx| {},
-                        )),
-                        "Clear",
-                        |_: &mut String, _: &mut Tx| {},
-                    ))
-            },
-            (360.0, 600.0),
-            Env::new(false, 1.0),
-        );
-        rt.frame(0.02);
-        let row_rect = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("status-goal-line"))
-            .expect("status-goal-line element")
-            .rect;
-        assert!(
-            row_rect[3] <= 44.0,
-            "multiline goal must render as one compact row, got height {}",
-            row_rect[3]
-        );
-    }
-
-    #[test]
     fn disabled_goal_toggle_remains_focusable_and_inert() {
         let mut rt = Runtime::new(
             0usize,

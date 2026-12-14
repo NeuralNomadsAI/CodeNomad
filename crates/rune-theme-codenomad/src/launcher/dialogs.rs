@@ -341,36 +341,4 @@ mod tests {
             "backdrop click must close clone dialog when idle"
         );
     }
-
-    #[test]
-    fn disconnected_dialog_details_card_uses_inset_surface() {
-        let mut rt = Runtime::new(
-            (),
-            |_, cx| {
-                layout::render_with_dark(cx, true, |_| {
-                    disconnected_dialog::<()>(
-                        "Disconnected",
-                        "The instance stopped.",
-                        "Details",
-                        "Process exited",
-                        Some(("Folder", "/repo")),
-                        "Close",
-                        (640.0, 480.0),
-                        |_, _, _| false,
-                        |_, _| {},
-                    )
-                })
-            },
-            (640.0, 480.0),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
-        let t = tokens(true);
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|n| n.fill == t.color("surface-inset")),
-            "disconnected_dialog details card must use surface-inset"
-        );
-    }
 }

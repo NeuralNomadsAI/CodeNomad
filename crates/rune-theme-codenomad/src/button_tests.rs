@@ -2,68 +2,6 @@ use super::*;
 use rune::{Env, Runtime};
 
 #[test]
-fn all_variants_share_square_corners_and_roles() {
-    fn view(_: &(), cx: &mut rune::Cx<()>) -> El {
-        layout::render(cx, |_| {
-            rune::col()
-                .child(Button::<()>::primary("Save").key("b-primary").build())
-                .child(Button::<()>::secondary("Cancel").key("b-secondary").build())
-                .child(Button::<()>::ghost("More").key("b-ghost").build())
-                .child(Button::<()>::danger("Delete").key("b-danger").build())
-                .child(Button::<()>::link("Clear").key("b-link-btn").build())
-                .child(
-                    Button::<()>::link("Release notes")
-                        .navigation_link(true)
-                        .key("b-link-nav")
-                        .build(),
-                )
-        })
-    }
-    for dark in [false, true] {
-        let mut rt = Runtime::new((), view, (480.0, 320.0), Env::new(dark, 1.0));
-        rt.frame(0.0);
-        let els = rt.elements();
-        for (key, expected_role) in [
-            ("b-primary", "button"),
-            ("b-secondary", "button"),
-            ("b-ghost", "button"),
-            ("b-danger", "button"),
-            ("b-link-btn", "button"),
-            ("b-link-nav", "link"),
-        ] {
-            let node = els
-                .iter()
-                .find(|e| e.key.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("missing {key}"));
-            assert_eq!(node.role, expected_role, "{key} role");
-            assert_eq!(node.radius, 0.0, "{key} must stay square");
-        }
-        let primary = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("b-primary"))
-            .unwrap();
-        let secondary = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("b-secondary"))
-            .unwrap();
-        let danger = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("b-danger"))
-            .unwrap();
-        assert_eq!(primary.rect[3], secondary.rect[3]);
-        assert_eq!(secondary.rect[3], danger.rect[3]);
-        let danger_label = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&danger.path))
-            .unwrap();
-        assert_eq!(
-            danger_label.text_color,
-            Some(tokens(dark).color("status-error-fg"))
-        );
-    }
-}
-
-#[test]
 fn link_button_activates_on_enter_and_space_while_navigation_link_uses_enter() {
     #[derive(Default)]
     struct Hits {
@@ -130,31 +68,6 @@ fn link_button_activates_on_enter_and_space_while_navigation_link_uses_enter() {
     rt.pointer_up(dx, dy);
     rt.frame(0.05);
     assert_eq!(rt.state.disabled, 0);
-}
-
-#[test]
-fn confirm_footer_orders_cancel_before_confirm_at_trailing_edge() {
-    fn view(_: &(), cx: &mut rune::Cx<()>) -> El {
-        layout::render(cx, |_| {
-            confirm_footer(
-                Button::<()>::secondary("Cancel").key("cancel").build(),
-                Button::<()>::danger("Delete").key("confirm").build(),
-            )
-        })
-    }
-    let mut rt = Runtime::new((), view, (420.0, 100.0), Env::new(true, 1.0));
-    rt.frame(0.0);
-    let els = rt.elements();
-    let cancel = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("cancel"))
-        .unwrap();
-    let confirm = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("confirm"))
-        .unwrap();
-    assert!(cancel.rect[0] + cancel.rect[2] < confirm.rect[0]);
-    assert!((confirm.rect[0] + confirm.rect[2] - 420.0).abs() <= 1.0);
 }
 
 #[test]

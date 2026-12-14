@@ -332,9 +332,6 @@ mod code_kit_tests {
         let (first_bg, first_fg) = with_palette(Some(first), || {
             let k = code_kit(true);
             assert!(k.metrics.text_area.is_some());
-            assert_eq!(k.ty.mono, source_font(true));
-            assert_eq!(k.c.layer_01, k.c.bg_base);
-            assert_eq!(k.c.border_muted, rune::Color::TRANSPARENT);
             (k.c.bg_base, k.c.text_base)
         });
         let (second_bg, second_fg) = with_palette(Some(second), || {

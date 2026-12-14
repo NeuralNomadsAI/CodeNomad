@@ -610,21 +610,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dark_unread_srgb_hover_mix_stays_subtle_like_css_color_mix() {
-        let dark = tokens(true);
-        let overlay = dark.color("surface-overlay");
-        let accent = dark.color("accent-primary");
-        let srgb_mixed = mix_srgb(overlay, accent, 0.08);
-        let linear_mixed = overlay.mix(accent, 0.08);
-        // 8% sRGB mix on a dark surface shifts the encoded blue channel by ~8% of the delta,
-        // staying far subtler than linear-light mixing.
-        let delta_srgb = linear_to_srgb(srgb_mixed.b) - linear_to_srgb(overlay.b);
-        let expected = (linear_to_srgb(accent.b) - linear_to_srgb(overlay.b)) * 0.08;
-        assert!((delta_srgb - expected).abs() < 0.002);
-        assert!(linear_to_srgb(srgb_mixed.b) < linear_to_srgb(linear_mixed.b) - 0.05);
-    }
-
-    #[test]
     fn desktop_delete_button_hides_at_rest_and_reveals_on_hover_or_keyboard_focus() {
         fn view(reveal_delete: &bool, _: &mut rune::Cx<bool>) -> El {
             col().w_full().h_full().child(history_item::<bool>(

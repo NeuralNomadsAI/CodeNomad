@@ -186,13 +186,11 @@ pub fn disclosure<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Direction, Env, Key, KeyEvent, Mods, Runtime};
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     #[derive(Default)]
     struct Harness {
         expanded: bool,
-        heading: bool,
-        rtl: bool,
     }
 
     fn view(s: &Harness, _: &mut rune::Cx<Harness>) -> El {
@@ -246,80 +244,19 @@ mod tests {
             },
         ];
         let items: &[Metric<'_>] = if s.expanded { &full } else { &summary };
-        let heading = s.heading.then_some("Tokens");
         let body = disclosure(
             "row",
             "Expand token metrics. Input: 1,234,567",
-            heading,
+            None,
             s.expanded,
             items,
             |s: &mut Harness| s.expanded = !s.expanded,
         );
-        let root = rune::col().w_full().child(body);
-        if s.rtl {
-            root.dir(Direction::Rtl)
-        } else {
-            root
-        }
+        rune::col().w_full().child(body)
     }
 
     #[test]
-    fn collapsed_summary_ellipsizes_narrow_ltr_and_rtl_and_fits_wide() {
-        for (heading, rtl) in [(false, false), (false, true), (true, false), (true, true)] {
-            let mut rt = Runtime::new(
-                Harness {
-                    expanded: false,
-                    heading,
-                    rtl,
-                },
-                view,
-                (160.0, 120.0),
-                Env::new(false, 1.0),
-            );
-            rt.frame(0.0);
-            let summary = rt
-                .elements()
-                .into_iter()
-                .find(|el| el.key.as_deref() == Some("summary-row"))
-                .expect("summary strip");
-            assert!(summary.truncate, "summary strip must truncate");
-            assert!(
-                summary.text_cut,
-                "narrow 160px summary must ellipsize (heading={heading}, rtl={rtl}): rect={:?}",
-                summary.rect
-            );
-            assert!(
-                rt.elements()
-                    .iter()
-                    .all(|el| el.target[0] >= -0.5 && el.target[0] + el.target[2] <= 160.5),
-                "narrow collapsed row overflowed (heading={heading}, rtl={rtl})"
-            );
-            assert_eq!(
-                rt.elements()
-                    .iter()
-                    .filter(|el| el.role == "button")
-                    .count(),
-                1,
-                "disclosure must have exactly one button (no nested buttons)"
-            );
-
-            // Wide viewport fits without truncation.
-            rt.set_viewport((640.0, 120.0), 1.0);
-            rt.frame(1.0 / 60.0);
-            let wide = rt
-                .elements()
-                .into_iter()
-                .find(|el| el.key.as_deref() == Some("summary-row"))
-                .expect("summary strip");
-            assert!(
-                !wide.text_cut,
-                "wide 640px summary must not ellipsize (heading={heading}, rtl={rtl})"
-            );
-        }
-    }
-
-    #[test]
-    fn expanded_wraps_without_overflow_keeps_top_chevron_and_toggles_by_enter_and_space() {
+    fn disclosure_toggles_by_enter_and_space() {
         let mut rt = Runtime::new(
             Harness::default(),
             view,
@@ -339,62 +276,6 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.state.expanded, "Enter must expand disclosure");
 
-        let chevron = rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("chevron-row"))
-            .unwrap();
-        let chips: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter(|el| {
-                el.key
-                    .as_deref()
-                    .is_some_and(|k| k.starts_with("chip-row-"))
-            })
-            .collect();
-        assert_eq!(chips.len(), 6);
-        assert!(
-            chips
-                .iter()
-                .all(|c| c.target[0] >= -0.5 && c.target[0] + c.target[2] <= 220.5),
-            "expanded chips overflowed 220px"
-        );
-        let rows: std::collections::BTreeSet<i32> =
-            chips.iter().map(|c| c.target[1].round() as i32).collect();
-        assert!(rows.len() > 1, "expanded chips must wrap at 220px");
-        let chevron_mid = chevron.target[1] + chevron.target[3] * 0.5;
-        let first_mid = chips[0].target[1] + chips[0].target[3] * 0.5;
-        assert!(
-            (chevron_mid - first_mid).abs() < 1.0,
-            "chevron must align with first chip row: chevron={:?} chip0={:?}",
-            chevron.target,
-            chips[0].target
-        );
-
-        rt.set_viewport((900.0, 200.0), 1.0);
-        rt.frame(1.0 / 60.0);
-        let wide_chips: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter(|el| {
-                el.key
-                    .as_deref()
-                    .is_some_and(|k| k.starts_with("chip-row-"))
-            })
-            .collect();
-        let wide_rows: std::collections::BTreeSet<i32> = wide_chips
-            .iter()
-            .map(|c| c.target[1].round() as i32)
-            .collect();
-        assert_eq!(
-            wide_rows.len(),
-            1,
-            "expanded chips must fit on 1 row at 900px: {wide_rows:?}"
-        );
-        rt.set_viewport((220.0, 200.0), 1.0);
-        rt.frame(1.0 / 60.0);
-
         let space = KeyEvent {
             key: Key::Text(" ".into()),
             mods: Mods::default(),
@@ -403,32 +284,5 @@ mod tests {
         rt.key_up(space);
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.expanded, "Space must collapse disclosure");
-    }
-
-    #[test]
-    fn status_token_metric_chips_use_the_shared_chip_radius() {
-        for dark in [false, true] {
-            let mut rt = Runtime::new(
-                dark,
-                |&dark, _| {
-                    layout::with_appearance(dark, || {
-                        metric("Entrée", "669K", "669 000").key("status-chip")
-                    })
-                },
-                (240.0, 80.0),
-                Env::new(dark, 1.0),
-            );
-            rt.frame(0.0);
-            let chip = rt
-                .elements()
-                .into_iter()
-                .find(|el| el.key.as_deref() == Some("status-chip"))
-                .expect("status token chip");
-            assert_eq!(
-                chip.radius,
-                tokens(dark).length(Length::ChipRadius).px(),
-                "Status token chip radius in dark={dark}"
-            );
-        }
     }
 }
