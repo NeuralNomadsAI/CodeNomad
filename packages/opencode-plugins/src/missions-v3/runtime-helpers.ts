@@ -5,32 +5,28 @@ import { Automation } from "@opencode/schema/automation"
 import { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { DateTime, Effect, Predicate, Scheduler } from "effect"
-import { activeRun, canSettleOpening, deliveryOwner, newPass, pendingText, renewedBackgroundAt, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
+import { DateTime, Effect, Scheduler } from "effect"
+import { activeRun, canSettleOpening, deliveryOwner, newPass, renewedBackgroundAt, sameDeliveryOwner, type DeliveryOwner } from "./autonomy"
+import { moveCoordinatorSession } from "./coordinator-move"
 import { MissionGoalBridge, issuedGoal, matchesOpening, type ArmGoalResult } from "./goal-bridge"
 import { OpeningBrief } from "./opening-brief"
-import { takeRegistrationDeadlines, type Withdrawals } from "./registration-batches"
+import { MissionOpeningTracker } from "./opening-tracker"
+import { type Withdrawals } from "./registration-batches"
+import { buildOpeningPrompt } from "./runtime-format"
 import {
-  buildOpeningPrompt, coordinatorMarkerID, executionCreateFields,
-} from "./runtime-format"
-import { hubSlot } from "./runtime-hub"
-import {
-  childInterrupts, deferForTree, idleReads, markGoalControl, nextObservation, pendingPrompts,
-  openingReadKey, openingReads, releaseOpeningRead, withMissionLifecycleLock,
-  type OpeningIdle, type OpeningRead, type TreeReplay,
+  childInterrupts, deferForTree, nextObservation, pendingPrompts,
+  openingReadKey, openingReads, withMissionLifecycleLock,
+  type OpeningIdle, type TreeReplay,
 } from "./runtime-locks"
-import {
-  matchesRule, oneShotDeadline, ownedScheduleID, registrationDeadline, sameSchedule,
-  type CalendarPlan,
-} from "./schedule-rules"
+import { type CalendarPlan } from "./schedule-rules"
 import { MissionScheduleSync } from "./schedule-sync"
 import {
-  ownedByProject,
   type Autonomy,
   type MissionDocV3,
   type MissionExecutionV3,
   type MissionScheduleV3,
 } from "./schema"
+import { MissionSessionBridge } from "./session-bridge"
 import { MissionAncestorConflict, MissionStoreError, openingDispatches, type MissionStoreV3 } from "./store"
 
 export * from "./runtime-format"
@@ -43,17 +39,13 @@ export {
   matchesRegistrationName, newScheduleGeneration, reactivatedSchedules, type DueCaller,
 } from "./schedule-rules"
 
-
 type BeginPass = (runID: string | undefined, now: number, tokenBudget?: number) => Autonomy
-// Positive proof can outlive the Location while storage is unavailable.
-type OpeningAck = DeliveryOwner & Pick<MissionDocV3, "pendingInstruction" | "revision"> & {
-  at?: number; created?: number; idle?: OpeningIdle; waitSince?: number
-}
-const acknowledgements = hubSlot("helpers.openingAcknowledgements", () => new Map<string, OpeningAck>())
 
 export class MissionNativeBridge {
   private readonly goalBridge: MissionGoalBridge
   private readonly scheduleSync: MissionScheduleSync
+  private readonly sessions: MissionSessionBridge
+  private readonly openings: MissionOpeningTracker
 
   constructor(
     private readonly ctx: Plugin.Context,
@@ -61,13 +53,21 @@ export class MissionNativeBridge {
     private readonly now: () => number,
     private readonly signal?: AbortSignal,
   ) {
+    const runSafe = <A>(effect: Effect.Effect<A, unknown>, fallback: A, signal = this.signal) =>
+      this.runSafe(effect, fallback, signal)
     this.goalBridge = new MissionGoalBridge(
-      ctx, store, now, (effect, fallback, signal) => this.runSafe(effect, fallback, signal),
+      ctx, store, now, runSafe,
       (sessionID, execution, retryRead) => this.applyExecution(sessionID, execution, retryRead), signal,
     )
     this.scheduleSync = new MissionScheduleSync(
-      ctx, store, now, (effect, fallback, signal) => this.runSafe(effect, fallback, signal),
-      sessionID => this.removeSession(sessionID), signal,
+      ctx, store, now, runSafe, sessionID => this.removeSession(sessionID), signal,
+    )
+    this.sessions = new MissionSessionBridge(
+      ctx, store, runSafe, sessionID => this.readGoal(sessionID),
+      (doc, busyAt, created) => this.openingStart(doc, busyAt, created), signal,
+    )
+    this.openings = new MissionOpeningTracker(
+      ctx, store, runSafe, sessionID => this.readGoal(sessionID), this.sessions, signal,
     )
   }
 
@@ -206,94 +206,11 @@ export class MissionNativeBridge {
     return this.scheduleSync.syncAutomations(mission, live, receiptPolicy)
   }
 
-  async moveCoordinator(
+  moveCoordinator(
     mission: MissionDocV3, sessionID: string, inventory: readonly Automation.Info[], withdrawals: Withdrawals,
     caller?: { scheduleID: string; origin?: string },
   ): Promise<MissionDocV3> {
-    const registrations = mission.schedules.map(s => ({
-      id: s.automationID ?? (caller?.scheduleID === s.id ? caller.origin : undefined),
-      due: s.oneShotDueAt,
-    }))
-    const capture = (live: readonly Automation.Info[]) => {
-      const owned = live.filter(rule => ownedScheduleID(mission, rule) !== undefined)
-      mission.schedules.forEach((s, i) => {
-        const registration = registrations[i]!
-        const matches = owned.filter(r => ownedScheduleID(mission, r) === s.id && matchesRule(s, r))
-        const rule = registration.id ? matches.find(r => r.id === registration.id) : matches.length === 1 ? matches[0] : undefined
-        if (!rule) return
-        registration.id = rule.id
-        registration.due = registrationDeadline(s, rule) ?? registration.due
-      })
-      return owned
-    }
-    const initial = new Set(capture(inventory).map(rule => rule.id))
-    const changed = () => new MissionStoreError("conflict", "Mission calendar changed")
-    const incomplete = new Error("Unverified registration receipt")
-    const missing = () => registrations.filter((r, i) => !r.id && mission.schedules[i]!.enabled).length
-    const check = (cur?: MissionDocV3) => {
-      if (!cur || cur.sessionID !== mission.sessionID || cur.status !== mission.status || cur.parentID !== mission.parentID
-        || cur.schedules.length !== mission.schedules.length) throw changed()
-      let needsInventory = false
-      cur.schedules.forEach((s, i) => {
-        const before = mission.schedules[i]!
-        if (!sameSchedule(before, s)) throw changed()
-        if (s.automationID === before.automationID || s.automationID === registrations[i]!.id) return
-        if (!s.enabled || !s.automationID || registrations[i]!.id) throw changed()
-        needsInventory = true
-      })
-      if (needsInventory) throw incomplete
-    }
-    // Refresh after session creation. Further reads can only add the missing
-    // identities of the original batch, never a replacement for a pinned ID.
-    const retiring = new Set<string>()
-    const refresh = async () => {
-      for (const rule of capture(await this.requireScheduleInventory(mission, !!caller))) {
-        if (!initial.has(rule.id) && !registrations.some(r => r.id === rule.id)) throw changed()
-        retiring.add(rule.id)
-      }
-    }
-    await refresh()
-    const removed = new Set<string>()
-    for (;;) {
-      try {
-        for (const id of retiring) {
-          if (removed.has(id)) continue
-          check(await this.store.get(mission.id, true))
-          const schedule = mission.schedules[registrations.findIndex(r => r.id === id)]
-          if (schedule) withdrawals.set(schedule.id, { schedule, automationID: id })
-          if (!await this.scheduleSync.removeOwned(mission, id)) throw changed()
-          removed.add(id)
-          if (removed.size === retiring.size && missing()) await refresh()
-        }
-        const moved = await this.store.update(mission.id, undefined, cur => {
-          check(cur)
-          const schedules = cur.schedules.map((s, i) => ({
-            ...s, automationID: undefined, oneShotDueAt: registrations[i]!.due ?? s.oneShotDueAt ?? withdrawals.get(s.id)?.fallback,
-          }))
-          return { ...cur, sessionID, schedules }
-        }, "retry")
-        const deadlines = await takeRegistrationDeadlines(this.store.projectToken, mission, moved,
-          (schedule, receipt) => this.scheduleSync.retireLateCreation(mission, schedule, receipt, removed),
-          schedule => moved.schedules.some(s => s.id === schedule.id && oneShotDeadline(s) === undefined && sameSchedule(s, schedule)))
-        if (!deadlines.size) return moved
-        return await this.store.update(mission.id, undefined, cur => {
-          if (cur.sessionID !== sessionID) throw changed()
-          return { ...cur, schedules: cur.schedules.map((s, i) => {
-            const due = deadlines.get(s.id)
-            if (due === undefined || s.automationID || s.oneShotDueAt !== undefined) return s
-            if (!moved.schedules[i] || !sameSchedule(moved.schedules[i]!, s)) throw changed()
-            return { ...s, oneShotDueAt: due }
-          }) }
-        }, "retry")
-      } catch (error) {
-        // A receipt can land after the last list. Leave the store lock before
-        // verifying it, and retry only if the set of missing identities shrank.
-        if (error !== incomplete) throw error
-        const pending = missing()
-        await refresh()
-        if (missing() >= pending) throw changed()
-      }
-    }
+    return moveCoordinatorSession(this.store, this.scheduleSync, mission, sessionID, inventory, withdrawals, caller)
   }
 
   pendingGoalClear(doc: MissionDocV3, replay?: TreeReplay): MissionDocV3["pendingGoalClear"] {
@@ -346,7 +263,7 @@ export class MissionNativeBridge {
       }
       if (this.interrupted(doc, since)) return "blocked" as const
       const checkExecution = (session: Session.Info) => {
-        const activity = this.activity(session)
+        const activity = this.sessions.activity(session)
         if (activity.busyAt !== sharedBusyAt) return "changed" as const
         if (!activity.busy) return "ended" as const
       }
@@ -356,7 +273,7 @@ export class MissionNativeBridge {
       }
       // A child report may beat the terminal event to the parent's lock.
       if (waiting) {
-        const outcome = this.terminalOutcome(waiting, this.activity(info))
+        const outcome = this.terminalOutcome(waiting, this.sessions.activity(info))
         if (outcome) return outcome
       }
       const profile = doc.profiles?.coordinator
@@ -371,7 +288,7 @@ export class MissionNativeBridge {
       // Use the verified session snapshot. A manual Goal can appear between
       // switches, so guard each change as well as the final delivery.
       if (profile) {
-        const denied = await this.switchExecution(info, profile, checkGoal)
+        const denied = await this.sessions.switchExecution(info, profile, checkGoal)
         if (denied) return denied
       }
       const admission = await checkGoal()
@@ -395,511 +312,40 @@ export class MissionNativeBridge {
     return { store, native: new MissionNativeBridge(this.ctx, store, this.now, this.signal) }
   }
 
-  private sameOpeningAck(doc: MissionDocV3, ack: OpeningAck) {
-    return !!doc.pendingInstruction && sameDeliveryOwner(doc, ack)
-      && isDeepStrictEqual(ack.pendingInstruction, doc.pendingInstruction)
-  }
-
-  private openingAck(doc: MissionDocV3) {
-    const key = `${this.store.projectToken}:${doc.id}`
-    const ack = acknowledgements.get(key)
-    return ack && this.sameOpeningAck(doc, ack) ? ack : undefined
-  }
-
-  private rememberOpening(doc: MissionDocV3, at?: number, created?: number, idle?: OpeningIdle, owner = deliveryOwner(doc)) {
-    const { pendingInstruction, revision } = doc
-    if (!pendingInstruction) return
-    const key = `${this.store.projectToken}:${doc.id}`
-    const existing = acknowledgements.get(key)
-    const same = !!existing && this.sameOpeningAck(doc, existing)
-    if (existing && !same && existing.revision > revision) return
-    const previous = same ? existing : undefined
-    const nextIdle = idle && previous?.idle
-      ? (idle.observed >= previous.idle.observed ? idle : previous.idle)
-      : idle ?? previous?.idle
-    acknowledgements.set(key, {
-      pendingInstruction,
-      revision: same ? Math.max(existing.revision, revision) : revision,
-      ...owner,
-      at: at ?? previous?.at,
-      created: created ?? previous?.created,
-      idle: nextIdle,
-      waitSince: previous?.waitSince,
-    })
-  }
 
   openingStart(doc: MissionDocV3, busyAt?: number, created?: number) {
-    const state = doc.autonomy!
-    const run = activeRun(doc)
-    // An unsent opening waits for any ongoing work, even from before the pass.
-    if (pendingText(doc) !== undefined) return 0
-    // Only the exact execution that admitted a synthetic opening can
-    // predate its send. A different execution must start after dispatch.
-    if (state.sharedBusyAt !== undefined) return busyAt === state.sharedBusyAt ? busyAt : state.since
-    // Input admitted by experimental.idle shares the native execution.
-    // Its start may precede the synthetic turn, but never the pass.
-    if (state.turns) return run?.startedAt ?? 0
-    const dispatch = doc.pendingInstruction ? openingDispatches.get(doc.pendingInstruction.messageID) ?? this.openingAck(doc)
-      : run && openingDispatches.get(run.id)
-    return Math.max(created ?? dispatch?.created ?? dispatch?.at ?? state.openingSince ?? state.since, run?.startedAt ?? 0)
+    return this.openings.openingStart(doc, busyAt, created)
   }
 
   releaseOpening(doc: MissionDocV3) {
-    const key = `${this.store.projectToken}:${doc.id}`
-    const ack = acknowledgements.get(key)
-    if (ack && doc.revision >= ack.revision && !this.openingAck(doc)) acknowledgements.delete(key)
-    const state = doc.autonomy
-    // The retry lock ends at suspension. Keep an unresolved completion
-    // with its exact receipt so explicit Resume can verify it again.
-    const saved = doc.pendingInstruction
-    if (doc.status === "paused" && saved && doc.acknowledgedOpeningID === saved.messageID && state?.backgroundAt !== undefined) {
-      const read = openingReads.get(openingReadKey(this.store.projectToken, doc.id, saved))
-      const retained = this.openingAck(doc)?.idle
-      const idle = read?.idle && (!retained || read.idle.observed >= retained.observed) ? read.idle : retained
-      if (idle && !idle.owned && (!ack || doc.revision >= ack.revision)) {
-        this.rememberOpening(doc, undefined, read?.proof?.created, { ...idle, pausedWait: idle.pausedWait ?? state.backgroundAt })
-      }
-    }
-    if (!openingDispatches.size) return
-    const run = activeRun(doc)
-    const active = run && doc.status === "running" && !doc.pendingInstruction && state?.turns === 0
-      && (state.phase === "working" || state.phase === "children") ? run.id : undefined
-    for (const item of doc.runs) {
-      if (item.id !== active) openingDispatches.delete(item.id)
-    }
+    return this.openings.releaseOpening(doc)
   }
 
-  /** Queue the receipt under the project lock at revocation, before Resume
-   * can read the branch. Keep the actual dispatch even if its reply was lost. */
   autonomousBrief(doc: MissionDocV3, text: string, emit: (doc: MissionDocV3) => void) {
-    const saved = doc.pendingInstruction
-    const messageID = saved ? SessionMessage.ID.make(saved.messageID) : SessionMessage.ID.create()
-    const runID = activeRun(doc)!.id
-    const brief = new OpeningBrief(messageID)
-    brief.signal.addEventListener("abort", () => {
-      if (brief.signal.reason !== "pause") return
-      const start = openingDispatches.get(saved ? messageID : runID)?.at
-      if (saved && start === undefined) return
-      void this.store.update(doc.id, undefined, cur => {
-        if (cur.sessionID !== doc.sessionID || activeRun(cur)?.id !== runID || !cur.autonomy
-          || cur.autonomy.phase === "quota" || !isDeepStrictEqual(cur.pendingInstruction, saved)) return cur
-        return { ...cur, pendingInstruction: saved ?? { sessionID: doc.sessionID!, runID, messageID, text },
-          ...(start !== undefined && Number.isFinite(start) && !cur.autonomy.turns
-            ? { autonomy: { ...cur.autonomy, openingSince: start } } : {}) }
-      }, "retry").then(emit).catch(() => undefined)
-    }, { once: true })
-    return brief
+    return this.openings.autonomousBrief(doc, text, emit)
   }
 
-  private async recognizesOpening(saved: { sessionID: string; messageID: string }, signal = this.signal) {
-    const sessionID = Session.ID.make(saved.sessionID)
-    const messages = await this.runSafe(this.ctx.session.context({ sessionID }), undefined, signal)
-    return messages?.some(message => message.id === saved.messageID)
-  }
-
-  // A coordinator can enter a child wait before the opening is acknowledged.
-  // This still permits settling the receipt, never dispatching a new prompt.
   sameOpeningTurn(before: MissionDocV3, current: MissionDocV3, pausedWait?: number) {
-    const state = current.autonomy
-    return current.status === "running" && (state?.phase === "working" || state?.phase === "children")
-      && state.turns === before.autonomy?.turns
-      // Resume changes since, but preserves the exact acknowledged wait.
-      && (pausedWait === undefined ? state.since === before.autonomy.since
-        : state.backgroundAt === pausedWait && !!before.pendingInstruction && current.acknowledgedOpeningID === before.pendingInstruction.messageID)
-      && this.sameCoordinator(before, current) && activeRun(current)?.id === activeRun(before)?.id
-      && isDeepStrictEqual(current.pendingInstruction, before.pendingInstruction)
+    return this.openings.sameOpeningTurn(before, current, pausedWait)
   }
 
   matchesOpeningCompletion(
     before: MissionDocV3, current: MissionDocV3, busyAt?: number,
     options: { owned?: boolean; wait?: number; allowCleared?: boolean } = { wait: before.autonomy?.backgroundAt },
   ) {
-    const state = current.autonomy
-    const waitMatches = options.owned
-      || state?.backgroundAt === options.wait
-      || (options.allowCleared && state?.backgroundAt === undefined)
-    return !!before.pendingInstruction && !current.pendingInstruction && current.status === "running"
-      && this.sameCoordinator(before, current) && activeRun(current)?.id === before.pendingInstruction.runID
-      && (state?.phase === "working" || state?.phase === "children") && state.turns === before.autonomy?.turns
-      && waitMatches
-      && busyAt !== undefined && busyAt >= this.openingStart(current)
-      // Resume keeps the original execution. Fence only a boundary that
-      // actually moved while this hook was checking its session.
-      && (state.since === before.autonomy.since || busyAt >= state.since)
+    return this.openings.matchesOpeningCompletion(before, current, busyAt, options)
   }
 
-  private async openingMessage(doc: MissionDocV3, saved: NonNullable<MissionDocV3["pendingInstruction"]>) {
-    const key = openingReadKey(this.store.projectToken, doc.id, saved)
-    const read: OpeningRead = openingReads.get(key) ?? {}
-    // Delivery and its timestamp can be published separately. Every reader
-    // keeps the exact receipt while looking for a more precise boundary.
-    const ack = this.openingAck(doc)
-    if (ack || doc.acknowledgedOpeningID === saved.messageID) read.proof = { created: read.proof?.created ?? ack?.created }
-    if (read.result) {
-      // Resume may join after recognition, while the idle still checks
-      // the session. Publish the original boundary before confirmation.
-      if (read.restoring && read.proof && doc.autonomy) this.recognizeOpening(saved.messageID, read.proof.created, ack?.at)
-      return read.result
-    }
-    const lookup = async () => {
-      const sessionID = Session.ID.make(saved.sessionID)
-      const lookupMessage = async () => {
-        const messages = await this.runSafe(this.ctx.session.context({ sessionID }), undefined)
-        if (!messages) return "unavailable" as const
-        return messages.find(message => message.id === saved.messageID)
-      }
-      let message = await lookupMessage()
-      // Take one fresh sample for a new undated ID or a joined idle.
-      const incomplete = message && message !== "unavailable" ? !message.time?.created : read.idle
-      if (incomplete && !read.proof && !read.restoring && !this.signal?.aborted) {
-        const next = await lookupMessage()
-        if (!message || message === "unavailable" || (next && next !== "unavailable")) message = next
-      }
-      if (message === "unavailable" && !read.proof) return message
-      // A peer can recognize this exact message between restoration attempts.
-      // An empty later snapshot cannot authorize another send.
-      const proof = message && message !== "unavailable"
-        ? { created: message.time?.created ? DateTime.toEpochMillis(message.time.created) : read.proof?.created }
-        : read.proof
-      if (!proof) {
-        // Only a pre-dispatch sample needs proof of the original send.
-        // A post-dispatch hook stays pending through publication retries.
-        if (openingDispatches.get(saved.messageID)?.at === undefined) {
-          if (read.restoring && read.idle) {
-            if (read.unproved && read.unproved !== read.idle) read.unproved.discard(false)
-            read.unproved = read.idle
-          } else read.idle?.discard(false)
-          read.idle = undefined
-        }
-        return
-      }
-      read.proof = proof
-      // The exact message can disappear before the idle's session check or
-      // wait write finishes. Neither operation determines delivery.
-      if (doc.autonomy) {
-        if (read.restoring) this.recognizeOpening(saved.messageID, proof.created, ack?.at)
-        else this.rememberOpening(doc, undefined, proof.created)
-      }
-      if (read.unproved) {
-        const at = openingDispatches.get(saved.messageID)?.at
-        if (!read.idle && (at === undefined || (proof.created !== undefined && proof.created < at))) read.idle = read.unproved
-        else read.unproved.discard(false)
-        read.unproved = undefined
-      }
-      // The step checks its own execution and Goal even if this idle's
-      // session read was unavailable. Only restoration must wait for both.
-      if (read.idle) await this.recordOpeningIdles(doc, read)
-      return proof
-    }
-    read.result = Promise.resolve().then(lookup)
-    openingReads.set(key, read)
-    try { return await read.result }
-    finally {
-      read.result = undefined
-      if (!read.restoring && !read.checks) {
-        if (!read.confirmed && read.proof && read.idle) {
-          this.rememberOpening(doc, undefined, read.proof.created, read.idle)
-          read.idle.discard(false)
-          read.idle = undefined
-        }
-        releaseOpeningRead(key, read, this.signal?.aborted)
-      }
-    }
+  ownsExecution(doc: MissionDocV3, created: number, deferred = false, observe?: (busyAt: number) => void) {
+    return this.openings.ownsExecution(doc, created, deferred, observe)
   }
 
-  // Reentrant hooks return to the native reader. Verify each replacement
-  // against its own execution unless another reader already took it over.
-  private async recordOpeningIdles(doc: MissionDocV3, read: OpeningRead) {
-    for (let attempt = 0; attempt < 2 && read.idle && !this.signal?.aborted && read.idle !== read.verifying; attempt++) {
-      const idle: OpeningIdle = read.idle
-      read.verifying = idle
-      try {
-        await this.recordOpeningIdle(doc, read, idle)
-        if (this.signal?.aborted || (read.verifying && read.verifying !== idle) || read.idle === idle) return
-      } finally {
-        if (read.verifying === idle) read.verifying = undefined
-      }
-    }
+  acceptsOpeningSignal(doc: MissionDocV3, created?: number, idle?: OpeningIdle, deferred = false, observe?: (busyAt: number) => void) {
+    return this.openings.acceptsOpeningSignal(doc, created, idle, deferred, observe)
   }
 
-  private async recordOpeningIdle(doc: MissionDocV3, read: OpeningRead, idle: OpeningIdle) {
-    const dispatch = openingDispatches.get(doc.pendingInstruction!.messageID)
-    if (!read.proof && dispatch?.at === undefined && !read.confirmed && read.openingSince === undefined) return
-    const boundary = read.confirmed
-      ? this.openingStart(read.confirmed)
-      : Math.max(this.openingStart(doc, undefined, read.proof?.created), read.openingSince ?? 0)
-    const sample = await this.verifiedOpeningStart(doc, boundary, false, false, undefined, read)
-    if (this.signal?.aborted || read.idle !== idle) return
-    const start = typeof sample === "object" ? sample.busyAt : sample
-    // The owner lookup may straddle a requeue in the same millisecond.
-    // Only a dated original message can claim the earlier observation.
-    if (dispatch?.monotonicAt !== undefined && idle.observed < dispatch.monotonicAt
-      && !(dispatch.created !== undefined && dispatch.at !== undefined && dispatch.created < dispatch.at)) {
-      if (read.unproved && read.unproved !== idle) read.unproved.discard(false)
-      read.unproved = idle
-      read.idle = undefined
-      return
-    }
-    if (start === "unavailable") {
-      idle.start = start
-      return
-    }
-    if (start !== false && idle.at >= start) {
-      idle.start = start
-      if (read.confirmed) return
-      const recorded = await idle.record(idle.pausedWait).catch(() => undefined)
-      if (recorded === undefined) return
-      read.recorded = recorded
-      if (recorded) {
-        // backgroundAt dates the write. Keep the actual execution start
-        // until a late creation timestamp can validate that wait.
-        read.waitSince = idle.owned && typeof sample === "object" ? sample.busyAt : undefined
-        const ack = this.openingAck(doc)
-        if (ack) ack.waitSince = read.waitSince
-        if (dispatch) {
-          dispatch.background = undefined
-          dispatch.idle = true
-        }
-      }
-      if (read.idle === idle) {
-        read.idle = undefined
-        idle.discard(recorded)
-      }
-      return
-    }
-    if (read.idle === idle) {
-      read.idle = undefined
-      idle.discard(false)
-    }
-  }
-
-  private recognizeOpening(messageID: string, created?: number, at?: number) {
-    const dispatch = openingDispatches.get(messageID) ?? { at }
-    dispatch.refused = false
-    dispatch.confirmed = true
-    dispatch.created = created ?? dispatch.created
-    openingDispatches.set(messageID, dispatch)
-    return dispatch
-  }
-
-  private finishOpeningCheck(key: string, read: OpeningRead, doc?: MissionDocV3) {
-    if (read.checks === 1 && !read.result && !read.restoring && !read.confirmed && read.proof && read.idle && doc) {
-      this.rememberOpening(doc, undefined, read.proof.created, read.idle)
-      read.idle.discard(false)
-      read.idle = undefined
-    }
-    read.checks = (read.checks ?? 1) - 1
-    if (read.checks) return
-    read.drained?.()
-    read.drained = undefined
-    releaseOpeningRead(key, read, this.signal?.aborted)
-  }
-
-  async ownsExecution(doc: MissionDocV3, created: number, deferred = false, observe?: (busyAt: number) => void) {
-    const saved = doc.pendingInstruction
-    if (!saved) return this.acceptsOpeningSignal(doc, created, undefined, deferred, observe)
-    // Both session.get and Goal.get can await an idle hook while the step
-    // or terminal event holds the lifecycle lock. Join through both checks.
-    const key = openingReadKey(this.store.projectToken, doc.id, saved)
-    const read: OpeningRead = openingReads.get(key) ?? {}
-    read.checks = (read.checks ?? 0) + 1
-    openingReads.set(key, read)
-    try {
-      const accepted = await this.acceptsOpeningSignal(doc, created, undefined, deferred, observe)
-      const goal = accepted === true ? await this.readGoal(saved.sessionID) : "unavailable"
-      // The Goal gates accounting, not an independently verified idle.
-      if (read.idle && !this.signal?.aborted) await this.recordOpeningIdles(doc, read)
-      return accepted === "unavailable" ? accepted : !this.signal?.aborted && goal !== "unavailable" && goal?.status !== "active"
-    } finally {
-      // A joined hook has already returned to the native step. Its failed
-      // observation belongs to the receipt, never to the next step.
-      this.finishOpeningCheck(key, read, doc)
-    }
-  }
-
-  /** Synthetic continuations can share the opening's native execution.
-   * Check the busy timestamp against dispatch on the opening turn only. */
-  async acceptsOpeningSignal(doc: MissionDocV3, created?: number, idle?: OpeningIdle, deferred = false, observe?: (busyAt: number) => void) {
-    if (!doc.sessionID || !doc.autonomy || (created !== undefined && doc.autonomy.turns !== 0 && doc.autonomy.sharedBusyAt === undefined)
-      || (doc.autonomy.phase !== "working" && doc.autonomy.phase !== "children")) return true
-    if (pendingText(doc) !== undefined) return created === undefined
-    // A hook can even precede the initial context check. Until dispatch,
-    // only a message already in the session can own that execution.
-    const saved = doc.pendingInstruction
-    const dispatch = saved && openingDispatches.get(saved.messageID)
-    let start = this.openingStart(doc)
-    if (saved) {
-      // Execution events and background work belong to the session even
-      // while an ancestor blocks the next wake.
-      const key = openingReadKey(this.store.projectToken, doc.id, saved)
-      let ack = this.openingAck(doc)
-      let recognized = !!ack || doc.acknowledgedOpeningID === saved.messageID
-      let reserved: OpeningRead | undefined
-      try {
-        if (dispatch?.at === undefined) {
-          const pending = openingReads.get(key)
-          const hasRead = pending?.result || pending?.idle || pending?.checks || pending?.unproved
-          const activate = idle && !idle.owned && doc.autonomy.backgroundAt === undefined && !hasRead && !ack?.idle
-          if (doc.status !== "running") return false
-          // A completion can reach this point before the first ownership
-          // scan returns. Reserve the work check, never an isolated wake.
-          if (idle?.owned && !hasRead) {
-            reserved = pending ?? {}
-            reserved.checks = 1
-            openingReads.set(key, reserved)
-          }
-          const owner = await this.store.assertCoordinator(doc, activate ? "activate" : undefined).catch(() => undefined)
-          if (!owner) {
-            // Relay any authorized hook that joined our reservation while we waited.
-            if (reserved?.idle && !reserved.result && reserved.checks === 1) {
-              const read = reserved
-              ack = this.openingAck(doc)
-              const relayed = !!ack || doc.acknowledgedOpeningID === saved.messageID
-              if (relayed) read.proof = { created: read.proof?.created ?? ack?.created }
-              if (!this.signal?.aborted) {
-                if (ack?.idle) {
-                  if (!read.idle || ack.idle.observed > read.idle.observed) read.idle = ack.idle
-                  ack.idle = undefined
-                }
-                read.recorded = false
-                try {
-                  if (relayed && read.proof?.created !== undefined) await this.recordOpeningIdles(doc, read)
-                  else await this.openingMessage(doc, saved)
-                } finally {
-                  reserved = undefined
-                  this.finishOpeningCheck(key, read, doc)
-                }
-                if (!read.restoring && read.proof) return "confirm" as const
-              }
-            }
-            return false
-          }
-          if (this.sameOpeningTurn(doc, owner.current)) doc = owner.current
-          ack = this.openingAck(doc)
-          recognized = !!ack || doc.acknowledgedOpeningID === saved.messageID
-          start = this.openingStart(doc)
-        }
-        if (idle) {
-          // A native read can await this hook in another Location. Register
-          // even the first idle until its session check and write have settled.
-          const read: OpeningRead = reserved ?? openingReads.get(key) ?? {}
-          let candidate = idle
-          if (reserved?.idle && reserved.idle.observed > candidate.observed) candidate = reserved.idle
-          if (ack?.idle) {
-            if (candidate.observed < ack.idle.observed) {
-              if (!reserved) return false
-              candidate = ack.idle
-            }
-            ack.idle = undefined
-          }
-          if (recognized) read.proof = { created: read.proof?.created ?? ack?.created }
-          const otherChecks = (read.checks ?? 0) - (reserved === read ? 1 : 0)
-          const joining = Boolean(read.result || read.verifying || otherChecks > 0 || (reserved !== read && read.idle))
-          if (read.unproved && candidate.observed < read.unproved.observed) return false
-          read.unproved?.discard(false)
-          read.unproved = undefined
-          if (!read.idle || candidate.observed >= read.idle.observed) {
-            const prev = read.idle
-            candidate.adopt()
-            read.idle = candidate
-            if (prev !== candidate) prev?.discard(false)
-          }
-          if (joining) return false
-          read.recorded = false
-          if (!reserved) {
-            read.checks = 1
-            openingReads.set(key, read)
-            reserved = read
-          }
-          let unresolved = false
-          try {
-            if (dispatch?.at !== undefined || read.confirmed || (recognized && read.proof?.created !== undefined)) await this.recordOpeningIdles(doc, read)
-            else await this.openingMessage(doc, saved)
-          } finally {
-            unresolved = Boolean(read.idle)
-            const done = reserved
-            reserved = undefined
-            this.finishOpeningCheck(key, done, doc)
-          }
-          // Hand an unresolved observation to the receipt's bounded retries.
-          // Even a rejected execution can have proved the opening itself.
-          if (!read.restoring && read.proof && (candidate !== idle || unresolved || !read.recorded)) return "confirm" as const
-          return read.recorded ? "recorded" as const : false
-        }
-        if (dispatch?.at === undefined && ack?.created === undefined) {
-          const message = await this.openingMessage(doc, saved)
-          if (message && message !== "unavailable") start = this.openingStart(doc, undefined, message.created)
-          else if (!recognized) return false
-        }
-      } finally {
-        if (reserved) this.finishOpeningCheck(key, reserved, doc)
-      }
-    }
-    if (start === Infinity) return false
-    const boundary = await this.verifiedOpeningStart(doc, start, deferred, created === undefined, created, undefined, observe)
-    if (typeof boundary !== "number") return boundary
-    if (created !== undefined && created < boundary) return false
-    return true
-  }
-
-  async retryOpeningStart(doc: MissionDocV3, options: { owned?: boolean; wait?: number; allowCleared?: boolean } = {}) {
-    const current = await this.store.get(doc.id, true).catch(() => "unavailable" as const)
-    if (current === "unavailable") return current
-    if (!current || this.signal?.aborted || !this.sameOpeningTurn(doc, current)) return false
-    if (!options.owned) {
-      const expected = "wait" in options ? options.wait : doc.autonomy?.backgroundAt
-      if (current.autonomy?.backgroundAt !== expected
-        && !(options.allowCleared && current.autonomy?.backgroundAt === undefined)) return false
-    }
-    return this.verifiedOpeningStart(current, this.openingStart(current), true)
-  }
-
-  private async verifiedOpeningStart(doc: MissionDocV3, start: number, deferred = false, idle = false, created?: number, read?: OpeningRead, observe?: (busyAt: number) => void) {
-    if (!doc.sessionID || start === Infinity) return false
-    const verifying = read?.verifying
-    const info = await this.sessionInfo(Session.ID.make(doc.sessionID), deferred ? false : "signal")
-    if (this.signal?.aborted || read?.idle !== verifying) return false
-    if (!info) return "unavailable" as const
-    if (await this.verifySessionInfo(info, doc.sessionID, doc) === "unavailable") return false
-    const busyAt = info.time.busy === undefined ? undefined : DateTime.toEpochMillis(info.time.busy)
-    if (busyAt !== undefined && created !== undefined && busyAt > created) return false
-    const saved = doc.pendingInstruction
-    const current = saved && openingReads.get(openingReadKey(this.store.projectToken, doc.id, saved))
-    // Confirmation can retire the dispatch during either native read. Only
-    // the exact message's creation time can prove an earlier delivery.
-    const provedAt = current?.proof?.created
-    const boundary = doc.autonomy?.sharedBusyAt !== undefined || provedAt !== undefined
-      ? this.openingStart(doc, busyAt, provedAt)
-      : Math.max(start, this.openingStart(doc), current?.openingSince ?? 0)
-    const activity = busyAt ?? created
-    if (saved && activity !== undefined && activity < boundary) {
-      const dispatch = openingDispatches.get(saved.messageID)
-      if (read?.idle && dispatch && busyAt !== undefined &&
-        (read.idle.owned || doc.autonomy?.backgroundAt !== undefined || dispatch.background)) {
-        const owner = await this.store.assertCoordinator(doc).catch(() => undefined)
-        if (!owner || this.signal?.aborted || !this.sameOpeningTurn(doc, owner.current)) return false
-        if (read.idle !== verifying) return false
-        dispatch.background = { busyAt, at: read.idle.owned ? read.idle.at : undefined }
-      }
-      // Never join our own read.
-      if (current?.result || current?.proof || current?.confirmed) return false
-      const message = await this.openingMessage(doc, saved)
-      if (message === "unavailable") return "unavailable" as const
-      if (message?.created === undefined || this.signal?.aborted) return false
-      const original = this.openingStart(doc, undefined, message.created)
-      if (activity < original) return false
-      if (busyAt !== undefined) observe?.(busyAt)
-      return read && busyAt !== undefined ? { busyAt } : busyAt ?? original
-    }
-    if (busyAt === undefined) return boundary
-    if (busyAt < boundary) return false
-    observe?.(busyAt)
-    if (read) return { busyAt }
-    if (idle && !saved && doc.autonomy) {
-      const { busy, idleAt } = this.activity(info)
-      if (busy || (idleAt ?? 0) > doc.autonomy.since) return { busyAt }
-    }
-    return busyAt
+  retryOpeningStart(doc: MissionDocV3, options: { owned?: boolean; wait?: number; allowCleared?: boolean; created?: number }) {
+    return this.openings.retryOpeningStart(doc, options)
   }
 
   /** After dispatch or recognition, retries can only confirm the same message. */
@@ -943,7 +389,7 @@ export class MissionNativeBridge {
       if (!fresh) return
       doc = fresh
     }
-    const ack = this.openingAck(doc)
+    const ack = this.openings.openingAck(doc)
     const owner = deliveryOwner(doc)
     const pending = openingDispatches.get(saved.messageID)
     // Keep sampling a joined context while its activity is unresolved.
@@ -955,18 +401,18 @@ export class MissionNativeBridge {
       ack.idle = undefined
     }
     const inspect = async () => {
-      const message = await this.openingMessage(doc, saved)
+      const message = await this.openings.openingMessage(doc, saved)
       return message && pendingIdle() ? "unavailable" as const : message
     }
     if (read && proof) read.proof = { created: read.proof?.created ?? proof.created }
     if (proof && read?.idle) {
       // The final retry can pause the pass. Make the receipt durable on
       // that path even when every check of the idle fails.
-      if (ack) this.recognizeOpening(saved.messageID, ack.created, ack.at)
+      if (ack) this.openings.recognizeOpening(saved.messageID, ack.created, ack.at)
       const owner = await this.store.assertCoordinator(doc).catch(() => undefined)
       if (!owner || !this.sameOpeningTurn(doc, owner.current)) return { unavailable: doc }
       if (proof.created !== undefined) {
-        await this.recordOpeningIdles(doc, read)
+        await this.openings.recordOpeningIdles(doc, read)
         if (pendingIdle()) return { unavailable: doc }
       }
     }
@@ -1023,7 +469,7 @@ export class MissionNativeBridge {
     if (message && doc.autonomy) {
       // Recognition proves delivery, not current ownership. Never change
       // profiles or send again while checking a known message.
-      this.recognizeOpening(saved.messageID, message.created, ack?.at)
+      this.openings.recognizeOpening(saved.messageID, message.created, ack?.at)
       const check = await this.autonomousAdmission({ ...doc, profiles: undefined }, { owner })
       if (check === "unavailable") return { unavailable: doc }
       if (check === "manual-goal" || (replay && check !== "ready")) return { blocked: doc }
@@ -1040,17 +486,17 @@ export class MissionNativeBridge {
       (created === undefined || created === doc.autonomy?.openingSince)) return
     // Work can predate the receipt itself or have survived a reload.
     // Recover its native boundary when no in-process reader observed it.
-    let waitSince = read?.waitSince ?? this.openingAck(doc)?.waitSince ?? ack?.waitSince
+    let waitSince = read?.waitSince ?? this.openings.openingAck(doc)?.waitSince ?? ack?.waitSince
     const resolveWaitSince = async (target: MissionDocV3) => {
-      waitSince = read?.waitSince ?? this.openingAck(target)?.waitSince ?? ack?.waitSince
+      waitSince = read?.waitSince ?? this.openings.openingAck(target)?.waitSince ?? ack?.waitSince
       if (waitSince !== undefined || target.autonomy?.backgroundAt === undefined) return true
       const info = await this.verifiedSession(saved.sessionID, target, undefined, true)
       if (info === "unavailable" || pendingIdle() || read?.result) return false
-      waitSince = read?.waitSince ?? Math.min(target.autonomy.backgroundAt, this.activity(info).busyAt ?? Infinity)
+      waitSince = read?.waitSince ?? Math.min(target.autonomy.backgroundAt, this.sessions.activity(info).busyAt ?? Infinity)
       return true
     }
     if (created !== undefined && !await resolveWaitSince(doc)) return { unavailable: doc }
-    if (hold && created !== undefined) this.rememberOpening(doc, dispatchAt, created, undefined, owner)
+    if (hold && created !== undefined) this.openings.rememberOpening(doc, dispatchAt, created, undefined, owner)
     let delivered = await this.confirmInstruction(doc, saved, emit, hold, dispatchAt, created, waitSince)
     if (delivered && typeof delivered === "object" && "verify" in delivered) {
       doc = delivered.verify
@@ -1061,7 +507,7 @@ export class MissionNativeBridge {
     if (delivered === "unavailable") {
       // The exact message was recognized or positively queued. Share its
       // proof before releasing the message lock to a peer or a bounded retry.
-      this.rememberOpening(doc, dispatchAt, created, undefined, owner)
+      this.openings.rememberOpening(doc, dispatchAt, created, undefined, owner)
       return { unavailable: doc }
     }
     if (delivered) {
@@ -1230,7 +676,7 @@ export class MissionNativeBridge {
         if (profile) {
           const info = await this.verifiedSession(sessionID, current)
           if (info === "unavailable") return info
-          const denied = await this.switchExecution(info, profile, checkGoal)
+          const denied = await this.sessions.switchExecution(info, profile, checkGoal)
           if (denied) return denied === "blocked" ? "cancelled" : denied
         }
         const verified = await checkGoal()
@@ -1259,10 +705,10 @@ export class MissionNativeBridge {
       // trail a lost reply; retry only the lookup, never the prompt.
       if (!signal.aborted && current.autonomy && !saved && brief?.messageID) {
         const opening = { sessionID, messageID: brief.messageID }
-        let accepted = await this.recognizesOpening(opening, signal)
+        let accepted = await this.openings.recognizesOpening(opening, signal)
         if (!accepted && !signal.aborted) {
           await setImmediate()
-          accepted = await this.recognizesOpening(opening, signal)
+          accepted = await this.openings.recognizesOpening(opening, signal)
         }
         if (accepted && !signal.aborted) return "queued"
       }
@@ -1277,161 +723,45 @@ export class MissionNativeBridge {
     }
   }
 
-  private async sessionInfo(id: Session.ID, retry: boolean | "signal") {
-    const read = () => this.runSafe(this.ctx.session.get({ sessionID: id }).pipe(Effect.map(value => value as Session.Info | undefined)), undefined)
-    const info = await read() ?? (retry && !this.signal?.aborted ? await read() : undefined)
-    if (info || retry !== "signal" || this.signal?.aborted) return info
-    // Let publication complete before the last read. A failed identity
-    // check below never retries, and an unavailable sample proves nothing.
-    await setImmediate()
-    return read()
+  applyExecution(sessionID: string, execution: MissionExecutionV3 | undefined, retryRead = false): Promise<void | "unavailable"> {
+    return this.sessions.applyExecution(sessionID, execution, retryRead)
   }
 
-  /** Retry only the initial read. A refused switch cannot authorize a wake. */
-  async applyExecution(sessionID: string, execution: MissionExecutionV3 | undefined, retryRead = false): Promise<void | "unavailable"> {
-    if (!execution?.agent && !execution?.model) return
-    const info = await this.sessionInfo(Session.ID.make(sessionID), retryRead)
-    if (!info || info.id !== sessionID) return "unavailable"
-    if (await this.switchExecution(info, execution)) return "unavailable"
+  idleActivity(missionID: string, sessionID: string, goal: Goal.State | null, current?: () => boolean) {
+    return this.sessions.idleActivity(missionID, sessionID, goal, current)
   }
 
-  private async switchExecution(
-    info: Session.Info, execution: MissionExecutionV3, check?: () => Promise<"ready" | "blocked" | "unavailable" | "manual-goal">,
-  ): Promise<void | "blocked" | "unavailable" | "manual-goal" | "refused"> {
-    const id = info.id
-    const { agent, model } = executionCreateFields(execution)
-    if (agent && info.agent !== agent) {
-      const gate = check && await check()
-      if (gate && gate !== "ready") return gate
-      if (!await this.runSafe(this.ctx.session.switchAgent({ sessionID: id, agent }).pipe(Effect.as(true)), false)) return "refused"
-    }
-    if (model && (info.model?.providerID !== model.providerID || info.model?.id !== model.id || info.model?.variant !== model.variant)) {
-      const gate = check && await check()
-      if (gate && gate !== "ready") return gate
-      if (!await this.runSafe(this.ctx.session.switchModel({ sessionID: id, model }).pipe(Effect.as(true)), false)) return "refused"
-    }
+  verifiedSession(sessionID: string, owner?: MissionDocV3, expectedDirectory?: string, retryRead = false): Promise<Session.Info | "unavailable"> {
+    return this.sessions.verifiedSession(sessionID, owner, expectedDirectory, retryRead)
   }
 
-  /** One retry for an unavailable read and one for a concurrent idle. Tree
-   * reservations already coalesce their own hooks and invalidate via current. */
-  async idleActivity(missionID: string, sessionID: string, goal: Goal.State | null, current?: () => boolean) {
-    const read = { renewed: false }
-    const key = `${this.store.projectToken}:${missionID}`
-    if (!current) idleReads.set(key, read)
-    try {
-      let failed = false
-      const sample = async () => {
-        const activity = await this.sessionActivity(sessionID)
-        if (activity !== "unavailable" || failed || (current && !current())) return activity
-        failed = true
-        return this.sessionActivity(sessionID)
-      }
-      let activity = await sample()
-      if (read.renewed) activity = await sample()
-      if (activity === "unavailable" || (current && !current())) return
-      const retried = failed || read.renewed
-      if (retried) {
-        // A replacement may have appeared while the second session read was in flight.
-        const live = await this.readGoal(sessionID)
-        if (live === "unavailable" || (current && !current())) return
-        // A hook can overtake a paused goal's removal. Settle the live outcome,
-        // never the failure from the obsolete snapshot or a replacement goal.
-        if (read.renewed && !live) goal = live
-        else if (live?.id !== goal?.id || live?.status !== goal?.status || live?.updatedAt !== goal?.updatedAt) return
-      }
-      return { ...activity, notified: read.renewed, retried, goal }
-    } finally {
-      if (!current) idleReads.delete(key)
-    }
-  }
-
-  async verifiedSession(sessionID: string, owner?: MissionDocV3, expectedDirectory?: string, retryRead = false): Promise<Session.Info | "unavailable"> {
-    const info = await this.sessionInfo(Session.ID.make(sessionID), retryRead)
-    if (!info || (expectedDirectory !== undefined && info.location?.directory !== expectedDirectory)) return "unavailable"
-    return this.verifySessionInfo(info, sessionID, owner)
-  }
-
-  private async verifySessionInfo(info: Session.Info, sessionID: string, owner?: MissionDocV3): Promise<Session.Info | "unavailable"> {
-    const marker = info.metadata?.["codenomad.mission"]
-    if (owner) {
-      if (info.id !== sessionID || !ownedByProject(info.projectID, info.location?.directory, owner.projectID, owner.projectCanonical)) {
-        return "unavailable"
-      }
-      if (sessionID === owner.sessionID && owner.adoptedMarkerID) {
-        if (coordinatorMarkerID(marker) !== owner.adoptedMarkerID) return "unavailable"
-      } else if (marker !== undefined && (!Predicate.isObject(marker) || marker.missionID !== owner.id)) return "unavailable"
-    }
-    if (owner && info.parentID) {
-      // A migrated coordinator may itself be a child of the parent Mission's coordinator.
-      const expected = sessionID !== owner.sessionID ? owner.sessionID
-        : owner.nativeParentSessionID !== undefined ? owner.nativeParentSessionID
-        : owner.parentID && (await this.store.get(owner.parentID))?.sessionID
-      if (info.parentID !== expected) return "unavailable"
-    }
-    return info
-  }
-
-  /** An event may be the only delivery to a surviving Location. Retry the
-   * session read once, never a failed identity check or the event itself. */
-  async ownsEventSession(sessionID: string, owner: MissionDocV3, directory: string) {
-    return await this.verifiedSession(sessionID, owner, directory, true) !== "unavailable"
+  ownsEventSession(sessionID: string, owner: MissionDocV3, directory: string) {
+    return this.sessions.ownsEventSession(sessionID, owner, directory)
   }
 
   sameCoordinator(before: MissionDocV3, after: MissionDocV3) {
-    return before.sessionID === after.sessionID && before.adoptedMarkerID === after.adoptedMarkerID
-      && before.nativeParentSessionID === after.nativeParentSessionID
+    return this.sessions.sameCoordinator(before, after)
   }
 
-  /** Whether the session is executing (its latest execution started after the previous one ended), and when it last went idle. */
-  async sessionActivity(sessionID: string, owner?: MissionDocV3, expectedDirectory?: string): Promise<{
+  sessionActivity(sessionID: string, owner?: MissionDocV3, expectedDirectory?: string): Promise<{
     busy: boolean; busyAt?: number; idleAt?: number; outcome?: Session.Info["outcome"]
   } | "unavailable"> {
-    const info = await this.verifiedSession(sessionID, owner, expectedDirectory)
-    if (info === "unavailable") return info
-    return this.activity(info)
-  }
-
-  private activity(info: Session.Info) {
-    const busyAt = info.time.busy === undefined ? undefined : DateTime.toEpochMillis(info.time.busy)
-    const idleAt = info.time.idle === undefined ? undefined : DateTime.toEpochMillis(info.time.idle)
-    return { busy: busyAt !== undefined && (idleAt === undefined || busyAt > idleAt), busyAt, idleAt, outcome: info.outcome }
+    return this.sessions.sessionActivity(sessionID, owner, expectedDirectory)
   }
 
   terminalOutcome(doc: MissionDocV3, activity: { idleAt?: number; busyAt?: number; outcome?: Session.Info["outcome"] }) {
-    const start = this.openingStart(doc, activity.busyAt)
-    // Resume acknowledges any earlier failure or interruption.
-    if (activity.idleAt === undefined || activity.idleAt <= Math.max(start, doc.autonomy!.since)
-      || (activity.busyAt ?? start) < start || (activity.busyAt ?? start) > activity.idleAt) return
-    if (activity.outcome === "failed" || activity.outcome === "interrupted") return activity.outcome
+    return this.sessions.terminalOutcome(doc, activity)
   }
 
-  async interruptAssignedSession(sessionID: string, owner: MissionDocV3, retryBusy = false) {
-    const info = await this.verifiedSession(sessionID, owner, undefined, true)
-    if (info === "unavailable") return false
-    const before = this.activity(info)
-    if (sessionID === owner.sessionID) markGoalControl(this.store.projectToken, owner.id, "interrupt")
-    if (!retryBusy || !before.busy) return this.interruptSession(sessionID)
-    if (await this.interruptSession(sessionID)) return true
-    // The failed pass still holds the assignment reservation. Retry only
-    // while the same native execution and its parent are both verified.
-    const current = await this.sessionActivity(sessionID, owner)
-    if (current === "unavailable" || !current.busy || current.busyAt !== before.busyAt) return false
-    return this.interruptSession(sessionID)
+  interruptAssignedSession(sessionID: string, owner: MissionDocV3, retryBusy = false) {
+    return this.sessions.interruptAssignedSession(sessionID, owner, retryBusy)
   }
 
-  async interruptSession(sessionID: string): Promise<boolean> {
-    const result = await this.runSafe(this.ctx.session.interrupt({ sessionID: Session.ID.make(sessionID) }), undefined)
-    if (!result) return false
-    if (result.interrupted) return true
-    // A previous attempt can already have interrupted this session.
-    const activity = await this.sessionActivity(sessionID)
-    return activity !== "unavailable" && !activity.busy
+  interruptSession(sessionID: string): Promise<boolean> {
+    return this.sessions.interruptSession(sessionID)
   }
 
   removeSession(sessionID: string): Promise<void> {
-    return this.runSafe(
-      this.ctx.session.remove({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.as(undefined)),
-      undefined,
-    )
+    return this.sessions.removeSession(sessionID)
   }
 }
