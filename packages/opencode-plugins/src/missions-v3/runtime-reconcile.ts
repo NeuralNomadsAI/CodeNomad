@@ -86,6 +86,7 @@ export interface MissionReconcilerHost {
   recheckInstruction(doc: MissionDocV3, trigger?: Goal.State | "release" | "confirm"): void
   recheckDeferredTicks(doc: MissionDocV3, options?: ReconcileStartupOptions): void
   recheckReleasedPass(doc: MissionDocV3, restart?: Goal.State): void
+  recheckChildWait(parent: MissionDocV3): void
   recheckAutonomousParent(parentID: string): Promise<void>
   controlMission(
     missionID: string,
@@ -637,7 +638,10 @@ export class MissionReconciler {
         repairedTerminal = true
         current = repaired.mission ?? current
         for (const changed of repaired.changed) this.host.emit(changed)
-        if (repaired.wokeParentID) await this.host.recheckAutonomousParent(repaired.wokeParentID)
+        if (repaired.wokeParent) {
+          if (repaired.wokeParent.autonomy) await this.host.recheckAutonomousParent(repaired.wokeParent.id)
+          else this.host.recheckChildWait(repaired.wokeParent)
+        }
       }
     }
     if (cleanup) return { result: "reconciled", mission: current }

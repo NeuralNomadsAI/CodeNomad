@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
+import { setImmediate } from "node:timers/promises"
 import { Effect } from "effect"
 import { MissionRuntimeV3 } from "./runtime"
 import { missionDocKey, projectTokenFor, type MissionDocV3, type MissionNodeV3 } from "./schema"
-import { createMockPluginHarness, harnessStore } from "./test-harness"
+import { createMockPluginHarness, harnessStore, waitUntil } from "./test-harness"
 
 const brief = { title: "Check", objective: "Verify parent link coherence" }
 
@@ -553,21 +554,122 @@ describe("parent link coherence with terminal sub-Mission pass", () => {
       const revA1 = (h.storageData.get(childAKey) as unknown as MissionDocV3).revision
       const offWait = await store.repairTerminal(childA.id, revA1, true)
       assert.equal(offWait.changed.length, 1)
-      assert.equal(offWait.wokeParentID, undefined)
+      assert.equal(offWait.wokeParent, undefined)
 
       // 2. Link already terminal even when A is listed in waiting: no parent repair and no wake.
       setParent([childA.id], "completed")
       const alreadyDone = await store.repairTerminal(childA.id, revA1, true)
       assert.equal(alreadyDone.changed.length, 0)
-      assert.equal(alreadyDone.wokeParentID, undefined)
+      assert.equal(alreadyDone.wokeParent, undefined)
 
-      // 3. Active link in parent's current waiting set transitions to terminal: reports wokeParentID.
+      // 3. Active link in parent's current waiting set transitions to terminal: reports wokeParent.
       setParent([childA.id], "running")
       const onWait = await store.repairTerminal(childA.id, revA1, true)
       assert.equal(onWait.changed.length, 1)
-      assert.equal(onWait.wokeParentID, parent.id)
+      assert.equal(onWait.wokeParent?.id, parent.id)
       const after = h.storageData.get(parentKey) as unknown as MissionDocV3
       assert.deepEqual([findLink(after, childA.id)?.status, findLink(after, childA.id)?.summary], ["completed", "A done"])
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it("rechecks native childWait without fabricating childResult, respects live siblings, skips summary-only repairs, and wakes once on last child", async () => {
+    let clock = 1_760_000_000_000
+    const now = () => (clock += 100)
+    const h = await createMockPluginHarness({ autonomous: false, skipStartupReconcile: true, now })
+    try {
+      const parentSid = "ses_native_parent"
+      h.sessions.set(parentSid, { id: parentSid, title: "Parent", projectID: "prj_demo" })
+      const parent: MissionDocV3 = await h.callRpc("create", { title: "Parent", objective: "Coordinate", sessionID: parentSid })
+      const childA: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "A", objective: "Child A" })
+      const childB: MissionDocV3 = await h.callRpc("create", { parentID: parent.id, title: "B", objective: "Child B" })
+      await h.callTool("mission_report", { outcome: "completed", summary: "A done" }, childA.sessionID!)
+
+      const store = harnessStore(h, parent)
+      const parentKey = missionDocKey(store.projectToken, parent.id)
+      const childAKey = missionDocKey(store.projectToken, childA.id)
+      const resumeCommands = () => h.commands.filter(c => c.sessionID === parentSid && c.name === "goal" && c.text === "resume").length
+
+      const installPausedWait = (linkAStatus: "running" | "completed") => {
+        const pausedAt = now()
+        const storedParent = structuredClone(h.storageData.get(parentKey)) as MissionDocV3
+        h.goals.set(parentSid, {
+          id: "goal_parent", objective: "Coordinate", status: "paused", reason: "Paused by the user",
+          rounds: 1, maxRounds: 20, boot: "boot_1", updatedAt: pausedAt,
+        })
+        h.storageData.set(parentKey, {
+          ...storedParent,
+          goal: {
+            goalID: "goal_parent", status: "paused", restartResumes: 0, updatedAt: pausedAt,
+            childWait: { sessionID: parentSid, runID: storedParent.runs[0]!.id, pausedAt },
+          },
+          nodes: storedParent.nodes.map(n =>
+            n.kind === "mission" && n.childMissionID === childA.id
+              ? { ...n, status: linkAStatus, summary: linkAStatus === "running" ? "Late A progress" : "A done" }
+              : n),
+        } as any)
+      }
+
+      // 1. Sibling B is still active: repairing A's drifted active link must not wake parent or mint childResult.
+      installPausedWait("running")
+      assert.equal(await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ retryDelayMs: 0 }), 1)
+      await setImmediate()
+      await setImmediate()
+      const afterWithSibling = h.storageData.get(parentKey) as unknown as MissionDocV3
+      assert.deepEqual([findLink(afterWithSibling, childA.id)?.status, findLink(afterWithSibling, childA.id)?.summary], ["completed", "A done"])
+      assert.equal(afterWithSibling.goal?.childResult, undefined)
+      assert.ok(afterWithSibling.goal?.childWait)
+      assert.equal(h.goals.get(parentSid)?.status, "paused")
+      assert.equal(resumeCommands(), 0)
+
+      // 2. Summary-only repair on already-terminal child A must not wake parent even with no live siblings.
+      await h.callTool("mission_report", { outcome: "completed", summary: "B done" }, childB.sessionID!)
+      installPausedWait("completed")
+      const settledA = structuredClone(h.storageData.get(childAKey)) as MissionDocV3
+      const lateAt = (settledA.runs[0]!.endedAt ?? settledA.updatedAt) + 5_000
+      h.storageData.set(childAKey, {
+        ...settledA,
+        summary: "Late A summary",
+        reports: [...settledA.reports, {
+          id: "rpt_late_summary_only", sessionID: parentSid, outcome: "progress",
+          summary: "Late A summary", evidence: [], next: [], createdAt: lateAt,
+        }],
+      } as any)
+      const parentRevBeforeSummaryOnly = (h.storageData.get(parentKey) as unknown as MissionDocV3).revision
+      assert.equal(await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ missionIDs: [childA.id], retryDelayMs: 0 }), 1)
+      await setImmediate()
+      await setImmediate()
+      assert.equal((h.storageData.get(childAKey) as unknown as MissionDocV3).summary, "A done")
+      assert.equal((h.storageData.get(parentKey) as unknown as MissionDocV3).revision, parentRevBeforeSummaryOnly)
+      assert.equal(h.goals.get(parentSid)?.status, "paused")
+      assert.equal(resumeCommands(), 0)
+
+      // 3. Last active child: active->terminal repair wakes parent once via recheckChildWait without duplicating sends.
+      installPausedWait("running")
+      assert.equal(await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ missionIDs: [childA.id], retryDelayMs: 0 }), 1)
+      await waitUntil(() => h.goals.get(parentSid)?.status === "active", 600)
+      await setImmediate()
+      const afterWake = h.storageData.get(parentKey) as unknown as MissionDocV3
+      assert.deepEqual([findLink(afterWake, childA.id)?.status, findLink(afterWake, childA.id)?.summary], ["completed", "A done"])
+      assert.equal(afterWake.goal?.childResult, undefined)
+      assert.equal(afterWake.goal?.childWait, undefined)
+      assert.equal(resumeCommands(), 1)
+
+      // Full startup reconciliation across both parent and child also sends no duplicate resume command.
+      assert.equal(await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ retryDelayMs: 0 }), 0)
+      await setImmediate()
+      assert.equal(resumeCommands(), 1)
+
+      // Re-drift A and run full startup covering both parent and child together: still exactly one new resume command.
+      installPausedWait("running")
+      assert.ok((await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ retryDelayMs: 0 })) >= 1)
+      await waitUntil(() => h.goals.get(parentSid)?.status === "active", 600)
+      await setImmediate()
+      assert.equal((h.storageData.get(parentKey) as unknown as MissionDocV3).goal?.childResult, undefined)
+      assert.equal(resumeCommands(), 2)
+      assert.equal(await new MissionRuntimeV3(h.ctx, store, { now }).reconcileStartup({ retryDelayMs: 0 }), 0)
+      assert.equal(resumeCommands(), 2)
     } finally {
       await h.dispose()
     }

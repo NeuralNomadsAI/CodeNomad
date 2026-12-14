@@ -128,6 +128,7 @@ export class MissionRuntimeV3 {
       recheckInstruction: (doc, trigger) => this.wake.recheckInstruction(doc, trigger),
       recheckDeferredTicks: (doc, opts) => this.wake.recheckDeferredTicks(doc, opts),
       recheckReleasedPass: (doc, restart) => this.wake.recheckReleasedPass(doc, restart),
+      recheckChildWait: parent => this.wake.recheckChildWait(parent),
       recheckAutonomousParent: parentID => this.wake.recheckAutonomousParent(parentID),
       controlMission: (id, action, opts) => this.controlMission(id, action, opts),
     })
