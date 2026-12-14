@@ -1,6 +1,49 @@
 use super::*;
 
 #[test]
+fn scroll_before_sync_does_not_reveal_a_filtered_hit_or_rearm_it_on_the_next_page() {
+    use codenomad_client::search::{Hit, Kind};
+
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, json!({"showThinkingBlocks": false}));
+    s.messages = vec![
+        crate::history::decode_message(&json!({
+            "id":"a", "type":"assistant", "time":{"completed":1},
+            "content":[{"type":"reasoning","text":"needle"},{"type":"text","text":"answer"}]
+        }))
+        .unwrap()
+        .into(),
+    ];
+    let mut hit = crate::chat::search_hit::SearchHit::new(
+        &Hit {
+            session: "s".into(),
+            message: "a".into(),
+            role: "assistant".into(),
+            part: 0,
+            kind: Kind::Reasoning,
+            excerpt: "needle".into(),
+        },
+        "needle",
+        false,
+    );
+    hit.restore_pending = true;
+    s.transcript_display.search_highlight = Some(hit);
+
+    // The scroll observer has published the gesture, but navigation::poll has not run.
+    let t = owner(&mut s);
+    let mut scroll = t.scroll.get();
+    scroll.transcript += 1;
+    t.scroll.set(scroll);
+    navigation::restore_search(&mut s);
+    assert!(!owner(&mut s).jump.filtered);
+    assert!(s.transcript_display.search_highlight.is_some());
+    owner(&mut s).jump.last = scroll;
+    navigation::restore_search(&mut s);
+    assert!(!owner(&mut s).jump.filtered);
+    assert!(s.transcript_display.search_highlight.is_some());
+}
+
+#[test]
 fn restore_search_filtered_notice_survives_disabled_timeline_and_reveal_defers_for_input() {
     use codenomad_client::search::{Hit, Kind};
 
