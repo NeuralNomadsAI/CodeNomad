@@ -198,8 +198,7 @@ pub struct LogFile {
     /// When set (default `<config_dir>/logs/server.log`), both this config directory and its
     /// `logs` directory must pass `data_owner::protect` before any directory or file is created.
     private_config_dir: Option<PathBuf>,
-    file: Option<File>,
-    size: u64,
+    lock: Option<File>,
     failed: bool,
 }
 
@@ -214,14 +213,13 @@ impl LogFile {
     }
 
     fn with_protection(path: PathBuf, max_bytes: u64, private_config_dir: Option<PathBuf>) -> Self {
-        Self { path, max_bytes, private_config_dir, file: None, size: 0, failed: false }
+        Self { path, max_bytes, private_config_dir, lock: None, failed: false }
     }
 
-    fn ensure_open(&mut self) -> io::Result<()> {
-        if self.file.is_some() {
-            return Ok(());
-        }
+    fn open_lock(&self) -> io::Result<File> {
+        let lock = self.path.with_added_extension("lock");
         crate::bench::checked_fixture_path(&self.path)?;
+        crate::bench::checked_fixture_path(&lock)?;
         if let Some(config_dir) = &self.private_config_dir {
             reject_link_or_reparse_dir(config_dir)?;
             crate::shared::data_owner::protect(config_dir)?;
@@ -231,37 +229,39 @@ impl LogFile {
                 reject_link_or_reparse_dir(logs_dir)?;
                 crate::shared::data_owner::protect(logs_dir)?;
             }
-            reject_link_or_reparse_file(&self.path)?;
+            reject_link_or_reparse_file(&lock)?;
         } else if let Some(parent) = self.path.parent()
             && !parent.as_os_str().is_empty()
         {
             fs::create_dir_all(parent)?;
         }
         let mut options = OpenOptions::new();
-        options.create(true).append(true);
+        options.create(true).truncate(false).read(true).write(true);
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let file = options.open(&self.path)?;
-        self.size = file.metadata()?.len();
-        self.file = Some(file);
-        Ok(())
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(lock)
     }
 
-    fn rotate(&mut self) -> io::Result<()> {
+    fn append(&self, line: &str) -> io::Result<()> {
         crate::bench::checked_fixture_path(&self.path)?;
-        crate::bench::checked_fixture_path(&previous_log_file(&self.path))?;
-        // Close our handle first so Windows permits replacing the previous file.
-        self.file = None;
-        // Another backend may hold either file open: keep appending and retry a file later.
-        let _ = fs::rename(&self.path, previous_log_file(&self.path));
-        self.ensure_open()?;
-        if self.size >= self.max_bytes {
-            self.size = 0;
+        if let Some(config_dir) = &self.private_config_dir {
+            reject_link_or_reparse_dir(config_dir)?;
+            if let Some(dir) = self.path.parent() {
+                reject_link_or_reparse_dir(dir)?;
+            }
+            reject_link_or_reparse_file(&self.path)?;
         }
-        Ok(())
+        if fs::metadata(&self.path).is_ok_and(|meta| meta.len() >= self.max_bytes) {
+            let previous = previous_log_file(&self.path);
+            crate::bench::checked_fixture_path(&previous)?;
+            // If another program prevents rotation, continue appending to the current file.
+            let _ = fs::rename(&self.path, previous);
+        }
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(&self.path)?.write_all(line.as_bytes())
     }
 
     /// Appends `line` synchronously, rotating before writing once `size >= max_bytes`.
@@ -270,18 +270,19 @@ impl LogFile {
             return;
         }
         let result = (|| -> io::Result<()> {
-            self.ensure_open()?;
-            if self.size >= self.max_bytes {
-                self.rotate()?;
-            }
-            if let Some(file) = self.file.as_mut() {
-                file.write_all(line.as_bytes())?;
-                self.size = self.size.saturating_add(line.len() as u64);
-            }
+            // Serialize size check, rotation and append on a stable file across backends.
+            // Only the lock survives a write: the log path can change under an idle writer.
+            let lock = match self.lock.take() {
+                Some(lock) => lock,
+                None => self.open_lock()?,
+            };
+            lock.lock()?;
+            self.append(line)?;
+            lock.unlock()?;
+            self.lock = Some(lock);
             Ok(())
         })();
         if result.is_err() {
-            self.file = None;
             self.failed = true;
         }
     }
@@ -330,12 +331,7 @@ pub fn init(launch: &super::Launch) {
         },
         other => ServerLog::new(other, launch.log_level),
     };
-    let host = launch.https.as_ref().map_or(launch.http.ip, |https| https.bind.ip);
-    logger.log(
-        Level::Info,
-        "app",
-        &format!("Starting CodeNomad CLI server host={host} root={}", launch.root.display()),
-    );
+    logger.log(Level::Info, "app", &format!("Starting CodeNomad CLI server root={}", launch.root.display()));
     if launch.auth.skip {
         logger.log(
             Level::Warn,
@@ -399,6 +395,28 @@ pub fn error(component: &str, message: &str) {
 mod tests {
     use super::*;
     use regex::Regex;
+
+    #[test]
+    fn regression_boot_b6_second_writer_follows_rotation() {
+        let dir = crate::shared::test_dir("boot-rotation");
+        let file = server_log_file(&dir);
+        let previous = previous_log_file(&file);
+        let mut b = LogFile::with_max_bytes(file.clone(), 8);
+        let mut a = LogFile::with_max_bytes(file.clone(), 8);
+        b.write_raw("B");
+        a.write_raw("1234567");
+        a.write_raw("abcdefgh");
+        assert_eq!(fs::read_to_string(&previous).unwrap(), "B1234567");
+        a.write_raw("A");
+        assert_eq!(fs::read_to_string(&previous).unwrap(), "abcdefgh");
+        b.write_raw("latest");
+        let failed = b.failed;
+        drop((a, b));
+        let current = fs::read_to_string(&file).unwrap();
+        let archive = fs::read_to_string(&previous).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(current, "Alatest", "archive={archive:?}, writer B failed={failed}");
+    }
 
     #[test]
     fn destinations_resolve_default_explicit_file_and_stdout() {

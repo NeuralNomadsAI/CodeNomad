@@ -84,9 +84,18 @@ struct OwnershipCache {
     owned_dirs: HashMap<String, bool>,
 }
 
-/// Mirrors TS `ownedShellDirectory` (`opencode/background-shells.ts:17-23`):
-/// when `metadata.sessionID` is present, session `location.directory` is authoritative
-/// (a tool's `cwd` may be `/tmp` or another workspace); otherwise direct API shells use `cwd`.
+fn needs_job_session(shell: &Value) -> bool {
+    shell["metadata"]["sessionID"].as_str().is_none_or(|sid| sid.trim().is_empty())
+}
+
+fn set_job_session(shell: &mut Value, sid: &str) {
+    if !shell["metadata"].is_object() {
+        shell["metadata"] = json!({});
+    }
+    shell["metadata"]["sessionID"] = json!(sid);
+}
+
+/// Session placement (from the shell or its job) takes precedence over a tool's temporary cwd.
 async fn owned_shell_directory(
     app: &Shared,
     workspace: &Workspace,
@@ -159,10 +168,15 @@ async fn fetch_background_shell_ids(
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
     principal: &crate::auth::Principal,
+    target: Option<&str>,
 ) -> Result<HashMap<String, Option<String>>, Error> {
     let mut url = endpoint.url.clone();
     url.path_segments_mut().map_err(|_| upstream_error())?.clear().extend(["api", "experimental", "job"]);
-    url.query_pairs_mut().append_pair("kind", "shell").append_pair("status", "running");
+    url.query_pairs_mut().append_pair("kind", "shell");
+    // The final output read races job completion. Only the inventory is running-only.
+    if target.is_none() {
+        url.query_pairs_mut().append_pair("status", "running");
+    }
     let response = tokio::select! {
         biased;
         _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
@@ -180,14 +194,23 @@ async fn fetch_background_shell_ids(
     let value = read_json(response, SHELL_LIST_LIMIT).await.map_err(|_| upstream_error())?;
     let jobs =
         value.get("data").and_then(Value::as_array).or_else(|| value.as_array()).ok_or_else(|| upstream_error())?;
-    let mut ids = HashMap::with_capacity(jobs.len());
+    let mut ids = HashMap::new();
     for job in jobs {
         if job["kind"].as_str() == Some("shell")
             && let Some(shell_id) = job["shellID"].as_str()
             && !shell_id.is_empty()
+            && target.is_none_or(|id| id == shell_id)
         {
-            let session_id = job["sessionID"].as_str().filter(|s| valid_id(s)).map(str::to_owned);
-            ids.insert(shell_id.to_owned(), session_id);
+            let session_id = match &job["sessionID"] {
+                Value::Null => None,
+                Value::String(sid) if valid_id(sid) => Some(sid.clone()),
+                _ => return Err(upstream_error()),
+            };
+            if let Some(previous) = ids.insert(shell_id.to_owned(), session_id.clone())
+                && previous != session_id
+            {
+                return Err(upstream_error());
+            }
         }
     }
     Ok(ids)
@@ -275,7 +298,7 @@ pub(crate) async fn workspace_inventory(
         },
     };
     let result = tokio::try_join!(
-        fetch_background_shell_ids(&app, &workspace, &endpoint, &principal),
+        fetch_background_shell_ids(&app, &workspace, &endpoint, &principal, None),
         fetch_native_shells(&app, &workspace, &endpoint, &principal, &directory),
     );
     let (bg_ids, (location_dir, shells)) = match result {
@@ -293,14 +316,9 @@ pub(crate) async fn workspace_inventory(
             continue;
         };
         if let Some(sid) = job_session_id
-            && shell["metadata"]["sessionID"].as_str().is_none_or(|s| s.trim().is_empty())
+            && needs_job_session(&shell)
         {
-            if !shell["metadata"].is_object() {
-                shell["metadata"] = json!({});
-            }
-            if let Some(meta) = shell["metadata"].as_object_mut() {
-                meta.insert("sessionID".into(), json!(sid));
-            }
+            set_job_session(&mut shell, sid);
         }
         match owned_shell_directory(&app, &workspace, &endpoint, &principal, &shell, Some(&mut cache)).await {
             Ok(Some(_)) => kept.push(shell),
@@ -457,8 +475,17 @@ pub(super) async fn handle(
     if !inspect_status.is_success() {
         return Err(upstream_error());
     }
-    let shell_record = read_json(inspect, 512 * 1024).await.map_err(|_| upstream_error())?;
-    let shell_data = if shell_record["data"].is_object() { &shell_record["data"] } else { &shell_record };
+    let mut shell_record = read_json(inspect, 512 * 1024).await.map_err(|_| upstream_error())?;
+    let shell_data = if shell_record["data"].is_object() { &mut shell_record["data"] } else { &mut shell_record };
+    if shell_data["id"] != shell_id {
+        return Err(upstream_error());
+    }
+    if needs_job_session(shell_data)
+        && let Some(Some(sid)) =
+            fetch_background_shell_ids(app, workspace, endpoint, principal, Some(shell_id)).await?.get(shell_id)
+    {
+        set_job_session(shell_data, sid);
+    }
     let owner_dir = owned_shell_directory(app, workspace, endpoint, principal, shell_data, None)
         .await?
         .ok_or_else(|| error(Status::FORBIDDEN, "Shell does not belong to workspace"))?;

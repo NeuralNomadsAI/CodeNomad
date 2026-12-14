@@ -11,8 +11,10 @@ use serde_json::{Value, json};
 
 use super::guards::{foreign, is_transport_json_content_type, relayed};
 use super::mutation::InputRecheck;
+use super::request::session_action;
 use crate::opencode::{
-    Endpoint, NativeBody, pre_dispatch_unavailable, proof_read::ProofReadBudget, read_json, upstream_error,
+    Endpoint, NativeBody, pre_dispatch_unavailable, proof_read::ProofReadBudget, proxy_write::WriteKind, read_json,
+    upstream_error,
 };
 use crate::{Error, Shared, Workspace, error, not_found};
 
@@ -98,6 +100,13 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
         guard_memory_mutation,
         permission_refreshed,
     } = ctx;
+    let kind = if send_input {
+        WriteKind::Input
+    } else if method == "POST" && session_action(&route) == Some("generate") {
+        WriteKind::Generation
+    } else {
+        WriteKind::Mutation
+    };
     let dispatched_mutation = mutation.is_some();
     let observer = principal.0.clone();
     let self_invalidated = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -142,7 +151,9 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     Err(upstream_error())
                 };
             }
-            if send_input {
+            let pending_list =
+                method == "GET" && !permission_summary && matches!(session_action(&route), Some("form" | "permission"));
+            if send_input || pending_list {
                 let recheck = InputRecheck {
                     app: &app,
                     workspace: &workspace,
@@ -814,7 +825,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     notified.await;
                 }
             }),
-            send_input,
+            kind,
         };
         crate::opencode::proxy_write::forward(permit, rules_lock, session_cleanup_guard, guards, dispatch).await
     } else {

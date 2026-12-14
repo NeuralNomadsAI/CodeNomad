@@ -22,6 +22,7 @@ use crate::{
     App, Shared, Workspace,
     auth::Principal,
     error, files,
+    files::node_path::Style,
     opencode::{self, Endpoint},
     worktrees::ownership,
 };
@@ -224,15 +225,19 @@ fn session_directory(session: &Value) -> Option<&str> {
 }
 
 fn same_directory(left: &str, right: &str) -> bool {
+    same_directory_for(Style::host(), left, right)
+}
+
+fn same_directory_for(style: Style, left: &str, right: &str) -> bool {
     let normalize = |raw: &str| {
-        let mut s = raw.replace('\\', "/");
+        let mut s = if style == Style::Win32 { raw.replace('\\', "/") } else { raw.to_owned() };
         while s.len() > 1 && s.ends_with('/') {
-            if cfg!(windows) && s.len() == 3 && s.as_bytes()[1] == b':' {
+            if style == Style::Win32 && s.len() == 3 && s.as_bytes()[1] == b':' {
                 break;
             }
             s.pop();
         }
-        if cfg!(windows) { s.to_ascii_lowercase() } else { s }
+        if style == Style::Win32 { s.to_ascii_lowercase() } else { s }
     };
     normalize(left) == normalize(right)
 }
@@ -562,7 +567,14 @@ async fn mutate(app: Shared, wid: String, session_id: String, automation_id: Str
         };
         return no_store((Status::BAD_GATEWAY, Json(payload)).into_response());
     }
-    let Some(current) = inspect_body.as_ref().and_then(|v| project_automation(&v["data"])) else {
+    let project_target = |body: &Value| {
+        let data = &body["data"];
+        if data["id"] != automation_id {
+            return None;
+        }
+        project_automation(data)
+    };
+    let Some(current) = inspect_body.as_ref().and_then(project_target) else {
         return no_store(
             (Status::BAD_GATEWAY, Json(json!({ "status": "error", "error": "Automation response was invalid" })))
                 .into_response(),
@@ -635,7 +647,11 @@ async fn mutate(app: Shared, wid: String, session_id: String, automation_id: Str
     if matches!(action, Action::Delete) {
         return no_store(Json(json!({ "status": "ok" })).into_response());
     }
-    if let Some(updated) = body.as_ref().and_then(|v| project_automation(&v["data"])) {
+    if let Some(updated) = body.as_ref().and_then(project_target)
+        && updated.session_id == current.session_id
+        && updated.project_id == current.project_id
+        && same_directory(&updated.directory, &current.directory)
+    {
         return no_store(Json(json!({ "status": "ok", "automation": updated.automation })).into_response());
     }
     no_store(Json(json!({ "status": "ok" })).into_response())
@@ -848,6 +864,18 @@ pub(crate) async fn delete_done(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_directory_preserves_literal_backslashes_on_posix() {
+        assert!(same_directory_for(Style::Posix, r"/tmp/projet\src", r"/tmp/projet\src/"));
+        assert!(!same_directory_for(Style::Posix, "/tmp/projet/src", r"/tmp/projet\src"));
+    }
+
+    #[test]
+    fn same_directory_accepts_mixed_separators_on_windows() {
+        assert!(same_directory_for(Style::Win32, "C:/projet/src/", r"c:\projet\src"));
+        assert!(!same_directory_for(Style::Win32, "C:/projet/src", r"C:\projet\other"));
+    }
 
     #[test]
     fn projects_automation_and_strips_internal_fields() {
@@ -1254,7 +1282,30 @@ mod tests {
 
     #[tokio::test]
     async fn list_advertises_can_run_now_and_run_forwards_to_upstream() {
+        let (status, body, posts) = run_now_case("aut_active", "aut_active").await;
+        assert_eq!(posts, 1);
+        assert_eq!(status, Status::OK);
+        assert_eq!(body["status"], "ok");
+        assert_eq!(body["automation"]["runCount"], 2);
+    }
+
+    #[tokio::test]
+    async fn run_refuses_to_dispatch_after_inspecting_another_automation() {
+        let (status, body, posts) = run_now_case("aut_other", "aut_active").await;
+        assert_eq!(posts, 0, "unexpected POST after mismatched inspection: {status} {body}");
+        assert!(!status.is_success());
+    }
+
+    #[tokio::test]
+    async fn run_does_not_publish_another_automations_result() {
+        let (status, body, posts) = run_now_case("aut_active", "aut_other").await;
+        assert_eq!(posts, 1);
+        assert!(body.get("automation").is_none(), "mismatched result: {status} {body}");
+    }
+
+    async fn run_now_case(inspected: &'static str, returned: &'static str) -> (Status, Value, usize) {
         use axum::routing::{get, post};
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
         let dir = dunce::canonicalize(crate::shared::test_dir("automations-run-now")).unwrap();
         let dir_str = dir.to_string_lossy().into_owned();
@@ -1264,6 +1315,8 @@ mod tests {
         let dir_list = dir_str.clone();
         let dir_get = dir_str.clone();
         let dir_run = dir_str.clone();
+        let posts = Arc::new(AtomicUsize::new(0));
+        let counted = posts.clone();
         let router = axum::Router::new()
             .route(
                 "/api/session/ses_a",
@@ -1306,7 +1359,7 @@ mod tests {
                     async move {
                         Json(json!({
                             "data": {
-                                "id": "aut_active",
+                                "id": inspected,
                                 "name": "Periodic",
                                 "projectID": "proj_1",
                                 "directory": d,
@@ -1325,11 +1378,12 @@ mod tests {
             .route(
                 "/api/experimental/automation/aut_active/run",
                 post(move || {
+                    counted.fetch_add(1, Relaxed);
                     let d = dir_run.clone();
                     async move {
                         Json(json!({
                             "data": {
-                                "id": "aut_active",
+                                "id": returned,
                                 "name": "Periodic",
                                 "projectID": "proj_1",
                                 "directory": d,
@@ -1425,11 +1479,11 @@ mod tests {
             Extension(Principal(tokio_util::sync::CancellationToken::new())),
         )
         .await;
-        assert_eq!(resp_run.status(), Status::OK);
+        let status = resp_run.status();
         let body_run: Value =
             serde_json::from_slice(&axum::body::to_bytes(resp_run.into_body(), 1024 * 1024).await.unwrap()).unwrap();
         server.abort();
-        assert_eq!(body_run["status"], "ok");
-        assert_eq!(body_run["automation"]["runCount"], 2);
+        let _ = std::fs::remove_dir_all(dir);
+        (status, body_run, posts.load(Relaxed))
     }
 }

@@ -315,7 +315,7 @@ async fn snapshot_for_owned(
     let entries = exports["data"].as_array().ok_or_else(unavailable)?;
     let connections = binding["data"]["connections"].as_array().ok_or_else(unavailable)?;
     let mut logins = Map::new();
-    let mut eligible = 0usize;
+    let mut eligible = std::collections::HashSet::new();
     let now = now_ms();
     for item in connections.iter().take(128) {
         if item["type"] != "credential"
@@ -331,7 +331,9 @@ async fn snapshot_for_owned(
             continue;
         };
         let Some(cred) = selection::build_credential(spec, entry, now) else { continue };
-        eligible += 1;
+        if item["status"]["status"] != "needs_auth" && cred.readable() {
+            eligible.insert(id);
+        }
         if item["label"] == "default"
             && let Some(email) = cred.login
         {
@@ -349,7 +351,7 @@ async fn snapshot_for_owned(
     if !app.native.current(endpoint) {
         return Err(unavailable());
     }
-    Ok(Snapshot { supported: eligible >= 2, enabled, logins })
+    Ok(Snapshot { supported: eligible.len() >= 2, enabled, logins })
 }
 
 #[cfg(test)]

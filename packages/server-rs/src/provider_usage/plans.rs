@@ -33,6 +33,7 @@ pub async fn read(p: &Provider, context: &Context, auth: &Value, http: &Http) ->
                     (!code.is_empty() && code.len() <= 8 && code.bytes().all(|b| b.is_ascii_digit())).then_some(code);
                 return Err(Failed { code, ..reason("provider-error") });
             }
+            let mut credits = Fields::new();
             for limit in arr(&payload["data"]["limits"]) {
                 let unit = match limit["unit"].as_f64() {
                     Some(3.0) => Some(HOUR),
@@ -55,11 +56,15 @@ pub async fn read(p: &Provider, context: &Context, auth: &Value, http: &Http) ->
                             num(&limit["currentValue"]).or_else(|| Some(allowance? - num(&limit["remaining"])?));
                         let percent = percent.or_else(|| Some(consumed? / allowance.filter(|n| *n > 0.0)? * 100.0));
                         if percent.is_some() {
-                            windows.insert(label(seconds), window(percent, seconds, reset, None));
+                            credits.insert(label(seconds), window(percent, seconds, reset, None));
                         }
                     }
                     _ => {}
                 }
+            }
+            for (key, credit) in credits {
+                let key = if windows.contains_key(&key) { format!("credits:{key}") } else { key };
+                windows.insert(key, credit);
             }
             if windows.is_empty() {
                 return Err(reason("provider-error"));

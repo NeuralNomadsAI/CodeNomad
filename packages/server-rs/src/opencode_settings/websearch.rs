@@ -129,7 +129,7 @@ pub(super) async fn put(
     };
     let principal = principal_token(principal);
     let provider = mutation.provider;
-    match edit_config_document(&app, &id, &mutation.directory, mutation.scope, None, principal, move |document| {
+    match edit_config_document(&app, &id, &mutation.directory, mutation.scope, None, principal, move |document, _| {
         edit_websearch(document, &provider)
     })
     .await

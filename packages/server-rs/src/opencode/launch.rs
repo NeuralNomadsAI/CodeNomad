@@ -89,7 +89,7 @@ fn daemon_environment_from_iter(
     }
     if let Some(configured) = overrides {
         for (key, value) in configured {
-            let Some(val) = value.as_str() else { continue };
+            let val = value.as_str().ok_or("Invalid OpenCode service environment variable value")?;
             let upper = key.to_ascii_uppercase();
             if upper == "OPENCODE_DB" || upper == "XDG_STATE_HOME" {
                 continue;
@@ -115,9 +115,13 @@ fn daemon_environment_from_iter(
 
 /// Freezes the profile environment and log level for `service start`.
 pub fn daemon_environment_from_config(config_path: Option<&Path>) -> Result<Vec<(String, String)>, String> {
-    let doc = config_path.and_then(|path| crate::settings::document::read(path).ok());
-    let server = doc.as_ref().and_then(|doc| doc.get("server"));
-    let overrides = server.and_then(|server| server.get("environmentVariables")).and_then(serde_json::Value::as_object);
+    let invalid = "Cannot read the OpenCode service environment from the profile";
+    let doc = config_path.map(crate::settings::document::read).transpose().map_err(|_| invalid)?;
+    let server = doc.as_ref().and_then(|doc| doc.get("server")).map(|v| v.as_object().ok_or(invalid)).transpose()?;
+    let overrides = server
+        .and_then(|server| server.get("environmentVariables"))
+        .map(|v| v.as_object().ok_or(invalid))
+        .transpose()?;
     let mut environment = daemon_environment_with_overrides(overrides)?;
     if let Some(level) = crate::settings::server_log_level(server.and_then(|server| server.get("logLevel"))) {
         const KEY: &str = "OPENCODE_LOG_LEVEL";

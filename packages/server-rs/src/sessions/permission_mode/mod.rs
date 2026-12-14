@@ -68,8 +68,8 @@ pub(crate) async fn lock_patch(id: &str, input: &Value) -> Result<tokio::sync::O
 }
 
 fn directory(session: &Value) -> Option<&str> {
-    let location = session["location"].as_object()?;
-    (location.len() == 1).then(|| location["directory"].as_str()).flatten()
+    let location = session["location"].as_object().filter(|l| l.len() == 1)?;
+    location.get("directory")?.as_str().filter(|dir| !dir.is_empty())
 }
 
 fn host() -> &'static str {
@@ -523,6 +523,14 @@ async fn mode_locked(target: &Target<'_>, requested: Option<routes::Mode>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_native_location_without_directory_is_refused() {
+        assert_eq!(directory(&json!({"location":{"directory":"/example"}})), Some("/example"));
+        assert_eq!(directory(&json!({"location":{"directory":""}})), None);
+        assert_eq!(directory(&json!({"location":{"directory":"/example","workspaceID":"wrk_fixture"}})), None);
+        assert_eq!(directory(&json!({"location":{"workspaceID":"wrk_fixture"}})), None);
+    }
 
     #[test]
     fn private_ownership_record_uses_ts_host_digest_and_preserves_neighbors() {

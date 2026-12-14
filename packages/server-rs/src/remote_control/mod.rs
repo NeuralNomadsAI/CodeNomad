@@ -10,7 +10,7 @@ mod tests;
 use std::{
     collections::HashMap,
     path::Path,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -68,7 +68,7 @@ struct ManagerState {
     cli_pairing: Option<cli_pair::Registration>,
     starting: Option<InFlightStart>,
     start_request: Option<Uuid>,
-    pending_start_request: Option<Uuid>,
+    pending_start_request: Option<(Uuid, Arc<OnceLock<String>>)>,
     cancelled_starts: HashMap<Uuid, Instant>,
     closing: Option<(u64, watch::Receiver<bool>)>,
 }
@@ -93,26 +93,45 @@ impl ManagerState {
     }
 
     fn prune_cancelled_starts(&mut self) {
-        self.cancelled_starts.retain(|_, time| time.elapsed() < tunnel::START_TIMEOUT);
+        let pending = self.pending_start_request.as_ref().map(|(id, _)| *id);
+        self.cancelled_starts.retain(|id, time| Some(*id) == pending || time.elapsed() < tunnel::START_TIMEOUT);
     }
 }
 
-struct CleanupGuard(watch::Sender<bool>);
-impl Drop for CleanupGuard {
-    fn drop(&mut self) {
-        let _ = self.0.send(true);
-    }
+async fn completed(mut rx: watch::Receiver<bool>, limit: Duration) -> bool {
+    matches!(tokio::time::timeout(limit, rx.wait_for(|&done| done)).await, Ok(Ok(_)))
 }
 
 struct PendingStartGuard {
     app: Shared,
     request: Option<Uuid>,
 }
+
+impl PendingStartGuard {
+    async fn rollback(&self, devices: &Arc<Lock<devices::Devices>>) -> Result<(), StartError> {
+        let result = devices::set_starts_on_launch_async(devices, false).await;
+        // The lifecycle gate still belongs to this start. A queued cancellation keeps its
+        // own receipt even if another start replaces the manager's error before it runs.
+        let mut state = self.app.remote_control.state.lock().unwrap();
+        if let Err(err) = result {
+            state.error = Some(err.clone());
+            state.start_request = self.request;
+            if let Some((_, receipt)) = &state.pending_start_request {
+                let _ = receipt.set(err.clone());
+            }
+            return Err(StartError::Failed(err));
+        }
+        state.start_request = None;
+        state.error = None;
+        Ok(())
+    }
+}
+
 impl Drop for PendingStartGuard {
     fn drop(&mut self) {
         if let Some(id) = self.request {
             let mut state = self.app.remote_control.state.lock().unwrap();
-            if state.pending_start_request == Some(id) {
+            if state.pending_start_request.as_ref().is_some_and(|(pending, _)| *pending == id) {
                 state.pending_start_request = None;
             }
         }
@@ -133,7 +152,7 @@ struct StartingGuard {
     generation: u64,
     result_tx: watch::Sender<Option<Result<Arc<ActiveTunnel>, String>>>,
     settled: bool,
-    _cleanup: CleanupGuard,
+    cleanup: Option<watch::Sender<bool>>,
 }
 
 impl StartingGuard {
@@ -142,12 +161,20 @@ impl StartingGuard {
         {
             let mut state = self.app.remote_control.state.lock().unwrap();
             state.active_starts = state.active_starts.saturating_sub(1);
-            if state.starting.as_ref().is_some_and(|s| s.generation == self.generation) {
-                state.starting = None;
+            let finished = state.starting.take_if(|s| s.generation == self.generation);
+            if let Some(start) = finished
+                && self.cleanup.is_none()
+                && state.closing.is_none()
+            {
+                // A failed close before readiness also fences a subsequent Stop or shutdown.
+                state.register_closing(start.cleanup);
             }
         }
         Manager::release_lease_if_idle_async(&self.app).await;
         let _ = self.result_tx.send(Some(outcome));
+        if let Some(cleanup) = self.cleanup.take() {
+            let _ = cleanup.send(true);
+        }
     }
 }
 
@@ -181,15 +208,7 @@ impl Drop for StartingGuard {
             let app = self.app.clone();
             let generation = self.generation;
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    let _done = CleanupGuard(close_tx);
-                    if let Some(mut prev) = prev_closing {
-                        let _ = prev.wait_for(|&done| done).await;
-                    }
-                    app.remote_control.ingress.stop_up_to(generation).await;
-                    app.remote_control.state.lock().unwrap().finish_closing(close_id);
-                    Manager::release_lease_if_idle_async(&app).await;
-                });
+                handle.spawn(Manager::release(app, generation, close_id, None, [None, prev_closing], close_tx));
             } else {
                 let mut state = self.app.remote_control.state.lock().unwrap();
                 state.finish_closing(close_id);
@@ -387,7 +406,8 @@ impl Manager {
 
     pub fn status(&self, app: &crate::App, local: bool) -> Value {
         let state = self.state.lock().unwrap();
-        let (disabled_by_admin, starts_on_launch, previews, paired, origins, pairing) = match &app.devices {
+        let (disabled_by_admin, starts_on_launch, previews, paired, origins, tunnel_id, direct_id) = match &app.devices
+        {
             Some(devices) => {
                 let d = devices.lock().unwrap();
                 let origins: Vec<String> = if d.ingress {
@@ -402,6 +422,7 @@ impl Manager {
                     d.paired_count(),
                     origins,
                     d.tunnel_pairing_id(),
+                    d.direct_pairing_id(),
                 )
             }
             None => (
@@ -410,6 +431,7 @@ impl Manager {
                 false,
                 0,
                 Vec::new(),
+                None,
                 None,
             ),
         };
@@ -455,17 +477,19 @@ impl Manager {
         if let Some(err) = error {
             out["error"] = json!(err);
         }
-        if local && !origins.is_empty() {
-            out["directOrigins"] = json!(origins);
-        }
-        if local
-            && !disabled_by_admin
-            && enabled
-            && let Some(id) = pairing
-        {
-            out["tunnelPairingId"] = json!(id);
+        if local {
             if let Some(server) = app.meta.get("serverId") {
                 out["serverId"] = server.clone();
+            }
+            out["directPairingId"] = json!(direct_id);
+            if !origins.is_empty() {
+                out["directOrigins"] = json!(origins);
+            }
+            if !disabled_by_admin
+                && enabled
+                && let Some(id) = tunnel_id
+            {
+                out["tunnelPairingId"] = json!(id);
             }
         }
         out
@@ -509,7 +533,7 @@ impl Manager {
                 let devices_task = devices.clone();
                 let handle = tokio::spawn(async move {
                     let _lifecycle = app_task.remote_control.lifecycle_gate.clone().lock_owned().await;
-                    let _pending_guard = {
+                    let (pending, owns_launch) = {
                         let mut state = app_task.remote_control.state.lock().unwrap();
                         if state.shutting_down {
                             return Err(StartError::Failed("Remote Control is shutting down".into()));
@@ -523,49 +547,36 @@ impl Manager {
                         if devices_task.lock().unwrap().disabled_by_admin {
                             return Err(StartError::Disabled);
                         }
-                        state.pending_start_request = request;
-                        PendingStartGuard { app: app_task.clone(), request }
+                        state.pending_start_request = request.map(|id| (id, Arc::default()));
+                        (PendingStartGuard { app: app_task.clone(), request }, !state.enabled)
                     };
                     devices::set_starts_on_launch_async(&devices_task, true).await.map_err(StartError::Failed)?;
                     let lease_guard = app_task.remote_control.lease_io.clone().lock_owned().await;
-                    let pre_lease = {
-                        let state = app_task.remote_control.state.lock().unwrap();
-                        if state.shutting_down {
-                            Err((true, false))
-                        } else if caller_gone.is_cancelled()
-                            || request.is_some_and(|id| state.cancelled_starts.contains_key(&id))
-                        {
-                            Err((false, !state.enabled))
-                        } else {
-                            Ok(())
-                        }
+                    // Shutdown preserves resume unless an explicit Stop already cancelled this start.
+                    let cancelled = |state: &ManagerState| {
+                        request.is_some_and(|id| state.cancelled_starts.contains_key(&id))
+                            || (!state.shutting_down && caller_gone.is_cancelled())
                     };
-                    if let Err((shutting_down, revert)) = pre_lease {
-                        drop(lease_guard);
-                        if revert {
-                            let _ = devices::set_starts_on_launch_async(&devices_task, false).await;
-                        }
-                        return Err(StartError::Failed(if shutting_down {
-                            "Remote Control is shutting down".into()
-                        } else {
-                            "Remote Control was stopped".into()
-                        }));
-                    }
+                    let skip_lease = {
+                        let state = app_task.remote_control.state.lock().unwrap();
+                        state.shutting_down || cancelled(&state)
+                    };
                     // Explicit Start proceeds even if another backend holds the launch lease; acquire
                     // while `lease_guard` lives inside `spawn_blocking` so it stays serialized with release.
                     let lease = app_task.remote_control.lease.read().unwrap().clone();
-                    let (lease_guard, acquired) = lease
-                        .try_acquire_guarded(lease_guard)
-                        .await
-                        .ok_or_else(|| StartError::Failed("Remote Control lease task failed".into()))?;
+                    let (lease_guard, acquired) = if skip_lease {
+                        (lease_guard, false)
+                    } else {
+                        lease
+                            .try_acquire_guarded(lease_guard)
+                            .await
+                            .ok_or_else(|| StartError::Failed("Remote Control lease task failed".into()))?
+                    };
                     let transition = {
                         let mut state = app_task.remote_control.state.lock().unwrap();
-                        if state.shutting_down {
-                            Err((true, acquired && Self::is_idle(&state), false))
-                        } else if caller_gone.is_cancelled()
-                            || request.is_some_and(|id| state.cancelled_starts.contains_key(&id))
-                        {
-                            Err((false, acquired && Self::is_idle(&state), !state.enabled))
+                        let stopped = cancelled(&state);
+                        if stopped || state.shutting_down {
+                            Err((stopped, acquired && Self::is_idle(&state)))
                         } else {
                             if !state.enabled {
                                 state.generation = state.generation.wrapping_add(1);
@@ -587,19 +598,29 @@ impl Manager {
                                 .begin_ensure_tunnel(&app_task, generation)
                                 .map_err(StartError::Failed)
                         }
-                        Err((shutting_down, should_release, revert_launch)) => {
+                        Err((stopped, should_release)) => {
                             if should_release {
                                 lease.release_guarded(lease_guard).await;
                             } else {
                                 drop(lease_guard);
                             }
-                            if revert_launch {
-                                let _ = devices::set_starts_on_launch_async(&devices_task, false).await;
+                            // Stop can arrive during release. End admission under the same lock
+                            // as the final decision, keeping the receipt live through rollback.
+                            let stopped = {
+                                let mut state = app_task.remote_control.state.lock().unwrap();
+                                let stopped = stopped || cancelled(&state);
+                                if !stopped {
+                                    state.pending_start_request = None;
+                                }
+                                stopped
+                            };
+                            if stopped && owns_launch {
+                                pending.rollback(&devices_task).await?;
                             }
-                            Err(StartError::Failed(if shutting_down {
-                                "Remote Control is shutting down".into()
-                            } else {
+                            Err(StartError::Failed(if stopped {
                                 "Remote Control was stopped".into()
+                            } else {
+                                "Remote Control is shutting down".into()
                             }))
                         }
                     }
@@ -711,6 +732,7 @@ impl Manager {
         // Record targeted start cancellations immediately before awaiting `lifecycle_gate` so
         // cancelling a non-owning request never blocks on another start's I/O, while cancelling an
         // in-flight slow-path `start(Some(id))` still waits for rollback on `lifecycle_gate`.
+        let mut rollback = None;
         if let Some(id) = request {
             let mut state = self.state.lock().unwrap();
             state.prune_cancelled_starts();
@@ -718,12 +740,23 @@ impl Manager {
                 return Err((Status::TOO_MANY_REQUESTS, Json(json!({"code": "remote_control_cancel_limit"}))));
             }
             state.cancelled_starts.insert(id, Instant::now());
-            if state.start_request != request && state.pending_start_request != request {
-                drop(state);
-                return Ok(self.status(app, true));
+            if state.start_request != request {
+                let Some((_, receipt)) = state.pending_start_request.as_ref().filter(|(pending, _)| *pending == id)
+                else {
+                    drop(state);
+                    return Ok(self.status(app, true));
+                };
+                rollback = Some(receipt.clone());
             }
         }
-        let (close_tx, mut close_rx) = watch::channel(false);
+        if let Some(receipt) = rollback {
+            let _lifecycle = self.lifecycle_gate.lock().await;
+            if let Some(err) = receipt.get() {
+                return Err(crate::error(Status::SERVICE_UNAVAILABLE, err));
+            }
+            return Ok(self.status(app, true));
+        }
+        let (close_tx, close_rx) = watch::channel(false);
         let app_task = app.clone();
         let close_rx_for_task = close_rx.clone();
         let outcome = tokio::spawn(async move {
@@ -761,6 +794,7 @@ impl Manager {
                 let mut state = app_task.remote_control.state.lock().unwrap();
                 if state.generation == stop_gen {
                     state.error = Some(err.clone());
+                    state.start_request = request;
                 }
             }
             Some(persist_err)
@@ -770,7 +804,7 @@ impl Manager {
         let Some(persist_err) = outcome else {
             return Ok(self.status(app, true));
         };
-        let closed = tokio::time::timeout(Duration::from_secs(15), close_rx.wait_for(|&done| done)).await.is_ok();
+        let closed = completed(close_rx, Duration::from_secs(15)).await;
         if let Some(err) = persist_err {
             return Err(crate::error(Status::SERVICE_UNAVAILABLE, &err));
         }
@@ -781,9 +815,9 @@ impl Manager {
     }
 
     /// Stops the tunnel and ingress on server exit without clearing `startsOnLaunch`.
-    pub async fn shutdown(&self, app: &Shared) {
+    pub async fn shutdown(&self, app: &Shared) -> bool {
         let (close_tx, mut close_rx) = watch::channel(false);
-        let (stop_gen, close_id, tunnel, prev_cleanup, prev_closing) = {
+        let (stop_gen, close_id, tunnel, prev_cleanup, prev_closing, rollback) = {
             let mut state = self.state.lock().unwrap();
             state.shutting_down = true;
             state.enabled = false;
@@ -792,17 +826,27 @@ impl Manager {
                 s.cancel.cancel();
                 s.cleanup.clone()
             });
+            // Stop can still arrive while this start is waiting for the lease.
+            let rollback = state.pending_start_request.as_ref().map(|(_, receipt)| receipt.clone());
             let (close_id, prev_closing) = state.register_closing(close_rx.clone());
-            (state.generation, close_id, state.take_tunnel(), prev_cleanup, prev_closing)
+            (state.generation, close_id, state.take_tunnel(), prev_cleanup, prev_closing, rollback)
         };
         app.previews.revoke_devices();
         if let Some(devices) = &app.devices {
             devices.lock().unwrap().drop_all_principals();
         }
         self.spawn_release(app, stop_gen, close_id, tunnel, prev_cleanup, prev_closing, close_tx);
-        // Bound server exit wait while leaving `close_rx` false (and the lease unreleased) if
-        // teardown has not actually completed yet.
-        let _ = tokio::time::timeout(Duration::from_secs(15), close_rx.wait_for(|&done| done)).await;
+        // The detached start may still be writing the launch choice after releasing lease_io.
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let closed = close_rx.wait_for(|&done| done).await.is_ok();
+            if let Some(receipt) = rollback {
+                let _lifecycle = self.lifecycle_gate.lock().await;
+                return closed && receipt.get().is_none();
+            }
+            closed
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Runs teardown to true completion in a dedicated task: `close_tx` becomes `true` and the
@@ -825,24 +869,33 @@ impl Manager {
             d.drop_tunnel_principals();
         }
         app.previews.revoke_tunnel_devices();
-        let app = app.clone();
-        tokio::spawn(async move {
-            let _done = CleanupGuard(close_tx);
-            if let Some(mut cleanup) = prev_cleanup {
-                let _ = cleanup.wait_for(|&done| done).await;
+        tokio::spawn(Self::release(app.clone(), stop_gen, close_id, tunnel, [prev_cleanup, prev_closing], close_tx));
+    }
+
+    async fn release(
+        app: Shared,
+        stop_gen: u64,
+        close_id: u64,
+        tunnel: Option<Arc<ActiveTunnel>>,
+        previous: [Option<watch::Receiver<bool>>; 2],
+        close_tx: watch::Sender<bool>,
+    ) {
+        let mut complete = true;
+        for mut task in previous.into_iter().flatten() {
+            complete &= task.wait_for(|&done| done).await.is_ok();
+        }
+        let close_tunnel = async {
+            match tunnel {
+                Some(tunnel) => tunnel.session.close().await,
+                None => true,
             }
-            if let Some(mut closing) = prev_closing {
-                let _ = closing.wait_for(|&done| done).await;
-            }
-            let close_tunnel = async {
-                if let Some(tunnel) = tunnel {
-                    tunnel.session.close().await;
-                }
-            };
-            tokio::join!(close_tunnel, app.remote_control.ingress.stop_up_to(stop_gen));
+        };
+        let (closed, ()) = tokio::join!(close_tunnel, app.remote_control.ingress.stop_up_to(stop_gen));
+        if complete && closed {
             app.remote_control.state.lock().unwrap().finish_closing(close_id);
-            Manager::release_lease_if_idle_async(&app).await;
-        });
+            Self::release_lease_if_idle_async(&app).await;
+            let _ = close_tx.send(true);
+        }
     }
 
     fn begin_ensure_tunnel(
@@ -876,30 +929,25 @@ impl Manager {
         let app = app.clone();
         let wait_prior = self.prior_wait();
         tokio::spawn(async move {
-            let guard = StartingGuard {
-                app: app.clone(),
-                generation,
-                result_tx,
-                settled: false,
-                _cleanup: CleanupGuard(cleanup_tx),
-            };
-            if let Some(mut prev) = prev_cleanup
-                && tokio::time::timeout(wait_prior, prev.wait_for(|&done| done)).await.is_err()
+            let mut guard =
+                StartingGuard { app: app.clone(), generation, result_tx, settled: false, cleanup: Some(cleanup_tx) };
+            if let Some(prev) = prev_cleanup
+                && !completed(prev, wait_prior).await
             {
                 let msg = "Previous Remote Control start is still stopping".to_owned();
                 app.remote_control.record_start_failure(generation, &msg).await;
                 guard.finish(Err(msg)).await;
                 return;
             }
-            if let Some(mut closing) = prev_closing
-                && tokio::time::timeout(wait_prior, closing.wait_for(|&done| done)).await.is_err()
+            if let Some(closing) = prev_closing
+                && !completed(closing, wait_prior).await
             {
                 let msg = "Previous Remote Control tunnel is still closing".to_owned();
                 app.remote_control.record_start_failure(generation, &msg).await;
                 guard.finish(Err(msg)).await;
                 return;
             }
-            let outcome = app.remote_control.open_for_generation(&app, generation, cancel).await;
+            let outcome = app.remote_control.open_for_generation(&app, &mut guard, cancel).await;
             guard.finish(outcome).await;
         });
         Ok(Err(result_rx))
@@ -920,9 +968,10 @@ impl Manager {
     async fn open_for_generation(
         &self,
         app: &Shared,
-        generation: u64,
+        guard: &mut StartingGuard,
         cancel: CancellationToken,
     ) -> Result<Arc<ActiveTunnel>, String> {
+        let generation = guard.generation;
         {
             let state = self.state.lock().unwrap();
             if state.shutting_down || state.generation != generation || cancel.is_cancelled() {
@@ -960,8 +1009,11 @@ impl Manager {
         let session = match opener(OpenRequest { route, target, api, on_origin, cancel }).await {
             Ok(session) => session,
             Err(err) => {
-                self.record_start_failure(generation, &err).await;
-                return Err(err);
+                if !err.close_confirmed {
+                    guard.cleanup = None;
+                }
+                self.record_start_failure(generation, &err.message).await;
+                return Err(err.message);
             }
         };
         let hostname = session.hostname().to_owned();
@@ -987,7 +1039,10 @@ impl Manager {
             }
         };
         let Some(active) = installed else {
-            session.close().await;
+            if !session.close().await {
+                // Stop is waiting for this late tunnel through the start's cleanup channel.
+                guard.cleanup = None;
+            }
             return Err("Remote Control was stopped".to_owned());
         };
         if let Some(closed_rx) = active.session.take_closed() {
@@ -1021,21 +1076,20 @@ impl Manager {
 
     async fn handle_tunnel_stopped(&self, app: &Shared, active_id: u64, err: Option<String>) {
         let (close_tx, close_rx) = watch::channel(false);
-        let _close_guard = CleanupGuard(close_tx);
         let stopped = {
             let mut state = self.state.lock().unwrap();
             if let Some(active) = state.tunnel.as_ref().filter(|t| t.id == active_id) {
                 let gen_id = active.generation;
-                state.take_tunnel();
+                let tunnel = state.take_tunnel();
                 state.enabled = false;
                 state.error = Some(err.unwrap_or_else(|| "Remote Control tunnel stopped".to_owned()));
                 let (close_id, prev_closing) = state.register_closing(close_rx);
-                Some((gen_id, close_id, prev_closing))
+                Some((gen_id, close_id, prev_closing, tunnel))
             } else {
                 None
             }
         };
-        let Some((stopped_gen, close_id, prev_closing)) = stopped else {
+        let Some((stopped_gen, close_id, prev_closing, tunnel)) = stopped else {
             return;
         };
         if let Some(devices) = &app.devices {
@@ -1044,12 +1098,7 @@ impl Manager {
             d.drop_tunnel_principals();
         }
         app.previews.revoke_tunnel_devices();
-        if let Some(mut prev) = prev_closing {
-            let _ = prev.wait_for(|&done| done).await;
-        }
-        self.ingress.stop_up_to(stopped_gen).await;
-        self.state.lock().unwrap().finish_closing(close_id);
-        Manager::release_lease_if_idle_async(app).await;
+        Self::release(app.clone(), stopped_gen, close_id, tunnel, [None, prev_closing], close_tx).await;
     }
 }
 

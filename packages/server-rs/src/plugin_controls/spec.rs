@@ -52,7 +52,7 @@ pub(super) fn validate_plugin_source_spec(spec: &str) -> Result<(), (SpecErrorCo
         return Err((SpecErrorCode::LocalPath, "Local plugin paths are not accepted"));
     }
     match parse_npa(spec) {
-        Some(ParsedSpec::Registry { .. }) | Some(ParsedSpec::Alias { .. }) => Ok(()),
+        Some(ParsedSpec::Registry { name: Some(_) }) | Some(ParsedSpec::Alias { .. }) => Ok(()),
         Some(ParsedSpec::Git { is_file: true, .. }) | Some(ParsedSpec::Local) => {
             Err((SpecErrorCode::LocalPath, "Local plugin paths are not accepted"))
         }
@@ -60,7 +60,9 @@ pub(super) fn validate_plugin_source_spec(spec: &str) -> Result<(), (SpecErrorCo
         Some(ParsedSpec::Remote) => {
             Err((SpecErrorCode::InvalidSpec, "Only registry and Git plugin specs are accepted"))
         }
-        None => Err((SpecErrorCode::InvalidSpec, "Plugin package spec is invalid")),
+        Some(ParsedSpec::Registry { name: None }) | None => {
+            Err((SpecErrorCode::InvalidSpec, "Plugin package spec is invalid"))
+        }
     }
 }
 

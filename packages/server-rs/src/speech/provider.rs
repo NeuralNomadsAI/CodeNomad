@@ -327,7 +327,7 @@ pub(super) async fn transcribe(
     }
     let parsed: Value = serde_json::from_slice(&bytes).map_err(|_| ProviderError::Upstream)?;
 
-    let text = parsed.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
+    let text = parsed.get("text").and_then(Value::as_str).ok_or(ProviderError::Upstream)?;
     let language = parsed.get("language").and_then(Value::as_str).map(str::to_owned).or(input.language);
     let duration_ms = match parsed.get("duration").and_then(Value::as_f64).filter(|d| d.is_finite()) {
         Some(seconds) => (seconds * 1000.0).round() as i64,

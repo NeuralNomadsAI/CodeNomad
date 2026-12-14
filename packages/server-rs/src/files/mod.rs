@@ -36,7 +36,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    io::{self, Read, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -86,23 +86,22 @@ pub(super) fn check_component(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn relative(input: &str, root: bool) -> Result<String, Error> {
-    relative_path(input, root, false)
+fn slash_path(input: &str) -> String {
+    if cfg!(windows) { input.replace('\\', "/") } else { input.to_owned() }
 }
 
 pub(crate) fn git_relative(input: &str) -> Result<String, Error> {
-    relative_path(input, false, cfg!(unix))
+    relative(input, false)
 }
 
-fn relative_path(input: &str, root: bool, literal_backslash: bool) -> Result<String, Error> {
+pub fn relative(input: &str, root: bool) -> Result<String, Error> {
     if root && matches!(input, "" | "." | "./" | "/") {
         return Ok(".".into());
     }
-    if input.len() > 4096 || input.starts_with('/') || !literal_backslash && input.starts_with('\\') {
+    if input.len() > 4096 || input.starts_with(std::path::is_separator) {
         return Err(invalid());
     }
-    let value = input.strip_prefix("./").unwrap_or(input);
-    let value = if literal_backslash { value.to_owned() } else { value.replace('\\', "/") };
+    let value = slash_path(input.strip_prefix("./").unwrap_or(input));
     for name in value.split('/') {
         check_component(name)?;
     }
@@ -112,12 +111,12 @@ fn workspace_path(base: &Path, input: &str, listing: bool) -> Result<String, Err
     if listing && input == "/" {
         return Ok(".".into());
     }
-    if input.len() > 4096 || input.starts_with("//") || input.starts_with("\\\\") {
+    if input.len() > 4096 {
         return Err(invalid());
     }
-    let normalized = input.replace('\\', "/");
+    let normalized = slash_path(input);
     let given = Path::new(&normalized);
-    if given.is_absolute() && !paths::under(base, given) {
+    if normalized.starts_with("//") || given.is_absolute() && !paths::under(base, given) {
         return Err(invalid());
     }
     let relative_name = if given.is_absolute() {
@@ -136,9 +135,9 @@ fn workspace_path(base: &Path, input: &str, listing: bool) -> Result<String, Err
                 given.strip_prefix(base)
             })
             .map_err(|_| invalid())?;
-        relative_name_string(rel)?
+        rel.to_str().ok_or_else(invalid)?
     } else {
-        normalized
+        &normalized
     };
     let mut parts = Vec::new();
     for part in relative_name.split('/') {
@@ -150,15 +149,12 @@ fn workspace_path(base: &Path, input: &str, listing: bool) -> Result<String, Err
                 }
             }
             _ => {
-                relative(part, false)?;
+                check_component(part)?;
                 parts.push(part);
             }
         }
     }
     relative(&parts.join("/"), listing)
-}
-fn relative_name_string(path: &Path) -> Result<String, Error> {
-    Ok(path.to_str().ok_or_else(invalid)?.replace('\\', "/"))
 }
 pub fn root(workspace: &Workspace) -> Result<Dir, Error> {
     if dunce::canonicalize(&workspace.path).ok().as_ref() != Some(&workspace.path) {
@@ -196,11 +192,6 @@ pub fn contained(dir: &Dir, path: &str, missing: bool) -> Result<(), Error> {
         }
     }
     Ok(())
-}
-fn bounded(mut file: impl Read, max: usize) -> Result<Vec<u8>, Error> {
-    let mut bytes = Vec::new();
-    file.by_ref().take((max + 1) as u64).read_to_end(&mut bytes).map_err(io_error)?;
-    if bytes.len() > max { Err(large()) } else { Ok(bytes) }
 }
 fn version(b: &[u8]) -> String {
     format!("\"{:x}\"", Sha256::digest(b))
@@ -520,15 +511,18 @@ pub async fn put(
         (None, Some(_), _) => unreachable!(),
     };
     use crate::worktrees::fence;
-    let checkout = fence::identity(&fence::checkout_root(&app.scope, &w.path));
-    if fence::is_blocked(&checkout) {
+    // Both paths overlap deletion of their ancestors. A sibling replacement
+    // inside the browsing checkout need not block this save.
+    let logical = links::target(&w.path, &p);
+    let source = fence::identity(&logical);
+    if fence::is_blocked(&source) {
         return Err(error(Status::CONFLICT, "Worktree deletion is in progress"));
     }
     root(&w)?;
     links::guard(&w.path, &p)?;
-    let target = links::write_target(links::target(&w.path, &p), true, expected.is_some())?;
+    let target = links::write_target(logical.clone(), true, expected.is_some())?;
     let key = fence::identity(&target);
-    let admitted = fence::admit(&[checkout, key.clone()])?;
+    let admitted = fence::admit(&[source, key.clone()])?;
     let write = fence::serialize(format!("file\n{key}")).await;
     // Physical aliases have distinct paths but must share the version check.
     let identity = save::file_identity(&target, expected.is_some())?;
@@ -549,7 +543,7 @@ pub async fn put(
             app.workspace(&id)?;
             root(&w)?;
             links::guard(&w.path, &p)?;
-            if links::write_target(links::target(&w.path, &p), true, true)? != target {
+            if links::write_target(logical.clone(), true, true)? != target {
                 return Err(error(Status::CONFLICT, "File changed on disk"));
             }
             if save::file_identity(&target, expected.is_some())? != identity {
@@ -559,6 +553,7 @@ pub async fn put(
         };
         current()?;
         save::replace(&target, &app.data, expected.as_deref(), current, |file| file.write_all(body.contents.as_bytes()))
+            .inspect(|_| crate::search::file_saved(&logical, &target))
     })
     .await
     .map_err(|_| unavailable())??;

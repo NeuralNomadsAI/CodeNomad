@@ -1,7 +1,7 @@
 //! `native-setting-document.ts` and the document half of `plugin-control-document.ts`: one known
 //! setting path edited in place, comments and foreign properties kept, results parse-checked.
 
-use crate::subagent_depth::jsonc::{self, Edit, J, Kind, Scanner, Seg, Text, edit, slice, utf16};
+use crate::subagent_depth::jsonc::{self, Edit, J, Kind, Scanner, Seg, Text, edit, next_token, slice, utf16};
 use sha2::{Digest, Sha256};
 
 const BOM: u16 = 0xfeff;
@@ -140,8 +140,39 @@ pub fn read(d: &Document, keys: &[&str]) -> R<Option<J>> {
     }))
 }
 
+fn inherited_marker(field: &str) -> Text {
+    utf16(&format!("/* CodeNomad: inherited {field} */ "))
+}
+
+pub(super) fn mark_inherited(d: &mut Document, field: &str) -> R<()> {
+    let tree = tree(d);
+    let node = tree.find(tree.root, &segs(&["experimental", field])).ok_or(DocError::Plain)?;
+    let at = tree.node(node).offset as usize;
+    d.text.splice(at..at, inherited_marker(field));
+    Ok(())
+}
+
+fn marker_range(text: &[u16], field: &str) -> Option<std::ops::Range<usize>> {
+    let marker = inherited_marker(field);
+    if !jsonc::contains(text, &marker) {
+        return None;
+    }
+    let tree = jsonc::parse_tree(text, true);
+    let node = tree.find(tree.root, &segs(&["experimental", field]))?;
+    let at = tree.node(node).offset as usize;
+    text[..at].ends_with(&marker).then(|| at - marker.len()..at)
+}
+
+pub(super) fn remove_inherited(d: &Document, field: &str) -> R<Option<Document>> {
+    let keys = ["experimental", field];
+    if marker_range(&d.text, field).is_none() || read(d, &keys)? != Some(J::Bool(true)) {
+        return Ok(None);
+    }
+    Ok(remove_property(d, &keys)?.map(|text| with_text(d, &text)))
+}
+
 pub fn edit_setting(d: &Document, keys: &[&str], value: Option<J>) -> R<Text> {
-    read(d, keys)?;
+    let existing = read(d, keys)?;
     let indent = jsonc::first_indent(&d.text).unwrap_or_else(|| utf16("  "));
     let options = jsonc::Formatting {
         eol: jsonc::eol_of(&d.text).to_vec(),
@@ -149,20 +180,17 @@ pub fn edit_setting(d: &Document, keys: &[&str], value: Option<J>) -> R<Text> {
         tab_size: indent.len(),
     };
     let edits = jsonc::modify(&d.text, &segs(keys), value, &options).map_err(|_| DocError::Plain)?;
-    let updated = jsonc::apply_edits(&d.text, &edits).ok_or(DocError::Plain)?;
+    let mut updated = jsonc::apply_edits(&d.text, &edits).ok_or(DocError::Plain)?;
+    // An explicit write (including Images) takes ownership even when the value is unchanged.
+    if let ["experimental", field @ ("media_blob" | "automations")] = keys
+        && existing.is_some()
+        && let Some(range) = marker_range(&updated, field)
+    {
+        updated.drain(range);
+    }
     Ok(finish(d, updated))
 }
 
-/// The first non-trivia token at or after `offset`.
-fn next_token(text: &[u16], offset: i64) -> (Kind, i64) {
-    let mut s = Scanner::new(text);
-    s.set_position(offset.max(0) as usize);
-    let mut kind = s.scan();
-    while kind.trivia() {
-        kind = s.scan();
-    }
-    (kind, s.offset() as i64)
-}
 /// The line break ending the line at `offset` when only whitespace and comments precede it.
 fn line_break(text: &[u16], offset: i64) -> Option<i64> {
     let mut s = Scanner::new(text);

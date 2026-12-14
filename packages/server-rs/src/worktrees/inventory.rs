@@ -64,7 +64,7 @@ impl CatalogueRead {
 pub(super) struct ScanContext {
     scope: PathBuf,
     native: crate::opencode::Native,
-    workspaces: Arc<crate::shared::panic_guard::Lock<crate::app::Inventory>>,
+    workspaces: Option<Arc<crate::shared::panic_guard::Lock<crate::app::Inventory>>>,
     cache: cache::EventCache,
     list_gate: Arc<tokio::sync::Mutex<()>>,
     refresh_flight: Option<cache::RefreshFlight>,
@@ -76,7 +76,7 @@ impl ScanContext {
         Self {
             scope: app.scope.clone(),
             native: app.native.clone(),
-            workspaces: Arc::clone(&app.inner),
+            workspaces: Some(Arc::clone(&app.inner)),
             cache: Arc::clone(&app.linked_events),
             list_gate: cache::native_list_gate(app, workspace_id),
             refresh_flight: None,
@@ -97,8 +97,8 @@ impl ScanContext {
         &self.native
     }
 
-    fn workspace_alive(&self, id: uuid::Uuid) -> bool {
-        self.workspaces.lock().unwrap().workspaces.iter().any(|item| item.id == id)
+    fn workspace_valid(&self, id: uuid::Uuid) -> bool {
+        self.workspaces.as_ref().is_none_or(|store| store.lock().unwrap().workspaces.iter().any(|item| item.id == id))
     }
 }
 
@@ -160,7 +160,7 @@ async fn catalogue_native(
         let request = ctx.native.client.request(method, url).basic_auth("opencode", Some(&endpoint.password));
         return Box::pin(super::linked::send(request, query, body, max)).await;
     };
-    let current = || ctx.native.current(endpoint) && ctx.workspace_alive(w.id);
+    let current = || ctx.native.current(endpoint) && ctx.workspace_valid(w.id);
     if !current() {
         return Err(native_error());
     }
@@ -395,16 +395,14 @@ pub(in crate::worktrees) fn root_verifier_uses_filesystem(config: &str) -> bool 
     matches!(config::root_verifier_from_entries(config), scan::RootVerifier::Filesystem)
 }
 pub async fn catalogue(app: &App, w: &Workspace, refresh: bool) -> Result<Catalogue, Error> {
-    catalogue_in(app, w, refresh, true, None).await
+    catalogue_with_endpoint(app, w, refresh).await.map(|(catalogue, _)| catalogue)
 }
 
-async fn catalogue_in(
+pub(super) async fn catalogue_with_endpoint(
     app: &App,
     w: &Workspace,
     refresh: bool,
-    scoped: bool,
-    prechecked_local: Option<Physical>,
-) -> Result<Catalogue, Error> {
+) -> Result<(Catalogue, Arc<crate::opencode::Endpoint>), Error> {
     let read = CatalogueRead::discovery(refresh);
     let ctx = ScanContext::from_app(app, w.id);
     let mut phases = ScanPhases::new("catalogue", read.label(), w.id);
@@ -417,7 +415,8 @@ async fn catalogue_in(
             phases.timed_out = true;
             return Err(native_error());
         }
-        catalogue_in_at_timed(&ctx, w, read, scoped, Some(&endpoint), remaining, prechecked_local, &mut phases).await
+        let cat = catalogue_in_at_timed(&ctx, w, read, true, Some(&endpoint), remaining, None, &mut phases).await?;
+        Ok((cat, endpoint))
     })
     .await;
     phases.finish(if result.is_ok() {
@@ -437,8 +436,37 @@ pub(crate) async fn catalogue_at(
     endpoint: Option<&Arc<crate::opencode::Endpoint>>,
     timeout: std::time::Duration,
 ) -> Result<Catalogue, Error> {
-    let read = CatalogueRead::discovery(refresh);
-    let ctx = ScanContext::from_app(app, w.id);
+    scan_at(ScanContext::from_app(app, w.id), w, CatalogueRead::discovery(refresh), endpoint, timeout).await
+}
+
+/// Private readback for an already dispatched mutation. Closing the tab ends admission,
+/// but settlement still needs the original endpoint, project and physical workspace.
+pub(super) async fn settlement_catalogue(
+    app: &App,
+    w: &Workspace,
+    endpoint: &Arc<crate::opencode::Endpoint>,
+    before: &Catalogue,
+) -> Result<Catalogue, Error> {
+    let mut ctx = ScanContext::from_app(app, w.id);
+    ctx.workspaces = None;
+    let current = scan_at(ctx, w, CatalogueRead::Listed, Some(endpoint), SCAN_TIMEOUT).await?;
+    if !app.native.current(endpoint)
+        || current.project != before.project
+        || current.main != before.main
+        || !current.get("root")?.same_destination(before.get("root")?)
+    {
+        return Err(conflict("Workspace changed"));
+    }
+    Ok(current)
+}
+
+async fn scan_at(
+    ctx: ScanContext,
+    w: &Workspace,
+    read: CatalogueRead,
+    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
+    timeout: Duration,
+) -> Result<Catalogue, Error> {
     let mut phases = ScanPhases::new("catalogue-at", read.label(), w.id);
     let result = crate::git::with_timing(
         phases.git.clone(),
@@ -903,9 +931,22 @@ async fn project_trees(
             } else {
                 Path::new(service_root).join(tail).to_str().ok_or_else(|| native_error())?.into()
             };
-            let digest = format!("{:x}", Sha256::digest(super::linked::host(&root)?.as_bytes()));
-            let slug = if opened { "root".into() } else { format!("worktree-{}", &digest[..20]) };
+            let slug = if opened {
+                "root".into()
+            } else {
+                // A confirmation follows the physical checkout across commits, never its replacement.
+                let mut hash = Sha256::new();
+                for (path, id) in check.checkout_identity() {
+                    hash.update(super::linked::host(path)?);
+                    hash.update([0]);
+                    hash.update(id);
+                    hash.update([0]);
+                }
+                let digest = format!("{:x}", hash.finalize());
+                format!("worktree-{}", &digest[..20])
+            };
             let field = |prefix: &str| meta.split('\0').find_map(|s| s.strip_prefix(prefix)).map(str::to_owned);
+            let locked = meta.split('\0').any(|s| s == "locked" || s.starts_with("locked "));
             Ok(Some(Tree {
                 path: tree_path,
                 service,
@@ -913,12 +954,11 @@ async fn project_trees(
                 identity: id.clone(),
                 nested_missing,
                 service_root: service_root.into(),
-                removable: !opened && check.admin != check.common,
+                removable: !opened && !locked && check.admin != check.common,
                 layout: check,
                 projected_link,
                 branch: field("branch refs/heads/"),
                 head: field("HEAD ").filter(|s| s.bytes().any(|b| b != b'0')),
-                locked: meta.split('\0').any(|s| s == "locked" || s.starts_with("locked ")),
             }))
         }
     })
@@ -1053,7 +1093,7 @@ async fn catalogue_in_at_timed_with_prefetch(
             let mut checked =
                 Box::pin(project_trees(&ctx.scope, &local, native_dir, tail, verified_roots, phases)).await?;
             phases.trees = checked.len();
-            if !ctx.workspace_alive(w.id) {
+            if !ctx.workspace_valid(w.id) {
                 return Err(crate::not_found());
             }
             if !checked.iter().any(|t| t.slug == "root" && !t.nested_missing) {

@@ -7,7 +7,7 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     net::IpAddr,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::Duration,
 };
 
@@ -60,6 +60,7 @@ const OPTIONS: [(&str, Kind, &str); 28] = [
 
 pub enum Command {
     Serve(Box<Launch>),
+    ServeFromConfig(Box<Launch>),
     Pair(Location, Operation),
     /// `--upgrade [stable|preview|alpha]`: self-update standalone `codenomad-rs`.
     Upgrade(super::upgrade::Options),
@@ -130,7 +131,7 @@ fn parse_with_env(
             (Flag, None) => None,
             (_, Some(value)) => Some(value),
             (Value, None) => Some(
-                rest.next_if(|next| !pair || !next.starts_with("--"))
+                rest.next_if(|next| next.as_str() != "--" && (!pair || !next.starts_with("--")))
                     .cloned()
                     .ok_or_else(|| format!("option '--{name} <value>' argument missing"))?,
             ),
@@ -142,10 +143,8 @@ fn parse_with_env(
     let value = |name: &str| given.get(name).cloned().flatten().or_else(|| env::var(variable(name)?).ok());
     let path =
         |name: &str| given.get(name).cloned().flatten().map(OsString::from).or_else(|| env::var_os(variable(name)?));
-    let explicit = |name: &str| {
-        args.iter().any(|a| a == &format!("--{name}") || a.starts_with(&format!("--{name}=")))
-            || variable(name).and_then(env::var_os).is_some_and(|v| !v.is_empty())
-    };
+    let explicit =
+        |name: &str| given.contains_key(name) || variable(name).and_then(env::var_os).is_some_and(|v| !v.is_empty());
     let flag = |name: &str| Ok::<_, String>(variable(name).map_or(Ok(false), switch)? || given.contains_key(name));
     let settings = || Location::resolve(&value("config").unwrap_or_default());
     if pair {
@@ -213,12 +212,13 @@ fn parse_with_env(
     let raw_log_level = given.get("log-level").cloned().flatten().or_else(|| log_level_env.map(str::to_owned));
     let log_level = log_file::Level::parse(raw_log_level.as_deref());
 
+    let host_override = value("host");
+    let from_config =
+        native_parent && https && given.contains_key("host-from-config") && !host_locked && host_override.is_none();
     let host = if let Some(locked) = locked_host {
         locked
-    } else if let Some(host) = value("host") {
+    } else if let Some(host) = host_override {
         resolve_host(&host, "--host")?
-    } else if native_parent && https && given.contains_key("host-from-config") && saved_lan(&yaml) {
-        "0.0.0.0".into()
     } else {
         "127.0.0.1".into()
     };
@@ -264,7 +264,16 @@ fn parse_with_env(
         None if explicit("ui-dir") => ui::Source::Dir(path("ui-dir").unwrap_or_default().into(), "override"),
         None => ui::Source::bundled(),
     };
-    Ok(Command::Serve(Box::new(Launch {
+    let mut http =
+        Bind { ip: http_ip, port: if http { http_port } else { 0 }, fallback: !(http && explicit("http-port")) };
+    if http.fallback
+        && https.as_ref().is_some_and(|tls| {
+            !tls.bind.fallback && tls.bind.port == http.port && (ip == http.ip || ip.is_unspecified())
+        })
+    {
+        http.port = 0;
+    }
+    let launch = Box::new(Launch {
         root,
         identity: destination(&yaml).ok().map(|path| PathBuf::from(format!("{}.server-id", path.display()))),
         data: base,
@@ -275,13 +284,14 @@ fn parse_with_env(
         // No saved selection is read yet: the default OpenCode installation.
         binary: PathBuf::new(),
         host_locked,
-        http: Bind { ip: http_ip, port: if http { http_port } else { 0 }, fallback: !(http && explicit("http-port")) },
+        http,
         https,
         auth,
         ui,
         serve: true,
         remote_control,
-    })))
+    });
+    Ok(if from_config { Command::ServeFromConfig(launch) } else { Command::Serve(launch) })
 }
 
 fn pair_operation(given: &HashMap<&str, Option<String>>) -> Result<Operation, String> {
@@ -315,11 +325,24 @@ fn pair_operation(given: &HashMap<&str, Option<String>>) -> Result<Operation, St
     }
 }
 
-fn saved_lan(config: &Path) -> bool {
-    config.is_file()
+/// Resolve the native listener only after the selected profile has been migrated.
+pub fn open_settings(
+    location: Location,
+    https: &mut Option<auth::tls::Settings>,
+    from_config: bool,
+) -> std::io::Result<crate::settings::Settings> {
+    let settings = crate::settings::Settings::open(location)?;
+    let config = &settings.location.config;
+    if from_config
+        && let Some(tls) = https
+        && config.is_file()
         && document::read(config).is_ok_and(|doc| {
             doc.get("server").and_then(|s| s.get("listeningMode")).and_then(serde_json::Value::as_str) == Some("all")
         })
+    {
+        tls.bind.ip = [0, 0, 0, 0].into();
+    }
+    Ok(settings)
 }
 
 /// `network-policy.ts`: empty disables the policy, blank fails, otherwise resolves the locked host.
@@ -397,6 +420,91 @@ fn help() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    fn prepared(command: Command) -> Launch {
+        let mut launch = match command {
+            Command::Serve(launch) => return *launch,
+            Command::ServeFromConfig(launch) => *launch,
+            _ => panic!("expected serve"),
+        };
+        launch.settings = open_settings(launch.settings, &mut launch.https, true).unwrap().location;
+        launch
+    }
+
+    fn boot_launch(root: &Path, native: bool, extra: &[&str]) -> Launch {
+        let args = ["serve", "--config", root.to_str().unwrap(), "--https=true", "--http=true"]
+            .into_iter()
+            .chain(extra.iter().copied())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        prepared(parse_with_env(&args, native, None, None, None).unwrap())
+    }
+
+    #[test]
+    fn regression_boot_b4_first_native_launch_honors_migrated_listening_mode() {
+        let root = crate::shared::test_dir("boot-migrate");
+        let mut hosts = Vec::new();
+        for (file, content) in [
+            ("config.json", r#"{"preferences":{"listeningMode":"all"}}"#),
+            ("config.yaml", "preferences:\n  listeningMode: all\n"),
+        ] {
+            let config = root.join(file.replace('.', "-"));
+            std::fs::create_dir(&config).unwrap();
+            std::fs::write(config.join(file), content).unwrap();
+            let launch = || boot_launch(&config, true, &["--host-from-config"]);
+            let first = launch();
+            let second = launch();
+            let restarted = second.https.unwrap().bind.ip;
+            assert!(restarted.is_unspecified());
+            hosts.push((file, first.https.unwrap().bind.ip, restarted));
+        }
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(hosts.iter().all(|(_, first, second)| first == second), "(file, first, restart): {hosts:?}");
+    }
+
+    #[test]
+    fn regression_boot_b5_preferred_http_yields_to_explicit_https() {
+        let root = crate::shared::test_dir("boot-ports");
+        let ordinary = boot_launch(&root, false, &["--host=127.0.0.1"]);
+        let chosen = boot_launch(&root, false, &["--host=127.0.0.1", "--https-port=9899"]);
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!((ordinary.http.port, ordinary.http.fallback), (9899, true));
+        let https = chosen.https.unwrap().bind;
+        assert_eq!((https.port, https.fallback), (9899, false));
+        assert_ne!(
+            (chosen.http.ip, chosen.http.port),
+            (https.ip, https.port),
+            "HTTP must yield the explicitly requested HTTPS address"
+        );
+    }
+
+    #[test]
+    fn regression_boot_b7_option_terminator_preserves_preferred_ports() {
+        let root = crate::shared::test_dir("boot-terminator");
+        let ports = |extra: &[&str]| {
+            let launch = boot_launch(&root, false, extra);
+            let https = launch.https.unwrap().bind;
+            (launch.http.port, launch.http.fallback, https.port, https.fallback)
+        };
+        let defaults = ports(&[]);
+        let ignored = ports(&["--", "--http-port=1234", "--https-port=5678"]);
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(ignored, defaults, "(HTTP port, fallback, HTTPS port, fallback)");
+    }
+
+    #[test]
+    fn regression_boot_b7_option_terminator_preserves_bundled_ui() {
+        let root = crate::shared::test_dir("boot-ui");
+        let source = |extra: &[&str]| match boot_launch(&root, false, extra).ui {
+            ui::Source::Dir(dir, kind) => (dir, kind),
+            _ => panic!("expected a UI directory"),
+        };
+        let defaults = source(&[]);
+        let ignored = source(&["--", "--ui-dir=other"]);
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(ignored, defaults);
+    }
 
     #[test]
     fn pair_requires_inline_syntax_for_values_starting_with_a_double_dash() {
@@ -417,7 +525,7 @@ mod tests {
 
     fn launch(args: &[&str]) -> Result<Launch, String> {
         match parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())? {
-            Command::Serve(launch) => Ok(*launch),
+            cmd @ (Command::Serve(_) | Command::ServeFromConfig(_)) => Ok(prepared(cmd)),
             Command::Pair(..) => Err("pair".into()),
             Command::Upgrade(_) => Err("upgrade".into()),
             Command::Print(_) => Err("printed".into()),
@@ -501,13 +609,11 @@ mod tests {
                 .chain(extra.iter().copied())
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
-            let Command::Serve(launch) = parse_with_policy(&args, native, locked.map(OsStr::new)).unwrap() else {
-                panic!("expected server launch");
-            };
+            let launch = prepared(parse_with_policy(&args, native, locked.map(OsStr::new)).unwrap());
             assert_eq!(launch.http.ip.to_string(), "127.0.0.1");
             launch
         };
-        let https_host = |launch: Box<Launch>| launch.https.unwrap().bind.ip.to_string();
+        let https_host = |launch: Launch| launch.https.unwrap().bind.ip.to_string();
         assert_eq!(https_host(launch(true, None, &[])), "127.0.0.1");
         std::fs::create_dir(&config).unwrap();
         assert_eq!(https_host(launch(true, None, &[])), "127.0.0.1");

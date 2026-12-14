@@ -134,6 +134,7 @@ impl YamlSource {
     }
 
     fn replace(self, path: &Path, doc: &Doc, before_publish: impl FnOnce(&str) -> io::Result<()>) -> io::Result<()> {
+        let _lock = document::lock_for_write(path)?;
         check_source(path, self.text.as_deref())?;
         if let Some(text) = &self.text {
             backup(path, text)?;

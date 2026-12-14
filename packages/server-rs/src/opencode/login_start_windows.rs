@@ -35,7 +35,8 @@ pub(super) fn wsl_launch(selection: &str) -> Result<Launch, Failure> {
 }
 
 pub(super) struct Owner {
-    system: PathBuf,
+    interpreter: PathBuf,
+    modules: PathBuf,
     home: PathBuf,
     launcher: PathBuf,
 }
@@ -48,20 +49,24 @@ impl Owner {
         if ![&system, &home, &local].iter().all(|p| p.is_absolute()) {
             return None;
         }
-        Some(Self { system, home, launcher: local.join("CodeNomadOpenCodeLogin").join(LAUNCHER) })
+        let root = system.join(r"System32\WindowsPowerShell\v1.0");
+        Some(Self {
+            interpreter: root.join("powershell.exe"),
+            modules: root.join("Modules"),
+            home,
+            launcher: local.join("CodeNomadOpenCodeLogin").join(LAUNCHER),
+        })
     }
 
     async fn powershell(&self, script: &str) -> Result<String, Failure> {
-        let root = self.system.join(r"System32\WindowsPowerShell\v1.0");
-        let modules = root.join("Modules");
-        let module = literal(&modules.join(r"ScheduledTasks\ScheduledTasks.psd1").to_string_lossy());
+        let module = literal(&self.modules.join(r"ScheduledTasks\ScheduledTasks.psd1").to_string_lossy());
         let script = format!(
             "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';Import-Module {module};{script}"
         );
         let encoded = base64::engine::general_purpose::STANDARD
             .encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
-        let mut cmd = crate::bench::command(root.join("powershell.exe"));
-        cmd.env("PSModulePath", modules).args([
+        let mut cmd = crate::bench::command(&self.interpreter);
+        cmd.env("PSModulePath", &self.modules).args([
             "-NoLogo",
             "-NoProfile",
             "-NonInteractive",
@@ -75,10 +80,17 @@ impl Owner {
 
     async fn state(&self, effect: &str) -> Result<&'static str, Failure> {
         let script = format!(
-            "function State {{ try {{ $t=Get-ScheduledTask -TaskPath '\\' -TaskName '{TASK}' -ErrorAction Stop }} catch {{ if ($_.CategoryInfo.Category -ne 'ObjectNotFound') {{ throw }}; return 'absent' }}; if ($t.Description -ceq '{DESCRIPTION}') {{ 'owned' }} else {{ 'foreign' }} }};{effect}State"
+            "function State {{
+                try {{ $t=Get-ScheduledTask -TaskPath '\\' -TaskName '{TASK}' -ErrorAction Stop }}
+                catch {{ if ($_.CategoryInfo.Category -ne 'ObjectNotFound') {{ throw }}; return 'absent' }}
+                if ($t.Description -cne '{DESCRIPTION}') {{ return 'foreign' }}
+                if (!$t.Settings.Enabled -or [string]$t.State -eq 'Disabled') {{ return 'disabled' }}
+                'owned'
+            }};{effect}State"
         );
         match self.powershell(&script).await?.as_str() {
             "owned" => Ok("owned"),
+            "disabled" => Ok("disabled"),
             "absent" => Ok("absent"),
             "foreign" => Ok("foreign"),
             _ => Err(Failure::Failed),
@@ -110,10 +122,10 @@ impl Owner {
 
     pub async fn remove(&self) -> Result<(), Failure> {
         let effect = format!(
-            "if ((State) -eq 'owned') {{ Unregister-ScheduledTask -TaskPath '\\' -TaskName '{TASK}' -Confirm:$false }};"
+            "if ((State) -in 'owned','disabled') {{ Unregister-ScheduledTask -TaskPath '\\' -TaskName '{TASK}' -Confirm:$false }};"
         );
         match self.state(&effect).await? {
-            "owned" => Err(Failure::Failed),
+            "owned" | "disabled" => Err(Failure::Failed),
             "absent" => {
                 let _ = std::fs::remove_file(&self.launcher);
                 Ok(())
@@ -182,6 +194,31 @@ fn task(sid: &str, launcher: &Path, home: &Path, launch: &Launch) -> Result<Stri
 </Task>
 "#
     ))
+}
+
+#[tokio::test]
+async fn regression_daemon_disabled_task_is_not_on() {
+    let Some(root) = crate::opencode::regression_daemon::sandbox().await else { return };
+    let mut owner = Owner::host().unwrap();
+    owner.modules = root.join("Modules");
+    let module = owner.modules.join("ScheduledTasks");
+    std::fs::create_dir_all(&module).unwrap();
+    std::fs::write(module.join("ScheduledTasks.psd1"), "@{RootModule='fake.psm1'; ModuleVersion='1.0'}").unwrap();
+    for (description, state, expected) in
+        [("foreign", "Ready", false), (DESCRIPTION, "Ready", true), (DESCRIPTION, "Disabled", false)]
+    {
+        std::fs::write(
+            module.join("fake.psm1"),
+            format!(
+                "function Get-ScheduledTask {{
+                    param($TaskPath,$TaskName,$ErrorAction)
+                    [pscustomobject]@{{ Description='{description}'; State='{state}'; Settings=@{{Enabled=('{state}' -ne 'Disabled')}} }}
+                }}"
+            ),
+        )
+        .unwrap();
+        assert_eq!(owner.installed().await.unwrap(), expected, "{description} {state}");
+    }
 }
 
 #[test]

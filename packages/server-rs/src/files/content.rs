@@ -513,7 +513,7 @@ fn walk_local_links(candidate: &Path, confined_root: Option<&Path>, max: usize) 
 }
 
 fn resolve_restricted_candidate(root_dir: &Path, input: &str) -> Result<PathBuf, FsReadError> {
-    if input.len() > 32_768 || input.contains('\0') || input.starts_with("//") || input.starts_with("\\\\") {
+    if input.len() > 32_768 || input.contains('\0') || input.starts_with("//") {
         return Err(FsReadError::OutsideRoot);
     }
     if matches!(input, "." | "./" | "/") {
@@ -542,9 +542,8 @@ fn resolve_restricted_candidate(root_dir: &Path, input: &str) -> Result<PathBuf,
         return if paths::under(root_dir, &candidate) { Ok(candidate) } else { Err(FsReadError::OutsideRoot) };
     }
 
-    let normalized = input.replace('\\', "/");
     let mut parts: Vec<&str> = Vec::new();
-    for part in normalized.split('/') {
+    for part in input.split(std::path::is_separator) {
         match part {
             "" | "." => {}
             ".." => {

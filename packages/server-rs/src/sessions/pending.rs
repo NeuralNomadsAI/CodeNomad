@@ -688,9 +688,10 @@ async fn read(
     for entry in data {
         let directory = entry["directory"].as_str().unwrap_or_default();
         let snapshots = entry["locations"].as_array().ok_or(Err(Refusal::Unavailable))?;
-        let mut seen: Vec<&Value> = snapshots.iter().map(|s| &s["location"]["directory"]).collect();
-        seen.sort_by_key(|v| v.to_string());
-        seen.dedup();
+        let seen: std::collections::HashSet<_> = snapshots
+            .iter()
+            .map(|s| (s["location"]["directory"].as_str(), s["location"]["workspaceID"].as_str()))
+            .collect();
         let count = |key: &str| snapshots.iter().map(|s| s[key].as_array().map_or(0, Vec::len)).sum::<usize>();
         if seen.len() != snapshots.len() || count("permissions") > 1024 || count("forms") > 1024 {
             return Err(Err(Refusal::Unavailable));
@@ -1236,11 +1237,13 @@ mod tests {
         struct FakeState {
             hide_on_plugin: bool,
             fail_snapshot_once: bool,
+            explicit_root: bool,
             snapshot_dirs: Vec<Vec<String>>,
         }
         let st = Arc::new(Mutex::new(FakeState {
             hide_on_plugin: true,
             fail_snapshot_once: false,
+            explicit_root: false,
             snapshot_dirs: Vec::new(),
         }));
 
@@ -1321,7 +1324,7 @@ mod tests {
                             if wt_git_hidden.exists() {
                                 std::fs::rename(&wt_git_hidden, &wt_git).unwrap();
                             }
-                            let data: Vec<Value> = dirs
+                            let mut data: Vec<Value> = dirs
                                 .iter()
                                 .map(|d| {
                                     json!({
@@ -1335,7 +1338,16 @@ mod tests {
                                     })
                                 })
                                 .collect();
-                            (Status::OK, Json(json!({ "output": { "originDirectory": repo_str, "data": data } })))
+                            if g.explicit_root {
+                                let root = data.iter_mut().find(|row| row["directory"] == repo_str).unwrap();
+                                root["locations"].as_array_mut().unwrap().push(json!({
+                                    "location": { "directory": repo_str, "workspaceID": "wrk_fixture" },
+                                    "permissions": [], "forms": []
+                                }));
+                            }
+                            let body = json!({ "output": { "originDirectory": repo_str, "data": data } });
+                            assert!(crate::sessions::history::pending_valid(&body));
+                            (Status::OK, Json(body))
                         }
                     }
                 }),
@@ -1431,6 +1443,22 @@ mod tests {
         );
         assert!(!warm_cache().is_warm(&ep, &repo_str), "incomplete retry activation must not warm bootstrap cache");
 
+        // A second native Location at the root must leave the other directory covered.
+        {
+            let mut g = st.lock().unwrap();
+            g.hide_on_plugin = false;
+            g.explicit_root = true;
+        }
+        let mixed = read(&app, &wid.to_string(), &ws, &submitted, &[], deadline()).await;
         let _ = std::fs::remove_dir_all(&base);
+        let mixed = mixed.expect("a workspaceID beside a directory-only Location must fail only its directory");
+        assert_eq!(mixed["supported"], true);
+        let dirs = mixed["directories"].as_array().unwrap();
+        assert_eq!(dirs.len(), 2);
+        assert!(
+            dirs.iter().any(|d| d["directory"] == repo_str && d["status"] == "error" && d["reason"] == "not-owned")
+        );
+        assert!(dirs.iter().any(|d| d["directory"] == wt_str && d["status"] == "ok"));
+        assert!(!warm_cache().is_warm(&ep, &repo_str));
     }
 }

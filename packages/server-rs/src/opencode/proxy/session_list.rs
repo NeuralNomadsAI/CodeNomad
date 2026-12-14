@@ -52,6 +52,12 @@ struct HostGitCacheState {
     inflight: Option<(u64, HostGitProbeFlight)>,
 }
 
+impl HostGitCacheState {
+    fn fresh(&self, ttl: Duration) -> Option<bool> {
+        self.entry.filter(|e| e.at.elapsed() < ttl).map(|e| e.available)
+    }
+}
+
 struct HostGitCache {
     ttl: Duration,
     state: Mutex<HostGitCacheState>,
@@ -75,13 +81,14 @@ impl HostGitCache {
     }
 
     fn peek(&self) -> Option<bool> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.entry.filter(|e| e.at.elapsed() < self.ttl).map(|e| e.available)
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).fresh(self.ttl)
     }
 
     fn record_available_if_current(&self, expected_gen: u64) {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if guard.generation == expected_gen {
+            // A successful rev-parse supersedes any pending git --version probe.
+            guard.inflight = None;
             guard.entry = Some(HostGitCacheEntry { available: true, at: std::time::Instant::now() });
         }
     }
@@ -104,7 +111,7 @@ impl HostGitCache {
         Fut: std::future::Future<Output = Result<bool, ()>> + Send + 'static,
     {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(available) = guard.entry.filter(|e| e.at.elapsed() < self.ttl).map(|e| e.available) {
+        if let Some(available) = guard.fresh(self.ttl) {
             return HostGitLookup::Hit(available);
         }
         if let Some((_, existing)) = guard.inflight.as_ref() {
@@ -138,16 +145,16 @@ impl HostGitCache {
             let outcome = probe().await;
             let published = {
                 let mut guard = cache.state.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.inflight.as_ref().is_some_and(|(id, _)| *id == flight_id) {
-                    guard.inflight = None;
-                }
                 if guard.generation != start_gen {
                     None
-                } else {
+                } else if guard.inflight.as_ref().is_some_and(|(id, _)| *id == flight_id) {
+                    guard.inflight = None;
                     if let Ok(available) = outcome {
                         guard.entry = Some(HostGitCacheEntry { available, at: std::time::Instant::now() });
                     }
                     Some(outcome)
+                } else {
+                    guard.fresh(cache.ttl).map(Ok)
                 }
             };
             let _ = tx.send(published);

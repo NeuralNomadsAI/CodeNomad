@@ -1,5 +1,5 @@
 //! SideCars (`sidecars/manager.ts`, `routes/sidecars.ts`): local services on 127.0.0.1 kept in
-//! `config.yaml` (`server.sidecars`, read once at start like the reference), their port probe
+//! `config.yaml` (`server.sidecars`), their port probe
 //! and `sidecar.*` events; the proxy is in `proxy`.
 pub mod proxy;
 
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::{
     App, Error, Shared, error, now,
-    settings::{Kind, document::Doc},
+    settings::{Failure, Kind, document::Doc, patch_owner_checked},
     shared::{fastify, js_trim},
 };
 
@@ -38,9 +38,9 @@ pub struct SideCar {
 /// `loadConfiguredSideCars`: malformed records are skipped; statuses start stopped.
 pub fn load(server: &Doc) -> Vec<SideCar> {
     let text = |v: &Value| v.as_str().map(js_trim).filter(|s| !s.is_empty()).map(str::to_owned);
-    let list = server.get("sidecars").and_then(Value::as_array).cloned().unwrap_or_default();
+    let Some(list) = server.get("sidecars").and_then(Value::as_array) else { return Vec::new() };
     let mut records: Vec<SideCar> = Vec::new();
-    for item in &list {
+    for item in list {
         let port = item["port"].as_f64().filter(|p| p.fract() == 0.0 && *p != 0.0);
         let (Some(id), Some(name), Some(port), true) =
             (text(&item["id"]), text(&item["name"]), port, item["kind"] == "port")
@@ -116,12 +116,12 @@ async fn refresh(app: &App, id: &str) {
     let Some(port) = app.sidecars.lock().unwrap().iter().find(|r| r.id == id).map(|r| r.port) else { return };
     let status = if listening(port).await { "running" } else { "stopped" };
     let mut records = app.sidecars.lock().unwrap();
-    let Some(record) = records.iter_mut().find(|r| r.id == id).filter(|r| r.status != status) else { return };
+    let Some(record) = records.iter_mut().find(|r| r.id == id && r.port == port && r.status != status) else {
+        return;
+    };
     record.status = status;
     record.updated_at = now();
-    let event = json!({"type": "sidecar.updated", "sidecar": record});
-    drop(records);
-    app.emit(event);
+    app.emit(json!({"type": "sidecar.updated", "sidecar": record}));
 }
 
 /// The startup probe of every configured SideCar.
@@ -136,17 +136,54 @@ pub async fn get_one(app: &App, id: &str) -> Option<SideCar> {
     app.sidecars.lock().unwrap().iter().find(|r| r.id == id).cloned()
 }
 
-fn persist(app: &App, records: &[SideCar]) -> Result<(), String> {
-    let list: Vec<_> = records
-        .iter()
-        .map(|r| {
-            json!({"id": r.id, "kind": r.kind, "name": r.name, "port": r.port, "insecure": r.insecure,
-                "prefixMode": r.prefix_mode, "createdAt": r.created_at, "updatedAt": r.updated_at})
-        })
-        .collect();
-    crate::settings::patch_owner(app, Kind::Config, "server", json!({ "sidecars": list }))
-        .map(|_| ())
-        .map_err(|f| f.message())
+/// The settings merge replaces arrays. Edit only this id on a fresh snapshot and fence its commit.
+fn mutate(app: &App, id: &str, edit: impl FnOnce(&mut Vec<SideCar>) -> Result<(), Error>) -> Result<(), Error> {
+    let mut live = app.sidecars.lock().unwrap();
+    let server = app.settings.raw_config_owner("server").map_err(|_| refused(Failure::Unreadable.message()))?;
+    let expected = server.get("sidecars");
+    let mut list = match expected {
+        None => Vec::new(),
+        Some(Value::Array(list)) => list.clone(),
+        _ => return Err(refused(Failure::Unreadable.message())),
+    };
+    let mut records = load(&server);
+    // Probe transitions live in memory only, including the timestamp clients use to order them.
+    for r in &mut records {
+        if let Some(old) = live.iter().find(|old| old.id == r.id && old.port == r.port) {
+            r.status = old.status;
+            if old.created_at == r.created_at && old.updated_at > r.updated_at {
+                r.updated_at.clone_from(&old.updated_at);
+            }
+        }
+    }
+    edit(&mut records)?;
+    let matches = |item: &Value| item["id"].as_str().map(js_trim) == Some(id);
+    let at = list.iter().position(matches).unwrap_or(list.len());
+    list.retain(|item| !matches(item));
+    let event = if let Some(r) = records.iter().find(|r| r.id == id) {
+        let value = json!({"id": r.id, "kind": r.kind, "name": r.name, "port": r.port, "insecure": r.insecure,
+            "prefixMode": r.prefix_mode, "createdAt": r.created_at, "updatedAt": r.updated_at});
+        list.insert(at, value);
+        json!({"type": "sidecar.updated", "sidecar": r})
+    } else {
+        json!({"type": "sidecar.removed", "sidecarId": id})
+    };
+    patch_owner_checked(
+        app,
+        Kind::Config,
+        "server",
+        json!({"sidecars": list}),
+        |before, _| {
+            if before.get("server").and_then(|s| s.get("sidecars")) != expected {
+                return Err(Failure::Invalid("SideCars changed; reload before saving".into()));
+            }
+            Ok(())
+        },
+        || *live = records,
+    )
+    .map_err(|f| refused(f.message()))?;
+    app.emit(event);
+    Ok(())
 }
 
 async fn list(State(app): State<Shared>) -> Json<Value> {
@@ -167,6 +204,8 @@ fn body(headers: &HeaderMap, bytes: &[u8]) -> Result<Value, Error> {
     })
 }
 
+const MAX_ID_LEN: usize = 100;
+
 /// `buildSideCarId`.
 fn slug(name: &str) -> Result<String, String> {
     let mut id = String::new();
@@ -179,6 +218,9 @@ fn slug(name: &str) -> Result<String, String> {
     }
     let id = id.strip_prefix('-').unwrap_or(&id);
     let id = id.strip_suffix('-').unwrap_or(id);
+    if id.len() > MAX_ID_LEN {
+        return Err(format!("SideCar id must not exceed {MAX_ID_LEN} characters"));
+    }
     if id.is_empty() { Err("SideCar name must include letters or numbers".into()) } else { Ok(id.to_owned()) }
 }
 
@@ -198,17 +240,13 @@ async fn create(State(app): State<Shared>, headers: HeaderMap, bytes: Bytes) -> 
         created_at: stamp.clone(),
         updated_at: stamp,
     };
-    {
-        let mut records = app.sidecars.lock().unwrap();
+    mutate(&app, &id, |records| {
         if records.iter().any(|r| r.id == id) {
             return Err(refused(format!("SideCar '{id}' already exists")));
         }
         records.push(record);
-        if let Err(message) = persist(&app, &records) {
-            records.pop();
-            return Err(refused(message));
-        }
-    }
+        Ok(())
+    })?;
     let saved = get_one(&app, &id).await.ok_or_else(|| refused("SideCar not found"))?;
     Ok((Status::CREATED, Json(saved)).into_response())
 }
@@ -220,37 +258,31 @@ async fn update(
     bytes: Bytes,
 ) -> Result<Json<SideCar>, Error> {
     let input = zod::parse(&body(&headers, &bytes)?, false).map_err(refused)?;
-    {
-        let mut records = app.sidecars.lock().unwrap();
-        let at = records.iter().position(|r| r.id == id).ok_or_else(|| refused("SideCar not found"))?;
-        let previous = records[at].clone();
-        let record = &mut records[at];
-        record.name = input.name.unwrap_or(previous.name.clone());
-        record.port = input.port.unwrap_or(previous.port);
+    mutate(&app, &id, |records| {
+        let record = records.iter_mut().find(|r| r.id == id).ok_or_else(|| refused("SideCar not found"))?;
+        if let Some(name) = input.name {
+            record.name = name;
+        }
+        if let Some(port) = input.port.filter(|port| *port != record.port) {
+            record.port = port;
+            record.status = "stopped";
+        }
         // The schema's defaults apply to an update too: a missing field resets them.
         record.insecure = input.insecure;
         record.prefix_mode = input.prefix_mode;
         record.updated_at = now();
-        if let Err(message) = persist(&app, &records) {
-            records[at] = previous;
-            return Err(refused(message));
-        }
-    }
+        Ok(())
+    })?;
     get_one(&app, &id).await.map(Json).ok_or_else(|| refused("SideCar not found"))
 }
 
 async fn remove(State(app): State<Shared>, Path(id): Path<String>) -> Result<Status, Error> {
-    {
-        let mut records = app.sidecars.lock().unwrap();
+    mutate(&app, &id, |records| {
         let at =
             records.iter().position(|r| r.id == id).ok_or_else(|| error(Status::NOT_FOUND, "SideCar not found"))?;
-        let record = records.remove(at);
-        if let Err(message) = persist(&app, &records) {
-            records.insert(at, record);
-            return Err(refused(message));
-        }
-    }
-    app.emit(json!({"type": "sidecar.removed", "sidecarId": id}));
+        records.remove(at);
+        Ok(())
+    })?;
     Ok(Status::NO_CONTENT)
 }
 

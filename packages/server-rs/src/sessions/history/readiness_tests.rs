@@ -102,6 +102,25 @@ async fn fake_native(State(state): State<Arc<MockState>>, req: Request) -> Respo
         }))
         .into_response();
     }
+    if method == Method::POST
+        && let Some(rpc) = path.strip_prefix("/api/rpc/codenomad.session-pruning/outline")
+    {
+        state.rpc_calls.fetch_add(1, Relaxed);
+        match rpc {
+            "LayoutToolsV1" | "Layout" => {
+                return (Status::NOT_FOUND, Json(json!({"_tag":"RpcError","type":"rpc.method_not_found"})))
+                    .into_response();
+            }
+            "" => {
+                return Json(json!({"output":{
+                    "status":"outline","entries":[{"id":"m","seq":0,"type":"assistant","tools":2,"reasoning":0}],
+                    "total":1,"cursor":null,"checkpoints":[]
+                }}))
+                .into_response();
+            }
+            _ => return Status::NOT_FOUND.into_response(),
+        }
+    }
     if method == Method::POST && path == "/api/rpc/codenomad.session-pruning/window" {
         state.rpc_calls.fetch_add(1, Relaxed);
         if let Some(kind) = state.fail_next_rpc.lock().unwrap().take() {
@@ -391,6 +410,24 @@ async fn cached_readiness_skips_plugin_poll_and_mid_recheck_and_retries_fail_clo
     assert_eq!(challenges.load(Relaxed), 4);
     assert_eq!(h.state.session_reads.load(Relaxed), 14);
     assert_eq!(h.state.rpc_calls.load(Relaxed), 7);
+
+    // A warm legacy plugin can lack both newer methods. Keep the lease and validate
+    // the response against the method that actually served it, without requiring tool names.
+    let outline: Value = h
+        .client
+        .post(format!("{}/api/workspaces/{}/session-history/outline", h.base, h.workspace_id))
+        .header("x-codenomad-outline-tools", "1")
+        .json(&json!({"sessionID": "ses_warm_legacy"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(outline["entries"][0]["tools"], 2, "{outline}");
+    assert_eq!(h.state.rpc_calls.load(Relaxed), 10);
+    assert_eq!(h.state.plugin_polls.load(Relaxed), 4);
+    assert_eq!(challenges.load(Relaxed), 4);
 
     stop_follower.store(true, Relaxed);
     follower.join().unwrap();

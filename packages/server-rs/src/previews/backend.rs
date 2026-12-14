@@ -56,7 +56,8 @@ struct Lane {
 
 #[derive(Default)]
 struct LaneScope {
-    admitted: Option<(Destination, CancellationToken)>,
+    // Fence against the saved profile at admission, absent for a first pairing.
+    admitted: Option<(Option<Destination>, CancellationToken)>,
     forgetting: usize,
 }
 
@@ -98,24 +99,24 @@ impl Drop for Trial<'_> {
 }
 
 impl Lane {
-    fn admit(&self, target: &Destination) -> Option<CancellationToken> {
+    fn admit(&self, original: Option<&Destination>) -> Option<CancellationToken> {
         let mut scope = self.scope.lock().unwrap();
         if scope.forgetting != 0 {
             return None;
         }
         if let Some((saved, token)) = &scope.admitted {
-            if target == saved && !token.is_cancelled() {
+            if original == saved.as_ref() && !token.is_cancelled() {
                 return Some(token.clone());
             }
             token.cancel();
         }
         let token = CancellationToken::new();
-        scope.admitted = Some((target.clone(), token.clone()));
+        scope.admitted = Some((original.cloned(), token.clone()));
         Some(token)
     }
-    fn revoke(&self, current: impl FnOnce(&Destination) -> bool) {
+    fn revoke(&self, current: impl FnOnce(Option<&Destination>) -> bool) {
         let mut scope = self.scope.lock().unwrap();
-        if scope.admitted.as_ref().is_some_and(|(target, _)| !current(target))
+        if scope.admitted.as_ref().is_some_and(|(original, _)| !current(original.as_ref()))
             && let Some((_, token)) = scope.admitted.take()
         {
             token.cancel();
@@ -309,7 +310,7 @@ impl Generation {
             return Ok(cached);
         }
         let lane = app.previews.owners.lane(&self.id);
-        let admitted = lane.admit(dest).ok_or(ssh::Error::Identity)?;
+        let admitted = lane.admit(Some(dest)).ok_or(ssh::Error::Identity)?;
         let _serialized = lane.serial.lock().await;
         if admitted.is_cancelled() || !self.current(app) {
             return Err(ssh::Error::Network);
@@ -423,7 +424,7 @@ impl Owners {
         let enabled = enabled(app);
         for (id, lane) in self.mutations.lock().unwrap().iter() {
             if let Some(lane) = lane.upgrade() {
-                lane.revoke(|target| enabled && saved_origin(app, id).as_ref() == Some(target));
+                lane.revoke(|original| enabled && endpoints::profile_matches(app, id, original));
             }
         }
         self.generations.lock().unwrap().retain(|_, g| {

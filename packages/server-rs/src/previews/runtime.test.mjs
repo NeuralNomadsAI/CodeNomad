@@ -1,0 +1,185 @@
+import { test, expect } from "bun:test"
+import { readFile } from "node:fs/promises"
+import { chromium } from "playwright"
+
+const runtime = (await readFile(new URL("./runtime.html", import.meta.url), "utf8"))
+  .replace("__CN_PREVIEW_BASE__", "/previews/T")
+  .replace("__CN_PREVIEW_ORIGIN__", "http://localhost:3000")
+
+test.each(["https://preview.test", "https://preview.test:8443"])("absolute and relative requests use the preview origin %s", async origin => {
+  const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
+  try {
+    const page = await browser.newPage()
+    const url = `${origin}/previews/T/`
+    await page.route("**/*", route => route.request().url() === url
+      ? route.fulfill({ contentType: "text/html", body: `<!doctype html><head>${runtime}</head>` })
+      : route.abort())
+    await page.goto(url)
+    const requestUrl = async input => {
+      const request = page.waitForRequest(req => req.resourceType() === "fetch", { timeout: 3000 })
+      await page.evaluate(path => fetch(path).catch(() => {}), input)
+      return (await request).url()
+    }
+    expect(await requestUrl("api")).toBe(`${url}api`)
+    expect(await requestUrl("/api")).toBe(`${url}api`)
+    expect(await requestUrl("http://localhost:3000/api")).toBe(`${url}api`)
+  } finally {
+    await browser.close()
+  }
+}, 15000)
+
+test.each([
+  ["#link", "reload"],
+  ["#cancel", "reload"],
+  ["result", "reload"],
+  ["_self", "visit"],
+  ["#retarget", "visit"],
+  ["#scroll", "visit"],
+  ["#resubmit", "visit"],
+  ["#save", "visit"],
+  ["#save-link", "visit"],
+  ["#relative-link", "visit"],
+  ["#absolute-link", "visit"],
+])("after Back, %s leads to a %s in the guest", async (trigger, expected) => {
+  const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
+  try {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(3000)
+    const url = "https://preview.test/previews/T/"
+    await page.route("**/*", route => [url, `${url}next`].includes(route.request().url())
+      ? route.fulfill({
+          contentType: "text/html",
+          body: `<!doctype html><head>${runtime}${trigger.endsWith("-link") ? '<base target="_blank">' : ""}</head>
+            <a id="link" href="/elsewhere">Cancel link</a>
+            <a id="save-link" href="/elsewhere">Save link</a>
+            <a id="relative-link" href="next" onclick="this.target='_self'">Relative</a><br>
+            <a id="absolute-link" href="http://localhost:3000/next" onclick="this.target='_self'">Absolute</a><br>
+            <iframe name="result"></iframe>
+            <form method="post">
+              <button id="cancel">Cancel submit</button>
+              <button id="retarget" formtarget="_blank">Submit here</button>
+              <button id="resubmit">Submit by script</button>
+              <button id="scroll">Store scroll position</button>
+              <button id="save">Save</button>
+            </form>
+            <script>
+              async function handle(event) {
+                const trigger = event.submitter ?? event.target.closest("a")
+                if (!trigger || trigger.target === "_self") return
+                if (trigger.id === "retarget") {
+                  trigger.formTarget = "_self"
+                  return
+                }
+                if (trigger.id === "scroll") return history.replaceState({scroll: 0}, "")
+                event.preventDefault()
+                if (trigger.id === "resubmit") event.target.submit()
+                if (trigger.id.startsWith("save")) {
+                  await fetch("save", {method: "POST"})
+                  location.assign("next")
+                }
+              }
+              addEventListener("click", handle)
+              addEventListener("submit", handle)
+            </script>`,
+        })
+      : route.abort())
+    await page.route(`${url}save`, route => route.fulfill({
+      body: "saved", headers: { "Access-Control-Allow-Origin": "null" },
+    }))
+    await page.setContent("<iframe></iframe>")
+    const wrapper = page.frames()[1]
+    await wrapper.setContent(`<meta http-equiv="Content-Security-Policy" content="frame-src ${url}"><script>
+      window.intents = []
+      addEventListener("message", ({data, ports}) => {
+        if (data.type === "codenomad-preview-visit-intent") intents.push("window")
+        if (data.action === "traverse") window.ready = true
+        if (data.action === "load" && window.ready) window.result = {reload: data.reload, intents: intents.slice().sort()}
+        if (ports[0]) ports[0].onmessage = () => intents.push("port")
+      })
+    </script><iframe sandbox="allow-scripts allow-forms" src="${url}"></iframe>`)
+    const guest = page.frame({ url })
+    await guest.evaluate(() => {
+      history.pushState("current", "", location.href)
+      history.pushState("next", "", location.href)
+      history.back()
+    })
+    await wrapper.waitForFunction(() => window.ready)
+    if (trigger.startsWith("#")) {
+      await guest.locator(trigger).click()
+    } else {
+      const target = trigger === "_self" ? guest : guest.childFrames()[0]
+      const navigated = page.waitForEvent("framenavigated", frame => frame === target)
+      await guest.evaluate(name => {
+        const form = document.querySelector("form")
+        form.target = name
+        form.requestSubmit()
+        form.target = name === "_self" ? "result" : "_self"
+      }, trigger)
+      await navigated
+    }
+    if (expected === "reload") await guest.evaluate(() => location.reload())
+    await wrapper.waitForFunction(() => window.result)
+    const result = await wrapper.evaluate(() => window.result)
+    expect(result.reload).toBe(expected === "reload")
+    if (expected === "reload") {
+      await guest.evaluate(() => history.forward())
+      await guest.waitForFunction(() => history.state === "next")
+    } else {
+      expect(result.intents).toEqual(["port", "window"])
+      if (trigger.endsWith("-link")) expect(guest.url()).toBe(`${url}next`)
+      await guest.evaluate(() => history.back())
+      await guest.waitForFunction(() => history.state !== null)
+      expect(await guest.evaluate(() => history.state)).toEqual(trigger === "#scroll" ? { scroll: 0 } : "current")
+    }
+  } finally {
+    await browser.close()
+  }
+}, 15000)
+
+test("comment selection keeps up to 120 Unicode code points without splitting emoji", async () => {
+  const browser = await chromium.launch({ headless: true, executablePath: chromium.executablePath() })
+  try {
+    const page = await browser.newPage()
+    const guest = "https://preview.test/previews/T/"
+    await page.route("**/*", route => route.request().url() === guest
+      ? route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: `<!doctype html><head>${runtime}</head>
+            <button>${"a".repeat(118)}😀</button><button>${"a".repeat(119)}😀</button>
+            <button>${"😀".repeat(120)}x</button>
+            <script>addEventListener("message", event => {
+              if (event.data.type === "codenomad-preview-comment-mode")
+                document.querySelectorAll("button").forEach(button => button.click())
+            })</script>`,
+        })
+      : route.abort())
+    await page.setContent("<iframe></iframe>")
+    await page.evaluate(url => {
+      const wrapper = frames[0]
+      const frame = wrapper.document.createElement("iframe")
+      frame.sandbox = "allow-scripts"
+      window.labels = []
+      frame.onload = () => frame.contentWindow.postMessage({
+        type: "codenomad-preview-comment-mode", base: "/previews/T", enabled: true,
+      }, "*")
+      wrapper.addEventListener("message", ({ source, origin, data }) => {
+        if (source !== frame.contentWindow || origin !== "null" || data.base !== "/previews/T") return
+        if (data.type === "codenomad-preview-comment" && data.kind === "select") {
+          window.labels.push(data.target.text)
+        }
+      })
+      frame.src = url
+      wrapper.document.body.append(frame)
+    }, guest)
+    await page.waitForFunction(() => window.labels.length === 3, null, { timeout: 3000 })
+    const labels = await page.evaluate(() => window.labels.map(text => ({
+      length: Array.from(text).length,
+      last: Array.from(text).at(-1).codePointAt(0).toString(16),
+    })))
+    expect(labels[0]).toEqual({ length: 119, last: "1f600" })
+    expect(labels[1]).toEqual({ length: 120, last: "1f600" })
+    expect(labels[2]).toEqual({ length: 120, last: "1f600" })
+  } finally {
+    await browser.close()
+  }
+}, 15000)

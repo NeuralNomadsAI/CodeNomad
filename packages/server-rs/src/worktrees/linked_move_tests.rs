@@ -86,6 +86,8 @@ struct CascadeHarness {
     project_scans: AtomicUsize,
     hold_children: Mutex<Option<Hold>>,
     hold_move: Mutex<Option<Hold>>,
+    hold_evacuation: Mutex<Option<Hold>>,
+    hold_delete: Mutex<Option<Hold>>,
 }
 
 type Hold = (Arc<Notify>, Arc<Notify>);
@@ -186,6 +188,8 @@ async fn setup_cascade_fixture(
         project_scans: AtomicUsize::new(0),
         hold_children: Mutex::new(None),
         hold_move: Mutex::new(None),
+        hold_evacuation: Mutex::new(None),
+        hold_delete: Mutex::new(None),
     });
 
     let fake_router = Router::new().fallback(any({
@@ -239,6 +243,21 @@ async fn setup_cascade_fixture(
                             .cloned()
                             .collect();
                         Json(json!({ "data": rows, "cursor": {} })).into_response()
+                    }
+                    (Method::GET, "/api/debug/location") => {
+                        if crate::worktrees::fence::is_blocked(&crate::worktrees::fence::identity(&h.feature)) {
+                            hold_once(&h.hold_evacuation).await;
+                        }
+                        Json(json!([])).into_response()
+                    }
+                    (Method::GET, "/api/project") => Json(json!([])).into_response(),
+                    (Method::GET, "/api/shell" | "/api/pty") => Json(json!({"data": []})).into_response(),
+                    (Method::GET, p) if p.starts_with("/api/experimental/session/") && p.ends_with("/terminal") => {
+                        Json(json!({"data": []})).into_response()
+                    }
+                    (Method::DELETE, "/api/worktree") => {
+                        hold_once(&h.hold_delete).await;
+                        Status::BAD_REQUEST.into_response()
                     }
                     (Method::GET, "/api/session/active") => Json(json!({ "data": {} })).into_response(),
                     (Method::GET, "/api/plugin") => Json(json!([])).into_response(),
@@ -443,6 +462,262 @@ async fn ordinary_move_accepts_a_commit_at_the_same_destination() {
     assert_eq!(moving.await.unwrap().unwrap().0["sessionIds"], json!(["ses_root"]));
     http.abort();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn review_files_replaced_destination_during_final_move() {
+    move_during_change(DestinationChange::Replacement).await;
+}
+
+#[tokio::test]
+async fn review_files_pinned_branch_changed_during_final_move() {
+    move_during_change(DestinationChange::PinnedBranch).await;
+}
+
+#[tokio::test]
+async fn review_files_ordinary_move_allows_head_advance_during_final_move() {
+    move_during_change(DestinationChange::Commit).await;
+}
+
+enum DestinationChange {
+    Replacement,
+    PinnedBranch,
+    Commit,
+}
+
+async fn move_during_change(change: DestinationChange) {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, h, http) =
+        setup_cascade_fixture("move-final-post", |main, _, _| vec![session_row("ses_root", None, main)], None).await;
+    let slug = h.feature_slug(&app, ws).await;
+    let expected = if matches!(change, DestinationChange::PinnedBranch) {
+        let head = super::git(&h.feature, &["rev-parse", "HEAD"]).await.unwrap();
+        Some(("feature".into(), head.trim().to_owned(), h.root.to_str().unwrap().to_owned()))
+    } else {
+        None
+    };
+    let (entered, release) = pause_at(&h.hold_move);
+    let moving = tokio::spawn(super::placement::place_owned(
+        app,
+        ws.to_string(),
+        "ses_root".into(),
+        Move { worktree_slug: slug },
+        crate::auth::Principal(tokio_util::sync::CancellationToken::new()),
+        expected,
+        None,
+    ));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
+    match change {
+        DestinationChange::Replacement => {
+            let path = h.feature.to_str().unwrap();
+            let original = dir.join("original");
+            run_git(&h.root, &["worktree", "move", path, original.to_str().unwrap()]).await;
+            run_git(&original, &["switch", "--detach"]).await;
+            run_git(&h.root, &["worktree", "add", path, "feature"]).await;
+        }
+        DestinationChange::PinnedBranch => run_git(&h.feature, &["switch", "-c", "concurrent"]).await,
+        DestinationChange::Commit => run_git(&h.feature, &["commit", "--allow-empty", "-m", "advance"]).await,
+    }
+    release.notify_one();
+    let result = moving.await.unwrap();
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+    if matches!(change, DestinationChange::Commit) {
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(h.dir_of("ses_root"), h.feature.to_string_lossy());
+    } else {
+        assert!(result.is_err(), "accepted a changed destination: {result:?}");
+        assert_eq!(h.dir_of("ses_root"), h.root.to_string_lossy());
+    }
+}
+
+#[tokio::test]
+async fn review_files_pending_group_preserves_concurrent_child_move() {
+    pending_child_move(false).await;
+}
+
+#[tokio::test]
+async fn review_files_rollback_does_not_cascade_over_a_child_that_joined_the_target() {
+    pending_child_move(true).await;
+}
+
+async fn pending_child_move(join_target: bool) {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, h, http) = setup_cascade_fixture(
+        "move-pending-child",
+        |main, _, other| vec![session_row("ses_root", None, main), session_row("ses_child", Some("ses_root"), other)],
+        None,
+    )
+    .await;
+    let concurrent = if join_target { h.feature.clone() } else { h.other.join("concurrent") };
+    std::fs::create_dir_all(&concurrent).unwrap();
+    let slug = h.feature_slug(&app, ws).await;
+    let (entered, release) = pause_at(&h.hold_move);
+    let moving = tokio::spawn(place_session(&app, ws, "ses_root", slug));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
+    h.sessions.lock().unwrap()[1]["location"]["directory"] = json!(concurrent);
+    release.notify_one();
+    let result = moving.await.unwrap();
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(h.dir_of("ses_child"), concurrent.to_string_lossy(), "concurrent move overwritten: {result:?}");
+    assert!(!h.move_calls.lock().unwrap().iter().any(|id| id == "ses_child"));
+    assert!(result.is_err());
+    if !join_target {
+        assert_eq!(h.dir_of("ses_root"), h.root.to_string_lossy());
+    }
+}
+
+#[tokio::test]
+async fn settle_files_workspace_close_blocks_rollback_cascade_over_unsent_child() {
+    unsent_child_at_target(false).await;
+}
+
+#[tokio::test]
+async fn settle_files_failed_parent_post_does_not_restore_unsent_child() {
+    unsent_child_at_target(true).await;
+}
+
+async fn unsent_child_at_target(fail_parent: bool) {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, h, http) = setup_cascade_fixture(
+        "move-unsent-child",
+        |main, _, other| vec![session_row("ses_root", None, main), session_row("ses_child", Some("ses_root"), other)],
+        fail_parent.then_some(("ses_root", 1)),
+    )
+    .await;
+    let slug = h.feature_slug(&app, ws).await;
+    let (entered, release) = pause_at(&h.hold_move);
+    let moving = tokio::spawn(place_session(&app, ws, "ses_root", slug));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
+    h.sessions.lock().unwrap()[1]["location"]["directory"] = json!(h.feature);
+    if !fail_parent {
+        app.remove(&mut app.inner.lock().unwrap(), 0, true);
+    }
+    release.notify_one();
+    let error = moving.await.unwrap().unwrap_err();
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(h.dir_of("ses_child"), h.feature.to_string_lossy(), "independent move overwritten: {error:?}");
+    assert_eq!(*h.move_calls.lock().unwrap(), ["ses_root"], "rollback would move an unsent child");
+}
+
+#[tokio::test]
+async fn delta_files_evacuation_rollback_preserves_root_moved_during_descendant_read() {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, h, http) = setup_cascade_fixture(
+        "evacuation-rollback-root",
+        |_, feature, _| vec![session_row("ses_root", None, feature)],
+        None,
+    )
+    .await;
+    let slug = h.feature_slug(&app, ws).await;
+    let (deleting, refuse_delete) = pause_at(&h.hold_delete);
+    let removal = tokio::spawn(super::remove::remove_owned(
+        app,
+        ws.to_string(),
+        slug,
+        false,
+        crate::auth::Principal(tokio_util::sync::CancellationToken::new()),
+    ));
+    tokio::time::timeout(Duration::from_secs(30), deleting.notified()).await.unwrap();
+    let (checking_children, release) = pause_at(&h.hold_children);
+    refuse_delete.notify_one();
+    tokio::time::timeout(Duration::from_secs(30), checking_children.notified()).await.unwrap();
+    assert_eq!(h.dir_of("ses_root"), h.root.to_string_lossy());
+    h.sessions.lock().unwrap()[0]["location"]["directory"] = json!(h.other);
+    release.notify_one();
+    let error = removal.await.unwrap().unwrap_err();
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(h.dir_of("ses_root"), h.other.to_string_lossy(), "independent move overwritten: {error:?}");
+    assert_eq!(*h.move_calls.lock().unwrap(), ["ses_root"], "only the evacuation should have been dispatched");
+}
+
+#[tokio::test]
+async fn exact_files_evacuation_rollback_preserves_child_moved_independently_to_parent_source() {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, h, http) = setup_cascade_fixture(
+        "evacuation-independent-child",
+        |_, feature, other| {
+            vec![session_row("ses_root", None, other), session_row("ses_child", Some("ses_root"), feature)]
+        },
+        None,
+    )
+    .await;
+    let slug = h.feature_slug(&app, ws).await;
+    let (entered, release) = pause_at(&h.hold_delete);
+    let removal = tokio::spawn(super::remove::remove_owned(
+        app,
+        ws.to_string(),
+        slug,
+        false,
+        crate::auth::Principal(tokio_util::sync::CancellationToken::new()),
+    ));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
+    assert_eq!(h.dir_of("ses_root"), h.root.to_string_lossy());
+    assert_eq!(h.dir_of("ses_child"), h.root.to_string_lossy());
+    h.sessions.lock().unwrap()[1]["location"]["directory"] = json!(h.other);
+    release.notify_one();
+    let error = removal.await.unwrap().unwrap_err();
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(h.dir_of("ses_child"), h.other.to_string_lossy(), "independent move overwritten: {error:?}");
+    assert_eq!(h.dir_of("ses_root"), h.other.to_string_lossy());
+    assert_eq!(*h.move_calls.lock().unwrap(), ["ses_root", "ses_child", "ses_root"]);
+}
+
+#[tokio::test]
+async fn failed_removal_preserves_a_family_that_grew_before_evacuation() {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, harness, http) = setup_cascade_fixture(
+        "evacuation-new-child",
+        |_, feature, _| vec![session_row("ses_root", None, feature)],
+        None,
+    )
+    .await;
+    let slug = harness.feature_slug(&app, ws).await;
+    let (entered, release) = pause_at(&harness.hold_evacuation);
+    let removal = tokio::spawn(super::remove::remove_owned(
+        app,
+        ws.to_string(),
+        slug,
+        false,
+        crate::auth::Principal(tokio_util::sync::CancellationToken::new()),
+    ));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
+    let feature = harness.feature.to_str().unwrap();
+    harness.sessions.lock().unwrap().push(session_row("ses_new", Some("ses_root"), feature));
+    release.notify_one();
+    let error = removal.await.unwrap().unwrap_err();
+    let placements = (harness.dir_of("ses_root"), harness.dir_of("ses_new"));
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(placements, (feature.to_owned(), feature.to_owned()), "failed evacuation: {error:?}");
+}
+
+#[tokio::test]
+async fn workspace_close_after_dispatch_rolls_back_a_split_family() {
+    let _serial = crate::git::test_git_serial().await;
+    let (dir, app, ws, harness, http) = setup_cascade_fixture(
+        "move-workspace-close",
+        |main, _, other| vec![session_row("ses_root", None, main), session_row("ses_child", Some("ses_root"), other)],
+        None,
+    )
+    .await;
+    let slug = harness.feature_slug(&app, ws).await;
+    let (entered, release) = pause_at(&harness.hold_move);
+    let moving = tokio::spawn(place_session(&app, ws, "ses_root", slug));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
+    app.remove(&mut app.inner.lock().unwrap(), 0, true);
+    release.notify_one();
+    let error = moving.await.unwrap().unwrap_err();
+    let root = harness.dir_of("ses_root");
+    let child = harness.dir_of("ses_child");
+    http.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(root, harness.root.to_string_lossy(), "rollback after workspace close: {error:?}");
+    assert_eq!(child, harness.other.to_string_lossy());
 }
 
 #[tokio::test]

@@ -1,11 +1,6 @@
 use super::*;
 
-#[tokio::test]
-async fn concurrent_server_profile_saves_refuse_the_stale_replacement() {
-    use axum::{body::Body, extract::Request, http::Method};
-    use tokio_util::sync::CancellationToken;
-
-    let dir = crate::shared::test_dir("concurrent-server-profiles");
+fn state_app(dir: &std::path::Path) -> Shared {
     let auth = crate::auth::Auth::new(crate::auth::Settings {
         username: "fixture".into(),
         password: None,
@@ -19,11 +14,11 @@ async fn concurrent_server_profile_saves_refuse_the_stale_replacement() {
     })
     .unwrap();
     let (tx, _rx) = tokio::sync::mpsc::channel(1);
-    let app = std::sync::Arc::new(App::new(
+    std::sync::Arc::new(App::new(
         auth,
         0,
-        dir.clone(),
-        dir.clone(),
+        dir.to_owned(),
+        dir.to_owned(),
         false,
         Settings::new(Location::resolve(dir.join("config.yaml").to_str().unwrap())),
         Value::Null,
@@ -31,7 +26,81 @@ async fn concurrent_server_profile_saves_refuse_the_stale_replacement() {
         std::path::PathBuf::new(),
         None,
         crate::files::watch::Watches::new(tx),
-    ));
+    ))
+}
+
+#[tokio::test]
+async fn authoritative_state_filters_devices_and_revises_lists_independently() {
+    use axum::{body::Body, extract::Request};
+
+    let dir = crate::shared::test_dir("device-list-revisions");
+    let app = state_app(&dir);
+    let read = || {
+        read_state(State(app.clone()), Query(vec![("authoritative".into(), "1".into())]), Request::new(Body::empty()))
+    };
+    let before = read().await.unwrap();
+    let tabs = json!({"computer":{"rows":{}}, "01234567-1234-4321-8000-0123456789ab":{"os":"android"}});
+    assert!(app.settings.patch(Kind::State, "ui", &json!({"deviceTabs":tabs})).is_ok());
+    let devices = read().await.unwrap();
+    for header in [SERVER_PROFILES_REVISION, RECENT_FOLDERS_REVISION] {
+        assert_eq!(devices.headers()[header], before.headers()[header]);
+    }
+    let bytes = axum::body::to_bytes(devices.into_body(), 4096).await.unwrap();
+    let visible: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(visible["deviceTabs"], json!({"computer":{"rows":{}}}));
+    assert_eq!(app.settings.private_state_owner("ui").unwrap()["deviceTabs"], tabs);
+    assert!(app.settings.patch(Kind::State, "ui", &json!({"recentFolders":[{"path":"/a"}]})).is_ok());
+    let recent = read().await.unwrap();
+    assert_eq!(recent.headers()[SERVER_PROFILES_REVISION], before.headers()[SERVER_PROFILES_REVISION]);
+    assert_ne!(recent.headers()[RECENT_FOLDERS_REVISION], before.headers()[RECENT_FOLDERS_REVISION]);
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_recent_saves_preserve_the_first_commit_and_allow_explicit_replacement() {
+    use axum::{body::Body, extract::Request};
+
+    const REVISION: &str = "x-codenomad-recent-folders-revision";
+    let dir = crate::shared::test_dir("concurrent-recent-folders");
+    let app = state_app(&dir);
+    let read = || {
+        read_state(State(app.clone()), Query(vec![("authoritative".into(), "1".into())]), Request::new(Body::empty()))
+    };
+    let save = |value: Value, revision: Option<&axum::http::HeaderValue>| {
+        let mut builder = Request::patch("/api/storage/state/ui").header("content-type", "application/json");
+        if let Some(revision) = revision {
+            builder = builder.header(REVISION, revision);
+        }
+        patch_state(State(app.clone()), builder.body(Body::from(value.to_string())).unwrap())
+    };
+    let first = read().await.unwrap();
+    let second = read().await.unwrap();
+    let a = json!({"recentFolders":[{"path":"/a","extra":1}]});
+    let b = json!({"recentFolders":[{"path":"/b"}],"unrelated":false});
+    save(json!({"unrelated":true}), None).await.unwrap();
+    save(a.clone(), first.headers().get(REVISION)).await.unwrap();
+    let stale = save(b, second.headers().get(REVISION)).await.into_response();
+    assert_eq!(stale.status(), Status::PRECONDITION_FAILED);
+    let saved = app.settings.private_state_owner("ui").unwrap();
+    assert_eq!(saved["recentFolders"], a["recentFolders"]);
+    assert_eq!(saved["unrelated"], true);
+    let fresh = read().await.unwrap();
+    let revision = &fresh.headers()[REVISION];
+    assert_ne!(revision, &first.headers()[REVISION]);
+    save(json!({"recentFolders":[{"path":"/b"}]}), Some(revision)).await.unwrap();
+    save(json!({"recentFolders":[]}), None).await.unwrap();
+    assert_eq!(app.settings.private_state_owner("ui").unwrap()["recentFolders"], json!([]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn concurrent_server_profile_saves_refuse_the_stale_replacement() {
+    use axum::{body::Body, extract::Request, http::Method};
+    use tokio_util::sync::CancellationToken;
+
+    let dir = crate::shared::test_dir("concurrent-server-profiles");
+    let app = state_app(&dir);
     let read = || {
         read_state(State(app.clone()), Query(vec![("authoritative".into(), "1".into())]), Request::new(Body::empty()))
     };
@@ -94,7 +163,190 @@ fn rejected_palette_delta_cannot_resurrect_a_deleted_preset_or_select_it() {
         .is_ok()
     );
     let before = settings.owner(Kind::State, "ui");
-    assert!(matches!(patch(color_delta), Err(Failure::Conflict)));
+    assert!(matches!(patch(color_delta), Err(Failure::PaletteConflict)));
+    assert_eq!(settings.owner(Kind::State, "ui"), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn palette_fixture(name: &str) -> Value {
+    let colors: Doc = [
+        "surfaceBase",
+        "surfaceSecondary",
+        "surfaceMuted",
+        "borderBase",
+        "textPrimary",
+        "textMuted",
+        "accentPrimary",
+        "statusSuccess",
+        "statusWarning",
+        "statusError",
+        "userAccent",
+        "agentAccent",
+        "compactionAccent",
+    ]
+    .into_iter()
+    .map(|key| (key.to_owned(), json!("#123456")))
+    .collect();
+    json!({"name": name, "appearance": "dark", "colors": colors})
+}
+
+async fn palette_http(dir: &std::path::Path, presets: Doc, patches: &[Value]) -> Vec<(Status, Value)> {
+    let settings = Settings::new(Location::resolve(dir.join("config.yaml").to_str().unwrap()));
+    let doc = json!({"ui": {"colorSchemePresets": presets}});
+    document::write(&settings.location.state, doc.as_object().unwrap()).unwrap();
+    let auth = crate::auth::Auth::new(crate::auth::Settings {
+        username: "fixture".into(),
+        password: None,
+        file: None,
+        cookie: "fixture".into(),
+        token: false,
+        managed_local: false,
+        skip: true,
+        idle: std::time::Duration::from_secs(60),
+        absolute: std::time::Duration::from_secs(60),
+    })
+    .unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let app = std::sync::Arc::new(App::new(
+        auth,
+        0,
+        dir.to_owned(),
+        dir.to_owned(),
+        false,
+        settings,
+        Value::Null,
+        crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
+        std::path::PathBuf::new(),
+        None,
+        crate::files::watch::Watches::new(tx),
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/api/storage/state/ui", listener.local_addr().unwrap());
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, routes().with_state(app))
+            .with_graceful_shutdown(async move {
+                let _ = shutdown.await;
+            })
+            .await
+            .unwrap()
+    });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mut replies = Vec::new();
+    for patch in patches {
+        let response = client.patch(&url).json(patch).send().await.unwrap();
+        replies.push((response.status(), response.json().await.unwrap()));
+    }
+    stop.send(()).unwrap();
+    server.await.unwrap();
+    replies
+}
+
+#[tokio::test]
+async fn audit_prefs_http_blank_palette_name_does_not_consume_the_last_slot() {
+    let dir = crate::shared::test_dir("palette-http-limit");
+    let mut presets: Doc = (0..49).map(|i| (format!("p{i}"), palette_fixture(&format!("P{i}")))).collect();
+    presets.insert("blank".into(), palette_fixture("  "));
+    let create = json!({"colorSchemePresets": {"last": palette_fixture("Last")}, "activeColorSchemePresetId": "last"});
+    let repair = json!({"colorSchemePresets": {"blank": {"name": "Extra"}}});
+    let replies = palette_http(&dir, presets, &[create, repair]).await;
+    let (status, saved) = &replies[0];
+    assert_eq!(*status, Status::OK);
+    assert_eq!(saved["activeColorSchemePresetId"], "last");
+    assert_eq!(saved["colorSchemePresets"]["blank"], palette_fixture("  "));
+    assert_eq!(replies[1].0, Status::CONFLICT);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn audit_prefs_http_palette_conflict_identifies_the_palette() {
+    let dir = crate::shared::test_dir("palette-http-conflict");
+    let replies = palette_http(&dir, Doc::new(), &[json!({"activeColorSchemePresetId": "deleted"})]).await;
+    let (status, body) = &replies[0];
+    assert_eq!(*status, Status::CONFLICT, "{body}");
+    let message = body["error"].as_str().unwrap_or_default().to_ascii_lowercase();
+    assert!(message.contains("palette") && !message.contains("mission"), "{body}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn audit_prefs_two_creations_from_49_presets_cannot_commit_a_51st() {
+    let dir = crate::shared::test_dir("palette-create-race");
+    let settings = Settings::new(Location::resolve(dir.join("config.yaml").to_str().unwrap()));
+    let patch = |patch| settings.patch(Kind::State, "ui", &patch);
+    let presets: Doc = (0..49).map(|i| (format!("p{i}"), palette_fixture(&format!("P{i}")))).collect();
+    assert!(patch(json!({"colorSchemePresets": presets})).is_ok());
+    // Both clients have already read the same 49 presets.
+    let create = |id: &str| {
+        let preset = palette_fixture(id);
+        let scheme = json!({"id":"custom", "appearance":"dark", "colors":preset["colors"]});
+        json!({
+            "colorSchemePresets": {(id): preset},
+            "colorScheme": scheme, "activeColorSchemePresetId": id,
+            "appearancePreferences": {"dark": {"scheme": scheme, "presetId": id}}
+        })
+    };
+    assert!(patch(create("a")).is_ok());
+    let before = settings.owner(Kind::State, "ui");
+    let result = patch(create("b"));
+    let after = settings.owner(Kind::State, "ui");
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(result.is_err(), "both clients took the last preset slot");
+    assert_eq!(after, before);
+}
+
+#[test]
+fn audit_prefs_selection_after_concurrent_preset_delete_keeps_the_current_palette() {
+    let dir = crate::shared::test_dir("palette-selection-race");
+    let settings = Settings::new(Location::resolve(dir.join("config.yaml").to_str().unwrap()));
+    let patch = |patch| settings.patch(Kind::State, "ui", &patch);
+    let preset = palette_fixture("Night");
+    assert!(
+        patch(json!({
+            "colorSchemePresets": {"p": preset},
+            "appearancePreferences": {"dark": {"scheme":{"id":"mist","appearance":"dark"}}}
+        }))
+        .is_ok()
+    );
+    let scheme = json!({"id":"custom", "appearance":"dark", "colors":preset["colors"]});
+    let select = json!({
+        "colorScheme": scheme, "activeColorSchemePresetId": "p",
+        "appearancePreferences": {"dark": {"scheme": scheme, "presetId": "p"}}
+    });
+    assert!(patch(json!({"colorSchemePresets": {"p": null}})).is_ok());
+    let before = settings.owner(Kind::State, "ui");
+    let result = patch(select);
+    let after = settings.owner(Kind::State, "ui");
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(result.is_err(), "selected a preset deleted after the preflight read");
+    assert_eq!(after, before);
+}
+
+#[test]
+fn audit_prefs_oversized_palette_library_allows_edits_and_deletions_but_no_new_presets() {
+    let dir = crate::shared::test_dir("palette-overflow");
+    let settings = Settings::new(Location::resolve(dir.join("config.yaml").to_str().unwrap()));
+    let presets: Doc = (0..52).map(|i| (format!("p{i}"), palette_fixture(&format!("P{i}")))).collect();
+    let doc = json!({"ui": {"colorSchemePresets": presets}});
+    document::write(&settings.location.state, doc.as_object().unwrap()).unwrap();
+    let patch = |patch| settings.patch(Kind::State, "ui", &patch);
+    let edit = json!({
+        "colorSchemePresets": {"p51": {"name": "Edited"}},
+        "appearancePreferences": {"dark": {"presetId": "p51"}}
+    });
+    assert!(patch(edit).is_ok());
+    assert_eq!(settings.owner(Kind::State, "ui")["colorSchemePresets"]["p51"]["name"], "Edited");
+    assert!(patch(json!({"colorSchemePresets": {"p51": null}})).is_ok());
+    let before = settings.owner(Kind::State, "ui");
+    assert_eq!(before["colorSchemePresets"].as_object().unwrap().len(), 51);
+    for rejected in [
+        json!({"colorSchemePresets": {"new": palette_fixture("New")}}),
+        json!({"activeColorSchemePresetId": "p51"}),
+        json!({"appearancePreferences": {"dark": {"presetId": "p51"}}}),
+        json!({"appearancePreferences": {"light": {"presetId": "p0"}}}),
+    ] {
+        assert!(matches!(patch(rejected), Err(Failure::PaletteConflict)));
+    }
     assert_eq!(settings.owner(Kind::State, "ui"), before);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -1248,4 +1500,101 @@ fn transcript_custom_preset_persists_reloads_replaces_and_restores() {
     let restarted_again = Settings::new(Location::resolve(config_path.to_str().unwrap()));
     assert_eq!(restarted_again.raw_config_owner("ui").unwrap()["settings"]["transcriptCustomPreset"], custom_v2);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn audit_prefs_patch_preserves_unreadable_ui_owners() {
+    let dir = crate::shared::test_dir("malformed-ui-owner");
+    let settings = Settings::new(Location::resolve(dir.to_str().unwrap()));
+    for (kind, yaml, patch) in [
+        (Kind::State, "ui: [saved]\n", json!({"serviceUsage": {"version": 1}})),
+        (Kind::Config, "ui: [saved]\n", json!({"settings": {"locale": "fr"}})),
+        (Kind::Config, "ui: {settings: [saved]}\n", json!({"settings": {"locale": "fr"}})),
+    ] {
+        let file = settings.file(kind);
+        std::fs::write(file, yaml).unwrap();
+        let result = settings.patch(kind, "ui", &patch);
+        let preserved = std::fs::read_to_string(file).unwrap();
+        if preserved != yaml || !matches!(result, Err(Failure::Unreadable)) {
+            std::fs::remove_dir_all(&dir).unwrap();
+            panic!("expected an unreadable owner refusal for {yaml:?}, got {preserved:?}");
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn audit_prefs_shared_config_keeps_both_profiles_acknowledged_edits() {
+    let dir = crate::shared::test_dir("shared-config-patches");
+    let open = || Settings::open(Location::resolve(dir.to_str().unwrap())).unwrap();
+    let (a, b) = (open(), open());
+    let (start, go) = std::sync::mpsc::channel();
+    let (done, committed) = std::sync::mpsc::channel();
+    let first = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            go.recv().unwrap();
+            assert!(b.patch(Kind::Config, "server", &json!({"logLevel": "INFO"})).is_ok());
+            done.send(()).unwrap();
+        });
+        let mut start = Some(start);
+        a.patch_checked_with_order(Kind::Config, "ui", &json!({"settings": {"locale": "fr"}}), &[], |_, _| {
+            if let Some(start) = start.take() {
+                start.send(()).unwrap();
+                // Overlap the two writes within the contention budget.
+                let _ = committed.recv_timeout(std::time::Duration::from_millis(40));
+            }
+            Ok(())
+        })
+    });
+    let saved = Value::Object(document::read(&a.location.config).unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(first.is_ok());
+    assert_eq!(saved["server"]["logLevel"], "INFO");
+    assert_eq!(saved["ui"]["settings"]["locale"], "fr");
+}
+
+#[test]
+fn audit_prefs_environment_save_keeps_config_within_session_admission_limit() {
+    let dir = crate::shared::test_dir("environment-config-limit");
+    let settings = Settings::new(Location::resolve(dir.to_str().unwrap()));
+    let value = "x".repeat(64 * 1024);
+    let vars: Doc = (0..15).map(|i| (format!("VAR_{i}"), json!(value))).collect();
+    assert!(settings.patch(Kind::Config, "server", &json!({"environmentVariables": vars})).is_ok());
+    let before = std::fs::read(&settings.location.config).unwrap();
+    assert!(before.len() < 1024 * 1024);
+    let save = settings.patch(Kind::Config, "server", &json!({"environmentVariables": {"LAST": value}}));
+    let after = std::fs::read(&settings.location.config).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(after.len() <= 1024 * 1024, "next session input would refuse {} bytes", after.len());
+    assert!(save.is_err() && after == before);
+}
+
+#[test]
+fn audit_prefs_suspended_profile_cannot_block_writes_indefinitely() {
+    let dir = crate::shared::test_dir("suspended-settings-writer");
+    let settings = Settings::new(Location::resolve(dir.to_str().unwrap()));
+    let file = &settings.location.config;
+    let original = "server: {logLevel: INFO}\n";
+    std::fs::write(file, original).unwrap();
+    let held = document::lock_for_write(file).unwrap();
+    let (release, wait) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let completed = wait.recv_timeout(std::time::Duration::from_secs(4)).is_ok();
+        drop(held);
+        completed
+    });
+    let patch = json!({"settings": {"locale": "fr"}});
+    let mut published = false;
+    let result =
+        settings.patch_checked_committed(Kind::Config, "ui", &patch, &[], |_, _| Ok(()), |_, _| published = true);
+    let _ = release.send(());
+    let returned_while_locked = holder.join().unwrap();
+    let preserved = std::fs::read_to_string(file).unwrap();
+    let retry = settings.patch(Kind::Config, "ui", &patch);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(returned_while_locked, "save waited for a suspended profile to resume");
+    assert!(result.is_err());
+    assert!(!published);
+    assert_eq!(preserved, original);
+    assert_eq!(retry.ok().unwrap()["settings"]["locale"], "fr");
 }

@@ -263,7 +263,7 @@ async fn route(
                 && !special::free_model(js_trim(&provider), q.model.as_deref());
             let end = if extra { until + Duration::from_secs(15) } else { until };
             tokio::select! {
-                r = tokio::time::timeout_at(end, owned_read(&app, &q, js_trim(&provider), until)) =>
+                r = tokio::time::timeout_at(end, owned_read(&app, &q, js_trim(&provider), until, false)) =>
                     r.unwrap_or(Err(Refusal::Unavailable)),
                 _ = principal.0.cancelled() => Err(Refusal::Unavailable),
             }
@@ -463,10 +463,16 @@ pub(super) async fn read_snapshot_for_session(
         session: session_id.to_owned(),
         model: model_id.map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned),
     };
-    tokio::time::timeout_at(until, owned_read(app, &q, provider, until)).await.ok()?.ok()
+    tokio::time::timeout_at(until, owned_read(app, &q, provider, until, true)).await.ok()?.ok()
 }
 
-async fn owned_read(app: &App, q: &Query, requested: &str, until: Instant) -> Result<Value, Refusal> {
+async fn owned_read(
+    app: &App,
+    q: &Query,
+    requested: &str,
+    until: Instant,
+    retain_scope: bool,
+) -> Result<Value, Refusal> {
     let workspace = app.workspace(&q.instance).map_err(|_| Refusal::Workspace)?;
     let endpoint = app.native.acquire(until).await.map_err(|_| Refusal::Unavailable)?;
     let mut owned = Owned { app, query: q, endpoint, workspace, directory: String::new() };
@@ -554,6 +560,15 @@ async fn owned_read(app: &App, q: &Query, requested: &str, until: Instant) -> Re
     };
     if owned.session().await? != owned.directory {
         return Err(Refusal::Foreign);
+    }
+    // Display can abbreviate a solitary model meter to "7d"; retry needs to distinguish
+    // that meter from the account-wide weekly window even on a partial snapshot.
+    let mut reading = reading;
+    if retain_scope
+        && provider.is_some_and(|p| p.id == "claude")
+        && let Ok(usage) = &mut reading
+    {
+        merge_model_windows(usage, q.model.as_deref(), true);
     }
     Ok(public(requested, q.model.as_deref(), provider, name, reading, stamp))
 }
@@ -792,6 +807,58 @@ fn model_key(id: &str) -> String {
     let id = lower.strip_prefix("models/").unwrap_or(&lower);
     id.split(|c: char| !c.is_ascii_alphanumeric()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-")
 }
+
+// The display name may omit the vendor. Both spellings describe the same weekly meter.
+fn model_window_key(label: &str) -> String {
+    let key = model_key(name(label));
+    key.strip_prefix("claude-").map(str::to_owned).unwrap_or(key)
+}
+
+fn model_rank(key: &str, window: &str) -> Option<(bool, usize)> {
+    let window = window.strip_prefix("claude-").unwrap_or(window);
+    if key.is_empty() || window.is_empty() {
+        return None;
+    }
+    // A family label covers its versions. A versioned label can have a dated model ID,
+    // but Sonnet 4 and Sonnet 4.5 are separate limits.
+    let versioned = window.bytes().any(|b| b.is_ascii_digit());
+    key.match_indices(window)
+        .any(|(start, _)| {
+            let suffix = &key[start + window.len()..];
+            (start == 0 || key[..start].ends_with('-'))
+                && (suffix.is_empty()
+                    || suffix.strip_prefix('-').is_some_and(|rest| {
+                        let next = rest.split('-').next().unwrap_or_default();
+                        !versioned || next.len() == 8 || !next.bytes().all(|b| b.is_ascii_digit())
+                    }))
+        })
+        .then_some((versioned, window.split('-').count()))
+}
+
+fn selected_model<'a>(models: &'a [(String, Fields)], key: &str) -> Option<&'a (String, Fields)> {
+    models
+        .iter()
+        .filter_map(|row| model_rank(key, &model_window_key(&row.0)).map(|rank| (rank, row)))
+        .max_by_key(|(rank, _)| *rank)
+        .map(|(_, row)| row)
+}
+
+fn include_model_windows(usage: &mut Usage, model: Option<&str>) {
+    merge_model_windows(usage, model, false);
+}
+
+fn merge_model_windows(usage: &mut Usage, model: Option<&str>, retain_scope: bool) {
+    let Some(key) = model.map(model_key).filter(|key| !key.is_empty()) else { return };
+    let models = std::mem::take(&mut usage.models);
+    if let Some((id, values)) = selected_model(&models, &key) {
+        if usage.windows.is_empty() && !retain_scope {
+            usage.windows = values.clone();
+        } else {
+            usage.windows.extend(values.iter().map(|(k, v)| (format!("{k}:{}", name(id)), v.clone())));
+        }
+    }
+}
+
 fn public(
     requested: &str,
     model: Option<&str>,
@@ -816,25 +883,8 @@ fn public(
                         u.windows.extend(values.into_iter().map(|(k, v)| (format!("{k}:{id}"), v)));
                     }
                 }
-            } else if let Some(model) = model.filter(|s| !s.is_empty()) {
-                let key = model_key(model);
-                let select = (!key.is_empty())
-                    .then(|| {
-                        u.models.iter().find(|(id, _)| model_key(name(id)) == key).or_else(|| {
-                            u.models.iter().find(|(id, _)| {
-                                let m = model_key(name(id));
-                                !m.is_empty() && (m.contains(&key) || key.contains(&m))
-                            })
-                        })
-                    })
-                    .flatten();
-                if let Some((id, values)) = select {
-                    if u.windows.is_empty() {
-                        u.windows = values.clone();
-                    } else {
-                        u.windows.extend(values.iter().map(|(k, v)| (format!("{k}:{}", name(id)), v.clone())));
-                    }
-                }
+            } else {
+                include_model_windows(&mut u, model);
             }
             body["windows"] = json!(u.windows);
             if let Some(at) = u.at {

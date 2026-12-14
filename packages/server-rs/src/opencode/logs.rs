@@ -92,7 +92,7 @@ fn read_log_file_blocking(file_path: &Path) -> Result<Value, LogError> {
     file.take(limit).read_to_end(&mut buf).map_err(|_| LogError::Failed)?;
     let mut offset = 0usize;
     if start > 0 {
-        if let Some(newline) = buf.iter().position(|&b| b == b'\n') {
+        if let Some(newline) = buf.iter().position(|&b| b == b'\n').filter(|&i| i + 1 < buf.len()) {
             offset = newline + 1;
         } else {
             while offset < buf.len() && (buf[offset] & 0xc0) == 0x80 {
@@ -155,6 +155,29 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cn-opencode-logs-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn regression_daemon_d8_single_long_log_line_preserves_its_tail() {
+        let dir = temp_dir("single-line");
+        let file = dir.join("opencode.log");
+        let mut lengths = Vec::new();
+        for unit in ["a", "é"] {
+            for ending in ["", "\n"] {
+                let content = format!("{}tail{ending}", unit.repeat(OPENCODE_LOG_BYTES + 64));
+                std::fs::write(&file, &content).unwrap();
+                let snapshot = read_log_file_blocking(&file).ok().unwrap();
+                assert_eq!(snapshot["truncated"], true);
+                let text = snapshot["text"].as_str().unwrap();
+                assert!(content.ends_with(text) && text.len() <= OPENCODE_LOG_BYTES);
+                lengths.push(text.len());
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(
+            lengths.iter().all(|&n| n >= OPENCODE_LOG_BYTES - 1),
+            "tail bytes (ASCII, UTF-8; each without/with LF): {lengths:?}"
+        );
     }
 
     #[tokio::test]

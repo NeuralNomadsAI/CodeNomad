@@ -42,8 +42,6 @@ fi
 version=$(stage_release "$release")
 # Launch check run by systemd before each start (audit E1).
 cmp -s "$here/check-private.sh" "$CNRS_HOME/bin/check-private.sh" 2>/dev/null || install -m 0700 "$here/check-private.sh" "$CNRS_HOME/bin/check-private.sh"
-fingerprint() { { cat "$CNRS_CONFIG"/*.env "$CNRS_CONFIG/install.conf" "$UNIT_DIR/$DAEMON_UNIT" "$UNIT_DIR/$RUST_UNIT" 2>/dev/null || true; } | sha256sum; }
-before=$(fingerprint)
 mkdir -p "$CNRS_CONFIG" "$CNRS_STATE/projects" "$CNRS_STATE/opencode" "$UNIT_DIR"
 chmod 700 "$CNRS_CONFIG" "$CNRS_STATE" "$CNRS_STATE/opencode"
 
@@ -94,6 +92,12 @@ fi
 
 rust_env=$CNRS_CONFIG/codenomad-rs.env
 grep -q '^CNRS_SERVER_PASSWORD=' "$rust_env" 2>/dev/null || set_key "$rust_env" CNRS_SERVER_PASSWORD "$(secret)"
+if ! grep -q '^[[:space:]]*CLI_CONFIG[[:space:]]*=' "$rust_env"; then
+  profile_path=${CLI_CONFIG-host.data}
+  [[ $profile_path != *$'\n'* && $profile_path != *$'\r'* ]] || die 'invalid CLI_CONFIG'
+  profile_path=${profile_path//\\/\\\\}
+  set_key "$rust_env" CLI_CONFIG "\"${profile_path//\"/\\\"}\""
+fi
 # The backend finds (or starts) the daemon through its CLI, which reads the daemon's profile.
 sed -i '/^CNRS_OPENCODE_SERVICE_FILE=/d' "$rust_env"
 for key in $profile; do set_key "$rust_env" "$key" "$(sed -n "s/^$key=//p" "$daemon_env")"; done
@@ -154,9 +158,13 @@ systemctl --user daemon-reload
 
 linked_version current >/dev/null || point current "$version"
 systemctl --user enable "$DAEMON_UNIT" "$RUST_UNIT" >/dev/null 2>&1
-if [ "$before" != "$(fingerprint)" ]; then
+stamp=$CNRS_STATE/service.sha256
+inputs=$(cat "$daemon_env" "$rust_env" "$conf_file" "$UNIT_DIR/$DAEMON_UNIT" "$UNIT_DIR/$RUST_UNIT" | sha256sum)
+if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$inputs" ]; then
+  rm -f "$stamp"
   log "configuration changed: restarting running services"
   systemctl --user try-restart "$DAEMON_UNIT" "$RUST_UNIT"
 fi
 systemctl --user start "$DAEMON_UNIT" "$RUST_UNIT"
-bash "$here/health.sh"
+bash "$here/health.sh" || { rc=$?; rm -f "$stamp"; exit "$rc"; }
+if [ ! -f "$stamp" ]; then printf '%s\n' "$inputs" > "$stamp.tmp"; mv -f "$stamp.tmp" "$stamp"; fi

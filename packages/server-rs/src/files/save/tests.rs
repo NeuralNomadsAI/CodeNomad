@@ -63,6 +63,28 @@ fn an_external_edit_while_preparing_the_save_keeps_its_contents() {
 }
 
 #[test]
+fn conditional_save_reports_a_conflict_when_an_external_edit_grows_beyond_the_read_limit() {
+    let dir = crate::shared::test_dir("atomic-save-oversized-conflict");
+    let path = dir.join("note.txt");
+    fs::write(&path, b"old").unwrap();
+    let result = replace(
+        &path,
+        Some(&version(b"old")),
+        || Ok(()),
+        |file| {
+            file.write_all(b"new")?;
+            OpenOptions::new().write(true).open(&path)?.set_len(MAX as u64 + 1)
+        },
+    );
+    let len = fs::metadata(&path).unwrap().len();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(len, MAX as u64 + 1);
+    let err = result.unwrap_err();
+    assert_eq!(err.0, Status::CONFLICT);
+    assert_eq!(err.1.0["error"], "File changed on disk");
+}
+
+#[test]
 fn a_parent_moved_after_verification_cannot_redirect_the_save() {
     let dir = crate::shared::test_dir("atomic-save-moved");
     let root = dir.join("root");

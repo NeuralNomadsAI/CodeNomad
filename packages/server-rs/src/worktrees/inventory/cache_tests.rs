@@ -442,6 +442,36 @@ async fn missing_root_registration_retries_through_discovery() {
 }
 
 #[tokio::test]
+async fn locked_worktree_is_not_offered_for_removal() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("locked-inventory").await;
+    let linked = h.add_linked("locked").await;
+    git_ok(&h.root, &["worktree", "lock", "--reason", "in use", linked.to_str().unwrap()]).await;
+    let inventory = h.list_json(Some("true")).await;
+    let tree = &inventory["worktrees"][1];
+    assert_eq!(tree["registeredDirectory"], json!(linked));
+    assert_eq!(tree["removable"], false);
+}
+
+#[tokio::test]
+async fn fresh_inventory_restores_event_ownership_after_linked_config_change() {
+    use crate::worktrees::{EventOwnership, event_ownership};
+
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("sse-linked-config").await;
+    let linked = h.add_linked("sibling").await;
+    git_ok(&h.root, &["config", "extensions.worktreeConfig", "true"]).await;
+    let endpoint = h.app.native.endpoint().unwrap();
+    let event = || event_ownership(&h.app, &h.ws, &endpoint, linked.to_str().unwrap());
+    assert_eq!(event().await, EventOwnership::Owned);
+
+    git_ok(&linked, &["config", "--worktree", "fixture.local", "true"]).await;
+    let fresh = http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap().snapshot.catalogue().unwrap();
+    assert!(fresh.by_directory(linked.to_str().unwrap()).is_some());
+    assert_eq!(event().await, EventOwnership::Owned);
+}
+
+#[tokio::test]
 async fn discovery_revokes_issued_authority_when_checkout_is_still_on_disk() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("revoke-registered-proof").await;

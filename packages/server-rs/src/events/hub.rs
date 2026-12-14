@@ -198,6 +198,10 @@ fn classify(v: &Value) -> (Option<String>, Option<String>, Option<(String, Fold)
         "workspace.filesChanged" | "workspace.worktreesChanged" => format!("{ty}\0{}", v["workspaceId"]),
         "instance.dataChanged" => format!("{ty}\0{}", v["instanceId"]),
         "memory.changed" => ty.to_owned(),
+        // Panel invalidations carry only the target identity, not a whole-owner snapshot.
+        "storage.stateChanged" if matches!(v["owner"].as_str(), Some("panelScriptNotes" | "panelPluginData")) => {
+            format!("{ty}\0{}\0{}", v["owner"], v["value"])
+        }
         _ if ty.starts_with("storage.") => format!("{ty}\0{}", v["owner"]),
         _ => return (None, None, None),
     };
@@ -488,7 +492,6 @@ impl Queue {
                 if item.bytes + frame.text.len() > FOLD_BYTES {
                     return false;
                 }
-                let delta_bytes = json_string_content_len(next);
                 let was_unfolded = item.folded.is_none();
                 let folded =
                     item.folded.get_or_insert_with(|| serde_json::from_str(&item.frame.text).unwrap_or_default());
@@ -499,9 +502,14 @@ impl Queue {
                 };
                 text.push_str(next);
                 if was_unfolded {
-                    item.bytes = item.frame.text.len() + folded.to_string().len();
+                    let bytes = item.frame.text.len() + folded.to_string().len();
+                    if bytes > FOLD_BYTES {
+                        item.folded = None;
+                        return false;
+                    }
+                    item.bytes = bytes;
                 } else {
-                    item.bytes += delta_bytes;
+                    item.bytes += json_string_content_len(next);
                 }
             }
             Fold::Changes => {
@@ -626,6 +634,53 @@ mod tests {
             .filter(|e| e["event"]["data"]["sessionID"] == session)
             .filter_map(|e| e["event"]["data"]["delta"].as_str())
             .collect()
+    }
+
+    fn pending_changes(owner: &str, values: &[Value]) -> Vec<Value> {
+        let hub = Hub::default();
+        let sub = hub.subscribe();
+        for value in values {
+            hub.publish(json!({"type":"storage.stateChanged","owner":owner,"value":value}));
+        }
+        drain(&hub, &sub).into_iter().map(|mut frame| frame["value"].take()).collect()
+    }
+
+    #[test]
+    fn regression_events_notes_reach_both_packages() {
+        let notes = [json!({"id":"panel.a"}), json!({"id":"panel.b"}), json!({"id":"panel.a"})];
+        assert_eq!(pending_changes("panelScriptNotes", &notes), notes[..2]);
+    }
+
+    #[test]
+    fn regression_events_plugin_changes_reach_both_plugins() {
+        let changes = [json!({"pluginId":"a","scope":"global"}), json!({"pluginId":"b","scope":"global"})];
+        assert_eq!(pending_changes("panelPluginData", &changes), changes);
+    }
+
+    #[test]
+    fn regression_events_plugin_changes_reach_both_scopes() {
+        let changes = [json!({"pluginId":"a","scope":"global"}), json!({"pluginId":"a","scope":"session"})];
+        assert_eq!(pending_changes("panelPluginData", &changes), changes);
+    }
+
+    #[test]
+    fn regression_events_whole_owner_snapshots_still_supersede() {
+        let snapshots = [json!({"n":1}), json!({"n":2})];
+        assert_eq!(pending_changes("ui", &snapshots), snapshots[1..]);
+    }
+
+    #[test]
+    fn regression_events_first_fold_respects_retained_item_limit() {
+        let hub = Hub::default();
+        let sub = hub.subscribe();
+        let first = "a".repeat(40 << 10);
+        let last = "b".repeat(1 << 10);
+        hub.publish(delta("ses_a", 0, &first));
+        hub.publish(delta("ses_a", 0, &last));
+        let sizes: Vec<_> = sub.queue.lock().unwrap().items.iter().map(|item| item.bytes).collect();
+        assert_eq!(text(&drain(&hub, &sub), "ses_a"), first + &last);
+        assert_eq!(hub.retained.load(Relaxed), 0);
+        assert!(sizes.iter().all(|&n| n <= FOLD_BYTES), "retained item sizes {sizes:?}, limit {FOLD_BYTES}");
     }
 
     #[test]

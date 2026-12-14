@@ -97,7 +97,9 @@ pub(super) async fn create_owned(
     }
     let relative = from.source_relative(&w.path, catalogue.get("root")?.registered()).ok_or_else(|| native_error())?;
     if !relative.as_os_str().is_empty() {
-        let relative = host(&relative)?.replace('\\', "/");
+        let relative = host(&relative)?;
+        #[cfg(windows)]
+        let relative = relative.replace('\\', "/");
         let kind = git(from.registered(), &["cat-file", "-t", &format!("{rev}:{relative}")]).await.ok();
         if kind.as_deref().map(str::trim) != Some("tree") {
             let body = json!({"code": "nested_folder_unavailable",
@@ -279,19 +281,23 @@ pub(super) async fn create_owned(
     let name = branch.replace('/', "-");
     let body = json!({"projectID": catalogue.project, "from": from.service_root, "branch": rev,
         "directory": catalogue.parent, "name": name});
+    if !crate::sessions::permission_mode::workspace_current(&app, &w) {
+        return Err(conflict("Workspace changed"));
+    }
     let _invalidate = blocking_invalidation(&app);
     let created = native_at(&app, &endpoint, Method::POST, "/api/worktree", &[], Some(body), 64 * 1024).await?;
     let service = created["directory"].as_str().ok_or_else(|| native_error())?;
     let inside = |d: &PathBuf| *d != catalogue.parent && d.starts_with(&catalogue.parent);
-    physical(service).filter(inside).ok_or_else(|| native_error())?;
-    if catalogue.by_registered(service).is_some() {
+    let created_root = physical(service).filter(inside).ok_or_else(native_error)?;
+    if catalogue.trees.iter().any(|tree| tree.registered() == created_root) {
         return Err(native_error());
     }
+    let created_id = files::directory_identity(&created_root).map_err(|_| native_error())?;
     let read_catalogue_once_retry = || async {
-        match inventory::catalogue_at(&app, &w, false, Some(&endpoint), inventory::SCAN_TIMEOUT).await {
+        match inventory::settlement_catalogue(&app, &w, &endpoint, &catalogue).await {
             Ok(cat) => Ok(cat),
             Err(err) if err.1["error"].as_str() == Some(inventory::CONFIG_CHANGED_ERROR) => {
-                inventory::catalogue_at(&app, &w, false, Some(&endpoint), inventory::SCAN_TIMEOUT).await
+                inventory::settlement_catalogue(&app, &w, &endpoint, &catalogue).await
             }
             Err(err) => Err(err),
         }
@@ -299,10 +305,33 @@ pub(super) async fn create_owned(
     let confirmed = read_catalogue_once_retry().await?;
     let checkout = confirmed
         .by_registered(service)
-        .filter(|t| t.slug != "root" && t.head.as_deref() == Some(&rev))
+        .filter(|t| {
+            t.slug != "root"
+                && t.registered() == created_root
+                && files::directory_identity(&created_root).as_ref().ok() == Some(&created_id)
+                && t.head.as_deref() == Some(&rev)
+        })
         .ok_or_else(|| native_error())?;
+    #[cfg(test)]
+    super::tests::start_after_inventory(checkout.registered());
+    // A start command can attach HEAD after Git listed it as detached. Verify the commit again below.
+    let head = crate::git::run(checkout.registered(), &["symbolic-ref", "--quiet", "HEAD"], 4096).await?;
+    let detached = match head.code {
+        1 if checkout.branch.is_none() => true,
+        0 if head.text().trim() == branch_ref && checkout.branch.as_deref().is_none_or(|b| b == branch) => false,
+        _ => return Err(conflict("Unable to attach the branch")),
+    };
     let args = if existing { vec!["switch", "--", branch] } else { vec!["switch", "-c", branch] };
-    if git(checkout.registered(), &args).await.is_err() {
+    if detached && git(checkout.registered(), &args).await.is_err() {
+        let current = read_catalogue_once_retry().await?;
+        if !current.by_registered(service).is_some_and(|tree| {
+            tree.removable
+                && tree.same_physical_checkout(checkout)
+                && tree.head == checkout.head
+                && tree.branch.is_none()
+        }) {
+            return Err(conflict("Unable to attach the branch"));
+        }
         let rollback_deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         delete_worktree_at(&app, &endpoint, &catalogue.project, service, false, rollback_deadline)
             .await
@@ -315,8 +344,7 @@ pub(super) async fn create_owned(
     let row = updated
         .by_registered(service)
         .filter(|r| {
-            r.branch.as_deref() == Some(branch)
-                && expected_revision.as_ref().is_none_or(|expected| r.head.as_ref() == Some(expected))
+            r.same_physical_checkout(checkout) && r.branch.as_deref() == Some(branch) && r.head == checkout.head
         })
         .ok_or_else(|| native_error())?
         .public();

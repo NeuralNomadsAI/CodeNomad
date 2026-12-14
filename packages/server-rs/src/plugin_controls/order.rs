@@ -40,14 +40,24 @@ pub(super) fn defined_before(
     entry_index: usize,
     exclude: Option<(usize, usize)>,
 ) -> bool {
+    defined_before_if(sequence, id, document, entry_index, |entry| exclude != Some((entry.document, entry.entry_index)))
+}
+
+pub(super) fn defined_before_if(
+    sequence: &AppliedSequence,
+    id: &str,
+    document: usize,
+    entry_index: usize,
+    mut verified: impl FnMut(&AppliedEntry) -> bool,
+) -> bool {
     if defined_at_start(sequence, id) {
         return true;
     }
-    sequence.entries.iter().any(|entry| {
-        exclude != Some((entry.document, entry.entry_index))
-            && !entry.remove
+    sequence.entries.iter().rev().any(|entry| {
+        !entry.remove
             && entry.plugin_id.as_deref() == Some(id)
             && (entry.document < document || (entry.document == document && entry.entry_index < entry_index))
+            && verified(entry)
     })
 }
 

@@ -376,6 +376,15 @@ pub(super) async fn remove(
                         return Ok(vec![(scope, updated)]);
                     };
 
+                    // A pending bare rule could turn into a package before the daemon reports it.
+                    if view.targets.iter().any(|t| {
+                        !t.consistent
+                            && t.order.is_none_or(|order| order > own_order)
+                            && t.raw_plugins.iter().any(|e| e.as_str() == Some(id.as_str()))
+                    }) {
+                        return Err(stale());
+                    }
+
                     // Locate the matching source index in `view.all_sources` for `other_loader`.
                     let global_idx = view
                         .all_sources
@@ -414,9 +423,8 @@ pub(super) async fn remove(
                     let mut losing_by_doc: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
                     for entry in &view.sequence.entries {
                         if entry.document != own_order
-                            && !entry.remove
                             && entry.plugin_id.is_none()
-                            && entry.target == *id
+                            && view.documents[entry.document].plugins[entry.entry_index].as_str() == Some(id.as_str())
                             && defined_before(&view.sequence, id, entry.document, entry.entry_index, None)
                             && !defined_before(&view.sequence, id, entry.document, entry.entry_index, removed_pos)
                         {
@@ -484,7 +492,7 @@ fn assert_not_declared(
     catalog: &IntegrationCatalog,
 ) -> Result<(), SourceError> {
     for &target in targets {
-        if target.starts_with('-') || target.contains('*') || ids.contains(target) {
+        if target.starts_with('-') || (ids.contains(target) && !target.contains('*')) {
             continue;
         }
         let mut target_ids = plugin_package_identities(target);

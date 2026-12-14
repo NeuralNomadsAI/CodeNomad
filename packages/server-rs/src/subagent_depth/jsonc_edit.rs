@@ -1,6 +1,8 @@
 //! jsonc-parser 3.3.1 `modify` (`setProperty` with formatting), `format` and `applyEdits` on UTF-16 units.
 
-use crate::subagent_depth::jsonc::{J, Kind, NodeType, Scanner, Seg, Text, parse_tree, quote, slice, stringify, utf16};
+use crate::subagent_depth::jsonc::{
+    J, Kind, NodeType, Scanner, Seg, Text, next_token, parse_tree, quote, slice, stringify, utf16,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edit {
@@ -252,7 +254,9 @@ pub fn modify(text: &[u16], path: &[Seg], value: Option<J>, options: &Formatting
                         tree.end(p.children[index - 1])
                     } else {
                         if p.children.len() > 1 {
-                            end = tree.node(p.children[1]).offset;
+                            // Comments after the separator belong to the next property.
+                            let (Kind::Comma, comma) = next_token(text, end) else { return Err(()) };
+                            end = comma + 1;
                         }
                         p.offset + 1
                     };

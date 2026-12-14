@@ -59,11 +59,18 @@ point() {
 }
 linked_version() { local t; t=$(readlink "$CNRS_HOME/$1" 2>/dev/null) || return 1; basename "$t"; }
 
+verify_rollback() {
+  local target=$1
+  [ -n "$target" ] && [ "$target" != "$(linked_version current)" ] || die "no previous release to roll back to"
+  [ -x "$CNRS_HOME/releases/$target/codenomad-rs" ] || die "previous release $target is missing"
+  [ "$(trust staged "$CNRS_HOME/releases/$target")" = "$target" ] || die "previous release $target does not verify"
+}
+
 conf() { sed -n "s/^$1=//p" "$CNRS_CONFIG/install.conf" | tail -1; }
 
 restart_and_check() {
   # A crash-looping release may have hit the start limit.
   systemctl --user reset-failed "$RUST_UNIT" 2>/dev/null || true
-  systemctl --user restart "$RUST_UNIT"
+  systemctl --user restart "$RUST_UNIT" || return 1
   bash "$(dirname "${BASH_SOURCE[0]}")/health.sh"
 }

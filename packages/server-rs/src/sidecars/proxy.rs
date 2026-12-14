@@ -20,7 +20,7 @@ use serde_json::json;
 use tokio::net::TcpStream;
 use tokio_util::either::Either;
 
-use super::{SideCar, base, get_one, target_path};
+use super::{MAX_ID_LEN, SideCar, base, get_one, target_path};
 use crate::{
     Shared, auth,
     shared::{decode_component, fastify},
@@ -162,10 +162,15 @@ fn rewrite_location(headers: &mut HeaderMap, record: &SideCar, origin: &str) {
     }
     let Some(location) = headers.get(header::LOCATION).and_then(|v| v.to_str().ok()).map(str::to_owned) else { return };
     let base = base(&record.id);
-    let next = if location.starts_with('/') {
+    let next = if location.starts_with('/') && !location.starts_with("//") {
         Some(format!("{base}{location}"))
     } else {
-        Url::parse(&location).ok().filter(|u| u.origin().ascii_serialization() == origin).map(|u| {
+        let url = if location.starts_with("//") {
+            Url::parse(origin).and_then(|base| base.join(&location))
+        } else {
+            Url::parse(&location)
+        };
+        url.ok().filter(|u| u.origin().ascii_serialization() == origin).map(|u| {
             let part = |prefix: char, v: Option<&str>| {
                 v.filter(|v| !v.is_empty()).map(|v| format!("{prefix}{v}")).unwrap_or_default()
             };
@@ -403,25 +408,25 @@ async fn relay(
     if !routed(request.method()) {
         return unrouted(&ui, request).await;
     }
-    // The router's path ends at the first `;` (`useSemicolonDelimiter`); its parameters arrive decoded.
+    // The router's path ends at the first `;` (`useSemicolonDelimiter`).
     let path = request.uri().path().split(';').next().unwrap_or("");
     let rest = path.strip_prefix("/sidecars/").unwrap_or("");
-    let (id, suffix) = rest.split_once('/').unwrap_or((rest, ""));
+    let (id, suffix) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     // find-my-way's `maxParamLength`: a longer `:id` matches no route.
-    if id.len() > 100 {
+    if id.len() > MAX_ID_LEN {
         return unrouted(&ui, request).await;
     }
-    let (Some(id), Some(suffix)) = (decode_component(id), decode_component(suffix)) else {
+    // Validate both components, but preserve escaped delimiters and the root slash upstream.
+    let (Some(id), Some(_)) = (decode_component(id), decode_component(suffix)) else {
         return (Status::BAD_REQUEST, [(header::CONNECTION, "close")], Json(json!({"error": "Invalid request"})))
             .into_response();
     };
     let Some(record) = get_one(&app, &id).await else { return failure(Status::NOT_FOUND, "SideCar not found") };
-    let base = base(&id);
-    // `reencodePercent`: a literal `%` stays one in the target.
-    let request_path = match suffix.replace('%', "%25") {
-        s if s.is_empty() => base,
-        s => format!("{base}/{}", s.trim_start_matches('/')),
-    };
+    let mut request_path = base(&id);
+    if !suffix.is_empty() {
+        request_path.push('/');
+        request_path.push_str(suffix.trim_start_matches('/'));
+    }
     let search = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
     let origin = format!("{}://127.0.0.1:{}", if record.insecure { "http" } else { "https" }, record.port);
     let Ok(target) = Url::parse(&format!("{origin}{}", target_path(&record, &request_path, &search))) else {
@@ -549,6 +554,9 @@ async fn websocket(app: Shared, mut request: Request) -> Response {
     });
     Response::from_parts(head, Body::empty())
 }
+
+#[cfg(test)]
+mod audit;
 
 #[cfg(test)]
 mod tests {

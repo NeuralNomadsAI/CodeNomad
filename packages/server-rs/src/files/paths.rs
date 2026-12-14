@@ -81,16 +81,15 @@ pub fn canonical(root: &Path, path: impl AsRef<Path>) -> Option<PathBuf> {
 /// Refuses non-local/UNC/device/`..`/NUL/ADS paths without any filesystem call,
 /// dangling symlinks, non-directory ancestors, and any target that resolves outside `root`.
 pub fn resolve_under(root: &Path, path: impl AsRef<Path>) -> Option<PathBuf> {
-    let path = path.as_ref();
-    let text = path.to_str()?;
-    if !local_absolute(text) {
-        return None;
-    }
-    let resolved = canonical_or_ancestor(path)?;
+    let resolved = canonical_or_ancestor(path.as_ref())?;
     under(root, &resolved).then_some(resolved)
 }
 
-fn canonical_or_ancestor(path: &Path) -> Option<PathBuf> {
+/// Admits the input before I/O. Callers must check the resolved target's locality and scope.
+pub(crate) fn canonical_or_ancestor(path: &Path) -> Option<PathBuf> {
+    if !local_absolute(path.to_str()?) {
+        return None;
+    }
     if let Ok(real) = dunce::canonicalize(path) {
         return Some(real);
     }

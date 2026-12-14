@@ -279,15 +279,20 @@ impl Routes {
         }
     }
 
-    /// An unresolvable session event pulses the recipients it reached before, or every open
-    /// workspace when it reached none (TS `instance-events.ts:418-426`).
+    /// Pulse prior recipients still open, or all open workspaces if none remain.
     pub(super) fn request_session_resync(self: &Arc<Self>, app: &Shared, session_id: &str, app_generation: u64) {
-        let known = self.held.lock().unwrap().sessions.get(session_id).cloned();
-        let open: Vec<Uuid> = app.inner.lock().unwrap().workspaces.iter().map(|w| w.id).collect();
-        for id in open {
-            if known.as_ref().is_none_or(|set| set.contains(&id)) {
-                self.request_routing_resync(app, id, app_generation);
+        let recipients = {
+            let store = app.inner.lock().unwrap();
+            let held = self.held.lock().unwrap();
+            let open = store.workspaces.iter().map(|w| w.id);
+            let mut ids: Vec<_> = open.clone().filter(|&id| held.has(session_id, id)).collect();
+            if ids.is_empty() {
+                ids.extend(open);
             }
+            ids
+        };
+        for id in recipients {
+            self.request_routing_resync(app, id, app_generation);
         }
     }
     /// The location an event is routed by: its envelope's, else cached PTY/shell/form/session

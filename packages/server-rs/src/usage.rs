@@ -340,7 +340,8 @@ mod cache {
 
     /// The snapshot schema's parse output: unknown keys dropped, `None` when invalid.
     pub fn snapshot(v: &Value) -> Option<Value> {
-        let n = |v: &Value| v.as_f64().filter(|x| *x >= 0.0).map(|_| v.clone());
+        let n = |v: &Value| v.as_u64().map(Value::from);
+        let cost = |v: &Value| v.as_f64().filter(|x| *x >= 0.0);
         let text = |v: &Value| v.as_str().filter(|s| s.chars().count() <= 256).map(|_| v.clone());
         let tokens = |v: &Value| -> Option<Value> {
             let cache = v.get("cache")?;
@@ -354,8 +355,9 @@ mod cache {
         }
         let s = v.get("stats")?;
         let range = s.get("range")?;
-        let (from, to) = (n(range.get("from")?)?, n(range.get("to")?)?);
-        let span = to.as_f64()? - from.as_f64()?;
+        let time = |v: &Value| v.as_f64().filter(|x| x.fract() == 0.0 && (0.0..=8_640_000_000_000_000.0).contains(x));
+        let (from, to) = (time(range.get("from")?)?, time(range.get("to")?)?);
+        let span = to - from;
         if span <= 0.0 || span > 366.0 * DAY || s.get("tools")?.get("mode")? != "none" {
             return None;
         }
@@ -368,7 +370,7 @@ mod cache {
                 if let Some(variant) = model.get("variant") {
                     id["variant"] = text(variant)?;
                 }
-                Some(json!({"model": id, "steps": n(m.get("steps")?)?, "tokens": tokens(m.get("tokens")?)?, "cost": n(m.get("cost")?)?}))
+                Some(json!({"model": id, "steps": n(m.get("steps")?)?, "tokens": tokens(m.get("tokens")?)?, "cost": cost(m.get("cost")?)?}))
             })
             .collect::<Option<Vec<_>>>()?;
         let date = regex::Regex::new(r"^\d{4}-\d{2}-\d{2}$").unwrap();
@@ -380,9 +382,10 @@ mod cache {
                 Some(json!({"date": day, "steps": n(a.get("steps")?)?}))
             })
             .collect::<Option<Vec<_>>>()?;
-        let mut stats = json!({"range": {"from": from, "to": to}, "tokens": tokens(s.get("tokens")?)?,
+        let mut stats = json!({"range": {"from": from as u64, "to": to as u64}, "tokens": tokens(s.get("tokens")?)?,
+            "cost": cost(s.get("cost")?)?,
             "tools": {"mode": "none"}, "models": models, "activity": activity});
-        for key in ["sessions", "subagents", "prompts", "steps", "cost", "activeDays", "streak"] {
+        for key in ["sessions", "subagents", "prompts", "steps", "activeDays", "streak"] {
             stats[key] = n(s.get(key)?)?;
         }
         Some(json!({"scope": "service", "stats": stats}))
@@ -475,6 +478,20 @@ mod cache {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn audit_prefs_stats_cache_rejects_fractional_session_counts() {
+            let cached = json!({
+                "identity": "a".repeat(64), "days": 7, "timezone": "UTC",
+                "snapshot": {"scope":"service", "stats":{
+                    "range":{"from":0,"to":604800000}, "tools":{"mode":"none"},
+                    "sessions":1.5, "subagents":0, "prompts":2, "steps":2, "cost":0.5,
+                    "tokens":{"input":1,"output":2,"reasoning":0,"cache":{"read":0,"write":0}},
+                    "activeDays":1, "streak":1, "models":[], "activity":[]
+                }}
+            });
+            assert!(entry(&cached).is_none());
+        }
 
         #[test]
         fn snapshots_keep_the_schema_fields_only() {

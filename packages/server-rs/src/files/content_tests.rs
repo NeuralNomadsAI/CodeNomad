@@ -100,9 +100,248 @@ async fn spawn_router(app: Shared) -> (String, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move {
-        let _ = axum::serve(listener, files::routes().with_state(app)).await;
+        let _ = axum::serve(listener, files::routes().merge(crate::search::routes()).with_state(app)).await;
     });
     (format!("http://{addr}"), handle)
+}
+
+#[tokio::test]
+async fn settle_files_cleanup_clone_refuses_put_until_the_swap_finishes() {
+    check_clone_put("repo", "keep.txt", "other.txt").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn exact_files_cleanup_clone_protects_the_spaced_name_only() {
+    check_clone_put("repo /", "repo /keep.txt", "repo/keep.txt").await;
+}
+
+async fn check_clone_put(destination: &str, file: &str, sibling_path: &str) {
+    use tokio::io::AsyncWriteExt;
+
+    let _git = crate::git::test_git_serial().await;
+    let root = crate::shared::test_dir("files-clone-put");
+    let _cleanup = CleanupDir(root.clone());
+    let dest = root.join(destination);
+    std::fs::create_dir(&dest).unwrap();
+    std::fs::create_dir_all(root.join(sibling_path).parent().unwrap()).unwrap();
+    let app = make_app(&root, &root, false, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let parent = add_workspace(&app, &root);
+    let id = if file.contains('/') { parent } else { add_workspace(&app, &dest) };
+    let (base, server) = spawn_router(app.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().unwrap();
+    let put = |id: Uuid, path: &str| {
+        client
+            .put(format!("{base}/api/workspaces/{id}/files/content"))
+            .query(&[("path", path)])
+            .json(&json!({"contents":"keep"}))
+            .send()
+    };
+    let (mut peer, clone) = crate::workspace_clone::tests::paused_clone(app, &dest, true).await;
+    let during = put(id, file).await;
+    let sibling = put(parent, sibling_path).await;
+    peer.write_all(b"0000").await.unwrap();
+    peer.shutdown().await.unwrap();
+    let (status, response) = tokio::time::timeout(Duration::from_secs(10), clone).await.unwrap().unwrap();
+    assert_eq!(status, Status::CREATED, "{response}");
+    assert!(dest.join(".git").is_dir());
+    let path = dest.join("keep.txt");
+    assert_eq!(during.unwrap().status(), Status::CONFLICT, "after cleanup: {:?}", std::fs::read_to_string(&path));
+    assert_eq!(sibling.unwrap().status(), Status::NO_CONTENT);
+    assert_eq!(std::fs::read_to_string(root.join(sibling_path)).unwrap(), "keep");
+    assert_eq!(put(id, file).await.unwrap().status(), Status::NO_CONTENT);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "keep");
+    server.abort();
+}
+
+#[tokio::test]
+async fn exact_files_folder_creation_cannot_disappear_in_a_cleanup_clone() {
+    use tokio::io::AsyncWriteExt;
+
+    let _git = crate::git::test_git_serial().await;
+    let root = crate::shared::test_dir("files-clone-folder");
+    let _cleanup = CleanupDir(root.clone());
+    let dest = root.join("repo");
+    std::fs::create_dir(&dest).unwrap();
+    make_dir_link(&root.join("linked"), &dest);
+    let app = make_app(&root, &root, false, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let (base, server) = spawn_router(app.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().unwrap();
+    let mkdir = |parent: &str| {
+        client.post(format!("{base}/api/filesystem/folders")).json(&json!({"parentPath":parent,"name":"keep"})).send()
+    };
+    let (mut peer, clone) = crate::workspace_clone::tests::paused_clone(app, &dest, true).await;
+    let during = mkdir("repo").await;
+    let linked = mkdir("linked").await;
+    let sibling = mkdir(".").await;
+    peer.write_all(b"0000").await.unwrap();
+    peer.shutdown().await.unwrap();
+    let (status, response) = tokio::time::timeout(Duration::from_secs(10), clone).await.unwrap().unwrap();
+    assert_eq!(status, Status::CREATED, "{response}");
+    assert_eq!(during.unwrap().status(), Status::CONFLICT, "folder retained: {}", dest.join("keep").exists());
+    assert_eq!(linked.unwrap().status(), Status::CONFLICT);
+    assert_eq!(sibling.unwrap().status(), Status::CREATED);
+    assert!(root.join("keep").is_dir());
+    assert_eq!(mkdir("repo").await.unwrap().status(), Status::CREATED);
+    assert!(dest.join("keep").is_dir());
+    server.abort();
+}
+
+#[tokio::test]
+async fn delta_files_direct_clone_cannot_lose_an_acknowledged_folder_when_git_fails() {
+    let _git = crate::git::test_git_serial().await;
+    let root = crate::shared::test_dir("files-direct-clone-folder");
+    let _cleanup = CleanupDir(root.clone());
+    let dest = root.join("repo");
+    let app = make_app(&root, &root, false, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let (base, server) = spawn_router(app.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().unwrap();
+    let mkdir = |parent: &str| {
+        client.post(format!("{base}/api/filesystem/folders")).json(&json!({"parentPath":parent,"name":"keep"})).send()
+    };
+    assert!(!dest.exists());
+    let (peer, clone) = crate::workspace_clone::tests::paused_clone(app, &dest, false).await;
+    assert!(dest.is_dir());
+    let during = mkdir("repo").await;
+    let sibling = mkdir(".").await;
+    // EOF before the ref advertisement makes Git clean up its newly created destination.
+    drop(peer);
+    let (status, response) = tokio::time::timeout(Duration::from_secs(10), clone).await.unwrap().unwrap();
+    assert_eq!(status, Status::CONFLICT, "{response}");
+    assert_eq!(during.unwrap().status(), Status::CONFLICT, "folder retained: {}", dest.join("keep").exists());
+    assert_eq!(sibling.unwrap().status(), Status::CREATED);
+    assert!(root.join("keep").is_dir());
+    std::fs::create_dir_all(&dest).unwrap();
+    assert_eq!(mkdir("repo").await.unwrap().status(), Status::CREATED);
+    server.abort();
+}
+
+#[tokio::test]
+async fn file_search_sees_a_confirmed_creation_on_the_next_identical_query() {
+    let root = crate::shared::test_dir("files-search-create");
+    let _cleanup = CleanupDir(root.clone());
+    let app = make_app(&root, &root, false, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let id = add_workspace(&app, &root);
+    let (base, server) = spawn_router(app).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let files = format!("{base}/api/workspaces/{id}/files");
+    let search = format!("{files}/search?q=needle");
+    assert_eq!(client.get(&search).send().await.unwrap().json::<Value>().await.unwrap(), json!([]));
+    let put = client.put(format!("{files}/content?path=needle.txt")).json(&json!({"contents":"new"}));
+    assert_eq!(put.send().await.unwrap().status(), Status::NO_CONTENT);
+    let next = client.get(&search).send().await.unwrap().json::<Value>().await.unwrap();
+    let fresh = client.get(format!("{search}&refresh=true")).send().await.unwrap().json::<Value>().await.unwrap();
+    server.abort();
+    assert_eq!(fresh[0]["path"], "needle.txt");
+    assert_eq!(next, fresh);
+}
+
+#[tokio::test]
+async fn review_files_search_sees_creation_from_the_linked_workspace() {
+    search_after_link_target_creation("linked/needle.txt", |a, b| make_dir_link(&a.join("linked"), b)).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn settle_files_search_sees_a_dangling_link_after_its_target_is_created() {
+    search_after_link_target_creation("needle.txt", |a, _| {
+        std::os::unix::fs::symlink("../b/needle.txt", a.join("needle.txt")).unwrap();
+    })
+    .await;
+}
+
+async fn search_after_link_target_creation(expected: &str, link: impl FnOnce(&Path, &Path)) {
+    let root = crate::shared::test_dir("files-search-linked");
+    let _cleanup = CleanupDir(root.clone());
+    let (a, b) = (root.join("a"), root.join("b"));
+    std::fs::create_dir(&a).unwrap();
+    std::fs::create_dir(&b).unwrap();
+    link(&a, &b);
+    let app = make_app(&root, &root, false, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let (reader, writer) = (add_workspace(&app, &a), add_workspace(&app, &b));
+    let (base, server) = spawn_router(app).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let search = format!("{base}/api/workspaces/{reader}/files/search?q=needle");
+    let save = format!("{base}/api/workspaces/{writer}/files/content?path=needle.txt");
+    assert_eq!(client.get(&search).send().await.unwrap().json::<Value>().await.unwrap(), json!([]));
+    let put = client.put(save).json(&json!({"contents":"new"})).send().await.unwrap();
+    assert_eq!(put.status(), Status::NO_CONTENT);
+    let next = client.get(&search).send().await.unwrap().json::<Value>().await.unwrap();
+    let fresh = client.get(format!("{search}&refresh=true")).send().await.unwrap().json::<Value>().await.unwrap();
+    server.abort();
+    assert_eq!(fresh[0]["path"], expected);
+    assert_eq!(next, fresh);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn file_search_does_not_alias_a_literal_backslash_to_a_nested_path() {
+    let root = crate::shared::test_dir("files-search-posix");
+    let _cleanup = CleanupDir(root.clone());
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("src/needle.txt"), "nested").unwrap();
+    std::fs::write(root.join(r"src\needle.txt"), "literal").unwrap();
+    let app = make_app(&root, &root, false, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let id = add_workspace(&app, &root);
+    let (base, server) = spawn_router(app).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let search = format!("{base}/api/workspaces/{id}/files/search?q=needle");
+    let rows = client.get(search).send().await.unwrap().json::<Vec<Value>>().await.unwrap();
+    server.abort();
+    assert_eq!(rows.iter().filter(|row| row["path"] == "src/needle.txt").count(), 1);
+    assert!(rows.iter().any(|row| row["path"] == r"src\needle.txt"));
+    for row in rows {
+        let path = root.join(row["path"].as_str().unwrap());
+        assert_eq!(row["absolutePath"], path.to_str().unwrap());
+        assert_eq!(path.file_name().unwrap().to_str(), row["name"].as_str());
+        assert_eq!(std::fs::metadata(path).unwrap().len(), row["size"].as_u64().unwrap());
+    }
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn workspace_listing_paths_preview_the_file_that_was_listed() {
+    let root = crate::shared::test_dir("files-list-posix");
+    let _cleanup = CleanupDir(root.clone());
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("src/note.txt"), "nested").unwrap();
+    std::fs::write(root.join(r"src\note.txt"), "literal").unwrap();
+    std::fs::write(root.join("normal.txt"), "normal").unwrap();
+    let app = make_app(&root, &root, false, opencode::Native::test_connection(([127, 0, 0, 1], 9).into()));
+    let id = add_workspace(&app, &root);
+    let (base, server) = spawn_router(app).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let files = format!("{base}/api/workspaces/{id}/files");
+    let rows = client.get(&files).send().await.unwrap().json::<Vec<Value>>().await.unwrap();
+    assert!(rows.iter().any(|row| row["path"] == "normal.txt"));
+    assert!(rows.iter().any(|row| row["path"] == r"src\note.txt"));
+    for row in rows.iter().filter(|row| row["type"] == "file") {
+        let query = [("path", row["path"].as_str().unwrap())];
+        let preview = client.get(format!("{files}/preview")).query(&query).send().await.unwrap();
+        let data = preview.json::<Value>().await.unwrap();
+        let bytes = STANDARD.decode(data["contents"].as_str().unwrap()).unwrap();
+        assert_eq!(bytes, std::fs::read(root.join(row["name"].as_str().unwrap())).unwrap());
+        let save = client
+            .put(format!("{files}/content"))
+            .query(&query)
+            .json(&json!({"contents": "edited", "expectedVersion": data["version"]}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save.status(), Status::NO_CONTENT);
+        let absolute = [("path", row["absolutePath"].as_str().unwrap())];
+        let read = client.get(format!("{files}/content")).query(&absolute).send().await.unwrap();
+        assert_eq!(read.json::<Value>().await.unwrap()["contents"], "edited");
+    }
+    assert_eq!(std::fs::read(root.join(r"src\note.txt")).unwrap(), b"edited");
+    assert_eq!(std::fs::read(root.join("src/note.txt")).unwrap(), b"nested");
+    let browser = format!("{base}/api/filesystem");
+    let listing = client.get(&browser).send().await.unwrap().json::<Value>().await.unwrap();
+    let row = listing["entries"].as_array().unwrap().iter().find(|row| row["name"] == r"src\note.txt").unwrap();
+    let query = [("path", row["path"].as_str().unwrap())];
+    let read = client.get(format!("{browser}/files/content")).query(&query).send().await.unwrap();
+    assert_eq!(read.json::<Value>().await.unwrap()["contents"], "edited");
+    server.abort();
 }
 
 #[tokio::test]

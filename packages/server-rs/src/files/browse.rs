@@ -16,7 +16,8 @@ use std::{
     time::SystemTime,
 };
 
-use crate::{App, Error, Shared, error, files::paths, settings::document::home, shared::fastify};
+use super::slash_path;
+use crate::{App, Error, Shared, error, files::paths, settings::document::home, shared::fastify, worktrees::fence};
 
 /// `WINDOWS_DRIVES_ROOT`
 pub const DRIVES: &str = "__drives__";
@@ -268,13 +269,9 @@ async fn restricted(app: &App, path: Option<PathBuf>, files: bool) -> Result<Jso
     let (directory, current, parent_path, entries) =
         tokio::task::spawn_blocking(move || -> Result<(PathBuf, String, Option<String>, Vec<Value>), Error> {
             let directory = paths::canonical(&root_dir, root_dir.join(path)).ok_or_else(invalid)?;
-            let rel = |path: &Path| {
-                path.strip_prefix(&root_dir)
-                    .ok()
-                    .map(|path| {
-                        if path.as_os_str().is_empty() { ".".into() } else { path.to_string_lossy().replace('\\', "/") }
-                    })
-                    .ok_or_else(invalid)
+            let rel = |path: &Path| -> Result<String, Error> {
+                let path = path.strip_prefix(&root_dir).map_err(|_| invalid())?;
+                Ok(if path.as_os_str().is_empty() { ".".into() } else { slash_path(&path.to_string_lossy()) })
             };
             let current = rel(&directory)?;
             let parent_path = if current != "." { Some(rel(directory.parent().ok_or_else(invalid)?)?) } else { None };
@@ -362,36 +359,58 @@ pub async fn create_folder(State(app): State<Shared>, headers: HeaderMap, bytes:
         Ok(name) => name,
         Err(message) => return text(Status::BAD_REQUEST, message),
     };
-    let (parent, path, absolute) = if app.unrestricted {
+    let (parent, path) = if app.unrestricted {
         let parent = resolve_unrestricted(&app, parent);
         if parent == DRIVES {
             return text(Status::BAD_REQUEST, "Cannot create folders at drive root");
         }
-        let absolute = child(&parent, name);
-        (PathBuf::from(&parent), absolute.clone(), PathBuf::from(absolute))
+        (PathBuf::from(&parent), child(&parent, name))
     } else {
-        let relative = parent.unwrap_or(".").replace('\\', "/");
+        let relative = slash_path(parent.unwrap_or("."));
         let relative = relative.trim_start_matches("./").trim_start_matches('/');
         let relative = if relative.is_empty() { "." } else { relative };
         if Path::new(relative).components().any(|c| c == Component::ParentDir) {
             return text(Status::BAD_REQUEST, "Access outside of root is not allowed");
         }
-        let Some(parent) = paths::canonical(&app.root, app.root.join(relative)) else {
+        let parent = app.root.join(relative);
+        if !paths::under(&app.root, &parent) {
             return text(Status::BAD_REQUEST, "Access outside of root is not allowed");
-        };
+        }
         let path = if relative == "." { name.to_owned() } else { format!("{relative}/{name}") };
-        (parent.clone(), path, parent.join(name))
+        (parent, path)
     };
+    let name = name.to_owned();
+    tokio::task::spawn_blocking(move || create_in_parent(&app, &parent, &name, &path))
+        .await
+        .unwrap_or_else(|_| invalid().into_response())
+}
+
+fn create_in_parent(app: &App, parent: &Path, name: &str, path: &str) -> Response {
     let shown = parent.to_string_lossy().into_owned();
     if let Err(message) = local(&shown) {
         return text(Status::BAD_REQUEST, &message);
     }
-    match tokio::fs::metadata(&parent).await {
+    let real = match dunce::canonicalize(parent) {
+        Ok(real) if paths::under(&app.scope, &real) => real,
+        Err(e) if app.unrestricted => return text(Status::BAD_REQUEST, &node_error(&e, "stat", &shown)),
+        _ => return text(Status::BAD_REQUEST, "Access outside of root is not allowed"),
+    };
+    match std::fs::metadata(&real) {
         Ok(info) if info.is_dir() => {}
         Ok(_) => return text(Status::BAD_REQUEST, &format!("Path is not a directory: {shown}")),
         Err(e) => return text(Status::BAD_REQUEST, &node_error(&e, "stat", &shown)),
     }
-    match tokio::fs::create_dir(&absolute).await {
+    let logical = parent.join(name);
+    let target = real.join(name);
+    if !paths::under(&real, &target) {
+        return text(Status::BAD_REQUEST, "Access outside of root is not allowed");
+    }
+    let _permit = match fence::admit(&[fence::identity(&logical), fence::identity(&target)]) {
+        Ok(permit) => permit,
+        Err(err) => return err.into_response(),
+    };
+    let absolute = if app.unrestricted { &logical } else { &target };
+    match std::fs::create_dir(&target) {
         Ok(()) => (Status::CREATED, Json(json!({"path": path, "absolutePath": absolute}))).into_response(),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => text(Status::CONFLICT, "Folder already exists"),
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => text(Status::FORBIDDEN, "Permission denied"),

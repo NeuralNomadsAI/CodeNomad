@@ -1,5 +1,5 @@
 //! Publish a captured index tree against an exact Git ref.
-use super::{Output, TWO_MIB, bad, coded, conflict, run, sha, user_command};
+use super::{Output, TWO_MIB, bad, coded, conflict, index_lock::IndexLock, run, sha, user_command};
 use crate::Error;
 use axum::http::StatusCode as Status;
 use std::{
@@ -35,8 +35,19 @@ pub(super) async fn head(dir: &Path, reference: &str) -> Result<Option<String>, 
     if out.code == 1 && out.err.is_empty() { Ok(None) } else { object(out).map(Some) }
 }
 
-pub(super) async fn checked_tree(dir: &Path, prefix: &Path, base: &str, amend: bool) -> Result<String, Error> {
-    let tree = snapshot(dir, amend).await?;
+pub(super) async fn checked_tree(
+    dir: &Path,
+    prefix: Option<&Path>,
+    base: &str,
+    amend: bool,
+    index: &IndexLock,
+) -> Result<String, Error> {
+    // write-tree may refresh the cache tree. Keep that write private while
+    // the checkout index is locked through signing and ref publication.
+    let mut command = user_command::literal_command(dir, &["write-tree"]);
+    command.env("GIT_INDEX_FILE", &index.path);
+    let tree = object(user_command::execute(command).await?)?;
+    let Some(prefix) = prefix else { return Ok(tree) };
     let changed = run(
         dir,
         &[
@@ -69,13 +80,14 @@ pub(super) async fn checked_tree(dir: &Path, prefix: &Path, base: &str, amend: b
     Ok(tree)
 }
 
-async fn snapshot(dir: &Path, amend: bool) -> Result<String, Error> {
-    let args = ["write-tree"];
-    let command = if amend { user_command::literal_command(dir, &args) } else { user_command::command(dir, &args) };
-    object(user_command::execute(command).await?)
-}
-
-pub(super) async fn publish(dir: &Path, target: &str, old: &str, new: &str, amend: bool) -> Result<(), Error> {
+pub(super) async fn publish(
+    dir: &Path,
+    target: &str,
+    old: &str,
+    new: &str,
+    amend: bool,
+    _index: IndexLock,
+) -> Result<(), Error> {
     // A no-deref update to HEAD could detach a branch checked out after the ref check.
     if amend && !target.starts_with("refs/heads/") {
         return Err(bad("Replace requires a checked-out branch"));
@@ -168,11 +180,10 @@ pub(super) async fn commit(
         )?,
     };
     let bytes = if amend { format!("{message}\n").into_bytes() } else { hooked_message(dir, data, message).await? };
-    let tree = if let Some(prefix) = prefix {
-        checked_tree(dir, prefix, &base, amend).await?
-    } else {
-        snapshot(dir, amend).await?
-    };
+    let index = IndexLock::snapshot(dir).await?;
+    let tree = checked_tree(dir, prefix, &base, amend, &index).await?;
+    #[cfg(test)]
+    super::p95_tests::pause_after_snapshot(dir).await;
     let signing = user_command::run(dir, &["config", "--type=bool", "--get", "commit.gpgSign"]).await?;
     let sign = if signing.code == 1 { false } else { signing.ok()?.text().trim() == "true" };
     let mut args = vec!["commit-tree", &tree, "-F", "-"];
@@ -224,7 +235,7 @@ pub(super) async fn commit(
     }
     let new = object(user_command::execute_with_stdin(command, bytes).await?)?;
     let old = previous.unwrap_or_else(|| "0".repeat(new.len()));
-    publish(dir, &target, &old, &new, amend).await?;
+    publish(dir, &target, &old, &new, amend, index).await?;
     if !amend {
         let _ = hook(dir, "post-commit", &[]).await;
     }

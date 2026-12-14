@@ -8,10 +8,7 @@ mod routes;
 mod tests;
 
 use std::{
-    sync::{
-        Arc, LazyLock,
-        atomic::{AtomicI64, Ordering::Relaxed},
-    },
+    sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
 
@@ -136,6 +133,36 @@ fn normalize_raw_json(raw: Option<String>, event: &Value) -> String {
     }
 }
 
+#[derive(Debug)]
+enum FrameLimit {
+    Sdk,
+    Routing,
+}
+
+fn routing_payload(event: &mut Value, raw: Option<String>) -> Result<(Arc<str>, usize), FrameLimit> {
+    const SDK_FRAME_UNITS: usize = 16 * 1024 * 1024;
+    let measure = |event: &Value, wire: &str| {
+        if wire.len() > SDK_FRAME_UNITS && wire.encode_utf16().count() > SDK_FRAME_UNITS {
+            return Err(FrameLimit::Sdk);
+        }
+        // All delivery jobs share one lease for both retained representations.
+        let bytes = wire.len().saturating_add(value_bytes(event));
+        (bytes <= ROUTING_BYTES).then_some(bytes).ok_or(FrameLimit::Routing)
+    };
+    let mut wire = normalize_raw_json(raw, event);
+    let bytes = match measure(event, &wire) {
+        Ok(bytes) => bytes,
+        Err(limit) => {
+            drop(wire);
+            let files = crate::sessions::user_files::projected_inbox_files(event).ok_or(limit)?;
+            event["data"]["item"]["payload"]["files"] = files;
+            wire = event.to_string();
+            measure(event, &wire)?
+        }
+    };
+    Ok((Arc::from(wire), bytes))
+}
+
 fn status(app: &App, next: &'static str, reason: Option<&str>) -> u64 {
     let mut store = app.inner.lock().unwrap();
     if next == "connecting" {
@@ -223,14 +250,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
             && response.status().is_success()
             && response.headers().get("content-type").is_some_and(|v| v.as_bytes().starts_with(b"text/event-stream"))
         {
-            // Any chunk, including the daemon's `: heartbeat` comments (every 15 s when idle),
-            // proves the stream alive: only 60 s without a byte reconnects and resynchronizes the UI.
-            let now = || chrono::Utc::now().timestamp_millis();
-            let seen = Arc::new(AtomicI64::new(now()));
-            let mark = seen.clone();
-            let mut stream = Box::pin(upstream::events_with_raw(Box::pin(response.bytes_stream()), move || {
-                mark.store(now(), Relaxed)
-            }));
+            let mut stream = Box::pin(upstream::events_with_raw(Box::pin(response.bytes_stream())));
             let lanes = Arc::new(Lanes::default());
             let permissions = Arc::new(crate::sessions::permission_mode::RefreshQueue::default());
             let mut connected = false;
@@ -257,12 +277,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                         lanes.receipts.schedule();
                         continue;
                     }
-                    next = tokio::time::timeout(Duration::from_secs(60), stream.next()) => next,
-                };
-                let next = match next {
-                    Ok(next) => next,
-                    Err(_) if now() - seen.load(Relaxed) < 60_000 => continue,
-                    Err(_) => break,
+                    next = stream.next() => next,
                 };
                 let Some(Ok((event, raw))) = next else { break };
                 if event["type"].as_str().is_none() {
@@ -283,7 +298,7 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                 };
                 let mut raw = (!was_integration).then_some(raw);
                 let Some(kind) = event["type"].as_str().map(str::to_owned) else { break };
-                let received = (Instant::now(), now());
+                let received = (Instant::now(), chrono::Utc::now().timestamp_millis());
                 if !connected {
                     if kind != "server.connected" {
                         keep_connection = true;
@@ -334,29 +349,13 @@ async fn bridge_with_routes(app: Shared, shutdown: CancellationToken, routes: Ar
                 {
                     lanes.receipts.retire(id);
                 }
-                const SDK_FRAME_UNITS: usize = 16 * 1024 * 1024;
-                let mut wire = normalize_raw_json(raw, &event);
-                let mut bytes = wire.len().max(value_bytes(&event));
-                if bytes > ROUTING_BYTES {
-                    break;
-                }
-                if wire.len() > SDK_FRAME_UNITS && wire.encode_utf16().count() > SDK_FRAME_UNITS {
-                    drop(wire);
-                    // Matches TS `native-event-stream.ts:30-38`: an oversized upstream SSE event
-                    // fails the stream and invalidates the shared connection (`keep_connection = false`).
-                    let Some(files) = crate::sessions::user_files::projected_inbox_files(&event) else {
-                        break;
-                    };
-                    event["data"]["item"]["payload"]["files"] = files;
-                    wire = event.to_string();
-                    bytes = wire.len().max(value_bytes(&event));
-                    if bytes > ROUTING_BYTES
-                        || (wire.len() > SDK_FRAME_UNITS && wire.encode_utf16().count() > SDK_FRAME_UNITS)
-                    {
+                let (raw_event, bytes) = match routing_payload(&mut event, raw) {
+                    Ok(payload) => payload,
+                    Err(limit) => {
+                        keep_connection = matches!(limit, FrameLimit::Routing);
                         break;
                     }
-                }
-                let raw_event = Arc::<str>::from(wire);
+                };
                 let key = lane(&event);
                 if !lanes.enqueue_root_with_raw(
                     &app,

@@ -7,11 +7,11 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::{
     doc::{PluginConfigEntry, document_plugins, replace_plugin_control_rules},
-    order::{AppliedSequence, defined_before, enabled_through, matches_selector},
+    order::{AppliedSequence, defined_before_if, enabled_through, matches_selector},
     snapshot::{
-        ActivationControl, ConfigScope, ConfiguredRule, ConfiguredSource, ControlLocation, ControlTarget, Overlay,
-        ResolvedTarget, RuntimeEntry, ScopeRuleState, Snapshot, another_loader, evaluate_documents,
-        mutation_target_plugins, replaceable_rule_indexes, snapshot_base,
+        ActivationControl, ConfigDocumentView, ConfigScope, ConfiguredRule, ConfiguredSource, ControlLocation,
+        ControlTarget, Overlay, ResolvedTarget, RuntimeEntry, ScopeRuleState, Snapshot, another_loader,
+        evaluate_documents, mutation_target_plugins, replaceable_rule_indexes, snapshot_base,
     },
 };
 use super::{
@@ -51,6 +51,7 @@ pub(in crate::plugin_controls) struct ActivationMutationResponse {
 pub(in crate::plugin_controls) struct PluginDocumentsTarget {
     pub(in crate::plugin_controls) scope: Scope,
     pub(in crate::plugin_controls) document: Document,
+    pub(in crate::plugin_controls) raw_plugins: Vec<PluginConfigEntry>,
     pub(in crate::plugin_controls) order: Option<usize>,
     pub(in crate::plugin_controls) consistent: bool,
     pub(in crate::plugin_controls) sources: Vec<ConfiguredSource>,
@@ -63,6 +64,7 @@ pub(in crate::plugin_controls) struct PluginDocumentsView<'a> {
     pub(in crate::plugin_controls) runtime: Vec<RuntimeEntry>,
     pub(in crate::plugin_controls) controls: Vec<ActivationControl>,
     pub(in crate::plugin_controls) sequence: AppliedSequence,
+    pub(in crate::plugin_controls) documents: &'a [ConfigDocumentView],
     pub(in crate::plugin_controls) targets: Vec<PluginDocumentsTarget>,
 }
 
@@ -72,6 +74,18 @@ impl PluginDocumentsView<'_> {
         let Some(ref id) = source.plugin_id else { return true };
         another_loader(&self.ctx.eval_ctx(), &self.all_sources, &self.runtime, id, Some(source_idx))
     }
+}
+
+fn matching_prefix(projected: &[PluginConfigEntry], raw: &[PluginConfigEntry]) -> usize {
+    // Activation needs the literal declaration; only edit authority depends on the options.
+    projected
+        .iter()
+        .zip(raw)
+        .take_while(|(a, b)| match (a, b) {
+            (PluginConfigEntry::Obj { package: x, .. }, PluginConfigEntry::Obj { package: y, .. }) => x == y,
+            _ => a == b,
+        })
+        .count()
 }
 
 /// `PluginControls.mutate`: `PATCH /api/workspaces/:id/plugin-controls`.
@@ -218,17 +232,42 @@ pub(in crate::plugin_controls) async fn mutate(
             continue;
         };
         let through = evaluated.documents.iter().filter(|d| d.scope == scope_cfg).map(|d| d.order).max().unwrap_or(pos);
-        if cand_rule.is_some()
-            && req.enabled
-            && !defined_before(&evaluated.sequence, plugin_id, pos, plugins.len() - 1, None)
-        {
-            continue;
-        }
         if enabled_through(&evaluated.sequence, plugin_id, through) != req.enabled {
             continue;
         }
         if exact && !exact_global(&evaluated.snapshot, &plugins) {
             continue;
+        }
+        if cand_rule.is_some() && req.enabled {
+            // During reload only the matching prefix can prove a definition still exists on disk.
+            let verified =
+                if no_op_safe { plugins.len() - 1 } else { matching_prefix(&projected_plugins, &raw_plugins) };
+            let id = plugin_id.to_owned();
+            let style = ctx.style;
+            let proven = tokio::task::spawn_blocking(move || {
+                let mut prefixes = std::collections::HashMap::new();
+                defined_before_if(&evaluated.sequence, &id, pos, verified, |entry| {
+                    if entry.document == pos {
+                        return true;
+                    }
+                    let prior = &evaluated.documents[entry.document];
+                    let Some(path) = prior.path.as_deref() else { return true };
+                    let prefix = prefixes.entry(entry.document).or_insert_with(|| {
+                        if !style.is_absolute(path) {
+                            return 0;
+                        }
+                        fs::load(path)
+                            .and_then(|doc| document_plugins(&doc))
+                            .map_or(0, |raw| matching_prefix(&prior.plugins, &raw))
+                    });
+                    entry.entry_index < *prefix
+                })
+            })
+            .await
+            .map_err(|_| Fail::Generic)?;
+            if !proven {
+                continue;
+            }
         }
         chosen = Some((rem, cand_rule.map(str::to_owned), evaluated.snapshot));
         break;
@@ -455,6 +494,7 @@ where
         view_targets.push(PluginDocumentsTarget {
             scope: target.scope,
             document: doc.clone(),
+            raw_plugins,
             order: normalized.map(|n| n.order),
             consistent,
             sources,
@@ -468,6 +508,7 @@ where
         runtime: evaluated.snapshot.runtime,
         controls: evaluated.snapshot.controls,
         sequence: evaluated.sequence,
+        documents: applied,
         targets: view_targets,
     };
 

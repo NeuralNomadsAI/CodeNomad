@@ -9,20 +9,30 @@ port=$(conf PORT)
 password=$(sed -n 's/^CNRS_SERVER_PASSWORD=//p' "$CNRS_CONFIG/codenomad-rs.env")
 expected=$(readlink -f "$CNRS_HOME/current")/codenomad-rs
 jar=$(mktemp); trap 'rm -f "$jar"' EXIT
+request() {
+  local remaining=$((deadline - $(date +%s)))
+  (( remaining > 0 )) || return 1
+  curl -fsS --max-time "$remaining" "$@"
+}
 reason=starting
 while [ "$(date +%s)" -lt "$deadline" ]; do
-  sleep 1
+  if [ "$reason" != starting ]; then
+    sleep 1
+    [ "$(date +%s)" -lt "$deadline" ] || break
+  fi
   pid=$(systemctl --user show -p MainPID --value "$RUST_UNIT")
   [ "${pid:-0}" != 0 ] || { reason="service not running"; continue; }
   exe=$(readlink "/proc/$pid/exe" 2>/dev/null || true)
   [ "$exe" = "$expected" ] || { reason="running binary is not the current release"; continue; }
   jq -cn --arg username codenomad --arg password "$password" '{$username,$password}' |
-    curl -fsS -o /dev/null -c "$jar" -H 'content-type: application/json' --data @- \
+    request -o /dev/null -c "$jar" -H 'content-type: application/json' --data @- \
       "http://127.0.0.1:$port/api/auth/login" 2>/dev/null || { reason="login refused"; continue; }
-  meta=$(curl -fsS -b "$jar" "http://127.0.0.1:$port/api/meta" 2>/dev/null) || { reason="meta unavailable"; continue; }
+  meta=$(request -b "$jar" "http://127.0.0.1:$port/api/meta" 2>/dev/null) || { reason="meta unavailable"; continue; }
   [ "$(jq -r .serverVersion <<<"$meta")" = "$(cat "$CNRS_HOME/current/VERSION")" ] || { reason="serverVersion differs from the current release VERSION"; continue; }
   server=$(jq -r .serverId <<<"$meta")
-  [ "$server" = "$(jq -r .serverId "$CNRS_STATE/host.json")" ] || { reason="serverId differs from host.json"; continue; }
+  identity=$(BUN_BE_BUN=1 "$CNRS_HOME/opencode/current/bin/opencode" --no-env-file --no-install \
+    "$(dirname "$0")/../service-identity.mjs" "$CNRS_STATE" "$CNRS_CONFIG/codenomad-rs.env" systemd 2>/dev/null) &&
+    [ -n "$identity" ] && [ "$server" = "$identity" ] || { reason="serverId missing or differs from configuration"; continue; }
   status=$CNRS_STATE/host.data/plugin-provision.json
   [ -f "$status" ] && jq -e --argjson pid "$pid" '.state=="provisioned" and .pid==$pid and (.features|length)==.expected' "$status" >/dev/null \
     || { reason="bundled plugins not provisioned"; continue; }

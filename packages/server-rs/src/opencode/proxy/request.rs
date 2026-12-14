@@ -77,6 +77,10 @@ pub(super) fn invalid_path() -> Error {
     error(Status::BAD_REQUEST, "Invalid workspace instance path")
 }
 
+pub(super) fn session_action(route: &str) -> Option<&str> {
+    route.strip_prefix("/api/session/")?.split_once('/').map(|(_, action)| action)
+}
+
 pub(super) async fn parse_and_acquire(
     app: &Shared,
     request: Request,
@@ -183,14 +187,10 @@ pub(super) async fn parse_and_acquire(
         .and_then(|path| path.split('/').next())
         .filter(|v| !matches!(*v, "active" | "global"))
         .map(str::to_owned);
-    let message_list = head.method == Method::GET
-        && session.as_deref().is_some_and(|s| {
-            route.strip_prefix("/api/session/").and_then(|rest| rest.strip_suffix("/message")) == Some(s)
-        });
+    let action = session_action(&route);
+    let message_list = head.method == Method::GET && action == Some("message");
     let permission_summary = head.method == Method::GET
-        && session.as_deref().is_some_and(|s| {
-            route.strip_prefix("/api/session/").and_then(|rest| rest.strip_suffix("/permission")) == Some(s)
-        })
+        && action == Some("permission")
         && head.headers.get("x-codenomad-permission-diff").is_some_and(|value| value == "summary-v1");
     let account_route = is_account_no_store_route(&route, &head.method);
     let resolved_location_route = account_route || is_workspace_location_mutation(&route, &head.method);
@@ -389,19 +389,18 @@ pub(super) async fn parse_and_acquire(
                     .and_then(|r| r.split_once("/inbox/"))
                     .is_some_and(|(sid, item)| !sid.is_empty() && !item.is_empty() && !item.contains('/')))
             || (head.method == Method::POST && route.ends_with("/background")));
-    let permission_source = head.method == Method::GET && route.contains("/permission/");
+    let session_control = session.is_some()
+        && (control.is_some()
+            || (head.method == Method::GET
+                && action.is_some_and(|a| matches!(a, "permission" | "form") || a.starts_with("permission/")))
+            || (head.method == Method::POST && matches!(action, Some("agent" | "model" | "generate"))));
     let instruction_entry = is_instruction_entry(&route, &head.method);
     let compact_or_wait = session.is_some()
         && head.method == Method::POST
         && ((route.starts_with("/api/session/") && route.ends_with("/compact"))
             || (route.starts_with("/api/experimental/session/") && route.ends_with("/wait")));
-    let allow_subfolder = send_input
-        || message_list
-        || inbox_or_background
-        || compact_or_wait
-        || permission_summary
-        || permission_source
-        || instruction_entry;
+    let allow_subfolder =
+        send_input || message_list || inbox_or_background || compact_or_wait || session_control || instruction_entry;
     let parsed = ParsedRequest {
         head,
         principal,

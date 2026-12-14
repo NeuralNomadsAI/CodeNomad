@@ -259,6 +259,14 @@ pub async fn install_with_options(version: &str, replace_legacy: Option<&LegacyC
 async fn install_in_prefix(prefix: &Prefix, version: &str) -> Result<Installed, Error> {
     let binary = prefix.binary();
     let existing = probe(&binary.to_string_lossy()).await.ok().flatten();
+    if existing.is_none() {
+        // A manifest can rule out a downgrade, but cannot prove that the image works.
+        match layout::version(&prefix.package()) {
+            Some(v) if (package::exact(&v) && !newer(&v, version)) || v.starts_with("0.0.0-beta-") => {}
+            None if binary.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+            _ => return Err(Error::failed("Cannot safely replace the installed OpenCode version")),
+        }
+    }
     if let Some(existing) = &existing
         && !package::exact(existing)
         && !existing.starts_with("0.0.0-beta-")
@@ -283,7 +291,11 @@ async fn install_in_prefix(prefix: &Prefix, version: &str) -> Result<Installed, 
     } else {
         let staging = prefix.staging()?;
         let staged = stage(prefix, &target, &staging).await;
-        let swapped = staged.and_then(|names| Ok(layout::swap(prefix, &staging.join("cli"), &staging).map(|_| names)?));
+        let swapped = staged.and_then(|names| {
+            layout::check_commands(prefix, &names)?;
+            layout::swap(prefix, &staging.join("cli"), &staging)?;
+            Ok(names)
+        });
         let _ = layout::remove_install_tree(&staging);
         swapped?
     };

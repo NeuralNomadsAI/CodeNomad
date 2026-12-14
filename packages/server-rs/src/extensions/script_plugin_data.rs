@@ -62,6 +62,11 @@ impl Scope {
     }
 }
 
+fn touch(order: &mut VecDeque<String>, key: &str) {
+    let existing = order.iter().position(|item| item == key).and_then(|index| order.remove(index));
+    order.push_back(existing.unwrap_or_else(|| key.to_owned()));
+}
+
 #[derive(Default)]
 struct PluginSlot {
     global: Option<Snapshot>,
@@ -79,8 +84,7 @@ impl PluginSlot {
     }
 
     fn touch_session(&mut self, session_id: &str) -> usize {
-        self.session_order.retain(|existing| existing != session_id);
-        self.session_order.push_back(session_id.to_owned());
+        touch(&mut self.session_order, session_id);
         let mut freed = 0usize;
         while self.session_order.len() > MAX_SESSIONS_PER_PLUGIN {
             if let Some(evicted) = self.session_order.pop_front()
@@ -179,8 +183,7 @@ impl PluginDataStore {
         };
 
         let added_len = bytes.len();
-        inner.plugin_order.retain(|existing| existing != plugin_key);
-        inner.plugin_order.push_back(plugin_key.to_owned());
+        touch(&mut inner.plugin_order, plugin_key);
         while inner.plugin_order.len() > MAX_PLUGINS {
             if let Some(evicted) = inner.plugin_order.pop_front()
                 && let Some(slot) = inner.plugins.remove(&evicted)
@@ -233,12 +236,18 @@ impl PluginDataStore {
     }
 
     pub(super) fn get(&self, plugin_key: &str, scope: &Scope) -> Option<Snapshot> {
-        let inner = self.inner.lock().unwrap();
-        let slot = inner.plugins.get(plugin_key)?;
-        match scope {
-            Scope::Global => slot.global.clone(),
-            Scope::Session(sid) => slot.sessions.get(sid).cloned(),
-        }
+        let mut inner = self.inner.lock().unwrap();
+        let slot = inner.plugins.get_mut(plugin_key)?;
+        let snapshot = match scope {
+            Scope::Global => slot.global.clone()?,
+            Scope::Session(sid) => {
+                let snapshot = slot.sessions.get(sid)?.clone();
+                touch(&mut slot.session_order, sid);
+                snapshot
+            }
+        };
+        touch(&mut inner.plugin_order, plugin_key);
+        Some(snapshot)
     }
 
     pub(super) fn clear(&self, keys: &[&str]) {
@@ -553,6 +562,32 @@ mod tests {
         assert!(!valid_action_name("1starts-digit"));
         assert!(!valid_action_name("has space"));
         assert!(!valid_action_name("a/b"));
+    }
+
+    #[test]
+    fn snapshot_reads_keep_the_active_session_in_the_lru() {
+        let store = PluginDataStore::default();
+        let session = |i: usize| Scope::Session(format!("s{i}"));
+        for i in 0..MAX_SESSIONS_PER_PLUGIN {
+            store.put("demo.docs", &session(i), json!(i)).unwrap();
+        }
+        assert!(store.get("demo.docs", &session(0)).is_some());
+        store.put("demo.docs", &session(MAX_SESSIONS_PER_PLUGIN), json!(42)).unwrap();
+        assert!(store.get("demo.docs", &session(0)).is_some(), "the most recently read snapshot was evicted");
+        assert!(store.get("demo.docs", &session(1)).is_none());
+    }
+
+    #[test]
+    fn snapshot_reads_keep_recent_plugins_but_misses_do_not() {
+        let store = PluginDataStore::default();
+        for i in 0..MAX_PLUGINS {
+            store.put(&format!("demo.{i}"), &Scope::Global, json!(i)).unwrap();
+        }
+        assert!(store.get("demo.0", &Scope::Global).is_some());
+        assert!(store.get("demo.1", &Scope::Session("missing".into())).is_none());
+        store.put("demo.new", &Scope::Global, json!(42)).unwrap();
+        assert!(store.get("demo.0", &Scope::Global).is_some());
+        assert!(store.get("demo.1", &Scope::Global).is_none());
     }
 
     #[test]

@@ -868,6 +868,53 @@ async fn same_url_open_and_navigate_advance_generation_and_missing_params_fail_o
 }
 
 #[tokio::test]
+async fn switching_preview_processes_reads_the_new_console_from_its_own_cursor() {
+    let second = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let showing_second = second.clone();
+    let host = move |method: &str, params: &Value| {
+        let registration = if showing_second.load(Ordering::Relaxed) { "second" } else { "first" };
+        if method == "browser.probe" || matches!(params["command"]["action"].as_str(), Some("navigate" | "open")) {
+            return Ok(json!({"available":true, "registration":registration, "target":format!("{registration}:1")}));
+        }
+        assert_eq!(params["command"]["action"], "diagnostics");
+        let after = params["command"]["after"].as_u64().unwrap();
+        // Each desktop process starts numbering WebViews and their epochs independently.
+        let events = if after == 0 {
+            vec![json!({"method":"Log.entryAdded","params":{"entry":{"level":"info","text":registration}}})]
+        } else {
+            Vec::new()
+        };
+        Ok(json!({"epoch":"1:2","events":events,"next":after.max(1),"more":false}))
+    };
+    crate::host::native_parent::tests::REQUEST
+        .scope(Box::new(host), async {
+            let holds = Holds::default();
+            holds.registry.lock().unwrap().put(Uuid::new_v4(), target("w", "s"), Instant::now(), false).unwrap();
+            let mut tab = tab::Tab::new("s", &holds);
+            let owners = ["w".into()];
+            let console = json!({"action":{"type":"console"}});
+            let first = tab.run(&console, &owners).await;
+            assert_eq!(first["result"]["value"]["messages"][0]["text"], "first");
+            second.store(true, Ordering::Relaxed);
+            let next = tab.run(&console, &owners).await;
+            let value = &next["result"]["value"];
+            assert_ne!(first["result"]["value"]["tab"]["id"], value["tab"]["id"]);
+            assert_eq!(value["messages"][0]["text"], "second");
+            assert_eq!(value["messages"].as_array().unwrap().len(), 1);
+
+            // Same source and epoch: navigation keeps the entry; opening clears it without replay.
+            let navigate = json!({"action":{"type":"navigate","url":"https://example.test/next"}});
+            assert_eq!(tab.run(&navigate, &owners).await["type"], "success");
+            let navigated = tab.run(&console, &owners).await;
+            assert_eq!(navigated["result"]["value"]["messages"], value["messages"]);
+            let open = json!({"action":{"type":"tabs.open","url":"https://example.test/new"}});
+            assert_eq!(tab.run(&open, &owners).await["type"], "success");
+            assert_eq!(tab.run(&console, &owners).await["result"]["value"]["messages"], json!([]));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn channel_accepts_large_screenshot_reply_above_default_body_limit() {
     let dir = std::env::temp_dir().join(format!("cn-nb-channel-limit-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();

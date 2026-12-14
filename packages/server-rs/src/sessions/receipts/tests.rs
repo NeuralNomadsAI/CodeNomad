@@ -289,6 +289,94 @@ async fn confirm_notifies_peer_open_workspaces_and_still_persists_when_submittin
     let _ = std::fs::remove_dir_all(&base);
 }
 
+async fn confirm_large_request(
+    app: &Shared,
+    ws: &Workspace,
+    session: &str,
+    id: &str,
+    resources: Vec<String>,
+) -> PathBuf {
+    let endpoint = app.native.endpoint().unwrap();
+    let request = json!({
+        "id": id, "sessionID": session, "action": "edit",
+        "resources": resources,
+    });
+    let prepared =
+        prepare(app, &endpoint, &request, &json!({"decision":"once"}), &ProofReadBudget::new()).await.unwrap();
+    let file = prepared.file.clone();
+    prepared.confirm(app, &endpoint, ws, ws.path.to_str().unwrap()).await.unwrap();
+    file
+}
+
+async fn unanchored_page(
+    app: &Shared,
+    ws: &Workspace,
+    session: &str,
+    cursor: Option<String>,
+) -> (Status, usize, Value) {
+    let response = list(
+        State(app.clone()),
+        Path((ws.id.to_string(), session.to_owned())),
+        Ok(Query(Input { message_id: None, unanchored: Some("true".into()), cursor, limit: Some(16) })),
+    )
+    .await;
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 16 << 20).await.unwrap();
+    (status, body.len(), serde_json::from_slice(&body).unwrap())
+}
+
+#[tokio::test]
+async fn confirmed_multibyte_resources_remain_readable() {
+    let base = crate::shared::test_dir("receipt-large-record");
+    let (app, ws, server) = receipt_test_app(&base, &base, &base).await;
+    for (count, unit) in [(42, "界"), (43, "界"), (64, "\0")] {
+        let session = format!("ses_large_{count}");
+        let file = confirm_large_request(&app, &ws, &session, "per_large", vec![unit.repeat(4096); count]).await;
+        let (status, _, page) = unanchored_page(&app, &ws, &session, None).await;
+        let bytes = fs::metadata(file).unwrap().len();
+        assert_eq!(status, Status::OK, "{count} resources, {bytes} bytes on disk");
+        assert_eq!(page["receipts"][0]["decision"], "once");
+        assert_eq!(page["receipts"][0]["resources"].as_array().unwrap().len(), count);
+        assert_eq!(page["receipts"][0]["resources"][count - 1], unit.repeat(4096));
+    }
+    server.abort();
+    drop(app);
+    let _ = fs::remove_dir_all(base);
+}
+
+#[tokio::test]
+async fn large_receipt_pages_fit_the_client_and_advance_without_skipping() {
+    let base = crate::shared::test_dir("receipt-large-page");
+    let (app, ws, server) = receipt_test_app(&base, &base, &base).await;
+    let session = "ses_large_page";
+    let mut remaining = std::collections::HashSet::new();
+    for i in 0..16 {
+        let id = format!("per_page_{i:02}");
+        let file = confirm_large_request(&app, &ws, session, &id, vec!["界".repeat(4096); 40]).await;
+        assert!(read(&file).unwrap().unwrap().receipt.is_some());
+        remaining.insert(id);
+    }
+    let mut cursor = None;
+    let mut largest = 0;
+    loop {
+        let (status, bytes, page) = unanchored_page(&app, &ws, session, cursor.clone()).await;
+        assert_eq!(status, Status::OK);
+        let rows = page["receipts"].as_array().unwrap();
+        largest = largest.max(bytes);
+        for row in rows {
+            assert!(remaining.remove(row["requestId"].as_str().unwrap()));
+        }
+        let Some(next) = page["next"].as_str() else { break };
+        assert!(cursor.as_deref().is_none_or(|previous| next > previous));
+        cursor = Some(next.to_owned());
+    }
+    server.abort();
+    drop(app);
+    let _ = fs::remove_dir_all(base);
+    assert!(remaining.is_empty());
+    assert!(largest <= 6 << 20, "largest receipt page: {largest} bytes, client limit: {}", 6 << 20);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn list_scans_receipt_files_off_async_worker_thread() {
     let base = dunce::canonicalize(crate::shared::test_dir("receipt-list-blocking")).unwrap();

@@ -439,7 +439,7 @@ pub(super) async fn edit_config_document<F>(
     edit: F,
 ) -> Result<(), Fail>
 where
-    F: FnOnce(&Document) -> Result<jsonc::Text, Fail> + Send + 'static,
+    F: FnOnce(&Document, &ConfigContext) -> Result<jsonc::Text, Fail> + Send + 'static,
 {
     let queue_key = match scope {
         Scope::Global => format!("{workspace_id}\nglobal"),
@@ -454,8 +454,9 @@ where
 
     let target = ctx
         .targets
-        .into_iter()
+        .iter()
         .find(|t| t.project == scope.is_project())
+        .map(|t| t.io.clone())
         .ok_or(fail(Status::SERVICE_UNAVAILABLE, "OpenCode configuration scope is unavailable"))?;
 
     let owner = ownership::resolve(app, &ctx.workspace, &ctx.location)
@@ -465,23 +466,21 @@ where
         .ok_or(fail(Status::CONFLICT, "Worktree deletion is in progress"))?;
 
     let app_commit = app.clone();
-    let endpoint = ctx.endpoint;
-    let workspace = ctx.workspace;
 
     // Hold both the worktree deletion admission and the per-target queue until the file write ends.
     tokio::task::spawn_blocking(move || {
         let _held = (admitted, queue_guard);
-        let document = fs::load(&target.io).map_err(mapped)?;
+        let document = fs::load(&target).map_err(mapped)?;
         if let Some(ref pinned) = pinned_endpoint {
-            assert_current(&app_commit, pinned, &workspace, principal.as_ref())?;
+            assert_current(&app_commit, pinned, &ctx.workspace, principal.as_ref())?;
         }
-        assert_current(&app_commit, &endpoint, &workspace, principal.as_ref())?;
-        let updated = edit(&document)?;
+        assert_current(&app_commit, &ctx.endpoint, &ctx.workspace, principal.as_ref())?;
+        let updated = edit(&document, &ctx)?;
         let prepared = fs::prepare(&document, &updated).map_err(mapped)?;
         // `beforeCommit`: verify and hold workspace + connection locks across `std::fs::rename`
         // under the file lock so an invalidation or workspace closure cannot race the commit.
         prepared.commit_checked(mapped, || {
-            guard_current(&app_commit, &endpoint, pinned_endpoint.as_ref(), &workspace, principal.as_ref())
+            guard_current(&app_commit, &ctx.endpoint, pinned_endpoint.as_ref(), &ctx.workspace, principal.as_ref())
         })
     })
     .await

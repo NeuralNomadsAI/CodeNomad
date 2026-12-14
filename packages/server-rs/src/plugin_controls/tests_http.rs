@@ -706,6 +706,175 @@ async fn plugin_sources_add_remove_dependent_rules_stale_and_timeout() {
 }
 
 #[tokio::test]
+async fn audit_prefs_reject_registry_range_without_package_name() {
+    let h = Harness::new(false).await;
+    let response = h
+        .client
+        .post(h.url("/plugin-sources"))
+        .json(&json!({"location":{"directory":h.project_str()}, "scope":"global", "spec":"^1.2.3"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), Status::UNPROCESSABLE_ENTITY);
+    assert_eq!(response.json::<Value>().await.unwrap()["code"], "invalid-spec");
+    assert!(!h.global_file.exists());
+}
+
+#[tokio::test]
+async fn audit_prefs_duplicate_of_existing_wildcard_package() {
+    let h = Harness::new(false).await;
+    fs::write(&h.global_file, r#"{"plugins":["acme-pkg@*"]}"#).unwrap();
+    let response = h
+        .client
+        .post(h.url("/plugin-sources"))
+        .json(&json!({"location":{"directory":h.project_str()}, "scope":"project", "spec":"acme-pkg@2"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), Status::CONFLICT);
+    assert_eq!(response.json::<Value>().await.unwrap()["code"], "duplicate");
+    assert!(!h.project_file.exists());
+}
+
+fn acme_package() -> Value {
+    json!({"id":"acme.plugin", "source":{"type":"package", "target":"acme-pkg@1"}, "state":{"status":"active"}})
+}
+
+#[tokio::test]
+async fn audit_prefs_enable_cannot_use_deleted_package_as_definition() {
+    let h = Harness::new(false).await;
+    // Global was deleted on disk; the native snapshot still includes it and the Project override.
+    fs::write(&h.project_file, r#"{"plugins":["*"]}"#).unwrap();
+    {
+        let mut native = h.mock.lock().unwrap();
+        native.runtime.push(acme_package());
+        native.extra_docs.push(json!({
+            "type":"document", "path":h.global_file, "info":{"plugins":["acme-pkg@1","-acme.plugin"]}
+        }));
+    }
+    let response = h
+        .client
+        .patch(h.url("/plugin-controls"))
+        .json(&json!({
+            "location":{"directory":h.project_str()}, "scope":"global", "pluginId":"acme.plugin", "enabled":true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert!(matches!(response.status(), Status::CONFLICT | Status::FORBIDDEN), "{}", response.status());
+    assert!(!h.global_file.exists(), "a bare ID would become a package declaration");
+}
+
+#[tokio::test]
+async fn audit_prefs_project_enable_cannot_use_deleted_global_definition() {
+    let h = Harness::new(false).await;
+    let project = r#"{"plugins":["-*"]}"#;
+    fs::write(&h.project_file, project).unwrap();
+    {
+        let mut native = h.mock.lock().unwrap();
+        native.runtime.push(acme_package());
+        native.extra_docs.push(json!({
+            "type":"document", "path":h.global_file, "info":{"plugins":["acme-pkg@1"]}
+        }));
+    }
+    let response = h
+        .client
+        .patch(h.url("/plugin-controls"))
+        .json(&json!({
+            "location":{"directory":h.project_str()}, "scope":"project", "pluginId":"acme.plugin", "enabled":true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), Status::FORBIDDEN);
+    assert_eq!(fs::read_to_string(&h.project_file).unwrap(), project);
+    assert!(!h.global_file.exists());
+}
+
+async fn assert_project_enable_with_substituted_options(global: &str) {
+    let h = Harness::new(false).await;
+    fs::write(&h.global_file, global).unwrap();
+    fs::write(&h.project_file, r#"{"plugins":["-*"]}"#).unwrap();
+    {
+        let mut native = h.mock.lock().unwrap();
+        native.runtime.push(acme_package());
+        // Report only the normalized document at the real Global path.
+        native.global_file = h.project_dir.join("unused.jsonc");
+        let info: Value = serde_json::from_str(&global.replace("{env:LABEL}", "Example")).unwrap();
+        native.extra_docs.push(json!({"type":"document", "path":h.global_file, "info":info}));
+    }
+    let response = h
+        .client
+        .patch(h.url("/plugin-controls"))
+        .json(&json!({
+            "location":{"directory":h.project_str()}, "scope":"project", "pluginId":"acme.plugin", "enabled":true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), Status::OK);
+    assert_eq!(parse_jsonc_file(&h.project_file).unwrap()["plugins"], json!(["-*", "acme.plugin"]));
+    assert_eq!(fs::read_to_string(&h.global_file).unwrap(), global);
+}
+
+#[tokio::test]
+async fn audit_prefs_project_enable_with_substituted_package_options() {
+    assert_project_enable_with_substituted_options(
+        r#"{"plugins":[{"package":"acme-pkg@1","options":{"label":"{env:LABEL}"}}]}"#,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn audit_prefs_project_enable_with_substituted_options_before_package() {
+    assert_project_enable_with_substituted_options(
+        r#"{"plugins":[{"package":"other@1","options":{"label":"{env:LABEL}"}},"acme-pkg@1"]}"#,
+    )
+    .await;
+}
+
+async fn remove_acme_global(h: &Harness) -> reqwest::Response {
+    fs::write(&h.global_file, r#"{"plugins":["acme-pkg@1"]}"#).unwrap();
+    h.mock.lock().unwrap().runtime.push(acme_package());
+    let url = format!("{}?directory={}", h.url("/plugin-controls"), encode_q(&h.project_str()));
+    let snap: Value = h.client.get(url).send().await.unwrap().json().await.unwrap();
+    let global = snap["targets"].as_array().unwrap().iter().find(|t| t["scope"] == "global").unwrap();
+    h.client
+        .delete(h.url("/plugin-sources"))
+        .json(&json!({
+            "location":{"directory":h.project_str()}, "scope":"global", "target":"acme-pkg@1",
+            "entryIndex":0, "expectedRevision":global["expectedRevision"].as_str().unwrap()
+        }))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn audit_prefs_remove_checks_project_rule_awaiting_reload() {
+    let h = Harness::new(false).await;
+    fs::write(&h.project_file, r#"{"plugins":["acme.plugin"]}"#).unwrap();
+    // The newly written Project document is not visible to the native service yet.
+    h.mock.lock().unwrap().project_file = h.project_dir.join("not-yet-loaded.jsonc");
+    let response = remove_acme_global(&h).await;
+    assert_eq!(response.status(), Status::CONFLICT);
+    assert_eq!(response.json::<Value>().await.unwrap()["code"], "stale");
+    assert_eq!(parse_jsonc_file(&h.global_file).unwrap()["plugins"], json!(["acme-pkg@1"]));
+    assert_eq!(parse_jsonc_file(&h.project_file).unwrap()["plugins"], json!(["acme.plugin"]));
+}
+
+#[tokio::test]
+async fn audit_prefs_remove_preserves_project_object_named_like_plugin_id() {
+    let h = Harness::new(false).await;
+    let project = r#"{"plugins":[{"package":"acme.plugin","options":{"keep":true}}]}"#;
+    fs::write(&h.project_file, project).unwrap();
+    let response = remove_acme_global(&h).await;
+    assert_eq!(response.status(), Status::OK);
+    assert_eq!(parse_jsonc_file(&h.global_file).unwrap()["plugins"], json!([]));
+    assert_eq!(fs::read_to_string(&h.project_file).unwrap(), project);
+}
+
+#[tokio::test]
 async fn plugin_sources_avoid_redundant_reads_and_unused_versions_rpc() {
     let h = Harness::new(false).await;
     let project = h.project_dir.to_string_lossy().into_owned();

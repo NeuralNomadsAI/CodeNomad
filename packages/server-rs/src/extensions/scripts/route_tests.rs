@@ -624,6 +624,45 @@ async fn notes_list_checks_orphans_concurrently_in_order() {
 }
 
 #[tokio::test]
+async fn integration_install_preserves_the_installed_panel_when_agent_files_are_missing() {
+    let profile = Profile::new();
+    let mut previous = archive(zip_package("module.exports = {};")).unwrap();
+    previous.enabled = true;
+    let old_digest = previous.digest.clone();
+    let manifest: Value = serde_json::from_str(&manifest(r#"["session.context","opencode.agents"]"#)).unwrap();
+    let bundle = json!({"manifest":manifest,"files":{"init.js":"module.exports = {};"}});
+    // The client reviewed this exact bundle before the server validated the agent files.
+    let digest = "60033f4bf8da8dcc1c0fc7d6e149d1f0f34311eca96034dcf985cd484154b7ef";
+    let native = TestServer::start(Router::new().route(
+        "/api/rpc/neuralnomads.design/panelBundle",
+        axum::routing::post(move || {
+            let body = Json(json!({"output":bundle}));
+            async move { body }
+        }),
+    ))
+    .await;
+    let (app, ws_id) = profile.app_with_opencode(native.address.strip_prefix("http://").unwrap().parse().unwrap());
+    store(&app, previous, None).unwrap();
+    let server = TestServer::start(vetted(routes(), app)).await;
+    let url = format!("{}/api/panel-scripts", server.address);
+    let client = Client::builder().no_proxy().build().unwrap();
+    let before = reply(client.get(&url), Status::OK).await;
+    assert_eq!(before[0]["digest"], old_digest);
+    let result = client
+        .post(format!("{url}/integrations/install"))
+        .json(&json!({
+            "instanceId":ws_id, "integrationId":"neuralnomads.design", "id":"neuralnomads.design",
+            "manifest":manifest, "digest":digest, "installed":old_digest, "acknowledged":true
+        }))
+        .send()
+        .await
+        .unwrap();
+    let after = reply(client.get(&url), Status::OK).await;
+    assert_eq!(after, before, "invalid replacement returned {}", result.status());
+    assert!(result.status().is_client_error());
+}
+
+#[tokio::test]
 async fn integration_install_times_out_when_bundle_body_stalls() {
     use axum::routing::post;
     let (headers_tx, headers_rx) = tokio::sync::oneshot::channel::<()>();

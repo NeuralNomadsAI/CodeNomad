@@ -49,7 +49,7 @@ pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 // Default headers/body inactivity limit of the reference's Undici transport.
 const PROXY_IDLE: Duration = Duration::from_secs(300);
 
-/// `Ok(None)` signals that `reconnect()` superseded this flight; callers rejoin `acquire()`.
+/// `Ok(None)` signals that a reconnect or binary change superseded this flight; callers rejoin `acquire()`.
 type AcquireFlight =
     futures_util::future::Shared<futures_util::future::BoxFuture<'static, Result<Option<Arc<Endpoint>>, Refusal>>>;
 
@@ -296,6 +296,7 @@ impl Native {
             let mut validated = self.inner.validated.lock().unwrap();
             self.inner.generation.fetch_add(1, Ordering::SeqCst);
             *validated = None;
+            *self.inner.inflight.lock().unwrap() = None;
         }
         self.inner.retired.notify_waiters();
     }
@@ -327,15 +328,7 @@ impl Native {
                 *self.inner.inflight.lock().unwrap() = None;
             }
             self.inner.retired.notify_waiters();
-            {
-                let binary_path = PathBuf::from(binary);
-                let label = binary_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let mut store = app.inner.lock().unwrap();
-                for workspace in &mut store.workspaces {
-                    workspace.binary_id = binary_path.clone();
-                    workspace.binary_label = label.clone();
-                }
-            }
+            update_workspace_binaries(app);
         }
         self.acquire(deadline).await
     }
@@ -477,6 +470,15 @@ impl Native {
         let capabilities = tokio::time::timeout_at(deadline, admission::inspect(&self.client, &found))
             .await
             .map_err(|_| Refusal::Failed("Timed out validating the running OpenCode daemon".into()))??;
+        self.attach_discovered(generation, found, capabilities).map(Some)
+    }
+
+    fn attach_discovered(
+        &self,
+        generation: u64,
+        found: Endpoint,
+        capabilities: admission::Capabilities,
+    ) -> Result<Arc<Endpoint>, Refusal> {
         let mut endpoint = self.inner.endpoint.write().unwrap();
         let mut validated = self.inner.validated.lock().unwrap();
         if self.inner.generation.load(Ordering::SeqCst) != generation {
@@ -485,14 +487,14 @@ impl Native {
         if validated.is_some()
             && let Some(current) = endpoint.as_ref()
         {
-            return Ok(Some(current.clone()));
+            return Ok(current.clone());
         }
         let found = Arc::new(found);
         *endpoint = Some(found.clone());
         *self.inner.capabilities.write().unwrap() = capabilities;
         self.inner.record_validated(&mut validated);
         self.inner.retired.notify_waiters();
-        Ok(Some(found))
+        Ok(found)
     }
 
     /// The event stream of `endpoint` ended or failed: the next acquisition discovers again
@@ -814,6 +816,16 @@ pub(crate) async fn read_fastify_body(
     }
 }
 
+fn update_workspace_binaries(app: &App) {
+    let mut store = app.inner.lock().unwrap();
+    let path = app.current_binary();
+    let label = path.file_name().unwrap_or_default().to_string_lossy();
+    for workspace in &mut store.workspaces {
+        workspace.binary_id.clone_from(&path);
+        workspace.binary_label = label.to_string();
+    }
+}
+
 /// Resolves the currently configured OpenCode executable and hot-adopts it on `app.native`
 /// without restarting any running daemon. Runs in a detached serialized task so concurrent
 /// config PATCHes always converge to the latest committed `opencodeBinary` even if the HTTP
@@ -827,6 +839,7 @@ pub async fn adopt_configured_binary(app: &Shared) {
         let _guard = app.native.inner.binary_adopt.lock().await;
         let (binary, _, _) = update::selected_binary(&app).await;
         app.native.adopt_binary(&binary);
+        update_workspace_binaries(&app);
     })
     .await;
 }
@@ -1269,6 +1282,9 @@ pub(crate) async fn global_config_directory(app: &App, endpoint: &Endpoint) -> R
 
 #[cfg(test)]
 mod service_tests;
+
+#[cfg(test)]
+mod regression_daemon;
 
 #[cfg(test)]
 mod adopt_tests {

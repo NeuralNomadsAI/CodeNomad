@@ -29,7 +29,7 @@ use super::scripts::store;
 use super::{
     CONFLICT, DISABLED, Failure, INVALID, LIMIT, MISSING, Manifest, UNAVAILABLE, ZIP_LIMIT, digest, payload, response,
     scripts::{
-        CALL_TIMEOUT, MANIFEST, MODULE, MODULES, Record, granted_check, granted_permission, has_entry, store_async,
+        CALL_TIMEOUT, MANIFEST, MODULE, MODULES, Record, granted_check, granted_permission, store_async, valid_files,
         valid_integration_id, valid_manifest,
     },
 };
@@ -101,7 +101,7 @@ pub(super) fn parse_panel_bundle(value: &Value) -> Result<(Record, String), Fail
         }
         files.insert(name.clone(), text.to_owned());
     }
-    if !has_entry(&files) {
+    if !valid_files(&manifest, &files) {
         return Err(INVALID);
     }
     let description = value

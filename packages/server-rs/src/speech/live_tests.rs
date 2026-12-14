@@ -149,6 +149,148 @@ where
 }
 
 #[tokio::test]
+async fn audit_prefs_direct_https_voice_survives_upgrade() {
+    let h = LiveHarness::new(
+        "voice-direct-https",
+        "server:\n  voiceConversation:\n    geminiLive:\n      apiKey: fixture-key\n      model: fixture-model\n",
+    );
+    let origin = "https://10.0.0.5:9898";
+    let mut listener = tls::Listener::open(
+        tls::Settings {
+            bind: crate::host::Bind { ip: [127, 0, 0, 1].into(), port: 0, fallback: false },
+            name: "127.0.0.1".into(),
+            dir: h.dir.join("tls"),
+            files: Default::default(),
+            sans: String::new(),
+        },
+        &[],
+    )
+    .await
+    .unwrap();
+    // Serve the fixture's direct device origin over loopback, without a proxy alias.
+    listener.origins = Arc::from([origin.to_owned()]);
+    let base = listener.origin.clone();
+    let router = crate::auth::remote_routes()
+        .merge(speech::routes())
+        .layer(from_fn_with_state((h.app.clone(), None), remote::admit))
+        .with_state(h.app.clone());
+    let server = tokio::spawn(listener.serve(router, CancellationToken::new()));
+    let ca = std::fs::read(h.dir.join("tls/ca-cert.pem")).unwrap();
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .add_root_certificate(reqwest::Certificate::from_pem(&ca).unwrap())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let issued = devices::issue(State(h.app.clone()), json!({"origin": origin}).to_string().into()).await;
+    let link: Value = serde_json::from_slice(&axum::body::to_bytes(issued.into_body(), 4096).await.unwrap()).unwrap();
+    let code = link["url"].as_str().unwrap().split_once('#').unwrap().1;
+    let paired = http
+        .post(format!("{base}/api/remote-control/pair"))
+        .header(header::HOST, "10.0.0.5:9898")
+        .header(header::ORIGIN, origin)
+        .json(&json!({"code": code}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(paired.status(), Status::OK);
+    let cookie = paired.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap();
+    let response = http
+        .get(format!("{base}/api/speech/conversation/live?engine=gemini-live"))
+        .header(header::HOST, "10.0.0.5:9898")
+        .header(header::ORIGIN, origin)
+        .header(header::COOKIE, cookie)
+        .header(header::CONNECTION, "Upgrade")
+        .header(header::UPGRADE, "websocket")
+        .header(header::SEC_WEBSOCKET_VERSION, "13")
+        .header(header::SEC_WEBSOCKET_KEY, "dGhlIHNhbXBsZSBub25jZQ==")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), Status::SWITCHING_PROTOCOLS);
+    let stream = response.upgrade().await.unwrap();
+    let mut ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
+        stream,
+        tokio_tungstenite::tungstenite::protocol::Role::Client,
+        None,
+    )
+    .await;
+    ws.send(WsMessage::Ping(bytes::Bytes::from_static(b"voice"))).await.unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.unwrap().unwrap().unwrap();
+    server.abort();
+    assert_eq!(reply, WsMessage::Pong(bytes::Bytes::from_static(b"voice")));
+}
+
+fn audit_prefs_gemini_transcript_ids(events: impl IntoIterator<Item = Value>) -> Vec<String> {
+    use super::{
+        config::{VoiceConversationProvider, VoiceConversationProviderSettings},
+        live::{
+            contract::{LiveVoiceClientMessage, read_client_message},
+            protocol::{ProtocolAction, VoiceProviderProtocol},
+        },
+    };
+
+    let LiveVoiceClientMessage::Start { context } = read_client_message(sample_start().as_object().unwrap()).unwrap()
+    else {
+        unreachable!()
+    };
+    let settings = VoiceConversationProviderSettings {
+        provider: VoiceConversationProvider::GeminiLive,
+        api_key: "fixture-key".into(),
+        model: "fixture-model".into(),
+        voice: None,
+    };
+    let mut protocol = VoiceProviderProtocol::new(&settings, &context);
+    let mut actions = Vec::new();
+    protocol.opened(&mut actions);
+    protocol.receive(json!({"setupComplete": {}}).as_object().unwrap(), &mut actions);
+    for event in events {
+        protocol.receive(event.as_object().unwrap(), &mut actions);
+    }
+    actions
+        .iter()
+        .filter_map(|action| match action {
+            ProtocolAction::EmitClient(msg) if msg["type"] == "transcript" => msg["itemId"].as_str(),
+            _ => None,
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn audit_prefs_gemini_distinguishes_turns_without_activity_markers() {
+    let ids = audit_prefs_gemini_transcript_ids(["first", "second"].into_iter().flat_map(|text| {
+        [
+            json!({"serverContent": {"inputTranscription": {"text": text, "finished": true}}}),
+            json!({"serverContent": {"turnComplete": true}}),
+        ]
+    }));
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1], "the second question must not append to the first");
+}
+
+#[test]
+fn audit_prefs_gemini_unmarked_turns_after_timed_activity_keep_late_fragments_on_their_turn() {
+    let input = |part: Value| json!({"serverContent": {"inputTranscription": part}});
+    let ids = audit_prefs_gemini_transcript_ids([
+        json!({"voiceActivity": {"type": "ACTIVITY_START", "audioOffset": "1s"}}),
+        input(json!({"text": "first", "startOffset": "1.1s", "finished": true})),
+        json!({"serverContent": {"turnComplete": true}}),
+        input(json!({"text": "second"})),
+        input(json!({"text": " late", "startOffset": "1.2s", "finished": true})),
+        input(json!({"text": " question", "finished": true})),
+        json!({"serverContent": {"turnComplete": true}}),
+        input(json!({"text": "third", "finished": true})),
+    ]);
+    assert_eq!(ids.len(), 5);
+    assert_eq!(ids[0], ids[2], "late timestamped fragment belongs to the first turn");
+    assert_eq!(ids[1], ids[3], "late fragment must not split the second turn");
+    assert_ne!(ids[1], ids[4], "successive unmarked turns must be distinct");
+    assert_ne!(ids[0], ids[1]);
+    assert_ne!(ids[0], ids[4]);
+}
+
+#[tokio::test]
 async fn live_voice_gemini_handshake_turn_tool_and_secret_redaction() {
     let secret = "gemini-secret-sentinel-key-xyz";
     let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

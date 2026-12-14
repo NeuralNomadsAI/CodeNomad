@@ -52,6 +52,7 @@ struct NativeMock {
     include_lower: bool,
     include_ancestor: bool,
     stale_global: Option<Value>,
+    stale_project: Option<Value>,
     schema: Value,
     model_status: Status,
     model_reads: usize,
@@ -166,7 +167,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
             Some(p) if in_linked => p.linked.join("opencode.jsonc"),
             _ => g.project_file.clone(),
         };
-        if let Some(info) = parse_jsonc_file(&project_file) {
+        if let Some(info) = g.stale_project.clone().or_else(|| parse_jsonc_file(&project_file)) {
             entries.push(json!({ "type": "document", "path": project_file, "info": info }));
         }
         return Json(Value::Array(entries)).into_response();
@@ -264,6 +265,7 @@ impl Harness {
             include_lower: false,
             include_ancestor: false,
             stale_global: None,
+            stale_project: None,
             schema: both_capabilities(),
             model_status: Status::OK,
             model_reads: 0,
@@ -1267,6 +1269,98 @@ async fn image_settings_edits_jsonc_handles_overrides_masking_retarget_and_catal
     let fenced_read = h.client.get(&get_url).send().await.unwrap();
     assert_eq!(fenced_read.status(), Status::SERVICE_UNAVAILABLE);
     assert_eq!(h.mock.lock().unwrap().plugin_reads, 0);
+}
+
+#[tokio::test]
+async fn audit_prefs_images_rechecks_inheritance_before_global_write() {
+    let h = Harness::new(false).await;
+    fs::write(&h.global_file, "{}").unwrap();
+    h.mock.lock().unwrap().on_config = Some((
+        2,
+        Box::new(|mock| {
+            fs::write(&mock.lower_file, r#"{"experimental":{"subagent_depth":7}}"#).unwrap();
+            mock.include_lower = true;
+        }),
+    ));
+    let response = h
+        .client
+        .put(h.url("/image-settings"))
+        .json(&json!({"location":{"directory":h.project_str()},"generation":false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), Status::CONFLICT);
+    assert_eq!(fs::read_to_string(&h.global_file).unwrap(), "{}");
+}
+
+#[tokio::test]
+async fn audit_prefs_storage_read_only_project_preserves_global_default() {
+    let h = Harness::new(false).await;
+    fs::write(&h.global_file, "{}").unwrap();
+    fs::write(&h.project_file, r#"{"experimental":{"media_blob":false}}"#).unwrap();
+    let original = fs::metadata(&h.project_file).unwrap().permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&h.project_file, read_only).unwrap();
+    let response = h
+        .client
+        .put(h.url("/image-settings"))
+        .json(&json!({"location":{"directory":h.project_str()},"mediaStorage":true}))
+        .send()
+        .await
+        .unwrap();
+    fs::set_permissions(&h.project_file, original).unwrap();
+    assert!(!response.status().is_success());
+    assert_eq!(fs::read_to_string(&h.global_file).unwrap(), "{}");
+}
+
+#[tokio::test]
+async fn audit_prefs_storage_rejects_project_override_awaiting_reload() {
+    let h = Harness::new(false).await;
+    let project = r#"{"experimental":{"media_blob":false}}"#;
+    fs::write(&h.global_file, "{}").unwrap();
+    fs::write(&h.project_file, project).unwrap();
+    h.mock.lock().unwrap().stale_project = Some(json!({}));
+
+    let response = h
+        .client
+        .put(h.url("/image-settings"))
+        .json(&json!({"location":{"directory":h.project_str()},"mediaStorage":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), Status::CONFLICT);
+    assert_eq!(fs::read_to_string(&h.global_file).unwrap(), "{}");
+    assert_eq!(fs::read_to_string(&h.project_file).unwrap(), project);
+}
+
+#[tokio::test]
+async fn audit_prefs_storage_new_project_override_cannot_silently_defeat_save() {
+    let h = Harness::new(false).await;
+    fs::write(&h.global_file, "{}").unwrap();
+    fs::write(&h.project_file, "{}").unwrap();
+    h.mock.lock().unwrap().on_config = Some((
+        2,
+        Box::new(|mock| {
+            fs::write(&mock.project_file, r#"{"experimental":{"media_blob":false}}"#).unwrap();
+        }),
+    ));
+    let url = h.url("/image-settings");
+    let response = h
+        .client
+        .put(&url)
+        .json(&json!({"location":{"directory":h.project_str()},"mediaStorage":true}))
+        .send()
+        .await
+        .unwrap();
+    if response.status() == Status::CONFLICT {
+        assert_eq!(fs::read_to_string(&h.global_file).unwrap(), "{}");
+    } else {
+        assert_eq!(response.status(), Status::NO_CONTENT);
+        let snapshot: Value =
+            h.client.get(url).query(&[("directory", h.project_str())]).send().await.unwrap().json().await.unwrap();
+        assert_eq!(snapshot["mediaStorage"]["effective"], true);
+    }
 }
 
 #[tokio::test]

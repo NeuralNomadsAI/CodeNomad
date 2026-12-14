@@ -1,4 +1,9 @@
-use std::{collections::BTreeMap, io::Read, path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use serde_json::{Value, json};
 
@@ -13,7 +18,14 @@ pub(super) fn branch(kind: Kind, number: u64) -> String {
     format!("{}-{number}", if kind == Kind::Issue { "issue" } else { "pr" })
 }
 
-fn parse_link<'a>(repository: &str, name: &str, value: &'a str) -> Option<(Kind, u64, &'a str)> {
+struct Link<'a> {
+    kind: Kind,
+    number: u64,
+    start: &'a str,
+    reference: String,
+}
+
+fn parse_link<'a>(repository: &str, name: &str, value: &'a str) -> Option<Link<'a>> {
     let (source, item) = value.split_once('#')?;
     let (item, branch_point) = item.split_once('@')?;
     let (kind, number) = item.split_once('/')?;
@@ -24,8 +36,12 @@ fn parse_link<'a>(repository: &str, name: &str, value: &'a str) -> Option<(Kind,
         _ => return None,
     };
     let number = number.parse::<u64>().ok().filter(|n| (1..=MAX_NUMBER).contains(n))?;
-    (source == repository && claimed_name == name && name == branch(kind, number) && git::sha(start))
-        .then_some((kind, number, start))
+    (source == repository && claimed_name == name && name == branch(kind, number) && git::sha(start)).then(|| Link {
+        kind,
+        number,
+        start,
+        reference: format!("refs/heads/{name}"),
+    })
 }
 
 fn branch_conflict() -> Error {
@@ -36,8 +52,8 @@ fn kind_key(kind: Kind) -> &'static str {
     if kind == Kind::Issue { "issue" } else { "pullrequest" }
 }
 
-fn marker(target: &Target) -> String {
-    format!("codenomad: work item {}/{}", kind_key(target.kind), target.number)
+fn marker(kind: Kind, number: u64) -> String {
+    format!("codenomad: work item {}/{number}", kind_key(kind))
 }
 
 async fn repository(checkout: &Path, target: &Target) -> Result<Repository, Error> {
@@ -59,10 +75,17 @@ async fn hash(checkout: &Path, reference: &str) -> Result<String, Error> {
 }
 
 /// Git stores the previous object ID in the files-backend reflog, but omits it from `reflog show`.
-async fn starts_at_creation(checkout: &Path, reference: &str) -> Result<bool, Error> {
-    let paths =
-        git::run(checkout, &["rev-parse", "--path-format=absolute", "--git-common-dir"], 16 * 1024).await?.ok()?.text();
-    let root = dunce::canonicalize(paths.trim()).map_err(|_| branch_conflict())?;
+async fn starts_at_creation(checkout: &Path, common: &mut Option<PathBuf>, reference: &str) -> Result<bool, Error> {
+    let root = match common {
+        Some(root) => root,
+        None => {
+            let paths = git::run(checkout, &["rev-parse", "--path-format=absolute", "--git-common-dir"], 16 * 1024)
+                .await?
+                .ok()?
+                .text();
+            common.insert(dunce::canonicalize(paths.trim()).map_err(|_| branch_conflict())?)
+        }
+    };
     let file = root.join("logs").join(reference);
     tokio::task::spawn_blocking(move || {
         match dunce::canonicalize(&file) {
@@ -95,6 +118,64 @@ async fn starts_at_creation(checkout: &Path, reference: &str) -> Result<bool, Er
     .map_err(|_| branch_conflict())?
 }
 
+#[derive(Default)]
+struct Reflog<'a> {
+    oldest: &'a str,
+    moved: bool,
+}
+
+async fn verified_links<'a>(
+    checkout: &Path,
+    mut candidates: impl Iterator<Item = Link<'a>>,
+) -> Result<Vec<Link<'a>>, Error> {
+    let mut verified = Vec::new();
+    let mut common = None;
+    let mut remaining = OUTPUT_BYTES;
+    loop {
+        // Bound both the command line and total reflog output, counting only verified links toward the limit.
+        let batch: Vec<_> = candidates.by_ref().take(64).collect();
+        if batch.is_empty() {
+            return Ok(verified);
+        }
+        let mut args = vec!["reflog", "show", "--format=%gD%x00%gs"];
+        args.extend(batch.iter().map(|link| link.reference.as_str()));
+        args.push("--");
+        let output = git::run(checkout, &args, remaining).await?.ok()?;
+        remaining -= output.bytes.len();
+        let mut history = output.text();
+        history.make_ascii_lowercase();
+        let mut logs = BTreeMap::<_, Reflog>::new();
+        for line in history.lines() {
+            let (selector, message) = line.split_once('\0').ok_or_else(branch_conflict)?;
+            let (reference, _) = selector.split_once("@{").ok_or_else(branch_conflict)?;
+            let log = logs.entry(reference).or_default();
+            log.oldest = message;
+            log.moved |= message.starts_with("branch: copied ") || message.starts_with("branch: renamed ");
+        }
+        for link in batch {
+            let log = logs.remove(link.reference.as_str()).unwrap_or_default();
+            if log.moved || log.oldest.starts_with("branch: created ") {
+                continue;
+            }
+            if log.oldest != marker(link.kind, link.number) {
+                match starts_at_creation(checkout, &mut common, &link.reference).await {
+                    Ok(false) => {}
+                    Ok(true) | Err((axum::http::StatusCode::CONFLICT, _)) => continue,
+                    Err(error) => return Err(error),
+                }
+                let ancestry = ["merge-base", "--is-ancestor", link.start, &link.reference];
+                if git::run(checkout, &ancestry, 1024).await?.code != 0 {
+                    continue;
+                }
+            }
+            verified.push(link);
+            if verified.len() == LINKS_LIMIT {
+                return Ok(verified);
+            }
+        }
+    }
+}
+
 pub(super) async fn revision(checkout: &Path, target: &Target) -> Result<Option<String>, Error> {
     repository(checkout, target).await?;
     let name = target.branch();
@@ -111,26 +192,12 @@ pub(super) async fn revision(checkout: &Path, target: &Target) -> Result<Option<
     }
     let key = format!("branch.{name}.{KEY}");
     let stored = git::run(checkout, &["config", "--local", "--null", "--get-all", &key], 4096).await?.text();
-    let (kind, number, start) = stored
+    let link = stored
         .strip_suffix('\0')
         .filter(|value| !value.contains('\0'))
         .and_then(|value| parse_link(&target.repository, &name, value))
         .ok_or_else(branch_conflict)?;
-    if kind != target.kind || number != target.number {
-        return Err(branch_conflict());
-    }
-    let mut history =
-        git::run(checkout, &["reflog", "show", "--format=%gs", &reference, "--"], OUTPUT_BYTES).await?.ok()?.text();
-    history.make_ascii_lowercase();
-    let first = history.lines().last().unwrap_or("");
-    let ours = first == marker(target);
-    let renamed =
-        history.lines().any(|line| line.starts_with("branch: copied ") || line.starts_with("branch: renamed "));
-    if renamed || (!ours && (first.starts_with("branch: created ") || starts_at_creation(checkout, &reference).await?))
-    {
-        return Err(branch_conflict());
-    }
-    if !ours && git::run(checkout, &["merge-base", "--is-ancestor", start, &reference], 1024).await?.code != 0 {
+    if verified_links(checkout, std::iter::once(link)).await?.is_empty() {
         return Err(branch_conflict());
     }
     Ok(Some(hash(checkout, &reference).await?))
@@ -198,7 +265,8 @@ pub(super) async fn ensure<F: Future<Output = Result<(), Error>> + Send>(
     admit().await?;
     let name = target.branch();
     let reference = format!("refs/heads/{name}");
-    git::run(checkout, &["update-ref", "--create-reflog", "-m", &marker(target), &reference, &start, ""], 1024)
+    let message = marker(target.kind, target.number);
+    git::run(checkout, &["update-ref", "--create-reflog", "-m", &message, &reference, &start, ""], 1024)
         .await?
         .ok()
         .map_err(|_| branch_conflict())?;
@@ -239,18 +307,20 @@ pub(super) async fn list(checkout: &Path) -> Result<(String, Vec<Value>), Error>
         .ok()?
         .text();
     let mut branches = BTreeMap::new();
-    for (key, value) in config.split_terminator('\0').filter_map(|line| line.split_once('\n')) {
+    for line in config.split_terminator('\0') {
+        let (key, value) = line.split_once('\n').unwrap_or((line, ""));
         if let Some(name) = key.strip_prefix("branch.").and_then(|key| key.strip_suffix(&key_ending)) {
             branches.entry(name).and_modify(|stored| *stored = None).or_insert(Some(value));
         }
     }
-    let links = refs
-        .lines()
-        .filter_map(|name| {
-            let (kind, number, _) = parse_link(&identity, name, branches.get(name)?.as_ref()?)?;
-            Some(json!({"kind":kind,"number":number,"branch":name}))
-        })
-        .take(LINKS_LIMIT)
+    for other in refs.lines().filter(|name| name.bytes().any(|b| b.is_ascii_uppercase())) {
+        branches.remove(other.to_ascii_lowercase().as_str());
+    }
+    let candidates = refs.lines().filter_map(|name| parse_link(&identity, name, branches.get(name)?.as_ref()?));
+    let links = verified_links(checkout, candidates)
+        .await?
+        .into_iter()
+        .map(|link| json!({"kind":link.kind,"number":link.number,"branch":branch(link.kind, link.number)}))
         .collect();
     Ok((identity, links))
 }
@@ -260,7 +330,7 @@ fn links_are_bound_to_their_repository_item_and_original_branch_name() {
     let repo = "github.com/team/project";
     let start = "3a38b65dc006740892d27e9909f5a1a6609cf6da";
     let value = format!("{repo}#pullrequest/23@{start}/pr-23");
-    assert!(matches!(parse_link(repo, "pr-23", &value), Some((Kind::PullRequest, 23, _))));
+    assert!(matches!(parse_link(repo, "pr-23", &value), Some(Link { kind: Kind::PullRequest, number: 23, .. })));
     assert!(parse_link("github.com/team/fork", "pr-23", &value).is_none());
     assert!(parse_link(repo, "copied", &value).is_none());
     assert!(parse_link(repo, "issue-23", &value).is_none());

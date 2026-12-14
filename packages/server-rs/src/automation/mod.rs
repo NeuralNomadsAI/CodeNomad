@@ -1,10 +1,12 @@
 //! The loopback bridge the bundled OpenCode plugins call (`routes/automation-plugin.ts`): its
 //! registration, token, session ownership and the desktop host's browser and window requests.
-//! Memory and Missions modes are answered by their domains.
+//! Memory operations and Missions modes are answered by their domains.
 pub mod actions;
 pub(crate) mod browser;
 mod developer;
 pub mod diagnostics;
+#[cfg(test)]
+mod ownership_tests;
 mod registry;
 
 pub use developer::Pins;
@@ -117,7 +119,29 @@ pub(crate) async fn handle(State(app): State<Shared>, request: Request) -> Respo
         Err(refusal) => return refusal.into_response(),
     };
     match body["mode"].as_str().unwrap_or_default() {
-        mode @ ("memory-probe" | "memory-input" | "memory-context") => match body["sessionID"].as_str() {
+        mode @ ("memory-probe" | "quota-probe") => {
+            let Some(id) = body["sessionID"].as_str() else { return invalid() };
+            let memory = mode == "memory-probe";
+            let limit = if memory { 200 } else { 256 };
+            if !crate::opencode::valid_id(id) || id.len() > limit {
+                return invalid();
+            }
+            match probe_owner(&app, id).await {
+                Some(true) => result(json!({"available":true})),
+                Some(false) if memory => (
+                    Status::BAD_REQUEST,
+                    Json(json!({"code":"invalid","error":"Memory operation failed: invalid","owned":false})),
+                )
+                    .into_response(),
+                Some(false) => (
+                    Status::NOT_FOUND,
+                    Json(json!({"error":"Session is not owned by this CodeNomad instance","owned":false})),
+                )
+                    .into_response(),
+                None => (Status::SERVICE_UNAVAILABLE, Json(json!({"code":"unreadable"}))).into_response(),
+            }
+        }
+        mode @ ("memory-input" | "memory-context") => match body["sessionID"].as_str() {
             Some(session) => {
                 crate::memory::bridge(&app, mode, session, body.get("command").cloned()).await.into_response()
             }
@@ -127,9 +151,23 @@ pub(crate) async fn handle(State(app): State<Shared>, request: Request) -> Respo
     }
 }
 
+/// Only a verified absence can exclude this backend when another backend claims the session.
+async fn probe_owner(app: &Shared, id: &str) -> Option<bool> {
+    let endpoint = app.native.endpoint()?;
+    let revision = app.session_placement_snapshot();
+    let verdict = match crate::opencode::session_location_at(app, &endpoint, id).await {
+        Ok(Some(directory)) => owned(app, &directory, true).await?,
+        // session_location_at verifies the native SessionNotFoundError and its session ID.
+        Ok(None) | Err((Status::NOT_FOUND, _)) => false,
+        Err(_) => return None,
+    };
+    (app.native.current(&endpoint) && !app.session_placement_changed_since(revision, &[id.to_owned()]))
+        .then_some(verdict)
+}
+
 /// Modes of one OpenCode session owned by an open workspace.
 async fn session(app: Shared, body: Value) -> Response {
-    const MODES: [&str; 9] = [
+    const MODES: [&str; 8] = [
         "developer-probe",
         "developer-execute",
         "developer-restart",
@@ -137,7 +175,6 @@ async fn session(app: Shared, body: Value) -> Response {
         "browser-claim",
         "browser-probe",
         "browser-execute",
-        "quota-probe",
         "quota-retry",
     ];
     let mode = body["mode"].as_str().unwrap_or_default();
@@ -185,7 +222,11 @@ async fn session(app: Shared, body: Value) -> Response {
             Err(_) => return not_owner("Session not found"),
         }
     };
-    let ownership = owned(&app, &record["location"], false);
+    let location = &record["location"];
+    let Some(directory) = location["directory"].as_str().filter(|_| location.get("workspaceID").is_none()) else {
+        return not_owner("Session is not owned by this CodeNomad instance");
+    };
+    let ownership = owned(&app, directory, false);
     let ownership = if developer {
         crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.scope((), ownership).await
     } else {
@@ -194,9 +235,6 @@ async fn session(app: Shared, body: Value) -> Response {
     match ownership {
         Some(true) => {}
         Some(false) | None => return not_owner("Session is not owned by this CodeNomad instance"),
-    }
-    if mode == "quota-probe" {
-        return result(json!({ "available": true }));
     }
     if mode == "quota-retry" {
         return crate::provider_usage::quota_recovery::handle_retry(&app, id, &record, &body).await;
@@ -210,24 +248,38 @@ async fn session(app: Shared, body: Value) -> Response {
     developer::handle(&app.automation_pins, id, mode, &body, inspection).await
 }
 
-/// `ownsLocation` of any open workspace: linked worktrees and subfolders included, or the strict
-/// read of a preference probe, where an unreadable location answers `None` instead of "not owned".
-async fn owned(app: &Shared, location: &Value, strict: bool) -> Option<bool> {
-    let Some(directory) = location["directory"].as_str().filter(|_| location.get("workspaceID").is_none()) else {
-        return Some(false);
-    };
+async fn owned(app: &Shared, directory: &str, strict: bool) -> Option<bool> {
+    use crate::worktrees::ownership::resolve_checked;
+
     let workspaces = app.inner.lock().unwrap().workspaces.clone();
-    let mut unreadable = false;
-    for w in workspaces {
-        if !strict && crate::worktrees::ownership::resolve(app, &w, directory).await.is_some() {
+    if strict {
+        if !crate::files::paths::local_absolute(directory) {
+            return None;
+        }
+        // Match memory's exact-root fast path before consulting any checkout inventory.
+        let path = crate::bench::checked_fixture_path(std::path::Path::new(directory)).ok()?;
+        if let Ok(root) = dunce::canonicalize(path)
+            && crate::files::paths::under(&app.scope, &root)
+            && workspaces.iter().any(|w| w.path == root && app.workspace(&w.id.to_string()).is_ok())
+        {
             return Some(true);
         }
-        if strict {
-            match crate::worktrees::placement(app, &w, location).await {
-                Ok(_) => return Some(true),
-                Err(proven_foreign) => unreadable |= !proven_foreign,
+    }
+    let mut unreadable = false;
+    for w in &workspaces {
+        match resolve_checked(app, w, directory, strict).await {
+            Ok(Some(_)) if !strict || app.workspace(&w.id.to_string()).is_ok() => return Some(true),
+            // Operations can admit a missing subfolder via its parent. A strict miss alone
+            // cannot exclude that backend; the operation check can only veto a refusal.
+            Ok(None) if strict && !unreadable => {
+                unreadable = !matches!(resolve_checked(app, w, directory, false).await, Ok(None));
             }
+            Ok(None) => {}
+            Ok(Some(_)) | Err(()) => unreadable = true,
         }
+    }
+    if strict && !app.inner.lock().unwrap().workspaces.iter().map(|w| w.id).eq(workspaces.iter().map(|w| w.id)) {
+        return None;
     }
     (!unreadable).then_some(false)
 }

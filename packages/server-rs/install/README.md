@@ -6,6 +6,10 @@ The binary provisions the bundled plugins itself on every daemon connection (`CN
 
 Key: `cnrs-release keygen <dir>` writes `release.pub` and an unencrypted `release.key`, kept outside the repository. Signing: `cnrs-release sign <release> <release.key>` (run by `package.*`). Plugin payloads: `node install/build-plugins.mjs <dir>` copies them from the built plugins (`bun run --cwd packages/opencode-plugins build`).
 
+The installer keeps `CLI_CONFIG` in `codenomad-rs.env`, initializing it from the install environment or `host.data` when absent. Relative paths start in the state directory. Health checks use the pinned native OpenCode CLI's embedded Bun (`BUN_BE_BUN=1`, `Bun.YAML`) to read `server.serverId` from that profile, defaulting to `host.data` for files without `CLI_CONFIG`. For a service using a custom inherited profile, record it in `codenomad-rs.env` before running the checks.
+
+Rerun the installer after editing the service environment. It reapplies unconfirmed settings and records launch fingerprints only after a successful health check.
+
 ## Release serial and key rotation
 
 Every release carries `MANIFEST` (listed in `SHA256SUMS`, hence signed): `serial <n>` and optionally `next-key <key>`. The install keeps a trust state (`release-trust`: pinned key, highest accepted serial, accepted releases) in its configuration and a copy in its state (`<root>\config` and `<root>\state`; `~/.config/codenomad-rs` and `~/.local/state/codenomad-rs`). The copy with the higher serial wins; each is replaced atomically.
@@ -13,7 +17,7 @@ Every release carries `MANIFEST` (listed in `SHA256SUMS`, hence signed): `serial
 - A new release must be signed by the pinned key with a strictly higher serial; only the release that set the serial can be reinstalled as is. This holds after an uninstall without `-Purge`/`--purge`; a purge erases the trust state, and the next install pins a key again.
 - Serial and key advance as soon as the release is accepted (verified copy, before restart), even if it then fails its health check.
 - A release announcing `next-key` rotates the key: later releases must be signed by the announced key, and the old one is refused.
-- An update interrupted after the copy or after the state write completes when the same update is run again; any other release waits for it.
+- Rerun the same update after an interruption. Other releases wait for the pending trust commit. If `current` already points to the release, the updater checks health before retrying the restart. `prior` holds the older rollback target during the switch.
 - A copied or restored state is refused while a copied release has a higher serial.
 - Local rollback (`rollback.*`, automatic or manual) keeps the serial and only targets a release already accepted by this install and unchanged since, whatever key signed it. Going further back than `previous` requires publishing a higher serial.
 
@@ -77,6 +81,10 @@ pwsh -NoProfile -File install\windows\uninstall.ps1 -Root $Root     # -Purge als
 
 Direct pairing requires a private, non-loopback origin (here the Default Switch address).
 
+Rerunning `install.ps1` with a different daemon port, environment or OpenCode version restarts the supervisor and both processes. Backend-only configuration changes restart just the backend.
+
 `CNRS_HOME`, `CNRS_CONFIG`, `CNRS_STATE`, `CNRS_RUST_UNIT` and `CNRS_DAEMON_UNIT` install a second copy beside the default one (separate roots and units).
 
 Tool tests (signing, serials, rotation, resumption): `cargo test --release --locked --manifest-path install/tools/Cargo.toml`.
+
+From `packages/server-rs`, with the pinned Bun on `PATH`, run the simulated service checks with `pwsh -NoProfile -File install/tests/regression_install.ps1` and `bash install/tests/regression_install.sh`. Run `bun test ./install/tests/regression_install.test.mjs` separately for release numbering.

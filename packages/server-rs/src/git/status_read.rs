@@ -1,5 +1,11 @@
 //! Working-tree status and one file's diff (staged or not).
-use super::{TWO_MIB, bad, repo, run, run_prefix};
+mod batch;
+
+use super::{
+    TWO_MIB, bad,
+    preview::{RawChange, Side, read_object, sides},
+    repo, run, run_prefix,
+};
 use crate::{Error, Shared, files};
 use axum::{
     Json,
@@ -29,6 +35,8 @@ struct Entry {
     staged_deletions: u64,
     unstaged_additions: u64,
     unstaged_deletions: u64,
+    #[serde(skip)]
+    unstaged_regular: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     unstaged_whitespace_only: Option<bool>,
 }
@@ -92,7 +100,7 @@ struct RawScan {
     name_status_bytes: usize,
 }
 enum RawOrStat<'a> {
-    Raw { code: &'a str, path: &'a str, old: Option<&'a str> },
+    Raw(RawChange<'a>),
     Stat { path: &'a str, old: Option<&'a str>, counts: Counts },
 }
 fn parse_raw_and_stats<'a>(text: &'a str, mut on_item: impl FnMut(RawOrStat<'a>)) -> RawScan {
@@ -104,24 +112,13 @@ fn parse_raw_and_stats<'a>(text: &'a str, mut on_item: impl FnMut(RawOrStat<'a>)
             continue;
         }
         if !in_numstat && head.starts_with(':') {
-            let Some(code) = head.rsplit(' ').next().filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let Some(first) = fields.next() else {
+            let Some(change) = RawChange::parse(head, &mut fields) else {
                 break;
             };
-            let (path, old) = if code.starts_with(['R', 'C']) {
-                let Some(second) = fields.next() else {
-                    break;
-                };
-                name_status_bytes =
-                    name_status_bytes.saturating_add(code.len() + 1 + first.len() + 1 + second.len() + 1);
-                (second, Some(first))
-            } else {
-                name_status_bytes = name_status_bytes.saturating_add(code.len() + 1 + first.len() + 1);
-                (first, None)
-            };
-            on_item(RawOrStat::Raw { code, path, old });
+            name_status_bytes = name_status_bytes.saturating_add(
+                change.status.len() + change.path.len() + 2 + change.old_path.map_or(0, |p| p.len() + 1),
+            );
+            on_item(RawOrStat::Raw(change));
         } else {
             in_numstat = true;
             let mut row = head.splitn(3, '\t');
@@ -150,23 +147,22 @@ fn scan_raw_section(text: &str) -> RawScan {
 }
 fn apply_raw_record(
     map: &mut BTreeMap<String, Entry>,
-    code: &str,
-    p: &str,
-    old: Option<&str>,
+    change: RawChange<'_>,
     staged: bool,
     max_entries: usize,
     truncated: &mut bool,
 ) {
-    let Some(kind) = status_kind(code) else {
+    let Some(kind) = status_kind(change.status) else {
         return;
     };
-    if let Some(row) = entry(map, p, max_entries, truncated) {
+    if let Some(row) = entry(map, change.path, max_entries, truncated) {
         if staged {
             row.staged_status = Some(kind);
         } else {
             row.unstaged_status = Some(kind);
+            row.unstaged_regular = change.old_mode.starts_with("100") && change.new_mode.starts_with("100");
         }
-        if let Some(old) = old {
+        if let Some(old) = change.old_path {
             row.original_path = files::git_relative(old).ok();
         }
     }
@@ -200,8 +196,8 @@ fn add_stats(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_en
 }
 fn add_raw_only(map: &mut BTreeMap<String, Entry>, text: &str, staged: bool, max_entries: usize, truncated: &mut bool) {
     parse_raw_and_stats(text, |item| {
-        if let RawOrStat::Raw { code, path, old } = item {
-            apply_raw_record(map, code, path, old, staged, max_entries, truncated);
+        if let RawOrStat::Raw(change) = item {
+            apply_raw_record(map, change, staged, max_entries, truncated);
         }
     });
 }
@@ -213,7 +209,7 @@ fn add_raw_and_stats(
     truncated: &mut bool,
 ) {
     parse_raw_and_stats(text, |item| match item {
-        RawOrStat::Raw { code, path, old } => apply_raw_record(map, code, path, old, staged, max_entries, truncated),
+        RawOrStat::Raw(change) => apply_raw_record(map, change, staged, max_entries, truncated),
         RawOrStat::Stat { path, old, counts } => {
             apply_stat_record(map, path, old, counts, staged, max_entries, truncated);
         }
@@ -305,9 +301,6 @@ fn diff_args<'a>(filter_flags: &'a [String], flags: &[&'a str], tail: &[&'a str]
         .chain(tail.iter().copied())
         .collect()
 }
-async fn metadata(dir: &Path, args: &[&str]) -> Result<String, Error> {
-    Ok(run(dir, args, TWO_MIB).await?.ok()?.text())
-}
 async fn status_metadata(dir: &Path, args: &[&str], max_bytes: usize) -> Result<PrefixText, Error> {
     let out = run_prefix(dir, args, max_bytes).await?;
     if !out.truncated && out.code != 0 {
@@ -337,7 +330,8 @@ fn assemble_status(
     {
         let listed: HashSet<_> = numstats(&w.text).map(|x| x.0).collect();
         for e in map.values_mut() {
-            if e.unstaged_status == Some("modified")
+            if e.unstaged_regular
+                && e.unstaged_status == Some("modified")
                 && e.staged_status != Some("unmerged")
                 && e.unstaged_additions + e.unstaged_deletions > 0
             {
@@ -650,20 +644,9 @@ pub fn mime(p: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-async fn blob(dir: &Path, revision: &str, sub: &str, max: usize) -> Result<Option<Vec<u8>>, Error> {
-    let args = if sub == "cat-file" { vec![sub, "-p", revision] } else { vec![sub, revision] };
-    let result = run(dir, &args, max).await?;
-    if result.code == 0 { Ok(Some(result.bytes)) } else { Ok(None) }
-}
-async fn git_link(dir: &Path, path: &str, head: bool) -> Result<bool, Error> {
-    let args =
-        if head { vec!["ls-tree", "-z", "HEAD", "--", path] } else { vec!["ls-files", "--stage", "-z", "--", path] };
-    let output = run(dir, &args, TWO_MIB).await?;
-    Ok(output.code == 0
-        && output.bytes.split(|byte| *byte == 0).any(|record| {
-            let mut fields = record.splitn(2, |byte| *byte == b'\t');
-            fields.next().is_some_and(|meta| meta.starts_with(b"120000 ")) && fields.next() == Some(path.as_bytes())
-        }))
+async fn blob(dir: &Path, revision: &str, max: usize) -> Result<Option<Side>, Error> {
+    let result = run(dir, &["cat-file", "blob", revision], max).await?;
+    Ok((result.code == 0).then_some(Side { bytes: result.bytes, special: false }))
 }
 async fn working_tree_side(dir: PathBuf, path: String, max: usize) -> Result<Option<Vec<u8>>, Error> {
     tokio::task::spawn_blocking(move || {
@@ -713,104 +696,89 @@ pub async fn diff(
     })
     .await
     .map_err(|_| bad("Selected path is unavailable"))??;
+    let filter_flags = super::config_guard::filter_disables(&w.path).await?;
+    let mut args = diff_args(
+        &filter_flags,
+        &["--raw", "--no-abbrev", "--numstat", "-z", "--relative", "--find-renames", "--find-copies"],
+        &[],
+    );
+    if stage {
+        args.push("--cached");
+    }
+    args.extend(["--", &p]);
+    if let Some(old) = &old
+        && old != &p
+    {
+        args.push(old);
+    }
+    // Both pathspecs are needed for rename detection. A copy's source can also
+    // have a separate change, so match the destination in both sections.
+    let (metadata, batch) = batch::metadata(&w.path, &args, old.is_none() && !working_link).await?;
+    let mut change = None;
+    let mut binary = None;
+    parse_raw_and_stats(&metadata, |item| match item {
+        RawOrStat::Raw(raw) if raw.path == p && raw.status != "U" => change = Some(raw),
+        RawOrStat::Stat { path, counts, .. } if path == p => binary = Some(counts.2),
+        _ => {}
+    });
+    // Drop an unused reader before any further command can queue for a Git slot.
+    let batch = batch.filter(|_| binary.is_some() && change.as_ref().is_some_and(batch::regular));
+    if binary.is_none() && !stage && !working_link {
+        let target_path = crate::files::links::target(&w.path, &p);
+        let is_file = tokio::task::spawn_blocking(move || target_path.is_file()).await.unwrap_or(false);
+        if is_file {
+            binary = Some(new_file(&w.path, &filter_flags, &p).await?.2);
+        }
+    }
     let mut output = json!({"path":p,"originalPath":old,"scope":q.scope,"before":"","after":"","isBinary":false});
     let image = mime(&p);
-    let current = format!(":./{p}");
-
-    if image.is_none() && !working_link {
-        let filter_flags = super::config_guard::filter_disables(&w.path).await?;
-        let mut args = diff_args(&filter_flags, &["--numstat", "--find-renames", "--find-copies"], &[]);
-        if stage {
-            args.push("--cached");
-        }
-        args.extend(["--", &p]);
-        if let Some(old) = &old
-            && old != &p
-        {
-            args.push(old);
-        }
-        let (before, after) = if stage {
-            let head_rev = format!("HEAD:./{}", old.as_deref().unwrap_or(&p));
-            let (meta_res, before_res, after_res) = tokio::join!(
-                metadata(&w.path, &args),
-                blob(&w.path, &head_rev, "show", TWO_MIB),
-                blob(&w.path, &current, "cat-file", TWO_MIB),
-            );
-            let binary = simple(&meta_res?);
-            if binary.is_some_and(|v| v.2) {
-                output["isBinary"] = json!(true);
-                return Ok(Json(output));
-            }
-            (before_res?, after_res?)
-        } else {
-            let (meta_res, before_res, after_res) = tokio::join!(
-                metadata(&w.path, &args),
-                blob(&w.path, &current, "cat-file", TWO_MIB),
-                working_tree_side(w.path.clone(), p.clone(), TWO_MIB),
-            );
-            let mut binary = simple(&meta_res?);
-            if binary.is_none() {
-                let target_path = crate::files::links::target(&w.path, &p);
-                let is_file = tokio::task::spawn_blocking(move || target_path.is_file()).await.unwrap_or(false);
-                if is_file {
-                    binary = Some(new_file(&w.path, &filter_flags, &p).await?);
-                }
-            }
-            if binary.is_some_and(|v| v.2) {
-                output["isBinary"] = json!(true);
-                return Ok(Json(output));
-            }
-            let mut before = before_res?;
-            if before.is_none()
-                && let Some(old) = &old
-            {
-                before = blob(&w.path, &format!(":./{old}"), "cat-file", TWO_MIB).await?;
-            }
-            (before, after_res?)
-        };
-        let output = tokio::task::spawn_blocking(move || {
-            super::sides(&mut output, None, before, after);
-            output
-        })
-        .await
-        .map_err(|_| bad("Selected path is unavailable"))?;
+    let regular_bound = if image.is_some() { files::MAX } else { TWO_MIB };
+    if !working_link && image.is_none() && binary == Some(true) {
+        output["isBinary"] = json!(true);
         app.workspace(&id)?;
         return Ok(Json(output));
     }
-
-    let regular_bound = if image.is_some() { files::MAX } else { TWO_MIB };
-    let (before_link, after_link) = if stage && image.is_some() {
-        (git_link(&w.path, old.as_deref().unwrap_or(&p), true).await?, git_link(&w.path, &p, false).await?)
+    let (before, after) = if stage {
+        if let Some(raw) = &change {
+            if let Some(batch) = batch {
+                batch.read(raw, true, regular_bound).await?
+            } else {
+                raw.pair(&w.path, image.is_some()).await?
+            }
+        } else {
+            let head = format!("HEAD:./{p}");
+            let index = format!(":./{p}");
+            tokio::try_join!(blob(&w.path, &head, regular_bound), blob(&w.path, &index, regular_bound))?
+        }
     } else {
-        let before = git_link(&w.path, &p, false).await?
-            || if let Some(old) = &old { git_link(&w.path, old, false).await? } else { false };
-        (before, working_link)
-    };
-    let linked = before_link || after_link;
-    let image = image.filter(|_| !linked);
-    let before_bound = if before_link { TWO_MIB } else { regular_bound };
-    let after_bound = if after_link { TWO_MIB } else { regular_bound };
-    let mut before = if stage {
-        blob(&w.path, &format!("HEAD:./{}", old.as_deref().unwrap_or(&p)), "show", before_bound).await?
-    } else {
-        blob(&w.path, &current, "cat-file", before_bound).await?
-    };
-    if !stage
-        && before.is_none()
-        && let Some(old) = &old
-    {
-        before = blob(&w.path, &format!(":./{old}"), "cat-file", before_bound).await?;
-    }
-    let after = if stage {
-        blob(&w.path, &current, "cat-file", after_bound).await?
-    } else {
-        working_tree_side(w.path.clone(), p.clone(), after_bound).await?
+        let before = async {
+            if let Some(raw) = &change {
+                if let Some(batch) = batch {
+                    Ok(batch.read(raw, false, regular_bound).await?.0)
+                } else {
+                    raw.before(&w.path, image.is_some()).await
+                }
+            } else {
+                blob(&w.path, &format!(":./{p}"), regular_bound).await
+            }
+        };
+        let mode = change.as_ref().map(|raw| raw.new_mode);
+        let after = async {
+            if mode == Some("160000") {
+                // Unstaged raw diffs report zero for the new OID. Pin discovery to
+                // this submodule so a missing .git cannot resolve the parent's HEAD.
+                let args = ["--git-dir=.git", "rev-parse", "--verify", "HEAD"];
+                let head = run(&w.path.join(&p), &args, 1024).await?.ok()?.text();
+                return read_object(&w.path, "160000", head.trim(), false).await.map(Some);
+            }
+            let special = working_link || mode == Some("120000");
+            let max = if special { TWO_MIB } else { regular_bound };
+            Ok(working_tree_side(w.path.clone(), p.clone(), max).await?.map(|bytes| Side { bytes, special }))
+        };
+        tokio::try_join!(before, after)?
     };
     let output = tokio::task::spawn_blocking(move || {
-        let is_text = |bytes: &[u8]| !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok();
-        let before = before.filter(|bytes| !linked || before_link || is_text(bytes));
-        let after = after.filter(|bytes| !linked || after_link || is_text(bytes));
-        super::sides(&mut output, image, before, after);
+        sides(&mut output, image, before, after);
         output
     })
     .await
@@ -953,7 +921,7 @@ mod tests {
         let mut parsed_raw = Vec::new();
         let mut parsed_stats = Vec::new();
         let scan = parse_raw_and_stats(special, |item| match item {
-            RawOrStat::Raw { code, path, old } => parsed_raw.push((code, path, old)),
+            RawOrStat::Raw(change) => parsed_raw.push((change.status, change.path, change.old_path)),
             RawOrStat::Stat { path, old, counts } => parsed_stats.push((path, old, counts)),
         });
         assert!(scan.reached_numstat);

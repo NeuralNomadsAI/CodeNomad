@@ -434,6 +434,8 @@ pub async fn panel(
 
 #[cfg(test)]
 mod tests {
+    mod provision_recovery;
+
     use super::*;
     use crate::{auth, files::watch::Watches, opencode, settings};
     use std::{fs, io::Write, sync::Arc, time::Duration};

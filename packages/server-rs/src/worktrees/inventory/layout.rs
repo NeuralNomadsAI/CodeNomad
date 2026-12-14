@@ -179,6 +179,10 @@ fn is_local_git_target(text: &str) -> bool {
 }
 
 impl Physical {
+    pub(super) fn checkout_identity(&self) -> [(&Path, &str); 3] {
+        [(&self.root, &self.root_id), (&self.admin, &self.admin_id), (&self.common, &self.common_id)]
+    }
+
     pub(super) fn live_common(&self) -> bool {
         dunce::canonicalize(&self.common).ok().as_deref() == Some(self.common.as_path())
             && files::directory_identity(&self.common).ok().as_ref() == Some(&self.common_id)

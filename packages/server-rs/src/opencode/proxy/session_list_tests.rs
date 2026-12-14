@@ -822,6 +822,34 @@ async fn non_root_session_list_requests_probe_host_git_once_per_request() {
 }
 
 #[tokio::test]
+async fn host_git_cache_keeps_newer_checkout_proof_for_waiters_and_future_reads() {
+    use super::HostGitLookup::{Hit, InFlight};
+
+    let cache = Arc::new(super::HostGitCache::new(super::HOST_GIT_CACHE_TTL));
+    let (release, held) = tokio::sync::oneshot::channel();
+    let InFlight(first) = cache.get_or_start(move || async move {
+        held.await.unwrap();
+        Ok(false)
+    }) else {
+        panic!("cold cache must start a probe");
+    };
+    let InFlight(second) = cache.get_or_start(|| async { unreachable!("must share the probe") }) else {
+        panic!("second reader must join the probe");
+    };
+
+    let generation = cache.generation();
+    cache.record_available_if_current(generation);
+    release.send(()).unwrap();
+    assert_eq!(first.await, Some(Ok(true)));
+    assert_eq!(second.await, Some(Ok(true)));
+    assert!(matches!(cache.get_or_start(|| async { unreachable!() }), Hit(true)));
+
+    cache.invalidate();
+    cache.record_available_if_current(generation);
+    assert_eq!(cache.cached(), None, "invalidation must fence earlier checkout proofs");
+}
+
+#[tokio::test]
 async fn host_git_cache_reuses_probe_coalesces_concurrent_callers_and_invalidates() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 

@@ -204,12 +204,45 @@ impl TemporaryFolderRegistry {
     }
 
     pub fn list(&self) -> Vec<String> {
-        self.state.lock().unwrap().list()
+        let mut folders = self.state.lock().unwrap().list();
+        folders.retain(|folder| self.has(Path::new(folder)));
+        folders
     }
 
     pub fn has(&self, folder: &Path) -> bool {
         let raw = folder.to_string_lossy();
-        self.lookup(&raw).is_some()
+        let Some(name) = self.child_name(&raw) else { return false };
+        let Some(identity) = self.identity_of(&raw) else { return false };
+        matches!(self.verified_child(&name, Some(identity)), Ok(Some(_)))
+    }
+
+    /// Verify the live path and identity through the pinned root. A missing child is already gone.
+    pub(super) fn verified_child(
+        &self,
+        name: &OsStr,
+        expected: Option<fs_ops::DirIdentity>,
+    ) -> Result<Option<(Dir, fs_ops::DirIdentity)>, Error> {
+        self.verify_root()?;
+        let changed = || error(Status::CONFLICT, "Temporary workspace folder identity changed");
+        let child = match fs_ops::open_dir_nofollow(&self.root_dir, name) {
+            Ok(child) => child,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) if fs_ops::is_not_physical_dir(&err) => return Err(changed()),
+            Err(err) => {
+                return Err(error(
+                    Status::INTERNAL_SERVER_ERROR,
+                    &format!("Failed to inspect temporary folder: {err}"),
+                ));
+            }
+        };
+        fs_ops::verify_open_root_handle(&child, &self.root.join(name), &self.scope).map_err(|_| changed())?;
+        fs_ops::ensure_same_mount(&self.root_dir, &child).map_err(|_| changed())?;
+        let actual = fs_ops::dir_identity(&child)
+            .map_err(|e| error(Status::INTERNAL_SERVER_ERROR, &format!("Failed to stat temporary folder: {e}")))?;
+        if expected.is_some_and(|id| id != actual) {
+            return Err(changed());
+        }
+        Ok(Some((child, actual)))
     }
 
     pub fn lookup(&self, folder: &str) -> Option<String> {
@@ -249,12 +282,8 @@ impl TemporaryFolderRegistry {
         write_identities(&self.file_dir, &self.identities_file_name, &next_identities)
             .map_err(|e| error(Status::INTERNAL_SERVER_ERROR, &e))?;
         write_entries(&self.file_dir, &self.file_name, &next).map_err(|e| error(Status::INTERNAL_SERVER_ERROR, &e))?;
-        let folders = {
-            let mut st = self.state.lock().unwrap();
-            st.insert(key, folder, Some(identity));
-            st.list()
-        };
-        emit_changed(app, folders);
+        self.state.lock().unwrap().insert(key, folder, Some(identity));
+        emit_changed(app, self.list());
         Ok(())
     }
 
@@ -289,7 +318,7 @@ impl TemporaryFolderRegistry {
             let _ = write_identities(&self.file_dir, &self.identities_file_name, &next_identities);
         }
         after_commit();
-        emit_changed(app, next);
+        emit_changed(app, self.list());
         Ok(())
     }
 }

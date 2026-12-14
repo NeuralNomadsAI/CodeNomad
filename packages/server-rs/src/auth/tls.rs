@@ -367,15 +367,9 @@ impl Listener {
                 continue;
             };
             tasks.spawn(async move {
-                struct CancelOnDrop(CancellationToken);
-                impl Drop for CancelOnDrop {
-                    fn drop(&mut self) {
-                        self.0.cancel();
-                    }
-                }
                 let _ticket = ticket;
                 let lifetime = channel.socket.clone();
-                let _lifetime_guard = CancelOnDrop(lifetime.clone());
+                let _lifetime_guard = lifetime.clone().drop_guard();
                 let io = tokio::select! {
                     _ = lifetime.cancelled() => return,
                     _ = stop.cancelled() => return,
@@ -386,7 +380,11 @@ impl Listener {
                 };
                 let cancel = crate::shared::WriteCancel::new();
                 let io = crate::shared::WriteStallIo::new(io, Duration::from_secs(30), cancel.clone());
-                let service = router.layer(axum::Extension(channel)).layer(axum::Extension(aliases));
+                let voice = crate::speech::live::VoiceUpgrade::default();
+                let service = router
+                    .layer(axum::Extension(channel))
+                    .layer(axum::Extension(aliases))
+                    .layer(axum::Extension(voice.clone()));
                 let connection = http1::Builder::new()
                     .timer(TokioTimer::new())
                     // Also bounds the wait for a request's first byte, after the
@@ -397,7 +395,15 @@ impl Listener {
                 tokio::pin!(connection);
                 tokio::select! {
                     _ = lifetime.cancelled() => {}
-                    _ = &mut connection => {}
+                    result = &mut connection => {
+                        if result.is_ok() && let Some(finished) = voice.finished.get() {
+                            tokio::select! {
+                                _ = finished.cancelled() => {}
+                                _ = lifetime.cancelled() => {}
+                                _ = stop.cancelled() => {}
+                            }
+                        }
+                    }
                     _ = stop.cancelled() => {
                         connection.as_mut().graceful_shutdown();
                         tokio::select! {

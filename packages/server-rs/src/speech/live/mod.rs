@@ -61,6 +61,12 @@ const MAX_SESSIONS: usize = 4;
 const MAX_QUEUE_BYTES: usize = 2 * LIVE_VOICE_PROVIDER_BYTES;
 const WRITER_CHANNEL_CAPACITY: usize = 256;
 
+/// A direct HTTPS connection remains owned by its listener through the WebSocket handoff.
+#[derive(Clone, Default)]
+pub(crate) struct VoiceUpgrade {
+    pub(crate) finished: Arc<std::sync::OnceLock<CancellationToken>>,
+}
+
 #[cfg(test)]
 #[derive(Clone)]
 pub(crate) struct TestOverrides {
@@ -283,8 +289,13 @@ pub(super) async fn upgrade(
     };
 
     let on_upgrade = hyper::upgrade::on(&mut request);
+    let finished = request
+        .extensions()
+        .get::<VoiceUpgrade>()
+        .map(|upgrade| upgrade.finished.get_or_init(CancellationToken::new).clone().drop_guard());
     let gateway_app = app.clone();
     tokio::spawn(async move {
+        let _finished = finished;
         let Ok(upgraded) = on_upgrade.await else {
             return;
         };

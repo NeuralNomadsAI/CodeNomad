@@ -1,6 +1,8 @@
 //! Commit history and one commit's changed files with their contents.
 use super::{
-    TWO_MIB, bad, path_text, repo_target, run, run_prefix, run_with_stdin, sha,
+    TWO_MIB, bad, path_text,
+    preview::{RawChange, Side, read_object, sides},
+    repo_target, run, run_prefix, run_with_stdin, sha,
     status_read::{changes, mime},
 };
 use crate::{Error, Shared, files, worktrees::linked::Tree};
@@ -187,65 +189,22 @@ pub async fn history(
     app.workspace(&id)?;
     Ok(Json(json!({"head":head,"branch":branch,"commits":commits,"hasMore":more})))
 }
-struct RawChange<'a> {
-    old_mode: &'a str,
-    new_mode: &'a str,
-    old_oid: &'a str,
-    new_oid: &'a str,
-    status: &'a str,
-    path: &'a str,
-    old_path: Option<&'a str>,
-}
 fn raw_changes(text: &str) -> impl Iterator<Item = RawChange<'_>> {
     let mut fields = text.split_terminator('\0');
-    std::iter::from_fn(move || {
-        loop {
-            let meta = fields.next()?;
-            let Some(rest) = meta.strip_prefix(':') else {
-                continue;
-            };
-            let mut parts = rest.split(' ');
-            let (Some(old_mode), Some(new_mode), Some(old_oid), Some(new_oid), Some(status)) =
-                (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
-            else {
-                continue;
-            };
-            let first = fields.next()?;
-            let (path, old_path) =
-                if status.starts_with(['R', 'C']) { (fields.next()?, Some(first)) } else { (first, None) };
-            return Some(RawChange { old_mode, new_mode, old_oid, new_oid, status, path, old_path });
-        }
-    })
+    std::iter::from_fn(move || RawChange::parse(fields.next()?, &mut fields))
 }
-async fn read_object(dir: &Path, mode: &str, oid: &str, binary: bool) -> Result<Vec<u8>, Error> {
-    if !sha(oid) {
-        return Err(bad("Commit file is unavailable"));
-    }
-    if mode == "160000" {
-        return Ok(format!("Subproject commit {oid}\n").into_bytes());
-    }
-    if !matches!(mode, "100644" | "100755" | "120000") {
-        return Err(bad("Commit file is unavailable"));
-    }
-    Ok(run(dir, &["cat-file", "blob", oid], if binary { files::MAX } else { TWO_MIB }).await?.ok()?.bytes)
-}
-async fn file(dir: &Path, revision: &str, p: &str, binary: bool) -> Result<Vec<u8>, Error> {
+async fn file(dir: &Path, revision: &str, p: &str, image: bool) -> Result<Side, Error> {
     let out = git_paths(dir, &["ls-tree", "--full-tree", "-z", revision, "--", p]).await?;
     let (meta, path) = out.trim_end_matches('\0').split_once('\t').ok_or_else(|| bad("Commit file is unavailable"))?;
     let mut fields = meta.split(' ');
     let mode = fields.next().unwrap_or_default();
     let kind = fields.next().unwrap_or_default();
-    let object = fields.next().filter(|p| sha(p)).ok_or_else(|| bad("Commit file is unavailable"))?;
-    if path != p {
+    let object = fields.next().ok_or_else(|| bad("Commit file is unavailable"))?;
+    let expected_kind = if mode == "160000" { "commit" } else { "blob" };
+    if path != p || kind != expected_kind {
         return Err(bad("Commit file is unavailable"));
     }
-    if mode == "160000" && kind == "commit" {
-        return Ok(format!("Subproject commit {object}\n").into_bytes());
-    }
-    if kind != "blob" {
-        return Err(bad("Commit file is unavailable"));
-    }
-    Ok(run(dir, &["cat-file", "blob", object], if binary { files::MAX } else { TWO_MIB }).await?.ok()?.bytes)
+    read_object(dir, mode, object, image).await
 }
 fn diff_tree_args<'a>(format_flags: &[&'a str], parent: Option<&'a str>, commit: &'a str) -> Vec<&'a str> {
     let mut args = vec!["diff-tree", "--root", "--no-commit-id", "-r", "-M"];
@@ -307,32 +266,7 @@ pub(super) async fn commit_details_with_cap(
             if let Some(old) = entry.old_path {
                 files::git_relative(old)?;
             }
-            let need_before = parent.is_some() && entry.status != "A" && entry.old_mode != "000000";
-            let need_after = entry.status != "D" && entry.new_mode != "000000";
-            if need_before && need_after && entry.old_mode == entry.new_mode && entry.old_oid == entry.new_oid {
-                let bytes = read_object(&w.path, entry.new_mode, entry.new_oid, binary).await?;
-                (Some(bytes.clone()), Some(bytes))
-            } else {
-                let before_fut = async {
-                    if need_before {
-                        Ok::<Option<Vec<u8>>, Error>(Some(
-                            read_object(&w.path, entry.old_mode, entry.old_oid, binary).await?,
-                        ))
-                    } else {
-                        Ok(None)
-                    }
-                };
-                let after_fut = async {
-                    if need_after {
-                        Ok::<Option<Vec<u8>>, Error>(Some(
-                            read_object(&w.path, entry.new_mode, entry.new_oid, binary).await?,
-                        ))
-                    } else {
-                        Ok(None)
-                    }
-                };
-                tokio::try_join!(before_fut, after_fut)?
-            }
+            entry.pair(&w.path, binary).await?
         } else {
             // Very large commits where `--raw --full-index` exceeds `raw_diff_cap` fall back to
             // compact `--name-status -z` + concurrent `ls-tree`/`cat-file` reads so file diffs
@@ -347,22 +281,18 @@ pub(super) async fn commit_details_with_cap(
             }
             let before_fut = async {
                 if let Some(parent) = parent.filter(|_| kind != "A") {
-                    Ok::<Option<Vec<u8>>, Error>(Some(file(&w.path, parent, old.unwrap_or(&p), binary).await?))
+                    Ok::<_, Error>(Some(file(&w.path, parent, old.unwrap_or(&p), binary).await?))
                 } else {
                     Ok(None)
                 }
             };
             let after_fut = async {
-                if kind != "D" {
-                    Ok::<Option<Vec<u8>>, Error>(Some(file(&w.path, &commit, &p, binary).await?))
-                } else {
-                    Ok(None)
-                }
+                if kind != "D" { Ok::<_, Error>(Some(file(&w.path, &commit, &p, binary).await?)) } else { Ok(None) }
             };
             tokio::try_join!(before_fut, after_fut)?
         };
         let mut out = json!({"path":p,"before":"","after":"","isBinary":false});
-        super::sides(&mut out, image, before, after);
+        sides(&mut out, image, before, after);
         out
     } else {
         let ns_args = diff_tree_args(&["--name-status"], parent, &commit);

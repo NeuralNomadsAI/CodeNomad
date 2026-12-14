@@ -16,6 +16,8 @@ pub struct OwnerLease {
     file: PathBuf,
     pid: u32,
     is_alive: AliveCheck,
+    #[cfg(test)]
+    pub(super) release_gate: Option<(Arc<tokio::sync::Notify>, tokio_util::sync::CancellationToken)>,
 }
 
 impl OwnerLease {
@@ -24,7 +26,13 @@ impl OwnerLease {
     }
 
     pub fn with_hooks(file: PathBuf, pid: u32, is_alive: AliveCheck) -> Self {
-        Self { file, pid, is_alive }
+        Self {
+            file,
+            pid,
+            is_alive,
+            #[cfg(test)]
+            release_gate: None,
+        }
     }
 
     /// Takes the lease unless another live backend holds it; stale or corrupt leases are replaced.
@@ -85,6 +93,11 @@ impl OwnerLease {
     /// Non-blocking async wrapper around `release` that keeps `guard` held inside the blocking
     /// task until the OS lock release completes.
     pub async fn release_guarded(&self, guard: tokio::sync::OwnedMutexGuard<()>) {
+        #[cfg(test)]
+        if let Some((entered, resume)) = &self.release_gate {
+            entered.notify_one();
+            resume.cancelled().await;
+        }
         let lease = self.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let _guard = guard;

@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 const MAX: u64 = 4 * 1024 * 1024;
+const TOO_LARGE: DocError = DocError::Invalid("OpenCode configuration file is too large");
 type R<T> = Result<T, DocError>;
 
 fn checked(path: &str) -> R<std::borrow::Cow<'_, Path>> {
@@ -102,7 +103,7 @@ fn read_bounded(path: &str) -> Result<(Vec<u8>, u32), ReadError> {
     if !meta.is_file() {
         return Err(ReadError::Doc(DocError::Filesystem("OpenCode configuration target is not a file")));
     }
-    let too_large = ReadError::Doc(DocError::Invalid("OpenCode configuration file is too large"));
+    let too_large = ReadError::Doc(TOO_LARGE);
     if meta.len() > MAX {
         return Err(too_large);
     }
@@ -372,6 +373,10 @@ fn access_writable(path: &str) -> bool {
 /// Dropping the prepared edit discards its temporary bytes without publishing them.
 pub(crate) fn prepare(d: &Document, updated: &[u16]) -> R<Prepared> {
     checked(&d.write)?;
+    let contents = crate::subagent_depth::jsonc::string(updated);
+    if contents.len() as u64 > MAX {
+        return Err(TOO_LARGE);
+    }
     let style = Style::host();
     let failed = DocError::Filesystem("Unable to atomically replace OpenCode configuration");
     let temporary = format!("{}.{}.{}.tmp", d.write, std::process::id(), hex(8)?);
@@ -399,7 +404,7 @@ pub(crate) fn prepare(d: &Document, updated: &[u16]) -> R<Prepared> {
     let mut file = options.open(&temporary).map_err(|_| failed.clone())?;
     prepared.temporary = temporary.clone();
     use std::io::Write;
-    file.write_all(crate::subagent_depth::jsonc::string(updated).as_bytes()).map_err(|_| failed.clone())?;
+    file.write_all(contents.as_bytes()).map_err(|_| failed.clone())?;
     file.sync_all().map_err(|_| failed.clone())?;
     drop(file);
     set_mode(&temporary, d.mode).map_err(|_| failed.clone())?;

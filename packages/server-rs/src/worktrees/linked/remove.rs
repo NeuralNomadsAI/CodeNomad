@@ -1,5 +1,5 @@
 use super::placement::{
-    FamilyIndex, directory, inactive, member_owner, move_members, native_move, no_unexpected_descendants, sessions,
+    FamilyIndex, MoveOutcome, directory, inactive, member_owner, move_members, native_move, rollback_cascade, sessions,
     sessions_at, within,
 };
 use super::{
@@ -15,7 +15,10 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 pub(super) async fn no_blockers(
     app: &App,
@@ -160,7 +163,7 @@ pub(super) async fn remove_owned(
     let mut cat = catalogue(&app, &w, true).await?;
     let preliminary = {
         let target = cat.get(&slug)?;
-        if target.locked || !target.removable {
+        if !target.removable {
             return Err(conflict("Worktree is locked or not removable"));
         }
         target.clone()
@@ -192,7 +195,7 @@ pub(super) async fn remove_owned(
         if !target.same_physical_checkout(&preliminary) {
             return Err(conflict("Worktree changed before deletion"));
         }
-        if target.locked || !target.removable {
+        if !target.removable {
             return Err(conflict("Worktree is locked or not removable"));
         }
     }
@@ -253,8 +256,9 @@ pub(super) async fn remove_owned(
     {
         return Err(conflict("Worktree is open in another workspace"));
     }
-    let fresh = catalogue(&app, &w, false).await?;
-    if !fresh.get(&slug).is_ok_and(|r| r.same_destination(target) && r.removable && !r.locked)
+    let (fresh, endpoint) = inventory::catalogue_with_endpoint(&app, &w, false).await?;
+    if fresh.project != cat.project
+        || !fresh.get(&slug).is_ok_and(|r| r.same_destination(target) && r.removable)
         || !fresh.get("root").is_ok_and(|r| r.same_destination(root) && !r.nested_missing)
     {
         return Err(conflict("Worktree changed before deletion"));
@@ -273,7 +277,6 @@ pub(super) async fn remove_owned(
     }
     let mut moved = Vec::new();
     let mut moved_owners = Vec::new();
-    let mut final_endpoint = None;
     let mut delete_uncertain = false;
     let removal = async {
         for members in &families {
@@ -285,12 +288,16 @@ pub(super) async fn remove_owned(
                         .ok_or_else(|| conflict("Session worktree is not owned"))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let _ = move_members(&app, &w, &cat, Some(target), members, root, false, &principal, &mut None).await?;
+            if let MoveOutcome::Retry =
+                move_members(&app, &endpoint, &w, &cat, Some(target), members, root, false, &principal, &mut None)
+                    .await?
+            {
+                return Err(conflict("Session family changed before the session move"));
+            }
             moved.extend(members.iter());
             moved_owners.extend(owners);
         }
         let final_deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-        let endpoint = app.native.acquire(final_deadline).await.map_err(|_| native_error())?;
         let _ = no_blockers_at(&app, &endpoint, target, &cat, false, final_deadline).await?;
         let remaining = final_deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
@@ -302,7 +309,7 @@ pub(super) async fn remove_owned(
         )
         .await
         .map_err(|_| native_error())??;
-        if !now.get(&slug).is_ok_and(|r| r.same_destination(target) && r.removable && !r.locked) {
+        if now.project != cat.project || !now.get(&slug).is_ok_and(|r| r.same_destination(target) && r.removable) {
             return Err(conflict("Worktree changed before deletion"));
         }
         if !force {
@@ -314,10 +321,7 @@ pub(super) async fn remove_owned(
         principal.live()?;
         trace("issue native deletion");
         match delete_worktree_at(&app, &endpoint, &cat.project, &target.service_root, force, final_deadline).await {
-            Ok(()) => {
-                final_endpoint = Some(endpoint);
-                Ok(())
-            }
+            Ok(()) => Ok(()),
             Err(DeleteError::ConfirmedNoDelete(err)) => Err(err),
             Err(DeleteError::Uncertain(err)) => {
                 delete_uncertain = true;
@@ -340,18 +344,23 @@ pub(super) async fn remove_owned(
                 .filter_map(|row| row_id(row).ok())
                 .map(|sid| app.begin_session_placement_mutation(Some(sid)))
                 .collect();
-            let verified = catalogue(&app, &w, false)
+            let verified = inventory::settlement_catalogue(&app, &w, &endpoint, &cat)
                 .await
                 .map_err(|_| conflict("Deletion unconfirmed; sessions remain at the main checkout"))?;
             if !verified.get(&slug).is_ok_and(|r| r.same_destination(target)) {
                 return Err(conflict("Checkout changed; sessions remain at the safe destination"));
             }
             inactive(&app, &moved).await?;
-            let mut allowed_from = HashSet::from([root.service.as_str()]);
+            // Every evacuated member was verified at root. Only a live rollback cascade
+            // can change the expected source for a later member.
+            let mut expected = moved
+                .iter()
+                .map(|member| Ok((row_id(member)?.to_owned(), root.service.as_str())))
+                .collect::<Result<HashMap<_, _>, Error>>()?;
             for (member, original_owner) in moved.iter().zip(&moved_owners) {
                 let id = row_id(member)?;
                 let original = directory(member)?;
-                let session = crate::opencode::session_record(&app, id).await?;
+                let session = crate::opencode::session_record_at(&app, &endpoint, id).await?;
                 let current_dir = directory(&session)?;
                 if current_dir == original {
                     continue;
@@ -359,25 +368,28 @@ pub(super) async fn remove_owned(
                 let verified_owner = member_owner(&verified, verified.get(&slug).ok(), original);
                 if session["projectID"] != cat.project
                     || verified.project != cat.project
-                    || !allowed_from.contains(current_dir)
+                    || expected.get(id).copied() != Some(current_dir)
                     || !verified_owner.is_some_and(|current| original_owner.same_destination(current))
                 {
                     return Err(conflict("Evacuation rollback requires manual reconciliation"));
                 }
                 inactive(&app, &moved).await?;
-                if !no_unexpected_descendants(&app, &cat.project, &moved, current_dir).await? {
+                let cascade = rollback_cascade(&app, &endpoint, &cat.project, &moved, id, current_dir)
+                    .await?
+                    .ok_or_else(|| conflict("Evacuation rollback requires manual reconciliation"))?;
+                if cascade.iter().any(|child| expected.get(child).copied() != Some(current_dir)) {
                     return Err(conflict("Evacuation rollback requires manual reconciliation"));
                 }
-                native_move(&app, id, original).await?;
-                allowed_from.insert(original);
-                if directory(&crate::opencode::session_record(&app, id).await?)? != original {
+                native_move(&app, &endpoint, id, original).await?;
+                expected.extend(cascade.into_iter().map(|child| (child, original)));
+                if directory(&crate::opencode::session_record_at(&app, &endpoint, id).await?)? != original {
                     return Err(conflict("Evacuation rollback could not be verified"));
                 }
             }
         }
         return Err(err);
     }
-    let post = inventory::catalogue_at(&app, &w, false, final_endpoint.as_ref(), inventory::SCAN_TIMEOUT).await?;
+    let post = inventory::settlement_catalogue(&app, &w, &endpoint, &cat).await?;
     if target.registered().exists() || post.get(&slug).is_ok() {
         return Err(native_error());
     }

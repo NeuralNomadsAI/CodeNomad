@@ -86,7 +86,10 @@ fn require_registry(app: &App) -> Result<&TemporaryFolderRegistry, OpError> {
 /// `GET /api/workspaces/temporary` returns an empty list when temporary workspaces are unavailable,
 /// matching TS `routes/temporary-workspaces.ts:38`.
 pub(super) async fn list(State(app): State<Shared>) -> Json<Value> {
-    let folders = app.temporary_workspaces.as_ref().map_or_else(Vec::new, |reg| reg.list());
+    let folders =
+        tokio::task::spawn_blocking(move || app.temporary_workspaces.as_ref().map_or_else(Vec::new, |reg| reg.list()))
+            .await
+            .unwrap_or_default();
     Json(json!({ "folders": folders }))
 }
 
@@ -103,7 +106,10 @@ pub(super) async fn create(State(app): State<Shared>) -> Result<Response, OpErro
             .map_err(|e| error(Status::INTERNAL_SERVER_ERROR, &format!("Failed to stat created folder: {e}")))?;
         drop(child);
         let folder = reg.root.join(&name).to_string_lossy().into_owned();
-        reg.add_and_emit(&app_clone, folder.clone(), identity)?;
+        if let Err(err) = reg.add_and_emit(&app_clone, folder.clone(), identity) {
+            let _ = remove_empty_child_anchored(reg, &name, Some(identity));
+            return Err(err.into());
+        }
         Ok(folder)
     })
     .await
@@ -223,40 +229,6 @@ pub(super) async fn abandon(State(app): State<Shared>, headers: HeaderMap, body:
     Ok(Status::NO_CONTENT)
 }
 
-/// Opens `name` under `reg.root_dir` without following links and verifies both its live kernel
-/// handle path and recorded physical directory identity. Returns `Ok(None)` if already removed.
-fn verify_child_identity(
-    reg: &TemporaryFolderRegistry,
-    name: &OsStr,
-    expected_identity: Option<fs_ops::DirIdentity>,
-) -> Result<Option<(Dir, fs_ops::DirIdentity)>, OpError> {
-    reg.verify_root()?;
-    let expected_child = reg.root.join(name);
-    match fs_ops::open_dir_nofollow(&reg.root_dir, name) {
-        Ok(child) => {
-            fs_ops::verify_open_root_handle(&child, &expected_child, &reg.scope)
-                .map_err(|_| error(Status::CONFLICT, "Temporary workspace folder identity changed"))?;
-            fs_ops::ensure_same_mount(&reg.root_dir, &child)
-                .map_err(|_| error(Status::CONFLICT, "Temporary workspace folder identity changed"))?;
-            let actual = fs_ops::dir_identity(&child)
-                .map_err(|e| error(Status::INTERNAL_SERVER_ERROR, &format!("Failed to stat temporary folder: {e}")))?;
-            if let Some(expected_id) = expected_identity
-                && actual != expected_id
-            {
-                return Err(error(Status::CONFLICT, "Temporary workspace folder identity changed").into());
-            }
-            Ok(Some((child, actual)))
-        }
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
-        Err(err) if fs_ops::is_not_physical_dir(&err) => {
-            Err(error(Status::CONFLICT, "Temporary workspace folder identity changed").into())
-        }
-        Err(err) => {
-            Err(error(Status::INTERNAL_SERVER_ERROR, &format!("Failed to inspect temporary folder: {err}")).into())
-        }
-    }
-}
-
 /// Removes an empty direct child directory strictly by handle relative to `reg.root_dir`,
 /// verifying both live kernel handle path and recorded physical directory identity, refusing
 /// symlinks/reparse points and returning `409 temporary_not_empty` when non-empty.
@@ -265,7 +237,7 @@ fn remove_empty_child_anchored(
     name: &OsStr,
     expected_identity: Option<fs_ops::DirIdentity>,
 ) -> Result<(), OpError> {
-    let Some((child, actual_id)) = verify_child_identity(reg, name, expected_identity)? else {
+    let Some((child, actual_id)) = reg.verified_child(name, expected_identity)? else {
         return Ok(());
     };
     let expected_child = reg.root.join(name);
@@ -309,7 +281,8 @@ fn require_temporary(app: &App, reg: &TemporaryFolderRegistry, id: &str) -> Resu
     let workspace = app
         .workspace(id)
         .map_err(|_| TempError::new("temporary_not_found", "Workspace not found", Status::NOT_FOUND))?;
-    let Some(folder) = reg.lookup(&workspace.path.to_string_lossy()) else {
+    let Some(folder) = reg.lookup(&workspace.path.to_string_lossy()).filter(|_| workspace.temporary == Some(true))
+    else {
         return Err(
             TempError::new("temporary_not_temporary", "This workspace is not temporary", Status::BAD_REQUEST).into()
         );
@@ -402,7 +375,7 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
         let folder_check = folder.clone();
         let non_empty = tokio::task::spawn_blocking(move || -> Result<bool, OpError> {
             let reg = require_registry(&app_check)?;
-            match verify_child_identity(reg, &name_check, reg.identity_of(&folder_check))? {
+            match reg.verified_child(&name_check, reg.identity_of(&folder_check))? {
                 Some((child, _)) => fs_ops::is_dir_empty_anchored(&child).map(|empty| !empty).map_err(|e| {
                     error(Status::INTERNAL_SERVER_ERROR, &format!("Failed to inspect temporary folder: {e}")).into()
                 }),
@@ -517,7 +490,7 @@ async fn discard_owned(app: Shared, id: String, only_if_empty: bool) -> Result<S
         let folder_check = folder.clone();
         tokio::task::spawn_blocking(move || -> Result<(), OpError> {
             let reg = require_registry(&app_check)?;
-            if let Some((child, _)) = verify_child_identity(reg, &name_check, reg.identity_of(&folder_check))? {
+            if let Some((child, _)) = reg.verified_child(&name_check, reg.identity_of(&folder_check))? {
                 let expected_child = reg.root.join(&name_check);
                 fs_ops::verify_tree_same_mount(&child, &expected_child, &reg.scope).map_err(|err| {
                     if err.kind() == ErrorKind::InvalidInput {

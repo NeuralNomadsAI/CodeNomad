@@ -2,6 +2,50 @@ use super::*;
 use base64::Engine;
 use sha2::{Digest, Sha512};
 
+async fn managed_fixture() -> Option<Prefix> {
+    let root = crate::opencode::regression_daemon::sandbox().await?;
+    let prefix = Prefix { root: root.join("prefix") };
+    std::fs::create_dir_all(prefix.binary().parent().unwrap()).unwrap();
+    std::fs::write(
+        prefix.package().join("package.json"),
+        json!({"name": package::CLI, "version": "2.5.1",
+            "bin": {"opencode2": layout::DECLARED_BIN, "opencode": layout::DECLARED_BIN}})
+        .to_string(),
+    )
+    .unwrap();
+    // An installed but unusable image, never a real CLI.
+    std::fs::write(prefix.binary(), b"broken fixture image").unwrap();
+    layout::publish_commands(&prefix, &["opencode2".into()]).unwrap();
+    assert!(plan::npm_command(&prefix).is_some());
+    Some(prefix)
+}
+
+#[tokio::test]
+async fn regression_daemon_d1_preserve_foreign_second_command() {
+    let Some(prefix) = managed_fixture().await else { return };
+    let other = prefix.commands().join(if cfg!(windows) { "opencode.cmd" } else { "opencode" });
+    std::fs::write(&other, "local wrapper").unwrap();
+    assert!(plan::plan(true).await.prefix.is_none());
+    let names = bin_names(&prefix.package()).unwrap();
+    assert!(layout::publish_commands(&prefix, &names).is_err());
+    assert_eq!(std::fs::read_to_string(other).unwrap(), "local wrapper");
+}
+
+#[tokio::test]
+async fn regression_daemon_d6_failed_probe_cannot_stage_a_downgrade() {
+    let Some(prefix) = managed_fixture().await else { return };
+    let (registry, requests) = serve(b"{}".to_vec()).await;
+    std::fs::write(".npmrc", format!("@opencode:registry={registry}/\n")).unwrap();
+    assert_eq!(installed(&prefix).version.as_deref(), Some("2.5.1"));
+    assert!(matches!(probe_version(&prefix.binary().to_string_lossy(), Duration::from_secs(5)).await, Probed::Failed));
+    let error = install("2.4.2").await.unwrap_err();
+    let hits = requests.lock().unwrap().len();
+    assert_eq!(hits, 0, "staging reached the synthetic registry after failed probe: {}", error.message);
+    // The empty registry rejects the download, but a same-version repair must reach it.
+    install("2.5.1").await.unwrap_err();
+    assert_eq!(requests.lock().unwrap().len(), 1);
+}
+
 /// A loopback server answering every request with `body`, recording request heads.
 async fn serve(body: Vec<u8>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

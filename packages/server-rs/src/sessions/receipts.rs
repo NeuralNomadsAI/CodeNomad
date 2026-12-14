@@ -13,7 +13,10 @@ use axum::{
 pub(crate) use recovery::Recovery;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{
+    Value, json,
+    value::{RawValue, to_raw_value},
+};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -129,7 +132,9 @@ fn snapshot(value: &Value) -> Option<Snapshot> {
 }
 fn read(file: &FsPath) -> Result<Option<Record>, Error> {
     let failed = || error(Status::INTERNAL_SERVER_ERROR, "Permission receipt unavailable");
-    const MAX: u64 = 1024 * 1024;
+    // Two snapshots (64 resources, action, message and four IDs) plus reason,
+    // at up to six JSON bytes per UTF-16 unit, fit in 4 MiB.
+    const MAX: u64 = 4 << 20;
     match fs::File::open(file) {
         Ok(file) => {
             if !file.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX) {
@@ -504,7 +509,7 @@ pub struct Input {
     cursor: Option<String>,
     limit: Option<u8>,
 }
-fn reply(status: Status, data: Value) -> Response {
+fn reply(status: Status, data: impl Serialize) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], Json(data)).into_response()
 }
 fn route_error(status: Status, text: &str) -> Response {
@@ -513,13 +518,20 @@ fn route_error(status: Status, text: &str) -> Response {
 #[cfg(test)]
 static LAST_SCAN_THREAD: std::sync::Mutex<Option<std::thread::ThreadId>> = std::sync::Mutex::new(None);
 
+#[derive(Serialize)]
+struct ReceiptPage {
+    receipts: Vec<Box<RawValue>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next: Option<String>,
+}
+
 fn scan_receipts_page(
     folder: &FsPath,
     session: &str,
     message_id: Option<&str>,
     cursor: Option<&str>,
     limit: usize,
-) -> Result<(Vec<Receipt>, Option<String>), Error> {
+) -> Result<ReceiptPage, Error> {
     #[cfg(test)]
     {
         *LAST_SCAN_THREAD.lock().unwrap() = Some(std::thread::current().id());
@@ -535,25 +547,36 @@ fn scan_receipts_page(
         Err(_) => return Err(failed()),
     };
     names.sort_unstable();
+    // The client admits 6 MiB including the envelope and optional 69-byte filename.
+    let mut remaining = (6 << 20) - 128;
     let mut receipts = Vec::new();
     let mut scanned = 0;
     for name in &names {
-        scanned += 1;
         let record = read(&folder.join(name)).map_err(|_| failed())?;
         if let Some(receipt) = record.and_then(|record| record.receipt) {
             if receipt.request.session_id != session {
                 return Err(failed());
             }
             if receipt.request.source.as_ref().map(|s| s.message_id.as_str()) == message_id {
+                let receipt = to_raw_value(&receipt).map_err(|_| failed())?;
+                let bytes = receipt.get().len() + 1; // Include the separator.
+                if bytes > remaining {
+                    if receipts.is_empty() {
+                        return Err(failed());
+                    }
+                    break;
+                }
+                remaining -= bytes;
                 receipts.push(receipt);
             }
         }
+        scanned += 1;
         if receipts.len() >= limit || scanned >= 500 {
             break;
         }
     }
     let next = (scanned < names.len()).then(|| names[scanned - 1].clone());
-    Ok((receipts, next))
+    Ok(ReceiptPage { receipts, next })
 }
 
 pub async fn list(
@@ -602,7 +625,7 @@ pub async fn list(
     let folder = dir(&app, &scope, &session);
     let (scan_session, scan_message, scan_cursor, scan_limit) =
         (session.clone(), input.message_id.clone(), input.cursor.clone(), usize::from(input.limit.unwrap_or(100)));
-    let Ok(Ok((receipts, next))) = tokio::task::spawn_blocking(move || {
+    let Ok(Ok(page)) = tokio::task::spawn_blocking(move || {
         scan_receipts_page(&folder, &scan_session, scan_message.as_deref(), scan_cursor.as_deref(), scan_limit)
     })
     .await
@@ -624,11 +647,7 @@ pub async fn list(
     {
         return route_error(Status::CONFLICT, "Workspace changed");
     }
-    let mut response = json!({"receipts":receipts});
-    if let Some(next) = next {
-        response["next"] = json!(next);
-    }
-    reply(Status::OK, response)
+    reply(Status::OK, page)
 }
 
 async fn owned_location(

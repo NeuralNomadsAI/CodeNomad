@@ -205,20 +205,15 @@ pub(super) async fn remove_session(
         .await
         .map_err(|_| opencode::upstream_error())?;
     let status = response.status();
-    if status.is_success() || status == Status::NOT_FOUND {
+    if status.is_success() {
         return Ok(());
     }
-    let body: Value = response.json().await.unwrap_or_default();
-    if is_session_not_found(&body) {
+    if status == Status::NOT_FOUND
+        && let Ok(body) = opencode::read_json(response, 4096).await
+        && body["_tag"] == "SessionNotFoundError"
+        && body["sessionID"] == session_id
+    {
         return Ok(());
     }
     Err(opencode::upstream_error())
-}
-
-fn is_session_not_found(body: &Value) -> bool {
-    let matches_tag = |v: &Value| matches!(v.as_str(), Some("SessionNotFoundError" | "NotFoundError"));
-    matches_tag(&body["_tag"])
-        || matches_tag(&body["name"])
-        || matches_tag(&body["error"]["_tag"])
-        || matches_tag(&body["error"]["name"])
 }

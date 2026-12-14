@@ -67,7 +67,7 @@ impl HttpSnapshot {
 
     fn same_authority(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Git(a), Self::Git(b)) => a.project == b.project && a.main == b.main && a.trees == b.trees,
+            (Self::Git(a), Self::Git(b)) => a.same_authority(b),
             _ => self.same_snapshot(other),
         }
     }
@@ -367,10 +367,10 @@ impl InventoryCache {
                 _ => false,
             })
             .and_then(|e| e.value.as_ref())
-            .is_some_and(|old| !old.same_snapshot(latest));
+            .is_some_and(|old| !old.same_authority(latest));
         let sse_differs = self.sse_entries.get(&id).is_some_and(|e| match &e.value {
             Some(old) => match (latest, endpoint) {
-                (HttpSnapshot::Git(cat), Some(ep)) if Arc::ptr_eq(&e.endpoint, ep) => !old.same_snapshot(cat),
+                (HttpSnapshot::Git(cat), Some(ep)) if Arc::ptr_eq(&e.endpoint, ep) => !old.same_authority(cat),
                 _ => true,
             },
             // A cold SSE flight already in progress or backed off after failure may hold an older

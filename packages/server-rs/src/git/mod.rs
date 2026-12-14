@@ -7,11 +7,15 @@ mod config_guard;
 pub use config_guard::filter_disables;
 mod discard;
 mod history;
+mod index_lock;
 #[cfg(test)]
 mod p95_tests;
+mod preview;
 mod repository_source;
 mod scoped_commit;
+mod stage_scope;
 mod status_read;
+mod unstage;
 mod user_command;
 pub(crate) mod work_items;
 
@@ -575,88 +579,20 @@ async fn apply_paths_with(
     verify_live: impl Fn() -> Result<(), Error>,
     configure: impl Fn(&mut Command),
 ) -> Result<(), Error> {
-    let args: &[&str] = if stage {
-        &["add", "--pathspec-from-file=-", "--pathspec-file-nul"]
-    } else {
-        let mut head_cmd = user_command::literal_command(dir, &["rev-parse", "--verify", "HEAD"]);
-        configure(&mut head_cmd);
-        if user_command::execute(head_cmd).await?.code == 0 {
-            &["restore", "--staged", "--pathspec-from-file=-", "--pathspec-file-nul"]
-        } else {
-            &["rm", "--cached", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"]
-        }
-    };
-    verify_live()?;
-    let mut stdin_bytes = Vec::with_capacity(validated.iter().map(|p| p.len() + 1).sum());
-    for path in validated {
-        stdin_bytes.extend_from_slice(path.as_bytes());
-        stdin_bytes.push(0);
+    if !stage {
+        return unstage::restore(dir, validated, verify_live, configure).await;
     }
-    let mut cmd = user_command::literal_command(dir, args);
+    // Exact names under Git's index lock. Never pass --replace: an
+    // unselected colliding ancestor or descendant must survive too.
+    let (stdin_bytes, allow_remove) = stage_scope::stage_input(dir, validated).await?;
+    verify_live()?;
+    let mut cmd = user_command::literal_command(dir, &["update-index", "--add"]);
+    if allow_remove {
+        cmd.arg("--remove");
+    }
+    cmd.args(["-z", "--stdin"]);
     configure(&mut cmd);
     user_command::execute_with_stdin(cmd, stdin_bytes).await?.mutation()
-}
-
-fn collect_gitlinks(
-    text: &str,
-    allowed: &std::collections::HashSet<&str>,
-    out: &mut std::collections::HashSet<String>,
-) {
-    for record in text.split_terminator('\0') {
-        let Some((meta, path)) = record.split_once('\t') else { continue };
-        if meta.split_whitespace().next() == Some("160000") && allowed.contains(path) {
-            out.insert(path.to_owned());
-        }
-    }
-}
-
-/// Returns the subset of `candidates` tracked as Git submodules (mode `160000`).
-/// Staging only checks the index (`ls-files --stage`) so a directory removed from
-/// the index and turned into ordinary files cannot be staged recursively even if
-/// `HEAD` still holds a `160000` entry at that path. Unstaging (`include_head = true`)
-/// also checks `HEAD` (`ls-tree -d HEAD`) so `git restore --staged` can restore a
-/// removed submodule entry. Exact path matching keeps parent folders refused.
-async fn gitlink_paths(
-    dir: &Path,
-    candidates: &[String],
-    include_head: bool,
-) -> Result<std::collections::HashSet<String>, Error> {
-    let mut found = std::collections::HashSet::new();
-    for chunk in candidates.chunks(64) {
-        let allowed: std::collections::HashSet<&str> = chunk.iter().map(String::as_str).collect();
-        let mut index_args = Vec::with_capacity(chunk.len() + 4);
-        index_args.extend(["ls-files", "--stage", "-z", "--"]);
-        index_args.extend(chunk.iter().map(String::as_str));
-        let index_out = run_prefix(dir, &index_args, TWO_MIB).await?;
-        if !index_out.truncated && index_out.code != 0 {
-            return Err(bad("Git read failed"));
-        }
-        let mut index_bytes = index_out.bytes;
-        if index_out.truncated {
-            match index_bytes.iter().rposition(|&b| b == 0) {
-                Some(pos) => index_bytes.truncate(pos + 1),
-                None => index_bytes.clear(),
-            }
-        }
-        collect_gitlinks(&String::from_utf8_lossy(&index_bytes), &allowed, &mut found);
-
-        if !include_head {
-            continue;
-        }
-        let missing: Vec<&str> = chunk.iter().map(String::as_str).filter(|p| !found.contains(*p)).collect();
-        if missing.is_empty() {
-            continue;
-        }
-        let missing_set: std::collections::HashSet<&str> = missing.iter().copied().collect();
-        let mut head_args = Vec::with_capacity(missing.len() + 5);
-        head_args.extend(["ls-tree", "-d", "-z", "HEAD", "--"]);
-        head_args.extend(missing);
-        let head_out = run(dir, &head_args, TWO_MIB).await?;
-        if head_out.code == 0 {
-            collect_gitlinks(&head_out.text(), &missing_set, &mut found);
-        }
-    }
-    Ok(found)
 }
 
 async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage: bool) -> Result<Json<Value>, Error> {
@@ -676,7 +612,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
             let p = files::git_relative(&p)?;
             crate::files::links::guard(&w_check.path, &p)?;
             if seen.insert(p.clone()) {
-                // A link is staged as a link (Git's own rule); folders are refused unless tracked as a gitlink (160000).
+                // Check directories against gitlinks and selected file/directory replacements.
                 if std::fs::symlink_metadata(crate::files::links::target(&w_check.path, &p)).is_ok_and(|m| m.is_dir()) {
                     dir_candidates.push(p.clone());
                 }
@@ -687,12 +623,6 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
     })
     .await
     .map_err(|_| bad("Selected path is unavailable"))??;
-    if !dir_candidates.is_empty() {
-        let gitlinks = gitlink_paths(&w.path, &dir_candidates, !stage).await?;
-        if dir_candidates.iter().any(|p| !gitlinks.contains(p)) {
-            return Err(bad("Staging requires individual files"));
-        }
-    }
     tokio::spawn(async move {
         let _admitted = admitted;
         let root = user_command::run(&w.path, &["rev-parse", "--show-toplevel"]).await?;
@@ -704,6 +634,7 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
         {
             return Err(conflict("Worktree changed"));
         }
+        stage_scope::check(&w.path, &validated, &dir_candidates, stage).await?;
         apply_paths_with(
             &w.path,
             stage,
@@ -953,23 +884,6 @@ pub async fn init(
     })
     .await
     .map_err(|_| fail())?
-}
-
-/// Both sides of one file diff: base64 images, else text unless either side holds a NUL.
-fn sides(out: &mut Value, image: Option<&str>, before: Option<Vec<u8>>, after: Option<Vec<u8>>) {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    if let Some(mime) = image {
-        out["isBinary"] = json!(true);
-        out["image"] = json!({"mime": mime, "before": before.map(|b| STANDARD.encode(b)), "after": after.map(|b| STANDARD.encode(b))});
-        return;
-    }
-    let (before, after) = (before.unwrap_or_default(), after.unwrap_or_default());
-    if before.contains(&0) || after.contains(&0) {
-        out["isBinary"] = json!(true);
-    } else {
-        out["before"] = json!(String::from_utf8_lossy(&before));
-        out["after"] = json!(String::from_utf8_lossy(&after));
-    }
 }
 
 #[cfg(test)]
@@ -2009,7 +1923,7 @@ mod tests {
         );
         assert!(raw_git(&repo_dir, &["ls-files", "--cached"]).is_empty());
 
-        // 3. Re-stage, commit, modify all 320, re-stage, and unstage with HEAD (`git restore --staged --pathspec-from-file=-`).
+        // 3. Re-stage, commit, modify all 320, re-stage, and unstage with HEAD across command batches.
         assert_eq!(
             stage(
                 State(app.clone()),
@@ -2291,7 +2205,7 @@ mod tests {
         );
         assert_eq!(index_oid("vendor/submod"), nested_v1);
 
-        // 6. Newly added index-only gitlink (not in HEAD) is unstaged cleanly via `git restore --staged`.
+        // 6. Unstage an index-only gitlink.
         let sub_extra = repo_dir.join("extra-sub");
         std::fs::create_dir_all(&sub_extra).unwrap();
         let extra_v1 = init_sub(&sub_extra, "extra");

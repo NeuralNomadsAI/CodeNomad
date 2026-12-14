@@ -1,6 +1,9 @@
 use super::*;
 use reqwest::{Client, Method, RequestBuilder, Response};
 
+#[path = "approval_tests/direct_link.rs"]
+mod direct_link;
+
 const ROOT: &str = "/api/remote-control/device-requests";
 const CLAIM: &str = "/api/remote-control/device-requests/claim";
 const CANCEL: &str = "/api/remote-control/device-requests/cancel";

@@ -1,15 +1,16 @@
 //! SSE `data:` lines join with newlines; blank lines end a block. Raw frames have a 32 MiB bound.
-//! Every chunk, including a keepalive, signals activity.
+//! Each nonempty chunk, including a keepalive, renews the silence deadline.
 
-use std::collections::VecDeque;
-use std::fmt;
+use std::{collections::VecDeque, fmt, time::Duration};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use serde::de::DeserializeOwned;
+use tokio::time::{Instant, timeout_at};
 
 /// The native inbox can contain all 20 MiB of admitted uploads in base64.
 const MAX_EVENT_BYTES: usize = 32 * 1024 * 1024;
+const SILENCE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -135,56 +136,53 @@ impl Decoder {
     }
 }
 
-/// Decodes a response body into events. `activity` runs for every chunk, including keepalive comments
-/// that yield no event. The stream ends after the first error.
-pub fn events<T, S, E>(body: S, activity: impl FnMut() + Send + 'static) -> impl Stream<Item = Result<T, Error>> + Send
+/// Decodes a response body into events. The stream ends after the first error.
+pub fn events<T, S, E>(body: S) -> impl Stream<Item = Result<T, Error>> + Send
 where
     T: DeserializeOwned + Send,
     S: Stream<Item = Result<Bytes, E>> + Send + Unpin,
     E: fmt::Display,
 {
-    decode_stream(body, activity, |data| {
-        serde_json::from_str(&data).map_err(|error| Error::MalformedResponse(error.to_string()))
-    })
+    decode_stream(body, |data| serde_json::from_str(&data).map_err(|error| Error::MalformedResponse(error.to_string())))
 }
 
 /// Decodes a response body into `(Value, raw_json)` pairs so unmodified events keep their
 /// original JSON wire text without re-serializing.
-pub fn events_with_raw<S, E>(
-    body: S,
-    activity: impl FnMut() + Send + 'static,
-) -> impl Stream<Item = Result<(serde_json::Value, String), Error>> + Send
+pub fn events_with_raw<S, E>(body: S) -> impl Stream<Item = Result<(serde_json::Value, String), Error>> + Send
 where
     S: Stream<Item = Result<Bytes, E>> + Send + Unpin,
     E: fmt::Display,
 {
-    decode_stream(body, activity, |data| {
+    decode_stream(body, |data| {
         serde_json::from_str::<serde_json::Value>(&data)
             .map(|value| (value, data))
             .map_err(|error| Error::MalformedResponse(error.to_string()))
     })
 }
 
-fn decode_stream<T, S, E, F>(
-    body: S,
-    activity: impl FnMut() + Send + 'static,
-    parse: F,
-) -> impl Stream<Item = Result<T, Error>> + Send
+fn decode_stream<T, S, E, F>(body: S, parse: F) -> impl Stream<Item = Result<T, Error>> + Send
 where
     T: Send,
     S: Stream<Item = Result<Bytes, E>> + Send + Unpin,
     E: fmt::Display,
     F: FnMut(String) -> Result<T, Error> + Send + 'static,
 {
-    struct State<S, A, F> {
+    struct State<S, F> {
         body: S,
-        activity: A,
+        deadline: Instant,
         parse: F,
         decoder: Decoder,
         ready: VecDeque<String>,
         ended: bool,
     }
-    let state = State { body, activity, parse, decoder: Decoder::new(), ready: VecDeque::new(), ended: false };
+    let state = State {
+        body,
+        deadline: Instant::now() + SILENCE,
+        parse,
+        decoder: Decoder::new(),
+        ready: VecDeque::new(),
+        ended: false,
+    };
     futures_util::stream::unfold(state, |mut state| async move {
         loop {
             if let Some(data) = state.ready.pop_front() {
@@ -198,13 +196,17 @@ where
             if state.ended {
                 return None;
             }
-            let decoded = match state.body.next().await {
-                Some(Ok(chunk)) => {
-                    (state.activity)();
+            // Only upstream bytes (including heartbeat comments) extend the deadline.
+            let decoded = match timeout_at(state.deadline, state.body.next()).await {
+                Err(_) => Err(Error::Transport("event stream timed out".into())),
+                Ok(Some(Ok(chunk))) => {
+                    if !chunk.is_empty() {
+                        state.deadline = Instant::now() + SILENCE;
+                    }
                     state.decoder.push(&chunk, &mut state.ready)
                 }
-                Some(Err(error)) => Err(Error::Transport(error.to_string())),
-                None => {
+                Ok(Some(Err(error))) => Err(Error::Transport(error.to_string())),
+                Ok(None) => {
                     state.ended = true;
                     state.decoder.finish(&mut state.ready);
                     Ok(())
@@ -222,8 +224,6 @@ where
 mod tests {
     use super::*;
     use serde_json::{Value, json};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn body(chunks: Vec<Vec<u8>>) -> impl Stream<Item = Result<Bytes, String>> + Send + Unpin {
         futures_util::stream::iter(chunks.into_iter().map(|chunk| Ok(Bytes::from(chunk))))
@@ -234,7 +234,7 @@ mod tests {
     }
 
     async fn collect(chunks: Vec<Vec<u8>>) -> Vec<Result<Value, Error>> {
-        events(body(chunks), || {}).collect().await
+        events(body(chunks)).collect().await
     }
 
     fn connected(id: &str) -> Value {
@@ -277,22 +277,21 @@ mod tests {
         assert_eq!(collect(vec![text.into_bytes()]).await, vec![Ok(connected("evt_sentinel"))]);
     }
 
-    #[tokio::test]
-    async fn reports_heartbeat_comments_as_activity() {
-        let activity = Arc::new(AtomicUsize::new(0));
-        let counter = activity.clone();
-        let chunks = vec![
-            b": heartbeat\n\n".to_vec(),
-            frame(&connected("evt_sentinel")).into_bytes(),
-            b": heartbeat\n\n".to_vec(),
-        ];
-        let received: Vec<Result<Value, Error>> = events(body(chunks), move || {
-            counter.fetch_add(1, Ordering::SeqCst);
-        })
-        .collect()
-        .await;
-        assert_eq!(received, vec![Ok(connected("evt_sentinel"))]);
-        assert_eq!(activity.load(Ordering::SeqCst), 3);
+    #[tokio::test(start_paused = true)]
+    async fn regression_events_silence_deadline_runs_from_the_last_heartbeat() {
+        let chunks = async_stream::stream! {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            yield Ok::<_, String>(Bytes::from_static(b": heartbeat\n\n"));
+            std::future::pending::<()>().await;
+        };
+        let mut stream = Box::pin(events_with_raw(Box::pin(chunks)));
+        let start = Instant::now();
+        // A workspace notification interrupts the bridge's wait without upstream activity.
+        assert!(tokio::time::timeout(Duration::from_secs(30), stream.next()).await.is_err());
+        let next = timeout_at(start + Duration::from_secs(76), stream.next()).await.unwrap();
+        assert!(matches!(next, Some(Err(Error::Transport(_)))));
+        assert!(start.elapsed() >= Duration::from_secs(75));
+        assert!(stream.next().await.is_none());
     }
 
     #[tokio::test]
@@ -323,7 +322,7 @@ mod tests {
             Ok(Bytes::from(frame(&connected("evt_1")))),
             Err("contract failure".to_owned()),
         ]);
-        let received: Vec<Result<Value, Error>> = events(chunks, || {}).collect().await;
+        let received: Vec<Result<Value, Error>> = events(chunks).collect().await;
         assert_eq!(received, vec![Ok(connected("evt_1")), Err(Error::Transport("contract failure".into()))]);
         assert_eq!(received[1].as_ref().unwrap_err().to_string(), "Transport: contract failure");
     }
@@ -410,7 +409,7 @@ mod tests {
     async fn events_with_raw_preserves_original_json_wire_text() {
         let raw = r#"{"type":"session.text.delta","data":{"sessionID":"ses_1","delta":"hi\n\"world\""}}"#;
         let wire = format!("data: {raw}\n\n");
-        let received: Vec<_> = events_with_raw(body(vec![wire.into_bytes()]), || {}).collect().await;
+        let received: Vec<_> = events_with_raw(body(vec![wire.into_bytes()])).collect().await;
         assert_eq!(received.len(), 1);
         let (value, preserved) = received[0].as_ref().unwrap();
         assert_eq!(preserved, raw);

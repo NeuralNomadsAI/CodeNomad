@@ -143,7 +143,7 @@ pub(super) async fn metadata(State(app): State<Shared>, Path(id): Path<String>, 
         }
         let lane = app.previews.owners.lane(&id);
         let dest = saved_origin(&app, &id)?;
-        let admitted = lane.admit(&dest)?;
+        let admitted = lane.admit(Some(&dest))?;
         let _serialized = lane.serial.lock().await;
         if p != "bootstrap" {
             app.previews.owners.exact(&app, &id, p)?;
@@ -502,13 +502,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
     }
     let original = saved_origin(&app, &id);
     let lane = app.previews.owners.lane(&id);
-    let prior_admission = match &original {
-        Some(dest) => match lane.admit(dest) {
-            Some(admitted) => Some(admitted),
-            None => return refused(),
-        },
-        None => None,
-    };
+    let Some(admitted) = lane.admit(original.as_ref()) else { return refused() };
     let principal = request.extensions().get::<Principal>().unwrap().0.clone();
     let action = async {
         let body = axum::body::to_bytes(request.into_body(), 24 * 1024).await.ok()?;
@@ -522,7 +516,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         }
         let observed = profile(&app, &id);
         if observed.as_ref().map(|(dest, _)| dest) != original.as_ref()
-            || prior_admission.as_ref().is_some_and(|admitted| admitted.is_cancelled())
+            || admitted.is_cancelled()
             || !enabled(&app)
             || app.previews.owners.closed.is_cancelled()
         {
@@ -572,10 +566,6 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
             (None, None, None) => (None, None),
             _ => return Some(endpoint_error(Status::BAD_REQUEST, "invalid")),
         };
-        let admitted = match &prior_admission {
-            Some(admitted) => admitted.clone(),
-            None => lane.admit(&dest)?,
-        };
         let saved = observed.map_or_else(|| Credential::anonymous(&dest), |(_, saved)| saved);
         let destination_changed = original.as_ref() != Some(&dest);
         let same_origin = original.as_ref().is_some_and(|original| original.origin == dest.origin);
@@ -620,7 +610,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
         let mut trial = app.previews.owners.trial(&id, &forward);
         let current = || {
             !admitted.is_cancelled()
-                && saved_origin(&app, &id) == original
+                && profile_matches(&app, &id, original.as_ref())
                 && enabled(&app)
                 && !app.previews.owners.closed.is_cancelled()
                 && forward.as_ref().is_none_or(|forward| !forward.failed())
@@ -826,10 +816,7 @@ pub(super) async fn connect(State(app): State<Shared>, Path(id): Path<String>, r
     tokio::select! {
         biased;
         _ = cancel.cancelled() => deny(),
-        _ = async {
-            if let Some(admitted) = &prior_admission { admitted.cancelled().await; }
-            else { std::future::pending::<()>().await; }
-        } => refused(),
+        _ = admitted.cancelled() => refused(),
         r = tokio::time::timeout(Duration::from_secs(45), action) => r.ok().flatten().unwrap_or_else(refused),
     }
 }
@@ -876,6 +863,13 @@ async fn redeem_pairing(
         return Err(invalid());
     };
     Ok(Secret::Device { cookie: format!("{}={cookie}", crate::auth::devices::COOKIE) })
+}
+
+pub(super) fn profile_matches(app: &crate::App, id: &str, original: Option<&Destination>) -> bool {
+    match original {
+        Some(dest) => saved_origin(app, id).as_ref() == Some(dest),
+        None => listed_profile(app, id) == Some(false),
+    }
 }
 
 fn listed_profile(app: &crate::App, id: &str) -> Option<bool> {
