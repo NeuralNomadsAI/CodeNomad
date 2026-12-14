@@ -150,7 +150,8 @@ for (const stage of ["autonomousAdmission", "resolveWaitSince"] as const) {
       await waitUntil(() => s.doc().autonomy!.backgroundAt === undefined && s.doc().autonomy!.turns === 1, 800)
       assert.deepEqual(attempts, [])
       assert.equal(b.prompts.length, 1)
-      assert.equal(s.doc().autonomy!.openingSince, s.created)
+      assert.equal(s.doc().autonomy!.openingSince, undefined)
+      assert.equal(s.doc().autonomy!.turns, 1)
       assert.equal(s.doc().runs[0]!.id, s.runID)
     } finally {
       release()
@@ -201,6 +202,17 @@ it("verifies background-work completion directly on Location B after Location A 
       storageData: s.storageData,
     })
     const bPrompt = b.ctx.session.prompt
+    const bSet = b.ctx.storage.set
+    let confirmedOpeningSince: number | undefined
+    Object.assign(b.ctx.storage, {
+      set: (key: string, value: Parameters<typeof bSet>[1]) => {
+        const doc = value as { id?: string; pendingInstruction?: unknown; autonomy?: { turns?: number; openingSince?: number } }
+        if (doc?.id === s.m.id && !doc.pendingInstruction && doc.autonomy?.turns === 0) {
+          confirmedOpeningSince = doc.autonomy.openingSince
+        }
+        return bSet(key, value)
+      },
+    })
     Object.assign(b.ctx.session, {
       context: () => Effect.succeed([]),
       prompt: (i: Parameters<typeof bPrompt>[0]) => {
@@ -213,7 +225,10 @@ it("verifies background-work completion directly on Location B after Location A 
     await waitUntil(() => !s.doc().pendingInstruction && s.doc().autonomy!.backgroundAt === undefined && s.doc().autonomy!.turns === 1, 800)
     assert.deepEqual(attempts, [])
     assert.equal(b.prompts.length, 1)
-    assert.equal(s.doc().autonomy!.openingSince, s.created)
+    assert.equal(confirmedOpeningSince, s.created)
+    assert.equal(s.doc().autonomy!.openingSince, undefined)
+    assert.equal(s.doc().autonomy!.turns, 1)
+    assert.equal(s.doc().runs[0]!.id, s.runID)
   } finally {
     release()
     await a?.dispose()
