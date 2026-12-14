@@ -1351,23 +1351,22 @@ impl Store {
     pub fn start_save(
         &self,
         bytes: Vec<u8>,
-    ) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
         self.start_save_inner(bytes, None)
     }
     pub fn start_save_draft_snapshot(
         &self,
         bytes: Vec<u8>,
         payloads: draft_blobs::Payloads,
-    ) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
         self.start_save_inner(bytes, Some(payloads))
     }
     fn start_save_inner(
         &self,
         bytes: Vec<u8>,
         payloads: Option<draft_blobs::Payloads>,
-    ) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
-        // Capture generation and staged sequence synchronously at admission so a task polled
-        // after Clear or a newer draft/state edit cannot overwrite newer state.
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
+        // A superseded snapshot must never acknowledge a persisted revision.
         let generation = self.gate.lock().ok().and_then(|g| g.admit());
         let seq = self.staged_seq.load(std::sync::atomic::Ordering::Acquire);
         let files = self.files.clone();
@@ -1377,19 +1376,17 @@ impl Store {
         let gate = self.gate.clone();
         async move {
             let Some(generation) = generation else {
-                return Ok(());
+                return Ok(false);
             };
             tokio::task::spawn_blocking(move || {
                 let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
-                if !gate
-                    .lock()
-                    .map_err(|_| "state store unavailable")?
-                    .allows(generation)
+                if staged_seq.load(std::sync::atomic::Ordering::Acquire) != seq
+                    || !gate
+                        .lock()
+                        .map_err(|_| "state store unavailable")?
+                        .allows(generation)
                 {
-                    return Ok(());
-                }
-                if staged_seq.load(std::sync::atomic::Ordering::Acquire) != seq {
-                    return Ok(());
+                    return Ok(false);
                 }
                 if staged
                     .lock()
@@ -1397,19 +1394,20 @@ impl Store {
                     .as_ref()
                     .is_some_and(|latest| *latest != bytes)
                 {
-                    return Ok(());
+                    return Ok(false);
                 }
                 match payloads {
                     Some(payloads) => files.save_snapshot(&bytes, &payloads),
                     None => files.save(&bytes),
-                }
+                }?;
+                Ok(true)
             })
             .await?
         }
     }
     #[cfg(test)]
     pub async fn save(&self, bytes: Vec<u8>) -> Result<()> {
-        self.start_save(bytes).await
+        self.start_save(bytes).await.map(drop)
     }
     pub fn stage_pending(&self) {
         self.staged_seq
@@ -1450,17 +1448,17 @@ impl Store {
         bytes: Vec<u8>,
         payloads: Option<draft_blobs::Payloads>,
     ) -> Result<()> {
-        if self.gate.lock().ok().and_then(|g| g.admit()).is_none() {
-            return Ok(());
-        }
         self.stage(&bytes, &[]);
-        crate::platform::block_on(async {
+        let published = crate::platform::block_on(async {
             tokio::time::timeout(
                 std::time::Duration::from_secs(5),
                 self.start_save_inner(bytes, payloads),
             )
             .await?
-        })
+        })?;
+        published
+            .then_some(())
+            .ok_or_else(|| "snapshot not saved".into())
     }
 }
 

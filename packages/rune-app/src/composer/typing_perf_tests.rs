@@ -499,7 +499,7 @@ fn co10_native_stage_pending_fences_stale_saves_and_persists_on_exit() {
     let stale = br#"{"version":1,"revision":1}"#.to_vec();
     let stale_save = store.start_save(stale);
     store.stage_pending();
-    crate::platform::block_on(stale_save).unwrap();
+    assert!(!crate::platform::block_on(stale_save).unwrap());
     assert_eq!(
         crate::platform::block_on(store.load()).unwrap(),
         None,
@@ -512,7 +512,7 @@ fn co10_native_stage_pending_fences_stale_saves_and_persists_on_exit() {
     store.stage(&stashed, &[]);
     let stashed_save = store.start_save(stashed.clone());
     store.stage(&stashed, &[]);
-    crate::platform::block_on(stashed_save).unwrap();
+    assert!(crate::platform::block_on(stashed_save).unwrap());
     assert_eq!(
         crate::platform::block_on(store.load()).unwrap(),
         Some(stashed),

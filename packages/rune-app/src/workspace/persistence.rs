@@ -8,9 +8,7 @@ use crate::{
     history::Result,
     platform::storage::{ClearOutcome, Store},
 };
-#[cfg(not(target_arch = "wasm32"))]
-use codenomad_client::TryRecvError;
-use codenomad_client::{Receiver, bounded};
+use codenomad_client::{Receiver, TryRecvError, bounded};
 use std::path::PathBuf;
 
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -87,7 +85,7 @@ pub(super) struct Persistence {
     saving_panel_widths: Option<Receiver<[Option<u16>; 2]>>,
     loaded: Option<Receiver<Result<Loaded>>>,
     retrying_file_drafts: Option<Receiver<Result<Option<Vec<u8>>>>>,
-    saving: Option<Receiver<(u64, bool)>>,
+    saving: Option<Receiver<(u64, Result<bool>)>>,
     #[cfg(not(target_arch = "wasm32"))]
     saving_file_drafts: Option<(u64, Receiver<(u64, bool)>)>,
     saved: u64,
@@ -348,19 +346,20 @@ impl Persistence {
         self.due = now + 0.25;
     }
     pub fn poll_save_ready(&mut self, revision: u64, now: f64, tx: &mut rune::Tx) -> bool {
-        if let Some((saved_rev, ok)) = self.saving.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.saving = None;
-            self.write_error = !ok;
-            if ok {
-                self.saved = self.saved.max(saved_rev);
+        if let Some(rx) = &self.saving {
+            match rx.try_recv() {
+                Ok((saved, Ok(true))) => self.saved = self.saved.max(saved),
+                Ok((skipped, Ok(false))) if skipped < revision => {}
+                Err(TryRecvError::Empty) => return false,
+                _ => self.write_error = true,
             }
+            self.saving = None;
         }
         if self.store.is_none()
-            || !self.restore_enabled
-            || self.mutating
+            || self.loading
+            || self.suppresses_snapshot(revision)
             || self.read_error
             || self.write_error
-            || self.saving.is_some()
             || self.saved >= revision
         {
             return false;
@@ -400,8 +399,7 @@ impl Persistence {
         #[cfg(target_arch = "wasm32")]
         let write = store.start_save(bytes);
         crate::platform::spawn(async move {
-            let ok = write.await.is_ok();
-            let _ = out.send((revision, ok)).await;
+            let _ = out.send((revision, write.await)).await;
             wake();
         });
     }
@@ -522,10 +520,7 @@ impl Persistence {
             wake();
         });
     }
-    pub fn poll_file_draft_retry(
-        &mut self,
-        documents: &crate::files::document::store::Store,
-    ) -> bool {
+    pub fn poll_file_draft_retry(&mut self, documents: &Documents) -> bool {
         if !self.restore_enabled || self.mutating {
             self.retrying_file_drafts = None;
             return false;

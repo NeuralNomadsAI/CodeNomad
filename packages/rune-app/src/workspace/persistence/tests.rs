@@ -246,6 +246,42 @@ impl Drop for TempDir {
     }
 }
 
+#[test]
+fn superseded_save_leaves_the_new_draft_eligible_and_a_frozen_exit_unconfirmed() {
+    let root = TempDir::new();
+    let store = crate::platform::block_on(Store::open(root.0.join("rune"))).unwrap();
+    let mut state = Persistence::new();
+    state.store = Some(store.clone());
+    let mut snapshot = Snapshot {
+        revision: 1,
+        saved_at: 1,
+        panel_widths: [None; 2],
+        file_wrap: None,
+        tabs: vec![super::super::Tab::Blank],
+        active: Some(0),
+    };
+    // The newer edit is already staged before the background writer takes its lock.
+    store.stage(b"newer", &[]);
+    let (wake, done) = completion_signal();
+    state.start_save(&snapshot, wake);
+    done.recv_timeout(Duration::from_secs(3)).unwrap();
+    snapshot.revision = 2;
+    let mut rt = rune::Runtime::new(
+        state,
+        |_, _| rune::el(),
+        (100.0, 100.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(|p, tx| {
+        assert!(p.poll_save_ready(2, 1.0, tx));
+        assert_eq!(p.saved, 0);
+    });
+    store.begin_startup_mutation();
+    assert!(!rt.state.flush(&snapshot));
+    assert_eq!(rt.state.saved, 0);
+    assert!(crate::platform::block_on(store.load()).unwrap().is_none());
+}
+
 #[cfg(not(mobile))]
 #[test]
 fn audit_host_final_policy_repair_reloads_before_blank_window_can_flush() {

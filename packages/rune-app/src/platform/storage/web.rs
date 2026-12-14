@@ -429,26 +429,26 @@ impl Store {
     pub fn start_save(
         &self,
         bytes: Vec<u8>,
-    ) -> impl std::future::Future<Output = Result<()>> + 'static {
+    ) -> impl std::future::Future<Output = Result<bool>> + 'static {
         let generation = self.staged.admit();
         let store = self.clone();
         async move {
             let Some(generation) = generation else {
-                return Ok(());
+                return Ok(false);
             };
             if !store.staged.allows(generation) || store.staged.payload.borrow().0 != bytes {
-                return Ok(());
+                return Ok(false);
             }
-            store.save_now(&bytes)
+            store.save_now(&bytes).map(|()| true)
         }
     }
     #[cfg(test)]
     pub async fn save(&self, bytes: Vec<u8>) -> Result<()> {
-        self.start_save(bytes).await
+        self.start_save(bytes).await.map(drop)
     }
     fn save_now(&self, bytes: &[u8]) -> Result<()> {
-        if self.staged.frozen.get() || self.staged.restore.get() != RestoreMode::Enabled {
-            return Ok(());
+        if self.staged.admit().is_none() {
+            return Err("snapshot not saved".into());
         }
         if self.staged.departing.get() {
             return Err("window departing".into());
