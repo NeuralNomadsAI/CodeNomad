@@ -1482,6 +1482,42 @@ mod tests {
                 t.color("text-on-success"),
                 "{label}: shell send ink must use text-on-success"
             );
+            let mut rt = rune::Runtime::new(
+                (),
+                |_, cx| {
+                    render(cx, |_| {
+                        composer_field_with_status(
+                            rune::el().w_full().h(40.0),
+                            crate::interruption::SessionLayout::default(),
+                            false,
+                            |_, _| {},
+                            None,
+                            None,
+                            true,
+                            Some("Shell"),
+                        )
+                    })
+                },
+                (320.0, 120.0),
+                rune::Env::new(dark, 1.0),
+            );
+            rt.frame(0.0);
+            let els = rt.elements();
+            let status_row = els
+                .iter()
+                .find(|e| e.key.as_deref() == Some("composer-shell-status"))
+                .unwrap_or_else(|| panic!("{label}: missing composer-shell-status"));
+            let status_text = els
+                .iter()
+                .find(|e| {
+                    e.path.starts_with(&status_row.path) && e.text.as_deref() == Some("Shell")
+                })
+                .unwrap_or_else(|| panic!("{label}: missing shell status text"));
+            assert_eq!(
+                status_text.text_color,
+                Some(t.color("status-success")),
+                "{label}: shell status ink must use status-success"
+            );
         };
         for dark in [false, true] {
             check(
