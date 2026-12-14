@@ -23,7 +23,7 @@ The **Open** action also selects a tab waiting for its server and closes the ori
 ## Use the new tab launcher {#new-instance-launcher}
 
 Select the small triangle in the corner of `+`, or long-press or right-click `+`. With `+` focused, use **Alt+Down**, **Shift+F10** or the Menu key.
-Tab searches, arrows and Enter select, and Escape returns focus to `+`.
+Use Tab to reach search. Hover over a row or use the arrow keys to highlight it. Enter opens the highlighted result, or the first result if none is highlighted. Escape returns focus to `+`.
 
 Select a running SideCar by name in the launcher to open it in a new tab.
 

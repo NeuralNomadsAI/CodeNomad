@@ -29,7 +29,7 @@ pub fn source_folder_action<S: 'static>(
         .build()
 }
 
-/// The current device keeps its accent after the press fill clears.
+/// The current device is marked by its icon and label.
 #[allow(clippy::too_many_arguments)]
 pub fn source_row<S: 'static>(
     key: &str,
@@ -78,11 +78,7 @@ pub fn source_row<S: 'static>(
     if let Some(tip) = help {
         primary = primary.help(tip);
     }
-    let primary_el = primary
-        .build_for(dark_mode)
-        .checked(current)
-        .press_fill(t.color("menu-item-selected-bg"))
-        .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
+    let primary_el = primary.build_for(dark_mode).checked(current);
     let Some(control) = trailing else {
         return primary_el;
     };

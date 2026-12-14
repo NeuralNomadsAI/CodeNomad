@@ -3,12 +3,12 @@
 use crate::{
     Length, Space, TextRole, kit,
     layout::{self, Layout},
+    list_row::{ListRow, RowDivider, RowSelection, apply_divider},
     search_field::SearchField,
     tokens,
 };
 use rune::{El, Icon, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Placement, popover, scrim_tx};
-use std::rc::Rc;
 
 const POPOVER_MAX_WIDTH: f32 = 448.0;
 const POPOVER_MIN_WIDTH: f32 = 260.0;
@@ -208,56 +208,37 @@ pub fn recent_row<S: 'static>(
         )
         .child(path_row);
 
-    let mut primary = crate::list_row::apply_focus_ring(
-        row()
-            .key(key)
-            .role("option")
-            .focus_selected(selected)
-            .label(a11y_label)
-            .help(help)
-            .disabled(disabled)
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .center_y()
-            .separate(Space::Sm)
-            .px(pad_x)
-            .py(pad_y),
-        dark,
-        crate::list_row::RowFocusRing::Default,
-    )
-    .child(
-        icon(glyph, icon_size)
-            .color(t.color("text-muted"))
-            .a11y_hidden(),
-    )
-    .child(details);
+    let primary = ListRow::option(a11y_label, selected)
+        .key(key)
+        .selection(RowSelection::Transparent)
+        .help(help)
+        .disabled(disabled)
+        .remaining()
+        .gap(t.space(Space::Sm).px())
+        .padding(pad_x, pad_y)
+        .child(
+            icon(glyph, icon_size)
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+        )
+        .child(details)
+        .on_press_tx(on_select)
+        .build_for(dark);
 
-    let (selected_fill, hover_fill, _) =
-        crate::list_row::RowSelection::Menu.resolve(dark, selected);
-    if selected_fill != rune::Color::TRANSPARENT {
-        primary = primary.fill(selected_fill);
-    }
-    if !disabled {
-        let action = Rc::new(on_select);
-        let press = action.clone();
-        if let Some(hover) = hover_fill {
-            primary = primary.hover(hover);
-        }
-        primary = primary
-            .on_hover_change(on_hover)
-            .on_pointer_move(move |s, p| on_pointer_move(s, (p.x, p.y)))
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, tx))
-            .on_key(layout::enter_action(action));
-    }
-
-    let mut line = crate::list_row::apply_divider(
+    // The option and its trailing action share one full-width highlight.
+    let mut line = apply_divider(
         row().full_width().center_y().child(primary),
         dark,
-        crate::list_row::RowDivider::Subtle,
+        RowDivider::Subtle,
     );
-    if selected_fill != rune::Color::TRANSPARENT {
-        line = line.fill(selected_fill);
+    if selected {
+        line = line.fill(t.color("menu-item-selected-bg"));
+    }
+    if !disabled {
+        line = line
+            .hover_tracks_bounds()
+            .on_hover_change(on_hover)
+            .on_pointer_move(move |s, p| on_pointer_move(s, (p.x, p.y)));
     }
     if let Some(trailing) = trailing {
         line = line
