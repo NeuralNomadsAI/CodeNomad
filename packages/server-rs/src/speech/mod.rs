@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Error, Shared,
-    auth::{Principal, tls},
+    auth_types::{Channel, Principal},
     error,
     opencode::proxy_body,
     shared::{CancelWrite, fastify},
@@ -58,7 +58,7 @@ async fn read_fastify_json(request: Request, limit: usize, principal: &Principal
     if declared.is_some_and(|len| len > limit) {
         tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = proxy_body::read(body, limit, declared) => {}
         }
         principal.live()?;
@@ -66,7 +66,7 @@ async fn read_fastify_json(request: Request, limit: usize, principal: &Principal
     }
     let bytes = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         res = proxy_body::read(body, limit, declared) => res?,
     };
     principal.live()?;
@@ -77,17 +77,14 @@ async fn read_fastify_json(request: Request, limit: usize, principal: &Principal
     }
 }
 
-async fn capabilities(
-    State(app): State<Shared>,
-    channel: Option<Extension<tls::Channel>>,
-) -> Result<Json<Value>, Error> {
+async fn capabilities(State(app): State<Shared>, channel: Option<Extension<Channel>>) -> Result<Json<Value>, Error> {
     let is_local = channel.is_none();
     let payload = capabilities_json(&app.settings, is_local)
         .map_err(|_| error(Status::SERVICE_UNAVAILABLE, "Speech capabilities unavailable"))?;
     Ok(Json(payload))
 }
 
-async fn get_engine(State(app): State<Shared>, channel: Option<Extension<tls::Channel>>) -> Result<Response, Error> {
+async fn get_engine(State(app): State<Shared>, channel: Option<Extension<Channel>>) -> Result<Response, Error> {
     if channel.is_some() {
         return Ok(Status::NOT_FOUND.into_response());
     }
@@ -100,13 +97,13 @@ async fn get_engine(State(app): State<Shared>, channel: Option<Extension<tls::Ch
 
 async fn patch_engine(
     State(app): State<Shared>,
-    channel: Option<Extension<tls::Channel>>,
+    channel: Option<Extension<Channel>>,
     request: Request,
 ) -> Result<Response, Error> {
     if channel.is_some() {
         return Ok(Status::NOT_FOUND.into_response());
     }
-    let principal = request.extensions().get::<Principal>().cloned().ok_or_else(crate::auth::unauthorized)?;
+    let principal = request.extensions().get::<Principal>().cloned().ok_or_else(crate::auth_types::unauthorized)?;
     let value = read_fastify_json(request, CONTROL_BODY_LIMIT, &principal).await?;
     let engine = value
         .as_object()
@@ -125,13 +122,13 @@ async fn patch_engine(
 
 async fn put_consent(
     State(app): State<Shared>,
-    channel: Option<Extension<tls::Channel>>,
+    channel: Option<Extension<Channel>>,
     request: Request,
 ) -> Result<Response, Error> {
     if channel.is_some() {
         return Ok(Status::NOT_FOUND.into_response());
     }
-    let principal = request.extensions().get::<Principal>().cloned().ok_or_else(crate::auth::unauthorized)?;
+    let principal = request.extensions().get::<Principal>().cloned().ok_or_else(crate::auth_types::unauthorized)?;
     let value = read_fastify_json(request, CONTROL_BODY_LIMIT, &principal).await?;
     let invalid = || error(Status::BAD_REQUEST, "Invalid voice notice");
     let obj = value.as_object().filter(|o| o.len() == 2).ok_or_else(invalid)?;
@@ -205,13 +202,13 @@ fn parse_synthesize_input(value: &Value) -> Result<SynthesizeInput, Error> {
 fn map_provider_error(err: ProviderError, fallback: &str) -> Error {
     match err {
         ProviderError::NotConfigured => error(Status::SERVICE_UNAVAILABLE, NOT_CONFIGURED_MESSAGE),
-        ProviderError::Cancelled => crate::auth::unauthorized(),
+        ProviderError::Cancelled => crate::auth_types::unauthorized(),
         ProviderError::Upstream => error(Status::BAD_GATEWAY, fallback),
     }
 }
 
 async fn transcribe(State(app): State<Shared>, request: Request) -> Result<Json<Value>, Error> {
-    let principal = request.extensions().get::<Principal>().cloned().ok_or_else(crate::auth::unauthorized)?;
+    let principal = request.extensions().get::<Principal>().cloned().ok_or_else(crate::auth_types::unauthorized)?;
     let value = read_fastify_json(request, TRANSCRIPTION_BODY_LIMIT, &principal).await?;
     let raw = parse_transcribe_input(&value)?;
     principal.live()?;
@@ -237,7 +234,7 @@ async fn transcribe(State(app): State<Shared>, request: Request) -> Result<Json<
 }
 
 async fn synthesize_stream(State(app): State<Shared>, request: Request) -> Result<Response, Error> {
-    let principal = request.extensions().get::<Principal>().cloned().ok_or_else(crate::auth::unauthorized)?;
+    let principal = request.extensions().get::<Principal>().cloned().ok_or_else(crate::auth_types::unauthorized)?;
     let value = read_fastify_json(request, SYNTHESIZE_BODY_LIMIT, &principal).await?;
     let input = parse_synthesize_input(&value)?;
     principal.live()?;

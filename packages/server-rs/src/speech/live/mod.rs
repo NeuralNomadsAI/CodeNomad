@@ -44,7 +44,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Shared,
-    auth::{Principal, tls},
+    auth_types::{Channel, Principal},
 };
 
 use super::config::{
@@ -211,7 +211,7 @@ fn has_upgrade_token(headers: &axum::http::HeaderMap) -> bool {
 
 pub(super) async fn upgrade(
     State(app): State<Shared>,
-    channel: Option<Extension<tls::Channel>>,
+    channel: Option<Extension<Channel>>,
     mut request: Request,
 ) -> Response {
     if request.method() != Method::GET {
@@ -254,7 +254,8 @@ pub(super) async fn upgrade(
         let paired_server = request.headers().get("x-codenomad-server-request").is_some_and(|v| v == "1");
         (format!("remote-device:{device_id}"), (!paired_server).then_some(ch.socket))
     } else {
-        let cookie_key = crate::auth::cookies(request.headers(), app.auth.cookie_name()).ok().and_then(|(k, _)| k);
+        let cookie_key =
+            crate::auth_types::cookies(request.headers(), app.auth.cookie_name()).ok().and_then(|(k, _)| k);
         let user = cookie_key
             .as_deref()
             .and_then(|k| app.auth.cookie_user(k))

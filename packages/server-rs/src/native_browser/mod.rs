@@ -22,7 +22,7 @@ use tokio::{sync::watch, task::JoinSet, time::Instant};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
-use crate::{Error, Shared, auth::BrowserHoldCaller, error, host::native_parent, opencode::Endpoint};
+use crate::{Error, Shared, auth_types::BrowserHoldCaller, error, host::native_parent, opencode::Endpoint};
 
 pub(crate) const CONTROL_EVENT: &str = "rpc.experimental.browser.control";
 const HOLD: Duration = Duration::from_secs(45);

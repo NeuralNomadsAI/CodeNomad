@@ -20,7 +20,7 @@ pub fn protect(data: &Path) -> io::Result<()> {
         }
         propagate(data)?;
     }
-    crate::auth::tls::private_directory(data)
+    crate::fs_util::private_io::private_directory(data)
 }
 
 #[cfg(windows)]

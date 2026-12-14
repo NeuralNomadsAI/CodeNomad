@@ -6,7 +6,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Error, Shared, auth::Principal, error};
+use crate::{Error, Shared, auth_types::Principal, error};
 
 #[cfg(windows)]
 #[path = "login_start_windows.rs"]

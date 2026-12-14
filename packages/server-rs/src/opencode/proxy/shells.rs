@@ -100,7 +100,7 @@ async fn owned_shell_directory(
     app: &Shared,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
-    principal: &crate::auth::Principal,
+    principal: &crate::auth_types::Principal,
     shell: &Value,
     mut cache: Option<&mut OwnershipCache>,
 ) -> Result<Option<String>, Error> {
@@ -115,7 +115,7 @@ async fn owned_shell_directory(
                 None => {
                     let session = tokio::select! {
                         biased;
-                        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                         _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
                         res = session_record_at(app, endpoint, session_id) => res?,
@@ -149,7 +149,7 @@ async fn owned_shell_directory(
         None => {
             let owned = tokio::select! {
                 biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                 _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
                 res = crate::worktrees::owns(app, workspace, &directory) => res,
@@ -167,7 +167,7 @@ async fn fetch_background_shell_ids(
     app: &Shared,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
-    principal: &crate::auth::Principal,
+    principal: &crate::auth_types::Principal,
     target: Option<&str>,
 ) -> Result<HashMap<String, Option<String>>, Error> {
     let mut url = endpoint.url.clone();
@@ -179,7 +179,7 @@ async fn fetch_background_shell_ids(
     }
     let response = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
         res = app.native.client
@@ -220,7 +220,7 @@ async fn fetch_native_shells(
     app: &Shared,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
-    principal: &crate::auth::Principal,
+    principal: &crate::auth_types::Principal,
     directory: &str,
 ) -> Result<(String, Vec<Value>), Error> {
     let mut url = endpoint.url.clone();
@@ -228,7 +228,7 @@ async fn fetch_native_shells(
     url.query_pairs_mut().append_pair("location[directory]", directory);
     let response = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
         res = app.native.client
@@ -270,7 +270,7 @@ pub(crate) async fn workspace_inventory(
     State(app): State<Shared>,
     Route(id): Route<String>,
     RawQuery(raw_query): RawQuery,
-    Extension(principal): Extension<crate::auth::Principal>,
+    Extension(principal): Extension<crate::auth_types::Principal>,
 ) -> Response {
     let Some(directory) = parse_inventory_directory(raw_query.as_deref()) else {
         return no_store_error(Status::BAD_REQUEST, "Invalid shell location");
@@ -280,7 +280,7 @@ pub(crate) async fn workspace_inventory(
     };
     let owned_dir = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return no_store(crate::auth::unauthorized().into_response()),
+        _ = principal.0.cancelled() => return no_store(crate::auth_types::unauthorized().into_response()),
         _ = wait_workspace_closed(&app, &workspace) => return no_store_error(Status::NOT_FOUND, "Workspace not found"),
         res = crate::worktrees::owns(&app, &workspace, &directory) => res,
     };
@@ -290,7 +290,7 @@ pub(crate) async fn workspace_inventory(
     let deadline = tokio::time::Instant::now() + INVENTORY_TIMEOUT;
     let endpoint = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return no_store(crate::auth::unauthorized().into_response()),
+        _ = principal.0.cancelled() => return no_store(crate::auth_types::unauthorized().into_response()),
         _ = wait_workspace_closed(&app, &workspace) => return no_store_error(Status::NOT_FOUND, "Workspace not found"),
         res = app.native.acquire(deadline) => match res {
             Ok(endpoint) => endpoint,
@@ -303,7 +303,7 @@ pub(crate) async fn workspace_inventory(
     );
     let (bg_ids, (location_dir, shells)) = match result {
         Ok(ok) => ok,
-        Err((Status::UNAUTHORIZED, _)) => return no_store(crate::auth::unauthorized().into_response()),
+        Err((Status::UNAUTHORIZED, _)) => return no_store(crate::auth_types::unauthorized().into_response()),
         Err(_) => return no_store_error(Status::BAD_GATEWAY, "Background shell inventory is unavailable"),
     };
     let mut kept = Vec::new();
@@ -323,12 +323,12 @@ pub(crate) async fn workspace_inventory(
         match owned_shell_directory(&app, &workspace, &endpoint, &principal, &shell, Some(&mut cache)).await {
             Ok(Some(_)) => kept.push(shell),
             Ok(None) => {}
-            Err((Status::UNAUTHORIZED, _)) => return no_store(crate::auth::unauthorized().into_response()),
+            Err((Status::UNAUTHORIZED, _)) => return no_store(crate::auth_types::unauthorized().into_response()),
             Err(_) => return no_store_error(Status::BAD_GATEWAY, "Background shell inventory is unavailable"),
         }
     }
     if principal.live().is_err() {
-        return no_store(crate::auth::unauthorized().into_response());
+        return no_store(crate::auth_types::unauthorized().into_response());
     }
     if !app.native.current(&endpoint) {
         return no_store_error(Status::BAD_GATEWAY, "Background shell inventory is unavailable");
@@ -344,7 +344,7 @@ pub(super) async fn handle(
     app: &Shared,
     workspace: &Workspace,
     endpoint: &Arc<Endpoint>,
-    principal: &crate::auth::Principal,
+    principal: &crate::auth_types::Principal,
     head: &axum::http::request::Parts,
     route: &str,
     opened: &str,
@@ -366,7 +366,7 @@ pub(super) async fn handle(
     for dir in &dirs_to_verify {
         let owned = tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
             res = crate::worktrees::owns(app, workspace, dir) => res,
@@ -378,7 +378,7 @@ pub(super) async fn handle(
     let directory = requested_dirs.first().map(String::as_str).or(header_dir.as_deref()).or(ctx_dir).unwrap_or(opened);
     let owned_dir = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
         res = crate::worktrees::owns(app, workspace, directory) => res,
@@ -393,7 +393,7 @@ pub(super) async fn handle(
         url.query_pairs_mut().append_pair("location[directory]", directory);
         let response = tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
             res = app.native.client
@@ -422,7 +422,7 @@ pub(super) async fn handle(
                     } else {
                         let owned = tokio::select! {
                             biased;
-                            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                             _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
                             res = crate::worktrees::owns(app, workspace, cwd) => res,
@@ -455,7 +455,7 @@ pub(super) async fn handle(
     inspect_url.query_pairs_mut().append_pair("location[directory]", directory);
     let inspect = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
         res = app.native.client
@@ -545,7 +545,7 @@ pub(super) async fn handle(
         .timeout(SHELL_TIMEOUT);
     let response = tokio::select! {
         biased;
-        _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+        _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
         _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
         _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
         res = upstream.send() => res.map_err(|_| upstream_error())?,

@@ -34,7 +34,7 @@ pub(crate) mod approval;
 pub(crate) mod invitations;
 use invitations::{Attribution, Invitation};
 
-pub const COOKIE: &str = "__Host-codenomad_device";
+pub const COOKIE: &str = crate::auth_types::DEVICE_COOKIE;
 pub fn clear_cookie() -> String {
     format!("{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
 }

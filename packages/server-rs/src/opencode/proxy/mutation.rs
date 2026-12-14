@@ -40,7 +40,7 @@ pub(super) struct InputRecheck<'a> {
     pub app: &'a Shared,
     pub workspace: &'a Workspace,
     pub endpoint: &'a Arc<Endpoint>,
-    pub principal: &'a crate::auth::Principal,
+    pub principal: &'a crate::auth_types::Principal,
     pub session: Option<&'a str>,
     pub directory: &'a str,
     pub native_directory: Option<&'a str>,
@@ -209,7 +209,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         } else {
             let contents = tokio::select! {
                 biased;
-                _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
                 _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
                 _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
                 res = crate::opencode::proxy_body::read(
@@ -547,7 +547,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         let (pre_env_fresh, _) = match recheck.verify().await {
             Ok(proof) => proof,
             Err(e) if e.0 == Status::UNAUTHORIZED => {
-                return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
+                return Ok(MutationOutcome::Early(crate::auth_types::unauthorized_before_dispatch()));
             }
             Err(e) => return Err(e),
         };
@@ -608,7 +608,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 {
                     Ok(()) => {}
                     Err(e) if e.0 == Status::UNAUTHORIZED => {
-                        return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
+                        return Ok(MutationOutcome::Early(crate::auth_types::unauthorized_before_dispatch()));
                     }
                     Err(e) => {
                         eprintln!("Session input refused before dispatch: account selection HTTP {}", e.0.as_u16());
@@ -623,7 +623,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             let (fresh, permission_proof) = match recheck.verify().await {
                 Ok(proof) => proof,
                 Err(e) if e.0 == Status::UNAUTHORIZED => {
-                    return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
+                    return Ok(MutationOutcome::Early(crate::auth_types::unauthorized_before_dispatch()));
                 }
                 Err(e) => return Err(e),
             };
@@ -645,7 +645,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             {
                 Ok(()) => {}
                 Err(_) if principal.0.is_cancelled() => {
-                    return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
+                    return Ok(MutationOutcome::Early(crate::auth_types::unauthorized_before_dispatch()));
                 }
                 Err(e) => {
                     eprintln!("Session input refused before dispatch: permission refresh HTTP {}", e.0.as_u16());
@@ -808,7 +808,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         });
         tokio::select! {
             biased;
-            _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+            _ = principal.0.cancelled() => return Err(crate::auth_types::unauthorized()),
             _ = app.native.wait_retired(endpoint) => return Err(upstream_error()),
             _ = wait_workspace_closed(app, workspace) => return Err(not_found()),
             res = tokio::time::timeout_at(recheck.proof_budget.deadline, verify_under_fence) => {
