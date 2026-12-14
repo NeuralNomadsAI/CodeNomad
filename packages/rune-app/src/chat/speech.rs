@@ -160,16 +160,6 @@ fn active_session_key(s: &State) -> Option<(String, String)> {
         .map(|b| (b.workspace.clone(), b.session.clone()))
 }
 
-fn is_active_subsession(s: &State) -> bool {
-    let Some(active_id) = crate::workspace::active_session(s) else {
-        return false;
-    };
-    s.screen
-        .launcher()
-        .and_then(|l| l.connection.as_ref().zip(l.project.as_ref()))
-        .is_some_and(|(backend, project)| backend.session_parent_id(project, active_id).is_some())
-}
-
 fn seed_existing_completed(s: &mut State) {
     let existing: Vec<String> = s
         .messages
@@ -433,7 +423,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
         } else if paging_settled || detached_changed || s.paging || s.history_detached {
             // Historical pages or detached history views must never be spoken aloud.
             seed_existing_completed(s);
-        } else if is_active_subsession(s) {
+        } else if s.active_is_child(s.agent.as_ref()) {
             seed_existing_completed(s);
         } else if s.composer.voice.is_recording() || s.composer.live_voice.is_running() {
             changed |= s.transcript_display.messages.speech.stop_active();
@@ -492,6 +482,37 @@ pub(crate) fn poll(s: &mut State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_snapshot_suppresses_automatic_speech_before_the_catalogue_arrives() {
+        let mut s = crate::init();
+        let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("child"));
+        agent.is_child = true;
+        s.agent = Some(agent);
+        let speech = &mut s.transcript_display.messages.speech;
+        speech.conversation_mode = true;
+        speech.conversation_paused = true;
+        s.messages.push(
+            crate::Message {
+                id: "answer".into(),
+                role: "assistant".into(),
+                completed: true,
+                body: "```spoken\nchild only\n```".into(),
+                usage: None,
+                parts: Vec::new(),
+            }
+            .into(),
+        );
+        poll(&mut s);
+        assert!(s.transcript_display.messages.speech.queue.is_empty());
+        assert!(
+            s.transcript_display
+                .messages
+                .speech
+                .spoken_ids
+                .contains("answer")
+        );
+    }
 
     #[test]
     fn audit_chat_empty_spoken_block_never_reads_the_following_reply() {

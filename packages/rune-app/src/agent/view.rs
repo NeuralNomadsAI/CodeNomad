@@ -13,9 +13,6 @@ use std::rc::Rc;
 pub(super) const PERMISSION_REJECT_REASON_MAX_LENGTH: usize = 4_096;
 
 fn session_title(s: &State, session_id: &str) -> String {
-    if crate::workspace::active_session(s) == Some(session_id) && !s.chat_title.trim().is_empty() {
-        return s.chat_title.trim().to_owned();
-    }
     if let Some(l) = s.screen.launcher() {
         if let Some(title) = l
             .sessions
@@ -39,17 +36,12 @@ fn session_title(s: &State, session_id: &str) -> String {
     session_id.to_owned()
 }
 
-fn session_parent_id(s: &State, session_id: &str) -> Option<String> {
-    if let Some(l) = s.screen.launcher()
-        && let (Some(conn), Some(project)) = (&l.connection, &l.project)
-        && let Some(parent) = conn.session_parent_id(project, session_id)
-    {
-        return Some(parent);
-    }
-    crate::workspace::session_parent_id(s, session_id)
-}
-
-fn is_descendant_of(s: &State, active: &str, candidate: &str) -> bool {
+fn is_descendant_of(
+    s: &State,
+    active: &str,
+    candidate: &str,
+    parent_of: &impl Fn(&str) -> Option<String>,
+) -> bool {
     if active.is_empty() || candidate.is_empty() || active == candidate {
         return false;
     }
@@ -59,7 +51,7 @@ fn is_descendant_of(s: &State, active: &str, candidate: &str) -> bool {
     {
         return true;
     }
-    let mut cursor = session_parent_id(s, candidate);
+    let mut cursor = parent_of(candidate);
     let mut visited = std::collections::HashSet::from([candidate.to_owned()]);
     for _ in 0..16 {
         let Some(parent) = cursor else {
@@ -71,7 +63,7 @@ fn is_descendant_of(s: &State, active: &str, candidate: &str) -> bool {
         if !visited.insert(parent.clone()) {
             break;
         }
-        cursor = session_parent_id(s, &parent);
+        cursor = parent_of(&parent);
     }
     false
 }
@@ -331,7 +323,12 @@ pub(crate) fn offline_status(a: &super::Ui) -> Option<El> {
             .key("pending-offline-status")
     })
 }
-pub fn view(s: &State, cx: &Cx<State>) -> El {
+pub fn view(
+    s: &State,
+    cx: &Cx<State>,
+    active: Option<&str>,
+    parent_of: impl Fn(&str) -> Option<String>,
+) -> El {
     let Some(a) = &s.agent else { return rune::el() };
     let ids = a.ids();
     let pending = !ids.is_empty();
@@ -367,7 +364,7 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
         }
     } else {
         let render_locale = locale();
-        let active_session = crate::workspace::active_session(s)
+        let active_session = active
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| a.session_id());
         let selected_permission = a.permissions.iter().find(|p| p.id == a.selected);
@@ -394,7 +391,7 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
         };
         let is_own = !is_project && (source_id.is_empty() || source_id == active_session);
         let is_descendant =
-            !is_own && !is_project && is_descendant_of(s, active_session, source_id);
+            !is_own && !is_project && is_descendant_of(s, active_session, source_id, &parent_of);
         let is_other_conversation = !is_own && !is_project && !is_descendant;
         let is_external = is_project || is_other_conversation;
         let source_title = if is_own {
@@ -493,11 +490,13 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
                 )
         });
         let parent_label = (!collapsed && is_descendant).then(|| {
-            let parent_id = session_parent_id(s, source_id);
-            let parent_title = parent_id
-                .as_deref()
-                .map(|pid| session_title(s, pid))
-                .unwrap_or_else(|| session_title(s, active_session));
+            let parent_id = parent_of(source_id);
+            let parent = parent_id.as_deref().unwrap_or(active_session);
+            let parent_title = if active == Some(parent) && !s.chat_title.trim().is_empty() {
+                s.chat_title.trim().to_owned()
+            } else {
+                session_title(s, parent)
+            };
             catalogue::format(
                 render_locale,
                 "interruption.parentConversation",
@@ -529,7 +528,7 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
             for p in &a.permissions {
                 let sid = p.target_session(active_session);
                 let item_own = sid.is_empty() || sid == active_session;
-                let item_desc = !item_own && is_descendant_of(s, active_session, sid);
+                let item_desc = !item_own && is_descendant_of(s, active_session, sid, &parent_of);
                 if !item_own && !item_desc {
                     items.push((p.id.clone(), sid.to_owned(), false));
                 }
@@ -541,7 +540,7 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
                         items.push((f.id.clone(), "global".into(), true));
                     }
                     FormOwner::OtherSession(sid) => {
-                        if !is_descendant_of(s, active_session, sid) {
+                        if !is_descendant_of(s, active_session, sid, &parent_of) {
                             items.push((f.id.clone(), sid.clone(), false));
                         }
                     }
