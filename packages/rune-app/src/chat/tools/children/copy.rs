@@ -1,14 +1,30 @@
 use super::super::{apply_patch, error, format, output, todo};
 use super::*;
 
-static CLIPBOARD_EPOCH: AtomicU64 = AtomicU64::new(0);
+fn clipboard_epoch<T>(read: impl FnOnce(&AtomicU64) -> T) -> T {
+    #[cfg(not(test))]
+    {
+        static EPOCH: AtomicU64 = AtomicU64::new(0);
+        read(&EPOCH)
+    }
+    #[cfg(test)]
+    {
+        // Each harness thread drives its own in-memory clipboard.
+        std::thread_local! { static EPOCH: AtomicU64 = const { AtomicU64::new(0) }; }
+        EPOCH.with(read)
+    }
+}
 
 pub(crate) fn note_clipboard_write() {
-    CLIPBOARD_EPOCH.fetch_add(1, Ordering::SeqCst);
+    next_clipboard_epoch();
 }
 
 fn next_clipboard_epoch() -> u64 {
-    CLIPBOARD_EPOCH.fetch_add(1, Ordering::SeqCst) + 1
+    clipboard_epoch(|epoch| epoch.fetch_add(1, Ordering::SeqCst).wrapping_add(1))
+}
+
+fn current_clipboard_epoch() -> u64 {
+    clipboard_epoch(|epoch| epoch.load(Ordering::SeqCst))
 }
 
 fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -18,6 +34,58 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
+}
+
+enum CopySource {
+    Child(CopyRevocation),
+    Prompt {
+        fence: Box<codenomad_client::backend::HistoryFence>,
+        session: String,
+        directory: Option<String>,
+    },
+}
+
+pub(super) struct CopyGuard {
+    epoch: u64,
+    scope: Rc<()>,
+    lease: Option<Weak<()>>,
+    source: CopySource,
+}
+
+impl CopyGuard {
+    fn revoked(&self) -> bool {
+        current_clipboard_epoch() != self.epoch
+            || self.lease.as_ref().is_some_and(|w| w.strong_count() == 0)
+            || match &self.source {
+                CopySource::Child(child) => child.is_revoked(),
+                CopySource::Prompt { fence, .. } => !fence.is_current(),
+            }
+    }
+
+    fn current(&self, s: &State, key: &CopyKey) -> bool {
+        if !s.current_scope(&self.scope) || self.revoked() {
+            return false;
+        }
+        let CopySource::Prompt {
+            fence,
+            session,
+            directory,
+        } = &self.source
+        else {
+            return true;
+        };
+        let CopyKey::Prompt { id, digest } = key else {
+            return false;
+        };
+        let owner = &s.transcript_display.messages;
+        owner.backend().is_some_and(|backend| {
+            fence.matches_backend_connection(backend)
+                && backend.session == *session
+                && backend.session_directory == *directory
+        }) && owner.visible(&s.messages).iter().any(|row| {
+            row.id == *id && row.role == "user" && row.truncated_user_digest() == Some(*digest)
+        })
+    }
 }
 
 impl Children {
@@ -34,10 +102,10 @@ impl Children {
         let ready = match &s.transcript_display.children.report_copy {
             ReportCopy::Ready {
                 key: current,
-                revocation,
+                guard,
                 ..
             } if current == key => {
-                if revocation.is_revoked() {
+                if !guard.current(s, key) {
                     s.transcript_display.children.report_copy = ReportCopy::Idle;
                     return false;
                 }
@@ -90,9 +158,9 @@ impl Children {
             &self.report_copy,
             ReportCopy::Ready {
                 key: current,
-                revocation,
+                guard,
                 ..
-            } if current == key && !revocation.is_revoked()
+            } if current == key && !guard.revoked()
         )
     }
 
@@ -291,6 +359,86 @@ impl Children {
         Some((cancel, rx))
     }
 
+    pub(in crate::chat) fn copy_prompt(
+        s: &mut State,
+        row: crate::history::Row,
+        digest: [u8; 32],
+        tx: &mut rune::Tx,
+    ) {
+        let key = CopyKey::Prompt {
+            id: row.id.clone(),
+            digest,
+        };
+        if Self::commit_ready_copy(s, &key, tx)
+            || matches!(&s.transcript_display.children.report_copy,
+                ReportCopy::Loading { key: current, guard, .. }
+                    if current == &key && guard.current(s, &key))
+        {
+            return;
+        }
+        let Some(backend) = s.transcript_display.messages.backend().cloned() else {
+            s.transcript_display.children.cancel_copy();
+            return;
+        };
+        let source = CopySource::Prompt {
+            fence: Box::new(backend.history_fence()),
+            session: backend.session.clone(),
+            directory: backend.session_directory.clone(),
+        };
+        let (out, rx) = bounded(1);
+        let (cancel, cancelled) = bounded(1);
+        Self::begin_copy(s, tx, key, source, None, cancel, rx);
+        let reads = s.reads.clone();
+        let wake = s.wake.clone();
+        crate::platform::spawn(async move {
+            crate::platform::reads::cancellable(&cancelled, async {
+                let text = with_timeout(COPY_BUDGET, async {
+                    let _slot = reads.visible(&cancelled).await?;
+                    backend.user_message_text(&row).await.ok()
+                })
+                .await;
+                if out.send(text).await.is_ok() {
+                    wake();
+                }
+            })
+            .await;
+        });
+    }
+
+    fn begin_copy(
+        s: &mut State,
+        tx: &mut rune::Tx,
+        key: CopyKey,
+        source: CopySource,
+        lease: Option<Weak<()>>,
+        cancel: codenomad_client::Sender<()>,
+        rx: Receiver<Option<String>>,
+    ) {
+        let guard = CopyGuard {
+            epoch: next_clipboard_epoch(),
+            scope: s.input_scope.clone(),
+            lease,
+            source,
+        };
+        let baseline = Rc::new(Cell::new(None));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let capture = baseline.clone();
+            tx.read_clipboard(move |_: &mut State, content, _| {
+                capture.set(Some(rune_theme_codenomad::clipboard::fingerprint(content)));
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = tx;
+        s.transcript_display.children.report_copy = ReportCopy::Loading {
+            key,
+            guard,
+            baseline,
+            _cancel: cancel,
+            rx,
+        };
+    }
+
     pub(in crate::chat::tools) fn copy_report(
         s: &mut State,
         key: ReportCopyKey,
@@ -320,28 +468,15 @@ impl Children {
             settlement,
             rev_before,
         };
-        let epoch = next_clipboard_epoch();
-        let scope = s.input_scope.clone();
-        let baseline = Rc::new(Cell::new(None));
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let capture = baseline.clone();
-            tx.read_clipboard(move |_: &mut State, content, _| {
-                capture.set(Some(rune_theme_codenomad::clipboard::fingerprint(content)));
-            });
-        }
-        #[cfg(target_arch = "wasm32")]
-        let _ = tx;
-        s.transcript_display.children.report_copy = ReportCopy::Loading {
-            key: copy_key,
-            epoch,
-            scope,
-            baseline,
+        Self::begin_copy(
+            s,
+            tx,
+            copy_key,
+            CopySource::Child(revocation),
             lease,
-            revocation,
-            _cancel: cancel,
+            cancel,
             rx,
-        };
+        );
     }
 
     pub(in crate::chat::tools) fn copy_tool_section(
@@ -377,28 +512,15 @@ impl Children {
             settlement,
             rev_before,
         };
-        let epoch = next_clipboard_epoch();
-        let scope = s.input_scope.clone();
-        let baseline = Rc::new(Cell::new(None));
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let capture = baseline.clone();
-            tx.read_clipboard(move |_: &mut State, content, _| {
-                capture.set(Some(rune_theme_codenomad::clipboard::fingerprint(content)));
-            });
-        }
-        #[cfg(target_arch = "wasm32")]
-        let _ = tx;
-        s.transcript_display.children.report_copy = ReportCopy::Loading {
-            key: copy_key,
-            epoch,
-            scope,
-            baseline,
+        Self::begin_copy(
+            s,
+            tx,
+            copy_key,
+            CopySource::Child(revocation),
             lease,
-            revocation,
-            _cancel: cancel,
+            cancel,
             rx,
-        };
+        );
     }
 
     pub(in crate::chat::tools) fn copy_steps(
@@ -435,28 +557,15 @@ impl Children {
         };
         let (out, rx) = bounded(1);
         let (cancel, cancelled) = bounded(1);
-        let epoch = next_clipboard_epoch();
-        let scope = s.input_scope.clone();
-        let baseline = Rc::new(Cell::new(None));
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let capture = baseline.clone();
-            tx.read_clipboard(move |_: &mut State, content, _| {
-                capture.set(Some(rune_theme_codenomad::clipboard::fingerprint(content)));
-            });
-        }
-        #[cfg(target_arch = "wasm32")]
-        let _ = tx;
-        s.transcript_display.children.report_copy = ReportCopy::Loading {
-            key: copy_key,
-            epoch,
-            scope,
-            baseline,
+        Self::begin_copy(
+            s,
+            tx,
+            copy_key,
+            CopySource::Child(revocation),
             lease,
-            revocation,
-            _cancel: cancel,
+            cancel,
             rx,
-        };
+        );
         let wake = s.wake.clone();
         let reads = s.reads.clone();
         crate::platform::spawn(async move {
@@ -488,7 +597,7 @@ impl Children {
         {
             let confirm_outcome = match &s.transcript_display.children.report_copy {
                 ReportCopy::Confirming { epoch, rx, .. } => {
-                    if CLIPBOARD_EPOCH.load(Ordering::SeqCst) != *epoch {
+                    if current_clipboard_epoch() != *epoch {
                         s.transcript_display.children.report_copy = ReportCopy::Idle;
                         return false;
                     }
@@ -504,7 +613,7 @@ impl Children {
                 if let ReportCopy::Confirming { key, epoch, .. } =
                     std::mem::take(&mut s.transcript_display.children.report_copy)
                 {
-                    if CLIPBOARD_EPOCH.load(Ordering::SeqCst) != epoch {
+                    if current_clipboard_epoch() != epoch {
                         return false;
                     }
                     if copied {
@@ -526,65 +635,36 @@ impl Children {
             }
         }
         let outcome = match &s.transcript_display.children.report_copy {
-            ReportCopy::Loading {
-                epoch,
-                scope,
-                lease,
-                revocation,
-                rx,
-                ..
-            } => {
-                if !s.current_scope(scope)
-                    || lease.as_ref().is_some_and(|w| w.strong_count() == 0)
-                    || revocation.is_revoked()
-                    || CLIPBOARD_EPOCH.load(Ordering::SeqCst) != *epoch
-                {
+            ReportCopy::Loading { key, guard, rx, .. } => {
+                if !guard.current(s, key) {
                     s.transcript_display.children.report_copy = ReportCopy::Idle;
                     return false;
                 }
                 match rx.try_recv() {
-                    Ok(body) => Some(body),
-                    Err(error) if error.is_closed() => Some(None),
+                    Ok(body) => body,
+                    Err(error) if error.is_closed() => None,
                     Err(_) => return false,
                 }
             }
             _ => return false,
         };
-        let (key, epoch, scope, baseline, lease, revocation) =
-            match std::mem::take(&mut s.transcript_display.children.report_copy) {
-                ReportCopy::Loading {
-                    key,
-                    epoch,
-                    scope,
-                    baseline,
-                    lease,
-                    revocation,
-                    ..
-                } => (key, epoch, scope, baseline, lease, revocation),
-                _ => return false,
-            };
-        if !s.current_scope(&scope)
-            || lease.as_ref().is_some_and(|w| w.strong_count() == 0)
-            || revocation.is_revoked()
-            || CLIPBOARD_EPOCH.load(Ordering::SeqCst) != epoch
-        {
+        let ReportCopy::Loading {
+            key,
+            guard,
+            baseline,
+            ..
+        } = std::mem::take(&mut s.transcript_display.children.report_copy)
+        else {
             return false;
-        }
+        };
         match outcome {
-            Some(Some(text)) => {
+            Some(text) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let expected = baseline.get();
                     tx.read_clipboard(move |s: &mut State, current, tx| {
-                        if !s.current_scope(&scope)
-                            || lease.as_ref().is_some_and(|w| w.strong_count() == 0)
-                            || revocation.is_revoked()
-                            || CLIPBOARD_EPOCH.load(Ordering::SeqCst) != epoch
-                        {
-                            return;
-                        }
-                        if let Some(before) = expected
-                            && rune_theme_codenomad::clipboard::fingerprint(current) != before
+                        if !guard.current(s, &key)
+                            || baseline.get()
+                                != Some(rune_theme_codenomad::clipboard::fingerprint(current))
                         {
                             return;
                         }
@@ -598,16 +678,21 @@ impl Children {
                     let _ = (tx, baseline);
                     // On the web, never write to the clipboard asynchronously after an HTTP
                     // round trip: stage the payload so the user's next click writes it directly.
-                    s.transcript_display.children.report_copy = ReportCopy::Ready {
-                        key,
-                        text,
-                        revocation,
-                    };
+                    if matches!(key, CopyKey::Prompt { .. }) {
+                        crate::shell::notifications::emit(
+                            s,
+                            crate::shell::notifications::Category::Copy,
+                            Some(crate::strings::t("messageItem.actions.copy").to_owned()),
+                            crate::strings::t("rune.ready"),
+                        );
+                    }
+                    s.transcript_display.children.report_copy =
+                        ReportCopy::Ready { key, text, guard };
                 }
                 true
             }
             _ => {
-                if matches!(key, CopyKey::ToolSection(_)) {
+                if matches!(key, CopyKey::ToolSection(_) | CopyKey::Prompt { .. }) {
                     crate::shell::notifications::emit_outcome(
                         s,
                         crate::shell::notifications::Category::Sessions,

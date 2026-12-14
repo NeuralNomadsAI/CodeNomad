@@ -150,19 +150,8 @@ fn abbreviate_home(original: &str, after_users: &str, sep: char) -> String {
 
 fn path_hash(path: &str) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
-    let is_windows = looks_like_windows_path(path);
-    let trimmed = path.trim().trim_end_matches(['/', '\\']);
-    for byte in trimmed.bytes() {
-        let normalized = if is_windows {
-            if byte == b'/' {
-                b'\\'
-            } else {
-                byte.to_ascii_lowercase()
-            }
-        } else {
-            byte
-        };
-        hash ^= u64::from(normalized);
+    for byte in crate::shell::directory_browser::normalize_folder_key(path).bytes() {
+        hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
@@ -348,7 +337,7 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
 
     if let Some(backend) = super::remote_sidecars::browsed_server(l) {
         let times = super::remote_recents::sidecar_times(l, backend);
-        for sidecar in super::remote_sidecars::items(l) {
+        for sidecar in super::remote_sidecars::display_items(l) {
             let Some(&time) = times.get(&sidecar.id) else {
                 continue;
             };
@@ -466,6 +455,122 @@ mod tests {
             attachment_parts: Default::default(),
             view: Default::default(),
         }
+    }
+
+    #[test]
+    fn device_badge_and_rename_follow_the_restored_server_identity() {
+        for backend in ["web", "external"] {
+            let mut s = init();
+            let mut ui = workspace::Ui::new();
+            let mut snapshot = ui.snapshot();
+            let tab = |server| {
+                workspace::Tab::Workspace(blank_workspace(Some(backend), server, "/repo", false))
+            };
+            snapshot.tabs = vec![
+                tab(Some("old")),
+                tab(None),
+                tab(Some("new")),
+                workspace::Tab::Workspace(blank_workspace(None, None, "/local", false)),
+            ];
+            ui.fixture_hydrate(snapshot);
+            ui.fixture_ready();
+            assert_eq!(ui.device_tab_key("", "other", "/repo", false), None);
+            assert_eq!(
+                ui.device_tab_key("", "new", "/local", false).as_deref(),
+                Some("tab-3")
+            );
+            let key = ui.device_tab_key("", "new", "/repo", false).unwrap();
+            assert_eq!(key, "tab-2");
+            s.workspace = Some(ui);
+            assert!(workspace::rename_tab(&mut s, &key, "Current"));
+            assert_eq!(
+                workspace::tab_rename_seed(&s, &key).as_deref(),
+                Some("Current")
+            );
+            assert_eq!(
+                workspace::tab_rename_seed(&s, "tab-0").as_deref(),
+                Some("repo")
+            );
+            assert_eq!(
+                workspace::tab_rename_seed(&s, "tab-1").as_deref(),
+                Some("repo")
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn selection_remove_shortcut_preserves_closed_draft() {
+        let mut s = init();
+        let mut launcher = crate::launcher::Launcher::fixture();
+        let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        launcher.connection = Some(backend.clone());
+        launcher.server_id = Some("srv".into());
+        s.screen = crate::Screen::Launcher(Box::new(launcher));
+        let mut closed = blank_workspace(Some("external"), Some("srv"), "/repo", false);
+        closed.drafts.insert("ses-a".into(), "unsent".into());
+        let mut ui = workspace::Ui::new();
+        ui.fixture_ready();
+        ui.fixture_push_closed(closed, false);
+        crate::settings::fixture_state(
+            &mut s,
+            serde_json::json!({"recentFolders":[{"path":"/repo"}]}),
+        );
+        s.workspace = Some(ui);
+
+        assert_eq!(collect_recent_entries(&s).len(), 1);
+        crate::launcher::remove_recent(&mut s, "/repo", &mut rune::Tx::default());
+        assert!(collect_recent_entries(&s).is_empty());
+
+        let project = crate::catalog::Project {
+            id: "reopened".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        workspace::opened(&mut s, &project);
+        backend.workspace = project.id;
+        backend.session = "ses-a".into();
+        assert_eq!(workspace::bound(&mut s, &backend), "unsent");
+    }
+
+    const NEIGHBORS: [&str; 3] = ["/repo", "/repo ", r"/repo\"];
+
+    #[test]
+    fn folder_paths_saved_recents_keep_each_reopen_target() {
+        let mut s = init();
+        s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        crate::settings::fixture_state(
+            &mut s,
+            serde_json::json!({"recentFolders": [
+                {"path": "/repo", "lastAccessed": 3},
+                {"path": "/repo ", "lastAccessed": 2},
+                {"path": r"/repo\", "lastAccessed": 1},
+                {"path": "   "}, {"path": ""}
+            ]}),
+        );
+        let entries = collect_recent_entries(&s);
+        let targets: Vec<_> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        assert_eq!(targets, NEIGHBORS);
+    }
+
+    #[test]
+    fn folder_paths_recent_actions_distinguish_posix_neighbors() {
+        for key in [path_menu_key, recent_row_key, open_badge_key] {
+            let keys = NEIGHBORS.map(key);
+            let distinct: std::collections::HashSet<_> = keys.iter().collect();
+            assert_eq!(distinct.len(), NEIGHBORS.len(), "{keys:?}");
+            assert_eq!(key("/repo/"), key("/repo"));
+            assert_eq!(key(r"\\Server\Share\Repo\"), key(r"\\server\share\repo"));
+            assert_ne!(key(r"\\server\share"), key("//server/share"));
+        }
+    }
+
+    #[test]
+    fn folder_paths_quick_launcher_keeps_posix_neighbors() {
+        use crate::shell::directory_browser::normalize_folder_key;
+        let keys = NEIGHBORS.map(normalize_folder_key);
+        assert_eq!(keys, NEIGHBORS);
+        assert_eq!(normalize_folder_key(r"/repo\/"), r"/repo\");
     }
 
     #[test]

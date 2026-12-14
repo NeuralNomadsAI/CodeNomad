@@ -548,7 +548,13 @@ impl Controls {
             return;
         };
         if let Some(id) = option.builtin_id {
-            if prefs.save_palette_override(id, option.dark, colors) {
+            let saved = if id == "custom" {
+                let colors = palettes::merge_edited_colors(&option.colors, &colors, &edited_fields);
+                prefs.save_palette_override(id, option.dark, colors)
+            } else {
+                prefs.save_palette_override_fields(id, option.dark, colors, Some(edited_fields))
+            };
+            if saved {
                 let mut draft = self.draft.borrow_mut();
                 draft.local_error = false;
                 draft.awaiting_save = Some(SavedTarget::BuiltInOrCustom);

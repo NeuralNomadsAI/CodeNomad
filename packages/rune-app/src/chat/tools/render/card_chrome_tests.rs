@@ -3,6 +3,126 @@ use rune::{Env, Runtime};
 use rune_theme_codenomad::layout::Layout;
 use serde_json::json;
 
+#[test]
+fn audit_chat_show_arguments_on_collapsed_plan_reveals_input() {
+    let mut s = init();
+    s.phase = Phase::Ready;
+    let row = crate::history::decode_message(&json!({
+        "id":"step","type":"assistant","time":{"completed":1},"content":[{
+            "type":"tool","id":"plan","name":"todowrite","state":{"status":"completed",
+            "input":{"todos":[{"content":"Read","status":"pending","priority":"high"}]},
+            "metadata":{"todos":[{"content":"Read","status":"pending"}]}}
+        }]
+    }))
+    .unwrap();
+    s.messages.push(row.into());
+    Display::set_expanded(&mut s, "tool-step:4:plan", false);
+    let mut rt = Runtime::new(s, crate::view, (960.0, 720.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let (x, y) = rt.find("header-input-tool-step:4:plan").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Read"));
+    assert!(tree.contains("priority"), "missing raw plan arguments");
+}
+
+#[test]
+fn audit_chat_reveal_long_diagnostic_updates_the_tool_card() {
+    let mut s = init();
+    crate::settings::fixture_transcript(&mut s, json!({"diagnosticsExpansion":"expanded"}));
+    let row = crate::history::decode_message(&json!({
+        "id":"step","type":"assistant","time":{"completed":1},"content":[{
+            "type":"tool","id":"edit","name":"edit","state":{"status":"completed",
+            "input":{"filePath":"f.rs"},"metadata":{"diagnostics":{"f.rs":[
+                {"message":format!("{}DIAG_TAIL", "x".repeat(10_001))}
+            ]}}}
+        }]
+    }))
+    .unwrap();
+    s.messages.push(row.into());
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| {
+            cx.web_focus();
+            let crate::content::Part::Tool(tool) = &s.messages[0].parts[0] else {
+                panic!("missing edit")
+            };
+            super::view(s, "step", tool, false)
+        },
+        (960.0, 720.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(!rt.accessibility_json().to_string().contains("DIAG_TAIL"));
+    rt.update(|_, tx| tx.focus("reveal-tool-step:4:edit-diagnostics-0", true));
+    rt.frame(0.02);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
+    rt.frame(0.02);
+    assert!(
+        rt.state
+            .transcript_display
+            .steps("tool-step:4:edit-diagnostics-0")
+            > 0
+    );
+    assert!(rt.accessibility_json().to_string().contains("DIAG_TAIL"));
+}
+
+#[test]
+fn audit_chat_shell_progress_stays_overwritten_on_completion_and_copies_raw() {
+    let raw = "10%\r50%\rdone";
+    let row = |status: &str| {
+        crate::history::decode_message(&json!({
+            "id":"step","type":"assistant","content":[{
+                "type":"tool","id":"cmd","name":"bash","state":{
+                    "status":status,"input":{"command":"job"},
+                    "metadata":{"output":raw},"content":[{"type":"text","text":raw}]
+                }
+            }]
+        }))
+        .unwrap()
+    };
+    let mut s = init();
+    s.messages.push(row("running").into());
+    Display::set_expanded(&mut s, "tool-step:3:cmd", true);
+    let mut rt = Runtime::new(
+        s,
+        |s, _| {
+            let crate::content::Part::Tool(tool) = &s.messages[0].parts[0] else {
+                panic!("missing shell")
+            };
+            super::view(s, "step", tool, true)
+        },
+        (960.0, 720.0),
+        Env::new(false, 1.0),
+    );
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let rendered = |rt: &Runtime<crate::State>| {
+        rt.elements()
+            .into_iter()
+            .filter(|el| !el.exiting)
+            .filter_map(|el| el.text)
+            .find(|text| text.starts_with("$ job"))
+            .unwrap()
+    };
+    rt.frame(0.0);
+    assert_eq!(rendered(&rt), "$ job\ndone");
+    rt.update(|s, _| s.messages[0] = row("completed").into());
+    rt.frame(0.02);
+    let (x, y) = rt.find("copy-tool-step:3:cmd-output").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert_eq!(clipboard.text().unwrap().as_str(), format!("$ job\n{raw}"));
+    assert_eq!(rendered(&rt), "$ job\ndone");
+}
+
 const PNG_SAMPLE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNQSFjwHx9moL0CAFNzQ+EMxFw9AAAAAElFTkSuQmCC";
 
 #[cfg(not(target_arch = "wasm32"))]

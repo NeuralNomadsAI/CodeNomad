@@ -300,7 +300,10 @@ fn reconcile_other_session_form_owner_retires_settled_form_and_preserves_sibling
                 // Settled elsewhere: owner returns an authoritative empty list.
                 ("200 OK", r#"{"data":[]}"#.to_string())
             } else if first_line.contains("/session/ses_deleted/form ") {
-                ("404 Not Found", r#"{"error":"not found"}"#.to_string())
+                (
+                    "404 Not Found",
+                    r#"{"_tag":"SessionNotFoundError","sessionID":"ses_deleted"}"#.to_string(),
+                )
             } else {
                 ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
             };
@@ -725,6 +728,16 @@ fn reconcile_form_owner_snapshot_returns_none_when_external_or_global_owner_read
                 )
             } else if first_line.contains("/session/ses_forbidden/form ") {
                 ("403 Forbidden", r#"{"error":"Forbidden"}"#.to_string())
+            } else if first_line.contains("/session/ses_workspace/form ") {
+                (
+                    "404 Not Found",
+                    r#"{"error":"Workspace not found"}"#.to_string(),
+                )
+            } else if first_line.contains("/session/ses_mismatch/form ") {
+                (
+                    "404 Not Found",
+                    r#"{"_tag":"SessionNotFoundError","sessionID":"different"}"#.to_string(),
+                )
             } else {
                 (
                     "500 Internal Server Error",
@@ -757,13 +770,20 @@ fn reconcile_form_owner_snapshot_returns_none_when_external_or_global_owner_read
         .is_none(),
         "failed OtherSession owner read must return None instead of an unverified snapshot"
     );
-    let moved = rt
-        .block_on(backend.reconcile_form_owner_snapshot(&Action::Cancel(
-            "frm_moved".into(),
-            FormOwner::OtherSession("ses_moved".into()),
-        )))
-        .expect("HTTP 403 session_located_elsewhere must confirm moved-out session absent");
-    assert_eq!(moved.scanned_other_sessions, vec!["ses_moved".to_string()]);
+    let moved = FormOwner::OtherSession("ses_moved".into());
+    assert!(matches!(
+        rt.block_on(backend.form_owner_read(&moved)),
+        Some(Err(crate::catalog::SessionAbsence::LocatedElsewhere))
+    ));
+    for session in ["ses_workspace", "ses_mismatch", "ses_moved"] {
+        assert!(
+            rt.block_on(backend.reconcile_form_owner_snapshot(&Action::Cancel(
+                "frm_other".into(),
+                FormOwner::OtherSession(session.into()),
+            )))
+            .is_none()
+        );
+    }
     assert!(
         rt.block_on(backend.reconcile_form_owner_snapshot(&Action::Cancel(
             "frm_forbidden".into(),

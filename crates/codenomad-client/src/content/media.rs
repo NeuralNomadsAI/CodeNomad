@@ -10,6 +10,32 @@ mod deferred;
 pub use deferred::DeferredPicture;
 pub(super) const ROW_IMAGE_BYTES: usize = 256 * 1024;
 
+pub(super) fn remaining_image_bytes(parts: &[super::Part], replacing: Option<&str>) -> usize {
+    parts.iter().fold(ROW_IMAGE_BYTES, |left, part| match part {
+        super::Part::Tool(tool) if Some(tool.id.as_str()) != replacing => tool
+            .pictures
+            .iter()
+            .filter(|picture| picture.is_image())
+            .fold(left, |left, picture| {
+                left.saturating_sub(picture.source.retained_bytes())
+            }),
+        _ => left,
+    })
+}
+
+pub(super) fn fit_images(tool: &mut Arc<super::Tool>, left: &mut usize) {
+    for index in 0..tool.pictures.len() {
+        let picture = &tool.pictures[index];
+        if picture.is_image() {
+            if let Some(remaining) = left.checked_sub(picture.source.retained_bytes()) {
+                *left = remaining;
+            } else {
+                Arc::make_mut(tool).pictures[index].source = PictureSource::Unavailable;
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     pub name: Option<String>,

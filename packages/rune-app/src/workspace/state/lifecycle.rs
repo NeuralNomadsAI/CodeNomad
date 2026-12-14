@@ -1,6 +1,6 @@
 use super::{
     Backend, Cache, Project, ProjectScope, State, Tab, TextEdit, Tx, Workspace, activate, capture,
-    drafts, new_tab, recover_missing_session_draft, same_folder, temporary,
+    drafts, recover_missing_session_draft, same_folder, temporary,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform;
@@ -258,12 +258,17 @@ pub fn prepare_open(s: &mut State, tx: &mut Tx) -> bool {
         {
             return false;
         }
-        let folder = s
+        let (folder, server) = s
             .screen
             .launcher()
-            .map(|l| l.folder.text.clone())
+            .map(|l| {
+                (
+                    l.folder.text.clone(),
+                    crate::launcher::saved_server::capture(l),
+                )
+            })
             .unwrap_or_default();
-        new_tab(s, tx);
+        super::tabs::append_tab_on_server(s, Tab::Blank, server, tx);
         if let Some(l) = s.screen.launcher_mut() {
             l.folder = TextEdit::new(folder);
         }
@@ -346,26 +351,58 @@ pub(crate) fn profile_policy_changed(
 }
 
 pub(crate) fn renew_connection(s: &mut State) {
-    let Some(current) = s.screen.launcher().and_then(|l| l.connection.as_ref()) else {
+    let Some(launcher) = s.screen.launcher() else {
         return;
     };
+    let Some(current) = &launcher.connection else {
+        return;
+    };
+    let browsing = launcher.project.is_none();
+    let renew = |backend: &mut Backend| {
+        if backend.base != current.base
+            || backend.client.server_identity().is_none()
+            || backend.client.server_identity() != current.client.server_identity()
+            || (browsing && backend.client.same_relay_generation(&current.client))
+        {
+            return false;
+        }
+        backend.client = current.client.clone();
+        backend.client_id.clone_from(&current.client_id);
+        true
+    };
     if let Some(ui) = &mut s.workspace {
-        for (index, item) in ui.entries.iter_mut().enumerate() {
-            if let Some(backend) = &mut item.binding
-                && backend.base == current.base
-                && backend.client.server_identity().is_some()
-                && backend.client.server_identity() == current.client.server_identity()
-            {
-                backend.client = current.client.clone();
-                backend.client_id.clone_from(&current.client_id);
-                if index != ui.active
-                    && item.cache.is_some()
-                    && let Tab::Workspace(w) = &item.saved
-                    && let Some(id) = &w.active_session_id
-                {
-                    item.rebind_after_send = Some(id.clone());
-                }
+        let stashed = s
+            .temporary
+            .stashed_for_snapshot_mut()
+            .filter(|_| current.client.relayed())
+            .map(|stashed| {
+                renew(&mut stashed.backend);
+                &mut stashed.entry
+            });
+        for (index, item) in ui.entries.iter_mut().chain(stashed).enumerate() {
+            if !item.binding.as_mut().is_some_and(renew) {
+                continue;
             }
+            // Activation restores the launcher's connection from the tab's selection.
+            if current.client.relayed() {
+                item.selected_server = crate::launcher::saved_server::capture(launcher);
+            }
+            if index != ui.active
+                && item.cache.is_some()
+                && let Tab::Workspace(w) = &item.saved
+                && let Some(id) = &w.active_session_id
+            {
+                item.rebind_after_send = Some(id.clone());
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if current.client.relayed()
+            && let Some(store) = &ui.persistence.store
+        {
+            // A new relay generation can arrive without a snapshot revision.
+            store.renew_departures(|backend| {
+                renew(backend);
+            });
         }
     }
 }
@@ -498,7 +535,7 @@ pub fn opened(s: &mut State, project: &Project) {
         });
     let initial_name = recent_name
         .map_or(inherited_name, |name| {
-            super::tabs::sanitize_project_name(&name)
+            Workspace::sanitize_project_name(&name)
         })
         .or_else(|| {
             if project.temporary {

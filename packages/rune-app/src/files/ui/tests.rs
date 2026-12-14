@@ -126,6 +126,34 @@ fn compressed_hidden_drawer_revokes_tree_reads_and_retains_its_intention() {
 }
 
 #[test]
+fn hidden_tree_keeps_a_wake_until_the_reader_revalidates() {
+    use crate::files::test_http::Http;
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut ui = http.ui(Default::default(), "idle-reader");
+        ui.open("lib.rs".into());
+        ui.reader.scene(Ok(codenomad_client::files::Preview {
+            workspace_id: "owned".into(),
+            path: "lib.rs".into(),
+            bytes: b"old".to_vec(),
+            version: Some("v1".into()),
+        }));
+        ui.poll(10.0);
+        assert!(!ui.tree_visible() && !ui.reader.busy());
+        observed(&mut ui, "owned");
+        ui.poll(10.05);
+        ui.poll(ui.next_wake().expect("filesystem event deadline"));
+        if !ui.reader.busy() {
+            ui.poll(ui.next_wake().expect("reader refresh deadline"));
+        }
+        http.request("GET", "lib.rs")
+            .await
+            .preview("lib.rs", "bmV3", Some("v2"))
+            .await;
+    });
+}
+
+#[test]
 fn passive_bursts_coalesce_before_invalidating_hidden_snapshots() {
     let mut ui = owner();
     observed(&mut ui, "foreign");

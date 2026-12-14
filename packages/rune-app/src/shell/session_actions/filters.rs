@@ -1,5 +1,5 @@
-use super::{ArchiveFilter, FilterBarState, SessionSort, active_scope};
-use crate::{State, workspace};
+use super::{ArchiveFilter, Backend, FilterBarState, Project, SessionSort, active_scope};
+use crate::{State, shell::sidebar, workspace};
 use rune::Tx;
 use std::collections::HashSet;
 
@@ -218,19 +218,116 @@ pub(crate) fn toggle_expanded(s: &mut State, session_id: String) {
         s.session_actions.expanded.insert(session_id);
     }
     s.session_actions.expanded_version = s.session_actions.expanded_version.wrapping_add(1);
+    save_expansion(s);
+}
+
+pub(super) fn save_expansion(s: &mut State) {
+    if let Some(ui) = &mut s.workspace
+        && let Some(project) = s.screen.launcher().and_then(|l| l.project.as_ref())
+    {
+        ui.save_expanded_sessions(&project.id, &s.session_actions.expanded);
+    }
+}
+
+// Follow the catalogue's parent index. Incomplete or cyclic paths stay closed.
+fn ancestor_path(
+    backend: &Backend,
+    project: &Project,
+    mut parent: String,
+    target: impl Fn(&str) -> bool,
+) -> Option<Vec<String>> {
+    let mut path = Vec::new();
+    for _ in 0..sidebar::MAX_TREE_DEPTH {
+        if target(&parent) {
+            path.push(parent);
+            return Some(path);
+        }
+        let next = backend.session_parent_id(project, &parent)?;
+        path.push(parent);
+        parent = next;
+    }
+    None
+}
+
+fn expand(s: &mut State, ids: impl IntoIterator<Item = String>) -> bool {
+    let before = s.session_actions.expanded.len();
+    s.session_actions.expanded.extend(ids);
+    if s.session_actions.expanded.len() == before {
+        return false;
+    }
+    s.session_actions.expanded_version = s.session_actions.expanded_version.wrapping_add(1);
+    true
+}
+
+pub(super) fn expand_active_branches(s: &mut State) -> bool {
+    use workspace::SessionRowStatus::{Compacting, NeedsInput, NeedsPermission, Working};
+
+    let Some(selected) = s.session_actions.last_active_session.as_deref() else {
+        return false;
+    };
+    let Some(l) = s.screen.launcher() else {
+        return false;
+    };
+    if !s.shell.visible(0)
+        || l.show_search
+        || crate::launcher::pending_selection(s).is_some()
+        || !crate::settings::auto_expand_active_subsessions(s)
+    {
+        return false;
+    }
+    let Some((backend, project)) = l.connection.as_ref().zip(l.project.as_ref()) else {
+        return false;
+    };
+    let revision = (
+        workspace::session_status_version(s),
+        backend.session_children_version(),
+        l.sessions_revision,
+        sidebar::agent_revision(s),
+    );
+    if s.session_actions.activity.revision == Some(revision) {
+        return false;
+    }
+
+    // Only a new activity transition may undo a manual collapse.
+    let mut seen = std::collections::HashMap::new();
+    let mut open = HashSet::new();
+    for id in workspace::session_live_ids(s) {
+        if id == selected {
+            continue;
+        }
+        let Some(status @ (Working | Compacting | NeedsInput | NeedsPermission)) =
+            workspace::session_badge_state(s, id)
+        else {
+            continue;
+        };
+        if let Some(parent) = backend.session_parent_id(project, id)
+            && let Some(path) = ancestor_path(backend, project, parent, |id| id == selected)
+        {
+            if s.session_actions.activity.seen.get(id) != Some(&status) {
+                open.extend(path);
+            }
+            seen.insert(id.to_owned(), status);
+        }
+    }
+    let visible = !open.is_subset(&s.session_actions.expanded) && sidebar::row_visible(s, selected);
+    s.session_actions.activity.revision = Some(revision);
+    s.session_actions.activity.seen = seen;
+    visible && expand(s, open)
 }
 
 pub(super) fn expand_ancestors_for_active(s: &mut State) -> bool {
-    let active = workspace::active_session(s).map(str::to_owned);
-    if active.is_none() {
-        s.session_actions.last_active_session = None;
-        s.session_actions.last_expand_attempt = None;
+    let active = workspace::active_session(s);
+    if s.session_actions.last_active_session.as_deref() == active {
+        if active.is_none() {
+            s.session_actions.last_expand_attempt = None;
+        }
         return false;
     }
-    if s.session_actions.last_active_session == active {
-        return false;
-    }
+    let active = active.map(str::to_owned);
+    s.session_actions.activity = Default::default();
+    s.session_actions.last_active_session = None;
     let Some(target_id) = active else {
+        s.session_actions.last_expand_attempt = None;
         return false;
     };
     let Some((backend, project, _)) = active_scope(s) else {
@@ -269,38 +366,14 @@ pub(super) fn expand_ancestors_for_active(s: &mut State) -> bool {
         .chain(l.linked.rows.iter())
         .map(|row| row.id.as_str())
         .collect();
-    let mut visited = HashSet::from([target_id.clone()]);
-    let mut path = Vec::new();
-    let mut cursor = first_parent;
-    let mut reached_root = false;
-    for _ in 0..8 {
-        if !visited.insert(cursor.clone()) {
-            break;
-        }
-        path.push(cursor.clone());
-        if roots.contains(cursor.as_str()) {
-            reached_root = true;
-            break;
-        }
-        let Some(parent) = backend.session_parent_id(&project, &cursor) else {
-            break;
-        };
-        cursor = parent;
-    }
-    if !reached_root {
+    let Some(path) = ancestor_path(&backend, &project, first_parent, |id| roots.contains(id))
+    else {
         // Leave `last_active_session` unlatched so a later background page can still expand it,
         // while caching the attempt fingerprint until the listing or child edges change.
         s.session_actions.last_expand_attempt = Some(attempt_key);
         return false;
-    }
+    };
     s.session_actions.last_active_session = Some(target_id);
     s.session_actions.last_expand_attempt = None;
-    let mut changed = false;
-    for ancestor in path {
-        changed |= s.session_actions.expanded.insert(ancestor);
-    }
-    if changed {
-        s.session_actions.expanded_version = s.session_actions.expanded_version.wrapping_add(1);
-    }
-    changed
+    expand(s, path)
 }

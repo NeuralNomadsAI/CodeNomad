@@ -97,6 +97,7 @@ pub(crate) struct Reader {
     installed: bool,
     hidden: bool,
     resume_pending: bool,
+    filter_target: Option<demand::Target>,
     resume_oldest: bool,
     resume_latest: bool,
     awaiting_anchor: bool,
@@ -186,6 +187,7 @@ impl Reader {
                 installed: false,
                 hidden: false,
                 resume_pending: false,
+                filter_target: None,
                 resume_oldest: false,
                 resume_latest: false,
                 awaiting_anchor: false,
@@ -252,7 +254,8 @@ impl Reader {
     }
 
     pub(crate) fn blocks_send_while(&self, stream_offline: bool) -> bool {
-        self.pending_placement
+        self.cold_initial
+            || self.pending_placement
             || (!self.installed && self.provisional.is_some())
             || self.hidden
             || self.gap
@@ -304,10 +307,10 @@ mod preview;
 mod reconcile;
 mod sync;
 
-pub(super) use lifecycle::refresh_after_message_action;
 pub(crate) use lifecycle::{
     invalidate, latest, reconnecting, refresh_for_filter_change, resume, retry, suspend,
 };
+pub(super) use lifecycle::{refresh_after_message_action, refresh_window};
 pub(crate) use pages::install_page;
 pub(crate) use pages::{
     admit_page, announce_paging, await_pending_anchor, cancel_oldest_resume, cancel_page,

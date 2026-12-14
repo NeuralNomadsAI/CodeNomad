@@ -439,6 +439,68 @@ fn descriptions_added_above_a_command_keep_it_visible_at_the_same_index() {
 }
 
 #[test]
+fn hidden_directory_path_keeps_its_leading_dot() {
+    let mut rt = runtime();
+    rt.paste("@.git");
+    rt.frame(0.0);
+    rt.update(|s, _| {
+        let picker = &mut s.composer.picker;
+        picker.mentions.files.push(Item::File(ProjectMatch {
+            path: ".github".into(),
+            kind: EntryKind::Directory,
+        }));
+        picker.refresh_entries();
+    });
+    press(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    let (prompt, _) = rt
+        .state
+        .composer
+        .draft
+        .prepare(
+            &rt.state.draft,
+            "msg_hidden",
+            codenomad_client::prompt::Delivery::Steer,
+        )
+        .unwrap();
+    assert_eq!(prompt.text, "./.github/");
+    assert!(prompt.files.is_empty());
+}
+
+#[test]
+fn selected_agent_mention_skips_email_and_longer_names() {
+    let mut rt = runtime();
+    let prefix = "🦀 user@review @reviewer ";
+    rt.paste(&format!("{prefix}@rev"));
+    rt.frame(0.0);
+    rt.update(|s, _| {
+        let picker = &mut s.composer.picker;
+        picker.mentions.catalog.push(Item::Agent(named("review")));
+        picker.refresh_entries();
+    });
+    press(&mut rt, Key::Enter, Mods::default());
+    let (prompt, _) = rt
+        .state
+        .composer
+        .draft
+        .prepare(
+            &rt.state.draft,
+            "msg_agent",
+            codenomad_client::prompt::Delivery::Steer,
+        )
+        .unwrap();
+    let mention = prompt.agents[0].mention.as_ref().unwrap();
+    assert_eq!(mention.start, prefix.encode_utf16().count());
+    assert_eq!(mention.end, prompt.text.encode_utf16().count());
+}
+
+#[test]
 fn shift_enter_resolves_both_mentions_of_the_same_folder() {
     let mut rt = runtime();
     rt.paste("Voir @docs puis user@docs et @docs2 avant @doc");
@@ -633,6 +695,36 @@ fn an_automatic_mention_target_follows_the_first_file() {
     assert_eq!(rt.state.draft.text, "@./review.ts ");
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn enter_chooses_the_current_agent_while_file_matches_refresh() {
+    let mut rt = runtime();
+    rt.paste("@r");
+    rt.frame(0.0);
+    rt.update(|s, _| {
+        let picker = &mut s.composer.picker;
+        picker.backend = Some(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+        picker.mentions.directory = Some("/project".into());
+        picker.mentions.catalog.push(Item::Agent(named("reviewer")));
+        for path in ["readme.md", "reviewer.md"] {
+            picker.mentions.files.push(Item::File(ProjectMatch {
+                path: path.into(),
+                kind: EntryKind::File,
+            }));
+        }
+        picker.refresh_entries();
+        assert_eq!(picker.entries[picker.selected].label(), "readme.md");
+    });
+    rt.poll = None; // Hold the next file reply until after Enter.
+    rt.paste("eviewer");
+    rt.frame(0.0);
+    assert!(rt.state.composer.picker.loading());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.draft.text, "@reviewer ");
+    assert!(matches!(&rt.state.composer.draft.attachments[..],
+        [Attachment::Agent(name)] if name == "reviewer"));
+}
+
 #[test]
 fn deleting_a_selected_mention_does_not_leave_a_sendable_attachment() {
     let mut rt = runtime();
@@ -653,6 +745,54 @@ fn deleting_a_selected_mention_does_not_leave_a_sendable_attachment() {
     press(&mut rt, Key::Delete, Mods::default());
     assert!(rt.state.draft.text.is_empty());
     assert!(rt.state.composer.draft.attachments.is_empty());
+}
+
+#[test]
+fn selected_builtin_does_not_dispatch_an_identically_named_custom_command() {
+    let mut rt = runtime();
+    let (sender, receiver) = bounded(1);
+    rt.state.commands = Some(sender);
+    rt.state.phase = Phase::Streaming;
+    rt.state.composer.picker.add_test_command("compact");
+    rt.paste("/compact");
+    rt.frame(0.0);
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.draft.text, "/compact ");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(receiver.try_recv().is_err());
+    assert_eq!(rt.state.draft.text, "/compact ");
+}
+
+#[test]
+fn rejected_typed_command_waits_for_its_custom_homonym_before_retry() {
+    use crate::transport::{Command, PromptOutcome};
+
+    let mut rt = runtime();
+    let (sender, receiver) = bounded(1);
+    rt.state.commands = Some(sender);
+    rt.state.composer.picker.add_test_command("compact");
+    rt.state.draft = TextEdit::new("/compact ");
+    rt.update(|s, tx| crate::composer::send(s, tx, false));
+    let Command::Slash { attempt, name, .. } = receiver.try_recv().unwrap() else {
+        panic!("expected custom command");
+    };
+    assert_eq!(name, "compact");
+    crate::composer::acknowledge(&mut rt.state, &attempt, PromptOutcome::Rejected);
+    assert_eq!(rt.state.draft.text, "/compact ");
+
+    rt.state.composer.picker.commands.items.clear();
+    assert!(rt.state.composer.picker.command_unavailable("/compact "));
+    assert_eq!(
+        rt.state.composer.picker.selected_command("/compact "),
+        Some(("compact", ""))
+    );
+    assert!(!crate::composer::can_send(&rt.state));
+    rt.state.composer.picker.add_test_command("compact");
+    rt.update(|s, tx| crate::composer::send(s, tx, false));
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(Command::Slash { name, text, .. }) if name == "compact" && text.is_empty()
+    ));
 }
 
 #[test]
@@ -1235,8 +1375,11 @@ fn empty_picker_does_not_block_send_newline_or_tab_and_click_restores_focus() {
 
     // 4. Clicking an entry in a populated prompt picker restores focus to the composer.
     rt.update(|s, tx| {
+        s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+        assert!(!s.composer.picker.open());
         s.draft.replace_text("@rev");
         s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
+        assert!(s.composer.picker.open());
         s.composer.picker.mentions.directory = Some("D:/test".into());
         s.composer
             .picker
@@ -1262,6 +1405,103 @@ fn empty_picker_does_not_block_send_newline_or_tab_and_click_restores_focus() {
         rt.state.draft.focused,
         "clicking a prompt picker entry must restore focus to the composer editor"
     );
+}
+
+#[test]
+fn final_input_recalling_custom_compact_preserves_the_selected_builtin_draft() {
+    recall_custom_over_builtin("compact");
+}
+
+#[test]
+fn final_input_recalling_custom_undo_preserves_the_selected_builtin_draft() {
+    recall_custom_over_builtin("undo");
+}
+
+fn recall_custom_over_builtin(command: &str) {
+    use crate::composer::{acknowledge, can_send, recall};
+    use crate::transport::{Command, PromptOutcome};
+
+    let mut rt = runtime();
+    let (sender, receiver) = bounded(1);
+    rt.state.commands = Some(sender);
+    rt.state.phase = Phase::Streaming;
+    rt.state.composer.picker.add_test_command(command);
+    let send_custom = |rt: &mut Runtime<State>, stage: &str| {
+        press(rt, Key::Enter, Mods::default());
+        let Ok(Command::Slash {
+            attempt,
+            name,
+            text,
+            ..
+        }) = receiver.try_recv()
+        else {
+            panic!("{stage}: expected custom /{command}");
+        };
+        assert_eq!((name.as_str(), text.as_str()), (command, ""));
+        acknowledge(
+            &mut rt.state,
+            &attempt,
+            PromptOutcome::Confirmed(attempt.clone()),
+        );
+    };
+
+    let draft = format!("/{command} ");
+    rt.paste(&draft);
+    rt.frame(0.0);
+    send_custom(&mut rt, "initial send");
+    rt.update(|_, tx| tx.focus("composer", false));
+    rt.frame(0.0);
+    rt.paste(draft.trim_end());
+    rt.frame(0.0);
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.draft.text, draft);
+    assert!(!can_send(&rt.state), "built-in /{command} waits for idle");
+
+    let skill = Attachment::Skill {
+        id: "review".into(),
+        name: "Review".into(),
+    };
+    rt.update(|s, tx| {
+        assert!(s.composer.draft.attach(skill.clone()));
+        assert!(recall::step(s, true, true, tx));
+    });
+    rt.frame(0.0);
+    assert_eq!(rt.state.draft.text, draft);
+    assert!(rt.state.composer.draft.attachments.is_empty());
+    send_custom(&mut rt, "recall");
+
+    assert!(rt.state.composer.recall.is_none());
+    assert_eq!(rt.state.draft.text, draft);
+    assert_eq!(rt.state.composer.draft.attachments, [skill]);
+    assert!(
+        !can_send(&rt.state),
+        "restored /{command} must remain built-in"
+    );
+}
+
+#[test]
+fn recalling_a_builtin_does_not_inherit_the_custom_draft_route() {
+    use crate::composer::{can_send, recall};
+
+    let mut rt = runtime();
+    let (sender, _receiver) = bounded(1);
+    rt.state.commands = Some(sender);
+    rt.state.phase = Phase::Streaming;
+    assert!(recall::record(&mut rt.state, "/redo".into(), true));
+    rt.state.composer.picker.add_test_command("redo");
+    rt.paste("/redo ");
+    rt.frame(0.0);
+    assert!(can_send(&rt.state));
+    rt.update(|s, tx| {
+        assert!(recall::step(s, true, true, tx));
+        assert_eq!(s.draft.text, "/redo");
+        assert!(!can_send(s), "recalled built-in waits for idle");
+        assert!(recall::step(s, false, true, tx));
+        assert_eq!(s.draft.text, "/redo ");
+        assert!(can_send(s), "restored custom command can run");
+        s.composer.picker.commands.items.clear();
+        assert!(s.composer.picker.command_unavailable(&s.draft.text));
+    });
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -439,3 +439,225 @@ fn in_place_text_and_tool_input_deltas_and_single_pass_part_bytes_match_semantic
     assert_eq!(pb.tool_text, content::tool_text_bytes(&mixed.parts));
     history::check(&[std::sync::Arc::new(mixed)]).unwrap();
 }
+
+#[test]
+fn content_equal_open_page_keeps_text_closed_after_end() {
+    let mut live = row(json!([{"type":"text","text":"done"}]));
+    let mut stale = [live.clone().into()];
+    content::apply_text(&mut live, &event("ended", 0, "done")).unwrap();
+    content::merge_page(&[live.into()], &mut stale).unwrap();
+    let merged = std::sync::Arc::make_mut(&mut stale[0]);
+    assert_eq!(
+        content::apply_text(merged, &event("delta", 0, " replay")).unwrap(),
+        TextFit::Drop
+    );
+    assert_eq!(merged.body, "done");
+}
+
+#[test]
+fn content_equal_open_page_keeps_reasoning_end_time() {
+    let mut live = [row(json!([{"type":"reasoning","text":"done","time":{"created":1}}])).into()];
+    let mut stale = live.clone();
+    let end = content::ReasoningEvent::End {
+        ordinal: 0,
+        at: 2,
+        text: "done".into(),
+    };
+    assert_eq!(
+        content::apply_reasoning(&mut live, "assistant", &end),
+        TextFit::Applied
+    );
+    content::merge_page(&live, &mut stale).unwrap();
+    assert!(matches!(&stale[0].parts[0], Part::Reasoning(r)
+        if r.completed == Some(2) && r.provenance == TextProvenance::Closed));
+}
+
+#[test]
+fn content_unnumbered_delta_cannot_change_completed_history() {
+    let mut settled = history::decode_message(&json!({
+        "id":"assistant","type":"assistant","time":{"created":1,"completed":2},
+        "content":[{"type":"text","text":"done"}]
+    }))
+    .unwrap();
+    let delta = TextEvent::Delta {
+        ordinal: None,
+        text: "!".into(),
+    };
+    content::apply_text(&mut settled, &delta).unwrap();
+    assert_eq!(settled.body, "done");
+}
+
+fn only_tool(message: &Message) -> &content::Tool {
+    let [Part::Tool(tool)] = &message.parts[..] else {
+        panic!("expected one tool")
+    };
+    tool
+}
+
+fn tool_event(rows: &mut [history::Row], kind: &str, data: Value) {
+    let mut totals = history::RowTotals::of_rows(rows);
+    let (_, fits) =
+        content::apply_tool_checked_with_totals(rows, &mut totals, 0, kind, &data, Some(2));
+    assert!(fits);
+}
+
+#[test]
+fn content_streaming_page_without_input_keeps_live_arguments() {
+    let mut live = [row(json!([])).into()];
+    tool_event(
+        &mut live,
+        "session.tool.input.started",
+        json!({"id":"t","name":"bash"}),
+    );
+    let delta = "session.tool.input.delta";
+    tool_event(&mut live, delta, json!({"id":"t","delta":"{\"command\":"}));
+    let part = json!({"type":"tool","id":"t","name":"bash","state":{"status":"streaming"}});
+    let mut page = [row(json!([part])).into()];
+    content::merge_page(&live, &mut page).unwrap();
+    tool_event(&mut page, delta, json!({"id":"t","delta":"\"fixture\"}"}));
+    assert_eq!(only_tool(&page[0]).input, r#"{"command":"fixture"}"#);
+}
+
+#[test]
+fn content_stale_pending_page_cannot_restart_a_settled_tool() {
+    let mut pending = tool();
+    pending["state"] = json!({"status":"pending"});
+    let mut page = [row(json!([pending])).into()];
+    content::merge_page(&[row(json!([tool()])).into()], &mut page).unwrap();
+    assert_eq!(only_tool(&page[0]).output, "passive result");
+    assert_eq!(only_tool(&page[0]).status, "completed");
+}
+
+#[test]
+fn content_child_tool_stays_within_its_share_after_dropping_input() {
+    let cap = 16 * 1024;
+    let message = row(json!([{"type":"tool","id":"t","name":"execute","state":{
+        "status":"completed","input":{"code":"x".repeat(cap)},
+        "content":[{"type":"text","text":"y".repeat(cap)}]
+    }}]));
+    let retained = only_tool(&message).with_budget(cap).retained_bytes();
+    assert!(retained <= cap, "retained {retained} > {cap}");
+}
+
+#[test]
+fn content_tool_input_does_not_splice_across_a_rejected_delta() {
+    let mut live = [row(json!([])).into()];
+    tool_event(
+        &mut live,
+        "session.tool.input.started",
+        json!({"id":"t","name":"write"}),
+    );
+    let body = "x".repeat(256 * 1024);
+    for delta in ["{\"content\":\"", body.as_str(), "\"}"] {
+        tool_event(
+            &mut live,
+            "session.tool.input.delta",
+            json!({"id":"t","delta":delta}),
+        );
+    }
+    let shown = only_tool(&live[0]).input.as_str().unwrap();
+    assert!(format!("{{\"content\":\"{body}\"}}").starts_with(shown));
+}
+
+#[test]
+fn content_trimmed_execute_diff_never_shows_a_previous_edit_with_identical_stats() {
+    let metadata = |status: &str, patch: &str| {
+        json!({
+            "toolCalls":[{"tool":"edit","status":"completed"},{"tool":"edit","status":status}],
+            "files":[{"file":"a.rs","status":"modified","additions":1,"deletions":1,"patch":patch}]
+        })
+    };
+    let old = "@@ -1 +1 @@\n-old\n+first\n";
+    let part = json!({"type":"tool","id":"t","name":"execute","state":{
+        "status":"running","input":{"code":"run()"},"metadata":metadata("running", old)
+    }});
+    let mut live = [row(json!([part])).into()];
+    let mut stale = live.clone();
+    let new = format!("@@ -1 +1 @@\n-old\n+{}\n", "x".repeat(256 * 1024));
+    let progress = json!({"id":"t","metadata":metadata("completed", &new)});
+    tool_event(&mut live, "session.tool.progress", progress);
+    content::merge_page(&live, &mut stale).unwrap();
+    let merged = &only_tool(&stale[0]).metadata;
+    assert_eq!(merged["toolCalls"][1]["status"], "completed");
+    assert_ne!(merged["files"][0]["patch"].as_str(), Some(old));
+}
+
+#[test]
+fn content_live_tool_images_share_one_message_budget() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    // A one-pixel GIF with a 100 KiB comment, below the per-event limit.
+    let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\x21\xfe".to_vec();
+    for _ in 0..400 {
+        gif.push(255);
+        gif.extend_from_slice(&[b'x'; 255]);
+    }
+    gif.extend_from_slice(b"\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;");
+    let uri = format!("data:image/gif;base64,{}", STANDARD.encode(gif));
+    let calls = ["a", "b"].map(|id| {
+        json!({"type":"tool","name":"read","id":id,"time":{"ran":1},"state":{"status":"running"}})
+    });
+    let mut live = [row(json!(calls)).into()];
+    for id in ["a", "b"] {
+        let data = json!({"id":id,"content":[{"type":"file","mime":"image/gif","uri":uri}]});
+        tool_event(&mut live, "session.tool.success", data);
+    }
+    let mut retained = 0;
+    for part in &live[0].parts {
+        let Part::Tool(t) = part else { panic!("tool") };
+        assert_eq!(t.status, "completed");
+        for picture in &t.pictures {
+            if let content::PictureSource::Inline(data) = &picture.source {
+                retained += data.len();
+            }
+        }
+    }
+    assert!((1..=256 * 1024).contains(&retained), "retained {retained}");
+}
+
+#[test]
+fn review_fragments_lost_unnumbered_start_protects_previous_text_through_end() {
+    let mut parts = vec![json!({"type":"reasoning","text":""}); 999];
+    parts.push(json!({"type":"text","text":"before"}));
+    let mut rows = [row(Value::Array(parts)).into()];
+    let mut totals = history::RowTotals::of_rows(&rows);
+    let mut apply = |kind: &str, data: Value| {
+        let native = json!({"type":format!("session.text.{kind}"),"data":data});
+        let Some(Event::Text(_, event)) = wire::decode_native(&native) else {
+            panic!("expected native text event")
+        };
+        let (fit, _) =
+            content::apply_text_checked_with_totals(&mut rows, &mut totals, 0, &event).unwrap();
+        (fit, rows[0].body.clone())
+    };
+    let start = apply("started", json!({"assistantMessageID":"assistant"}));
+    assert_eq!(start.0, TextFit::Repair);
+    let delta = apply(
+        "delta",
+        json!({"assistantMessageID":"assistant","delta":"new"}),
+    );
+    let end = apply(
+        "ended",
+        json!({"assistantMessageID":"assistant","text":"new text"}),
+    );
+    assert_eq!([delta.1.as_str(), end.1.as_str()], ["before", "before"]);
+}
+
+#[test]
+fn review_fragments_equal_pending_input_keeps_streaming_deltas() {
+    let mut live = [row(json!([])).into()];
+    tool_event(
+        &mut live,
+        "session.tool.input.started",
+        json!({"id":"t","name":"read"}),
+    );
+    let delta = "session.tool.input.delta";
+    let prefix = r#"{"filePath":"#;
+    tool_event(&mut live, delta, json!({"id":"t","delta":prefix}));
+    assert_eq!(only_tool(&live[0]).input, prefix);
+    let part =
+        json!({"type":"tool","id":"t","name":"read","state":{"status":"pending","input":prefix}});
+    let mut page = [row(json!([part])).into()];
+    content::merge_page(&live, &mut page).unwrap();
+    tool_event(&mut page, delta, json!({"id":"t","delta":"\"a.rs\"}"}));
+    assert_eq!(only_tool(&page[0]).input, r#"{"filePath":"a.rs"}"#);
+}

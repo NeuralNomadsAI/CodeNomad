@@ -1,6 +1,8 @@
-use crate::{Phase, State, backend::Backend, platform};
+use crate::{Phase, State, backend::Backend, history::Row, platform};
 use codenomad_client::{
-    Receiver, Sender, bounded,
+    Receiver, Sender,
+    backend::HistoryFence,
+    bounded,
     message_actions::{PrunePartTarget, PrunePreview, PruneUnavailable},
 };
 use rune::Tx;
@@ -51,18 +53,33 @@ struct ActionError {
     return_focus: Option<ReturnFocus>,
 }
 
+enum Window {
+    Unverified,
+    Admitted(usize, String),
+    Rechecking(usize, String),
+    Invalidated,
+}
+
+impl Default for Window {
+    fn default() -> Self {
+        Self::Unverified
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Actions {
     backend: Option<Backend>,
     boundary: Option<String>,
+    window: Window,
     boundary_confirmed: bool,
     refresh_boundary: bool,
     retried_boundary: bool,
     read: Option<(
-        codenomad_client::backend::HistoryFence,
+        HistoryFence,
         Receiver<codenomad_client::history::Result<Option<String>>>,
     )>,
     job: Option<Job>,
+    revert_read: Option<Sender<()>>,
     confirmation: Option<(Weak<()>, PruneConfirmation, Option<ReturnFocus>)>,
     errors: VecDeque<ActionError>,
     menu: rune_theme_codenomad::action_menu::State<State>,
@@ -88,10 +105,7 @@ struct Job {
 }
 
 enum Intent {
-    Edit {
-        id: String,
-        text: String,
-    },
+    Edit(Row),
     Restore,
     Fork(String),
     PreviewPrune(String),
@@ -111,7 +125,23 @@ enum Outcome {
 }
 
 impl Actions {
+    pub(crate) fn track_revert_read(&mut self, cancel: Sender<()>) {
+        self.cancel_revert_read();
+        self.revert_read = Some(cancel);
+    }
+
+    pub(crate) fn cancel_revert_read(&mut self) {
+        if let Some(cancel) = self.revert_read.take() {
+            cancel.close();
+        }
+    }
+
     pub(super) fn suspend(&mut self) {
+        self.cancel_actions();
+    }
+
+    fn cancel_actions(&mut self) {
+        self.cancel_revert_read();
         menu::close(self);
         self.speech.stop();
         if let Some(job) = &mut self.job {
@@ -150,20 +180,30 @@ impl Actions {
     }
 
     pub(super) fn refresh(&mut self) {
-        self.invalidate_boundary();
-    }
-
-    pub(super) fn offline(&mut self) {
-        self.suspend();
-        self.read = None;
-        self.refresh_boundary = false;
-        self.boundary_confirmed = false;
-    }
-
-    pub(crate) fn invalidate_boundary(&mut self) {
+        // A detached reader keeps its page across reconnect without another sync.
+        if self.boundary_confirmed
+            && let Window::Admitted(len, last) = &mut self.window
+        {
+            self.window = Window::Rechecking(*len, std::mem::take(last));
+        }
         self.boundary_confirmed = false;
         self.refresh_boundary = true;
         self.retried_boundary = false;
+    }
+
+    pub(super) fn offline(&mut self) {
+        self.cancel_actions();
+        if !self.boundary_confirmed && matches!(self.window, Window::Admitted(..)) {
+            self.window = Window::Unverified;
+        }
+        self.refresh();
+        self.read = None;
+        self.refresh_boundary = false;
+    }
+
+    pub(crate) fn invalidate_boundary(&mut self) {
+        self.window = Window::Invalidated;
+        self.refresh();
     }
 
     pub(crate) fn can_restore(&self) -> bool {
@@ -178,13 +218,25 @@ impl Actions {
         self.boundary.is_some()
     }
 
+    fn confirm_boundary(&mut self, boundary: Option<String>) {
+        // A window admitted since invalidation can precede this epoch's first receipt.
+        let changed = self.boundary != boundary;
+        self.window = match std::mem::take(&mut self.window) {
+            Window::Rechecking(len, last) if !changed => Window::Admitted(len, last),
+            Window::Admitted(..) if self.boundary_confirmed && changed => Window::Unverified,
+            Window::Rechecking(..) | Window::Invalidated => Window::Unverified,
+            window => window,
+        };
+        self.boundary = boundary;
+        self.boundary_confirmed = true;
+    }
+
     pub(crate) fn confirm_revert(&mut self, boundary: Option<String>) {
         if self.backend.is_some() {
             // A native event or another writer can overtake the HTTP receipt.
             self.invalidate_boundary();
         } else {
-            self.boundary = boundary;
-            self.boundary_confirmed = true;
+            self.confirm_boundary(boundary);
         }
     }
 
@@ -193,7 +245,7 @@ impl Actions {
     }
 
     pub(super) fn has_open_menu(&self, id: &str) -> bool {
-        matches!(&self.open_menu, Some(menu::Target::Message(open)) if open == id)
+        matches!(&self.open_menu, Some(menu::Target::Message { segment, .. }) if segment == id)
     }
 
     pub(super) fn set_error(
@@ -254,13 +306,46 @@ impl Actions {
         self.boundary.as_deref()
     }
 
-    pub(super) fn visible<'a>(&self, rows: &'a [crate::history::Row]) -> &'a [crate::history::Row] {
-        match &self.boundary {
-            Some(boundary) => {
-                &rows[..codenomad_client::history::before_revert(rows, boundary, |row| &row.id)]
-            }
-            None => rows,
+    pub(super) fn admit_window(&mut self, rows: &[Row]) {
+        self.window = rows.last().map_or(Window::Unverified, |last| {
+            Window::Admitted(rows.len(), last.id.clone())
+        });
+    }
+
+    pub(super) fn revoke_window(&mut self) {
+        if !matches!(self.window, Window::Invalidated) {
+            self.window = Window::Unverified;
         }
+    }
+
+    // The broker already filters by native sequence. Random prompt IDs do not
+    // sort in that order. Still honor an exact boundary while a refresh settles.
+    pub(super) fn broker_rows<'a>(&self, rows: &'a [Row]) -> &'a [Row] {
+        self.boundary()
+            .and_then(|id| rows.iter().position(|row| row.id == id))
+            .map_or(rows, |cut| &rows[..cut])
+    }
+
+    pub(super) fn visible<'a>(&self, rows: &'a [Row]) -> &'a [Row] {
+        if matches!(self.window, Window::Invalidated) {
+            return &[];
+        }
+        // A passive refresh revokes mutation authority, not the last display.
+        let Some(boundary) = &self.boundary else {
+            return rows;
+        };
+        if matches!(self.window, Window::Rechecking(..)) {
+            return &[];
+        }
+        // Admission covers only the installed window, never subsequent appends.
+        if let Window::Admitted(len, last) = &self.window
+            && let Some(window) = rows.get(..*len)
+            && window.last().is_some_and(|row| row.id == *last)
+        {
+            return self.broker_rows(window);
+        }
+        // Only a resident boundary proves the order of an unverified page.
+        &rows[..rows.iter().position(|row| row.id == *boundary).unwrap_or(0)]
     }
 
     pub(crate) fn pending(&self) -> bool {
@@ -313,7 +398,10 @@ impl Actions {
 
     #[cfg(test)]
     pub(crate) fn fixture_open_menu(&mut self, id: Option<&str>) {
-        self.open_menu = id.map(|id| menu::Target::Message(id.to_owned()));
+        self.open_menu = id.map(|id| menu::Target::Message {
+            id: id.to_owned(),
+            segment: id.to_owned(),
+        });
     }
 
     #[cfg(test)]
@@ -362,8 +450,7 @@ impl Actions {
 
     #[cfg(test)]
     pub(in crate::chat) fn fixture_set_boundary(&mut self, id: Option<&str>) {
-        self.boundary = id.map(str::to_owned);
-        self.boundary_confirmed = true;
+        self.confirm_boundary(id.map(str::to_owned));
     }
 }
 
@@ -518,25 +605,118 @@ pub(crate) fn has_authoritative_history(s: &State) -> bool {
 }
 
 pub(crate) fn refresh_after_session_prune(s: &mut State) {
-    s.transcript_display.messages.invalidate_boundary();
+    s.transcript_display.messages.refresh();
     super::reader::refresh_after_message_action(s);
     s.revision += 1;
 }
 
-/// The composer text and attachments, so a swapped attachment also counts as a change.
-pub(super) type DraftSnapshot = (String, Vec<crate::composer::draft::Attachment>);
+/// Entering Shell consumes `!` and can leave the text unchanged.
+pub(super) type DraftSnapshot = (String, Vec<crate::composer::draft::Attachment>, bool);
 
 pub(super) fn draft_snapshot(
     draft: &rune::TextEdit,
     composer: &crate::composer::Owner,
 ) -> DraftSnapshot {
-    (draft.text.to_string(), composer.draft.attachments.clone())
+    (
+        draft.text.to_string(),
+        composer.draft.attachments.clone(),
+        composer.shell_mode,
+    )
+}
+
+pub(crate) async fn read_revert(
+    backend: &Backend,
+    fence: &HistoryFence,
+    cancelled: &Receiver<()>,
+) -> codenomad_client::history::Result<Option<String>> {
+    if !fence.is_current() {
+        return Err("message action scope expired".into());
+    }
+    let boundary = platform::reads::cancellable(cancelled, backend.staged_revert())
+        .await
+        .ok_or("message read cancelled")??;
+    if cancelled.is_closed() || !fence.is_current() {
+        return Err("message action scope expired".into());
+    }
+    Ok(boundary)
+}
+
+async fn stage_prompt(
+    backend: &Backend,
+    row: &Row,
+    fence: &HistoryFence,
+    cancelled: &Receiver<()>,
+    reads: &platform::reads::Reads,
+) -> codenomad_client::history::Result<(String, String)> {
+    let text = platform::reads::cancellable(cancelled, async {
+        let _slot = if row.truncated_user_digest().is_some() {
+            Some(
+                reads
+                    .visible(cancelled)
+                    .await
+                    .ok_or("message read cancelled")?,
+            )
+        } else {
+            None
+        };
+        if !fence.is_current() {
+            return Err("message action scope expired".into());
+        }
+        backend.user_message_text(row).await
+    })
+    .await
+    .ok_or("message read cancelled")??;
+    backend
+        .stage_message_revert(&row.id, fence, cancelled)
+        .await?;
+    if cancelled.is_closed() || !fence.placement_current() {
+        return Err("message action scope expired".into());
+    }
+    Ok((row.id.clone(), text))
+}
+
+pub(crate) fn undo_last(
+    s: &mut State,
+    backend: &Backend,
+    (cancel, cancelled): (Sender<()>, Receiver<()>),
+) -> impl Future<Output = codenomad_client::history::Result<Option<(String, String)>>> + use<> {
+    let rows = s.messages.clone();
+    let reads = s.reads.clone();
+    let backend = backend.clone();
+    let fence = backend.history_fence();
+    let owner = &mut s.transcript_display.messages;
+    let confirmed = owner.confirmed_revert().map(str::to_owned);
+    owner.track_revert_read(cancel);
+    async move {
+        let boundary = read_revert(&backend, &fence, &cancelled).await?;
+        if confirmed.is_some() && confirmed != boundary {
+            return Err("revert boundary changed".into());
+        }
+        // A broker-filtered window can omit the confirmed boundary entirely.
+        let end = match boundary {
+            None => rows.len(),
+            Some(id) => match rows.iter().position(|row| row.id == id) {
+                Some(index) => index,
+                None if confirmed.is_some() => rows.len(),
+                None => return Err("unconfirmed revert boundary outside history".into()),
+            },
+        };
+        let Some(row) = rows[..end]
+            .iter()
+            .rfind(|row| row.role == "user" && !row.id.is_empty())
+        else {
+            return Ok(None);
+        };
+        stage_prompt(&backend, row, &fence, &cancelled, &reads)
+            .await
+            .map(Some)
+    }
 }
 
 fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
     let allowed = match &intent {
         Intent::Fork(_) => can_fork(s),
-        Intent::Edit { .. } => can_revert(s),
+        Intent::Edit(_) => can_revert(s),
         _ => available(s),
     };
     if !allowed {
@@ -558,7 +738,7 @@ fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
         return;
     };
     let (error_title, error, reread, pruning_turns, pruning_parts) = match &intent {
-        Intent::Edit { .. } => (
+        Intent::Edit(_) => (
             "sessionView.alerts.revertFailed.title",
             "sessionView.alerts.revertFailed.message",
             true,
@@ -617,7 +797,12 @@ fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
     let (cancel, cancelled) = bounded(1);
     let (done, returned) = bounded(1);
     let draft_at_start = draft_snapshot(&s.draft, &s.composer);
+    let reads = s.reads.clone();
     let owner = &mut s.transcript_display.messages;
+    let fence = backend.history_fence();
+    if matches!(intent, Intent::Edit(_) | Intent::Restore) {
+        owner.track_revert_read(cancel.clone());
+    }
     owner.job = Some(Job {
         scope: Rc::downgrade(&s.input_scope),
         cancel,
@@ -638,11 +823,15 @@ fn start(s: &mut State, intent: Intent, return_focus: Option<ReturnFocus>) {
                 return Err("message action scope expired".into());
             }
             Ok(match intent {
-                Intent::Edit { id, text } => {
-                    backend.stage_message_revert(&id).await?;
+                Intent::Edit(row) => {
+                    let (id, text) =
+                        stage_prompt(&backend, &row, &fence, &cancelled, &reads).await?;
                     Outcome::Edit { id, text }
                 }
                 Intent::Restore => {
+                    if !fence.is_current() {
+                        return Err("message action scope expired".into());
+                    }
                     backend.clear_message_revert().await?;
                     Outcome::Restore
                 }
@@ -691,8 +880,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             let draft_unchanged = job.draft_at_start == draft_snapshot(&s.draft, &s.composer);
             owner.job = None;
             if reread {
-                owner.invalidate_boundary();
-                // Keep the last displayed page until its authoritative replacement arrives.
+                if matches!(&result, Ok(Outcome::Edit { .. } | Outcome::Restore)) {
+                    owner.invalidate_boundary();
+                } else {
+                    owner.refresh();
+                }
                 if current {
                     super::reader::refresh_after_message_action(s);
                 }
@@ -766,8 +958,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 && let Ok(boundary) = result
                 && !owner.refresh_boundary
             {
-                owner.boundary = boundary;
-                owner.boundary_confirmed = true;
+                let changed_boundary = owner.boundary != boundary;
+                owner.confirm_boundary(boundary);
+                // Detached pages do not receive a tail sync. RevertChanged can
+                // already have started a replacement, or it may have arrived first.
+                if s.history_detached
+                    && matches!(owner.window, Window::Unverified)
+                    && (changed_boundary || owner.boundary.is_some())
+                    && s.reader
+                        .as_ref()
+                        .is_some_and(super::reader::Reader::has_visible_window)
+                {
+                    super::reader::refresh_window(s);
+                }
                 s.revision += 1;
             }
             changed = true;
@@ -775,6 +978,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             owner.read = None;
         }
     }
+    let owner = &mut s.transcript_display.messages;
     if !s.screen.is_launcher()
         && owner.job.is_none()
         && owner.read.is_none()
@@ -788,6 +992,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         owner.refresh_boundary = false;
         let (done, read) = bounded(1);
         owner.read = Some((fence, read));
+        // A failed palette redo invalidates the page without requesting a
+        // replacement. Let the broker recover it independently of this GET.
+        if matches!(owner.window, Window::Invalidated)
+            && s.reader
+                .as_ref()
+                .is_some_and(super::reader::Reader::has_visible_window)
+        {
+            super::reader::refresh_window(s);
+        }
         let wake = s.wake.clone();
         platform::spawn(async move {
             let _ = done.send(backend.staged_revert().await).await;

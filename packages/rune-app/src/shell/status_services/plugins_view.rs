@@ -6,20 +6,23 @@ use super::{
     plugins::{PluginsPanel, integration_matches_source},
     plugins_cards::{add_source_panel, remove_confirm_card, system_attention_block},
 };
-use crate::{State, screen, settings::integrations::connection_text, strings::t};
+use crate::{
+    State, screen,
+    settings::integrations::{RowAction, connection_text, offer_document},
+    strings::t,
+};
 use codenomad_client::{
     plugins::{
         ActivationControl, ConfigScope, ConfiguredSource, RemovalTarget, RuntimeEntry,
         RuntimeSource, RuntimeState, Scope, ScopeRuleState, Snapshot,
     },
-    settings::integrations::{
-        ConnectionState, HostState, IntegrationFamily, IntegrationView,
-        RuntimeState as IntegrationRuntimeState,
-    },
+    settings::integrations::{IntegrationFamily, IntegrationView},
 };
 use rune::{El, Tx, col, row};
 use rune_theme_codenomad::{
-    Space, git_panel,
+    Space,
+    button::{Button, ControlSize},
+    git_panel, icons,
     layout::Layout,
     shell,
     status_panel::{self, PluginStateTone},
@@ -63,9 +66,9 @@ pub(super) fn view(s: &State) -> Option<El> {
             return None;
         }
         match &panel.snapshot {
-            None => return None,
+            None if panel.expanded => return None,
             Some(snap) if !plugins_has_items(panel, snap) => return None,
-            Some(_) => {}
+            _ => {}
         }
     }
     let collapsed_summary = if panel.expanded {
@@ -264,9 +267,9 @@ fn control_row(
         .as_ref()
         .is_some_and(|r| matches!(r.state, RuntimeState::Failed { .. }));
 
-    let state_line = integration.map(integration_state_line);
     let connection_info = integration.map(connection_text);
     let pkg = control.runtime.as_ref().map(|r| &r.source);
+    let state_line = integration.map(|entry| integration_state_line(s, panel, entry, pkg));
     let overflow_key = format!("ctrl:{}", control.id);
     let overflow_trigger = menu::button(
         s,
@@ -302,7 +305,7 @@ fn control_row(
             is_integration,
         )
     });
-    let project_locked = integration.is_some_and(|e| e.family == IntegrationFamily::Native);
+    let native = integration.is_some_and(|e| e.family == IntegrationFamily::Native);
     let project_sw = (!control.orphan).then(|| {
         scope_switch(
             s,
@@ -311,8 +314,8 @@ fn control_row(
             display_name,
             Scope::Project,
             locked,
-            project_locked,
-            project_locked.then(|| t("integrations.section.scopeGlobalOnly")),
+            panel.project_locked(control, integration),
+            native.then(|| t("integrations.section.scopeGlobalOnly")),
             is_integration,
         )
     });
@@ -335,9 +338,7 @@ fn control_row(
         overflow_trigger,
         global_sw,
         project_sw,
-        state_line
-            .as_ref()
-            .map(|(text, tone)| (text.as_str(), *tone)),
+        state_line,
     )
 }
 
@@ -385,7 +386,10 @@ fn runtime_row(
         },
         locked,
     );
-    let state_line = integration.map(integration_state_line);
+    let state_line = integration.map(|entry| {
+        let line = crate::settings::integrations::state_line(entry, None, None, false, false);
+        passive_line(&line.text, line.warning)
+    });
     let leading =
         failed.then(|| rune_theme_codenomad::status_dot::service(shell::ServiceDot::Error));
     let badge = failed.then(|| {
@@ -404,9 +408,7 @@ fn runtime_row(
         overflow_trigger,
         None,
         None,
-        state_line
-            .as_ref()
-            .map(|(text, tone)| (text.as_str(), *tone)),
+        state_line,
     )
 }
 
@@ -535,113 +537,103 @@ fn scope_switch(
     sw
 }
 
-fn integration_state_line(entry: &IntegrationView) -> (String, PluginStateTone) {
-    let app = entry.app.name.as_str();
-    match entry.state {
-        IntegrationRuntimeState::Inactive => (
-            t("integrations.line.inactive").to_owned(),
-            PluginStateTone::Info,
-        ),
-        IntegrationRuntimeState::Failed => (
-            t("integrations.line.failed").to_owned(),
-            PluginStateTone::Warning,
-        ),
-        IntegrationRuntimeState::NonConforming => (
-            t("integrations.state.nonConforming").to_owned(),
-            PluginStateTone::Warning,
-        ),
-        IntegrationRuntimeState::Unsupported => (
-            t("integrations.line.unsupported").to_owned(),
-            PluginStateTone::Info,
-        ),
-        IntegrationRuntimeState::Unknown | IntegrationRuntimeState::Absent => (
-            t("integrations.line.unknown").to_owned(),
-            PluginStateTone::Info,
-        ),
-        IntegrationRuntimeState::Ok => match entry.family {
-            IntegrationFamily::VendorMcp => {
-                let connected = entry
-                    .status
-                    .as_ref()
-                    .and_then(|st| st.connection.as_ref())
-                    .is_some_and(|c| c.state == Some(ConnectionState::Connected));
-                let key = if connected {
-                    "integrations.connection.detected"
-                } else {
-                    "integrations.connection.absent"
-                };
-                (t(key).replace("{app}", app), PluginStateTone::Info)
-            }
-            IntegrationFamily::Api => {
-                let connected = entry
-                    .status
-                    .as_ref()
-                    .and_then(|st| st.connection.as_ref())
-                    .is_some_and(|c| c.state == Some(ConnectionState::Connected));
-                let key = if connected {
-                    "integrations.connection.connected"
-                } else {
-                    "integrations.connection.disconnected"
-                };
-                (t(key).replace("{app}", app), PluginStateTone::Info)
-            }
-            IntegrationFamily::Native => {
-                let host = entry
-                    .status
-                    .as_ref()
-                    .and_then(|st| st.host.as_ref())
-                    .map(|h| h.state);
-                match host {
-                    Some(HostState::Unsupported) => (
-                        t("integrations.line.unsupported").to_owned(),
-                        PluginStateTone::Info,
-                    ),
-                    Some(HostState::Absent) => (
-                        t("integrations.attention.hostAbsent").replace("{app}", app),
-                        PluginStateTone::Info,
-                    ),
-                    Some(HostState::Outdated) => (
-                        t("integrations.attention.hostOutdated").replace("{app}", app),
-                        PluginStateTone::Info,
-                    ),
-                    Some(HostState::Incompatible) => (
-                        t("integrations.attention.incompatible").replace("{app}", app),
-                        PluginStateTone::Warning,
-                    ),
-                    Some(HostState::Unknown) => (
-                        t("integrations.connection.hostClosed").replace("{app}", app),
-                        PluginStateTone::Info,
-                    ),
-                    _ => {
-                        let offers = entry
-                            .status
-                            .as_ref()
-                            .and_then(|st| st.connection.as_ref())
-                            .and_then(|c| c.offers)
-                            .unwrap_or(0);
-                        if offers == 0 {
-                            (
-                                t("integrations.connection.noOffer").replace("{app}", app),
-                                PluginStateTone::Info,
-                            )
-                        } else if offers == 1 {
-                            (
-                                t("integrations.connection.offers.one").replace("{app}", app),
-                                PluginStateTone::Info,
-                            )
-                        } else {
-                            (
-                                t("integrations.connection.offers.other")
-                                    .replace("{app}", app)
-                                    .replace("{count}", &offers.to_string()),
-                                PluginStateTone::Info,
-                            )
-                        }
-                    }
-                }
-            }
-        },
+fn passive_line(text: &str, warning: bool) -> El {
+    let tone = if warning {
+        PluginStateTone::Warning
+    } else {
+        PluginStateTone::Info
+    };
+    tone.line(text)
+}
+
+fn integration_state_line(
+    s: &State,
+    panel: &PluginsPanel,
+    entry: &IntegrationView,
+    source: Option<&RuntimeSource>,
+) -> El {
+    let session = panel
+        .backend
+        .as_ref()
+        .map(|b| b.session.clone())
+        .unwrap_or_default();
+    let has_install = panel.host_action(entry).is_some();
+    let line = panel
+        .conversation
+        .line(entry, !session.is_empty(), has_install);
+    let Some(action) = line.action else {
+        return passive_line(&line.text, line.warning);
+    };
+    let busy = matches!(source, Some(RuntimeSource::Package {target, updating, ..})
+        if *updating || panel.package_busy(target) || panel.package_unconfirmed(target));
+    let id = entry.id.clone();
+    let key = format!("integration-line-action-{id}");
+    let mut button = Button::link(&line.text)
+        .accessible_label(line.text)
+        .control_size(ControlSize::Small)
+        .key(key.clone());
+    if matches!(action, RowAction::InstallHost | RowAction::UpdateHost) {
+        let entry = entry.clone();
+        return button
+            .disabled(busy)
+            .on_press_tx(screen::action_tx(&s.input_scope, move |s, tx| {
+                s.status_services
+                    .plugins
+                    .request_host_install(&entry, key.clone(), tx);
+            }))
+            .build();
     }
+    let disabled = busy || !panel.integrations_writable() || !panel.conversation.ready(&id);
+    if let Some(offers) = panel.conversation.choices(&id) {
+        let mut choices = col()
+            .full_width()
+            .separate(Space::Xs)
+            .child(rune::text(t("integrations.attachChoose")).role("heading"));
+        for item in offers.iter().map(Some).chain([None]) {
+            let label = item
+                .map(offer_document)
+                .unwrap_or_else(|| t("alertDialog.actions.cancel"));
+            let offer = item.map(|offer| offer.offer_id.clone());
+            let id = id.clone();
+            let session = session.clone();
+            choices = choices.child(
+                Button::link(label)
+                    .accessible_label(label)
+                    .control_size(ControlSize::Small)
+                    .key(format!(
+                        "integration-offer-{id}-{}",
+                        offer.as_deref().unwrap_or("cancel")
+                    ))
+                    .disabled(disabled && offer.is_some())
+                    .on_press(screen::action(&s.input_scope, move |s| {
+                        let panel = &mut s.status_services.plugins;
+                        if panel.integrations_writable()
+                            && panel.backend.as_ref().is_some_and(|b| b.session == session)
+                        {
+                            panel.conversation.choose(&id, offer.as_deref());
+                        }
+                    }))
+                    .build(),
+            );
+        }
+        return choices;
+    }
+    if action == RowAction::Detach {
+        let detach = t("integrations.detachConversation");
+        button = button.icon(&icons::LINK_2).description(detach).help(detach);
+    }
+    button
+        .disabled(disabled)
+        .on_press(screen::action(&s.input_scope, move |s| {
+            let panel = &mut s.status_services.plugins;
+            if panel.integrations_writable()
+                && panel.backend.as_ref().is_some_and(|b| b.session == session)
+            {
+                panel.feedback_error = None;
+                panel.conversation.act(&id, &action);
+            }
+        }))
+        .build()
 }
 
 fn control_details(

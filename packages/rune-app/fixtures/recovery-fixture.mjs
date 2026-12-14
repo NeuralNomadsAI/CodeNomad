@@ -8,7 +8,8 @@ import {mkdir,writeFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import path from 'node:path'
 import {FixtureStore} from './fixture-store.mjs'
-import {textStream} from './fixture-response.mjs'
+import {waitForRustOrigin} from './fixture-origin.mjs'
+import {suspendedFormResponse,textStream} from './fixture-response.mjs'
 import {privateEnvironment} from './private-profile.mjs'
 import {requireTestSupport,clientBinary,serverBinary} from './fixture-binaries.mjs'
 requireTestSupport()
@@ -55,7 +56,10 @@ const native=fixtureEndpoint(async(req,res)=>{
     return json({data:[...(hiddenPermission?[permission]:[]),...(recoveredPermission?[{...permission,id:'permission-during-gap'}]:[]),
       ...(afterCutsPermission?[{...permission,id:'permission-after-reopens'}]:[])]})
   }
-  if(suspend&&url.pathname===`/api/session/${session}/form`)return json({data:hiddenQuestion?[form]:[]})
+  if(suspend&&req.method==='GET'){
+    const response=suspendedFormResponse(url.pathname,form,hiddenQuestion)
+    if(response)return json(response)
+  }
   if(suspend&&url.pathname==='/api/model')return json({data:[]})
   if(url.pathname==='/api/plugin')return json({location:{directory:project},data:[{id:'codenomad',state:{status:'active'}}]})
   if(['/api/rpc/codenomad.session-pruning/window','/api/rpc/codenomad.session-pruning/windowUserFilesV1'].includes(url.pathname)){
@@ -116,11 +120,7 @@ let log='',child,proxy
 server.stdout.on('data',d=>log+=d);server.stderr.on('data',d=>log+=d)
 let result=1
 try{
-  let origin
-  for(const end=Date.now()+20000;!origin;){
-    assert(Date.now()<end&&server.exitCode===null,'Rust startup')
-    origin=log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];if(!origin)await new Promise(r=>setTimeout(r,100))
-  }
+  const origin=await waitForRustOrigin(server)
   proxy=createServer(async(req,res)=>{
     if(req.url.startsWith('/__test__/')){
       const action=req.url.slice('/__test__/'.length)

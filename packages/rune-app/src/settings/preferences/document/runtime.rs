@@ -13,7 +13,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-fn record_post_preset_row(rows: &mut Choices, choice: Choice, value: ChoiceValue) {
+pub(super) fn merge_transcript_row(rows: &mut Choices, choice: Choice, value: ChoiceValue) {
     let thinking = Choice::TranscriptRow(Row::Thinking);
     let thinking_default = Choice::TranscriptRow(Row::ThinkingDefault);
     let thinking_visible = Choice::TranscriptRow(Row::ThinkingVisible);
@@ -120,7 +120,7 @@ impl Document {
                         } else if self.write.failed.contains(&Choice::TranscriptPreset)
                             || self.write.uncertain.contains_key(&Choice::TranscriptPreset)
                         {
-                            record_post_preset_row(
+                            merge_transcript_row(
                                 &mut self.write.post_preset_rows,
                                 choice,
                                 value.clone(),
@@ -165,7 +165,7 @@ impl Document {
                         } else if self.write.failed.contains(&Choice::TranscriptPreset)
                             || self.write.uncertain.contains_key(&Choice::TranscriptPreset)
                         {
-                            record_post_preset_row(&mut self.write.post_preset_rows, choice, value);
+                            merge_transcript_row(&mut self.write.post_preset_rows, choice, value);
                         }
                     } else if !self.transcript_superseded(choice) {
                         self.write.requested.insert(choice, value);
@@ -187,20 +187,26 @@ impl Document {
         }
         if current {
             self.read.failed = snapshot.is_none();
-            // Info has an independent authoritative metadata read after every feed gesture.
-            // Settle a refused preflight so that read can proceed; retry needs a new gesture.
+            // Release editors blocked behind a failed read. Keep their choices for explicit Retry.
             if self.read.failed {
-                for choice in [
-                    Choice::UpdateFeed,
-                    Choice::Environment,
-                    Choice::OpenCodeBinary,
-                    Choice::OpenCodeBinaries,
-                    Choice::PaletteMutation,
-                ] {
-                    if self.write.pending.remove(&choice) {
+                self.write.pending.retain(|&choice| {
+                    if matches!(
+                        choice,
+                        Choice::UpdateFeed
+                            | Choice::Environment
+                            | Choice::OpenCodeBinary
+                            | Choice::OpenCodeBinaries
+                            | Choice::PaletteMutation
+                            | Choice::SidecarsOverDirectHttps
+                            | Choice::Advanced(_)
+                            | Choice::Shortcut(_)
+                            | Choice::ShortcutReset
+                    ) {
                         self.write.failed.insert(choice);
+                        return false;
                     }
-                }
+                    true
+                });
             }
         }
         if let Some(snapshot) = snapshot {
@@ -219,7 +225,7 @@ impl Document {
                     } else if matches!(choice, Choice::TranscriptRow(_))
                         && self.write.failed.contains(&Choice::TranscriptPreset)
                     {
-                        record_post_preset_row(
+                        merge_transcript_row(
                             &mut self.write.post_preset_rows,
                             choice,
                             value.clone(),
@@ -249,7 +255,7 @@ impl Document {
                 if !preset_retry.is_empty() {
                     let mut rows = std::mem::take(&mut self.write.post_preset_rows);
                     for (choice, value) in row_retry {
-                        record_post_preset_row(&mut rows, choice, value);
+                        merge_transcript_row(&mut rows, choice, value);
                     }
                     for (&choice, value) in &rows {
                         self.write.requested.insert(choice, value.clone());
@@ -498,7 +504,13 @@ impl Document {
         let sse_stale = backend.client.preferences_revision(owner) != self.snapshot_rev;
         let binaries_need_fresh = self.write.pending.contains(&Choice::OpenCodeBinaries);
         let palette_needs_fresh = self.needs_fresh_palette_snapshot();
-        let needs_fresh_on_stale = !atomic && self.has_stale_sensitive_write();
+        let needs_fresh_on_stale = (!atomic && self.has_stale_sensitive_write())
+            || self.write.pending.iter().any(|c| c.depends_on_snapshot())
+            || self
+                .write
+                .transcript_queue
+                .front()
+                .is_some_and(|batch| batch.contains_key(&Choice::TranscriptPreset));
         let needs_fresh_on_disk = !atomic && self.needs_fresh_snapshot();
         let operation = if !self.write.retry.is_empty() {
             self.read.reattach = false;
@@ -509,7 +521,8 @@ impl Document {
         } else if std::mem::take(&mut self.read.reattach)
             || (self.read.authoritative_required && (!self.read.failed || self.read.queued))
             || (writes_allowed
-                && ((needs_fresh_on_stale && (self.read.queued || sse_stale))
+                && ((needs_fresh_on_stale
+                    && (self.read.queued || sse_stale || self.snapshot.is_none()))
                     || ((needs_fresh_on_disk || binaries_need_fresh || palette_needs_fresh)
                         && !self.read.fresh_for_write)
                     || ((binaries_need_fresh || palette_needs_fresh)
@@ -542,20 +555,33 @@ impl Document {
                 pending
                     .into_iter()
                     .filter_map(|choice| {
-                        self.write
-                            .requested
-                            .get(&choice)
-                            .cloned()
-                            .map(|value| (choice, value))
+                        let value = self.write.requested.get_mut(&choice)?;
+                        if let ChoiceValue::ModelList(list) = value {
+                            list.rebase(choice, self.snapshot.as_ref().unwrap_or(&Value::Null));
+                        }
+                        Some((choice, value.clone()))
                     })
                     .collect(),
             )
         } else if writes_allowed && self.next_transcript_ready() {
-            if let Some(batch) = self.write.transcript_queue.pop_front() {
+            loop {
+                let Some(mut batch) = self.write.transcript_queue.pop_front() else {
+                    return (changed, settled);
+                };
+                // Freeze the first restore after coalescing. Retry must replay those exact rows.
+                if let Some(value @ ChoiceValue::Text("custom")) =
+                    batch.get_mut(&Choice::TranscriptPreset)
+                {
+                    let saved = &self.snapshot.as_ref().unwrap_or(&Value::Null)["settings"];
+                    let rows = value.preset_patch(saved);
+                    if rows.as_object().is_none_or(|fields| fields.is_empty()) {
+                        changed = true;
+                        continue;
+                    }
+                    *value = ChoiceValue::CustomPreset(rows);
+                }
                 self.read.fresh_for_write = false;
-                Operation::Write(batch)
-            } else {
-                return (changed, settled);
+                break Operation::Write(batch);
             }
         } else if std::mem::take(&mut self.read.queued) {
             Operation::Read {
@@ -583,8 +609,10 @@ impl Document {
                             .needs_fresh_snapshot(self.snapshot.as_ref().unwrap_or(&Value::Null))
                 )
             });
-            let needs_fresh =
-                (!atomic && relies_on_atomic) || binaries_sensitive || palette_sensitive;
+            let needs_fresh = (!atomic && relies_on_atomic)
+                || binaries_sensitive
+                || palette_sensitive
+                || sent.keys().any(|c| c.depends_on_snapshot());
             if !atomic
                 && sent
                     .keys()

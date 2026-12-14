@@ -44,24 +44,11 @@ pub fn run() {
                 .is_some_and(|a| a.known && a.pending_known && a.idle())
     });
     assert!(rt.state.messages.is_empty());
-    let label = rt
-        .state
-        .agent
-        .as_ref()
-        .unwrap()
-        .models
-        .iter()
-        .find(|m| m.reference == target)
-        .expect("configured existing model in native catalogue")
-        .label
-        .clone();
     tap(&mut rt, "composer-model-selector");
     wait(&mut rt, "fresh native catalogue", |s| {
         s.agent.as_ref().unwrap().idle()
     });
-    *rt.state.agent.as_mut().unwrap().search = TextEdit::new(label);
-    rt.frame(0.0);
-    tap(&mut rt, &format!("model-{target}"));
+    super::controls::select_model(&mut rt, &target);
     wait(&mut rt, "native model persisted", |s| {
         s.agent
             .as_ref()

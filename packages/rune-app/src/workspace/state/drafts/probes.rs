@@ -1,6 +1,6 @@
 use super::recovery::recover_missing_session_draft_in;
 use crate::workspace::is_local_draft_id;
-use crate::workspace::state::{Backend, State, Tab, Ui};
+use crate::workspace::state::{Backend, Entry, State, Tab, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::workspace::state) enum RestoredProbeOutcome {
@@ -35,6 +35,14 @@ fn current_probe_connection(s: &State) -> Option<(u64, String)> {
     Some((l.connection_generation, conn.base.clone()))
 }
 
+// Independent closed drafts need the same absence check without acquiring copy provenance.
+fn probe_keys(entry: &Entry) -> impl Iterator<Item = &String> {
+    entry
+        .restored_drafts
+        .keys()
+        .chain(entry.pending_drafts.difference(&entry.cleared))
+}
+
 fn scope_has_restored_key(
     ui: &Ui,
     scope: &crate::workspace::state::ProjectScope,
@@ -43,7 +51,8 @@ fn scope_has_restored_key(
     !is_local_draft_id(id)
         && ui.entries.iter().any(|entry| {
             matches!(&entry.saved, Tab::Workspace(w) if scope.matches(w))
-                && entry.restored_drafts.contains_key(id)
+                && (entry.restored_drafts.contains_key(id)
+                    || entry.pending_drafts.contains(id) && !entry.cleared.contains(id))
         })
 }
 
@@ -147,7 +156,7 @@ fn prune_restored_probe_state(ui: &mut Ui, current_conn_gen: Option<u64>) {
                 continue;
             };
             let scope = crate::workspace::state::ProjectScope::from_workspace(w);
-            for id in entry.restored_drafts.keys() {
+            for id in probe_keys(entry) {
                 if !is_local_draft_id(id)
                     && !keys.iter().any(
                         |(sc, existing): &(crate::workspace::state::ProjectScope, String)| {
@@ -261,7 +270,7 @@ fn pump_restored_draft_probes(s: &mut State) {
                 if !matches!(&entry.saved, Tab::Workspace(w) if scope.matches(w)) {
                     continue;
                 }
-                for id in entry.restored_drafts.keys() {
+                for id in probe_keys(entry) {
                     if is_local_draft_id(id)
                         || to_check.iter().any(|existing| existing == id)
                         || ui

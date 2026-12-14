@@ -193,14 +193,18 @@ impl Search {
         self.children.clear();
     }
 
+    fn has_more(&self) -> bool {
+        self.next.is_some() || (self.title_pass && self.title_pass_complete)
+    }
+
     pub fn can_advance(s: &State, l: &Launcher) -> bool {
-        (l.search_results.next.is_some() || l.search_results.title_pass)
+        l.search_results.has_more()
             && l.search_results
                 .is_current(demand(l, worktree(s), archive_constraint(s)).as_ref())
     }
 
     pub fn advance(&mut self) {
-        if self.result.is_none() && (self.next.is_some() || self.title_pass) {
+        if self.result.is_none() && self.has_more() {
             self.advance = true;
         }
     }

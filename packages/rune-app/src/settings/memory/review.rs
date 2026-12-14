@@ -95,14 +95,21 @@ enum EntryWriteOutcome {
 
 struct UnconfirmedEntryWrite {
     key: Key,
+    namespace: String,
     entry_id: String,
     prior_revision: String,
     submitted: Option<Fields>,
 }
 
 impl UnconfirmedEntryWrite {
+    fn matches(&self, edit: &Edit) -> bool {
+        self.key.same_target(&edit.key)
+            && self.namespace == edit.namespace
+            && self.entry_id == edit.entry.id
+    }
+
     fn confirmed_by(&self, key: &Key, list: &List) -> bool {
-        if !self.key.same_target(key) {
+        if !self.key.same_target(key) || self.namespace != list.scope_key {
             return false;
         }
         match &self.submitted {
@@ -125,6 +132,7 @@ pub(super) struct Review {
     tidy_help_open: bool,
     expanded: bool,
     key: Option<Key>,
+    location: Option<(u64, u64)>,
     snapshot: Option<List>,
     entry_times: Vec<(Option<i64>, Option<i64>)>,
     flight: Option<(
@@ -136,7 +144,7 @@ pub(super) struct Review {
     failed: Option<&'static str>,
     pending: Option<(Edit, Option<Fields>, u64)>,
     write: Option<Receiver<EntryWriteOutcome>>,
-    write_result: Option<(Edit, Result<(), &'static str>)>,
+    write_result: Option<(Edit, EntryWriteOutcome)>,
     unconfirmed_writes: Vec<UnconfirmedEntryWrite>,
     writing: Option<(Edit, Option<Fields>)>,
     tidy: Option<cleanup::Intent>,
@@ -152,6 +160,17 @@ pub(super) struct Review {
 
 fn scope_slot(scope: Scope) -> usize {
     usize::from(scope == Scope::Project)
+}
+
+fn location_stamp(target: &Target) -> (u64, u64) {
+    let (workspace, session) = target.location();
+    (
+        target.location_epoch(),
+        target
+            .backend()
+            .client
+            .location_revision(workspace, session),
+    )
 }
 
 #[derive(Clone)]
@@ -204,7 +223,7 @@ impl Review {
         self.cleanup_token.fetch_add(1, Ordering::SeqCst);
         self.flight = None;
         if let Some((edit, _, _)) = self.pending.take() {
-            self.write_result = Some((edit, Err(UNAVAILABLE)));
+            self.write_result = Some((edit, EntryWriteOutcome::Refused(UNAVAILABLE)));
         }
         self.tidy = None;
         self.cleanup = None;
@@ -248,7 +267,10 @@ impl Review {
         self.flight = None;
         self.failed = None;
         if let Some((edit, _, _)) = self.pending.take() {
-            self.write_result = Some((edit, Err("settings.memory.error.conflict")));
+            self.write_result = Some((
+                edit,
+                EntryWriteOutcome::Refused("settings.memory.error.conflict"),
+            ));
         }
         self.tidy = None;
         self.cleanup = None;
@@ -261,6 +283,7 @@ impl Review {
         let baseline = timestamp("2026-06-01T00:00:00Z").unwrap_or(0);
         let owner = ServerOwner::fixture();
         self.scope = Some(Scope::Project);
+        self.location = Some((0, 0));
         self.key = Some(Key {
             owner: owner.clone(),
             scope: Scope::Project,
@@ -364,7 +387,12 @@ impl Review {
                 self.scope_open = false;
             }
             Action::Retry => self.invalidate(),
-            Action::Write(edit, fields) if !self.writing() && self.writable(&edit) => {
+            Action::Write(edit, fields)
+                if !self.writing()
+                    && self.writable(&edit)
+                    && (edit.key.scope == Scope::Global
+                        || self.location == project.map(location_stamp)) =>
+            {
                 let admitted_gen = prefs_authority.load(Ordering::SeqCst);
                 self.write_result = None;
                 self.pending = Some((edit, fields, admitted_gen));
@@ -392,7 +420,7 @@ impl Review {
         let Some(key) = self.key.as_ref() else {
             return false;
         };
-        if project.filter(|p| p.online()).is_none() {
+        if !project.is_some_and(Target::online) || self.location != project.map(location_stamp) {
             return false;
         }
         !self.unverified
@@ -425,6 +453,7 @@ impl Review {
             session: session.map(str::to_owned),
             directory,
             scope: key.scope,
+            namespace: list.scope_key.clone(),
             authority: prefs_authority.clone(),
             authority_gen: prefs_authority.load(Ordering::SeqCst),
             cleanup_token: self.cleanup_token.clone(),
@@ -444,6 +473,10 @@ impl Review {
                 == TidyState::Active(intent.cleanup_token_gen)
             && self.epoch == intent.epoch
             && intent.token_valid()
+            && self.snapshot.as_ref().is_some_and(|list| {
+                list.scope_key == intent.namespace
+                    && list.cleanup_directory.as_ref() == Some(&intent.directory)
+            })
             && self.key.as_ref().is_some_and(|key| {
                 key.owner.client_id() == intent.connection
                     && key.scope == intent.scope
@@ -567,10 +600,24 @@ impl Review {
             .as_ref()
             .filter(|(sent, _)| {
                 sent.key.same_target(&edit.key)
+                    && sent.namespace == edit.namespace
                     && sent.entry.id == edit.entry.id
                     && sent.entry.revision == edit.entry.revision
             })
-            .map(|(_, result)| *result)
+            .map(|(_, result)| match result {
+                EntryWriteOutcome::Confirmed => Ok(()),
+                EntryWriteOutcome::Refused(error) | EntryWriteOutcome::Uncertain(error) => {
+                    Err(*error)
+                }
+            })
+    }
+
+    pub fn reconciling(&self) -> bool {
+        self.flight.is_some()
+            && matches!(
+                self.write_result,
+                Some((_, EntryWriteOutcome::Uncertain(_)))
+            )
     }
 
     pub fn poll_write(&mut self) -> bool {
@@ -583,31 +630,21 @@ impl Review {
             Err(_) => return false,
         };
         self.write = None;
-        let writing = self.writing.take();
-        let result = match outcome {
-            EntryWriteOutcome::Confirmed => {
-                if let Some((edit, _)) = &writing {
-                    self.unconfirmed_writes
-                        .retain(|u| !(u.key.same_target(&edit.key) && u.entry_id == edit.entry.id));
-                }
-                Ok(())
+        if let Some((edit, submitted)) = self.writing.take() {
+            if !matches!(outcome, EntryWriteOutcome::Refused(_)) {
+                self.unconfirmed_writes.retain(|u| !u.matches(&edit));
             }
-            EntryWriteOutcome::Refused(err) => Err(err),
-            EntryWriteOutcome::Uncertain(err) => {
-                if let Some((edit, submitted)) = &writing {
-                    self.unconfirmed_writes
-                        .retain(|u| !(u.key.same_target(&edit.key) && u.entry_id == edit.entry.id));
-                    self.unconfirmed_writes.push(UnconfirmedEntryWrite {
-                        key: edit.key.clone(),
-                        entry_id: edit.entry.id.clone(),
-                        prior_revision: edit.entry.revision.clone(),
-                        submitted: submitted.clone(),
-                    });
-                }
-                Err(err)
+            if matches!(outcome, EntryWriteOutcome::Uncertain(_)) {
+                self.unconfirmed_writes.push(UnconfirmedEntryWrite {
+                    key: edit.key.clone(),
+                    namespace: edit.namespace.clone(),
+                    entry_id: edit.entry.id.clone(),
+                    prior_revision: edit.entry.revision.clone(),
+                    submitted,
+                });
             }
-        };
-        self.write_result = writing.map(|(edit, _)| (edit, result));
+            self.write_result = Some((edit, outcome));
+        }
         self.invalidate();
         true
     }
@@ -642,19 +679,21 @@ impl Review {
             || backend.is_some_and(|b| !ServerOwner::backend_verified(b));
         let mut changed =
             (was_unverified != self.unverified) | self.seen.poll(window.as_ref().or(main.as_ref()));
+        let location = backend.and(project).map(location_stamp);
+        let moved = std::mem::replace(&mut self.location, location) != location;
         match (&mut self.key, next_key) {
             (Some(current), Some(next)) if current.same_target(&next) => {
                 if let Some(backend) = backend
-                    && current.owner.adopt_same_server(backend)
+                    && (current.owner.adopt_same_server(backend) || moved)
                 {
-                    // Re-authenticated to the same server and scope: keep the loaded snapshot
-                    // so open entry drafts stay current while a fresh read confirms revisions.
+                    // Keep the draft read-only until the new connection or Location is verified.
+                    self.authority.fetch_add(1, Ordering::SeqCst);
                     self.epoch = self.epoch.wrapping_add(1);
                     self.cleanup_token.fetch_add(1, Ordering::SeqCst);
                     self.flight = None;
                     self.failed = None;
                     if let Some((edit, _, _)) = self.pending.take() {
-                        self.write_result = Some((edit, Err(UNAVAILABLE)));
+                        self.write_result = Some((edit, EntryWriteOutcome::Refused(UNAVAILABLE)));
                     }
                     self.tidy = None;
                     self.cleanup = None;
@@ -689,7 +728,7 @@ impl Review {
             && *admitted_gen != current_auth
         {
             if let Some((edit, _, _)) = self.pending.take() {
-                self.write_result = Some((edit, Err(UNAVAILABLE)));
+                self.write_result = Some((edit, EntryWriteOutcome::Refused(UNAVAILABLE)));
                 changed = true;
             }
         }
@@ -703,7 +742,7 @@ impl Review {
         // unverified: keep the last attested snapshot so open drafts stay visible read-only.
         if self.unverified {
             if let Some((edit, _, _)) = self.pending.take() {
-                self.write_result = Some((edit, Err(UNAVAILABLE)));
+                self.write_result = Some((edit, EntryWriteOutcome::Refused(UNAVAILABLE)));
                 changed = true;
             }
             if self.flight.take().is_some() {
@@ -747,8 +786,19 @@ impl Review {
                     if let Ok(list) = result {
                         self.seen
                             .observe(key.owner.seen_key(), &list, self.expanded);
-                        self.unconfirmed_writes
-                            .retain(|u| !u.confirmed_by(key, &list));
+                        self.unconfirmed_writes.retain(|u| {
+                            if !u.confirmed_by(key, &list) {
+                                return true;
+                            }
+                            if let Some((edit, result)) = &mut self.write_result
+                                && matches!(result, EntryWriteOutcome::Uncertain(_))
+                                && u.matches(edit)
+                                && u.prior_revision == edit.entry.revision
+                            {
+                                *result = EntryWriteOutcome::Confirmed;
+                            }
+                            false
+                        });
                         self.entry_times = parse_entry_times(&list);
                         self.snapshot = Some(list);
                     }
@@ -769,6 +819,7 @@ impl Review {
             {
                 self.start_write(
                     backend,
+                    project,
                     prefs_authority,
                     admitted_gen,
                     edit,
@@ -782,7 +833,7 @@ impl Review {
                 } else {
                     self.failed.unwrap_or(UNAVAILABLE)
                 };
-                self.write_result = Some((edit, Err(error)));
+                self.write_result = Some((edit, EntryWriteOutcome::Refused(error)));
             }
             return true;
         }
@@ -799,6 +850,7 @@ impl Review {
         let (prefs_gen, prepared_gen, prepared_stream_epoch) = current_stamp;
         let review_auth = self.authority.clone();
         let review_gen = review_auth.load(Ordering::SeqCst);
+        let project_online = project.is_some_and(Target::online);
         platform::spawn(async move {
             let still_ok = || {
                 prefs_auth.load(Ordering::SeqCst) == prefs_gen
@@ -813,6 +865,7 @@ impl Review {
             let context = key
                 .context
                 .as_ref()
+                .filter(|_| project_online)
                 .map(|(workspace, session)| (workspace.as_str(), session.as_deref()));
             let read = async {
                 if !still_ok() {
@@ -856,6 +909,7 @@ impl Review {
     fn start_write(
         &mut self,
         backend: &Backend,
+        project: Option<&Target>,
         prefs_authority: &Arc<AtomicU64>,
         admitted_gen: u64,
         edit: Edit,
@@ -868,12 +922,18 @@ impl Review {
             .snapshot
             .as_ref()
             .and_then(|list| list.cleanup_directory.clone());
-        let workspace = edit
-            .key
-            .context
-            .as_ref()
+        let location = project
             .filter(|_| edit.key.scope == Scope::Project)
-            .map(|(workspace, _)| workspace.clone());
+            .zip(self.location)
+            .and_then(|(target, (_, revision))| {
+                let (workspace, session) = edit.key.context.clone()?;
+                Some((
+                    target.backend().client.clone(),
+                    workspace,
+                    session,
+                    revision,
+                ))
+            });
         let entry_id = edit.entry.id.clone();
         let scope = edit.key.scope;
         let mut input =
@@ -911,6 +971,12 @@ impl Review {
                     && review_auth.load(Ordering::SeqCst) == review_gen
                     && backend.client.stream_drop_epoch() == prepared_stream_epoch
                     && same_server()
+                    && (scope == Scope::Global
+                        || location.as_ref().is_some_and(
+                            |(client, workspace, session, revision)| {
+                                client.location_revision(workspace, session.as_deref()) == *revision
+                            },
+                        ))
             };
             #[cfg(mobile)]
             let marker_ok = if still_authorized() {
@@ -936,9 +1002,9 @@ impl Review {
             let result = if !verified || !still_authorized() {
                 EntryWriteOutcome::Refused(UNAVAILABLE)
             } else {
-                let context = workspace
-                    .as_deref()
-                    .map(|workspace| (workspace, directory.as_deref()));
+                let context = location
+                    .as_ref()
+                    .map(|(_, workspace, _, _)| (workspace.as_str(), directory.as_deref()));
                 match memory::operation(&backend, scope, context, input).await {
                     Ok(ack)
                         if (save

@@ -960,3 +960,39 @@ fn missions_french_scope_switch_same_model_keeps_variant_and_tab_switch_cancels_
         }
     });
 }
+
+#[test]
+fn audit_prefs_valid_multilingual_mission_library_keeps_config_readable() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture().await;
+        let text = "文".repeat(20_000);
+        let models = Value::Array(
+            (0..18)
+                .map(|i| {
+                    json!({
+                        "version": 1, "id": format!("004633fb-53c4-477c-8b01-{i:012}"),
+                        "name": format!("Brief {i}"), "template": "custom",
+                        "objective": text, "notes": text
+                    })
+                })
+                .collect(),
+        );
+        assert!(codenomad_client::settings::missions::valid_mission_models(
+            Some(&models)
+        ));
+        prefs.invalidate(Owner::Config);
+        let read = poll_next_request(&mut prefs, &listener).await;
+        assert!(read.first.starts_with("GET /api/storage/config/ui?"));
+        read.reply(
+            200,
+            json!({"settings":{"locale":"fr","missionModels":models}}),
+        )
+        .await;
+        wait_until(|| {
+            prefs.poll();
+            !prefs.config.read_refreshing()
+        })
+        .await;
+        assert_eq!(prefs.locale(), Some("fr"));
+    });
+}

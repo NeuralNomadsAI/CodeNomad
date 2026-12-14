@@ -385,12 +385,7 @@ fn question_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.composer.aside.question.is_composing() {
         return false;
     }
-    if crate::settings::matches_shortcut(s, "aside-send", event, tx)
-        || (event.key == Key::Enter
-            && (event.mods.ctrl || event.mods.cmd)
-            && !event.mods.alt
-            && !event.mods.shift)
-    {
+    if crate::settings::matches_shortcut(s, "aside-send", event, tx) {
         if !tx.key_repeat() {
             ask(s, tx);
         }
@@ -426,7 +421,7 @@ fn render_answer(s: &State) -> Option<El> {
         links::help_for(s, active_locale),
         move |index, _| !unwrapped.contains(&index),
         move |card, frame| {
-            let index = frame.index;
+            let index = markdown::code_block_index(frame.index);
             let copy = markdown::copy_button(
                 t("markdown.codeBlock.copy.label"),
                 screen::action_tx(&code_scope, {
@@ -462,7 +457,10 @@ fn render_answer(s: &State) -> Option<El> {
                     }
                 }),
             )
-            .key(format!("composer-btw-diff-{}-copy", frame.index));
+            .key(format!(
+                "composer-btw-diff-{}-copy",
+                markdown::diff_block_index(frame.index)
+            ));
             transcript::code_block_frame(Some(t("toolCall.diff.label")), vec![copy], card)
         },
     ))

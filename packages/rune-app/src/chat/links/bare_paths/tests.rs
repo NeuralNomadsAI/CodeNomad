@@ -44,6 +44,72 @@ fn assistant_row(id: &str, text: &str, completed: bool) -> crate::history::Row {
 }
 
 #[test]
+fn audit_chat_memoized_prose_rechecks_bare_paths_after_listing_expiry() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut bound = http.backend.clone();
+        bound.session_directory = Some("/repo".into());
+        let mut s = crate::init();
+        s.phase = crate::Phase::Ready;
+        s.files = Some(http.ui(Default::default(), "ttl").with_shell(false));
+        crate::git::connected_placed(&mut s, &bound, "root");
+        let mut rt = Runtime::new(
+            s,
+            |s, _| crate::chat::document::prose(s, "m", "body".into(), "See src/app.ts", false),
+            (640.0, 360.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let mut tx = rune::Tx::default();
+        poll(&mut rt.state, 0.0, &mut tx);
+        http.accept().await.reply(200, json!([])).await;
+        let listing = |s: &State| {
+            let cache = s.transcript_display.bare_paths.borrow();
+            cache.dirs.values().any(|d| d.flight.is_some())
+        };
+        wait(async {
+            while listing(&rt.state) {
+                poll(&mut rt.state, 0.1, &mut tx);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+
+        // The file is created while the same prose remains mounted.
+        let now = TTL_SECS + 1.0;
+        rt.update(|s, tx| {
+            assert!(!poll(s, now, tx));
+            assert!(!listing(s), "expiry alone must not start a listing");
+            s.revision += 1;
+            tx.instant();
+        });
+        rt.frame(0.02);
+        poll(&mut rt.state, now, &mut tx);
+        assert!(
+            listing(&rt.state),
+            "expired negative listing was never revalidated on redraw"
+        );
+        http.accept()
+            .await
+            .reply(200, json!([entry_json("src", "app.ts", "file")]))
+            .await;
+        wait(async {
+            while !poll(&mut rt.state, now, &mut tx) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        rt.update(|_, tx| tx.instant());
+        rt.frame(0.02);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|n| n.role == "link" && n.key.as_deref() == Some("src/app.ts"))
+        );
+    });
+}
+
+#[test]
 fn bare_paths_in_prose_and_inline_code_link_only_existing_files_and_jump_to_target_lines() {
     crate::platform::block_on(async {
         let http = Http::new().await;

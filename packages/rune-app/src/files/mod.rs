@@ -126,10 +126,13 @@ pub fn bind(s: &mut crate::State, backend: &crate::backend::Backend) {
                 s.reads.clone(),
                 s.wake.clone(),
             )
-            .with_shell(crate::platform::workspace_open::is_local_desktop(
-                launcher.local_connection(),
-                &backend.base,
-            ))
+            .with_shell(
+                !backend.client.relayed()
+                    && crate::platform::workspace_open::is_local_desktop(
+                        launcher.local_connection(),
+                        &backend.base,
+                    ),
+            )
             .with_documents(
                 s.documents.clone(),
                 s.workspace

@@ -284,6 +284,7 @@ impl Status {
             can_restart: true,
             can_reload: true,
             incompatibility_reason: None,
+            install_block: None,
         });
     }
 
@@ -469,7 +470,11 @@ impl Status {
         let Some(action) = self.queued_action.take() else {
             return false;
         };
-        if self.service_flight.is_some() || self.active_install(prefs).busy() || self.failed {
+        if prefs.is_transport_lost()
+            || self.service_flight.is_some()
+            || self.active_install(prefs).busy()
+            || self.failed
+        {
             return false;
         }
         let Some(backend) = self.active_backend(prefs).cloned() else {
@@ -551,9 +556,22 @@ impl Status {
             self.reset_runtime(authority.map(str::to_owned));
             changed = true;
         }
+        let transport = self.active_transport_generation(prefs);
+        if self.is_local() && self.executable.binary_will_change(prefs) {
+            prefs.opencode_install.cancel_check();
+            self.value = None;
+            self.extras = None;
+            self.confirm = None;
+            self.service_flight = None;
+            self.queued_action = None;
+            self.flight = None;
+            self.action_error = false;
+            self.feedback = None;
+            changed = true;
+        }
         let admitted = if self.is_local() {
             prefs.opencode_install.admit(
-                active_backend.as_ref(),
+                active_backend.as_ref().filter(|_| transport.is_some()),
                 prefs.main_wake.clone(),
                 wake.clone(),
             )
@@ -572,18 +590,6 @@ impl Status {
             self.note_remote_failure(admission);
             return true;
         }
-        if self.is_local() && self.executable.binary_will_change(prefs) {
-            let cleared_service = self.service_flight.take().is_some();
-            let cleared_queued = self.queued_action.take().is_some();
-            let cleared_flight = self.flight.take().is_some();
-            let cleared_error = std::mem::replace(&mut self.action_error, false);
-            let cleared_feedback = self.feedback.take().is_some();
-            changed |= cleared_service
-                | cleared_queued
-                | cleared_flight
-                | cleared_error
-                | cleared_feedback;
-        }
         changed |= self.poll();
         if !self.is_local() && !self.remote.ready() {
             return changed | admitted;
@@ -601,7 +607,6 @@ impl Status {
         } else {
             (false, false, false, false)
         };
-        let transport = self.active_transport_generation(prefs);
         let login_changed = self
             .login_start
             .poll_target(active_backend.as_ref(), transport, wake);
@@ -650,15 +655,18 @@ impl Status {
         };
         if let (Some(snapshot), Some(wake)) = (&self.value, wake)
             && !self.failed
+            && !prefs.is_transport_lost()
             && self.flight.is_none()
             && self.service_flight.is_none()
             && self.authority.as_deref() == Some(backend.client_id.as_str())
         {
-            if self.is_local() {
-                prefs.opencode_install.start(&backend, snapshot, wake);
+            let authority = prefs.authority_handle();
+            let install = if self.is_local() {
+                &mut prefs.opencode_install
             } else {
-                self.remote.install_mut().start(&backend, snapshot, wake);
-            }
+                self.remote.install_mut()
+            };
+            install.start(&backend, snapshot, authority, wake);
         }
     }
 }
@@ -673,7 +681,7 @@ pub(super) fn view<S: 'static>(
     let status_mut = Rc::new(status_mut);
     let start = Rc::new(start);
     let active_backend = status.active_backend(prefs);
-    let target_online = active_backend.is_some();
+    let target_online = active_backend.is_some() && !prefs.is_transport_lost();
     let install = status.active_install(prefs);
     let action_pending = install.busy() || status.service_flight.is_some();
     let checking = status.flight.is_some();
@@ -755,7 +763,18 @@ pub(super) fn view<S: 'static>(
                         .key("opencode-check-failed"),
                 );
             }
-            if extras.is_some_and(|e| e.needs_manual(snapshot)) {
+            if snapshot.foreign_installation
+                && !snapshot.can_upgrade
+                && let Some((key, path)) = extras.and_then(|e| e.install_block.as_ref())
+            {
+                card = card.child(rune_theme_codenomad::feedback::inline_error(
+                    rune_theme_codenomad::catalogue::format(
+                        crate::strings::locale(),
+                        key,
+                        &[("path", path.as_str())],
+                    ),
+                ));
+            } else if extras.is_some_and(|e| e.needs_manual(snapshot)) {
                 card = card.child(
                     text(t("settings.opencode.setup.manual"))
                         .text_role(TextRole::Small)

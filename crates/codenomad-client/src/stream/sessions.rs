@@ -533,10 +533,6 @@ pub(super) async fn relay(
         ) {
             state.bump_history_revision();
         }
-        if moved_away && let Some((cancel, _)) = &state.placement {
-            // Closing the signal fences the current body and every later read on this wire.
-            cancel.close();
-        }
         out.send(Input::Native(epoch, version, inbox_mark, native.clone()))
             .await?;
     } else if own

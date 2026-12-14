@@ -17,6 +17,13 @@ use std::{
 
 #[cfg(not(mobile))]
 const TAURI_IMPORT_BLOCKED: &str = "tauri-import-blocked";
+#[cfg(not(mobile))]
+const WINDOW_FILES: [&str; 4] = [
+    "state.json",
+    "outlines-v1.json",
+    "workspace-file-drafts.json",
+    crate::chat::session_cache::FILE,
+];
 
 pub struct Files {
     directory: PathBuf,
@@ -299,10 +306,7 @@ impl Files {
             drop(file);
             #[cfg(not(mobile))]
             if let Some(profile) = &self.restore_profile
-                && matches!(
-                    name,
-                    "state.json" | "outlines-v1.json" | "workspace-file-drafts.json"
-                )
+                && WINDOW_FILES.contains(&name)
             {
                 let generation = self
                     .profile_generation
@@ -342,16 +346,14 @@ impl Files {
     }
 
     #[cfg(not(mobile))]
-    fn accept_policy(&self, policy: windows::RestorePolicy) -> Result<()> {
-        if self.load_file("window-policy.json", 128)?.as_deref()
-            != Some(policy.generation.as_bytes())
-        {
-            self.save_file("window-policy.json", 128, policy.generation.as_bytes())?;
+    fn accept_generation(&self, generation: String) -> Result<()> {
+        if self.load_file("window-policy.json", 128)?.as_deref() != Some(generation.as_bytes()) {
+            self.save_file("window-policy.json", 128, generation.as_bytes())?;
         }
         *self
             .profile_generation
             .lock()
-            .map_err(|_| "window startup policy unavailable")? = policy.generation;
+            .map_err(|_| "window startup policy unavailable")? = generation;
         Ok(())
     }
 }
@@ -868,20 +870,21 @@ impl Store {
                     files.restore_profile = restore_profile;
                 }
                 #[cfg(not(mobile))]
-                if let Some(profile) = &files.restore_profile
-                    && let Ok((policy, registered)) =
-                        windows::window_policy(profile, &files.directory, primary)
-                {
+                if let Some(profile) = &files.restore_profile {
                     let saved = files.load_file("window-policy.json", 128)?;
-                    let current = saved.as_deref() == Some(policy.generation.as_bytes());
-                    let compatible_main = primary && saved.is_none() && !policy.cleared;
-                    if (!registered || !current) && !compatible_main {
-                        files.remove_file("state.json")?;
+                    let (generation, keep) = windows::window_generation(
+                        profile,
+                        &files.directory,
+                        primary,
+                        saved.as_deref(),
+                    )?;
+                    if !keep {
+                        for name in WINDOW_FILES {
+                            files.remove_file(name)?;
+                        }
                         files.clear_blobs()?;
-                        files.remove_file("outlines-v1.json")?;
-                        files.remove_file("workspace-file-drafts.json")?;
                     }
-                    files.accept_policy(policy)?;
+                    files.accept_generation(generation)?;
                 }
                 // Only an absent marker defaults to enabled; unreadable/malformed files stay Unknown
                 // so writes stay blocked without being mistaken for an explicit Disable.
@@ -1069,7 +1072,7 @@ impl Store {
                     .and_then(|()| {
                         if let Some(profile) = &files.restore_profile {
                             let policy = windows::policy(profile)?;
-                            files.accept_policy(policy)?;
+                            files.accept_generation(policy.generation)?;
                         }
                         Ok(())
                     })

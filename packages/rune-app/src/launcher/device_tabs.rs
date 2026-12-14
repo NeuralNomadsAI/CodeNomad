@@ -335,7 +335,20 @@ pub(crate) fn append(
     if let Some(open) = open.filter(|_| selected != own) {
         for item in open {
             if let Some(id) = item["key"].as_str() {
-                rows.entry(id).or_insert_with(|| item.clone());
+                let row = rows.entry(id).or_insert_with(|| item.clone());
+                // Saved SideCars publish their live name; host SideCars publish only their ID.
+                if item["sidecar"] == true
+                    && row["sidecar"] == true
+                    && item["profile"].as_str().is_some_and(|p| !p.is_empty())
+                    && row["profile"] == item["profile"]
+                    && row["server"] == item["server"]
+                    && row["path"] == item["path"]
+                    && let Some(name) = item["name"].as_str().map(str::trim)
+                    && !name.is_empty()
+                    && !name.chars().any(char::is_control)
+                {
+                    row["name"] = name.into();
+                }
             }
         }
     }

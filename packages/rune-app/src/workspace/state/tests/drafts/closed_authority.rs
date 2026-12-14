@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+fn clear_overflow_frees_space_for_deferred_closed_draft() {
+    use crate::workspace::{
+        MAX_DRAFT, MAX_STRINGS, decode, encode_for_save, snapshot_string_units,
+    };
+
+    let stale = closed("ses_old", "cleared sibling copy");
+    let mut cleared = closed("ses_old", "");
+    cleared.occurrence = 1;
+    for id in ["one", "two", "pad"] {
+        cleared.drafts.insert(id.into(), "x".repeat(MAX_DRAFT));
+    }
+    let mut archive = closed("ses_archive", "archived draft");
+    archive.occurrence = 2;
+    archive.view.archived_for_prompt_receipts = true;
+    let mut saved = Ui::new().snapshot();
+    saved.tabs = vec![
+        Tab::Workspace(stale),
+        Tab::Workspace(cleared),
+        Tab::Workspace(archive.clone()),
+    ];
+    // The marker puts us one unit over budget. Removing both copies frees 34 units.
+    let excess = snapshot_string_units(&saved).unwrap() - MAX_STRINGS;
+    let Tab::Workspace(w) = &mut saved.tabs[1] else {
+        unreachable!()
+    };
+    w.drafts
+        .get_mut("pad")
+        .unwrap()
+        .truncate(MAX_DRAFT - excess + 1);
+    let mut ui = Ui::new();
+    ui.hydrate(saved);
+    let deferred = closed("ses_gone", "unsent");
+    ui.closed_pending_deleted
+        .push((ProjectScope::from_workspace(&deferred), "ses_gone".into()));
+    ui.fixture_push_closed(deferred, false);
+
+    let (bytes, partial) = encode_for_save(&ui.snapshot()).unwrap();
+    assert!(!partial);
+    let mut restored = decode(&bytes).unwrap();
+    assert_eq!(restored.tabs.pop(), Some(Tab::Workspace(archive)));
+    let mut copies = 0;
+    for tab in restored.tabs {
+        if let Tab::Workspace(w) = tab {
+            assert!(!w.drafts.contains_key("ses_old"));
+            copies += w.drafts.values().filter(|text| *text == "unsent").count();
+        }
+    }
+    assert_eq!(copies, 1);
+}
+
+#[test]
 fn closed_clear_preserves_independent_draft_snapshot_legacy_marker_and_hook_proof() {
     use crate::workspace::NO_SESSION_DRAFT_ID;
     let mut tx = rune::Tx::default();

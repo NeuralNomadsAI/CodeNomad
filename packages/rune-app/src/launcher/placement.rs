@@ -9,6 +9,61 @@ use std::collections::{HashMap, HashSet};
 
 const ERROR: &str = "sessionList.worktreeMove.error";
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) enum PlacementServer {
+    Attested(String),
+    Address(String),
+}
+
+pub(crate) fn server(backend: &Backend) -> PlacementServer {
+    // The pinned identity continues to scope restrictions while the stream is down.
+    match backend.client.server_identity() {
+        Some(id) => PlacementServer::Attested(id.to_owned()),
+        None => PlacementServer::Address(backend.base.clone()),
+    }
+}
+
+pub(crate) fn can_reconcile(backend: &Backend) -> bool {
+    !backend.client.server_identity_mismatch()
+        && crate::settings::ServerOwner::backend_verified(backend)
+}
+
+pub(crate) enum Placement {
+    Verified {
+        bound: Backend,
+        title: String,
+        actual: String,
+        confirmed: bool,
+        attempted: bool,
+    },
+    Held(PlacementServer, git::PlacementHold),
+}
+
+impl Placement {
+    pub(crate) fn apply_created(self, s: &mut State, tx: &mut rune::Tx) -> bool {
+        match self {
+            Self::Held(origin, hold) => {
+                s.git.hold_placement_for(origin, hold);
+                false
+            }
+            Self::Verified {
+                bound,
+                title,
+                actual,
+                confirmed,
+                ..
+            } => {
+                if workspace::active_session(s) == Some(bound.session.as_str())
+                    && git::placement(s) != Some(actual.as_str())
+                {
+                    super::sessions::bind(s, bound, title, None, &actual, tx);
+                }
+                confirmed
+            }
+        }
+    }
+}
+
 pub(crate) fn place(s: &mut State, target: String) {
     if !git::can_place(s) || !git::placeable(s, &target) {
         return;
@@ -25,73 +80,101 @@ pub(crate) fn place(s: &mut State, target: String) {
     let (Some(backend), Some(project)) = (l.connection.clone(), l.project.clone()) else {
         return;
     };
+    let origin = server(&backend);
     l.job(ERROR, async move {
-        let (bound, info, actual) = backend.bind_session_placed(&project, &id, false).await?;
-        let native = backend
-            .native_project(&project)
-            .await?
-            .ok_or("missing project inventory")?;
-        let before = inventory(&backend, &project, &native).await?;
-        let family = family(&before, &id)?;
-        let trees = bound.git_worktrees(false).await?;
-        let tree = trees
-            .trees
-            .iter()
-            .find(|tree| tree.slug == target && !tree.missing)
-            .ok_or("checkout is no longer available")?;
-        let all_there = |rows: &[&Member]| {
-            rows.iter().all(|m| {
-                codenomad_client::same_server_path(&m.directory, &tree.directory)
-                    || tree
-                        .service_directory
-                        .as_ref()
-                        .is_some_and(|d| codenomad_client::same_server_path(&m.directory, d))
-            })
-        };
-        let already_placed = actual == target && all_there(&family);
-        if already_placed || actual != current && actual != target {
-            return Ok(Reply::Placed(
+        let placement =
+            move_family(origin, &backend, &project, &id, &current, &target, |_| {}).await?;
+        Ok(match placement {
+            Placement::Verified {
                 bound,
-                info.title,
+                title,
                 actual,
-                already_placed,
-                false,
-            ));
-        }
-
-        let moved = bound.place_session(&target).await;
-        let mut affected: HashSet<_> = family
-            .iter()
-            .map(|member| member.session.id.clone())
-            .collect();
-        if let Ok(members) = &moved {
-            affected.extend(members.iter().cloned());
-        }
-        // A transport failure cannot establish when the server finished the POST.
-        // Defer its separate reconciliation to an explicit read gesture.
-        let answered = match &moved {
-            Ok(_) => true,
-            Err(error) => error
-                .downcast_ref::<codenomad_client::git::Refusal>()
-                .is_some_and(codenomad_client::git::Refusal::placement_answered),
-        };
-        let hold = || {
-            Reply::PlacementUnconfirmed(git::PlacementHold {
-                members: affected.clone(),
-                answered,
-            })
-        };
-        if !answered {
-            return Ok(hold());
-        }
-        match reconcile(&backend, &project, &id, &native, &affected).await {
-            Ok((bound, title, actual)) => {
-                let confirmed = moved.is_ok() && actual == target;
-                Ok(Reply::Placed(bound, title, actual, confirmed, true))
-            }
-            Err(_) => Ok(hold()),
-        }
+                confirmed,
+                attempted,
+            } => Reply::Placed(bound, title, actual, confirmed, attempted),
+            Placement::Held(origin, hold) => Reply::PlacementUnconfirmed(origin, hold),
+        })
     });
+}
+
+pub(crate) async fn move_family(
+    origin: PlacementServer,
+    backend: &Backend,
+    project: &Project,
+    id: &str,
+    current: &str,
+    target: &str,
+    protect: impl Fn(&HashSet<String>),
+) -> Result<Placement> {
+    let (bound, info, actual) = backend.bind_session_placed(project, id, false).await?;
+    let native = backend
+        .native_project(project)
+        .await?
+        .ok_or("missing project inventory")?;
+    let before = inventory(backend, project, &native).await?;
+    let family = family(&before, id)?;
+    let trees = bound.git_worktrees(false).await?;
+    let tree = trees
+        .trees
+        .iter()
+        .find(|tree| tree.slug == target && !tree.missing)
+        .ok_or("checkout is no longer available")?;
+    let all_there = |rows: &[&Member]| {
+        rows.iter().all(|m| {
+            codenomad_client::same_server_path(&m.directory, &tree.directory)
+                || tree
+                    .service_directory
+                    .as_ref()
+                    .is_some_and(|d| codenomad_client::same_server_path(&m.directory, d))
+        })
+    };
+    let already_placed = actual == target && all_there(&family);
+    if already_placed || actual != current && actual != target {
+        return Ok(Placement::Verified {
+            bound,
+            title: info.title,
+            actual,
+            confirmed: already_placed,
+            attempted: false,
+        });
+    }
+
+    let mut affected: HashSet<_> = family
+        .iter()
+        .map(|member| member.session.id.clone())
+        .collect();
+    protect(&affected);
+    let moved = bound.place_session(target).await;
+    if let Ok(members) = &moved {
+        affected.extend(members.iter().cloned());
+        protect(&affected);
+    }
+    // A transport failure cannot establish when the server finished the POST.
+    let answered = moved.as_ref().err().is_none_or(|error| {
+        error
+            .downcast_ref::<codenomad_client::git::Refusal>()
+            .is_some_and(codenomad_client::git::Refusal::placement_answered)
+    });
+    if answered
+        && let Ok((bound, title, actual)) =
+            reconcile(backend, project, id, &native, &mut affected, protect).await
+        && can_reconcile(&bound)
+    {
+        return Ok(Placement::Verified {
+            bound,
+            title,
+            confirmed: moved.is_ok() && actual == target,
+            actual,
+            attempted: true,
+        });
+    }
+    Ok(Placement::Held(
+        origin,
+        git::PlacementHold {
+            members: affected,
+            answered,
+        },
+    ))
 }
 
 async fn inventory(backend: &Backend, project: &Project, native: &str) -> Result<Vec<Member>> {
@@ -150,10 +233,19 @@ async fn reconcile(
     project: &Project,
     selected: &str,
     native: &str,
-    affected: &HashSet<String>,
+    affected: &mut HashSet<String>,
+    protect: impl FnOnce(&HashSet<String>),
 ) -> Result<(Backend, String, String)> {
     let rows = inventory(backend, project, native).await?;
-    let current_family = family(&rows, selected)?;
+    let previous = affected.len();
+    affected.extend(
+        family(&rows, selected)?
+            .into_iter()
+            .map(|m| m.session.id.clone()),
+    );
+    if affected.len() > previous {
+        protect(affected);
+    }
     let (bound, info, actual) = backend
         .bind_session_placed(project, selected, false)
         .await?;
@@ -161,7 +253,6 @@ async fn reconcile(
         .iter()
         .filter(|m| affected.contains(&m.session.id))
         .map(|m| m.directory.as_str())
-        .chain(current_family.into_iter().map(|m| m.directory.as_str()))
         .collect();
     for directory in directories {
         if !bound.placement_activity(directory).await?["data"].is_object() {
@@ -184,13 +275,28 @@ pub(crate) fn retry(s: &mut State) {
     let (Some(backend), Some(project)) = (l.connection.clone(), l.project.clone()) else {
         return;
     };
+    if !can_reconcile(&backend) {
+        return;
+    }
+    let origin = server(&backend);
     l.job(ERROR, async move {
         let native = backend
             .native_project(&project)
             .await?
             .ok_or("missing project inventory")?;
-        let (bound, title, actual) =
-            reconcile(&backend, &project, &id, &native, &hold.members).await?;
-        Ok(Reply::PlacementReconciled(bound, title, actual, hold))
+        let mut affected = hold.members.clone();
+        match reconcile(&backend, &project, &id, &native, &mut affected, |_| {}).await {
+            Ok((bound, title, actual)) => {
+                Ok(Reply::PlacementReconciled(bound, title, actual, hold))
+            }
+            Err(_) if affected.len() > hold.members.len() => Ok(Reply::PlacementUnconfirmed(
+                origin,
+                git::PlacementHold {
+                    members: affected,
+                    answered: true,
+                },
+            )),
+            Err(error) => Err(error),
+        }
     });
 }

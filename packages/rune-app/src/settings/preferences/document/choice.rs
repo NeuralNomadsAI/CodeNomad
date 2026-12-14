@@ -4,7 +4,7 @@ use crate::settings::{
     transcript_preset::{self, Row},
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::settings::preferences) enum Choice {
@@ -61,6 +61,13 @@ pub(in crate::settings) fn env_var_is_masked(snapshot: &Value, name: &str) -> bo
 }
 
 impl Choice {
+    pub(super) fn depends_on_snapshot(self) -> bool {
+        matches!(
+            self,
+            Self::TranscriptPreset | Self::ModelFavorites | Self::ModelRecents
+        )
+    }
+
     pub(in crate::settings::preferences) fn is_appearance(self) -> bool {
         matches!(self, Self::Mode | Self::Palette(_) | Self::PaletteMutation)
     }
@@ -77,14 +84,10 @@ impl Choice {
             return;
         }
         if matches!(self, Self::ModelFavorites | Self::ModelRecents) {
-            if let ChoiceValue::ModelList(entries) = value {
-                let field = if self == Self::ModelFavorites {
-                    "favorites"
-                } else {
-                    "recents"
-                };
+            if let ChoiceValue::ModelList(list) = value {
+                let field = self.model_field();
                 patch["models"][field] = Value::Array(
-                    entries
+                    list.items
                         .iter()
                         .map(|(provider_id, model_id)| {
                             json!({
@@ -149,6 +152,11 @@ impl Choice {
             mutation.put(patch, snapshot);
             return;
         }
+        if self == Self::TranscriptPreset {
+            let rows = value.preset_patch(&snapshot["settings"]);
+            super::merge_json(&mut patch["settings"], rows);
+            return;
+        }
         let ChoiceValue::Text(value) = *value else {
             return;
         };
@@ -177,15 +185,7 @@ impl Choice {
             Self::NewConversationPermissions => {
                 patch["settings"]["newConversationPermissions"] = json!(value)
             }
-            Self::TranscriptPreset => {
-                if let Value::Object(fields) =
-                    transcript_preset::patch_for(value, &snapshot["settings"])
-                {
-                    for (key, value) in fields {
-                        patch["settings"][key] = value;
-                    }
-                }
-            }
+            Self::TranscriptPreset => (),
             Self::TranscriptRow(row) => {
                 row.put(&mut patch["settings"], &snapshot["settings"], value, atomic)
             }
@@ -224,13 +224,7 @@ impl Choice {
             return overrides.is_null() || overrides.as_object().is_some_and(|map| map.is_empty());
         }
         if matches!(self, Self::ModelFavorites | Self::ModelRecents) {
-            let field = if self == Self::ModelFavorites {
-                "favorites"
-            } else {
-                "recents"
-            };
-            let actual = parse_model_list(snapshot.get("models").and_then(|m| m.get(field)));
-            return matches!(value, ChoiceValue::ModelList(expected) if &actual == expected);
+            return matches!(value, ChoiceValue::ModelList(list) if self.saved_models(snapshot) == list.items);
         }
         if self == Self::ModelFavoritesOnly {
             let actual = snapshot
@@ -244,8 +238,7 @@ impl Choice {
             let actual = snapshot
                 .get("lastCloneParent")
                 .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|v| !v.is_empty());
+                .filter(|v| !v.trim().is_empty());
             return matches!(
                 value,
                 ChoiceValue::OwnedText(expected) if actual == Some(expected.as_str())
@@ -308,6 +301,9 @@ impl Choice {
         if let (Self::PaletteMutation, ChoiceValue::Palette(mutation)) = (self, value) {
             return mutation.confirmed(snapshot);
         }
+        if let (Self::TranscriptPreset, ChoiceValue::CustomPreset(rows)) = (self, value) {
+            return transcript_preset::confirmed(rows, &snapshot["settings"]);
+        }
         let ChoiceValue::Text(value) = *value else {
             return false;
         };
@@ -340,7 +336,10 @@ impl Choice {
             Self::NewConversationPermissions => {
                 snapshot["settings"]["newConversationPermissions"] == value
             }
-            Self::TranscriptPreset => transcript_preset::confirmed(value, &snapshot["settings"]),
+            Self::TranscriptPreset => transcript_preset::confirmed(
+                &transcript_preset::patch(value),
+                &snapshot["settings"],
+            ),
             Self::TranscriptRow(row) => row.confirmed(value, &snapshot["settings"]),
             Self::Mode => appearance["mode"] == value,
             Self::Shortcut(_)
@@ -506,7 +505,56 @@ fn apply_opencode_binaries_patch(snapshot: &Value, op: &OpenCodeBinariesOp) -> V
     Value::Array(next)
 }
 
-pub(in crate::settings) fn parse_model_list(value: Option<&Value>) -> Vec<(String, String)> {
+type Model = (String, String);
+
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct ModelList {
+    pub(super) items: Vec<Model>,
+    edited: BTreeSet<Model>,
+}
+
+impl ModelList {
+    pub(super) fn edit(&mut self, choice: Choice, snapshot: &Value, model: Model, add: bool) {
+        self.edited.insert(model.clone());
+        self.items.retain(|item| item != &model);
+        if add {
+            self.items.insert(0, model);
+        }
+        self.rebase(choice, snapshot);
+    }
+
+    pub(super) fn rebase(&mut self, choice: Choice, snapshot: &Value) {
+        // Only the models the user touched may override a newer owner snapshot.
+        self.items.retain(|item| self.edited.contains(item));
+        self.items.extend(
+            choice
+                .saved_models(snapshot)
+                .into_iter()
+                .filter(|item| !self.edited.contains(item)),
+        );
+        self.items.truncate(if choice == Choice::ModelFavorites {
+            50
+        } else {
+            5
+        });
+    }
+}
+
+impl Choice {
+    fn model_field(self) -> &'static str {
+        if self == Self::ModelFavorites {
+            "favorites"
+        } else {
+            "recents"
+        }
+    }
+
+    pub(super) fn saved_models(self, snapshot: &Value) -> Vec<Model> {
+        parse_model_list(snapshot["models"].get(self.model_field()))
+    }
+}
+
+fn parse_model_list(value: Option<&Value>) -> Vec<Model> {
     value
         .and_then(Value::as_array)
         .into_iter()
@@ -530,6 +578,7 @@ pub(in crate::settings) fn parse_model_list(value: Option<&Value>) -> Vec<(Strin
 #[derive(Clone, PartialEq)]
 pub(super) enum ChoiceValue {
     Text(&'static str),
+    CustomPreset(Value),
     Shortcut(Value),
     Palette(Box<PaletteMutation>),
     Environment {
@@ -539,12 +588,20 @@ pub(super) enum ChoiceValue {
     },
     OpenCodeBinary(String),
     OpenCodeBinaries(OpenCodeBinariesOp),
-    ModelList(Vec<(String, String)>),
+    ModelList(ModelList),
     Bool(bool),
     OwnedText(String),
 }
 
 impl ChoiceValue {
+    pub(super) fn preset_patch(&self, saved: &Value) -> Value {
+        match self {
+            Self::Text(name) => transcript_preset::patch_for(name, saved),
+            Self::CustomPreset(rows) => rows.clone(),
+            _ => json!({}),
+        }
+    }
+
     pub(super) fn needs_atomic_mask(&self) -> bool {
         matches!(
             self,

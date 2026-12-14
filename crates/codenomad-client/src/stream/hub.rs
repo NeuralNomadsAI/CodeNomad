@@ -130,12 +130,17 @@ pub(super) enum HubItem {
     Closed { auth_expired: bool },
 }
 
+enum TerminalScope {
+    Session,
+    Workspace,
+}
+
 #[derive(Default)]
 struct SubQueue {
     items: VecDeque<(HubItem, u64)>,
     bytes: usize,
     closed: bool,
-    pending_terminal: Option<(Arc<(String, String)>, u64)>,
+    pending_terminal: Option<(TerminalScope, Arc<(String, String)>, u64)>,
 }
 
 impl SubQueue {
@@ -167,7 +172,8 @@ struct SubscriberSignals {
     conversation: Option<(String, String)>,
     session_directory: Option<String>,
     closed: Option<Sender<()>>,
-    placement: Option<Sender<()>>,
+    auth_expired: Arc<AtomicBool>,
+    placement: Option<Arc<super::PlacementSignal>>,
     inbox: Option<crate::inbox::InboxWire>,
     session_deleted: Option<super::SessionDeletedHook>,
     history_revision: Option<Arc<std::sync::atomic::AtomicU64>>,
@@ -296,21 +302,45 @@ impl Subscriber {
         }
     }
 
-    fn signal_closed(&self) {
-        if let Some(inbox) = &self.signals.inbox {
-            inbox.invalidate_closed();
+    fn invalidate_inbox_quiet(&self) -> Option<crate::Wake> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.end_inbox_chunk_quiet(false)
         }
+        #[cfg(target_arch = "wasm32")]
+        {
+            // EventSource delivers complete frames, so no publication waits on a chunk.
+            self.signals.inbox.as_ref()?.record_ingress();
+            None
+        }
+    }
+
+    fn signal_closed(
+        &self,
+        wakes: &mut Vec<crate::provider_usage::Ingress>,
+        callbacks: &mut Vec<crate::Wake>,
+    ) {
+        if let Some(hook) = &self.guard_hook {
+            hook.revoke(true);
+        }
+        if let Some(quota) = &self.quota
+            && quota.transport_quiet(false)
+        {
+            wakes.push(quota.clone());
+        }
+        callbacks.extend(self.invalidate_inbox_quiet());
         if let Some(tx) = &self.signals.closed {
             tx.close();
         }
     }
 
-    fn signal_placement(&self) {
-        if let Some(inbox) = &self.signals.inbox {
-            inbox.invalidate_closed();
-        }
-        if let Some(tx) = &self.signals.placement {
-            tx.close();
+    fn signal_placement(&self, scope: TerminalScope, callbacks: &mut Vec<crate::Wake>) {
+        callbacks.extend(self.invalidate_inbox_quiet());
+        if let Some(placement) = &self.signals.placement {
+            if matches!(scope, TerminalScope::Workspace) {
+                placement.workspace_stopped.store(true, SeqCst);
+            }
+            placement.cancel.close();
         }
     }
 
@@ -425,7 +455,7 @@ impl Subscriber {
     fn try_push_frame(
         &self,
         frame: Arc<(String, String)>,
-        terminal_scope_change: bool,
+        terminal_scope_change: Option<TerminalScope>,
         mark: u64,
     ) -> bool {
         let size = frame.0.len().saturating_add(frame.1.len());
@@ -433,8 +463,11 @@ impl Subscriber {
         if queue.closed {
             return false;
         }
-        if terminal_scope_change {
-            queue.pending_terminal = Some((frame.clone(), mark));
+        // A later session event cannot replace the occurrence's stop and retention details.
+        if let Some(scope) = terminal_scope_change
+            && !matches!(queue.pending_terminal, Some((TerminalScope::Workspace, ..)))
+        {
+            queue.pending_terminal = Some((scope, frame.clone(), mark));
         }
         if queue.items.len() >= queue.max_items()
             || queue.bytes.saturating_add(size) > MAX_SUBSCRIBER_BYTES
@@ -449,7 +482,6 @@ impl Subscriber {
     }
 
     fn close_overflow(&self) {
-        self.signal_closed();
         let mut queue = self.queue.lock().unwrap();
         if queue.closed {
             return;
@@ -457,15 +489,11 @@ impl Subscriber {
         queue.closed = true;
         queue.items.clear();
         queue.bytes = 0;
-        if let Some((terminal, mark)) = queue.pending_terminal.take() {
+        if let Some((_, terminal, mark)) = queue.pending_terminal.take() {
             queue.items.push_back((HubItem::Frame(terminal), mark));
         }
-        queue.items.push_back((
-            HubItem::Closed {
-                auth_expired: false,
-            },
-            0,
-        ));
+        let auth_expired = self.signals.auth_expired.load(SeqCst);
+        queue.items.push_back((HubItem::Closed { auth_expired }, 0));
         let _ = self.wake_tx.try_send(());
     }
 
@@ -482,12 +510,13 @@ impl Subscriber {
         let _ = self.wake_tx.try_send(());
     }
 
-    fn push_closed(&self, auth_expired: bool) {
+    fn push_closed(&self) {
         let mut queue = self.queue.lock().unwrap();
         if queue.closed {
             return;
         }
         queue.closed = true;
+        let auth_expired = self.signals.auth_expired.load(SeqCst);
         queue.items.push_back((HubItem::Closed { auth_expired }, 0));
         let _ = self.wake_tx.try_send(());
     }
@@ -506,7 +535,7 @@ impl Subscriber {
             if queue
                 .pending_terminal
                 .as_ref()
-                .is_some_and(|(terminal, _)| Arc::ptr_eq(terminal, frame))
+                .is_some_and(|(_, terminal, _)| Arc::ptr_eq(terminal, frame))
             {
                 queue.pending_terminal = None;
             }
@@ -540,8 +569,10 @@ impl Subscriber {
 enum Phase {
     Connecting,
     Open,
+    // Finish classifying the received chunk without accepting another subscriber.
+    Refused,
     Closing,
-    Closed { auth_expired: bool },
+    Closed,
 }
 
 struct StreamInner {
@@ -552,6 +583,18 @@ struct StreamInner {
     #[cfg(not(target_arch = "wasm32"))]
     chunk_active: bool,
     stop: Option<Sender<()>>,
+}
+
+impl StreamInner {
+    fn refuse_auth(&mut self) {
+        if matches!(self.phase, Phase::Connecting | Phase::Open) {
+            self.phase = Phase::Refused;
+        }
+        // EOF may already be closing the stream while the last pong settles.
+        for sub in &self.subscribers {
+            sub.signals.auth_expired.store(true, SeqCst);
+        }
+    }
 }
 
 pub(super) struct SharedStream {
@@ -584,12 +627,21 @@ impl Drop for ChunkGuard<'_> {
 }
 
 impl SharedStream {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn abort_read(&self, auth_expired: bool) {
+        let mut inner = self.inner.lock().unwrap();
+        if auth_expired {
+            inner.refuse_auth();
+        }
+        inner.stop.take();
+    }
+
     pub(super) fn mark_open(&self) -> bool {
         let mut wakes = Vec::new();
         {
             let mut inner = self.inner.lock().unwrap();
             if inner.subscribers.is_empty()
-                || matches!(inner.phase, Phase::Closing | Phase::Closed { .. })
+                || !matches!(inner.phase, Phase::Connecting | Phase::Open)
             {
                 return false;
             }
@@ -615,7 +667,7 @@ impl SharedStream {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn begin_chunk(&self) -> ChunkGuard<'_> {
         let mut inner = self.inner.lock().unwrap();
-        if !matches!(inner.phase, Phase::Closing | Phase::Closed { .. }) {
+        if !matches!(inner.phase, Phase::Closing | Phase::Closed) {
             inner.chunk_active = true;
             for sub in &inner.subscribers {
                 sub.begin_inbox_chunk();
@@ -668,10 +720,10 @@ impl SharedStream {
         };
         let notify_quota = frame.0.is_empty() || frame.0 == "message";
         let mut wakes = Vec::new();
-        let mut deleted_hooks = Vec::new();
+        let mut callbacks = Vec::new();
         let became_empty = {
             let mut inner = self.inner.lock().unwrap();
-            if matches!(inner.phase, Phase::Closing | Phase::Closed { .. }) {
+            if matches!(inner.phase, Phase::Closing | Phase::Closed) {
                 return;
             }
             if notify_quota {
@@ -686,13 +738,14 @@ impl SharedStream {
                     }
                     hub.note_workspace_upstream_status(id, *connected);
                 }
-                FrameClass::ReplayStopped { id, error } => {
+                FrameClass::ReplayStopped { id, error: true } => {
                     inner.replays.remove(id);
-                    if *error {
-                        hub.note_workspace_upstream_status(id, false);
-                    } else {
-                        hub.note_workspace_stopped(id);
-                    }
+                    hub.note_workspace_upstream_status(id, false);
+                }
+                FrameClass::ReplayStopped { id, error: false }
+                | FrameClass::WorkspaceStopped(id) => {
+                    inner.replays.remove(id);
+                    hub.note_workspace_stopped(id);
                 }
                 FrameClass::WorkspaceLocationChanged(id) => {
                     hub.note_workspace_location_change(id);
@@ -734,24 +787,34 @@ impl SharedStream {
                     FrameClass::SessionDeleted { workspace, session }
                         if sub.matches_conversation(workspace, session)
                 );
-                let terminal_scope_change = session_moved || session_deleted;
-                if terminal_scope_change {
-                    sub.signal_placement();
-                }
+                let terminal_scope_change = match (&class, &sub.scope) {
+                    (
+                        FrameClass::WorkspaceStopped(id)
+                        | FrameClass::ReplayStopped { id, error: false },
+                        SubscriberScope::Workspace(workspace)
+                        | SubscriberScope::Conversation { workspace, .. },
+                    ) => {
+                        if id != workspace {
+                            return true;
+                        }
+                        sub.signal_placement(TerminalScope::Workspace, &mut callbacks);
+                        // Only the final frame carries deletion and retention details.
+                        matches!(class, FrameClass::WorkspaceStopped(_))
+                            .then_some(TerminalScope::Workspace)
+                    }
+                    _ if session_moved || session_deleted => {
+                        sub.signal_placement(TerminalScope::Session, &mut callbacks);
+                        Some(TerminalScope::Session)
+                    }
+                    _ => None,
+                };
                 if session_deleted && let Some(hook) = sub.take_session_deleted_hook() {
-                    deleted_hooks.push(hook);
+                    callbacks.push(hook);
                 }
                 let mark = sub.note_inbox_frame(&frame.0, &frame.1);
                 let kept = sub.try_push_frame(frame.clone(), terminal_scope_change, mark);
                 if !kept {
-                    if let Some(hook) = &sub.guard_hook {
-                        hook.revoke(true);
-                    }
-                    if let Some(quota) = &sub.quota
-                        && quota.transport_quiet(false)
-                    {
-                        wakes.push(quota.clone());
-                    }
+                    sub.signal_closed(&mut wakes, &mut callbacks);
                     sub.close_overflow();
                     return false;
                 }
@@ -778,8 +841,8 @@ impl SharedStream {
                 inner.stop.take();
             }
         }
-        for hook in deleted_hooks {
-            hook();
+        for callback in callbacks {
+            callback();
         }
         for quota in wakes {
             quota.wake();
@@ -790,7 +853,7 @@ impl SharedStream {
         let mut wakes = Vec::new();
         {
             let inner = self.inner.lock().unwrap();
-            if matches!(inner.phase, Phase::Closing | Phase::Closed { .. }) {
+            if matches!(inner.phase, Phase::Closing | Phase::Closed) {
                 return;
             }
             hub.note_history_gap();
@@ -813,10 +876,11 @@ impl SharedStream {
     /// EOF/disconnect, before awaiting pong teardown and publishing `Closed` behind pre-EOF frames.
     pub(super) fn begin_close(&self, hub: &Hub) {
         let mut wakes = Vec::new();
+        let mut inbox_wakes = Vec::new();
         {
             let mut streams = hub.streams.lock().unwrap();
             let mut inner = self.inner.lock().unwrap();
-            if matches!(inner.phase, Phase::Closing | Phase::Closed { .. }) {
+            if matches!(inner.phase, Phase::Closing | Phase::Closed) {
                 return;
             }
             inner.phase = Phase::Closing;
@@ -834,16 +898,11 @@ impl SharedStream {
                 entry.active = false;
             }
             for sub in &inner.subscribers {
-                if let Some(hook) = &sub.guard_hook {
-                    hook.revoke(true);
-                }
-                if let Some(quota) = &sub.quota
-                    && quota.transport_quiet(false)
-                {
-                    wakes.push(quota.clone());
-                }
-                sub.signal_closed();
+                sub.signal_closed(&mut wakes, &mut inbox_wakes);
             }
+        }
+        for wake in inbox_wakes {
+            wake();
         }
         for quota in wakes {
             quota.wake();
@@ -852,13 +911,17 @@ impl SharedStream {
 
     pub(super) fn finish(&self, hub: &Hub, auth_expired: bool) {
         let mut wakes = Vec::new();
+        let mut inbox_wakes = Vec::new();
         {
             let mut streams = hub.streams.lock().unwrap();
             let mut inner = self.inner.lock().unwrap();
-            if matches!(inner.phase, Phase::Closed { .. }) {
+            if inner.phase == Phase::Closed {
                 return;
             }
-            inner.phase = Phase::Closed { auth_expired };
+            if auth_expired {
+                inner.refuse_auth();
+            }
+            inner.phase = Phase::Closed;
             inner.replays.clear();
             inner.replays_overflowed = false;
             #[cfg(not(target_arch = "wasm32"))]
@@ -867,16 +930,8 @@ impl SharedStream {
             }
             inner.stop.take();
             for sub in std::mem::take(&mut inner.subscribers) {
-                if let Some(hook) = &sub.guard_hook {
-                    hook.revoke(true);
-                }
-                if let Some(quota) = &sub.quota
-                    && quota.transport_quiet(false)
-                {
-                    wakes.push(quota.clone());
-                }
-                sub.signal_closed();
-                sub.push_closed(auth_expired);
+                sub.signal_closed(&mut wakes, &mut inbox_wakes);
+                sub.push_closed();
             }
             if streams
                 .get(&self.base)
@@ -884,6 +939,9 @@ impl SharedStream {
             {
                 streams.remove(&self.base);
             }
+        }
+        for wake in inbox_wakes {
+            wake();
         }
         for quota in wakes {
             quota.wake();
@@ -901,6 +959,7 @@ enum FrameClass {
         id: String,
         error: bool,
     },
+    WorkspaceStopped(String),
     WorkspaceLocationChanged(String),
     SessionMoved {
         workspace: String,
@@ -963,10 +1022,7 @@ fn classify_frame(kind: &str, data: &str) -> FrameClass {
         && let Some(id) = value["workspaceId"].as_str()
         && crate::history::valid_id(id)
     {
-        return FrameClass::ReplayStopped {
-            id: id.to_owned(),
-            error: false,
-        };
+        return FrameClass::WorkspaceStopped(id.to_owned());
     }
     if value["type"] == "workspace.worktreesChanged"
         && let Some(id) = value["workspaceId"].as_str()
@@ -1362,7 +1418,7 @@ impl Hub {
                     } else {
                         let existing = entry.stream.clone();
                         let mut inner = existing.inner.lock().unwrap();
-                        if !matches!(inner.phase, Phase::Closing | Phase::Closed { .. })
+                        if matches!(inner.phase, Phase::Connecting | Phase::Open)
                             && !inner.subscribers.is_empty()
                         {
                             let mut wake_quota = None;
@@ -1492,10 +1548,10 @@ impl Subscription {
                 .cloned();
             inner.subscribers.retain(|s| s.id != self.sub.id);
             let last = if inner.subscribers.is_empty() {
-                self.hub.window_watches.lock().unwrap().clear();
                 if let Some(entry) = streams.get_mut(&self.shared.base)
                     && Arc::ptr_eq(&entry.stream, &self.shared)
                 {
+                    self.hub.window_watches.lock().unwrap().clear();
                     entry.active = false;
                 }
                 inner.stop.take();
@@ -1544,6 +1600,7 @@ pub(super) async fn read_shared(
             .then(|| (backend.workspace.clone(), backend.session.clone())),
         session_directory: backend.session_directory.clone(),
         closed: Some(state.closed_signal()),
+        auth_expired: state.auth_expired.clone(),
         placement: state.placement_signal(),
         inbox: state.catalogue.is_none().then(|| state.inbox.clone()),
         session_deleted: state.session_deleted_hook(),

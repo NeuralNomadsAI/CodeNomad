@@ -133,7 +133,7 @@ impl Row {
                     "hidden"
                 }
             }
-            Self::ThinkingDefault => expansion(&settings[self.key()]).unwrap_or("collapsed"),
+            Self::ThinkingDefault => thinking(settings),
             Self::UsageDefault => usage_expansion(settings),
             Self::Thinking if settings[self.key()] == true => thinking(settings),
             Self::Usage if settings[self.key()] == true => usage_expansion(settings),
@@ -446,36 +446,26 @@ pub(super) fn patch_for(preset: &str, saved: &Value) -> Value {
     out
 }
 
-pub(super) fn confirmed(preset: &str, settings: &Value) -> bool {
-    if preset == "custom" {
-        return selected(settings) == "custom";
-    }
-    fn contains(expected: &Value, actual: &Value) -> bool {
-        expected.as_object().map_or_else(
-            || expected == actual,
-            |fields| {
-                fields
-                    .iter()
-                    .all(|(key, value)| contains(value, &actual[key]))
-            },
-        )
-    }
-    contains(&patch(preset), settings)
+pub(super) fn confirmed(expected: &Value, actual: &Value) -> bool {
+    expected.as_object().map_or_else(
+        || expected == actual,
+        |fields| {
+            fields
+                .iter()
+                .all(|(key, value)| confirmed(value, &actual[key]))
+        },
+    )
 }
 
 pub(super) fn selected(settings: &Value) -> &'static str {
     let preset = saved_preset(settings);
-    if preset != "custom" {
-        let expected = patch(preset);
-        if DETAILS
-            .into_iter()
-            .all(|row| row.mode(settings) == row.mode(&expected))
-            && usage_expansion(settings) == usage_expansion(&expected)
-        {
-            return preset;
-        }
+    if preset != "custom"
+        && matches_named_details(preset, |row| row.mode(settings), usage_expansion(settings))
+    {
+        preset
+    } else {
+        "custom"
     }
-    "custom"
 }
 
 pub(super) fn matches_named_details(
@@ -483,9 +473,7 @@ pub(super) fn matches_named_details(
     mode: impl Fn(Row) -> &'static str,
     usage_expansion: &'static str,
 ) -> bool {
-    DETAILS
-        .into_iter()
-        .all(|row| mode(row) == row.preset_mode(preset))
+    Row::all().all(|row| mode(row) == row.preset_mode(preset))
         && usage_expansion == usage_default(preset)
 }
 

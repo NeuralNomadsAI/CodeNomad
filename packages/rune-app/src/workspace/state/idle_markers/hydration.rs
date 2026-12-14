@@ -21,6 +21,7 @@ impl Tracker {
         if let Some(marker) = self.sessions.get_mut(session_id)
             && !marker.working
         {
+            marker.relay_only = false;
             cleared |= marker.idle_since.take().is_some();
         }
         if viewed_is_root && !keep_unseen_subagent_idle_status {
@@ -40,31 +41,12 @@ impl Tracker {
     }
 
     #[cfg(test)]
-    /// Evaluates Solid `getInstanceStatusPresentation` idle eligibility and wake deadline.
     pub(in crate::workspace::state) fn idle_presentation(
         &self,
         now: f64,
         keep_unseen_subagent_idle_status: bool,
     ) -> (bool, Option<f64>) {
-        let mut last_deadline: Option<f64> = None;
-        for marker in self.sessions.values() {
-            if !marker.parent_known || marker.working {
-                continue;
-            }
-            let Some(idle_since) = marker.idle_since else {
-                continue;
-            };
-            if marker.parent_id.is_some() && !keep_unseen_subagent_idle_status {
-                let deadline = idle_since + IDLE_STATUS_VISIBILITY_SECS;
-                if deadline > now {
-                    last_deadline = Some(last_deadline.map_or(deadline, |prev| prev.max(deadline)));
-                }
-            } else {
-                // Indefinite idle marker (root session or kept subagent): no expiry wake needed.
-                return (true, None);
-            }
-        }
-        (last_deadline.is_some(), last_deadline)
+        self.idle_presentation_for(now, keep_unseen_subagent_idle_status, |_| true)
     }
 
     pub(in crate::workspace::state) fn tracks(&self, session_id: &str) -> bool {
@@ -82,6 +64,9 @@ impl Tracker {
         let mut status = crate::shell::notifications::SessionStatus::default();
         for tracker in trackers {
             for (id, marker) in &tracker.sessions {
+                if marker.relay_only && !marker.has_live_activity() && !marker.interrupted {
+                    continue;
+                }
                 let waiting =
                     !marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty();
                 status.busy |= !waiting && (marker.working || marker.retry.is_some());
@@ -122,7 +107,20 @@ impl Tracker {
         keep_unseen_subagent_idle_status: bool,
         scope: &super::TabScope<'_>,
     ) -> (bool, Option<f64>) {
-        let mut last_deadline: Option<f64> = None;
+        self.idle_presentation_for(now, keep_unseen_subagent_idle_status, |id| {
+            self.session_in_tab_scope(id, scope, false)
+        })
+    }
+
+    // A persistent tab badge can coexist with expiring subagent rows.
+    fn idle_presentation_for(
+        &self,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+        in_scope: impl Fn(&str) -> bool,
+    ) -> (bool, Option<f64>) {
+        let mut persistent = false;
+        let mut earliest: Option<f64> = None;
         for (id, marker) in &self.sessions {
             if !marker.parent_known || marker.working {
                 continue;
@@ -130,20 +128,19 @@ impl Tracker {
             let Some(idle_since) = marker.idle_since else {
                 continue;
             };
-            if !self.session_in_tab_scope(id, scope, false) {
+            if !in_scope(id) {
                 continue;
             }
             if marker.parent_id.is_some() && !keep_unseen_subagent_idle_status {
                 let deadline = idle_since + IDLE_STATUS_VISIBILITY_SECS;
                 if deadline > now {
-                    last_deadline = Some(last_deadline.map_or(deadline, |prev| prev.max(deadline)));
+                    earliest = Some(earliest.map_or(deadline, |prev| prev.min(deadline)));
                 }
             } else {
-                // Indefinite idle marker (root session or kept subagent): no expiry wake needed.
-                return (true, None);
+                persistent = true;
             }
         }
-        (last_deadline.is_some(), last_deadline)
+        (persistent || earliest.is_some(), earliest)
     }
 
     pub(in crate::workspace::state) fn tab_idle_visible_in_scope(
@@ -186,12 +183,7 @@ impl Tracker {
         // Pass 1: strictly prioritize never-attempted deferred sessions ahead of retries so
         // persistently failing retries can never starve unresolved entries beyond the queue cap.
         for (id, marker) in &self.sessions {
-            if marker.parent_known
-                || !(marker.working
-                    || marker.idle_since.is_some()
-                    || marker.interrupted
-                    || marker.has_live_activity())
-            {
+            if !marker.needs_parent_lookup() {
                 continue;
             }
             if in_flight == Some(id.as_str())
@@ -467,14 +459,29 @@ impl Tracker {
                 }
                 None
             }
-            ParentLookupOutcome::ConfirmedAbsent => {
+            ParentLookupOutcome::ConfirmedAbsent | ParentLookupOutcome::LocatedElsewhere => {
                 // Fence any in-flight `/api/session/active` snapshot started before confirmed
                 // absence so a departed/foreign session cannot be resurrected.
                 self.record_recent_activity(
                     session_id,
                     codenomad_client::stream::pending_observation(),
                 );
-                self.remove_session_marker(session_id);
+                // Event routing serves descendants that a point lookup cannot bind.
+                // Stop querying this placement, but keep both queues until settled.
+                if matches!(outcome, ParentLookupOutcome::LocatedElsewhere)
+                    && let Some(marker) = self.sessions.get_mut(session_id)
+                    && (!marker.pending_forms.is_empty() || !marker.pending_permissions.is_empty())
+                {
+                    marker.inherited_pending = true;
+                    marker.working = false;
+                    marker.compacting = false;
+                    marker.interrupted = false;
+                    marker.idle_since = None;
+                    marker.retry = None;
+                    self.bump_status_version();
+                } else {
+                    self.remove_session_marker(session_id);
+                }
                 self.pending_parents.retain(|id| id != session_id);
                 None
             }

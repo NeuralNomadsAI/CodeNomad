@@ -101,12 +101,6 @@ pub fn models_with_providers(
     out.retain(|m| seen.insert(m.reference.to_string()));
     Ok(out)
 }
-pub(super) fn rows(value: &Value) -> Result<&Vec<Value>> {
-    value["data"]
-        .as_array()
-        .filter(|v| v.len() <= 128)
-        .ok_or_else(|| "pending request bound reached".into())
-}
 pub fn permissions(value: &Value, session: &str) -> Result<Vec<Permission>> {
     crate::agent_permissions::parse_value(value, session)
 }
@@ -136,14 +130,14 @@ fn decode_form_row(
     seen: &mut std::collections::HashSet<String>,
 ) -> Result<Form> {
     let id = string(&row["id"], 256)?;
-    if !valid_id(&id) || !seen.insert(id.clone()) {
-        return Err("invalid question identity".into());
-    }
+    let title = string(&row["title"], 4096)?;
     let fields = row["fields"]
         .as_array()
         .filter(|v| !v.is_empty() && v.len() <= 32)
-        .ok_or("invalid question fields")?
-        .clone();
+        .ok_or("invalid question fields")?;
+    if !valid_id(&id) || !seen.insert(id.clone()) {
+        return Err("invalid question identity".into());
+    }
     let metadata = &row["metadata"];
     let source = metadata
         .get("tool")
@@ -167,8 +161,8 @@ fn decode_form_row(
     .or_else(|| tool_source(row));
     Ok(Form {
         id,
-        title: string(&row["title"], 4096)?,
-        fields,
+        title,
+        fields: fields.clone(),
         infer_websearch: metadata["kind"] == "websearch.provider",
         tool,
         owner,
@@ -182,31 +176,41 @@ pub(super) fn decode_workspace_form_rows(
     location: &Option<FormLocation>,
     seen: &mut std::collections::HashSet<String>,
     out: &mut Vec<Form>,
-) {
-    for row in rows {
-        if out.len() >= 128 {
-            break;
-        }
-        let Some(sid) = row["sessionID"].as_str() else {
+) -> bool {
+    // The broker can return 1024 rows, including the active session's separate queue.
+    const MAX_ROWS: usize = 1024;
+    let mut complete = rows.len() <= MAX_ROWS;
+    for row in rows.iter().take(MAX_ROWS) {
+        let Some(sid) = row["sessionID"].as_str().filter(|id| valid_id(id)) else {
+            complete = false;
             continue;
         };
         let owner = if sid == "global" {
             FormOwner::Global(location.clone())
-        } else if include_other_sessions && sid != active_session && valid_id(sid) {
+        } else if include_other_sessions && sid != active_session {
             FormOwner::OtherSession(sid.to_owned())
         } else {
             continue;
         };
-        if let Ok(form) = decode_form_row(row, owner, seen) {
-            out.push(form);
+        if out.len() >= 128 {
+            return false;
+        }
+        match decode_form_row(row, owner, seen) {
+            Ok(form) => out.push(form),
+            Err(_) => complete = false,
         }
     }
+    complete
 }
 
 pub fn forms(value: &Value, session: &str) -> Result<Vec<Form>> {
     let mut out = vec![];
     let mut seen = std::collections::HashSet::new();
-    for row in rows(value)? {
+    let rows = value["data"]
+        .as_array()
+        .filter(|v| v.len() <= 128)
+        .ok_or("pending request bound reached")?;
+    for row in rows {
         if row["sessionID"] != session {
             return Err("foreign question".into());
         }

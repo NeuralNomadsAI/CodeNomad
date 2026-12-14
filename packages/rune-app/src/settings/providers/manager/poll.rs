@@ -89,7 +89,7 @@ impl Manager {
                     Ok(snap) => {
                         self.load_error = None;
                         self.snapshot_rev = Some(expected);
-                        self.adopt_snapshot(snap);
+                        self.adopt_snapshot(snap, tx);
                     }
                     Err(err) => {
                         self.load_error = Some(load_error_copy(err));
@@ -147,21 +147,29 @@ impl Manager {
         changed
     }
 
-    fn adopt_snapshot(&mut self, snap: CatalogSnapshot) {
+    fn adopt_snapshot(&mut self, snap: CatalogSnapshot, tx: &mut Tx) {
         let directory_changed = self.snapshot.as_ref().is_some_and(|prev| {
             !codenomad_client::same_server_path(&prev.directory, &snap.directory)
         });
         if directory_changed {
-            self.cancel_remote_attempt();
+            self.close_connect_modal(tx);
             self.cancel_account_flight();
-            if let Some(mut flow) = self.connect.take() {
-                flow.wipe_secrets();
-            }
             self.renames.clear();
             self.account_errors.clear();
-            self.open_picker = None;
-            self.oauth_link.clear();
-            self.oauth_launch_tracked = false;
+        } else if let Some(flow) = &mut self.connect {
+            let provider = snap.providers.iter().find(|p| p.id == flow.provider_id);
+            if let Some(provider) = provider
+                && let Some(selected) = flow.selected_method()
+                && let Some(index) = provider.methods.iter().position(|m| m == selected)
+            {
+                if provider.methods != flow.methods {
+                    flow.methods.clone_from(&provider.methods);
+                    flow.method_index = index;
+                    self.open_picker = None;
+                }
+            } else {
+                self.close_connect_modal(tx);
+            }
         }
         // Keep active rename drafts intact across refreshes; only drop drafts whose credential disappeared.
         self.renames.retain(|(prov_id, cred_id), draft| {

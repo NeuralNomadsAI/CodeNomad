@@ -467,6 +467,30 @@ fn ux_state(backend: &Backend) -> (State, Backend) {
 }
 
 #[test]
+fn selection_cancelled_mission_does_not_discard_next_creation() {
+    crate::platform::block_on(async {
+        let gates = Gates::default();
+        let (_hold, gate) = bounded(1);
+        *gates.placement.lock().unwrap() = Some(gate);
+        let (backend, _server, _frames) = ux_fixture(gates).await;
+        backend.attest_server().await.unwrap();
+        let (mut s, _) = ux_state(&backend);
+        let mut tx = rune::Tx::default();
+        super::choose_mission_conversation(&mut s, "ses-warm".into(), Some((1, 1)), None, &mut tx);
+        assert_eq!(
+            super::pending_selection(&s).map(|(id, _)| id),
+            Some("ses-warm")
+        );
+        super::choose(&mut s, "ses-a".into(), &mut tx);
+        assert!(!super::selection_pending(&s));
+
+        // The Mission panel is gone when the unrelated creation completes.
+        super::search::deliver_created_fixture(&mut s, "ses-new", "New", false);
+        assert_eq!(crate::workspace::active_session(&s), Some("ses-new"));
+    });
+}
+
+#[test]
 fn warm_session_switch_paints_frame_zero_synchronously_preserves_scroll_and_reconciles_silently() {
     crate::platform::block_on(async {
         let gates = Gates::default();

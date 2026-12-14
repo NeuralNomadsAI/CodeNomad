@@ -37,7 +37,7 @@ use codenomad_client::bounded;
 use codenomad_client::{Receiver, Sender};
 use rune::edit::TextEdit;
 use rune::{AppSpec, Tx};
-use rune_theme_codenomad::layout;
+use rune_theme_codenomad::{attachment::StageZoom, layout};
 use transport::{Command, Event};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -77,7 +77,7 @@ struct State {
     #[cfg(target_arch = "wasm32")]
     web_composer_input_epoch: u64,
     rejected_edit: Box<TextEdit>,
-    rejected_zoom: Option<Box<rune_kit::image_zoom::StageZoom>>,
+    rejected_zoom: Option<Box<StageZoom>>,
     workspace: Option<workspace::Ui>,
     shell: Box<shell::Panels>,
     command_palette: Box<shell::command_palette::Palette>,

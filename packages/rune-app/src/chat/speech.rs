@@ -5,18 +5,16 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use codenomad_client::{
-    Receiver, Sender, bounded,
-    settings::speech::SpeechTtsFormat,
-    speech::{SpeechApiError, SynthesizeSpeechRequest, SynthesizedAudio, synthesize_speech},
-};
+#[cfg(test)]
+use codenomad_client::{Receiver, bounded};
+use codenomad_client::{Sender, speech::SpeechApiError};
 
 use super::message_actions::ReturnFocus;
 use crate::{
     State,
     platform::{
         self,
-        speech::{PlaybackHandle, PlaybackOutcome},
+        speech::{PlaybackHandle, PlaybackOutcome, playback},
     },
 };
 
@@ -32,7 +30,7 @@ struct PendingSynthesis {
     return_focus: Option<ReturnFocus>,
     scope: Weak<()>,
     cancel: Sender<()>,
-    replies: Receiver<Result<SynthesizedAudio, SpeechApiError>>,
+    replies: playback::Replies,
 }
 
 struct ActivePlayback {
@@ -141,7 +139,7 @@ impl Playback {
         &mut self,
         message_id: impl Into<String>,
         scope: Weak<()>,
-        replies: Receiver<Result<SynthesizedAudio, SpeechApiError>>,
+        replies: playback::Replies,
     ) -> Receiver<()> {
         let (cancel, cancelled) = bounded(1);
         self.synthesizing = Some(PendingSynthesis {
@@ -256,26 +254,12 @@ pub(crate) fn extract_conversation_spoken_text(raw: &str) -> String {
     if !header_rest.chars().all(|c| c.is_whitespace()) {
         return String::new();
     }
-    let body = &after_tag[nl + 1..];
-    let mut offset = 0usize;
-    while let Some(pos) = body[offset..].find("```") {
-        let abs = offset + pos;
-        let preceded_by_newline = abs > 0 && body.as_bytes()[abs - 1] == b'\n';
-        let after_fence = &body[abs + 3..];
-        let followed_by_boundary = after_fence.is_empty()
-            || after_fence
-                .chars()
-                .next()
-                .is_some_and(|ch| ch.is_whitespace());
-        if preceded_by_newline && followed_by_boundary {
-            let block_end = if abs >= 2 && body.as_bytes()[abs - 2] == b'\r' {
-                abs - 2
-            } else {
-                abs - 1
-            };
-            return body[..block_end].trim().to_owned();
+    let body = &after_tag[nl..];
+    for (end, fence) in body.match_indices("\n```") {
+        let rest = &body[end + fence.len()..];
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+            return body[..end].trim().to_owned();
         }
-        offset = abs + 3;
     }
     String::new()
 }
@@ -305,8 +289,7 @@ fn start_synthesis(
     text: String,
     return_focus: Option<ReturnFocus>,
 ) -> bool {
-    let trimmed = text.trim();
-    if trimmed.is_empty()
+    if text.trim().is_empty()
         || s.composer.voice.is_recording()
         || !crate::composer::speech::tts_available(s)
     {
@@ -317,22 +300,13 @@ fn start_synthesis(
     };
 
     s.transcript_display.messages.speech.stop_active();
-    let saved_format = crate::settings::speech_tts_format(s);
-    // On native desktop, request universally playable formats:
-    // - Unix (`afplay`, `pw-play`, `paplay`, `aplay`, `ffplay`) all play WAV natively.
-    // - Windows plays WAV (`waveOut`) and MP3 (MCI) natively; map Opus/AAC to WAV.
-    let format = if cfg!(all(unix, not(target_arch = "wasm32"))) {
-        SpeechTtsFormat::Wav
-    } else if cfg!(target_os = "windows")
-        && matches!(saved_format, SpeechTtsFormat::Opus | SpeechTtsFormat::Aac)
-    {
-        SpeechTtsFormat::Wav
-    } else {
-        saved_format
-    };
-
-    let (cancel, cancelled) = bounded(1);
-    let (done, replies) = bounded(1);
+    let (cancel, replies) = playback::synthesize(
+        backend,
+        text,
+        crate::settings::speech_tts_format(s),
+        crate::settings::speech_playback_mode(s),
+        s.wake.clone(),
+    );
     let scope = Rc::downgrade(&s.input_scope);
     s.transcript_display.messages.speech.synthesizing = Some(PendingSynthesis {
         message_id,
@@ -342,21 +316,6 @@ fn start_synthesis(
         replies,
     });
 
-    let wake = s.wake.clone();
-    let request = SynthesizeSpeechRequest {
-        text: trimmed.to_owned(),
-        format: Some(format),
-    };
-    platform::spawn(async move {
-        let Some(result) =
-            platform::reads::cancellable(&cancelled, synthesize_speech(&backend, request)).await
-        else {
-            return;
-        };
-        if done.send(result).await.is_ok() {
-            wake();
-        }
-    });
     true
 }
 
@@ -389,27 +348,14 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 .unwrap();
             let scope = s.input_scope.clone();
             let return_focus = pending.return_focus;
-            match result {
-                Ok(audio) => {
-                    match platform::speech::play_audio(audio.bytes, audio.mime_type, s.wake.clone())
-                    {
-                        Ok(handle) => {
-                            s.transcript_display.messages.speech.playing = Some(ActivePlayback {
-                                message_id: pending.message_id,
-                                return_focus,
-                                scope: pending.scope,
-                                handle,
-                            });
-                        }
-                        Err(()) => {
-                            s.transcript_display.messages.set_error(
-                                &scope,
-                                "messageItem.actions.speak.error.title",
-                                "messageItem.actions.speak.error.generate",
-                                return_focus,
-                            );
-                        }
-                    }
+            match platform::speech::play_audio(result, s.wake.clone()) {
+                Ok(handle) => {
+                    s.transcript_display.messages.speech.playing = Some(ActivePlayback {
+                        message_id: pending.message_id,
+                        return_focus,
+                        scope: pending.scope,
+                        handle,
+                    });
                 }
                 Err(SpeechApiError::NotConfigured | SpeechApiError::Unsupported) => {
                     s.transcript_display.messages.set_error(
@@ -546,6 +492,12 @@ pub(crate) fn poll(s: &mut State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audit_chat_empty_spoken_block_never_reads_the_following_reply() {
+        let reply = "```spoken\n```\n\nDetailed reply.\n\n```rust\nfn main() {}\n```";
+        assert_eq!(extract_conversation_spoken_text(reply), "");
+    }
 
     #[test]
     fn extract_conversation_spoken_text_requires_leading_spoken_block() {

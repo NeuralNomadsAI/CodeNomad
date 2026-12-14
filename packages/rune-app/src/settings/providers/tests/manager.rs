@@ -1,3 +1,5 @@
+mod audit;
+
 use super::super::*;
 use crate::{files::test_http::Http, platform, strings::t};
 use rune::{Env, Key, KeyEvent, Mods, Runtime, col};

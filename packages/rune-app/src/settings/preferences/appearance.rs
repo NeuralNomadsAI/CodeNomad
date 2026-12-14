@@ -215,8 +215,9 @@ impl Preferences {
             return;
         }
         self.state.clear_palette_mutation();
-        if self.state.requested(Choice::Palette(palette.dark)) != Some(palette.id) {
-            self.state.stage(Choice::Palette(palette.dark), palette.id);
+        let choice = Choice::Palette(palette.dark);
+        if self.state.choice_failed(choice) || self.state.requested(choice) != Some(palette.id) {
+            self.state.stage(choice, palette.id);
         }
     }
 
@@ -399,13 +400,28 @@ impl Preferences {
         dark: bool,
         colors: ColorSchemeColors,
     ) -> bool {
+        self.save_palette_override_fields(id, dark, colors, None)
+    }
+
+    pub(in crate::settings) fn save_palette_override_fields(
+        &mut self,
+        id: &'static str,
+        dark: bool,
+        colors: ColorSchemeColors,
+        edited_fields: Option<Vec<rune_theme_codenomad::palettes::ColorField>>,
+    ) -> bool {
         if !self.palette_ready() || self.backend.is_none() {
             return false;
         }
         let op = if id == "custom" {
             palettes::PaletteOp::SaveCustom { dark, colors }
         } else {
-            palettes::PaletteOp::SaveOverride { id, dark, colors }
+            palettes::PaletteOp::SaveOverride {
+                id,
+                dark,
+                colors,
+                edited_fields,
+            }
         };
         let mutation = self.wrap_palette_mutation(op);
         self.state.stage_palette_mutation(mutation);

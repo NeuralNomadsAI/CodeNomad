@@ -11,6 +11,7 @@ mod view;
 
 pub(crate) use catalog::{CatalogView, catalog_body};
 pub(crate) use installation::{Install, InstallReply, ScopeChoices};
+pub(crate) use state::Conversation;
 pub(super) use state::Panel;
 #[cfg(test)]
 pub(super) use view::view;
@@ -22,7 +23,7 @@ use codenomad_client::settings::integrations::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum RowAction {
+pub(crate) enum RowAction {
     InstallHost,
     UpdateHost,
     Attach(Option<String>),
@@ -30,7 +31,7 @@ pub(super) enum RowAction {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct StateLine {
+pub(crate) struct StateLine {
     pub text: String,
     pub warning: bool,
     pub action: Option<RowAction>,
@@ -61,7 +62,7 @@ pub(super) fn localized_summary<'a>(entry: &'a IntegrationView, locale: &str) ->
         .map_or("", String::as_str)
 }
 
-pub(super) fn offer_document(offer: &HostOffer) -> &str {
+pub(crate) fn offer_document(offer: &HostOffer) -> &str {
     offer.document.as_deref().unwrap_or(&offer.label)
 }
 
@@ -140,7 +141,7 @@ pub(crate) fn connection_text(entry: &IntegrationView) -> String {
     }
 }
 
-pub(super) fn state_line(
+pub(crate) fn state_line(
     entry: &IntegrationView,
     binding: Option<&BindingState>,
     offers: Option<&[HostOffer]>,
@@ -171,11 +172,20 @@ pub(super) fn state_line(
             action: None,
         };
     }
-    let host = entry
-        .status
-        .as_ref()
-        .and_then(|s| s.host.as_ref())
-        .map(|h| h.state);
+    // The exact session binding can still be detached when the host is unavailable.
+    if let Some(BindingState::Attached(label)) = binding {
+        let document = offers
+            .and_then(|list| list.iter().find(|item| item.label == *label))
+            .map_or(label.as_str(), offer_document);
+        return StateLine {
+            text: format_template("integrations.line.attached", &[("document", document)]),
+            warning: false,
+            action: Some(RowAction::Detach),
+        };
+    }
+    let host = entry.status.as_ref().and_then(|s| s.host.as_ref());
+    let action = host.and_then(|h| h.action);
+    let host = host.map(|h| h.state);
     match host {
         Some(HostState::Unsupported) => {
             return StateLine {
@@ -185,7 +195,7 @@ pub(super) fn state_line(
             };
         }
         Some(HostState::Absent) => {
-            return if can_install_host {
+            return if can_install_host && action == Some(HostAction::Install) {
                 StateLine {
                     text: format_template("integrations.line.install", &[("app", app)]),
                     warning: false,
@@ -200,7 +210,7 @@ pub(super) fn state_line(
             };
         }
         Some(HostState::Outdated) => {
-            return if can_install_host {
+            return if can_install_host && action == Some(HostAction::Update) {
                 StateLine {
                     text: format_template("integrations.line.update", &[("app", app)]),
                     warning: false,
@@ -222,16 +232,6 @@ pub(super) fn state_line(
             };
         }
         _ => {}
-    }
-    if let Some(BindingState::Attached(label)) = binding {
-        let document = offers
-            .and_then(|list| list.iter().find(|item| item.label == *label))
-            .map_or(label.as_str(), offer_document);
-        return StateLine {
-            text: format_template("integrations.line.attached", &[("document", document)]),
-            warning: false,
-            action: Some(RowAction::Detach),
-        };
     }
     if host == Some(HostState::Unknown) {
         return StateLine {

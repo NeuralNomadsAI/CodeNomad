@@ -1,4 +1,92 @@
 use super::{MAX_BYTES, native::Files, suppress_unbacked_warning_for};
+
+#[test]
+fn diagnostic_storage_blob_repair_depends_on_length() {
+    let dir = Root::new();
+    let original = b"abc";
+    let digest = codenomad_client::speech::sha256_bytes_hex(original);
+    let snapshot = serde_json::to_vec(&serde_json::json!({
+        "version":1,"revision":7,"savedAt":42,"layout":{},
+        "session":{"activeTabIndex":0,"tabs":[{
+            "kind":"workspace","folder":"/fixture","drafts":{"ses_test":"test"},
+            "attachmentDrafts":["ses_test"],
+            "attachmentParts":{"ses_test":{"complete":true,"parts":[
+                {"type":"device","name":"note.txt","mime":"text/plain","blob":digest,"token":null}
+            ]}}
+        }]}
+    }))
+    .unwrap();
+    let store = crate::platform::block_on(super::Store::open(dir.0.clone())).unwrap();
+    let save = || {
+        store
+            .save_draft_snapshot_exit(
+                snapshot.clone(),
+                [(digest.clone(), std::sync::Arc::from(original.as_slice()))].into(),
+            )
+            .unwrap()
+    };
+    let blob = dir.0.join("composer-draft-blobs").join(&digest);
+    save();
+    assert_eq!(fs::read(&blob).unwrap(), original);
+    for len in [2, 3] {
+        fs::write(&blob, vec![0; len]).unwrap();
+        save();
+        assert_eq!(fs::read(&blob).unwrap(), original, "corrupt length {len}");
+    }
+}
+
+#[test]
+#[cfg(all(windows, feature = "test-support"))]
+fn diagnostic_storage_expiry_of_first_pairing_after_second_is_saved() {
+    assert_replacement_survives_expiry("https://second.example", "fixture-first", None);
+}
+
+#[test]
+#[cfg(all(windows, feature = "test-support"))]
+fn diagnostic_storage_expiry_of_first_pairing_after_same_origin_replacement() {
+    assert_replacement_survives_expiry("https://first.example", "fixture-second", None);
+}
+
+#[test]
+#[cfg(all(windows, feature = "test-support"))]
+fn diagnostic_storage_expiry_of_first_pairing_after_certificate_change() {
+    assert_replacement_survives_expiry(
+        "https://first.example",
+        "fixture-first",
+        Some("ab".repeat(32).try_into().unwrap()),
+    );
+}
+
+#[cfg(all(windows, feature = "test-support"))]
+fn assert_replacement_survives_expiry(
+    origin: &str,
+    credential: &str,
+    pin: Option<codenomad_client::pairing::TlsPin>,
+) {
+    use crate::platform::paired_device::{SavedPairing, load_in, save_in};
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let mut launcher = crate::launcher::Launcher::fixture();
+    launcher.pairing_store_dir = Some(dir.path().into());
+    let earlier =
+        SavedPairing::new("https://first.example".into(), "fixture-first".into(), None).unwrap();
+    let newer = SavedPairing::new(origin.into(), credential.into(), pin).unwrap();
+    save_in(dir.path(), &earlier).unwrap();
+    launcher.connection = Some(
+        crate::backend::Backend::connect_with_device_cookie(
+            &earlier.server_origin,
+            earlier.credential(),
+        )
+        .unwrap(),
+    );
+    launcher.remember_pairing(earlier);
+    save_in(dir.path(), &newer).unwrap();
+    assert_eq!(load_in(dir.path()), Some(newer.clone()));
+    assert_eq!(
+        launcher.paired_authentication_error(false),
+        "remoteBrowse.pairingExpired"
+    );
+    assert_eq!(load_in(dir.path()), Some(newer));
+}
 use std::{fs, path::PathBuf};
 
 struct Root(PathBuf);

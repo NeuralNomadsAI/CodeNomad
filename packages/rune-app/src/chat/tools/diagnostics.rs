@@ -241,10 +241,7 @@ pub(super) fn inline_for_file(
     scanned: &mut usize,
     matched_keys: &mut Vec<String>,
 ) -> Option<El> {
-    if transcript_mode(s, TranscriptRow::Diagnostics) == "hidden"
-        || *remaining_entries == 0
-        || *scanned >= SCAN_LIMIT
-    {
+    if *remaining_entries == 0 || *scanned >= SCAN_LIMIT {
         return None;
     }
     let files = tool.metadata["diagnostics"].as_object()?;

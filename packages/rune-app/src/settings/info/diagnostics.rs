@@ -1,4 +1,4 @@
-use super::{Info, Preferences, addresses, listening_mode, server_os, value_text};
+use super::{Info, Preferences, addresses, listening_mode, server_os, ui_version, value_text};
 use crate::{
     backend::Backend,
     platform::{self, diagnostics as device},
@@ -382,10 +382,7 @@ fn report(meta: &Value, opencode: Option<&OpenCodeStatus>, os: &str) -> String {
             "settings.info.server.arch",
             value_text(&meta["system"]["arch"]),
         ),
-        (
-            "settings.info.version.ui",
-            value_text(&meta["ui"]["version"]),
-        ),
+        ("settings.info.version.ui", ui_version(meta)),
         (
             "settings.info.version.uiSource",
             value_text(&meta["ui"]["source"]),
@@ -442,7 +439,7 @@ fn bug_link(
     client_os: Option<&str>,
 ) -> String {
     let server = public_word(meta["serverVersion"].as_str());
-    let ui = public_word(meta["ui"]["version"].as_str());
+    let ui = public_word(ui_version(meta));
     let version = match (server, ui) {
         ("", _) => ui.to_owned(),
         (_, "") => server.to_owned(),
@@ -521,7 +518,11 @@ fn report_and_public_issue_have_different_data_boundaries() {
             && !local.contains("not-in-either")
     );
     let issue = bug_link(&meta, None, None, None);
-    assert!(issue.contains("9.0.1") && issue.contains("9.0.2"));
+    assert!(issue.contains("9.0.1"));
+    #[cfg(not(mobile))]
+    assert!(issue.contains("9.0.2"));
+    #[cfg(mobile)]
+    assert!(!issue.contains("9.0.2"));
     assert!(
         !issue.contains("192.0.2") && !issue.contains("127.0.0.1") && !issue.contains("private")
     );
@@ -547,4 +548,22 @@ fn earlier_copy_completion_does_not_mask_newer_feedback_action() {
         diagnostics.feedback_seq, bug_seq,
         "stale copy completion must leave the newer action's feedback sequence intact"
     );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn audit_prefs_diagnostics_include_native_ui_version_without_web_bundle() {
+    let meta = serde_json::json!({"serverVersion":"fixture-server", "ui":{"source":"missing"}});
+    let local = report(&meta, None, "Fixture OS");
+    let native = platform::updater::current_app_version();
+    assert!(local.contains(&format!("{}: {native}", t("settings.info.version.ui"))));
+    for (form, field) in [(true, "codenomad-version"), (false, "body")] {
+        let issue = url::Url::parse(&bug_link(&meta, None, Some(form), None)).unwrap();
+        let expected = format!("fixture-server (UI {native})");
+        assert!(
+            issue
+                .query_pairs()
+                .any(|(key, value)| key == field && value.contains(&expected))
+        );
+    }
 }

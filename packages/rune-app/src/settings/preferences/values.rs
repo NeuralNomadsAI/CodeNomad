@@ -1,4 +1,4 @@
-use super::{Choice, Owner, Preferences, document};
+use super::{Choice, Owner, Preferences};
 use crate::settings::transcript_preset::{self, Row};
 use serde_json::Value;
 
@@ -172,60 +172,40 @@ impl Preferences {
     }
 
     pub(in crate::settings) fn last_clone_parent(&self) -> Option<String> {
-        if let Some(pending) = self.state.requested_last_clone_parent() {
-            let trimmed = pending.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
-            }
-        }
-        self.saved(Owner::State)?
-            .get("lastCloneParent")?
-            .as_str()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
+        self.state
+            .requested_last_clone_parent()
+            .filter(|path| !path.trim().is_empty())
+            .or_else(|| {
+                self.saved(Owner::State)?
+                    .get("lastCloneParent")?
+                    .as_str()
+                    .filter(|path| !path.trim().is_empty())
+            })
             .map(str::to_owned)
     }
 
     pub(in crate::settings) fn set_last_clone_parent(&mut self, folder_path: &str) {
-        let trimmed = folder_path.trim();
-        if trimmed.is_empty() || self.authentication_required {
+        if folder_path.trim().is_empty() || self.authentication_required {
             return;
         }
-        if self.last_clone_parent().as_deref() == Some(trimmed) {
+        if self.last_clone_parent().as_deref() == Some(folder_path) {
             return;
         }
-        self.state.stage_last_clone_parent(trimmed.to_owned());
+        self.state.stage_last_clone_parent(folder_path.to_owned());
     }
 
     pub(in crate::settings) fn model_favorites(&self) -> Vec<(String, String)> {
-        if let Some(pending) = self.state.requested_model_list(Choice::ModelFavorites) {
-            return pending.to_vec();
-        }
-        document::parse_model_list(
-            self.saved(Owner::State)
-                .and_then(|state| state.get("models"))
-                .and_then(|models| models.get("favorites")),
-        )
+        self.state.model_list(Choice::ModelFavorites)
     }
 
     pub(in crate::settings) fn toggle_favorite_model(&mut self, provider_id: &str, model_id: &str) {
-        const MAX_FAVORITE_MODELS: usize = 50;
         if provider_id.is_empty() || model_id.is_empty() || self.authentication_required {
             return;
         }
-        let mut list = self.model_favorites();
-        if let Some(pos) = list
-            .iter()
-            .position(|(p, id)| p == provider_id && id == model_id)
-        {
-            list.remove(pos);
-        } else {
-            list.insert(0, (provider_id.to_owned(), model_id.to_owned()));
-            if list.len() > MAX_FAVORITE_MODELS {
-                list.drain(MAX_FAVORITE_MODELS..);
-            }
-        }
-        self.state.stage_model_list(Choice::ModelFavorites, list);
+        let model = (provider_id.to_owned(), model_id.to_owned());
+        let add = !self.model_favorites().contains(&model);
+        self.state
+            .stage_model_list(Choice::ModelFavorites, model, add);
     }
 
     pub(in crate::settings) fn model_favorites_only(&self) -> bool {
@@ -247,34 +227,18 @@ impl Preferences {
     }
 
     pub(in crate::settings) fn recent_models(&self) -> Vec<(String, String)> {
-        if let Some(pending) = self.state.requested_model_list(Choice::ModelRecents) {
-            return pending.to_vec();
-        }
-        document::parse_model_list(
-            self.saved(Owner::State)
-                .and_then(|state| state.get("models"))
-                .and_then(|models| models.get("recents")),
-        )
+        self.state.model_list(Choice::ModelRecents)
     }
 
     pub(in crate::settings) fn add_recent_model(&mut self, provider_id: &str, model_id: &str) {
-        const MAX_RECENT_MODELS: usize = 5;
         if provider_id.is_empty() || model_id.is_empty() || self.authentication_required {
             return;
         }
-        let mut list = self.recent_models();
-        if list
-            .first()
-            .is_some_and(|(p, id)| p == provider_id && id == model_id)
-        {
-            return;
+        let model = (provider_id.to_owned(), model_id.to_owned());
+        if self.recent_models().first() != Some(&model) {
+            self.state
+                .stage_model_list(Choice::ModelRecents, model, true);
         }
-        list.retain(|(p, id)| !(p == provider_id && id == model_id));
-        list.insert(0, (provider_id.to_owned(), model_id.to_owned()));
-        if list.len() > MAX_RECENT_MODELS {
-            list.drain(MAX_RECENT_MODELS..);
-        }
-        self.state.stage_model_list(Choice::ModelRecents, list);
     }
 
     pub(in crate::settings) fn recent_folders_raw(&self) -> Option<Vec<Value>> {
@@ -307,7 +271,7 @@ impl Preferences {
 
     pub(in crate::settings) fn apply_recent_folders_snapshot(&mut self, value: &Value) {
         self.update_recent_folders_optimistic(value);
-        self.invalidate_from_sse(Owner::State);
+        self.state.invalidate_authoritative();
     }
 
     pub(in crate::settings) fn sidecar_recents_raw(
@@ -381,7 +345,7 @@ impl Preferences {
             }
             self.revision += 1;
         }
-        self.invalidate_from_sse(Owner::State);
+        self.state.invalidate_authoritative();
     }
 
     pub(in crate::settings) fn multi_backend(&self) -> bool {

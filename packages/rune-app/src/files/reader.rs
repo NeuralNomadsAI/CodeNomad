@@ -170,6 +170,9 @@ impl Reader {
         self.dirty = self.target.is_some();
         self.due = self.clock + 0.1;
     }
+    pub(super) fn next_wake(&self) -> Option<f64> {
+        (self.active && self.online && self.dirty && !self.busy()).then_some(self.due)
+    }
     pub fn poll(&mut self, now: f64) -> bool {
         self.clock = now;
         let mut changed = false;
@@ -197,7 +200,7 @@ impl Reader {
         if !self.incoming.is_empty() {
             (self.wake)();
         }
-        if self.active && self.online && self.dirty && !self.busy() && now >= self.due {
+        if self.next_wake().is_some_and(|due| now >= due) {
             if let Some(target) = self.target.clone() {
                 self.dirty = false;
                 self.error = None;

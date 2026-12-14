@@ -20,6 +20,7 @@ pub(super) struct SetupExtras {
     pub(super) can_restart: bool,
     pub(super) can_reload: bool,
     pub(super) incompatibility_reason: Option<String>,
+    pub(super) install_block: Option<(&'static str, String)>,
 }
 
 impl SetupExtras {
@@ -117,6 +118,12 @@ pub(super) struct ParsedStatus {
 }
 
 pub(super) fn parse_status(data: Value) -> Result<ParsedStatus> {
+    let path = |value: &Value| {
+        value
+            .as_str()
+            .filter(|p| !p.is_empty() && p.len() <= 32768 && !p.contains(char::is_control))
+            .map(str::to_owned)
+    };
     let text = |name: &str| {
         data[name]
             .as_str()
@@ -162,17 +169,22 @@ pub(super) fn parse_status(data: Value) -> Result<ParsedStatus> {
         has_installation_source: data["installationSource"]
             .as_str()
             .is_some_and(|source| !source.is_empty()),
-        binary_path: data["binaryPath"]
-            .as_str()
-            .filter(|p| !p.is_empty() && p.len() <= 32768 && !p.contains(char::is_control))
-            .map(str::to_owned),
+        binary_path: path(&data["binaryPath"]),
     };
+    let blocked = &data["foreignInstallation"]["blocked"];
+    let install_block = match blocked["reason"].as_str() {
+        Some("occupied") => Some("settings.opencode.setup.foreign.blocked.occupied"),
+        Some("unwritable") => Some("settings.opencode.setup.foreign.blocked.unwritable"),
+        _ => None,
+    }
+    .zip(path(&blocked["path"]));
     let extras = SetupExtras {
         raw_state: raw_state.to_owned(),
         service_state: text("serviceState"),
         can_restart: data["canRestart"] == true,
         can_reload: data["canReload"] == true,
         incompatibility_reason: text("incompatibilityReason"),
+        install_block,
     };
     Ok(ParsedStatus { status, extras })
 }

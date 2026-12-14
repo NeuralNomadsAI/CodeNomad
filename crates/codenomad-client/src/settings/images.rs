@@ -141,7 +141,7 @@ pub async fn save(
 }
 
 fn valid_model_ref(value: &str) -> bool {
-    if value.is_empty() || value.len() > 512 || value.chars().any(char::is_control) {
+    if value.encode_utf16().count() > 512 || value.chars().any(char::is_control) {
         return false;
     }
     let Some((provider, rest)) = value.split_once('/') else {
@@ -311,6 +311,24 @@ mod tests {
         assert_eq!(
             snap.blocked_by.unwrap().path.as_deref(),
             Some("/global/opencode.json")
+        );
+    }
+
+    #[test]
+    fn audit_prefs_images_reads_a_saved_model_within_the_utf16_limit() {
+        let model = format!("fixture/{}", "画".repeat(180));
+        let snapshot = parse_snapshot(
+            &json!({
+                "location": {"directory": "/repo"},
+                "generation": {"global": model, "effective": model, "models": []},
+                "mediaStorage": {"global": false, "effective": false}
+            }),
+            "/repo".into(),
+        )
+        .unwrap();
+        assert_eq!(
+            snapshot.generation.unwrap().global,
+            GenerationSelection::Model(model)
         );
     }
 

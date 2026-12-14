@@ -35,7 +35,7 @@ pub(super) enum LinkTarget {
 }
 
 pub(super) enum Request {
-    Prefill(String, Completer),
+    Prefill(Option<String>, String, Completer),
     Show(String),
     OpenWorkItem(String, Completer),
     CopyText(String, Completer),
@@ -268,7 +268,7 @@ fn local_clock_ms(ms: i64) -> Option<(i32, i32, i32, i32, i32)> {
 fn cancel_requests(requests: Vec<Request>) {
     for request in requests {
         match request {
-            Request::Prefill(_, done) => done.complete("cancelled"),
+            Request::Prefill(.., done) => done.complete("cancelled"),
             Request::Show(_) => {}
             Request::OpenWorkItem(_, done)
             | Request::CopyText(_, done)
@@ -404,6 +404,13 @@ pub(super) struct Lent {
     wake: codenomad_client::Wake,
 }
 
+#[derive(Default)]
+pub(super) struct ViewportEpoch {
+    state: u64,
+    requested_frame: u64,
+    published_frame: u64,
+}
+
 /// What one panel shares with the futures that answer it.
 #[derive(Default)]
 pub(super) struct Shared {
@@ -417,8 +424,7 @@ pub(super) struct Shared {
     pub(super) direct_streams: Mutex<HashMap<String, super::viewport_stream::DirectStream>>,
     /// Latest state snapshots pushed directly by local streams.
     pub(super) viewport_states: Mutex<HashMap<String, serde_json::Value>>,
-    /// Newest `viewport.state` request per integration.
-    pub(super) viewport_epochs: Mutex<HashMap<String, u64>>,
+    pub(super) viewport_epochs: Mutex<HashMap<String, ViewportEpoch>>,
     /// Conversation the viewport streams, pictures and states above belong to.
     viewport_session: Mutex<Option<String>>,
     /// Set when the panel goes away: no late answer may open a stream any more.
@@ -606,7 +612,7 @@ impl Services for Lent {
                     .requests
                     .lock()
                     .unwrap()
-                    .push(Request::Prefill(text, done));
+                    .push(Request::Prefill(session, text, done));
                 wake();
                 return;
             }
@@ -640,7 +646,7 @@ impl Services for Lent {
                         .requests
                         .lock()
                         .unwrap()
-                        .push(Request::Prefill(text, done));
+                        .push(Request::Prefill(session, text, done));
                 }
                 wake();
             });
@@ -692,9 +698,8 @@ impl Services for Lent {
                 .unwrap()
                 .get(&key)
                 .is_some_and(|stream| stream.serves(session.as_deref()));
-            let epoch = *epochs.entry(key.clone()).or_default();
-            drop(epochs);
             if has_direct {
+                drop(epochs);
                 let (width, height, seq) = shared
                     .viewport_rgba
                     .lock()
@@ -712,6 +717,10 @@ impl Services for Lent {
                 })));
                 return;
             }
+            let current = epochs.entry(key.clone()).or_default();
+            current.requested_frame += 1;
+            let (epoch, request) = (current.state, current.requested_frame);
+            drop(epochs);
             let prefer_rgba = backend_is_local_loopback(&backend);
             platform::spawn(async move {
                 let fetched = backend
@@ -723,11 +732,18 @@ impl Services for Lent {
                         prefer_rgba,
                     )
                     .await
-                    .ok();
-                // Held while storing: a frame fetched before a newer state request (a host that stopped, another
-                // conversation) never lands over what that request found.
-                let epochs = shared.viewport_epochs.lock().unwrap();
-                let fetched = fetched.filter(|_| epochs.get(&key) == Some(&epoch));
+                    .ok()
+                    .filter(|frame| !matches!(frame, ViewportFramePayload::Unavailable));
+                // Fence both formats by publication, not dispatch: polling can outpace HTTP
+                // and the host's frame_seq may be absent or restart.
+                let mut epochs = shared.viewport_epochs.lock().unwrap();
+                let current = epochs
+                    .get_mut(&key)
+                    .filter(|e| e.state == epoch && request > e.published_frame);
+                let fetched = fetched.zip(current).map(|(frame, e)| {
+                    e.published_frame = request;
+                    frame
+                });
                 let summary = match fetched {
                     Some(ViewportFramePayload::Rgba {
                         width,
@@ -795,7 +811,7 @@ impl Services for Lent {
                 .unwrap_or("default")
                 .to_owned();
             let mut epochs = shared.viewport_epochs.lock().unwrap();
-            let epoch = epochs.entry(key.clone()).or_default();
+            let epoch = &mut epochs.entry(key.clone()).or_default().state;
             *epoch += 1;
             (key, *epoch)
         });
@@ -825,9 +841,11 @@ impl Services for Lent {
             if let Some((key, epoch)) = integration_key {
                 // Held while the stream opens or closes, so a conversation switch cannot slip in between.
                 let mut epochs = shared.viewport_epochs.lock().unwrap();
-                if epochs.get(&key) == Some(&epoch) {
+                if let Some(current) = epochs.get_mut(&key)
+                    && current.state == epoch
+                {
                     // Frames asked before this answer belong to what it may just have replaced: drop them.
-                    epochs.insert(key.clone(), epoch + 1);
+                    current.state += 1;
                     match allow_direct
                         .then_some(())
                         .and_then(|()| answer.as_ref())
@@ -1066,7 +1084,7 @@ impl Lent {
         let key = integration.to_owned();
         let epoch = {
             let mut epochs = self.shared.viewport_epochs.lock().unwrap();
-            let entry = epochs.entry(key.clone()).or_default();
+            let entry = &mut epochs.entry(key.clone()).or_default().state;
             *entry += 1;
             *entry
         };
@@ -1093,10 +1111,11 @@ impl Lent {
                 strip_host_loopback_endpoints(value);
             }
             let mut epochs = shared.viewport_epochs.lock().unwrap();
-            if epochs.get(&key) == Some(&epoch)
+            if let Some(current) = epochs.get_mut(&key)
+                && current.state == epoch
                 && !shared.closed.load(std::sync::atomic::Ordering::SeqCst)
             {
-                epochs.insert(key.clone(), epoch + 1);
+                current.state += 1;
                 match allow_direct
                     .then_some(())
                     .and_then(|()| answer.as_ref())
@@ -1151,7 +1170,7 @@ impl Lent {
         // before (and is dropped here) or sees its request superseded.
         let mut epochs = self.shared.viewport_epochs.lock().unwrap();
         for epoch in epochs.values_mut() {
-            *epoch += 1;
+            epoch.state += 1;
         }
         super::viewport_stream::reset(&self.shared);
         drop(epochs);
@@ -1221,7 +1240,7 @@ impl Running {
         }
         drop(viewports);
         for epoch in epochs.values_mut() {
-            *epoch += 1;
+            epoch.state += 1;
         }
         super::viewport_stream::reset(&self.lent.shared);
         drop(epochs);
@@ -1339,6 +1358,13 @@ pub(super) fn build_panel<S: 'static>(
 }
 
 impl Host {
+    pub(super) fn session_id(&self) -> Option<&str> {
+        self.backend
+            .as_ref()
+            .map(|backend| backend.session.as_str())
+            .filter(|id| !id.is_empty())
+    }
+
     pub(super) fn active_panel(&self) -> Option<&Running> {
         self.panels.get(self.active.as_ref()?)
     }
@@ -1543,9 +1569,13 @@ pub(super) fn poll_panels(
     });
     for request in requests {
         match request {
-            Request::Prefill(text, done) => {
-                s.draft.insert(&text);
-                done.complete("added");
+            Request::Prefill(origin, text, done) => {
+                if origin.as_deref() == s.panel_scripts.session_id() {
+                    s.draft.insert(&text);
+                    done.complete("added");
+                } else {
+                    done.complete("cancelled");
+                }
             }
             Request::Show(session) => {
                 crate::launcher::choose_mission_conversation(s, session, None, None, tx)

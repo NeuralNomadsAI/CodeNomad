@@ -118,8 +118,29 @@ impl Ui {
         self.mark_pending_known();
     }
 
+    // Both renewal paths discard the queues. Keep only the placement needed to
+    // reconcile edits, including reasons whose rows will disappear with the dock.
+    fn retain_edit_provenance(&mut self) {
+        self.drafts.retain(|_, draft| draft.is_dirty());
+        self.reasons.retain(|_, edit| !edit.text.is_empty());
+        self.restored_reason_owners
+            .retain(|id, _| self.reasons.contains_key(id));
+        for permission in &self.permissions {
+            if self.reasons.contains_key(&permission.id) {
+                self.restored_reason_owners.insert(
+                    permission.id.clone(),
+                    permission.target_session(&self.handle.session_id).into(),
+                );
+            }
+        }
+        let fields: std::collections::HashSet<_> = self.drafts.keys().map(|(id, _)| id).collect();
+        self.external_request_dirs
+            .retain(|id, _| fields.contains(id) || self.reasons.contains_key(id));
+    }
+
     #[cfg(any(target_arch = "wasm32", test))]
     pub fn rebind(&mut self, handle: Handle) {
+        self.retain_edit_provenance();
         self.permissions.clear();
         self.forms.clear();
         self.permission_reviews.clear();
@@ -153,13 +174,15 @@ impl Ui {
         self.forms_lane.reset();
         self.settled_requests = Box::default();
         self.external_permissions_complete = false;
+        self.permission_owner_rev = 0;
         self.external_permissions_complete_rev = 0;
         self.forms_complete_rev = 0;
         self.own_permissions_rev = 0;
         self.own_forms_rev = 0;
         self.external_requests_rev = 0;
         self.pending_mutation_rev = 0;
-        self.external_request_dirs.clear();
+        self.external_observations.clear();
+        self.session_marker_refresh.set(false);
         self.external_form_ids.clear();
         self.external_form_ids_known = false;
         self.external_permission_ids.clear();
@@ -210,9 +233,12 @@ impl Ui {
     }
 
     pub(crate) fn reauthenticate(&mut self, handle: Handle) {
+        self.retain_edit_provenance();
         let mut replacement = Self::new(handle);
         replacement.drafts = std::mem::take(&mut self.drafts);
         replacement.reasons = std::mem::take(&mut self.reasons);
+        replacement.external_request_dirs = std::mem::take(&mut self.external_request_dirs);
+        replacement.restored_reason_owners = std::mem::take(&mut self.restored_reason_owners);
         replacement.settled_requests = std::mem::take(&mut self.settled_requests);
         replacement.attention = std::mem::take(&mut self.attention);
         *self = replacement;

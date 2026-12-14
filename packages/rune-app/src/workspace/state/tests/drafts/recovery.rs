@@ -1,6 +1,81 @@
 use super::*;
 
 #[test]
+fn late_deletion_after_empty_composer_binding_preserves_recovered_draft() {
+    let mut s = draft_state();
+    let entry = &mut s.workspace.as_mut().unwrap().entries[0];
+    s.screen.launcher_mut().unwrap().project = entry.project.clone();
+    let Tab::Workspace(saved) = &mut entry.saved else {
+        panic!("workspace");
+    };
+    saved.drafts.insert("ses_gone".into(), "unsent".into());
+    s.show_launcher();
+
+    assert!(s.no_session_composer_active());
+    sync_no_session_draft(&mut s);
+    let deleted = session_deleted_hook(&s, "ses_gone").unwrap();
+    deleted();
+    assert!(crate::workspace::state::drafts::drain_window_deleted_sessions(&mut s));
+    sync_no_session_draft(&mut s);
+
+    assert_eq!(
+        bound_with_adopt(&mut s, &backend("ses_new"), true),
+        "unsent"
+    );
+}
+
+#[test]
+fn cached_composer_preserves_edits_and_recovered_bundle_on_reactivation() {
+    use crate::composer::draft::Attachment;
+
+    for edited in [false, true] {
+        let mut s = draft_state();
+        let mut tx = rune::Tx::default();
+        s.screen.launcher_mut().unwrap().project =
+            s.workspace.as_ref().unwrap().entries[0].project.clone();
+        bound(&mut s, &backend("ses_gone"));
+        s.draft = TextEdit::new("unsent");
+        let file = Attachment::Path("./notes.txt".into());
+        assert!(s.composer.draft.attach(file.clone()));
+        assert!(unselect_session(&mut s, "ses_gone"));
+        s.draft = TextEdit::new("");
+        s.composer = Default::default();
+        s.show_launcher();
+        assert!(s.no_session_composer_active());
+        sync_no_session_draft(&mut s);
+        if edited {
+            s.draft = TextEdit::new("new input");
+            draft_changed(&mut s, &mut tx);
+        }
+
+        let deleted = session_deleted_hook(&s, "ses_gone").unwrap();
+        new_tab(&mut s, &mut tx);
+        assert_eq!(s.workspace.as_ref().unwrap().active, 1);
+        deleted();
+        assert!(crate::workspace::state::drafts::drain_window_deleted_sessions(&mut s));
+        select_index(&mut s, 0, &mut tx);
+        sync_no_session_draft(&mut s);
+
+        if edited {
+            assert_eq!(s.draft.text, "new input");
+            assert!(s.composer.draft.attachments.is_empty());
+            s.draft = TextEdit::new(bound_with_adopt(&mut s, &backend("ses_first"), true));
+            assert_eq!(s.draft.text, "new input");
+            s.show_chat();
+        } else {
+            assert_eq!(s.draft.text, "unsent");
+            assert_eq!(s.composer.draft.attachments, [file.clone()]);
+        }
+        assert_eq!(
+            bound_with_adopt(&mut s, &backend("ses_new"), true),
+            "unsent"
+        );
+        assert_eq!(s.composer.draft.attachments, [file]);
+        assert!(!s.composer.attachments_missing);
+    }
+}
+
+#[test]
 fn missing_session_recovers_text_attachments_and_overflow_into_local_drafts() {
     use crate::composer::draft::Attachment;
     use crate::shell::notifications::Category;

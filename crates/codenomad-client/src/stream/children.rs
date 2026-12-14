@@ -444,6 +444,7 @@ pub(super) fn observe(b: &Backend, event: &Value) {
             | "session.revert.committed"
             | "session.revert.staged"
             | "session.revert.cleared"
+            | "rpc.codenomad.session-pruning.pruned"
             | "session.execution.succeeded"
             | "session.execution.failed"
             | "session.execution.interrupted",
@@ -477,7 +478,8 @@ pub(super) fn observe(b: &Backend, event: &Value) {
                         | "session.deleted"
                         | "session.revert.committed"
                         | "session.revert.staged"
-                        | "session.revert.cleared",
+                        | "session.revert.cleared"
+                        | "rpc.codenomad.session-pruning.pruned",
                     ) => ChildSignal::Revoked,
                     Some("session.synthetic") => {
                         let row = match crate::wire::decode_native(event) {

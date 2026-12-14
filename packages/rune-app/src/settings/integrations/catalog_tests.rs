@@ -20,6 +20,8 @@ use rune_theme_codenomad::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod status;
+
 fn count_key(node: &Value, key: &str) -> usize {
     let here = usize::from(node["key"].as_str() == Some(key));
     let kids: usize = node["children"]
@@ -447,6 +449,42 @@ fn layout_test_snapshot() -> IntegrationsSnapshot {
         ],
         ambiguous_sources: Vec::new(),
     }
+}
+
+#[test]
+fn audit_prefs_ambiguous_catalog_is_not_all_installed() {
+    let mut snapshot = layout_test_snapshot();
+    snapshot.integrations.truncate(1);
+    let entry = &mut snapshot.integrations[0];
+    entry.configured = true;
+    entry.ambiguous = true;
+    entry.state = RuntimeState::NonConforming;
+    let mut rt = Runtime::new(
+        DialogHarness {
+            snapshot,
+            choices: ScopeChoices::default(),
+            locale: "en",
+        },
+        dialog_view,
+        (800.0, 620.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    assert!(find_by_key(&tree, "integration-install-godot").is_none());
+    let installed = with_locale("en", || t("integrations.catalog.allInstalled"));
+    assert!(!tree_contains(&tree, "name", installed), "{tree}");
+    let non_conforming = with_locale("en", || t("integrations.state.nonConforming"));
+    assert!(find_status_badge(&tree, non_conforming).is_some(), "{tree}");
+
+    rt.update(|s, _| {
+        let entry = &mut s.snapshot.integrations[0];
+        entry.ambiguous = false;
+        entry.plugin.declared = true;
+        entry.state = RuntimeState::Inactive;
+    });
+    rt.frame(0.1);
+    assert!(find_status_badge(&rt.accessibility_json(), installed).is_some());
 }
 
 fn assert_catalog_dialog_layout(locale: &'static str, viewport: (f32, f32), touch: bool) {

@@ -260,27 +260,12 @@ impl Speech {
             }
         };
 
-        let can_test_input = {
-            let mic_ok = platform::speech::microphone_available();
-            #[cfg(not(target_arch = "wasm32"))]
-            let engine_ok = if self.device.engine == DeviceEngine::Hex {
-                self.device.hex_ready
-            } else {
-                self.loaded_capabilities()
-                    .is_some_and(|c| c.available && c.supports_stt && c.stt_configured)
-            };
-            #[cfg(target_arch = "wasm32")]
-            let engine_ok = self
-                .loaded_capabilities()
-                .is_some_and(|c| c.available && c.supports_stt && c.stt_configured);
-            mic_ok && engine_ok
-        };
         let (test_input_label, test_input_icon, test_input_disabled, test_input_busy) =
             match &self.test_input {
                 TestInputPhase::Idle => (
                     t("settings.speech.testInput.action"),
                     "mic",
-                    !can_test_input,
+                    !self.can_test_input(prefs),
                     false,
                 ),
                 TestInputPhase::Recording { started: false, .. } => {
@@ -1060,6 +1045,33 @@ fn streaming_format_warning(android: bool) -> String {
     } else {
         t("settings.speech.compatibility.browserStreamingUnavailable").to_owned()
     }
+}
+
+#[cfg(all(test, not(mobile)))]
+#[test]
+fn audit_prefs_voice_unsupported_capabilities_end_conversation_loading() {
+    type Harness = (Speech, Rc<RefCell<Preferences>>);
+    let mut prefs = Preferences::default();
+    prefs.fixture_server(serde_json::json!({}));
+    let mut speech = Speech::default();
+    speech.cap_state = CapState::Unsupported;
+    speech.device.loaded = true;
+    let mut rt = rune::Runtime::new(
+        (speech, Rc::new(RefCell::new(prefs))),
+        |s, cx| {
+            chrome::render(cx, false, None, |_| {
+                crate::strings::with_locale("en", || {
+                    s.0.view(&s.1, true, &mut Vec::new(), |s: &mut Harness| &mut s.0)
+                })
+            })
+        },
+        (760.0, 900.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.02);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Conversation"));
+    assert!(!tree.contains("Checking configuration..."));
 }
 
 #[cfg(test)]

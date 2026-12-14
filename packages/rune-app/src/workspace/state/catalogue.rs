@@ -12,14 +12,11 @@ use std::{
 };
 
 type PresenceProofs = Vec<(String, u64)>;
-pub(super) type RefreshResult = (
-    Sessions,
-    bool,
-    bool,
-    PresenceProofs,
-    Option<Vec<codenomad_client::http::ChildSession>>,
-    Option<HashSet<(bool, String)>>,
+type Inventory = (
+    Vec<codenomad_client::http::ChildSession>,
+    HashSet<(bool, String)>,
 );
+pub(super) type RefreshResult = (Sessions, bool, bool, PresenceProofs, Option<Inventory>);
 
 enum LinkedCheck {
     Page(Sessions, PresenceProofs),
@@ -185,6 +182,13 @@ impl Refresh {
             self.schedule(now);
         }
     }
+
+    pub(super) fn invalidate_inventory(&mut self) {
+        // A worktree change also revokes the listing projected from that inventory.
+        if self.request.take().is_some() {
+            self.due.get_or_insert(0.0);
+        }
+    }
 }
 
 pub(crate) fn refresh_in_flight(s: &State) -> bool {
@@ -196,6 +200,7 @@ pub(crate) fn refresh_in_flight(s: &State) -> bool {
 }
 
 pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let keep_unseen = crate::settings::keep_unseen_subagent_idle_status(s);
     let visible = s.shell.visible(0)
         || s.screen
             .launcher()
@@ -252,30 +257,32 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if refresh
         .request
         .as_ref()
-        .is_some_and(|(generation, _, _)| *generation != l.catalogue_generation)
+        .is_some_and(|(generation, connection, _)| {
+            *generation != l.catalogue_generation || *connection != l.connection_generation
+        })
     {
         refresh.pause(now);
     }
     if (!visible && !refresh.urgent)
         || l.pending
+        || l.authentication_required
         || entry.project.as_ref().map(|p| &p.id) != l.project.as_ref().map(|p| &p.id)
     {
         refresh.pause(now);
         return false;
     }
     let mut changed = false;
+    let mut inventory_published = false;
     let mut fresh_present: Option<(super::ProjectScope, PresenceProofs)> = None;
-    if let Some((req_conn_gen, result)) = refresh
+    if let Some(result) = refresh
         .request
         .as_ref()
-        .and_then(|(_, conn_gen, rx)| rx.try_recv().ok().map(|res| (*conn_gen, res)))
+        .and_then(|(_, _, rx)| rx.try_recv().ok())
     {
         refresh.request = None;
         if refresh.due.is_none() {
             refresh.urgent = false;
-            if let Some((page, authoritative, includes_linked, proofs, children, owned_dirs)) =
-                result
-            {
+            if let Some((page, authoritative, includes_linked, proofs, inventory)) = result {
                 let (selected, scope) = match &entry.saved {
                     super::Tab::Workspace(w) => (
                         w.active_session_id.as_deref(),
@@ -290,21 +297,20 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 {
                     s.chat_title.clone_from(&row.title);
                 }
-                if !l.authentication_required && req_conn_gen == l.connection_generation {
-                    if let (Some(owned_dirs), Some(project)) = (owned_dirs, l.project.as_ref()) {
-                        entry.owned_directories = Some((project.id.clone(), owned_dirs));
-                        entry.idle_markers.invalidate_owned_dirs();
-                    }
-                    if let (Some(children), Some(backend), Some(project)) =
-                        (children, l.connection.as_ref(), l.project.as_ref())
-                    {
+                if let (Some((children, owned_dirs)), Some(project)) =
+                    (inventory, l.project.as_ref())
+                {
+                    entry.owned_directories = Some((project.id.clone(), owned_dirs));
+                    inventory_published = true;
+                    entry.idle_markers.invalidate_owned_dirs();
+                    if let Some(backend) = &l.connection {
                         backend.replace_session_children(project, children);
                     }
-                    if let Some(scope) = scope
-                        && !proofs.is_empty()
-                    {
-                        fresh_present = Some((scope, proofs));
-                    }
+                }
+                if let Some(scope) = scope
+                    && !proofs.is_empty()
+                {
+                    fresh_present = Some((scope, proofs));
                 }
                 let reset_cursor = refresh.reset_cursor;
                 if authoritative || !includes_linked {
@@ -363,8 +369,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                                     true,
                                     true,
                                     proofs,
-                                    Some(children),
-                                    Some(owned_dirs),
+                                    Some((children, owned_dirs)),
                                 ));
                             };
                             let verified = match verify_uncertain_linked(
@@ -400,8 +405,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                                 true,
                                 verified,
                                 proofs,
-                                Some(children),
-                                Some(owned_dirs),
+                                Some((children, owned_dirs)),
                             ));
                         }
                         Ok(None) => true,
@@ -421,7 +425,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                         {
                             LinkedCheck::Page(mut target_page, proofs) => {
                                 target_page.next = None;
-                                return Some((target_page, false, true, proofs, None, None));
+                                return Some((target_page, false, true, proofs, None));
                             }
                             LinkedCheck::Removed => target_removed = true,
                             LinkedCheck::Unverified => {}
@@ -472,7 +476,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                         .iter()
                         .map(|row| (row.id.clone(), read_epoch))
                         .collect();
-                    Some((first, can_replace, target_removed, proofs, None, None))
+                    Some((first, can_replace, target_removed, proofs, None))
                 };
                 let result = codenomad_client::runtime::until_closed(&out, read).await;
                 drop(owner);
@@ -486,12 +490,51 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some((scope, proofs)) = fresh_present {
         super::drafts::note_sessions_present_in_scope_epochs(ui, &scope, proofs);
     }
+    if inventory_published {
+        changed |= super::idle_markers::share_pending(&mut ui.entries, true, now, keep_unseen);
+    }
     changed
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{catalog::Project, workspace};
+
+    #[test]
+    fn invalidation_discards_in_flight_inventory_and_schedules_a_fresh_read() {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut ui = workspace::Ui::new();
+        let project = Project {
+            id: "p".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let l = s.screen.launcher_mut().unwrap();
+        l.project = Some(project.clone());
+        l.pending = false;
+        l.connection = None;
+        let (out, rx) = codenomad_client::bounded(1);
+        let entry = &mut ui.entries[0];
+        entry.project = Some(project);
+        entry.catalogue.urgent = true;
+        entry.catalogue.request = Some((l.catalogue_generation, l.connection_generation, rx));
+        let page = crate::catalog::Sessions {
+            rows: vec![],
+            next: None,
+        };
+        let inventory = (vec![], super::families::owned_directory_keys("/old", &[]));
+        assert!(
+            out.try_send(Some((page, true, true, vec![], Some(inventory))))
+                .is_ok()
+        );
+        entry.invalidate_owned_directories();
+        s.workspace = Some(ui);
+        super::poll(&mut s, 1.0, &mut rune::Tx::default());
+        let entry = &s.workspace.as_ref().unwrap().entries[0];
+        assert!(entry.owned_directories.is_none());
+        assert!(entry.catalogue.due.is_some());
+    }
 
     #[test]
     fn opening_a_second_project_adopts_it_without_an_sse_hint() {

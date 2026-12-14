@@ -286,3 +286,340 @@ fn clear_badge_resets_session_status_even_when_only_busy_progress_is_active() {
     assert_eq!(host.badge.get(), 0);
     assert_eq!(host.session_status, None);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod navigation {
+    use super::*;
+    use crate::{
+        backend::Backend,
+        files::test_http::{Http, wait},
+        launcher::saved_server,
+        settings, workspace,
+    };
+    use codenomad_client::settings::servers::{RemoteServerProfile, admit_profile};
+
+    fn chat(home: Backend) -> (State, Target) {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        settings::notification_fixture_for(
+            &s,
+            home.clone(),
+            json!({"settings":{"multiBackend":true}}),
+        );
+        let mut ui = workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        let l = s.screen.launcher_mut().unwrap();
+        l.server_id = home.client.server_identity().map(str::to_owned);
+        l.connection = Some(home);
+        let target = bind_chat(&mut s, "home-project");
+        (s, target)
+    }
+
+    fn bind_chat(s: &mut State, id: &str) -> Target {
+        let project = crate::catalog::Project {
+            id: id.into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let l = s.screen.launcher_mut().unwrap();
+        l.project = Some(project.clone());
+        let mut backend = l.project_backend().unwrap();
+        backend.session = "session".into();
+        workspace::opened(s, &project);
+        workspace::bound(s, &backend);
+        s.show_chat();
+        workspace::notification_target(s).unwrap().0
+    }
+
+    async fn two_servers(http: &Http) -> (State, Target, Target) {
+        let mut home = http.backend.clone();
+        home.workspace.clear();
+        home.session.clear();
+        let host = home.clone();
+        let attest = tokio::spawn(async move { host.attest_server().await });
+        http.accept()
+            .await
+            .reply(200, json!({"apiContract":1,"serverId":"home"}))
+            .await;
+        assert_eq!(wait(attest).await.unwrap().unwrap(), "home");
+        let (mut s, local) = chat(home.clone());
+        workspace::new_tab(&mut s, &mut Tx::default());
+        let profile: RemoteServerProfile = serde_json::from_value(json!({
+            "id":"studio", "name":"Studio", "baseUrl":"https://studio.test"
+        }))
+        .unwrap();
+        settings::fixture_state(&mut s, json!({"remoteServers":[profile]}));
+        let saved = profile.clone();
+        let admit = tokio::spawn(async move { admit_profile(&home, &saved).await });
+        let request = http.accept().await;
+        assert!(
+            request
+                .header
+                .starts_with("GET /api/backends/studio/api/meta ")
+        );
+        let body = br#"{"apiContract":1,"serverId":"remote"}"#;
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nX-CodeNomad-Backend-Authority: {}\r\nConnection: close\r\n\r\n",
+            body.len(),
+            "a".repeat(43)
+        );
+        request.send(&headers, body).await;
+        let relay = wait(admit).await.unwrap().unwrap();
+        let l = s.screen.launcher_mut().unwrap();
+        saved_server::activate(
+            l,
+            Some(saved_server::Selection::fixture_connected(
+                profile,
+                relay,
+                "remote".into(),
+            )),
+        );
+        let home = saved_server::host(s.screen.launcher().unwrap()).unwrap();
+        assert_eq!(home.client.server_identity(), Some("home"));
+        assert!(
+            home.client
+                .same_connection(&settings::bound_backend(&s).unwrap().client)
+        );
+        let remote = bind_chat(&mut s, "remote-project");
+        assert_eq!(remote.server.as_deref(), Some("remote"));
+        assert!(workspace::owns_notification(&s, &local));
+        assert!(workspace::owns_notification(&s, &remote));
+        (s, local, remote)
+    }
+
+    #[test]
+    fn nav_owned_saved_server_request_is_delivered() {
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let (mut s, local, remote) = two_servers(&http).await;
+            s.notifications.record();
+            set_focus_for_test(&mut s, false);
+            let mut agent =
+                crate::agent::Ui::new(crate::agent::Handle::test_for_session("session"));
+            agent.fixture_ready();
+            agent.attention.observe_session(true, Some("/repo"));
+            s.agent = Some(agent);
+            let mut stale = remote.clone();
+            stale.occurrence += 1;
+            assert!(!workspace::owns_notification(&s, &stale));
+            for enabled in [false, true] {
+                settings::fixture_config_doc(
+                    &mut s,
+                    json!({"settings":{
+                        "multiBackend":true, "notificationRouting":{
+                            "needsInput":{"screen":false,"history":false,"system":enabled}
+                        }
+                    }}),
+                );
+                let route = |target| {
+                    settings::system_notification(
+                        &s,
+                        target,
+                        Category::NeedsInput,
+                        false,
+                        "question",
+                    )
+                };
+                assert_eq!(
+                    matches!(route(&local), settings::Delivery::Body(..)),
+                    enabled
+                );
+                assert!(matches!(route(&stale), settings::Delivery::Suppressed));
+                let id = if enabled { "allowed" } else { "muted" };
+                let attention = &mut s.agent.as_mut().unwrap().attention;
+                attention.request(true, id.into());
+                attention.observe_kind(1, std::iter::once(id.to_owned()), true);
+                collect(&mut s, workspace::notification_target);
+                assert_eq!(s.notifications.recorded().len(), usize::from(enabled));
+            }
+            assert_eq!(s.notifications.routes[0].1, remote);
+        });
+    }
+
+    fn preview_chat() -> (State, Target) {
+        let (mut s, target) = chat(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+        s.preview.sessions.insert(
+            target.session.clone(),
+            crate::preview::SessionPreview::new("http://127.0.0.1:9/".into(), false),
+        );
+        s.preview
+            .shown
+            .insert((target.tab.clone().unwrap(), target.session.clone()));
+        assert!(crate::preview::is_showing_for_active_session(&s));
+        (s, target)
+    }
+
+    fn history(s: &mut State, target: Target) {
+        s.notifications.in_app.push(
+            "Project",
+            "Finished",
+            Some(target),
+            &notification_routing::Route {
+                screen: false,
+                history: true,
+                system: false,
+            },
+            in_app::BubbleOptions::Default,
+        );
+    }
+
+    fn finished(s: &mut State, id: &str) {
+        let (target, project) = workspace::notification_target(s).unwrap();
+        deliver(
+            s,
+            Notice {
+                target,
+                project,
+                category: Category::SessionDone,
+                id: id.into(),
+                label: "Conversation".into(),
+            },
+        );
+    }
+
+    #[test]
+    fn nav_remote_notice_uses_the_current_verified_server_name() {
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let (mut s, _, remote) = two_servers(&http).await;
+            s.notifications.record();
+            set_focus_for_test(&mut s, false);
+            let profile = |url| {
+                json!({"remoteServers":[{
+                    "id":"studio", "name":"Render farm", "baseUrl":url
+                }]})
+            };
+            settings::fixture_state(&mut s, profile("https://studio.test"));
+            finished(&mut s, "done");
+            let (_, title, body) = &s.notifications.recorded()[0];
+            assert!(title.contains("Render farm") || body.contains("Render farm"));
+            assert!(title.contains("repo"));
+            assert_eq!(s.notifications.routes[0].1, remote);
+
+            settings::fixture_state(&mut s, profile("https://other.test"));
+            finished(&mut s, "stale");
+            assert_eq!(s.notifications.recorded().len(), 1);
+        });
+    }
+
+    #[test]
+    fn nav_detaching_remote_tab_clears_only_its_notices() {
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let (mut s, local, remote) = two_servers(&http).await;
+            settings::fixture_config_doc(
+                &mut s,
+                json!({"settings":{"notificationRouting":{
+                    "sessionDone":{"screen":true,"history":true,"system":true}
+                }}}),
+            );
+            s.notifications.record();
+            set_focus_for_test(&mut s, false);
+            history(&mut s, local.clone());
+            finished(&mut s, "done");
+            let mut tx = Tx::default();
+            workspace::select(&mut s, local.tab.as_deref().unwrap(), &mut tx);
+            assert_eq!(workspace::notification_target(&s).unwrap().0, local);
+            poll(&mut s, &mut tx);
+            poll_app_notices(&mut s, 0.0, &mut tx);
+            assert_eq!(s.notifications.badge.get(), 2);
+            assert!(has_visible_bubbles(&s));
+            assert_eq!(s.notifications.routes[0].1, remote);
+
+            workspace::close(&mut s, remote.tab.as_deref().unwrap(), &mut tx);
+            assert!(!workspace::owns_notification(&s, &remote));
+            poll(&mut s, &mut tx);
+            poll_app_notices(&mut s, 0.1, &mut tx);
+            assert_eq!(s.notifications.in_app.unread(), 1);
+            assert_eq!(s.notifications.badge.get(), 1);
+            assert!(!has_visible_bubbles(&s));
+            assert!(s.notifications.routes.is_empty());
+            set_focus_for_test(&mut s, true);
+            poll(&mut s, &mut tx);
+            assert_eq!(s.notifications.in_app.unread(), 0);
+        });
+    }
+
+    #[test]
+    fn nav_pending_selection_does_not_read_the_departing_chat() {
+        let (mut s, target) = chat(Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+        history(&mut s, target);
+        crate::launcher::fixture_pending_selection(&mut s, "next", "Next");
+        assert!(crate::launcher::pending_selection(&s).is_some());
+        let mut tx = Tx::default();
+        poll(&mut s, &mut tx);
+        assert_eq!(s.notifications.in_app.unread(), 1);
+        s.notifications.supersede_navigation();
+        assert!(crate::launcher::pending_selection(&s).is_none());
+        poll(&mut s, &mut tx);
+        assert_eq!(s.notifications.in_app.unread(), 0);
+    }
+
+    #[test]
+    fn nav_notification_reveals_chat_over_web_preview() {
+        let (mut s, target) = preview_chat();
+        let ticket = s.notifications.supersede_navigation();
+        s.notifications.activation = Some((Click { target, ticket }, false));
+        assert!(poll(&mut s, &mut Tx::default()));
+        assert!(!crate::preview::is_showing_for_active_session(&s));
+        assert_eq!(workspace::active_session(&s), Some("session"));
+    }
+
+    #[test]
+    fn nav_preview_does_not_read_hidden_conversation() {
+        let (mut s, target) = preview_chat();
+        history(&mut s, target);
+        let mut tx = Tx::default();
+        poll(&mut s, &mut tx);
+        assert_eq!(s.notifications.in_app.unread(), 1);
+        crate::preview::show_chat(&mut s, &mut tx);
+        poll(&mut s, &mut tx);
+        assert_eq!(s.notifications.in_app.unread(), 0);
+    }
+
+    #[test]
+    fn nav_read_receipt_is_scoped_to_server() {
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let (mut s, local, remote) = two_servers(&http).await;
+            assert_eq!(local.session, remote.session);
+            assert_eq!(workspace::notification_target(&s).unwrap().0, remote);
+            history(&mut s, remote);
+            poll(&mut s, &mut Tx::default());
+            assert_eq!(s.notifications.in_app.unread(), 0);
+            history(&mut s, local);
+            poll(&mut s, &mut Tx::default());
+            assert_eq!(s.notifications.in_app.unread(), 1);
+        });
+    }
+
+    #[test]
+    fn nav_silent_update_does_not_erase_unrelated_error() {
+        use crate::platform::updater;
+        let mut s = crate::init();
+        settings::notification_fixture(&s);
+        settings::notification_test_config(
+            &s,
+            json!({
+                "settings":{"notificationRouting":{
+                    "updates":{"screen":false,"history":false,"system":false}
+                }}
+            }),
+        );
+        let offer = updater::fixture_offer("2.0.0-alpha.1", updater::UpdateFeed::Alpha);
+        desktop_notice(
+            &mut s,
+            DesktopNotice::Available {
+                offer: &offer,
+                keep_visible: false,
+            },
+        );
+        assert!(test_update_bubbles(&s).is_empty());
+        emit_outcome(&mut s, Category::Files, None, "Save failed", true);
+        messages::poll(&mut s);
+        assert_eq!(test_update_bubbles(&s), [("Save failed", false)]);
+        desktop_notice(&mut s, DesktopNotice::Checking);
+        assert!(test_update_bubbles(&s).contains(&("Save failed", false)));
+    }
+}

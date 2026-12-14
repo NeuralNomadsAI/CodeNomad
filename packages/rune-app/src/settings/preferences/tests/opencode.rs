@@ -39,12 +39,13 @@ fn opencode_install_checks_offer_and_never_retries_an_uncertain_post() {
             let backend = prefs.backend.clone().unwrap();
             let status = read_offer(&listener, &backend).await;
             let wake: rune::Waker = std::sync::Arc::new(|| {});
+            let authority = prefs.authority_handle();
             prefs
                 .opencode_install
-                .start(&backend, &status, wake.clone());
+                .start(&backend, &status, authority.clone(), wake.clone());
             prefs
                 .opencode_install
-                .start(&backend, &status, wake.clone());
+                .start(&backend, &status, authority, wake.clone());
             let meta = request(&listener).await;
             assert_eq!(meta.first, "GET /api/meta HTTP/1.1");
             meta.reply(200, json!({"localRequest":local})).await;
@@ -106,6 +107,67 @@ fn opencode_install_checks_offer_and_never_retries_an_uncertain_post() {
 }
 
 #[test]
+fn audit_prefs_transport_loss_invalidates_a_checked_install_offer() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture().await;
+        let backend = prefs.backend.clone().unwrap();
+        let status = read_offer(&listener, &backend).await;
+        let (out, ready) = bounded(1);
+        let wake: rune::Waker = std::sync::Arc::new(move || {
+            let _ = out.try_send(());
+        });
+        prefs.show_opencode();
+        prefs
+            .opencode_install
+            .start(&backend, &status, prefs.authority_handle(), wake.clone());
+        request(&listener)
+            .await
+            .reply(200, json!({"localRequest":true}))
+            .await;
+        request(&listener).await.reply(200, offer("2.3.2")).await;
+        timeout(Duration::from_secs(3), ready.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        prefs.mark_transport_lost();
+        crate::settings::opencode::Status::default().step(&mut prefs, &wake);
+        assert!(!prefs.opencode_install.busy());
+        while let Ok(req) = timeout(Duration::from_millis(150), request(&listener)).await {
+            assert_ne!(req.first, "POST /api/opencode/update HTTP/1.1");
+        }
+    });
+}
+
+#[cfg(not(mobile))]
+#[test]
+fn audit_prefs_paired_desktop_hides_host_only_log_viewer() {
+    use crate::settings::view::{self, Window};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+
+    let mut prefs = Preferences::default();
+    prefs.fixture_opencode("en");
+    prefs.backend =
+        Some(Backend::connect_with_device_cookie("https://host.example", "fixture").unwrap());
+    let window = Window::new(Rc::new(RefCell::new(prefs)), Rc::new(Cell::new(false)));
+    let mut rt = rune::Runtime::new(
+        window,
+        view::view,
+        (1000.0, 1200.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let (x, y) = rt.find("settings-opencode").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(rt.find("opencode-check").is_some());
+    assert!(rt.find("opencode-logs-open").is_none());
+}
+
+#[test]
 fn closing_cancels_the_in_flight_offer_http_read() {
     platform::block_on(async {
         let (listener, mut prefs) = fixture().await;
@@ -114,7 +176,7 @@ fn closing_cancels_the_in_flight_offer_http_read() {
         let wake: rune::Waker = std::sync::Arc::new(|| {});
         prefs
             .opencode_install
-            .start(&backend, &status, wake.clone());
+            .start(&backend, &status, prefs.authority_handle(), wake.clone());
         let meta = request(&listener).await;
         meta.reply(200, json!({"localRequest":true})).await;
         let mut check = request(&listener).await;
@@ -155,7 +217,9 @@ fn a_close_request_wins_over_the_checked_offer_in_the_same_frame() {
             let _ = wake.try_send(());
         });
         prefs.window_wake = Some(wake.clone());
-        prefs.opencode_install.start(&backend, &status, wake);
+        prefs
+            .opencode_install
+            .start(&backend, &status, prefs.authority_handle(), wake);
         request(&listener)
             .await
             .reply(200, json!({"localRequest":true}))
@@ -422,7 +486,8 @@ fn opencode_cards_validate_binary_toggle_login_start_and_view_logs() {
                 handled += 1;
                 match req.first.as_str() {
                     "GET /api/meta HTTP/1.1" => {
-                        req.reply(200, json!({"version": "1.0.0"})).await;
+                        req.reply(200, json!({"version": "1.0.0", "localRequest": true}))
+                            .await;
                     }
                     "GET /api/storage/config/server?authoritative=1 HTTP/1.1" => {
                         req.reply(

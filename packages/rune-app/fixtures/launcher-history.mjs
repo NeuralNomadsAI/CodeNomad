@@ -16,23 +16,35 @@ export function seedHistory({stores,webTimeline,webMobile,webAndroid,webSearch})
     for(let i=0;i<220;i++)store.append('assistant',`Fixture passage ${i}`)
   }
   if(webMobile)for(let i=0;i<(webAndroid?70:210);i++)store.append('assistant',`Mobile history row ${i}`)
-  store.append('user','Existing project history')
-  store.append('assistant','Existing answer')
+  let older
   if(webSearch){
-    store.append('assistant','Technical search fixture').content.push(
+    older=store.append('assistant','Existing older result')
+    older.time.created-=3*60*60*1000
+    older.time.completed=older.time.created
+  }
+  store.append('user','Existing project history')
+  const answer=store.append('assistant','Existing answer')
+  if(webSearch){
+    const tool=store.append('assistant','Technical search fixture')
+    tool.content.push(
       {type:'tool',id:'search-tool',name:'grep',state:{status:'completed',content:[{type:'text',text:'Found Existing technical tool match'}]}},
       {type:'tool',id:'neighbor',name:'read',state:{status:'completed',content:[{type:'text',text:'Other tool output'}]}},
     )
-    store.append('assistant','Reasoning search fixture').content.push({type:'reasoning',text:'Existing reasoning match in the opened card'})
-    store.append('assistant','Arguments fixture').content.push(
+    const reasoning=store.append('assistant','Reasoning search fixture')
+    reasoning.content.push({type:'reasoning',text:'Existing reasoning match in the opened card'})
+    const args=store.append('assistant','Arguments fixture')
+    args.content.push(
       {type:'tool',id:'search-input',name:'grep',state:{status:'completed',input:{extra:'Existing arguments only'},content:[{type:'text',text:'No match here'}]}},
     )
+    store.search={older,answer,tool,reasoning,args}
     const another=stores.get('ses_another')
     const hit=another.append('user','Existing ranked destination\n\nStored preview detail')
     hit.time.created-=2*60*60*1000
-    another.append('assistant','Remote tool fixture').content.push(
+    const remote=another.append('assistant','Remote tool fixture')
+    remote.content.push(
       {type:'tool',id:'remote-tool',name:'grep',state:{status:'completed',content:[{type:'text',text:'Existing remote tool match'}]}},
     )
+    another.search={hit,remote}
   }
 }
 
@@ -43,27 +55,33 @@ export function historyResponse(pathname, raw, {stores,records,project,linked,di
   if(webSearch&&method==='history'){
     const {input}=JSON.parse(raw)
     assert.deepEqual(input,{sessionID:'ses_existing',query:'Existing',purpose:'search',includeTechnical:input.includeTechnical})
-    const hits=[{messageID:'message-00001',partIndex:0,kind:'text',excerpt:'Existing answer'}]
+    const store=stores.get(input.sessionID),scanned=store.rows.length
+    const {answer,tool,reasoning,args}=store.search
+    const hits=[{messageID:answer.id,partIndex:0,kind:'text',excerpt:'Existing answer'}]
     if(input.includeTechnical)hits.push(
-      {messageID:'message-00002',partIndex:1,kind:'tool',excerpt:'Existing technical tool match'},
-      {messageID:'message-00003',partIndex:1,kind:'reasoning',excerpt:'Existing reasoning match'},
-      {messageID:'message-00004',partIndex:1,kind:'tool',excerpt:'Existing arguments only'},
+      {messageID:tool.id,partIndex:1,kind:'tool',excerpt:'Existing technical tool match'},
+      {messageID:reasoning.id,partIndex:1,kind:'reasoning',excerpt:'Existing reasoning match'},
+      {messageID:args.id,partIndex:1,kind:'tool',excerpt:'Existing arguments only'},
     )
-    return {output:{status:'page',scanned:5,tools:0,reasoning:0,skipped:0,
+    return {output:{status:'page',scanned,tools:0,reasoning:0,skipped:0,
       hits:hits.map(hit=>({sessionID:input.sessionID,role:'assistant',...hit})),candidates:[],cursor:null,
-      sessions:[{sessionID:input.sessionID,directory:project,scanned:5,tools:0,reasoning:0,skipped:0}]}}
+      sessions:[{sessionID:input.sessionID,directory:project,scanned,tools:0,reasoning:0,skipped:0}]}}
   }
   if(webSearch&&method==='historyRanked'){
     const {input}=JSON.parse(raw)
     assert.equal(input.query,'Existing')
-    const shape=(sessionID,index,excerpt,kind='text',partIndex=0)=>({sessionID,messageID:stores.get(sessionID).rows[index].id,
-      role:'assistant',partIndex,kind,excerpt,createdAt:100})
+    const rankedHit=(sessionID,key,partIndex=0)=>{
+      const row=stores.get(sessionID).search[key]
+      const part=row.content?.[partIndex]
+      const text=row.text??part.text??part.state.content[0].text
+      return {sessionID,messageID:row.id,role:row.type,createdAt:row.time.created,
+        partIndex,kind:part?.type??'text',excerpt:text.split('\n',1)[0]}
+    }
     const continued=input.cursor!==undefined
     if(continued)assert.equal(input.cursor,'fixture-ranked-continuation')
     assert(directory===project||directory===linked)
-    const hits=directory===linked?[shape('ses_another',0,'Existing ranked destination')]:
-      [shape('ses_existing',1,continued?'Existing older result':'Existing answer')]
-    if(input.includeTechnical&&directory===linked)hits.push(shape('ses_another',1,'Existing remote tool match','tool',1))
+    const hits=directory===linked?[rankedHit('ses_another','hit')]:[rankedHit('ses_existing',continued?'older':'answer')]
+    if(input.includeTechnical&&directory===linked)hits.push(rankedHit('ses_another','remote',1))
     const sessions=hits.filter(({sessionID},i)=>i===hits.findIndex(hit=>hit.sessionID===sessionID)).map(({sessionID})=>{
       const count=hits.filter(hit=>hit.sessionID===sessionID).length
       return {sessionID,directory,title:records.get(sessionID).title,scanned:count,candidates:count,
@@ -108,7 +126,7 @@ export function historyResponse(pathname, raw, {stores,records,project,linked,di
   if(method==='window'||method==='windowUserFilesV1'){
     const {input}=JSON.parse(raw),output=stores.get(input.sessionID).window(input.target)
     if(webTouchHistory&&input.sessionID==='ses_existing'&&input.target.kind==='latest'&&output.status==='window'){
-      output.messages=output.messages.slice(-8)
+      output.messages=output.messages.slice(-12)
       output.older={kind:'before',messageID:output.messages[0].id}
     }
     if(method==='windowUserFilesV1'&&output.status==='window')output.userFiles='reference-v1'

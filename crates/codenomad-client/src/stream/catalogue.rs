@@ -51,6 +51,7 @@ pub enum SessionActivityKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionActivityHint {
     pub workspace: String,
+    /// Empty for workspace signals and forms without a session owner.
     pub session: String,
     pub kind: SessionActivityKind,
     pub observed: u64,
@@ -616,15 +617,22 @@ impl Signals {
                 let Some(id) = form["id"].as_str().filter(|id| valid_id(id)) else {
                     return false;
                 };
-                let sid = form["sessionID"].as_str().filter(|sid| *sid != "global");
-                (sid, SessionActivityKind::FormCreated(id.to_owned()))
+                (
+                    form["sessionID"].as_str(),
+                    SessionActivityKind::FormCreated(id.to_owned()),
+                )
             }
             Some("form.replied" | "form.cancelled") => {
                 let Some(id) = data["id"].as_str().filter(|id| valid_id(id)) else {
                     return false;
                 };
-                let sid = data["sessionID"].as_str().filter(|sid| *sid != "global");
-                (sid, SessionActivityKind::FormResolved(id.to_owned()))
+                // The bridge can route an ID-only settlement using the creation's Location.
+                let owner = match data.get("sessionID") {
+                    None => None,
+                    Some(Value::String(sid)) => Some(sid.as_str()),
+                    _ => return false,
+                };
+                (owner, SessionActivityKind::FormResolved(id.to_owned()))
             }
             Some("session.created" | "session.forked") => {
                 if event["location"].get("workspaceID").is_some() {
@@ -679,14 +687,21 @@ impl Signals {
             }
             _ => return false,
         };
-        let Some(session) = session.filter(|id| valid_id(id)) else {
-            return false;
-        };
         let directory = event["location"]["directory"]
             .as_str()
             .filter(|_| event["location"].get("workspaceID").is_none())
             .filter(|dir| crate::server_path::absolute(dir))
             .map(str::to_owned);
+        let session = match (session, &kind) {
+            (Some("global"), SessionActivityKind::FormCreated(_)) if directory.is_some() => "",
+            (Some("global") | None, SessionActivityKind::FormResolved(_))
+                if event["location"].get("workspaceID").is_none() =>
+            {
+                ""
+            }
+            (Some(id), _) if id != "global" && valid_id(id) => id,
+            _ => return false,
+        };
         self.push_session_activity(workspace, session, kind, directory);
         true
     }
@@ -1575,6 +1590,38 @@ mod tests {
                 ("ses_arch1".into(), SessionActivityKind::Unarchived),
             ]
         );
+    }
+
+    #[test]
+    fn located_global_form_and_id_only_settlements_reach_activity_without_a_session() {
+        let (watch, _task) = CatalogueWatch::new(
+            Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
+            Arc::new(|| {}),
+        );
+        for event in [
+            json!({"type":"form.created","location":{"directory":"/repo/sub"},"data":{"form":{"id":"q","sessionID":"global"}}}),
+            json!({"type":"form.replied","data":{"id":"q"}}),
+            json!({"type":"form.cancelled","data":{"id":"r","sessionID":"global"}}),
+            json!({"type":"form.created","location":{"directory":"relative"},"data":{"form":{"id":"x","sessionID":"global"}}}),
+            json!({"type":"form.replied","data":{"id":"x","sessionID":false}}),
+            json!({"type":"form.replied","data":{"id":"bad/id"}}),
+            json!({"type":"form.cancelled","location":{"workspaceID":"other"},"data":{"id":"x","sessionID":"global"}}),
+        ] {
+            watch
+                .signals
+                .observe(&json!({"type":"instance.event","instanceId":"child","event":event}));
+        }
+        let (_, hints) = watch.take_session_activity();
+        assert_eq!(hints.len(), 3);
+        assert!(
+            hints
+                .iter()
+                .all(|h| h.workspace == "child" && h.session.is_empty())
+        );
+        assert_eq!(hints[0].directory.as_deref(), Some("/repo/sub"));
+        assert_eq!(hints[0].kind, SessionActivityKind::FormCreated("q".into()));
+        assert_eq!(hints[1].kind, SessionActivityKind::FormResolved("q".into()));
+        assert_eq!(hints[2].kind, SessionActivityKind::FormResolved("r".into()));
     }
 
     #[test]

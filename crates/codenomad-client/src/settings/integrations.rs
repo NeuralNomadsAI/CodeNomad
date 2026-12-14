@@ -589,11 +589,24 @@ async fn send_post_json(
 
 #[cfg(target_arch = "wasm32")]
 async fn send_post_json(
-    _backend: &Backend,
+    backend: &Backend,
     url: &str,
     query: &[(&str, &str)],
     body: &Value,
 ) -> IntegrationResult<Value> {
+    let (status, parsed) = post_web_receipt(backend, url, query, body).await?;
+    let status = reqwest::StatusCode::from_u16(status).map_err(|_| IntegrationError::Failed)?;
+    classify_json_response(status, parsed)
+}
+
+/// Keep the HTTP status and exact receipt for the catalog source tracker.
+#[cfg(target_arch = "wasm32")]
+pub async fn post_web_receipt(
+    backend: &Backend,
+    url: &str,
+    query: &[(&str, &str)],
+    body: &Value,
+) -> IntegrationResult<(u16, Option<Value>)> {
     use js_sys::{Reflect, Uint8Array};
     use wasm_bindgen::{JsCast, JsValue, closure::Closure};
     use wasm_bindgen_futures::JsFuture;
@@ -618,6 +631,9 @@ async fn send_post_json(
     }
 
     let mut full_url = reqwest::Url::parse(url).map_err(|_| IntegrationError::Failed)?;
+    if !full_url.as_str().starts_with(&backend.base) {
+        return Err(IntegrationError::Failed);
+    }
     {
         let mut pairs = full_url.query_pairs_mut();
         for (key, value) in query {
@@ -641,6 +657,15 @@ async fn send_post_json(
         _on_timeout: on_timeout,
     };
     let headers = Headers::new().map_err(|_| IntegrationError::Failed)?;
+    if backend.client.relayed() {
+        let proof = backend
+            .client
+            .relay_authority(&full_url)
+            .ok_or(IntegrationError::Failed)?;
+        headers
+            .set("x-codenomad-backend-authority", proof)
+            .map_err(|_| IntegrationError::Failed)?;
+    }
     headers
         .set("content-type", "application/json")
         .map_err(|_| IntegrationError::Failed)?;
@@ -673,8 +698,6 @@ async fn send_post_json(
         .await
         .and_then(JsCast::dyn_into)
         .map_err(|_| IntegrationError::Failed)?;
-    let status =
-        reqwest::StatusCode::from_u16(response.status()).map_err(|_| IntegrationError::Failed)?;
     let parsed = if response
         .headers()
         .get("content-length")
@@ -722,7 +745,7 @@ async fn send_post_json(
     } else {
         None
     };
-    classify_json_response(status, parsed)
+    Ok((response.status(), parsed))
 }
 
 async fn parse_ok_json(response: reqwest::Response) -> IntegrationResult<Value> {

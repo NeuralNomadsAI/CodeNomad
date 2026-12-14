@@ -18,7 +18,7 @@ pub(crate) use api::{
 };
 #[cfg(test)]
 pub(crate) use api::{fixture_confirm_session_absent, fixture_session_marker};
-pub(super) use poll::{poll, refresh_idle_presentation};
+pub(super) use poll::{poll, refresh_idle_presentation, share_pending};
 
 use codenomad_client::{Receiver, Sender};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -74,6 +74,10 @@ struct SessionMarker {
     parent_id: Option<String>,
     parent_known: bool,
     directory: Option<String>,
+    directory_observed: u64,
+    inherited_pending: bool,
+    // A mirrored request alone carries no evidence that a completion was seen.
+    relay_only: bool,
     parent_retry_after: Option<f64>,
     parent_retry_backoff: f64,
     working: bool,
@@ -87,6 +91,15 @@ struct SessionMarker {
 }
 
 impl SessionMarker {
+    fn needs_parent_lookup(&self) -> bool {
+        !self.parent_known
+            && (self.working
+                || self.retry.is_some()
+                || self.idle_since.is_some()
+                || self.interrupted
+                || (!self.inherited_pending && self.has_live_activity()))
+    }
+
     fn has_live_activity(&self) -> bool {
         self.working
             || self.retry.is_some()
@@ -98,6 +111,7 @@ impl SessionMarker {
 enum ParentLookupOutcome {
     Resolved(Option<String>),
     ConfirmedAbsent,
+    LocatedElsewhere,
     TransientFailure,
 }
 
@@ -108,6 +122,8 @@ struct ParentLookupReply {
 }
 
 pub(in crate::workspace::state) struct NestedLiveTab<'a> {
+    pub(in crate::workspace::state) project_root: Option<(bool, String)>,
+    pub(in crate::workspace::state) owned_directories: Option<&'a HashSet<(bool, String)>>,
     pub(in crate::workspace::state) tracker: &'a Tracker,
     pub(in crate::workspace::state) active_session: Option<&'a str>,
     pub(in crate::workspace::state) active_has_own_input: bool,
@@ -133,6 +149,7 @@ struct OwnedDirectoriesFetch {
 }
 
 struct ParentLookup {
+    started_at: u64,
     workspace_id: String,
     backend: crate::backend::Backend,
     session_id: String,
@@ -177,6 +194,8 @@ const MAX_ACTIVE_CONTINUATION_RETRIES: u8 = 4;
 #[derive(Default)]
 pub(crate) struct Tracker {
     sessions: HashMap<String, SessionMarker>,
+    // Located global forms belong to the tab, never to a session or its parent tree.
+    global_forms: HashMap<String, (String, u64)>,
     children_by_parent: HashMap<String, Vec<String>>,
     parent_version: u64,
     status_version: u64,
@@ -187,6 +206,12 @@ pub(crate) struct Tracker {
     /// Directory provenance `(is_form, request_id) -> directory` learned from SSE hints or
     /// `agent.external_request_dirs` so partial directory scans can prune settled requests.
     request_dirs: HashMap<(bool, String), String>,
+    deferred_requests: HashMap<(bool, String), reconcile::DeferredRequest>,
+    // Drained once per window poll, after every occurrence has processed its reads.
+    retired_requests: Vec<(bool, String)>,
+    pending_reads: Vec<std::sync::Arc<reconcile::PendingRead>>,
+    recent_reads: reconcile::ReadHistory,
+    pending_changed: bool,
     pending_parents: VecDeque<String>,
     parent_lookup: Option<ParentLookup>,
     active_hydration: Option<ActiveHydration>,
@@ -208,11 +233,13 @@ pub(crate) struct Tracker {
     last_visible: bool,
     watch_generation: u64,
     reconciled_agent_instance: u64,
+    reconciled_settlements: u64,
     reconciled_external_perms_rev: u64,
     reconciled_forms_rev: u64,
     reconciled_own_perms_rev: u64,
     reconciled_own_forms_rev: u64,
     reconciled_external_requests_rev: u64,
+    reconciled_coverage: [reconcile::CoverageCursor; 2],
     settled_requests: crate::agent::SettledRequests,
 }
 

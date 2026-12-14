@@ -171,7 +171,7 @@ pub(super) fn copy(
                         CopyKey::ToolSection(tool_key) => {
                             Children::copy_tool_section(s, tool_key, tx);
                         }
-                        CopyKey::Steps { .. } => {}
+                        CopyKey::Steps { .. } | CopyKey::Prompt { .. } => {}
                     }
                 }
             } else {

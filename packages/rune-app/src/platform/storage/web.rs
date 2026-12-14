@@ -1,4 +1,6 @@
+use super::web_departure::Departure;
 use super::{ClearOutcome, FILE_DRAFT_BYTES, MAX_BYTES, OUTLINE_BYTES, RestoreMode, Result};
+use crate::backend::Backend;
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
 
 // A document keeps its publisher through reconnects. A duplicated tab gets a new
@@ -53,7 +55,7 @@ pub struct Store {
 struct BrowserStage {
     window: web_sys::Window,
     storage: web_sys::Storage,
-    payload: std::cell::RefCell<(Vec<u8>, Vec<(String, String)>)>,
+    payload: std::cell::RefCell<(Vec<u8>, Vec<(Backend, String)>)>,
     pending_file_drafts: std::cell::RefCell<Option<Vec<u8>>>,
     restore: std::cell::Cell<RestoreMode>,
     snapshot_suppressed: std::cell::Cell<bool>,
@@ -80,11 +82,19 @@ impl BrowserStage {
             return;
         }
         if let Some(page) = PUBLISHER.get() {
-            send_departure(
+            send_keepalive(
                 &self.window,
-                "PATCH",
-                "/api/storage/state/ui",
-                serde_json::json!({"deviceTabs":{"mobile":{"windows":{(page):{"closed":true,"open":[]}}}}}),
+                Departure {
+                    method: "PATCH".into(),
+                    url: "/api/storage/state/ui".into(),
+                    headers: vec![("content-type", "application/json".into())],
+                    body: Some(
+                        serde_json::json!({
+                            "deviceTabs":{"mobile":{"windows":{(page):{"closed":true,"open":[]}}}}
+                        })
+                        .to_string(),
+                    ),
+                },
             );
         }
         struct SessionStorage<'a>(&'a web_sys::Storage);
@@ -123,18 +133,10 @@ impl BrowserStage {
         let Ok(current) = current else {
             return;
         };
-        for (base, id) in &current.1 {
-            let request = web_sys::RequestInit::new();
-            request.set_method("DELETE");
-            if js_sys::Reflect::set(request.as_ref(), &"keepalive".into(), &true.into()).ok()
-                != Some(true)
-            {
-                continue;
+        for (backend, id) in &current.1 {
+            if let Some(release) = Departure::release(backend, id) {
+                send_keepalive(&self.window, release);
             }
-            request.set_credentials(web_sys::RequestCredentials::Include);
-            let _ = self
-                .window
-                .fetch_with_str_and_init(&format!("{base}api/workspaces/{id}"), &request);
         }
     }
 }
@@ -462,7 +464,13 @@ impl Store {
             .remove_item(Self::RELEASED)
             .map_err(|_| "state write failed".into())
     }
-    pub fn stage(&self, bytes: &[u8], records: &[(String, String)]) {
+    pub fn renew_departures(&self, renew: impl Fn(&mut Backend)) {
+        for (backend, _) in &mut self.staged.payload.borrow_mut().1 {
+            renew(backend);
+        }
+    }
+
+    pub fn stage(&self, bytes: &[u8], records: &[(Backend, String)]) {
         let mut payload = self.staged.payload.borrow_mut();
         payload.1 = records.to_vec();
         if bytes.is_empty() {
@@ -488,28 +496,31 @@ pub fn cancel_openings(openings: &crate::workspace::opening::Openings) {
         return;
     };
     for claim in openings.departure() {
-        send_departure(
-            &window,
-            "POST",
-            &format!("{}api/workspaces/creation/cancel", claim.backend.base),
-            serde_json::json!({"requestId":claim.request}),
-        );
+        if let Some(cancel) = Departure::cancel(&claim.backend, &claim.request) {
+            send_keepalive(&window, cancel);
+        }
     }
 }
 
-fn send_departure(window: &web_sys::Window, method: &str, url: &str, body: serde_json::Value) {
-    let request = web_sys::RequestInit::new();
-    request.set_method(method);
-    request.set_credentials(web_sys::RequestCredentials::Include);
-    request.set_body(&body.to_string().into());
-    let headers = js_sys::Object::new();
-    if js_sys::Reflect::set(&headers, &"content-type".into(), &"application/json".into()).ok()
-        != Some(true)
-        || js_sys::Reflect::set(request.as_ref(), &"headers".into(), &headers).ok() != Some(true)
-        || js_sys::Reflect::set(request.as_ref(), &"keepalive".into(), &true.into()).ok()
-            != Some(true)
-    {
+fn send_keepalive(window: &web_sys::Window, departure: Departure) {
+    let Ok(headers) = web_sys::Headers::new() else {
         return;
+    };
+    for (name, value) in departure.headers {
+        if headers.set(name, &value).is_err() {
+            return;
+        }
     }
-    let _ = window.fetch_with_str_and_init(url, &request);
+    let request = web_sys::RequestInit::new();
+    request.set_method(&departure.method);
+    request.set_credentials(web_sys::RequestCredentials::SameOrigin);
+    request.set_redirect(web_sys::RequestRedirect::Error);
+    request.set_headers(&headers);
+    if let Some(body) = departure.body {
+        request.set_body(&body.into());
+    }
+    if js_sys::Reflect::set(request.as_ref(), &"keepalive".into(), &true.into()).ok() == Some(true)
+    {
+        let _ = window.fetch_with_str_and_init(&departure.url, &request);
+    }
 }

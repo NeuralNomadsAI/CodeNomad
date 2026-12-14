@@ -1,7 +1,7 @@
 mod commands;
 mod lookup;
 mod mentions;
-pub(super) use commands::parts as command_parts;
+pub(super) use commands::{CommandOrigin, parts as command_parts};
 #[cfg(test)]
 mod tests;
 
@@ -39,7 +39,7 @@ pub struct Picker {
     backend: Option<Backend>,
     commands: commands::Commands,
     mentions: mentions::Mentions,
-    dismissed: Option<usize>,
+    dismissed_mention: Option<(usize, String)>,
     dismissed_command: Option<String>,
     current: Option<(Query, String)>,
     completed: Option<(Range<usize>, String)>,
@@ -206,7 +206,9 @@ impl Picker {
         let current = self.current.take();
         self.reset();
         match current {
-            Some((Query::Mention(range), _)) => self.dismissed = Some(range.start),
+            Some((Query::Mention(range), query)) => {
+                self.dismissed_mention = Some((range.start, query));
+            }
             Some((Query::Command(_), _)) => self.dismissed_command = Some(text.into()),
             None => {}
         }
@@ -216,7 +218,7 @@ impl Picker {
         self.generation = self.generation.wrapping_add(1);
         self.current = None;
         self.completed = None;
-        self.dismissed = None;
+        self.dismissed_mention = None;
         self.dismissed_command = None;
         self.entries.clear();
         self.selection_moved = false;
@@ -233,21 +235,24 @@ impl Picker {
         let range = match &token {
             Query::Command(range) | Query::Mention(range) => range,
         };
+        let draft = &edit.text[range.start + 1..range.end];
         if match token {
-            Query::Mention(_) => self.dismissed == Some(range.start),
+            Query::Mention(_) => self
+                .dismissed_mention
+                .as_ref()
+                .is_some_and(|(start, query)| *start == range.start && query == draft),
             Query::Command(_) => self.dismissed_command.as_deref() == Some(edit.text.as_str()),
         } {
             return;
         }
-        self.dismissed = None;
+        self.dismissed_mention = None;
         self.dismissed_command = None;
-        let draft = edit.text[range.start + 1..range.end].to_owned();
         let slash = matches!(token, Query::Command(_));
         let same_mode = self.open() && slash == self.slash();
         if self
             .current
             .as_ref()
-            .is_some_and(|(old, query)| old == &token && query == &draft)
+            .is_some_and(|(old, query)| old == &token && query == draft)
         {
             return;
         }
@@ -260,9 +265,9 @@ impl Picker {
             }
         } else {
             self.mentions
-                .search(self.backend.as_ref(), &draft, !same_mode, reads, wake);
+                .search(self.backend.as_ref(), draft, !same_mode, reads, wake);
         }
-        self.current = Some((token, draft));
+        self.current = Some((token, draft.to_owned()));
         self.selected = 0;
         self.selection_moved = false;
         self.reveal.set(Reveal::Reset);

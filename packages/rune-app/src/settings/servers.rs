@@ -46,6 +46,12 @@ struct ServerEditorDraft {
 }
 
 impl ServerEditorDraft {
+    fn target_edited(&mut self) {
+        self.confirm_change = false;
+        self.error = None;
+        self.skip_tls_verify = false;
+    }
+
     /// One pinned « i » tooltip at a time: the overlay draws a single tooltip.
     fn close_help(&mut self) {
         self.url_help_open = false;
@@ -125,13 +131,17 @@ impl Servers {
         self.editor = ServerEditorDraft::default();
         self.confirm_remove = None;
         self.add_input = TextEdit::default();
+        self.clear_add_error();
+        self.row_error = None;
+        self.opening = None;
+        self.opened = false;
+    }
+
+    fn clear_add_error(&mut self) {
         self.add_error = None;
         self.add_error_server = None;
         self.tls_failed_for = None;
         self.add_skip_tls = false;
-        self.row_error = None;
-        self.opening = None;
-        self.opened = false;
     }
 
     fn can_open(prefs: &Preferences, interactive: bool) -> bool {
@@ -218,10 +228,7 @@ impl Servers {
                                 self.editor = ServerEditorDraft::default();
                             } else {
                                 self.add_input = TextEdit::default();
-                                self.add_error = None;
-                                self.add_error_server = None;
-                                self.tls_failed_for = None;
-                                self.add_skip_tls = false;
+                                self.clear_add_error();
                             }
                             self.row_error = None;
                             self.unconfirmed = false;
@@ -785,16 +792,15 @@ impl Servers {
             let add_wake = wake.clone();
             let can_mutate = interactive && state_loaded && !self.busy;
             let can_submit = can_mutate && !self.add_input.text.trim().is_empty();
+            let label = t("folderSelection.browseMenu.addField");
             let mut add_bar = chrome::input_with_actions(
-                chrome::text_field(
-                    &self.add_input,
-                    "servers-add-input",
-                    t("folderSelection.browseMenu.addField"),
-                    t("folderSelection.browseMenu.addField"),
-                    true,
-                    !can_mutate,
-                    move |s: &mut S| &mut access(s).add_input,
-                ),
+                layout::hinted_literal_field(&self.add_input, label)
+                    .label(label)
+                    .disabled(!can_mutate)
+                    .on_edit(move |s: &mut S| &mut access(s).add_input)
+                    .on_change(move |s, _| access(s).clear_add_error())
+                    .build(&rune_theme_codenomad::field_kit(layout::dark()))
+                    .key("servers-add-input"),
                 [
                     chrome::server_action_icon_button(
                         "plus",
@@ -1010,9 +1016,7 @@ impl Servers {
                 .on_choose(move |s, host, tx| {
                     let editor = &mut access(s).editor;
                     editor.ssh_host = TextEdit::new(host);
-                    editor.confirm_change = false;
-                    editor.error = None;
-                    editor.skip_tls_verify = false;
+                    editor.target_edited();
                     tx.focus("server-editor-ssh", true);
                 })
                 .build(&rune_theme_codenomad::kit(layout::dark()), &mut ssh_layers)
@@ -1041,15 +1045,18 @@ impl Servers {
                                 },
                             ),
                         ))
-                        .child(chrome::text_field(
-                            &editor.base_url,
-                            "server-editor-url",
-                            t("settings.servers.dialog.url"),
-                            t("folderSelection.servers.dialog.urlPlaceholder"),
-                            true,
-                            !interactive || self.busy,
-                            move |s: &mut S| &mut access(s).editor.base_url,
-                        )),
+                        .child(
+                            layout::hinted_literal_field(
+                                &editor.base_url,
+                                t("folderSelection.servers.dialog.urlPlaceholder"),
+                            )
+                            .label(t("settings.servers.dialog.url"))
+                            .disabled(!interactive || self.busy)
+                            .on_edit(move |s: &mut S| &mut access(s).editor.base_url)
+                            .on_change(move |s, _| access(s).editor.target_edited())
+                            .build(&rune_theme_codenomad::field_kit(layout::dark()))
+                            .key("server-editor-url"),
+                        ),
                 )
                 .child(
                     col()
@@ -1088,15 +1095,18 @@ impl Servers {
                                 },
                             ),
                         ))
-                        .child(chrome::text_field(
-                            &editor.ssh_host,
-                            "server-editor-ssh",
-                            t("folderSelection.servers.dialog.sshHost"),
-                            t("folderSelection.servers.dialog.sshHost"),
-                            true,
-                            !interactive || self.busy,
-                            move |s: &mut S| &mut access(s).editor.ssh_host,
-                        ))
+                        .child(
+                            layout::hinted_literal_field(
+                                &editor.ssh_host,
+                                t("folderSelection.servers.dialog.sshHost"),
+                            )
+                            .label(t("folderSelection.servers.dialog.sshHost"))
+                            .disabled(!interactive || self.busy)
+                            .on_edit(move |s: &mut S| &mut access(s).editor.ssh_host)
+                            .on_change(move |s, _| access(s).editor.target_edited())
+                            .build(&rune_theme_codenomad::field_kit(layout::dark()))
+                            .key("server-editor-ssh"),
+                        )
                         .children(aliases),
                 )
                 .child(chrome::label_with_info(
@@ -1567,6 +1577,123 @@ mod tests {
                     FlightResult::Saved { .. }
                 ));
             }
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn audit_prefs_rename_preserves_an_unrelated_unnamed_server() {
+        platform::block_on(async {
+            let (http, prefs, original) = saved_server_fixture().await;
+            let mut servers = Servers::default();
+            servers.open_editor(Some(&original), &Preferences::default());
+            servers.editor.name = TextEdit::new("Documentation");
+            servers.submit_editor(&prefs, false, None);
+            let other = json!({"id":"other","baseUrl":"https://other.example"});
+            http.accept()
+                .await
+                .reply(200, json!({"remoteServers":[original, other]}))
+                .await;
+            let patch = http.accept().await;
+            assert_eq!(patch.body["remoteServers"][0]["name"], "Documentation");
+            assert_eq!(patch.body["remoteServers"][1]["id"], other["id"]);
+            assert_eq!(patch.body["remoteServers"][1]["baseUrl"], other["baseUrl"]);
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn audit_prefs_offline_ssh_rejects_an_invalid_port_before_saving() {
+        platform::block_on(async {
+            let (_http, prefs, profile) = saved_server_fixture().await;
+            let mut servers = Servers::default();
+            servers.open_editor(None, &Preferences::default());
+            servers.editor.base_url = TextEdit::new(&profile.base_url);
+            servers.editor.ssh_host = TextEdit::new("ssh://docs.example:65536");
+            servers.submit_editor(&prefs, false, None);
+            assert_eq!(servers.editor.error, Some(ServerError::Invalid.error_key()));
+            assert!(!servers.busy);
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    type EditorHarness = (Servers, Rc<std::cell::RefCell<Preferences>>);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn editor_runtime(servers: Servers, prefs: Preferences) -> rune::Runtime<EditorHarness> {
+        rune::Runtime::new(
+            (servers, Rc::new(std::cell::RefCell::new(prefs))),
+            |s, cx| {
+                crate::strings::with_locale("en", || {
+                    layout::render(cx, |_| {
+                        let mut layers = Vec::new();
+                        let body = s.0.view(
+                            &s.1,
+                            true,
+                            true,
+                            true,
+                            true,
+                            true,
+                            &mut layers,
+                            |s: &mut EditorHarness| &mut s.0,
+                        );
+                        col().full_width().child(body).children(layers)
+                    })
+                })
+            },
+            (900.0, 900.0),
+            rune::Env::new(false, 1.0),
+        )
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn audit_prefs_inline_tls_choice_is_cleared_on_address_edit() {
+        let mut prefs = Preferences::default();
+        prefs.fixture();
+        let origin = "https://studio.example";
+        let servers = Servers {
+            add_input: TextEdit::new(origin),
+            tls_failed_for: Some(origin.into()),
+            add_skip_tls: true,
+            ..Default::default()
+        };
+        let mut rt = editor_runtime(servers, prefs);
+        rt.frame(0.0);
+        assert!(rt.a11y_json().contains("Skip TLS verification"));
+        rt.update(|_, tx| tx.focus("servers-add-input", true));
+        rt.frame(0.02);
+        rt.key(rune::Key::End.into());
+        rt.paste(":8443");
+        rt.frame(0.02);
+        assert_eq!(rt.state.0.add_input.text, "https://studio.example:8443");
+        assert!(!rt.a11y_json().contains("Skip TLS verification"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn audit_prefs_manual_ssh_edit_requires_confirmation_for_the_new_target() {
+        platform::block_on(async {
+            let (_http, prefs, profile) = saved_server_fixture().await;
+            let mut servers = Servers::default();
+            servers.open_editor(Some(&profile), &Preferences::default());
+            servers.editor.ssh_host = TextEdit::new("other");
+            servers.submit_editor(&prefs, false, None);
+            assert!(servers.editor.confirm_change);
+            let mut rt = editor_runtime(servers, prefs);
+            rt.frame(0.0);
+            rt.update(|_, tx| tx.focus("server-editor-ssh", true));
+            rt.frame(0.02);
+            rt.key(rune::Key::End.into());
+            rt.paste("-2");
+            rt.frame(0.02);
+            assert_eq!(rt.state.0.editor.ssh_host.text, "other-2");
+            rt.update(|s, _| s.0.submit_editor(&s.1.borrow(), false, None));
+            assert!(
+                !rt.state.0.busy,
+                "the confirmation was for a different host"
+            );
+            assert!(rt.state.0.editor.confirm_change);
         });
     }
 

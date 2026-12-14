@@ -111,7 +111,7 @@ impl Http {
             Arc::new(Mutex::new(Vec::new())),
             Arc::new(CapabilityState {
                 drop_generation: Arc::new(AtomicU64::new(0)),
-                observed: Mutex::new((0, 0, false, false)),
+                observed: Mutex::default(),
                 required: AtomicBool::new(false),
                 identity_mismatch: AtomicBool::new(false),
                 open_streams: Arc::new(AtomicUsize::new(0)),
@@ -130,6 +130,7 @@ impl Http {
                 pending_scan_states: Mutex::new(std::collections::HashMap::new()),
                 message_timestamps: Mutex::new(MessageTimestamps::default()),
                 message_meta: Mutex::new(MessageMetaTable::default()),
+                session_errors: Mutex::default(),
                 window_filter,
                 paired_device: AtomicBool::new(false),
                 tls_pin_mismatch: AtomicBool::new(false),

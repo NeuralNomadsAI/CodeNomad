@@ -25,7 +25,14 @@ pub(super) fn view(s: &State, ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El 
             }
         });
     let status = ui.requests.slot(Lane::Changes);
-    if ui.changes.count() == 0 && (ui.loading() || ui.changes.ready() && status.error.is_none()) {
+    if ui.changes.truncated {
+        body = body.child(theme::note(
+            t("backgroundProcessOutputDialog.truncatedNotice"),
+            "status",
+        ));
+    } else if ui.changes.count() == 0
+        && (ui.loading() || ui.changes.ready() && status.error.is_none())
+    {
         let (key, label) = if ui.loading() {
             ("git-changes-loading", "instanceInfo.loading")
         } else {

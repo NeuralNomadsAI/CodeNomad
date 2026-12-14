@@ -81,6 +81,12 @@ pub struct Status {
     pub whitespace_only: bool,
 }
 
+#[derive(Debug)]
+pub struct StatusInventory {
+    pub rows: Vec<Status>,
+    pub truncated: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
     pub id: String,
@@ -196,7 +202,9 @@ fn placement_members(value: &Value, session: &str) -> Result<Vec<String>> {
         .filter(|id| valid_id(id))
         .ok_or(GitError::UnexpectedResponse)?;
     let mut seen = HashSet::new();
-    let members = rows(&value["sessionIds"], 512)?
+    let members = value["sessionIds"]
+        .as_array()
+        .ok_or(GitError::UnexpectedResponse)?
         .iter()
         .map(|id| {
             id.as_str()
@@ -363,16 +371,24 @@ impl Backend {
         })
     }
 
-    pub async fn git_status(&self, tree: &Worktree, hide_whitespace: bool) -> Result<Vec<Status>> {
+    pub async fn git_status(
+        &self,
+        tree: &Worktree,
+        hide_whitespace: bool,
+    ) -> Result<StatusInventory> {
         let mut request = self
             .client
             .get(self.git_tree_route(&tree.slug, &["git-status"])?);
         if hide_whitespace {
             request = request.query(&[("hideWhitespace", "1")]);
         }
-        let data = read(request, INVENTORY_BYTES).await?;
+        let response = request.send().await?;
+        let truncated = response
+            .headers()
+            .contains_key("x-codenomad-git-status-truncated");
+        let data = read_response(response, INVENTORY_BYTES).await?;
         let mut seen = HashSet::new();
-        rows(&data, 8192)?
+        let rows = rows(&data, 8192)?
             .iter()
             .map(|row| {
                 let path = field(row, "path")?;
@@ -400,7 +416,8 @@ impl Backend {
                     whitespace_only,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        Ok(StatusInventory { rows, truncated })
     }
 
     pub async fn git_history(&self, slug: &str, previous: Option<(&str, usize)>) -> Result<Page> {
@@ -644,7 +661,10 @@ fn path_batches(mut paths: &[String]) -> impl Iterator<Item = &[String]> {
 }
 
 async fn read(request: RequestBuilder, limit: usize) -> Result<Value> {
-    let response = request.send().await?;
+    read_response(request.send().await?, limit).await
+}
+
+async fn read_response(response: reqwest::Response, limit: usize) -> Result<Value> {
     if response.status().is_success() {
         return read_json_limited(response, limit).await.map_err(|error| {
             if error.is::<OversizedResponse>() {

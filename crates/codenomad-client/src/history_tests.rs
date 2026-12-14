@@ -5,6 +5,40 @@ use crate::{
 use serde_json::json;
 
 #[test]
+fn assistant_page_running_agrees_with_completion_and_idle() {
+    for (time, running) in [
+        (json!({}), true),
+        (json!({"completed":null}), true),
+        (json!({"completed":2}), false),
+    ] {
+        let row = json!({"id":"a","type":"assistant","time":time,"content":[]});
+        let page = |messages| {
+            history::decode(json!({"status":"window","latest":true,"messages":messages})).unwrap()
+        };
+        let active = page(json!([row]));
+        assert_eq!(!active.rows[0].completed, running);
+        assert_eq!(active.running, running);
+        assert!(!page(json!([row,{"id":"done","type":"idle"}])).running);
+    }
+}
+
+#[test]
+fn assistant_accepts_cost_without_tokens_only_for_valid_amounts() {
+    for (cost, expected) in [
+        (json!(0.25), Some(0.25)),
+        (json!(-1), None),
+        (json!("0.25"), None),
+        (json!(null), None),
+    ] {
+        let row = history::decode_message(&json!({
+            "id":"a","type":"assistant","time":{"completed":1},"cost":cost,"content":[]
+        }))
+        .unwrap();
+        assert_eq!(row.usage.map(|u| u.cost), expected);
+    }
+}
+
+#[test]
 fn older_pages_preserve_complete_tool_text_above_the_metadata_budget() {
     let rows: Vec<_> = (0..20).map(|i| history::decode_message(&json!({
         "id": format!("part_{i}"),
@@ -405,6 +439,12 @@ fn fast_tail_apply_revert_filters_hidden_rows_and_publishes_metadata() {
                 "content": [{"type": "text", "text": "Reverted reply"}]
             },
             {
+                "id": "msg_00",
+                "type": "user",
+                "time": {"created": 2500},
+                "text": "Reverted prompt"
+            },
+            {
                 "id": "msg_02",
                 "type": "assistant",
                 "agent": "build",
@@ -423,13 +463,14 @@ fn fast_tail_apply_revert_filters_hidden_rows_and_publishes_metadata() {
     });
     let page = crate::backend::PrefetchedTailPage::from_native_value(payload.clone(), 12).unwrap();
     let (rows, has_older) = page
-        .apply_revert_and_publish(&backend, Some("msg_03"))
+        .apply_revert_and_publish(&backend, Some("msg_00"))
         .expect("rows prior to revert boundary survive");
     let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(ids, vec!["msg_01", "msg_02"]);
     assert!(has_older);
     assert_eq!(backend.message_created("msg_01"), Some(1000));
     assert_eq!(backend.message_created("msg_02"), Some(2000));
+    assert_eq!(backend.message_created("msg_00"), None);
     assert_eq!(backend.message_created("msg_03"), None);
     assert!(backend.message_meta("msg_02").is_some());
     assert!(backend.message_meta("msg_03").is_none());
@@ -440,6 +481,23 @@ fn fast_tail_apply_revert_filters_hidden_rows_and_publishes_metadata() {
         all_reverted
             .apply_revert_and_publish(&backend, Some("msg_01"))
             .is_none()
+    );
+}
+
+#[test]
+fn fast_tail_declines_an_off_page_revert_without_publishing_metadata() {
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:1").unwrap();
+    // The reverted prompt msg_f is on the older page. Its reply sorts before it by ID.
+    let payload = json!({
+        "data": [{"id":"msg_a","type":"assistant","time":{"created":2000,"completed":2100},
+            "content":[{"type":"text","text":"Reverted reply"}]}],
+        "cursor": {"next":"older"}
+    });
+    let tail = crate::backend::PrefetchedTailPage::from_native_value(payload, 1).unwrap();
+    let preview = tail.apply_revert_and_publish(&backend, Some("msg_f"));
+    assert_eq!(
+        (preview.is_some(), backend.message_created("msg_a")),
+        (false, None)
     );
 }
 

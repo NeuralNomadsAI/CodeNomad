@@ -526,6 +526,7 @@ pub(in crate::chat) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool 
             }
         }
 
+        let mut expired = false;
         for entry in cache.dirs.values_mut() {
             if let Some(flight) = &entry.flight {
                 let deadline = flight.started_at + LISTING_DEADLINE_SECS;
@@ -537,7 +538,14 @@ pub(in crate::chat) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool 
                 } else {
                     note_wake(deadline);
                 }
+            } else if entry.fetched_at.is_some() && !Cache::is_fresh(entry, Some(now)) {
+                entry.fetched_at = None;
+                expired = true;
             }
+        }
+        if expired {
+            // Invalidate memoized prose on its next render without scheduling a refresh.
+            cache.dirs_generation = cache.dirs_generation.wrapping_add(1);
         }
 
         if cache.active_scope != next_scope {

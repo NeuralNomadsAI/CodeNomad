@@ -116,6 +116,56 @@ fn rail_mounts_after_connected_and_renew_scope_without_wedging_width() {
 }
 
 #[test]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn first_outline_scan_waits_for_the_store_but_resident_markers_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::platform::block_on(crate::platform::storage::Store::open(
+        dir.path().join("profile"),
+    ))
+    .unwrap();
+    let mut s = crate::init();
+    crate::gallery::shell::fixture(&mut s);
+    s.screen.launcher_mut().unwrap().project = Some(crate::catalog::Project {
+        id: "w".into(),
+        path: "/project".into(),
+        temporary: false,
+    });
+    let mut ui = crate::workspace::Ui::new();
+    ui.fixture_primary_store(store);
+    s.workspace = Some(ui);
+    s.messages = vec![user("row-0")];
+    let (base, server) = spawn_outline_server("ses-first", "hist-1");
+    let mut rt = Runtime::new(s, view, (1400., 900.), Env::new(false, 1.));
+    rt.update(|s, tx| {
+        let t = owner(s);
+        t.width = 900.;
+        t.online = true;
+        t.refresh = true;
+        t.backend = Some(backend_for(&base, "ses-first"));
+        // Display polls the rail before the first workspace cache poll.
+        poll(s, tx);
+        assert!(owner(s).markers.iter().any(|m| m.message == "row-0"));
+        assert!(
+            owner(s).scan.is_none(),
+            "must not dispatch a premature cold scan"
+        );
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while owner(&mut rt.state).outline.is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "empty store must admit a live scan"
+        );
+        rt.update(|s, tx| {
+            poll(s, tx);
+            crate::workspace::outlines::poll(s);
+        });
+        std::thread::yield_now();
+    }
+    server.join().unwrap();
+}
+
+#[test]
 fn outline_scan_completes_while_background_and_preview_reads_are_saturated() {
     let (base, server) = spawn_outline_server("ses-big", "hist-1");
     let backend = backend_for(&base, "ses-big");
@@ -187,6 +237,51 @@ fn outline_scan_completes_while_background_and_preview_reads_are_saturated() {
             .any(|m| m.message == "hist-1"),
         "active outline scan must complete even when both background and preview read permits are held"
     );
+}
+
+#[test]
+fn audit_chat_unchanged_outline_still_offers_retry_for_disjoint_history() {
+    let outline = || Outline {
+        entries: vec![
+            serde_json::from_value(json!({
+                "id":"newer","seq":2,"type":"user","tools":0,"reasoning":0,"text":1
+            }))
+            .unwrap(),
+        ],
+        total: 1,
+        cacheable: true,
+        saved: None,
+    };
+    let mut s = crate::init();
+    s.messages = vec![user("older")];
+    s.history_detached = true;
+    let t = owner(&mut s);
+    t.width = 900.;
+    t.outline = Some(Arc::new(outline()));
+    t.index_changed = true;
+    let mut rt = Runtime::new(s, view, (900., 600.), Env::new(false, 1.));
+    rt.update(|s, tx| {
+        poll(s, tx);
+    });
+    settle(&mut rt);
+    let [x, y, w, h] = super::banners::snapshot(&rt).outline_retry_button.unwrap();
+    rt.pointer_down(x + w / 2., y + h / 2.);
+    rt.pointer_up(x + w / 2., y + h / 2.);
+    rt.frame(0.016);
+    rt.update(|s, tx| {
+        let t = owner(s);
+        assert!(std::mem::take(&mut t.refresh));
+        let (cancel, _cancelled) = bounded(1);
+        let (out, inbox) = bounded(1);
+        let fence = backend_for("http://127.0.0.1:9/", "s").history_fence();
+        t.scan = Some((cancel, inbox, fence));
+        out.try_send(ScanUpdate::Complete(Ok(outline())))
+            .ok()
+            .unwrap();
+        poll(s, tx);
+        assert!(owner(s).scan.is_none());
+        assert_eq!(notice_key(s), Some("timeline-outline-retry"));
+    });
 }
 
 #[test]

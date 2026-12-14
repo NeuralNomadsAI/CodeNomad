@@ -1666,6 +1666,183 @@ fn native_stream_drop_and_reconnect_revoke_write_authority_until_fresh_location_
 }
 
 #[test]
+fn audit_prefs_websearch_keeps_default_choices_without_connection_catalog() {
+    platform::block_on(async {
+        let server = MockServer::start(|_, path, _| {
+            let reply = match path {
+                "/workspaces/ws1/instance/api/session/ses1" => {
+                    json!({"data":{"id":"ses1","location":{"directory":"/other"}}})
+                }
+                p if p.starts_with("/workspaces/ws1/instance/api/websearch/provider") => {
+                    json!({"location":{"directory":"/repo"},"data":[{"id":"exa","name":"Exa"}]})
+                }
+                "/workspaces/ws1/instance/api/provider" => {
+                    json!({"location":{"directory":"/repo"},"data":[]})
+                }
+                p if p.starts_with("/api/workspaces/ws1/websearch-settings?") => {
+                    json!({"location":{"directory":"/repo"},"effective":null,
+                           "scopes":[{"scope":"global","path":"/g","selection":null}]})
+                }
+                _ => return (501, "application/json", "{}".into()),
+            };
+            (200, "application/json", reply.to_string())
+        })
+        .await;
+        let backend = Backend::unauthenticated(&server.base).unwrap();
+        let snapshot = codenomad_client::settings::websearch::load(&backend, "ws1", None)
+            .await
+            .unwrap();
+        assert!(snapshot.defaults.is_some());
+        assert!(!snapshot.catalog_available);
+        assert!(snapshot.integrations.is_empty());
+        assert!(
+            snapshot
+                .providers
+                .iter()
+                .any(|provider| provider.id == "exa")
+        );
+        let moved =
+            codenomad_client::settings::websearch::load(&backend, "ws1", Some("ses1")).await;
+        assert!(moved.is_err());
+        assert_eq!(
+            server
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, path, _)| path.contains("/websearch-settings?"))
+                .count(),
+            1
+        );
+    });
+}
+
+#[test]
+fn audit_prefs_websearch_late_connect_keeps_new_server_draft() {
+    platform::block_on(async {
+        let release = Arc::new(tokio::sync::Notify::new());
+        let respond = |_: &str, path: &str, _: &str| {
+            let data = match path {
+                "/workspaces/ws1/instance/api/websearch/provider" => json!([{"id":"exa"}]),
+                "/workspaces/ws1/instance/api/integration" => {
+                    json!([{"id":"exa","methods":[{"type":"key"}],"connections":[]}])
+                }
+                _ => json!([]),
+            };
+            let body =
+                json!({"location":{"directory":"/repo"},"data":data,"effective":null,"scopes":[]});
+            (200, "application/json", body.to_string())
+        };
+        let gate = release.clone();
+        let first = MockServer::start_async(move |method, path, body| {
+            let gate = gate.clone();
+            async move {
+                if method == "POST" {
+                    gate.notified().await;
+                    return (204, "application/json", String::new());
+                }
+                respond(&method, &path, &body)
+            }
+        })
+        .await;
+        let second = MockServer::start(respond).await;
+        let mut rt = new_runtime(&first.base);
+        let ready = |h: &Harness| h.catalog.websearch.borrow().has_snapshot();
+        pump(&mut rt, "models", |h| h.catalog.models_settled()).await;
+        click_disclosure(&mut rt, 1);
+        pump(&mut rt, "first server", ready).await;
+        click(&mut rt, "websearch-connect-open");
+        click(&mut rt, "websearch-api-key");
+        rt.paste("first-draft");
+        rt.frame(0.02);
+        click(&mut rt, "websearch-connect-submit");
+        pump(&mut rt, "connect started", |_| {
+            first
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(m, _, _)| m == "POST")
+        })
+        .await;
+        rt.update(|s, _| {
+            s.catalog.suspend();
+            s.target.as_mut().unwrap().backend = Backend::unauthenticated(&second.base).unwrap();
+        });
+        pump(&mut rt, "second server", ready).await;
+        click(&mut rt, "websearch-connect-open");
+        click(&mut rt, "websearch-api-key");
+        rt.paste("second-draft");
+        rt.frame(0.02);
+        assert_eq!(rt.state.catalog.websearch_key.text, "second-draft");
+        release.notify_one();
+        let observer = write_barrier::next_observer();
+        pump(&mut rt, "first connection settled", |h| {
+            !write_barrier::observe(
+                write_barrier::Domain::WebSearch,
+                &first.base,
+                "ws1",
+                observer,
+                false,
+                &h.wake,
+            )
+            .active
+        })
+        .await;
+        pump(&mut rt, "process completion", |_| true).await;
+        assert!(rt.find("websearch-api-key").is_some());
+        assert_eq!(rt.state.catalog.websearch_key.text, "second-draft");
+    });
+}
+
+#[test]
+fn audit_prefs_image_picker_distinguishes_same_named_models() {
+    use codenomad_client::settings::images::{
+        GenerationSelection, GenerationSettings, ModelOption, Snapshot,
+    };
+
+    fn name<'a>(tree: &'a Value, key: &str) -> Option<&'a str> {
+        if tree["key"] == key {
+            return tree["name"].as_str();
+        }
+        tree["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| name(child, key))
+    }
+
+    let mut rt = new_runtime("http://127.0.0.1:9/");
+    let models = ["one/image", "two/image"].map(|model_ref| ModelOption {
+        model_ref: model_ref.into(),
+        name: "Image".into(),
+    });
+    rt.update(|s, _| {
+        let snapshot = Snapshot {
+            directory: "/repo".into(),
+            generation: Some(GenerationSettings {
+                global: GenerationSelection::Auto,
+                effective: GenerationSelection::Auto,
+                overridden: None,
+                models: Some(models.to_vec()),
+            }),
+            media_storage: None,
+            blocked_by: None,
+        };
+        s.catalog
+            .images
+            .borrow_mut()
+            .seed_for_view_test(true, Some(snapshot), false);
+    });
+    rt.frame(0.02);
+    click(&mut rt, "images-generation-picker");
+    let tree = rt.accessibility_json();
+    assert_ne!(
+        name(&tree, "images-generation-model-one/image").unwrap(),
+        name(&tree, "images-generation-model-two/image").unwrap()
+    );
+}
+
+#[test]
 fn direct_native_outage_persists_before_capture_and_keeps_integrations_authority_isolated() {
     use codenomad_client::transport::{Event, WorkspaceEvent};
 

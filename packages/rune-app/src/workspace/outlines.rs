@@ -74,9 +74,14 @@ impl Cache {
                 let _ = tx.send(entries).await;
                 wake();
             });
+            return;
         }
         if let Some(rx) = &self.loading {
-            let Ok(entries) = rx.try_recv() else { return };
+            let entries = match rx.try_recv() {
+                Ok(entries) => entries,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Closed) => Vec::new(),
+            };
             self.loading = None;
             for entry in entries {
                 if self
@@ -140,10 +145,6 @@ impl Cache {
 
     pub(crate) fn version(&self) -> u64 {
         self.version
-    }
-
-    pub(crate) fn is_loading(&self) -> bool {
-        self.loading.is_some()
     }
 
     pub(crate) fn begin_freeze(&mut self) -> u64 {
@@ -315,13 +316,28 @@ pub(crate) fn poll(s: &mut State) {
     {
         return;
     }
-    if let Some(ui) = s.workspace.as_ref()
-        && ui.persistence.restore_enabled
-        && !ui.persistence.mutating
-        && let Some(store) = &ui.persistence.store
-    {
+    if let Some(store) = active_store(s.workspace.as_ref()) {
         s.saved_outlines.poll(store, s.wake.clone());
     }
+}
+
+fn active_store(ui: Option<&super::Ui>) -> Option<&Store> {
+    let persistence = &ui?.persistence;
+    persistence
+        .store
+        .as_ref()
+        .filter(|_| persistence.restore_enabled && !persistence.mutating)
+}
+
+// A drawn conversation can demand a scan before the passive cache poll.
+pub(crate) fn prepare_seed(s: &mut State) -> bool {
+    let Some(store) = active_store(s.workspace.as_ref()) else {
+        return true;
+    };
+    if !s.saved_outlines.started {
+        s.saved_outlines.poll(store, s.wake.clone());
+    }
+    s.saved_outlines.loading.is_none()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -450,6 +466,7 @@ mod tests {
                 reasoning: 0,
                 text: Some(16),
                 tool_name: None,
+                tool_names: None,
                 layout: Some("T".into()),
                 omitted: None,
             }],
@@ -547,7 +564,7 @@ mod tests {
                 count.fetch_add(1, Ordering::Relaxed);
             }),
         );
-        assert!(!cache.is_loading());
+        assert!(cache.loading.is_none());
         assert_eq!(wakes.load(Ordering::Relaxed), 1);
     }
 

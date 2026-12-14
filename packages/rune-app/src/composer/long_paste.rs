@@ -15,7 +15,14 @@ enum Compact {
     TooLarge,
 }
 
-pub(super) fn tokens(text: &str) -> impl Iterator<Item = (Range<usize>, u64)> + '_ {
+pub(super) fn tokens(text: &str) -> impl Iterator<Item = (Range<usize>, u64)> + Clone + '_ {
+    numbered_tokens(text, "pasted")
+}
+
+pub(super) fn numbered_tokens<'a>(
+    text: &'a str,
+    label: &'static str,
+) -> impl Iterator<Item = (Range<usize>, u64)> + Clone + 'a {
     let mut offset = 0;
     text.split_inclusive(']').filter_map(move |chunk| {
         let end = offset + chunk.len();
@@ -23,8 +30,8 @@ pub(super) fn tokens(text: &str) -> impl Iterator<Item = (Range<usize>, u64)> + 
         let content = chunk.strip_suffix(']')?;
         let start = content.rfind('[')?;
         let token = content[start + 1..].trim();
-        let (kind, count) = token.split_at_checked(6)?;
-        if !kind.eq_ignore_ascii_case("pasted") {
+        let (kind, count) = token.split_at_checked(label.len())?;
+        if !kind.eq_ignore_ascii_case(label) {
             return None;
         }
         let count = count.trim_start().strip_prefix('#')?.trim();
@@ -33,6 +40,20 @@ pub(super) fn tokens(text: &str) -> impl Iterator<Item = (Range<usize>, u64)> + 
         }
         Some((end - chunk.len() + start..end, count.parse().ok()?))
     })
+}
+
+pub(super) fn next_id(used: impl Iterator<Item = u64> + Clone, incoming: u64) -> u64 {
+    let largest = used.clone().max().unwrap_or(0).max(incoming);
+    if let Some(id) = largest.checked_add(1) {
+        return id;
+    }
+    // A literal marker can contain u64::MAX. Only the editor and retained parts reserve IDs.
+    let taken: std::collections::BTreeSet<_> = used.collect();
+    let mut id = 1;
+    while taken.contains(&id) {
+        id += 1;
+    }
+    id
 }
 
 pub(super) fn active_tokens(edit: &TextEdit) -> impl Iterator<Item = (Range<usize>, u64)> + '_ {
@@ -75,64 +96,21 @@ fn compact(s: &mut State, text: &str) -> Compact {
     let Some(text) = normalize(text) else {
         return Compact::TooLarge;
     };
-    let largest = tokens(&s.draft.text)
-        .chain(tokens(&text))
-        .map(|(_, id)| id)
-        .chain(
-            s.composer
-                .draft
-                .attachments
-                .iter()
-                .filter_map(|part| match part {
-                    Attachment::Pasted { id, .. } => Some(*id),
-                    _ => None,
-                }),
-        )
-        .max()
-        .unwrap_or(0);
-    let id = if let Some(id) = largest.checked_add(1) {
-        id
-    } else {
-        // A literal marker can contain u64::MAX. Allocate a gap without reviving an
-        // existing reference; tokens inside the attachment are never expanded.
-        let taken: std::collections::BTreeSet<_> = tokens(&s.draft.text)
-            .map(|(_, id)| id)
-            .chain(
-                s.composer
-                    .draft
-                    .attachments
-                    .iter()
-                    .filter_map(|part| match part {
-                        Attachment::Pasted { id, .. } => Some(*id),
-                        _ => None,
-                    }),
-            )
-            .collect();
-        let Some(id) = (1..=taken.len() as u64 + 1).find(|id| !taken.contains(id)) else {
-            return Compact::Full;
-        };
-        id
-    };
+    let used = tokens(&s.draft.text).map(|(_, id)| id).chain(
+        s.composer
+            .draft
+            .attachments
+            .iter()
+            .filter_map(|part| match part {
+                Attachment::Pasted { id, .. } => Some(*id),
+                _ => None,
+            }),
+    );
+    let incoming = tokens(&text).map(|(_, id)| id).max().unwrap_or(0);
+    let id = next_id(used, incoming);
     let part = Attachment::Pasted { id, text };
     let prior = s.draft.clone();
-    s.draft.undo_group(|edit| {
-        let (start, _) = edit.range();
-        edit.paste(&format!("[pasted #{id}]"));
-        let (end, _) = edit.range();
-        let inherited: Vec<_> = edit
-            .marks()
-            .iter()
-            .filter(|mark| mark.start < end && start < mark.end)
-            .map(|mark| mark.mark.clone())
-            .collect();
-        if !inherited.is_empty() {
-            edit.set_selection(start, end);
-            for mark in inherited {
-                edit.remove_mark(&mark);
-            }
-            edit.set_caret(end);
-        }
-    });
+    insert_marker(&mut s.draft, &format!("[pasted #{id}]"));
     if !s.composer.draft.attach_for(&s.draft, part) {
         s.draft = prior;
         return Compact::Full;
@@ -148,6 +126,27 @@ fn compact(s: &mut State, text: &str) -> Compact {
         return Compact::TooLarge;
     }
     Compact::Attached
+}
+
+pub(super) fn insert_marker(edit: &mut TextEdit, marker: &str) {
+    edit.undo_group(|edit| {
+        let (start, _) = edit.range();
+        edit.paste(marker);
+        let (end, _) = edit.range();
+        let inherited: Vec<_> = edit
+            .marks()
+            .iter()
+            .filter(|mark| mark.start < end && start < mark.end)
+            .map(|mark| mark.mark.clone())
+            .collect();
+        if !inherited.is_empty() {
+            edit.set_selection(start, end);
+            for mark in inherited {
+                edit.remove_mark(&mark);
+            }
+            edit.set_caret(end);
+        }
+    });
 }
 
 /// Replaces the chip's `[pasted #id]` marker with its text, kept literal like an inline paste.
@@ -475,11 +474,11 @@ mod tests {
             bytes: Arc::from([1, 2, 3, 4]),
             token: None,
         }));
-        let id = "msg_00000000000000000000000000000000";
+        let id = codenomad_client::prompt::message_id().unwrap();
         let (empty, _) = s
             .composer
             .draft
-            .prepare(&s.draft, id, Delivery::Steer)
+            .prepare(&s.draft, &id, Delivery::Steer)
             .unwrap();
         let overhead = serde_json::to_vec(&empty).unwrap().len();
         let mut input = "x".repeat(MAX_BYTES - overhead - 2);
@@ -489,14 +488,14 @@ mod tests {
         let (Prompt { text, .. }, _) = s
             .composer
             .draft
-            .prepare(&s.draft, id, Delivery::Steer)
+            .prepare(&s.draft, &id, Delivery::Steer)
             .unwrap();
         assert_eq!(text.len(), MAX_BYTES - overhead - 1);
         assert!(text.ends_with('\n'));
         assert!(
             s.composer
                 .draft
-                .prepare(&s.draft, id, Delivery::Queue)
+                .prepare(&s.draft, &id, Delivery::Queue)
                 .is_none()
         );
         assert!(paste(&mut s, &"y".repeat(1024), &mut tx));
@@ -705,5 +704,24 @@ mod tests {
         );
         draft.remove(&mut edit, 1);
         assert!(!draft.can_send(&rune::TextEdit::new("")));
+    }
+
+    #[test]
+    fn draft_review_paste_at_real_message_id_wire_limit_is_accepted() {
+        use codenomad_client::prompt::{Delivery, message_id};
+        let mut s = crate::init();
+        let id = message_id().unwrap();
+        let draft = &s.composer.draft;
+        let (empty, _) = draft.prepare(&s.draft, &id, Delivery::Steer).unwrap();
+        let overhead = serde_json::to_vec(&empty).unwrap().len();
+        let text = "x".repeat(MAX_BYTES - overhead);
+        assert!(paste(&mut s, &text, &mut Tx::default()));
+        assert_eq!(s.draft.text, "[pasted #1]");
+        let (prompt, _) = s
+            .composer
+            .draft
+            .prepare(&s.draft, &id, Delivery::Steer)
+            .unwrap();
+        assert_eq!(prompt.text.len(), text.len());
     }
 }

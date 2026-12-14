@@ -136,10 +136,23 @@ fn overrides_and_unpackaged_runs_do_not_change_the_remembered_choice() {
     );
 }
 
+const WORKSPACE: &str = r#"{"version":1,"snapshot":{"session":{"tabs":[{"kind":"workspace"}]}}}"#;
+
+fn write_state(path: &Path, content: &str, seconds: u64) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+    File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_times(
+            FileTimes::new().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
+        )
+        .unwrap();
+}
+
 #[test]
 fn fallback_chooses_only_restorable_state_and_keeps_future_version_untouched() {
-    const WORKSPACE: &str =
-        r#"{"version":1,"snapshot":{"session":{"tabs":[{"kind":"workspace"}]}}}"#;
     const SIDECAR: &str = r#"{"version":1,"snapshot":{"session":{"tabs":[{"kind":"sidecar"}]}}}"#;
     let root = TestRoot::new();
     let selection = root.selection();
@@ -148,17 +161,7 @@ fn fallback_chooses_only_restorable_state_and_keeps_future_version_untouched() {
             .named_folder(key)
             .unwrap()
             .join("client-state/client-state.json");
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, content).unwrap();
-        File::options()
-            .write(true)
-            .open(&file)
-            .unwrap()
-            .set_times(
-                FileTimes::new()
-                    .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
-            )
-            .unwrap();
+        write_state(&file, content, seconds);
     };
     state("dev", WORKSPACE, 20);
     state("dev-v2", SIDECAR, 30);
@@ -228,4 +231,163 @@ fn changing_next_launch_creates_the_named_folder_and_respects_the_shared_lock() 
     fs::remove_dir(selection.named_folder("team").unwrap()).unwrap();
     selection.forget_scope("team", &selection.scope_dir("team").unwrap());
     assert!(read_choices(&selection.directory()).unwrap().is_empty());
+}
+
+#[test]
+fn diagnosis_boot_choice_requires_a_usable_folder() {
+    let root = TestRoot::new();
+    let selection = root.selection();
+    selection.choose("first").unwrap();
+    assert_eq!(selection.remembered().as_deref(), Some("first"));
+    let path = selection.named_folder("second").unwrap();
+    fs::write(&path, b"preserve").unwrap();
+    assert!(selection.choose("second").is_err());
+    assert_eq!(selection.remembered().as_deref(), Some("first"));
+    assert_eq!(selection.resolve(None, None, true).unwrap().0, "first");
+    assert_eq!(fs::read(path).unwrap(), b"preserve");
+}
+
+#[test]
+fn diagnosis_boot_resolve_remembers_a_temporarily_unusable_profile() {
+    let root = TestRoot::new();
+    let selection = root.selection();
+    selection.choose("team").unwrap();
+    let folder = selection.named_folder("team").unwrap();
+    let choices = selection.directory().join(CHOICES);
+    let before = fs::read(&choices).unwrap();
+    for path in [folder.as_path(), folder.parent().unwrap()] {
+        let aside = root.0.join("aside");
+        fs::rename(path, &aside).unwrap();
+        fs::write(path, b"unavailable").unwrap();
+        assert_eq!(selection.resolve(None, None, true).unwrap().0, "stable");
+        assert_eq!(fs::read(&choices).unwrap(), before);
+        selection.forget_scope("team", &selection.scope_dir("team").unwrap());
+        assert_eq!(fs::read(&choices).unwrap(), before);
+        fs::remove_file(path).unwrap();
+        fs::rename(&aside, path).unwrap();
+        assert_eq!(selection.resolve(None, None, true).unwrap().0, "team");
+    }
+    fs::remove_dir(&folder).unwrap();
+    assert_eq!(selection.resolve(None, None, true).unwrap().0, "stable");
+    assert_eq!(selection.remembered().as_deref(), Some("stable"));
+}
+
+#[test]
+fn diagnosis_boot_automatic_choice_preserves_future_file() {
+    let root = TestRoot::new();
+    let selection = root.selection();
+    let dir = selection.directory();
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(CHOICES);
+    for len in [MAX_BYTES, MAX_BYTES + 1] {
+        let mut bytes = br#"{"version":2,"choices":{}}"#.to_vec();
+        bytes.resize(len as usize, b' ');
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(selection.resolve(None, None, true).unwrap().0, "stable");
+        assert!(selection.choose("team").is_err());
+        assert!(
+            fs::read(&path).unwrap() == bytes,
+            "choices v2 ({len} bytes)"
+        );
+    }
+}
+
+#[test]
+fn diagnosis_boot_detection_honors_shared_disable() {
+    let root = TestRoot::new();
+    let selection = root.selection();
+    let dev = selection
+        .named_folder("dev")
+        .unwrap()
+        .join("client-state/client-state.json");
+    const DISABLED: &str = r#"{"version":1,"restoreEnabled":false}"#;
+    let [current, shared, electron, tauri] = &selection.default_state_files;
+    write_state(&dev, WORKSPACE, 10);
+    let detect = || super::super::transition::detect(&selection);
+    assert_eq!(detect(), "dev");
+    write_state(electron, WORKSPACE, 20);
+    assert_eq!(detect(), "stable");
+    write_state(tauri, DISABLED, 5);
+    assert_eq!(detect(), "dev");
+    fs::remove_file(tauri).unwrap();
+    write_state(shared, WORKSPACE, 5);
+    assert_eq!(detect(), "dev");
+    write_state(shared, DISABLED, 30);
+    write_state(current, WORKSPACE, 15);
+    assert_eq!(detect(), "stable");
+    fs::remove_file(current).unwrap();
+    assert_eq!(selection.resolve(None, None, true).unwrap().0, "dev");
+    assert_eq!(selection.remembered().as_deref(), Some("dev"));
+}
+
+#[cfg(not(mobile))]
+#[test]
+fn diagnosis_boot_resolve_delete_excludes_first_window_before_registry_creation() {
+    use super::super::{DeleteOutcome, Roots, delete_in_roots, presence};
+    use crate::platform::storage::windows::{Start, Window};
+    let root = TestRoot::new();
+    let selection = root.selection();
+    let roots = Roots {
+        electron_base: selection.electron_base.clone(),
+        webview_root: root.0.join("local/webview"),
+        tauri_data_parent: root.0.join("tauri-data"),
+    };
+    selection.choose("team").unwrap();
+    let name = selection.scope_dir("team").unwrap();
+    let dir = roots.rune_state_root().join(&name);
+    fs::create_dir_all(roots.rune_state_root()).unwrap();
+    let delete = || delete_in_roots(&roots, None, &format!("scope:{name}"));
+    // Pause deletion after its idle check, before removing the only shared scope.
+    let guard = presence::idle_windows(&dir, true).unwrap();
+    assert!(
+        Window::open(dir.clone(), Start::Ordinary)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!dir.exists());
+    assert_eq!(delete(), DeleteOutcome::InUse);
+    assert!(selection.named_folder("team").unwrap().is_dir());
+    drop(guard);
+    let window = Window::open(dir.clone(), Start::Ordinary).unwrap().unwrap();
+    assert_eq!(delete(), DeleteOutcome::InUse);
+    drop(window);
+    assert_eq!(delete(), DeleteOutcome::Deleted);
+}
+
+#[cfg(not(mobile))]
+#[test]
+fn diagnosis_boot_profile_open_before_presence_blocks_delete() {
+    use super::super::{
+        DeleteOutcome, ProfileStatus, Roots, delete_in_roots, presence, rune_scope_status,
+    };
+    use crate::platform::storage::windows::{Start, Window};
+    let root = TestRoot::new();
+    let selection = root.selection();
+    let roots = Roots {
+        electron_base: selection.electron_base.clone(),
+        webview_root: root.0.join("local/webview"),
+        tauri_data_parent: root.0.join("tauri-data"),
+    };
+    selection.choose("team").unwrap();
+    let name = selection.scope_dir("team").unwrap();
+    let dir = roots.rune_state_root().join(&name);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("workspace-file-drafts.json");
+    let draft = br#"[["srv","project","/project","a.txt",null,"saved draft",null]]"#;
+    fs::write(&path, draft).unwrap();
+    let hold =
+        crate::host::hold_attached(&presence::lock_path(&roots.rune_state_root(), &name)).unwrap();
+    let delete = || delete_in_roots(&roots, None, &format!("scope:{name}"));
+    assert_eq!(delete(), DeleteOutcome::InUse);
+    assert!(path.exists());
+    drop(hold);
+    let window = Window::open(dir.clone(), Start::Ordinary).unwrap().unwrap();
+    assert_eq!(rune_scope_status(&roots, &name), ProfileStatus::InUse);
+    assert_eq!(delete(), DeleteOutcome::InUse);
+    assert_eq!(fs::read(&path).unwrap(), draft);
+    assert!(selection.named_folder("team").unwrap().is_dir());
+    drop(window);
+    assert_eq!(rune_scope_status(&roots, &name), ProfileStatus::Available);
+    assert_eq!(delete(), DeleteOutcome::Deleted);
+    assert!(!dir.exists());
 }

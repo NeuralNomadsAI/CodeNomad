@@ -40,17 +40,22 @@ impl Reader {
     }
 
     pub(in crate::chat) fn resume(&mut self, current: Bookmark) {
-        let target = match &current {
+        let target = Self::target(&current);
+        self.resume_at(current, target);
+    }
+
+    fn target(current: &Bookmark) -> Target {
+        match current {
             Bookmark::Latest => Target::Latest,
             Bookmark::Message { id, .. } => Target::Around(id.clone()),
-        };
-        self.resume_at(current, target);
+        }
     }
 
     pub(super) fn resume_at(&mut self, current: Bookmark, target: Target) {
         self.hidden = false;
         self.parked = false;
         self.resume_pending = true;
+        self.filter_target = None;
         self.resume_oldest = matches!(target, Target::Oldest);
         self.resume_latest = matches!(target, Target::JumpLatest);
         self.awaiting_anchor = matches!(target, Target::AwaitAnchor);
@@ -108,10 +113,48 @@ impl Reader {
         }
     }
 
-    pub(super) fn resume_watching(&mut self, current: Bookmark, reading: &Reading) {
+    pub(in crate::chat) fn resume_watching(&mut self, current: Bookmark, reading: &Reading) {
         let manual_seq = reading.manual_scroll_seq();
         self.resume(current);
         self.resume_manual_seq = Some(manual_seq);
+    }
+
+    pub(crate) fn reuse_search_resume(s: &mut State, message: &str) -> bool {
+        let Some(reader) = s.reader.as_ref().filter(|r| r.is_resuming()) else {
+            return false;
+        };
+        if reader.parked
+            || reader.awaiting_anchor
+            || reader.resuming_oldest()
+            || reader.resuming_latest()
+            || (reader.filter_target.is_none()
+                && !matches!(&reader.bookmark, Bookmark::Message { id, .. } if id == message))
+            || reader.requested_filter != crate::settings::window_filter_header(s)
+        {
+            return false;
+        }
+        // A filtered window may cover the new hit. Decide from its rows at admission.
+        if let Some(reader) = &mut s.reader {
+            reader.bookmark = Bookmark::Message {
+                id: message.into(),
+                offset: 0.0,
+            };
+            reader.resume_manual_seq = Some(s.transcript_display.reading().manual_scroll_seq());
+        }
+        true
+    }
+
+    pub(crate) fn keep_search_position(s: &mut State) {
+        let reading = s.transcript_display.reading();
+        let top = s.tool_diff_preferences.history_bounds.get()[1];
+        if let Some(reader) = &mut s.reader
+            && reader.is_resuming()
+            && !reader.user_scrolled_while_resuming(reading)
+            && let Bookmark::Message { id, offset } = &mut reader.bookmark
+            && let Some(y) = reading.live_row_offset(id, top)
+        {
+            *offset = y;
+        }
     }
 
     pub(super) fn user_scrolled_while_resuming(&self, reading: &Reading) -> bool {
@@ -137,6 +180,7 @@ impl Reader {
         self.parked = false;
         self.pending_scroll |= self.resume_pending;
         self.resume_pending = false;
+        self.filter_target = None;
         self.offline_send = false;
         self.reconnect_sync_pending = false;
     }
@@ -271,33 +315,51 @@ pub(crate) fn refresh_for_filter_change(s: &mut State) {
     }
     if s.screen.is_launcher()
         || s.transcript_display.messages.backend().is_none()
-        || !matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
+        || !matches!(
+            s.phase,
+            crate::Phase::Loading
+                | crate::Phase::Reconnecting
+                | crate::Phase::Ready
+                | crate::Phase::Streaming
+        )
     {
         return;
     }
-    let history_bounds = s.tool_diff_preferences.history_bounds.get();
-    let Some(reader) = &mut s.reader else {
+    refresh_window_for(s, true);
+}
+
+pub(in crate::chat) fn refresh_window(s: &mut State) {
+    refresh_window_for(s, false);
+}
+
+fn refresh_window_for(s: &mut State, filter_changed: bool) {
+    let Some(reader) = s.reader.as_mut().filter(|reader| !reader.hidden) else {
         return;
     };
-    if reader.hidden {
-        return;
-    }
-    let visible = reader.has_visible_window();
-    let bookmark = if visible {
-        reader.bookmark_at(s.transcript_display.reading(), history_bounds)
-    } else {
-        reader.bookmark.clone()
-    };
-    cancel_page(s);
-    s.history_error = false;
-    if let Some(reader) = &mut s.reader {
-        if visible {
-            reader.resume_watching(bookmark, s.transcript_display.reading());
+    if reader.has_visible_window() {
+        let display = &mut s.transcript_display;
+        let bounds = s.tool_diff_preferences.history_bounds.get();
+        let target = if filter_changed
+            && let Some(hit) = &display.search_highlight
+            && display.timeline.resume_centering(hit.id)
+        {
+            Bookmark::Message {
+                id: hit.message.clone(),
+                offset: 0.0,
+            }
         } else {
-            reader.resume(bookmark);
-        }
-        s.paging = false;
+            reader.bookmark_at(display.reading(), bounds)
+        };
+        reader.resume_watching(target, display.reading());
+    } else {
+        reader.restart_resume();
     }
+    if filter_changed && reader.installed {
+        reader.filter_target = Some(Reader::target(&reader.bookmark));
+    }
+    cancel_page(s);
+    s.paging = false;
+    s.history_error = false;
 }
 
 pub(crate) fn suspend(s: &mut State) {

@@ -9,6 +9,7 @@ import {bundleAssetPaths} from '../../../scripts/rune/web-workspace-policy.mjs'
 
 const bundle = path.resolve(process.argv[2] ?? 'target/rune-web-settings-providers')
 const loseHeaders = process.argv.includes('--lost-headers')
+const mismatchedReceipt = process.argv.includes('--mismatched-receipt')
 const opencodeMode = process.argv.find(arg => arg === '--local-opencode' || arg === '--remote-opencode')
 const remoteAccess = process.argv.includes('--remote-access')
 const remoteReceipts = process.argv.includes('--remote-receipts')
@@ -25,8 +26,12 @@ const local = opencodeMode === '--local-opencode' || remoteAccess
 const files = await bundleAssetPaths(bundle)
 const directory = '/fixture/project'
 const project = {id:'catalogue',path:directory,location:{directory}}
-const recentProject = `project · ${directory}`
-let recentFolders = [{path:directory,lastAccessed:Date.now()}]
+const serverId = 'fixture-settings'
+const recentProject = local ? `project · ${directory}` : `project · Remote computer · ${directory}`
+const key = createHash('sha256').update(JSON.stringify(['',serverId,directory,false])).digest('hex')
+const recent = {key,profile:'',server:serverId,path:directory,sidecar:false,time:Date.now()}
+let recentFolders = local ? [{path:directory,lastAccessed:recent.time}] : []
+const deviceTabs = {mobile:{os:'web',rows:{[key]:recent}}}
 const base = '/workspaces/catalogue/instance/api/'
 const streams = new Map()
 const unexpected = []
@@ -99,8 +104,8 @@ const server = createServer(async (req,res) => {
   const json = value => res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(value))
   try {
     if (p === '/api/meta') {
-      const meta = {apiContract:1,serverId:'fixture-settings',
-        capabilities:['integrations','settings-atomic-patches',...(configFiles?['config-files']:[]),...(stats?['service-usage']:[])],localRequest:local,
+      const meta = {apiContract:1,serverId,
+        capabilities:['integrations','settings-atomic-patches','device-tabs',...(configFiles?['config-files']:[]),...(stats?['service-usage']:[])],localRequest:local,
         ...(websearchKey && {serversUsable:true,secretEntryAllowed})}
       if (!about) return json(meta)
       infoReads++
@@ -110,8 +115,8 @@ const server = createServer(async (req,res) => {
         addresses:[{ip:'192.0.2.10',family:'ipv4',scope:'internal',remoteUrl:'https://192.0.2.10:3457'},
           {ip:'192.0.2.11',family:'ipv4',scope:'internal',remoteUrl:'https://192.0.2.11:3457'}],
         update:updateFeed!=='preview'?null:invalidOffer?
-          {version:'9.2.0-dev',tag:'v9.2.0-dev',channel:'preview',url:'https://example.test/release'}:
-          {version:'9.1.0-dev',tag:'v9.1.0-dev',channel:'preview',url:releasePage}})
+          {version:'9.2.0-dev',tag:'v9.2.0-dev',channel:'preview',rune:true,url:'https://example.test/release'}:
+          {version:'9.1.0-dev',tag:'v9.1.0-dev',channel:'preview',rune:true,url:releasePage}})
     }
     if (p.startsWith(configPath)) {
       assert(configFiles)
@@ -389,6 +394,7 @@ const server = createServer(async (req,res) => {
         const patch = JSON.parse(body)
         stateWrites.push(patch)
         if (patch.recentFolders) recentFolders = patch.recentFolders
+        if (patch.deviceTabs?.mobile?.rows) Object.assign(deviceTabs.mobile.rows,patch.deviceTabs.mobile.rows)
         if (patch.appearancePreferences) {
           appearancePreferences = {
             ...appearancePreferences,
@@ -396,7 +402,7 @@ const server = createServer(async (req,res) => {
           }
         }
       }
-      return json({appearancePreferences,recentFolders})
+      return json({appearancePreferences,recentFolders,...(!local && {deviceTabs})})
     }
     if (p === '/api/memory/settings') {
       memoryRequests.push(req.method)
@@ -492,6 +498,7 @@ const server = createServer(async (req,res) => {
       assert(!prompt.text.includes(personal.text))
       cleanupPrompts++
       promptIds.add(prompt.id)
+      if (mismatchedReceipt) return json({data:{id:'msg_wrong_receipt',sessionID:cleanupSession}})
       if (loseHeaders && cleanupPrompts === 1) return res.destroy()
       // Deliver the response headers, then cut the receipt body. With no headers Chromium
       // can replay the HTTP request itself; this case checks the app's own recovery path.
@@ -501,6 +508,13 @@ const server = createServer(async (req,res) => {
     }
     if (cleanupSession && p === `${base}session/${cleanupSession}`) return json({data:{id:cleanupSession,title:'Tidy up',location:{directory},time:{}}})
     if (p === `${base}session`) return json({data:[],cursor:{}})
+    if (req.method === 'GET') {
+      if (p === `${base}session/active`) return json({paginated:true,data:{}})
+      if (p === `${base}form` || (cleanupSession && [
+        `${base}session/${cleanupSession}/permission`, `${base}session/${cleanupSession}/form`,
+      ].includes(p))) return json({location:{directory},data:[]})
+      if (p === '/api/speech/capabilities') return json({available:false,configured:false})
+    }
     if (websearchKey && p === `/api/workspaces/${project.id}/websearch-settings`) {
       return json({location:{directory},effective:null,scopes:[
         {scope:'global',path:'/fixture/global.jsonc',selection:null},
@@ -562,13 +576,14 @@ try {
     await page.route('https://raw.githubusercontent.com/**',route=>route.abort())
     await page.addInitScript(() => {
       Object.defineProperty(navigator,'userAgentData',{value:{
-        platform:'Windows',mobile:false,
+        brands:navigator.userAgentData?.brands ?? [],platform:'Windows',mobile:false,
         getHighEntropyValues:async()=>({platformVersion:'15.0.0',architecture:'x86',bitness:'64'}),
       }})
       window.openedInfoLinks = []
       window.open = url => { window.openedInfoLinks.push(String(url)); return null }
       window.diagnosticClipboard = null
       window.rejectDiagnosticClipboard = true
+      document.execCommand = () => false // Refuse the legacy copy fallback too.
       Clipboard.prototype.writeText = function(text) {
         if (window.rejectDiagnosticClipboard) return Promise.reject(new DOMException('Fixture refusal','NotAllowedError'))
         window.diagnosticClipboard = text
@@ -598,6 +613,11 @@ try {
   const afterPaint = () => page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))))
   const radio = name => page.getByRole('radio',{name,exact:true})
+  const pick = async (label,name) => {
+    await page.getByRole('combobox',{name:label,exact:true}).press('Enter')
+    await page.getByRole('option',{name,exact:true}).press('Enter')
+  }
+  const section = name => pick('Settings sections',name)
   const visible = name => page.getByText(name,{exact:true}).waitFor({state:'attached',timeout:15000})
   const mirrorTextbox = label => page.locator(`[data-rune-a11y] [role="textbox"][aria-label="${label}"]`)
   const fillField = async (label, value) => {
@@ -623,7 +643,8 @@ try {
   releaseState()
   await click(recentProject)
   await visible('Start a conversation')
-  if (websearchKey) await checkWebsearchKey()
+  if (process.argv.includes('--visibility')) await checkVisibilityClose()
+  else if (websearchKey) await checkWebsearchKey()
   else if (configFiles) await checkConfigFiles()
   else if (about) await checkInfo()
   else if (shortcuts) await checkShortcuts()
@@ -633,11 +654,39 @@ try {
   else if (opencodeMode) await checkOpenCode()
   else await checkProviders()
 
+  async function checkVisibilityClose() {
+    const config = '/api/storage/config/ui'
+    const release = Promise.withResolvers()
+    await page.route(url => url.pathname === config, async route => {
+      if (route.request().method() !== 'PATCH') return route.continue()
+      const patch = route.request().postDataJSON()
+      writes.push(patch.settings.modelVisibility.example.hiddenModelIds)
+      if (writes.length === 1) return route.fulfill({status:403,json:{error:'refused'}})
+      await release.promise
+      await route.fulfill({json:patch})
+    })
+    await click('Settings')
+    await page.getByRole('combobox',{name:'Settings sections'}).press('Enter')
+    await page.getByRole('option',{name:'Providers',exact:true}).press('Enter')
+    await click('Manage models')
+    const enabled = page.locator(':not([disabled],[aria-disabled="true"])')
+    const button = name => page.getByRole('button',{name,exact:true}).and(enabled)
+    await button('Hide all').press('Enter')
+    await page.getByText('Failed to save model visibility.',{exact:true}).first().waitFor({state:'attached'})
+    // Close after dispatch, before the server confirms the opposite choice.
+    const sent = page.waitForRequest(req => new URL(req.url()).pathname === config && req.method() === 'PATCH')
+    await button('Show all').press('Enter')
+    await sent
+    await click('Close settings')
+    await button('Cancel').waitFor({state:'attached'})
+    release.resolve()
+    const settings = page.getByRole('dialog',{name:'Settings',exact:true}).first()
+    await Promise.race([settings.waitFor({state:'detached'}),button('Retry').waitFor({state:'attached'})])
+    assert.deepEqual(writes,[['model'],[]])
+    assert.equal(await settings.count(),0,'Show all succeeded; closing must not offer to retry Hide all')
+  }
+
   async function checkWebsearchKey() {
-    const select = async name => {
-      await page.getByRole('combobox',{name:'Settings sections',exact:true}).press('Enter')
-      await page.getByRole('option',{name,exact:true}).press('Enter')
-    }
     const search = page.getByRole('button',{name:'Web search',exact:true})
     const connect = page.getByRole('button',{name:'Connect',exact:true})
     const enabled = page.locator(':not([disabled],[aria-disabled="true"])')
@@ -656,11 +705,11 @@ try {
       await connect.last().and(enabled).waitFor({state:'attached'})
     }
     await click('Settings')
-    await select('Providers')
+    await section('Providers')
     // Close Models so the Web search action is the only Connect button.
     await click('Models')
     await search.press('Enter')
-    await page.getByRole('button',{name:/Web search provider: Tavily/}).waitFor({state:'attached'})
+    await page.getByRole('combobox',{name:'Web search provider',exact:true}).filter({hasText:'Tavily'}).waitFor({state:'attached'})
     if (!secretEntryAllowed) {
       assert.equal(await connect.getAttribute('aria-disabled'),'true')
       assert.equal(await mirrorTextbox('API key').count(),0)
@@ -678,8 +727,8 @@ try {
     await click('Close')
     await open()
     await typeKey('discard-on-section-change')
-    await select('Advanced')
-    await select('Providers')
+    await section('Advanced')
+    await section('Providers')
     await open()
     await typeKey('discard-when-provider-disappears')
     searchOffered = false
@@ -704,10 +753,6 @@ try {
   }
 
   async function checkConfigFiles() {
-    const section = async name => {
-      await page.getByRole('combobox',{name:'Settings sections',exact:true}).press('Enter')
-      await page.getByRole('option',{name,exact:true}).press('Enter')
-    }
     const chooseOtherFile = async () => {
       await page.getByRole('combobox',{name:'File',exact:true}).press('Enter')
       await page.getByRole('option',{name:'OpenCode Global Config — ~/.config/opencode/opencode.json',exact:true}).press('Enter')
@@ -767,7 +812,7 @@ try {
     assert.equal(await info.getAttribute('aria-description'),'Stop following automatically when a streaming reply grows beyond the viewport.')
     await info.press('Enter')
     assert.deepEqual(writes,[{settings:{hideDiffWhitespaceChanges:false}}])
-    await page.getByRole('button',{name:'Environment Variables',exact:true}).press('Enter')
+    await page.getByRole('button',{name:'Environment Variables (0 variables)',exact:true}).press('Enter')
     await page.getByRole('button',{name:'Show value',exact:true}).press('Enter')
     await fillField('Variable name','CN_FIXTURE')
     // Move directly from the name to the value on Rune's input bridge.
@@ -792,41 +837,43 @@ try {
 
   async function checkInfo() {
     await click('Settings')
-    await radio('Info').press('Enter')
+    await section('Info')
     await visible('9.0.1')
     await visible('9.0.2')
-    await visible('WebAssembly')
+    await visible('Web browser')
     await visible('Firewall, router or certificate settings may prevent connections.')
     assert.equal(await page.getByText('https://192.0.2.10:3457',{exact:true}).count(),2)
     assert.equal(await page.getByText('https://192.0.2.11:3457',{exact:true}).count(),0)
     await visible('Specific network interface')
     const downloadRelease = page.getByRole('button',{name:'Download update',exact:true})
     assert.equal(await downloadRelease.count(),0)
-    await page.getByRole('group',{name:'Update feed',exact:true}).waitFor({state:'attached'})
+    const feed = page.getByRole('combobox',{name:'Update feed',exact:true})
+    await feed.filter({hasText:/^Stable releases$/}).waitFor({state:'attached'})
     const before = infoReads
-    const preview = radio('Previews and stable releases')
-    await preview.press('Enter')
-    await page.getByRole('radio',{name:'Previews and stable releases',exact:true,checked:true}).waitFor({state:'attached'})
+    const preview = feed.filter({hasText:/^Previews and stable releases$/})
+    await pick('Update feed','Previews and stable releases')
+    await preview.waitFor({state:'attached'})
+    await visible('9.1.0-dev')
     assert.deepEqual(feedWrites,[{updateFeed:'preview'}])
     assert.equal(infoReads,before+1)
-    await visible('9.1.0-dev')
     await downloadRelease.press('Enter')
     await page.waitForFunction(url=>window.openedInfoLinks.includes(url),releasePage)
     failFeed = true
     const reread = page.waitForResponse(response=>new URL(response.url()).pathname==='/api/meta')
-    await radio('Stable releases').press('Enter')
+    await pick('Update feed','Stable releases')
     await reread
-    await page.locator('[aria-live="assertive"]').filter({hasText:'Could not save the update feed.'}).waitFor({state:'attached'})
+    const alert = page.locator('[aria-atomic="true"][aria-live="assertive"]')
+    await alert.filter({hasText:'Could not save the update feed.'}).waitFor({state:'attached'})
     assert.deepEqual(feedWrites,[{updateFeed:'preview'},{updateFeed:'stable'}])
     assert.equal(infoReads,before+2)
-    await page.getByRole('radio',{name:'Previews and stable releases',exact:true,checked:true}).waitFor({state:'attached'})
+    await preview.waitFor({state:'attached'})
     const copy = page.getByRole('button',{name:'Copy to clipboard',exact:true})
     await copy.press('Enter')
-    await page.locator('[aria-live="assertive"]').filter({hasText:'Could not copy diagnostics.'}).waitFor({state:'attached'})
+    await alert.filter({hasText:'Could not copy diagnostics.'}).waitFor({state:'attached'})
     assert.equal(await page.evaluate(()=>window.diagnosticClipboard),null)
     await page.evaluate(()=>{window.rejectDiagnosticClipboard=false})
     await copy.press('Enter')
-    await page.locator('[aria-live="polite"]').filter({hasText:'Diagnostics copied.'}).waitFor({state:'attached'})
+    await page.locator('[aria-atomic="true"][aria-live="polite"]').filter({hasText:'Diagnostics copied.'}).waitFor({state:'attached'})
     const report = await page.evaluate(()=>window.diagnosticClipboard)
     assert(report.includes(directory) && report.includes('2.3.2') && report.includes('2.3.1'))
     assert(!report.includes('192.0.2.11'))
@@ -868,50 +915,58 @@ try {
       }).observe(document.body,{childList:true,subtree:true})
     })
     await click('Settings')
-    await radio('Keyboard shortcuts').press('Enter')
+    await section('Keyboard shortcuts')
     const save = page.getByRole('group',{name:'Save file',exact:true})
     const edit = save.getByRole('button',{name:'Edit',exact:true})
     await edit.waitFor({state:'attached'})
     assert.match(await save.getAttribute('aria-description'),/is also assigned to: New tab/)
-    const inactive = page.getByRole('group',{name:'Open command palette',exact:true})
+    const inactive = page.getByRole('group',{name:'Browse for a folder',exact:true})
     assert.equal(await inactive.getAttribute('aria-description'),'This action has no configurable shortcut in Rune yet.')
     assert.equal(await inactive.getByRole('button',{name:'Edit',exact:true}).count(),0)
-    const filter = page.locator('textarea:focus').and(page.getByRole('textbox',{name:'Filter shortcuts',exact:true}))
+    const search = page.getByRole('searchbox',{name:'Filter shortcuts',exact:true})
+    const filter = page.locator('input:focus').and(search)
     const filterFocused = () => page.evaluate(() =>
       document.activeElement?.getAttribute('aria-label')==='Filter shortcuts')
-    const capture = page.getByRole('button',{name:'Press a key combination',exact:true})
+    const capture = save.getByRole('button',{name:'Press a key combination',exact:true})
     await mirrorTextbox('Filter shortcuts').waitFor({state:'attached',timeout:15000})
     for (let i=0;i<24 && !await filterFocused();i++) await page.keyboard.press('Tab')
     assert(await filterFocused())
     await filter.waitFor({state:'attached',timeout:15000})
     await mirrorTextbox('Filter shortcuts').waitFor({state:'detached',timeout:15000})
-    assert.equal(await page.getByRole('textbox',{name:'Filter shortcuts',exact:true}).count(),1,'Focused Filter shortcuts must not duplicate its mirror')
+    assert.equal(await search.count(),1,'Focused Filter shortcuts must not duplicate its mirror')
     const caret = await filter.boundingBox()
     assert(caret)
-    await edit.press('Enter')
-    await capture.waitFor({state:'attached'})
-    await page.mouse.click(caret.x + 4, caret.y + caret.height / 2)
+    const focusFilter = () => page.mouse.click(caret.x + 4, caret.y + caret.height / 2)
+    const beginEdit = async key => {
+      const focused = () => page.evaluate(() => {
+        const id = document.activeElement?.getAttribute('aria-activedescendant')
+        return id && document.getElementById(id)?.getAttribute('aria-label') === 'Edit'
+      })
+      for (let i=0;i<12 && !await focused();i++) {
+        await page.keyboard.press('Tab')
+        await afterPaint()
+      }
+      assert(await focused(),'Tab must reach Edit for Save file')
+      await page.keyboard.press(key)
+      await capture.waitFor({state:'attached',timeout:5000})
+    }
+    await filter.fill('Save')
+    await inactive.waitFor({state:'detached'})
+    await beginEdit('Enter')
+    await focusFilter()
     await capture.waitFor({state:'detached'})
     assert.deepEqual(writes,[])
-    await edit.press('Enter')
-    await capture.waitFor({state:'attached'})
-    await page.mouse.click(caret.x + 4, caret.y + caret.height / 2)
-    await page.keyboard.insertText('Save file')
+    await beginEdit('Enter')
+    await focusFilter()
+    await filter.fill('Save file')
     await capture.waitFor({state:'detached'})
-    await inactive.waitFor({state:'detached'})
+    assert.equal(await filter.inputValue(),'Save file')
     assert.deepEqual(writes,[])
     const confirm = expect => page.waitForResponse(response=>response.request().method()==='PATCH'
       && expect(response.request().postDataJSON()?.settings?.hotkeyOverrides))
-    const editFocused = () => page.evaluate(() => {
-      const id = document.activeElement?.getAttribute('aria-activedescendant')
-      return id && document.getElementById(id)?.getAttribute('aria-label') === 'Edit'
-    })
-    for (let i=0;i<12 && !await editFocused();i++) await page.keyboard.press('Tab')
-    assert(await editFocused())
-    await page.keyboard.press('Space')
-    await capture.waitFor({state:'attached',timeout:5000})
-    await page.keyboard.press('F8')
-    await page.locator('[aria-live="assertive"]').filter({hasText:'The editor reserves this shortcut.'}).waitFor({state:'attached'})
+    await beginEdit('Space')
+    await page.keyboard.press('F6')
+    await page.locator('[aria-atomic="true"][aria-live="assertive"]').filter({hasText:'The editor reserves this shortcut.'}).waitFor({state:'attached'})
     assert.deepEqual(writes,[])
     await Promise.all([
       confirm(overrides=>overrides?.['file-save']?.[0]?.key==='f8'),
@@ -919,7 +974,7 @@ try {
     ])
     await save.getByText('Ctrl+F8',{exact:true}).waitFor({state:'attached'})
     // An unrelated failed write must neither announce a conflict nor suppress the next one.
-    await page.mouse.click(caret.x + 4, caret.y + caret.height / 2)
+    await focusFilter()
     await filter.waitFor({state:'attached',timeout:15000})
     await filter.press('Control+a')
     await filter.press('Backspace')
@@ -929,14 +984,18 @@ try {
     await clear.press('Enter')
     await failed.waitFor({state:'attached'})
     assert.deepEqual(await page.evaluate(()=>window.shortcutAnnouncements),[])
-    await edit.press('Enter')
-    await capture.waitFor({state:'attached'})
-    await page.getByRole('application',{name:'CodeNomad',exact:true}).focus()
+    await focusFilter()
+    await filter.fill('Save file')
+    await inactive.waitFor({state:'detached'})
+    await beginEdit('Enter')
     await Promise.all([
       confirm(overrides=>overrides?.['file-save']?.[0]?.key==='n'),
       page.keyboard.press('Control+n'),
     ])
-    await page.locator('[aria-live="polite"]').filter({hasText:'Ctrl+N is also assigned to: New tab'}).waitFor({state:'attached'})
+    await page.locator('[aria-atomic="true"][aria-live="polite"]').filter({hasText:'Ctrl+N is also assigned to: New tab'}).waitFor({state:'attached'})
+    await focusFilter()
+    await filter.fill('')
+    await failed.waitFor({state:'attached'})
     assert.equal(await failed.count(),1)
     const reset = confirm(overrides=>overrides===null)
     await page.getByRole('button',{name:'Reset all',exact:true}).press('Enter')
@@ -960,10 +1019,10 @@ try {
     assert.equal(aggregates.length,0)
     await Promise.all([
       page.waitForRequest(request=>new URL(request.url()).pathname===usageRoute),
-      radio('Stats').press('Enter'),
+      section('Stats'),
     ])
     await model('cached').waitFor({state:'attached'})
-    assert.deepEqual(aggregates,[{days:30,restore:true}])
+    assert.deepEqual(aggregates,[{days:7,restore:true}])
     await stale.waitFor({state:'attached'})
     assert(statsRead)
     statsRead()
@@ -1009,7 +1068,7 @@ try {
     await setVisibility('visible')
     await stale.waitFor({state:'detached'})
     assert.equal(aggregates.length,6)
-    await radio('General').press('Enter')
+    await section('General')
     hint('session.deleted')
     await page.waitForFunction(()=>!document.body.innerText.includes('Daily activity'))
     assert.equal(aggregates.length,6)
@@ -1056,8 +1115,7 @@ try {
     assert.equal(await favicon.getAttribute('href'),unreadIcon)
 
     await click('Settings')
-    await page.getByRole('combobox',{name:'Settings sections',exact:true}).press('Enter')
-    await page.getByRole('option',{name:'Notifications',exact:true}).press('Enter')
+    await section('Notifications')
     const switcher = page.getByRole('checkbox',{name:'Notify when the app is focused',exact:true})
     const table = page.getByRole('table',{name:'Where each notification appears',exact:true})
     await table.waitFor({state:'attached'})
@@ -1111,11 +1169,11 @@ try {
 
   async function checkRemoteAccess() {
     await click('Settings')
-    await radio('Remote Access').press('Enter')
+    await section('Remote Access')
     if (noDeviceRegistry) {
       await visible('Remote Control is off')
       assert.equal(await page.getByRole('heading',{name:'Paired devices',exact:true}).count(),0)
-      assert.equal(await page.getByRole('button',{name:'Create HTTPS pairing link',exact:true}).count(),0)
+      assert.equal(await page.getByRole('button',{name:/^Create HTTPS pairing link/}).count(),0)
       assert.deepEqual(remoteRequests,['GET status','GET devices'])
       console.log(JSON.stringify({fixture:'remote-access-without-device-registry',remoteRequests}))
       return
@@ -1124,14 +1182,19 @@ try {
     await visible(`HTTPS · ${directOrigin}`)
     const seen = page.getByText(/^Last seen /)
     await seen.waitFor({state:'attached'})
-    const revoke = page.getByRole('button',{name:/^Revoke · Fixture Tablet · HTTPS · https:\/\/fixture\.example:444 · Last seen /})
-    await revoke.waitFor({state:'attached'})
+    const revoke = detail => page.getByRole('button',{name:`Revoke · Fixture Tablet · HTTPS · ${directOrigin} · ${detail}`,exact:true})
+    const activeRevoke = revoke(await seen.textContent())
+    await activeRevoke.waitFor({state:'attached'})
     assert.deepEqual(remoteRequests,['GET status','GET devices'])
-    assert.equal(await page.getByRole('button',{name:'Start Remote Control',exact:true}).count(),0)
-    const pair = page.getByRole('button',{name:'Create HTTPS pairing link',exact:true})
+    assert.equal(await page.getByRole('button',{name:'Start Remote Control',exact:true}).count(),1)
+    const pair = page.getByRole('button',{name:`Create HTTPS pairing link · ${directOrigin}`,exact:true,disabled:false})
     if (remoteReceipts) {
-      await pair.press('Enter')
+      await Promise.all([
+        page.waitForResponse(response=>new URL(response.url()).pathname==='/api/remote-control/devices'),
+        pair.press('Enter'),
+      ])
       await visible('Connection failed')
+      await pair.waitFor({state:'attached'})
       assert.deepEqual(remoteRequests,['GET status','GET devices','POST pairings','GET status','GET devices'])
       assert.equal(await page.getByRole('button',{name:'Copy link',exact:true}).count(),0)
     }
@@ -1147,12 +1210,10 @@ try {
     await copy.press('Enter')
     await page.waitForFunction(expected=>window.pairingClipboard===expected,link)
     await visible('Copied')
-    await revoke.press('Enter')
+    await activeRevoke.press('Enter')
     if (remoteReceipts) {
       await visible('Revocation pending')
-      // The pinned mirror omits disabled state. Exercise activation and verify
-      // the complete request sequence below, including no second DELETE.
-      await revoke.press('Enter')
+      await revoke('Revocation pending').press('Enter')
       assert.equal(remoteRequests.filter(value=>value.startsWith('DELETE')).length,1)
       await page.getByRole('button',{name:'Refresh',exact:true}).press('Enter')
     }
@@ -1170,15 +1231,19 @@ try {
       page.waitForResponse(response=>new URL(response.url()).pathname==='/api/meta'),
       click('Settings'),
     ])
-    const openCode = radio('OpenCode')
+    const sections = page.getByRole('combobox',{name:'Settings sections',exact:true})
+    await sections.press('Enter')
+    const providers = page.getByRole('option',{name:'Providers',exact:true})
+    await providers.waitFor({state:'attached',timeout:15000})
+    const openCode = page.getByRole('option',{name:'OpenCode',exact:true})
     const update = page.getByRole('button',{name:'Update to OpenCode 2.3.2',exact:true})
-    await openCode.waitFor({state:local?'attached':'detached'})
+    if (local) await openCode.waitFor({state:'attached'})
     assert.deepEqual(opencodeRequests,[],'No diagnostic until OpenCode is opened')
     if (local) {
       const loginLoaded = page.waitForResponse(
         response=>new URL(response.url()).pathname==='/api/opencode/login-start' && response.request().method()==='GET'
       )
-      await openCode.click({force:true})
+      await openCode.press('Enter')
       await Promise.all([update.waitFor({state:'attached'}), loginLoaded])
       assert.deepEqual(opencodeRequests,['GET'])
       const logging = page.getByRole('combobox',{name:'OpenCode Log Level',exact:true})
@@ -1202,25 +1267,30 @@ try {
         update.click({force:true}),
       ])
       await click('Close settings')
-      await openCode.waitFor({state:'detached'})
+      await sections.waitFor({state:'detached'})
       const reread = page.waitForResponse(response=>new URL(response.url()).searchParams.get('recheck')==='1')
       releaseInstall()
       await reread
+      assert.deepEqual(opencodeRequests,['GET','GET','POST','GET?recheck=1'])
       await click('Settings')
-      await openCode.click({force:true})
+      await Promise.all([
+        page.waitForResponse(response=>new URL(response.url()).pathname==='/api/opencode/update'),
+        section('OpenCode'),
+      ])
       await visible('2.3.2')
       assert.equal(await update.count(),0)
-      assert.deepEqual(opencodeRequests,['GET','GET','POST','GET?recheck=1'])
+      assert.deepEqual(opencodeRequests,['GET','GET','POST','GET?recheck=1','GET'])
     } else {
-      await radio('Providers').click({force:true})
-      await visible(account)
       assert.equal(await openCode.count(),0)
-      assert.equal(await radio('Remote Access').count(),0)
+      assert.equal(await page.getByRole('option',{name:'Remote Access',exact:true}).count(),0)
+      await providers.press('Enter')
+      await visible(account)
       assert.deepEqual(remoteRequests,[])
       assert.deepEqual(opencodeRequests,[])
       assert.deepEqual(logLevelWrites,[])
       assert.deepEqual(loginStartWrites,[])
       assert.equal(opencodeLogsReads,0)
+      assert.deepEqual(unexpected,[])
     }
     console.log(JSON.stringify({fixture:'opencode-web',channel:local?'local':'remote',opencodeRequests,logLevelWrites,loginStartWrites,opencodeLogsReads}))
   }
@@ -1263,7 +1333,7 @@ try {
   await visible('No memories yet')
   assert.equal(reviews.filter(({operation})=>operation.action==='save').length,1)
   assert.equal(reviews.filter(({operation})=>operation.action==='delete').length,1)
-  await radio('About you').click({force:true})
+  await pick('Memory scope','About you')
   await page.getByRole('button',{name:'Personal memory',exact:true}).waitFor({state:'attached'})
   assert.equal(await page.getByText('Project-only entry text',{exact:true}).count(),0)
   assert(reviews.some(({operation})=>operation.scope==='global'))
@@ -1288,16 +1358,14 @@ try {
   await page.getByRole('checkbox',{name:'Autonomous permissions for new conversations',checked:false,exact:true}).waitFor({state:'attached'})
   const languageTrigger = page.getByRole('combobox',{name:'Language',exact:true})
   await languageTrigger.and(page.locator('[aria-description="English"]')).waitFor({state:'attached'})
-  await languageTrigger.click({force:true})
   const savedFrench = page.waitForResponse(response => new URL(response.url()).pathname === '/api/storage/config/ui' && response.request().method() === 'PATCH')
-  await page.getByRole('option',{name:'Français',exact:true}).click({force:true})
+  await pick('Language','Français')
   await savedFrench
   assert.deepEqual(writes.at(-1),{settings:{locale:'fr'}})
   const frenchLanguage = page.getByRole('combobox',{name:'Langue',exact:true})
   await frenchLanguage.and(page.locator('[aria-description="Français"]')).waitFor({state:'attached'})
-  await frenchLanguage.click({force:true})
   const savedEnglish = page.waitForResponse(response => new URL(response.url()).pathname === '/api/storage/config/ui' && response.request().method() === 'PATCH')
-  await page.getByRole('option',{name:'English',exact:true}).click({force:true})
+  await pick('Langue','English')
   await savedEnglish
   assert.deepEqual(writes.at(-1),{settings:{locale:'en'}})
   await languageTrigger.and(page.locator('[aria-description="English"]')).waitFor({state:'attached'})
@@ -1337,26 +1405,33 @@ try {
     const box = page.getByRole('checkbox',{name:label,exact:true})
     assert.equal(await box.getAttribute('aria-checked'),String(initial),label)
     const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/storage/config/ui' && response.request().method() === 'PATCH')
-    await box.click({force:true})
+    await box.press('Enter')
     await saved
     assert.deepEqual(writes.at(-1),{settings:expectedPatch})
     await page.getByRole('checkbox',{name:label,checked:!initial,exact:true}).waitFor({state:'attached'})
   }
-  await radio('Chat').click({force:true})
+  await section('Chat')
   await visible('Transcript detail presets')
-  const presetGroup = page.getByRole('group',{name:'Transcript detail presets',exact:true})
+  const presetGroup = page.getByRole('radiogroup',{name:'Transcript detail presets',exact:true})
   await presetGroup.waitFor({state:'attached'})
-  const presetButton = name => presetGroup.getByRole('button',{name,exact:true})
-  for (const name of ['Nothing','Minimal','Balanced','Everything']) {
-    await presetButton(name).waitFor({state:'attached'})
+  const preset = name => presetGroup.getByRole('radio',{name,exact:true})
+  const checkPreset = async (name,state) => {
+    const control = preset(name)
+    const description = await control.getAttribute('aria-description')
+    assert(description,name)
+    assert.equal(description.endsWith(', Active'),state === 'Active',description)
+    assert.equal(description.endsWith(', Disabled'),state === 'Disabled',description)
+    assert.equal(await control.isChecked(),state === 'Active',name)
+    assert.equal(await control.isDisabled(),state === 'Disabled',name)
   }
-  assert.equal(await presetButton('Balanced').getAttribute('aria-description'),'Active')
-  assert.equal(await presetButton('Nothing').getAttribute('aria-description'),null)
+  for (const name of ['Nothing','Minimal','Balanced','Everything']) {
+    await preset(name).waitFor({state:'attached'})
+  }
+  await checkPreset('Balanced','Active')
+  await checkPreset('Nothing')
   await afterPaint()
-  // At 390px mobile viewport (< 672px / 42rem), preset buttons fold into a 2×2 grid;
-  // at 1100px desktop viewport, all 4 presets stay on one row.
-  const b0Narrow = await presetButton('Nothing').boundingBox()
-  const b2Narrow = await presetButton('Balanced').boundingBox()
+  const b0Narrow = await preset('Nothing').boundingBox()
+  const b2Narrow = await preset('Balanced').boundingBox()
   assert(b0Narrow && b2Narrow && b2Narrow.y > b0Narrow.y + b0Narrow.height * 0.5, 'mobile viewport must fold presets into 2x2')
   // Narrow table header and row columns stay aligned side-by-side without row wrapping.
   const itemHeaderBox = await page.getByRole('columnheader',{name:'Item',exact:true}).boundingBox()
@@ -1372,16 +1447,15 @@ try {
   let b0Wide, b2Wide
   for (const until = Date.now() + 2000; Date.now() < until;) {
     await afterPaint()
-    b0Wide = await presetButton('Nothing').boundingBox()
-    b2Wide = await presetButton('Balanced').boundingBox()
+    b0Wide = await preset('Nothing').boundingBox()
+    b2Wide = await preset('Balanced').boundingBox()
     if (b0Wide && b2Wide && Math.abs(b2Wide.y - b0Wide.y) < 2) break
   }
   assert(b0Wide && b2Wide && Math.abs(b2Wide.y - b0Wide.y) < 2, 'wide viewport must place all 4 presets on one row')
   await page.setViewportSize({width:390,height:844})
   await afterPaint()
   await afterPaint()
-  // Tab into the first preset button via Rune's real keyboard focus, assert ArrowRight does NOT
-  // save a preset (matches Solid buttons), then activate Nothing with Enter.
+  // Tab into the first preset via Rune's keyboard focus. Only Enter commits the choice.
   const focusedName = () => page.evaluate(() => {
     const root = document.activeElement
     const id = root?.getAttribute('aria-activedescendant')
@@ -1390,13 +1464,13 @@ try {
   })
   const writesBeforeArrow = writes.length
   for (let i = 0; i < 30 && await focusedName() !== 'Nothing'; i++) await page.keyboard.press('Tab')
-  assert.equal(await focusedName(),'Nothing','Tab must reach the first Chat preset button in Rune focus')
+  assert.equal(await focusedName(),'Nothing','Tab must reach the first Chat preset in Rune focus')
   await page.keyboard.press('ArrowRight')
   await afterPaint()
   await afterPaint()
-  assert.equal(writes.length,writesBeforeArrow,'ArrowRight on preset buttons must not trigger a write')
-  assert.equal(await presetButton('Balanced').getAttribute('aria-description'),'Active','ArrowRight must leave Balanced active')
-  assert.equal(await presetButton('Nothing').getAttribute('aria-description'),null,'ArrowRight must not activate Nothing')
+  assert.equal(writes.length,writesBeforeArrow,'ArrowRight on a preset must not trigger a write')
+  await checkPreset('Balanced','Active')
+  await checkPreset('Nothing')
   assert.equal(await page.getByRole('columnheader',{name:'Item',exact:true}).count(),1)
   assert.equal(await page.getByRole('columnheader',{name:'Default state',exact:true}).count(),1)
   assert.equal(await page.getByRole('rowheader').count(),21,'Chat renders all 21 expansion rows')
@@ -1406,17 +1480,13 @@ try {
   assert.equal(writes.length,writesBeforeArrow + 1,'only Enter triggered a PATCH after ArrowRight')
   assert.equal(writes.at(-1).settings.toolCallExpansionDefaults.preset,'nothing')
   assert.equal(writes.at(-1).settings.diagnosticsExpansion,'hidden')
-  await page.waitForFunction(() => {
-    const group = document.querySelector('[role="group"][aria-label="Transcript detail presets"]')
-    const btn = group && Array.from(group.querySelectorAll('button')).find(b => b.textContent === 'Nothing')
-    return btn?.getAttribute('aria-description') === 'Active'
-  })
-  assert.equal(await presetButton('Balanced').getAttribute('aria-description'),null)
+  await presetGroup.getByRole('radio',{name:'Nothing',exact:true,checked:true}).waitFor({state:'attached'})
+  await checkPreset('Nothing','Active')
+  await checkPreset('Balanced')
   // Rune mirrors Select triggers with ARIA role="combobox" in both native AccessKit and browser,
   // exposing the clean label as aria-label and the selected option as textContent.
-  const groupsTrigger = page.getByRole('combobox',{name:'Default state for Tool groups',exact:true})
-  await groupsTrigger.filter({hasText:/^Collapsed$/}).waitFor({state:'attached'})
-  await groupsTrigger.click({force:true})
+  await groupsPicker.filter({hasText:/^Collapsed$/}).waitFor({state:'attached'})
+  await groupsPicker.click({force:true})
   const savedGroups = page.waitForResponse(response => new URL(response.url()).pathname === '/api/storage/config/ui' && response.request().method() === 'PATCH')
   const echoGroups = page.waitForResponse(async response => {
     if (new URL(response.url()).pathname !== '/api/storage/config/ui' || response.request().method() !== 'GET') return false
@@ -1427,7 +1497,7 @@ try {
   await savedGroups
   await echoGroups
   assert.deepEqual(writes.at(-1),{settings:{toolGroupVisibility:'hidden'}})
-  await groupsTrigger.filter({hasText:/^Disabled$/}).waitFor({state:'attached'})
+  await groupsPicker.filter({hasText:/^Disabled$/}).waitFor({state:'attached'})
   // Concurrent edits on the server before a manual read edit must survive its merge patch.
   transcriptSettings.toolCallExpansionDefaults.tools.skill = 'expanded'
   transcriptSettings.showThinkingBlocks = true
@@ -1461,24 +1531,27 @@ try {
   await page.getByRole('option',{name:'Hidden',exact:true}).waitFor({state:'detached'})
   const settingsDialog = page.getByRole('dialog',{name:'Settings',exact:true})
   await settingsDialog.getByRole('button',{name:'Retry',exact:true}).waitFor({state:'attached'})
-  await page.locator('[aria-atomic="true"][aria-live="assertive"]').filter({hasText:'Connection failed'}).waitFor({state:'attached'})
-  assert.equal(await presetButton('Nothing').getAttribute('aria-description'),'Disabled')
+  await page.locator('[aria-atomic="true"][aria-live="assertive"]').filter({hasText:'Server unavailable'}).waitFor({state:'attached'})
+  await checkPreset('Nothing','Disabled')
   const writesDuringOutage = writes.length
-  await presetButton('Nothing').click({force:true})
+  await preset('Nothing').click({force:true})
   await afterPaint()
-  const disabledRead = readTrigger.filter({hasText:/^Expanded$/})
-  assert.equal(await disabledRead.getAttribute('aria-disabled'),'true')
-  await disabledRead.click({force:true})
+  await readExpanded.click({force:true})
   await afterPaint()
+  assert.equal(await page.getByRole('option').count(),0,'Disabled row picker must stay closed')
+  const rowPickers = disabled => settingsDialog.getByRole('combobox',{name:/^Default state for /,disabled})
+  assert.equal(await rowPickers(true).count(),21,'All Chat pickers must announce disabled during the outage')
+  assert.equal(await readExpanded.getAttribute('aria-disabled'),'true')
   const recoveredRead = page.waitForResponse(response => new URL(response.url()).pathname === '/api/storage/config/ui' && response.request().method() === 'GET')
   await settingsDialog.getByRole('button',{name:'Retry',exact:true}).click({force:true})
   assert.equal((await recoveredRead).status(),200)
   await settingsDialog.getByRole('button',{name:'Retry',exact:true}).waitFor({state:'detached'})
   await afterPaint()
   assert.equal(writes.length,writesDuringOutage,'Disabled preset and row picker stayed inert through recovery')
+  assert.equal(await rowPickers(false).count(),21,'Retry re-enables all Chat pickers')
   failEverythingOnce = true
   const failedEverything = page.waitForResponse(response => new URL(response.url()).pathname === '/api/storage/config/ui' && response.request().method() === 'PATCH')
-  await presetButton('Everything').click({force:true})
+  await preset('Everything').click({force:true})
   assert.equal((await failedEverything).status(),503)
   await settingsDialog.getByText('Could not save the preference.',{exact:true}).waitFor({state:'attached'})
   await settingsDialog.getByRole('button',{name:'Retry',exact:true}).waitFor({state:'attached'})
@@ -1490,11 +1563,11 @@ try {
   assert.equal(writes.at(-1).settings.toolCallExpansionDefaults.preset,'everything')
   assert.equal(writes.at(-1).settings.showThinkingBlocks,true)
   assert.equal(writes.at(-1).settings.showUsageMetrics,true)
-  await groupsTrigger.filter({hasText:/^Expanded$/}).waitFor({state:'attached'})
+  await groupsPicker.filter({hasText:/^Expanded$/}).waitFor({state:'attached'})
   await settingsDialog.getByRole('button',{name:'Retry',exact:true}).waitFor({state:'detached'})
-  await radio('General').click({force:true})
+  await section('General')
   assert.equal(reads.length,0,'General and Chat do not load the provider catalogue')
-  await radio('Providers').click({force:true})
+  await section('Providers')
   await visible(account)
   const nonConversation = () => {
     assert.equal(streams.size,1,'The catalogue shares the single multiplexed EventSource without a conversation')
@@ -1514,19 +1587,28 @@ try {
   assert.equal(reads.length-atDisconnect,4,'The reconnected catalogue reloads its four source lists once')
   assert(!unexpected.some(entry=>/\/session-history|\/prompt|\/session\//.test(entry)),unexpected.join('\n'))
   memoryEnabled = true
-  await radio('General').click({force:true})
+  await section('General')
   await page.getByRole('button',{name:'Personal memory',exact:true}).waitFor({state:'attached'})
-  const tidyButton = page.getByRole('button',{name:'Tidy up',exact:true})
-  await tidyButton.and(page.locator(':not([disabled], [aria-disabled="true"])')).waitFor({state:'attached'})
-  await click('Tidy up')
+  const tidyButton = page.getByRole('button',{name:'Tidy up',exact:true,disabled:false}).and(page.locator(':not([aria-expanded])'))
+  await tidyButton.waitFor({state:'attached'})
+  await tidyButton.click({force:true})
   await visible('Review and tidy “About you” in a new project session?')
   assert.equal(cleanupCreates,0,'No session before consent')
   await afterPaint()
-  await page.getByRole('button',{name:'Tidy up',exact:true}).last().click({force:true})
+  let promptSettled = false
+  page.on(mismatchedReceipt ? 'requestfinished' : 'requestfailed',request => {
+    if (new URL(request.url()).pathname === `${base}session/${cleanupSession}/prompt`) promptSettled = true
+  })
+  const opening = page.waitForRequest(request =>
+    new URL(request.url()).pathname === `${base}session/${cleanupSession}`).then(() => promptSettled)
+  await page.getByRole('alertdialog').getByRole('button',{name:'Tidy up',exact:true}).click({force:true})
+  assert(await opening,'Open the cleanup session only after the prompt settles')
   await page.waitForFunction(()=>document.body.innerText.includes('Cleanup could not be confirmed.'))
+  assert.equal(await tidyButton.count(),0,'An unconfirmed cleanup cannot be retried')
   assert.equal(cleanupCreates,1)
   if (!loseHeaders) assert.equal(cleanupPrompts,1)
   assert.equal(promptIds.size,1,'Browser transport retries retain the same native inbox identity')
+  assert.deepEqual(unexpected,[])
   console.log(JSON.stringify({fixture:'providers-web',contrastSaved:true,defaultPermissionSaved:true,memoryReviewed:true,memoryEdited:true,cleanupCreates,cleanupPrompts,cleanupIdentities:promptIds.size,initialThemeGated:true,updated:true,revokedWhileDisconnected:true,reconnected:true,requests:reads.length}))
   }
 } catch (error) {

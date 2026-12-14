@@ -12,7 +12,7 @@ pub(super) struct Check {
 struct Pending {
     id: String,
     scope: Rc<()>,
-    revision: u64,
+    running_revision: u64,
     reply: Receiver<DraftCheck>,
 }
 
@@ -54,7 +54,7 @@ pub(in crate::composer) fn start(s: &mut State, id: &str, tx: &mut Tx) {
     s.composer.draft_check.pending = Some(Pending {
         id: id.into(),
         scope: s.input_scope.clone(),
-        revision: s.revision,
+        running_revision: s.composer.running_revision,
         reply,
     });
     let id = id.to_owned();
@@ -81,7 +81,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Err(codenomad_client::TryRecvError::Closed) => DraftCheck::Failed,
     };
     let id = pending.id.clone();
-    let activity_current = s.revision == pending.revision;
+    let activity_current = s.composer.running_revision == pending.running_revision;
     s.composer.draft_check.pending = None;
     if outcome == DraftCheck::MissingWhileIdle && !workspace::prompt_post_pending(s, &id) {
         workspace::release_prompt(s, &id);
@@ -137,7 +137,7 @@ fn a_new_running_observation_wins_over_the_pending_idle_check() {
     s.composer.draft_check.pending = Some(Pending {
         id: id.into(),
         scope: s.input_scope.clone(),
-        revision: s.revision,
+        running_revision: s.composer.running_revision,
         reply,
     });
     let (events, incoming) = codenomad_client::bounded(1);

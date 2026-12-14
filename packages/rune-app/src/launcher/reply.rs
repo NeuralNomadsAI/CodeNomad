@@ -63,6 +63,21 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
         return false;
     };
     match result {
+        #[cfg(not(target_arch = "wasm32"))]
+        Ok(Reply::Paired(b, projects, server_id, saved, version_meta)) => {
+            if !stale_connection {
+                l.remember_pairing(saved);
+                apply_connected_with_meta(
+                    s,
+                    b,
+                    Some(projects),
+                    server_id,
+                    version_meta,
+                    selected,
+                    tx,
+                );
+            }
+        }
         Ok(Reply::Connected(b, projects, server_id, version_meta)) => {
             if !stale_connection {
                 apply_connected_with_meta(
@@ -136,8 +151,9 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                     crate::platform::paired_device::normalize_https_origin(&l.address.text);
             }
             #[cfg(not(target_arch = "wasm32"))]
-            if clear_saved_pairing {
+            if clear_saved_pairing && !stale_connection {
                 l.saved_pairing_origin = None;
+                l.saved_pairing = None;
             }
             #[cfg(target_arch = "wasm32")]
             let _ = clear_saved_pairing;
@@ -573,14 +589,22 @@ pub(super) fn apply(s: &mut State, result: Result<Reply>, ctx: ReplyContext, tx:
                 }
             }
         }
-        Ok(Reply::PlacementUnconfirmed(family)) => {
-            l.error = Some("sessionList.worktreeMove.error");
-            crate::git::hold_placement(s, family);
-            crate::workspace::schedule_catalogue(s);
+        Ok(Reply::PlacementUnconfirmed(origin, family)) => {
+            let current = l
+                .connection
+                .as_ref()
+                .is_some_and(|backend| super::placement::server(backend) == origin);
+            s.git.hold_placement_for(origin, family);
+            if current {
+                l.error = Some("sessionList.worktreeMove.error");
+                crate::workspace::schedule_catalogue(s);
+            }
         }
         Ok(Reply::PlacementReconciled(backend, title, slug, family)) => {
             let auth_required = l.authentication_required;
-            crate::git::release_placement(s, &backend.base, &family);
+            if !stale_connection && !auth_required && super::placement::can_reconcile(&backend) {
+                crate::git::release_placement(s, &backend.base, &family);
+            }
             crate::workspace::schedule_catalogue(s);
             if !auth_required
                 && !stopped_during_pending_overflow

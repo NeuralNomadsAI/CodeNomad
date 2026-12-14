@@ -6,7 +6,8 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
 };
-type PlacementHolds = HashMap<(String, String), Rc<PlacementHold>>;
+type PlacementHolds =
+    HashMap<(crate::launcher::placement::PlacementServer, String), Rc<PlacementHold>>;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PlacementHold {
@@ -781,38 +782,68 @@ pub(crate) fn can_place(s: &State) -> bool {
         })
 }
 
-pub(crate) fn hold_placement(s: &mut State, hold: PlacementHold) {
-    if let Some(owner) = &s.git.owner {
+impl Binding {
+    pub(crate) fn hold_placement_for(
+        &self,
+        server: crate::launcher::placement::PlacementServer,
+        hold: PlacementHold,
+    ) {
         let hold = Rc::new(hold);
-        s.git.placement_unconfirmed.borrow_mut().extend(
+        self.placement_unconfirmed.borrow_mut().extend(
             hold.members
                 .iter()
-                .map(|id| ((owner.backend.base.clone(), id.clone()), hold.clone())),
+                .map(|id| ((server.clone(), id.clone()), hold.clone())),
         );
     }
 }
 
+pub(crate) fn hold_placement(s: &mut State, hold: PlacementHold) {
+    if let Some(owner) = &s.git.owner {
+        s.git
+            .hold_placement_for(crate::launcher::placement::server(&owner.backend), hold);
+    }
+}
+
 pub(crate) fn placement_unconfirmed(s: &State) -> bool {
-    placement_hold(s).is_some()
+    held_family(s).is_some()
+        || s.git
+            .owner
+            .as_ref()
+            .is_some_and(|owner| s.shell.worktree_dialogs.placement_pending(&owner.backend))
+}
+
+fn held_family(s: &State) -> Option<Rc<PlacementHold>> {
+    let owner = s.git.owner.as_ref()?;
+    let holds = s.git.placement_unconfirmed.borrow();
+    if holds.is_empty() {
+        return None;
+    }
+    let server = crate::launcher::placement::server(&owner.backend);
+    holds.get(&(server, owner.backend.session.clone())).cloned()
 }
 
 pub(crate) fn placement_hold(s: &State) -> Option<PlacementHold> {
-    let owner = s.git.owner.as_ref()?;
-    let holds = s.git.placement_unconfirmed.borrow();
-    holds
-        .get(&(owner.backend.base.clone(), owner.backend.session.clone()))
-        .map(|ids| (**ids).clone())
+    let hold = held_family(s)?;
+    crate::launcher::placement::can_reconcile(&s.git.owner.as_ref()?.backend)
+        .then(|| (*hold).clone())
 }
 
 pub(crate) fn release_placement(s: &mut State, base: &str, hold: &PlacementHold) {
-    if !hold.answered {
+    let Some(owner) = &s.git.owner else {
+        return;
+    };
+    if !hold.answered
+        || owner.backend.base != base
+        || !crate::launcher::placement::can_reconcile(&owner.backend)
+    {
         return;
     }
+    let server = crate::launcher::placement::server(&owner.backend);
     s.git
         .placement_unconfirmed
         .borrow_mut()
-        .retain(|(held_base, id), ids| {
-            held_base != base || !hold.members.contains(id) || ids.as_ref() != hold
+        .retain(|(held_server, id), ids| {
+            held_server != &server || !hold.members.contains(id) || ids.as_ref() != hold
         });
 }
 

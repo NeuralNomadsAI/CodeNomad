@@ -126,11 +126,11 @@ export async function syntheticOpenCode({project,password,requests}) {
           let body
           try{body=parseObject(raw)}catch{return json({error:'Invalid JSON body'},400)}
           const current=++turn,promptText=typeof body.text==='string'?body.text:''
-          store.append('user',promptText)
-          const reply=store.append('assistant','',false);reply.id=`reply-${id}-${current}`
+          const user=store.appendPrompt({text:promptText,id:body.id})
+          const reply=store.append('assistant','',false,`reply-${id}-${current}`)
           record.time.busy=Date.now()
           emit(id,'session.step.started',{assistantMessageID:reply.id,agent:'fixture',model:{providerID:'fixture',id:'fixture'}})
-          json({data:{id:typeof body.id==='string'&&body.id?body.id:`inbox-${current}`}})
+          json({data:{id:user.id}})
           const text=textStream(reply,(type,data)=>emit(id,type,data))
           for(const character of responseFor(current,promptText)){
             if(closed)return

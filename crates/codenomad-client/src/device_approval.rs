@@ -150,6 +150,7 @@ pub fn https_origin(address: &str) -> Option<String> {
         .trim_end_matches('.');
     let local = host == "localhost"
         || host.ends_with(".localhost")
+        || host.starts_with("0.")
         || host.parse::<std::net::IpAddr>().is_ok_and(|ip| {
             let ip = ip.to_canonical();
             ip.is_loopback() || ip.is_unspecified()
@@ -163,6 +164,13 @@ pub fn https_origin(address: &str) -> Option<String> {
         && url.query().is_none()
         && url.fragment().is_none())
     .then(|| url.origin().ascii_serialization())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn client_http_device_approval_excludes_ineligible_zero_prefix_hosts() {
+    assert!(https_origin("https://code.example.test").is_some());
+    assert_eq!(https_origin("https://0.example.test"), None);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

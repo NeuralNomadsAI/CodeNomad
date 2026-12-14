@@ -86,8 +86,8 @@ impl Backend {
         let value = read_json(request.send().await?.error_for_status()?).await?;
         let page = decode_page(&value)?;
         record_page_archived(&self.client, &project.id, &page.members, &archive_read);
-        record_page_interrupted(&self.client, &project.id, &page.members);
-        record_page_meta(&self.client, &project.id, &page.members);
+        record_page_interrupted(&self.client, &project.id, &page.members, &archive_read);
+        record_page_meta(&self.client, &project.id, &page.members, &archive_read);
         Ok(page)
     }
 }
@@ -96,6 +96,7 @@ pub(super) fn record_page_children(
     client: &crate::http::Http,
     project_id: &str,
     members: &[Member],
+    read: &crate::http::SessionArchiveRead,
 ) {
     let children = members.iter().filter_map(|member| {
         let parent_id = member.parent.as_ref()?;
@@ -112,10 +113,15 @@ pub(super) fn record_page_children(
             updated: member.updated,
         })
     });
-    client.record_session_children(project_id, children);
+    client.record_session_children_at(project_id, read, children);
 }
 
-pub(super) fn record_page_meta(client: &crate::http::Http, project_id: &str, members: &[Member]) {
+pub(super) fn record_page_meta(
+    client: &crate::http::Http,
+    project_id: &str,
+    members: &[Member],
+    read: &crate::http::SessionArchiveRead,
+) {
     let entries = members.iter().filter_map(|member| {
         if member.session.id.starts_with("ses_cn_schedule_") {
             return None;
@@ -126,7 +132,7 @@ pub(super) fn record_page_meta(client: &crate::http::Http, project_id: &str, mem
             member.updated,
         ))
     });
-    client.record_session_meta(project_id, entries);
+    client.record_session_meta_at(project_id, read, entries);
 }
 
 pub(super) fn record_page_archived(
@@ -148,6 +154,7 @@ pub(super) fn record_page_interrupted(
     client: &crate::http::Http,
     project_id: &str,
     members: &[Member],
+    read: &crate::http::SessionArchiveRead,
 ) {
     let entries = members.iter().filter_map(|member| {
         if member.session.id.starts_with("ses_cn_schedule_") {
@@ -155,7 +162,7 @@ pub(super) fn record_page_interrupted(
         }
         Some((member.session.id.clone(), member.interrupted_idle))
     });
-    client.record_interrupted_outcomes(project_id, entries);
+    client.record_interrupted_outcomes(project_id, read, entries);
 }
 
 pub(super) fn decode_page(value: &Value) -> Result<InventoryPage> {

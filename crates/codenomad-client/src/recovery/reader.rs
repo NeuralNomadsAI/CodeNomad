@@ -521,6 +521,23 @@ impl Reader {
                         .retain(|(id, call), _| !tool_settled(&page.rows, id, call));
                     let raw_known: HashSet<&str> =
                         page.rows.iter().map(|r| r.id.as_str()).collect();
+                    // Only the prefix before a shared live-window boundary was evicted.
+                    // Missing rows after it may still be waiting for persistence.
+                    if !self.owed.is_empty()
+                        && page.newer.is_none()
+                        && let Some(older) = &page.older
+                        && let Some(first) = page.rows.first()
+                        && older["messageID"] == first.id
+                        && let Some(start) = self.resident.iter().position(|r| r.id == first.id)
+                        && start > 0
+                        && history::order_consistent(&self.resident, &page.rows)
+                    {
+                        let evicted: HashSet<&str> = self.resident[..start]
+                            .iter()
+                            .map(|r| r.id.as_str())
+                            .collect();
+                        self.owed.retain(|(id, _)| !evicted.contains(id.as_str()));
+                    }
                     self.frozen_tools.retain(|(id, call), _| {
                         raw_known.contains(id.as_str()) && !tool_settled(&page.rows, id, call)
                     });
@@ -1710,24 +1727,20 @@ mod diagnostic_tests {
             history::decode_message(&json!({"id":"assistant","type":"assistant","content":[]}))
                 .unwrap();
         assert!(super::can_restart(&row));
-        row.parts.push(Part::Text(Text {
-            part_index: None,
-            text_run_ordinal: None,
-            text: String::new(),
-            provenance: TextProvenance::Live,
-            bounded: false,
-        }));
+        row.parts.push(Part::Text(Text::new(
+            None,
+            String::new(),
+            TextProvenance::Live,
+        )));
         assert!(super::can_restart(&row));
         row.completed = true;
         assert!(!super::can_restart(&row));
         row.completed = false;
-        row.parts[0] = Part::Text(Text {
-            part_index: None,
-            text_run_ordinal: None,
-            text: "already painted".into(),
-            provenance: TextProvenance::Live,
-            bounded: false,
-        });
+        row.parts[0] = Part::Text(Text::new(
+            None,
+            "already painted".into(),
+            TextProvenance::Live,
+        ));
         assert!(!super::can_restart(&row));
         let tool = history::decode_message(&json!({"id":"assistant","type":"assistant","content":[
             {"type":"tool","id":"read","name":"read","state":{"status":"running"}}

@@ -804,7 +804,6 @@ dependencies = [
  "percent-encoding",
  "reqwest",
  "rune",
- "rune-kit",
  "rune-notify",
  "rune-theme-codenomad",
  "serde_json",

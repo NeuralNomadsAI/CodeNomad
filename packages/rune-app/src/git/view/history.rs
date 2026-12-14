@@ -51,12 +51,14 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         let author = format!("{} · {date}", commit.author);
         let short = id.chars().take(7).collect::<String>();
         let key = format!("git-commit-{id}");
-        let name = format!("{subject} · {author} · {short}");
+        let mut name = format!("{subject} · {author} · {short}");
         let mut content = col()
             .full_width()
             .separate(Space::Xs)
             .child(theme::history_subject(subject));
         if !refs.is_empty() {
+            name.push_str(" · ");
+            name.push_str(&refs);
             let tooltip = refs.clone();
             content = content.child(theme::history_refs(refs).literal_direction().help(tooltip));
         }

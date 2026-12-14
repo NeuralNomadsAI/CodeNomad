@@ -97,20 +97,24 @@ pub(super) fn view<S: 'static>(
     toggle: fn(&mut S, Toggle, bool),
     retry: fn(&mut S),
 ) -> El {
+    let read_failed = prefs.config_read_failed();
     chrome::card(
         col()
             .full_width()
             .separate(Space::Sm)
-            .children(prefs.advanced_failed().then(|| {
-                rune_theme_codenomad::layout::action_row()
-                    .child(rune_theme_codenomad::feedback::inline_error(t(
-                        "settings.preferenceSaveFailed",
-                    )))
-                    .child(rune_theme_codenomad::layout::button(
+            .children((read_failed || prefs.advanced_failed()).then(|| {
+                rune_theme_codenomad::feedback::retry_row(
+                    t(if read_failed {
+                        "rune.connect_error"
+                    } else {
+                        "settings.preferenceSaveFailed"
+                    }),
+                    rune_theme_codenomad::layout::button(
                         t("sessionList.loadError.retry"),
                         !prefs.can_retry(),
                         retry,
-                    ))
+                    ),
+                )
             }))
             .child(chrome::divided_rows(
                 Toggle::ALL
@@ -142,6 +146,7 @@ pub(super) fn view<S: 'static>(
                         .disabled(
                             !choice.supported()
                                 || !prefs.can_retry()
+                                || read_failed
                                 || value.is_none()
                                 || prefs.advanced_pending(choice),
                         )
@@ -156,6 +161,36 @@ pub(super) fn view<S: 'static>(
                     }),
             )),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn audit_prefs_advanced_offers_retry_when_config_read_fails() {
+    let mut prefs = Preferences::default();
+    prefs.backend = Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    prefs.fixture_config_read_failed(true);
+    let mut rt = rune::Runtime::new(
+        prefs,
+        |prefs, cx| {
+            chrome::render(cx, true, None, |_| {
+                crate::strings::with_locale("en", || {
+                    view(
+                        prefs,
+                        true,
+                        None,
+                        |_, _| {},
+                        |_, _, _| {},
+                        Preferences::retry_advanced,
+                    )
+                })
+            })
+        },
+        (720.0, 560.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.02);
+    let retry = crate::strings::with_locale("en", || t("sessionList.loadError.retry"));
+    assert!(rt.accessibility_json().to_string().contains(retry));
 }
 
 #[cfg(test)]

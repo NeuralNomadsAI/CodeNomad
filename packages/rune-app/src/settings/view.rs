@@ -106,6 +106,17 @@ pub(super) struct CloseRequest {
     pub reopen: RefCell<Option<super::memory::editor::Editor>>,
     pub config_reopen: RefCell<Option<super::config_files::Editor>>,
     pub palette_reopen: RefCell<Option<super::general::Controls>>,
+    visibility_reopen: RefCell<Option<Box<providers::Catalog>>>,
+    sidecars_reopen: RefCell<Option<Box<super::sidecars::SideCarsSection>>>,
+}
+
+impl CloseRequest {
+    pub(super) fn has_reopen(&self) -> bool {
+        self.reopen.borrow().is_some()
+            || self.config_reopen.borrow().is_some()
+            || self.palette_reopen.borrow().is_some()
+            || self.sidecars_reopen.borrow().is_some()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -209,6 +220,13 @@ impl Window {
         request: Rc<CloseRequest>,
         editor: Option<super::memory::editor::Editor>,
     ) -> Self {
+        if let Some(providers) = request.visibility_reopen.borrow_mut().take() {
+            self.providers = providers;
+        }
+        if let Some(sidecars) = request.sidecars_reopen.borrow_mut().take() {
+            self.sidecars = sidecars;
+            self.section = Section::SideCars;
+        }
         self.close_request = Some(request);
         if let Some(editor) = editor {
             self.memory_editor = Box::new(editor);
@@ -372,7 +390,7 @@ impl Window {
         if self.section != Section::General && !self.memory_editor.has_unsaved() {
             self.memory_editor.close();
         }
-        prefs.memory.show(self.section == Section::General);
+        prefs.show_memory(self.section == Section::General);
         self.memory_help.clear();
         if self.section != Section::Providers {
             self.providers.suspend();
@@ -441,6 +459,13 @@ impl Window {
             || self.sidecars.busy()
             || self.shared.borrow().memory.has_pending_entry_write()
         {
+            if self
+                .close_request
+                .as_ref()
+                .is_some_and(|request| request.close_main_after.get().is_some())
+            {
+                self.cancel_close_main();
+            }
             return;
         }
         {
@@ -498,7 +523,8 @@ impl Window {
                     || self.memory_editor.busy()
                     || prefs.memory.has_pending_entry_write()
                     || self.config_files.dirty()
-                    || self.config_files.busy()
+                    || self.config_files.has_unconfirmed_write()
+                    || self.providers.visibility_pending()
                     || self.sidecars.busy()
                     || self.general.dirty()
                     || self.general.busy(prefs));
@@ -516,6 +542,7 @@ impl Window {
             && !self.memory_editor.busy()
             && !self.config_files.dirty()
             && !self.config_files.busy()
+            && !self.sidecars.busy()
             && !self.general.dirty()
             && !palette_saving)
             || self.token.as_ref().is_some_and(|token| token.get())
@@ -528,7 +555,14 @@ impl Window {
         if self.memory_editor.has_unsaved() || self.memory_editor.busy() {
             *request.reopen.borrow_mut() = Some(std::mem::take(self.memory_editor.as_mut()));
         }
-        if self.config_files.dirty() || self.config_files.busy() {
+        if self.sidecars.busy() {
+            *request.sidecars_reopen.borrow_mut() = Some(std::mem::take(&mut self.sidecars));
+        }
+        if self.providers.visibility_pending() {
+            self.providers.suspend();
+            *request.visibility_reopen.borrow_mut() = Some(std::mem::take(&mut self.providers));
+        }
+        if self.config_files.dirty() || self.config_files.has_unconfirmed_write() {
             self.config_files.suspend();
             *request.config_reopen.borrow_mut() = Some(std::mem::take(self.config_files.as_mut()));
         }
@@ -558,12 +592,21 @@ impl Window {
             prefs.show_speech(false);
             prefs.show_sidecars(false);
             prefs.memory.show(false);
-            prefs.provider_target = None;
+            self.providers.prepare_visibility_close(&mut prefs);
             prefs.open_section = None;
         }
-        if !self.token.take().is_some_and(|token| token.get()) {
-            super::settle_close(&self.shared, warn);
+        if !self.token.take().is_some_and(|token| token.get())
+            || self.shared.borrow().closing_visibility.is_some()
+        {
+            super::settle_close(
+                &self.shared,
+                self.config_files.has_unconfirmed_write(),
+                warn,
+            );
         }
+        let mut prefs = self.shared.borrow_mut();
+        prefs.closing_visibility = None;
+        prefs.provider_target = None;
     }
 }
 
@@ -699,14 +742,18 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     );
                     let mut body = col().full_width().children(selector);
                     if s.opencode.is_local() {
-                        let logs_action = opencode::logs_action_view(
-                            &s.opencode,
-                            &prefs,
-                            &s.shared,
-                            wake.clone(),
-                            &mut layers,
-                            |s: &mut Window| &mut *s.opencode,
-                        );
+                        let logs_action = if s.host_support.is_local(&prefs) {
+                            opencode::logs_action_view(
+                                &s.opencode,
+                                &prefs,
+                                &s.shared,
+                                wake.clone(),
+                                &mut layers,
+                                |s: &mut Window| &mut *s.opencode,
+                            )
+                        } else {
+                            rune::el()
+                        };
                         body = body
                             .child(opencode::view(
                                 &s.opencode,
@@ -1012,7 +1059,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 |s: &mut Window, accept, tx| {
                     s.confirm_close = None;
                     if accept {
-                        s.config_files = Default::default();
+                        s.config_files.discard_draft();
                         s.request_close(tx);
                     } else {
                         s.cancel_close_main();

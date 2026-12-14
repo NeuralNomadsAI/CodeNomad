@@ -407,6 +407,205 @@ fn integrations_keep_the_display_across_reentry_and_reconcile_once() {
 }
 
 #[test]
+fn debug_shell_status_s2_folded_services_remain_reachable_after_worktree_switch() {
+    fn settle(rt: &mut Runtime<State>) {
+        for _ in 0..8 {
+            rt.frame(0.1);
+        }
+    }
+
+    fn visible(rt: &Runtime<State>, key: &str) -> bool {
+        rt.elements().iter().any(|e| {
+            !e.exiting && e.key.as_deref() == Some(key) && e.visible[2] > 0.0 && e.visible[3] > 0.0
+        })
+    }
+
+    fn click_header(rt: &mut Runtime<State>, header: &str) -> bool {
+        let Some(toggle) = rt.elements().into_iter().find(|e| {
+            e.key.as_deref() == Some("trigger")
+                && e.path.contains(header)
+                && !e.exiting
+                && !e.inert
+                && e.opacity > 0.0
+                && e.layer_opacity > 0.0
+                && e.visible[2] > 0.0
+                && e.visible[3] > 0.0
+        }) else {
+            return false;
+        };
+        let [x, y, w, h] = toggle.visible;
+        rt.pointer_down(x + w * 0.5, y + h * 0.5);
+        rt.pointer_up(x + w * 0.5, y + h * 0.5);
+        settle(rt);
+        true
+    }
+
+    async fn serve_b(rt: &mut Runtime<State>, http: &Http) {
+        let services = &rt.state.status_services;
+        let pending = usize::from(services.mcp.reading()) + usize::from(services.plugins.reading());
+        for _ in 0..pending {
+            let req = tokio::time::timeout(Duration::from_secs(3), http.accept())
+                .await
+                .expect("missing worktree B request");
+            let body = if req.header.starts_with(
+                "GET /workspaces/owned/instance/api/mcp?location%5Bdirectory%5D=%2Frepo%2Fb ",
+            ) {
+                json!({"location":{"directory":"/repo/b"},
+                    "data":[{"name":"docs-b","status":{"status":"connected"}}]})
+            } else {
+                assert!(
+                    req.header.starts_with(
+                        "GET /api/workspaces/owned/plugin-controls?directory=%2Frepo%2Fb "
+                    ),
+                    "{}",
+                    req.header
+                );
+                json!({
+                    "location":{"directory":"/repo/b"}, "targets":[], "runtime":[],
+                    "configured":{"rules":[],"sources":[]},
+                    "controls":[{"id":"plugin-b","effective":"enabled",
+                        "global":"enabled","project":"default"}]
+                })
+            };
+            req.reply(200, body).await;
+        }
+        poll_until(&mut rt.state, 2.0, |s| {
+            !s.status_services.mcp.reading() && !s.status_services.plugins.reading()
+        });
+        rt.update(|_, _| {});
+        settle(rt);
+    }
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut b = http.backend.clone();
+        b.session_directory = Some("/repo/a".into());
+        let mut s = crate::init();
+        let mut launcher = crate::launcher::Launcher::fixture();
+        launcher.project = Some(crate::catalog::Project {
+            id: b.workspace.clone(),
+            path: "/repo".into(),
+            temporary: false,
+        });
+        s.screen = crate::Screen::Chat {
+            launcher: Some(Box::new(launcher)),
+        };
+        let mut tx = Tx::default();
+        let _ = s.shell.measure(1400.0, 880.0, false, false, &mut tx);
+        assert!(crate::shell::right_panel_visible(&s));
+        s.status_services.bind(&b);
+        s.status_services.online(true);
+        s.status_services.show(true);
+        poll_at(&mut s, 1.0);
+        for _ in 0..2 {
+            let req = http.accept().await;
+            let body = if req.header.contains("/api/mcp?") {
+                json!({"location":{"directory":"/repo/a"},
+                    "data":[{"name":"docs","status":{"status":"connected"}}]})
+            } else {
+                assert!(req.header.contains("/plugin-controls?"));
+                sample_controls_snapshot("/repo/a", false, false, Some(REV_A))
+            };
+            req.reply(200, body).await;
+        }
+        poll_until(&mut s, 1.0, |s| {
+            s.status_services.mcp.snapshot.is_some() && s.status_services.plugins.snapshot.is_some()
+        });
+        let render_status = |s: &State, cx: &mut Cx<State>| {
+            layout::render(cx, |_| {
+                let (panel, overlays) =
+                    status_panel::collect_overlays(&s.shell.status_hints, || {
+                        crate::shell::right_panel::view(s, 400.0, false, false)
+                    });
+                layout::with_overlays(panel, overlays)
+            })
+        };
+        let mut rt = Runtime::new(s, render_status, (400.0, 640.0), Env::new(false, 1.0));
+        settle(&mut rt);
+        assert!(visible(&rt, "mcp-switch-docs") && visible(&rt, "plugin-row-acme-plugin"));
+        // Fold bottom-up so collapsing MCP cannot move the next click target.
+        for header in ["status-section-header-plugins", "status-section-header-mcp"] {
+            assert!(click_header(&mut rt, header), "missing {header} in A");
+        }
+        assert!(!rt.state.status_services.mcp.expanded);
+        assert!(!rt.state.status_services.plugins.expanded);
+        b.session = "ses_other".into();
+        b.session_directory = Some("/repo/b".into());
+        rt.update(|s, _| {
+            s.status_services.attach(Some(&b));
+            s.status_services.bind(&b);
+            s.status_services.online(true);
+            s.status_services.show(true);
+            poll_at(s, 2.0);
+        });
+        // Allow an initial inventory read or a disclosure that loads on demand.
+        serve_b(&mut rt, &http).await;
+        let plugins_clicked = !rt.state.status_services.plugins.expanded
+            && click_header(&mut rt, "status-section-header-plugins");
+        let mcp_clicked = !rt.state.status_services.mcp.expanded
+            && click_header(&mut rt, "status-section-header-mcp");
+        assert_eq!(
+            (
+                rt.state.status_services.mcp.expanded,
+                rt.state.status_services.plugins.expanded
+            ),
+            (true, true),
+            "cannot reopen services in B after folding in A: MCP clicked={mcp_clicked}, Plugins clicked={plugins_clicked}"
+        );
+        poll_at(&mut rt.state, 2.0);
+        serve_b(&mut rt, &http).await;
+        assert!(visible(&rt, "mcp-switch-docs-b") && visible(&rt, "plugin-row-plugin-b"));
+        assert!(!visible(&rt, "mcp-switch-docs") && !visible(&rt, "plugin-row-acme-plugin"));
+    });
+}
+
+#[test]
+fn debug_shell_status_s3_unsupported_inventory_stops_after_foreign_write() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut b = http.backend.clone();
+        b.session_directory = Some("/repo".into());
+        let mut s = init_folded();
+        s.status_services.plugins.expanded = true;
+        s.status_services.bind(&b);
+        s.status_services.online(true);
+        s.status_services.show(true);
+        s.status_services.plugins.show(false);
+        let kind = barrier::Kind::Plugins;
+        let generation = barrier::settled_id(&kind, &b.base);
+        barrier::try_begin(
+            kind,
+            &b.base,
+            generation,
+            barrier::next_observer(),
+            s.wake.clone(),
+        )
+        .unwrap()
+        .finish(Ok(()));
+        poll_at(&mut s, 0.1);
+        assert!(
+            !poll_at(&mut s, 0.2),
+            "hidden plugins keep requesting redraws"
+        );
+        assert!(!s.status_services.plugins.reading());
+        s.status_services.plugins.show(true);
+        poll_at(&mut s, 1.0);
+        for route in ["/plugin-controls?", "/instance/api/plugin?"] {
+            let req = http.accept().await;
+            assert!(req.header.contains(route), "{}", req.header);
+            req.reply(501, json!({})).await;
+        }
+        poll_until(&mut s, 1.0, |s| s.status_services.plugins.unsupported);
+        poll_at(&mut s, 2.0);
+        assert!(
+            !s.status_services.plugins.reading(),
+            "unsupported inventory was retried"
+        );
+        http.quiet().await;
+    });
+}
+
+#[test]
 fn folded_sections_stay_idle_and_expand_fetches_with_location() {
     crate::platform::block_on(async {
         let http = Http::new().await;

@@ -11,7 +11,7 @@ pub(super) fn encode_for_save(snapshot: &Snapshot) -> Result<(Vec<u8>, bool), Er
         return Ok((bytes, false));
     }
     let mut valid = snapshot.clone();
-    let dropped_drafts = trim_archives(&mut valid);
+    let dropped_drafts = prepare_draft_budget(&mut valid);
     if let Ok(bytes) = encode(&valid) {
         return Ok((bytes, dropped_drafts));
     }
@@ -100,9 +100,14 @@ pub(super) fn encode_for_save(snapshot: &Snapshot) -> Result<(Vec<u8>, bool), Er
     fit_parts(&mut valid).map(|bytes| (bytes, true))
 }
 
-/// Fit archived receipts and tabs before applying the ordinary draft budgets.
+/// Admission and saving both give drafts and receipts priority over branch expansion.
 /// Returns whether any archived draft had to be omitted.
-pub(super) fn trim_archives(snapshot: &mut Snapshot) -> bool {
+pub(super) fn prepare_draft_budget(snapshot: &mut Snapshot) -> bool {
+    for tab in &mut snapshot.tabs {
+        if let Tab::Workspace(saved) = tab {
+            saved.view.expanded_session_ids.clear();
+        }
+    }
     trim_receipts(snapshot);
     snapshot.tabs.retain(|tab| {
         !matches!(tab, Tab::Workspace(w)

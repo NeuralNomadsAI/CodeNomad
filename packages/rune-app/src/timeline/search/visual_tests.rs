@@ -44,6 +44,70 @@ fn connected_state() -> (State, crate::backend::Backend) {
     (s, backend)
 }
 
+fn search_with_hits(count: usize) -> State {
+    let (mut s, mut backend) = connected_state();
+    backend.session = "s".into();
+    s.transcript_display.timeline.backend = Some(backend);
+    fixture_hits(&mut s, count);
+    s
+}
+
+#[test]
+fn audit_chat_retry_revokes_the_jump_from_partial_results() {
+    let mut s = search_with_hits(1);
+    let (send, commands) = bounded(1);
+    s.commands = Some(send);
+    let mut rt = Runtime::new(s, view, (900., 600.), Env::new(false, 1.));
+    rt.update(|s, tx| {
+        select(s, 0, tx);
+        state(s).error = true; // A later batch failed after the first hit was selected.
+    });
+    let crate::transport::Command::Anchor(jump) = commands.try_recv().unwrap() else {
+        panic!("expected a distant jump")
+    };
+    settle(&mut rt);
+    let (x, y) = rt.find("history-search-retry").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(state(&mut rt.state).page().is_none());
+    assert!(
+        jump.cancelled.is_closed(),
+        "retry left the discarded hit in flight"
+    );
+    assert!(rt.state.transcript_display.search_highlight.is_none());
+}
+
+#[test]
+fn audit_chat_previous_from_query_reveals_the_last_result() {
+    let mut s = search_with_hits(20);
+    s.messages.push(
+        crate::history::decode_message(&serde_json::json!({
+            "id":"row-19","type":"user","text":"Long matching row 19"
+        }))
+        .unwrap()
+        .into(),
+    );
+    let mut rt = Runtime::new(s, view, (900., 600.), Env::new(false, 1.));
+    rt.update(open);
+    settle(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    settle(&mut rt);
+    assert_eq!(state(&mut rt.state).selected, Some(19));
+    let [_, top, _, height] = rt.presented("history-search-results").unwrap().0;
+    let [_, y, _, h] = rt.presented("history-hit-s-row-19").unwrap().0;
+    assert!(
+        y < top + height && y + h > top,
+        "selected result is outside the list: y={y}, top={top}, height={height}"
+    );
+}
+
 #[test]
 fn search_window_surfaces_match_counter_and_tooltips_hold_in_light_and_dark() {
     let inspect = |dark: bool| {

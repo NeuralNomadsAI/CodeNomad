@@ -458,6 +458,67 @@ fn home_view_adapts_between_two_columns_on_desktop_and_stacked_on_mobile() {
 }
 
 #[test]
+fn rendered_saved_server_rejects_a_changed_destination() {
+    let mut s = connected_home_state();
+    s.screen.launcher_mut().unwrap().version_meta =
+        Some(launcher::VersionMeta::fixture_local_servers());
+    let servers = |url: &str| {
+        serde_json::json!({
+            "remoteServers": [{"id":"studio", "name":"Studio", "baseUrl":url}]
+        })
+    };
+    settings::fixture_state(&mut s, servers("https://studio.test"));
+    let mut rt = Runtime::new(s, crate::view, (1040.0, 720.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.02);
+    let (x, y) = rt.find("launcher-saved-server-studio").unwrap();
+    settings::fixture_state(&mut rt.state, servers("https://studio.test:9443"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(rt.state.screen.launcher().unwrap().saved_server.is_none());
+}
+
+#[test]
+fn rendered_recent_actions_stay_bound_to_the_browsed_server() {
+    for key in [
+        recent::open_badge_key("/Users/alice/work/alpha"),
+        "project-p-alpha".to_owned(),
+    ] {
+        let mut s = connected_home_state();
+        s.screen.launcher_mut().unwrap().version_meta =
+            Some(launcher::VersionMeta::fixture_local_servers());
+        let recents = settings::recent_folders_raw(&s).unwrap();
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "recentFolders": recents,
+                "remoteServers": [{"id":"studio", "name":"Studio", "baseUrl":"https://studio.test"}]
+            }),
+        );
+        let mut rt = Runtime::new(s, crate::view, (1040.0, 720.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+        assert!(rt.find("launcher-saved-server-studio").is_some());
+        let (x, y) = rt.find(&key).unwrap();
+        let remote = launcher::saved_server::Selection::fixture_connected(
+            settings::remote_servers_snapshot(&rt.state).remove(0),
+            holding_backend(),
+            "studio".into(),
+        );
+        assert!(launcher::saved_server::activate(
+            rt.state.screen.launcher_mut().unwrap(),
+            Some(remote)
+        ));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(workspace::active_workspace(&rt.state).is_none(), "{key}");
+        assert!(!rt.state.screen.launcher().unwrap().pending, "{key}");
+    }
+}
+
+#[test]
 fn home_view_open_badge_switches_tab_and_recent_menu_renames_and_removes() {
     let mut rt = Runtime::new(
         connected_home_state(),
@@ -619,6 +680,18 @@ fn home_view_recents_sort_and_patch_persistence_coalescing_and_rollback() {
     let (gate_tx, gate_rx) = mpsc::channel::<()>();
     let (entered_tx, entered_rx) = mpsc::channel::<()>();
 
+    let mut s = connected_home_state();
+    let backend = crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+    s.screen.launcher_mut().unwrap().connection = Some(backend);
+    let mut saved = serde_json::json!({
+        "recentFolders": [
+            { "path": "/Users/alice/work/alpha", "lastAccessed": 1000, "projectName": "Alpha Saved" },
+            { "path": "/Users/alice/work/gamma", "lastAccessed": 5000 },
+            { "path": "/Users/alice/work/beta", "lastAccessed": 3000, "projectName": "Beta Saved" }
+        ]
+    });
+    settings::fixture_state(&mut s, saved.clone());
+
     let patches_srv = patches.clone();
     let fail_srv = fail_next.clone();
     let gate_srv = gate_first.clone();
@@ -658,20 +731,24 @@ fn home_view_recents_sort_and_patch_persistence_coalescing_and_rollback() {
             let Some(end) = header_end else {
                 continue;
             };
-            let body_bytes = &buf[end..buf.len().min(end + content_len)];
-            let body: serde_json::Value =
-                serde_json::from_slice(body_bytes).unwrap_or(serde_json::Value::Null);
-            let should_gate = gate_srv.swap(false, Ordering::SeqCst);
-            if should_gate {
+            let patch = buf.starts_with(b"PATCH /api/storage/state/ui ");
+            if patch && gate_srv.swap(false, Ordering::SeqCst) {
                 let _ = entered_tx.send(());
                 let _ = gate_rx.recv();
             }
-            let should_fail = fail_srv.swap(false, Ordering::SeqCst);
-            patches_srv.lock().unwrap().push(body.clone());
+            let should_fail = patch && fail_srv.swap(false, Ordering::SeqCst);
+            if patch {
+                let body: serde_json::Value =
+                    serde_json::from_slice(&buf[end..end + content_len]).unwrap();
+                patches_srv.lock().unwrap().push(body.clone());
+                if !should_fail {
+                    saved = body;
+                }
+            }
             let response = if should_fail {
                 "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_owned()
             } else {
-                let payload = body.to_string();
+                let payload = saved.to_string();
                 format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     payload.len(),
@@ -681,20 +758,6 @@ fn home_view_recents_sort_and_patch_persistence_coalescing_and_rollback() {
             let _ = stream.write_all(response.as_bytes());
         }
     });
-
-    let mut s = connected_home_state();
-    let backend = crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
-    s.screen.launcher_mut().unwrap().connection = Some(backend);
-    settings::fixture_state(
-        &mut s,
-        serde_json::json!({
-            "recentFolders": [
-                { "path": "/Users/alice/work/alpha", "lastAccessed": 1000, "projectName": "Alpha Saved" },
-                { "path": "/Users/alice/work/gamma", "lastAccessed": 5000 },
-                { "path": "/Users/alice/work/beta", "lastAccessed": 3000, "projectName": "Beta Saved" }
-            ]
-        }),
-    );
 
     // 1. Entries must sort by lastAccessed descending regardless of input order.
     let entries = recent::collect_recent_entries(&s);
@@ -1666,7 +1729,10 @@ fn home_browse_separates_sidecar_settings_from_sources_and_keeps_column_headers(
 
     crate::strings::with_locale("fr", || {
         let mut s = connected_home_state();
-        settings::fixture_state(&mut s, serde_json::json!({ "locale": "fr" }));
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({ "locale": "fr", "sidecarRecents": {"remote-proxy": 1} }),
+        );
         if let Some(l) = s.screen.launcher_mut() {
             l.connection = Some(backend.clone());
             l.version_meta = Some(launcher::VersionMeta::fixture_local_servers());
@@ -1691,6 +1757,7 @@ fn home_browse_separates_sidecar_settings_from_sources_and_keeps_column_headers(
         let elements = rt.elements();
 
         // Only machines contribute to the Browse count.
+        assert!(rt.find("recent-sidecar-remote-proxy").is_some());
         assert!(
             elements
                 .iter()
@@ -1766,6 +1833,7 @@ fn home_browse_separates_sidecar_settings_from_sources_and_keeps_column_headers(
         });
         rt.frame(0.02);
         let auth_els = rt.elements();
+        assert!(rt.find("recent-sidecar-remote-proxy").is_none());
         assert!(
             auth_els
                 .iter()

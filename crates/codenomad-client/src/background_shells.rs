@@ -7,7 +7,7 @@ use crate::{
 };
 use serde_json::{Map, Value};
 
-const SHELL_LIST_BYTES: usize = 2 * 1024 * 1024;
+const SHELL_LIST_BYTES: usize = 4 * 1024 * 1024;
 const SHELL_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SHELLS: usize = 512;
 pub const DEFAULT_OUTPUT_LIMIT: usize = 1024 * 1024;
@@ -302,7 +302,7 @@ impl Backend {
         {
             return Err("invalid terminate background shell request".into());
         }
-        with_timeout(
+        let response = with_timeout(
             self.client
                 .delete(self.shell_api_url(&format!("shell/{shell_id}")))
                 .query(&[("location[directory]", directory)]),
@@ -310,6 +310,9 @@ impl Backend {
         .send()
         .await?
         .error_for_status()?;
+        if response.status() != reqwest::StatusCode::NO_CONTENT {
+            return Err("invalid shell removal acknowledgement".into());
+        }
         Ok(())
     }
 }
@@ -332,6 +335,30 @@ mod tests {
             .build()
             .unwrap()
             .block_on(future)
+    }
+
+    #[test]
+    fn running_shell_inventory_accepts_a_broker_list_between_two_and_four_mib() {
+        let rows: Vec<_> = (0..32)
+            .map(|i| {
+                json!({
+                    "id":format!("sh_{i}"), "status":"running", "cwd":"/repo",
+                    "command":"x".repeat(64 * 1024), "metadata":{"sessionID":"session"}
+                })
+            })
+            .collect();
+        let reply = json!({"location":{"directory":"/repo"}, "data":rows});
+        let route = "GET /api/workspaces/workspace/background-shells?directory=%2Frepo HTTP/1.1";
+        let result = crate::timeline::tests::http_probe(
+            vec![(route, None, reply, false)],
+            async |mut b, _| {
+                b.session_directory = Some("/repo".into());
+                b.load_background_shells(None).await
+            },
+        );
+        assert!(
+            matches!(result, BackgroundShellsListOutcome::Ok { shells, .. } if shells.len() == 32)
+        );
     }
 
     #[test]
@@ -378,6 +405,7 @@ mod tests {
                     .to_string(),
             ),
             ("204 No Content", String::new()),
+            ("307 Temporary Redirect", String::new()),
         ];
         let handle = thread::spawn(move || {
             for (status, body) in replies {
@@ -445,6 +473,7 @@ mod tests {
         assert_eq!(out.cursor, 6);
 
         block_on(backend.terminate_background_shell("/repo", "sh_1")).unwrap();
+        let redirected = block_on(backend.terminate_background_shell("/repo", "sh_2"));
         handle.join().unwrap();
 
         let reqs = seen.lock().unwrap();
@@ -452,6 +481,10 @@ mod tests {
         assert!(reqs[1].starts_with("GET /workspaces/ws_1/instance/api/shell/sh_1/output?"));
         assert!(reqs[1].contains("cursor=0"));
         assert!(reqs[2].starts_with("DELETE /workspaces/ws_1/instance/api/shell/sh_1?"));
+        assert!(
+            redirected.is_err(),
+            "a redirect does not confirm shell removal"
+        );
     }
 
     #[test]

@@ -55,6 +55,10 @@ impl Preferences {
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::settings) fn has_unconfirmed_writes(&self) -> bool {
         let base = self.config.has_unconfirmed()
+            || self
+                .closing_visibility
+                .as_ref()
+                .is_some_and(|vis| vis.has_unresolved_write())
             || self.state.has_unconfirmed()
             || self.server.has_unconfirmed()
             || self.missions.has_unconfirmed()
@@ -108,6 +112,7 @@ impl Preferences {
                             self.prepare_all_drains(rev_changed, false);
                         }
                         let (_, dropped_mid_poll, settled) = self.poll_documents_inner(false);
+                        let settled = self.poll_closing_visibility() | settled;
                         if settled {
                             settled_ops += 1;
                             if !rev_changed && !dropped_mid_poll {
@@ -195,6 +200,7 @@ impl Preferences {
             self.prepare_all_drains(rev_changed, false);
         }
         let (doc_changed, dropped_mid_poll, settled) = self.poll_documents_inner(false);
+        let settled = self.poll_closing_visibility() | settled;
         if settled {
             drain.settled_ops += 1;
             if !rev_changed && !dropped_mid_poll {
@@ -231,6 +237,7 @@ impl Preferences {
                         .as_ref()
                         .is_some_and(crate::settings::ServerOwner::backend_verified)));
         self.config.draining()
+            || self.visibility_draining()
             || self.state.draining()
             || self.server.draining()
             || self

@@ -124,6 +124,16 @@ pub(crate) fn text_key_events(text: &str, clear: bool) -> Vec<KeyEvent> {
             key: Key::Backspace,
             mods: Mods::default(),
         });
+    } else if !text.is_empty() {
+        // Collapse any selection at the document end, including in multiline fields.
+        events.push(KeyEvent {
+            key: Key::End,
+            mods: if cfg!(target_os = "macos") {
+                Mods::default()
+            } else {
+                primary_mods()
+            },
+        });
     }
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     if !normalized.is_empty() {
@@ -135,7 +145,7 @@ pub(crate) fn text_key_events(text: &str, clear: bool) -> Vec<KeyEvent> {
     events
 }
 
-fn primary_mods() -> Mods {
+pub(super) fn primary_mods() -> Mods {
     Mods {
         cmd: true,
         ctrl: !cfg!(target_os = "macos"),

@@ -199,25 +199,37 @@ pub(crate) fn session_badge_state(s: &State, session_id: &str) -> Option<Session
     None
 }
 
-/// Whether the focused window shows the chat with no pending interruption: the condition that
-/// clears a viewed conversation's Idle marker and reads its notifications.
-pub(in crate::workspace::state) fn viewing_chat(s: &State) -> bool {
+/// Workspace polling temporarily takes the UI out of State, including its reader owners.
+pub(super) fn viewed_in<'a>(s: &State, entry: &'a Entry) -> Option<&'a str> {
+    let Tab::Workspace(saved) = &entry.saved else {
+        return None;
+    };
+    let session = saved.active_session_id.as_deref()?;
     let has_pending_interruption = s.agent.as_ref().is_some_and(|a| {
         a.has_own_permissions() || a.has_own_forms() || (!a.dock_collapsed && !a.ids().is_empty())
     });
-    s.notifications.main_window_focused() && !s.screen.is_launcher() && !has_pending_interruption
+    (s.notifications.main_window_focused()
+        && !s.screen.is_launcher()
+        && crate::launcher::pending_selection(s).is_none()
+        && !has_pending_interruption
+        && !crate::git::has_preview(s)
+        && !crate::files::has_preview(s)
+        && !entry
+            .missions
+            .as_ref()
+            .is_some_and(crate::missions::Panel::has_reader)
+        && !s
+            .preview
+            .shown
+            .iter()
+            .any(|(tab, id)| tab == &entry.key && id == session))
+    .then_some(session)
 }
 
 /// The conversation the focused window shows, as the Idle marker's view check sees it.
-pub(crate) fn viewed_session(s: &State) -> Option<String> {
-    if !viewing_chat(s) {
-        return None;
-    }
+pub(crate) fn viewed_session(s: &State) -> Option<&str> {
     let ui = s.workspace.as_ref()?;
-    match &ui.entries.get(ui.active)?.saved {
-        Tab::Workspace(saved) => saved.active_session_id.clone(),
-        Tab::Blank | Tab::SideCar(_) => None,
-    }
+    viewed_in(s, ui.entries.get(ui.active)?)
 }
 
 /// Publishes the app icon's conversation status, or unread notifications when the option is

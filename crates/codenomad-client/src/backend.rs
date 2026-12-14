@@ -1031,7 +1031,7 @@ impl Backend {
             return;
         }
         let clipped: String = trimmed.chars().take(500).collect();
-        let mut table = session_errors().lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.client.session_errors();
         let slot = table.slot_mut(self.error_scope_key());
         slot.insert_message_error(message_id, clipped);
     }
@@ -1041,7 +1041,7 @@ impl Backend {
             let trimmed = m.trim();
             (!trimmed.is_empty()).then(|| trimmed.chars().take(500).collect())
         });
-        let mut table = session_errors().lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.client.session_errors();
         let key = self.error_scope_key();
         if normalized.is_some() {
             table.slot_mut(key).retry = normalized;
@@ -1055,7 +1055,7 @@ impl Backend {
             let trimmed = m.trim();
             (!trimmed.is_empty()).then(|| trimmed.chars().take(500).collect())
         });
-        let mut table = session_errors().lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.client.session_errors();
         let key = self.error_scope_key();
         if normalized.is_some() {
             table.slot_mut(key).pending_execution_error = normalized;
@@ -1065,7 +1065,7 @@ impl Backend {
     }
 
     pub fn clear_session_errors(&self) {
-        let mut table = session_errors().lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.client.session_errors();
         let key = self.error_scope_key();
         table.slots.remove(&key);
         table.order.retain(|k| k != &key);
@@ -1075,7 +1075,7 @@ impl Backend {
     /// active `retry.message` first, followed by message-level errors for the given newest-first
     /// message IDs (never tool-part errors), each capped at 500 characters.
     pub fn recent_session_errors(&self, message_ids_newest_first: &[&str]) -> Vec<String> {
-        let table = session_errors().lock().unwrap_or_else(|e| e.into_inner());
+        let table = self.client.session_errors();
         let key = self.error_scope_key();
         let Some(slot) = table.slots.get(&key) else {
             return Vec::new();
@@ -1145,22 +1145,19 @@ impl PrefetchedTailPage {
         })
     }
 
-    /// Filters out any rows hidden behind a staged undo boundary (`revert.messageID`) and
-    /// publishes timestamps/agent metadata for the surviving rows onto `backend`.
+    /// Declines the preview if the staged undo boundary is outside the tail.
+    /// Only rows before the boundary in native order publish metadata.
     pub fn apply_revert_and_publish(
         mut self,
         backend: &Backend,
         revert_boundary: Option<&str>,
     ) -> Option<(Vec<history::Row>, bool)> {
         if let Some(boundary) = revert_boundary {
-            let hidden: std::collections::HashSet<_> = self
-                .rows
-                .drain(history::before_revert(&self.rows, boundary, |row| &row.id)..)
-                .map(|row| row.id.clone())
-                .collect();
+            let cut = self.rows.iter().position(|row| row.id == boundary)?;
+            self.rows.truncate(cut);
             self.metadata
                 .messages
-                .retain(|entry| !hidden.contains(&entry.id) && entry.id != boundary);
+                .retain(|entry| self.rows.iter().any(|row| row.id == entry.id));
         }
         if self.rows.is_empty() {
             return None;
@@ -1471,7 +1468,7 @@ impl SessionErrorSlot {
 }
 
 #[derive(Default)]
-struct SessionErrorTable {
+pub(crate) struct SessionErrorTable {
     slots: std::collections::HashMap<(String, String, String), SessionErrorSlot>,
     order: std::collections::VecDeque<(String, String, String)>,
 }
@@ -1495,11 +1492,6 @@ impl SessionErrorTable {
     }
 }
 
-fn session_errors() -> &'static std::sync::Mutex<SessionErrorTable> {
-    static TABLE: std::sync::OnceLock<std::sync::Mutex<SessionErrorTable>> =
-        std::sync::OnceLock::new();
-    TABLE.get_or_init(|| std::sync::Mutex::new(SessionErrorTable::default()))
-}
 #[derive(Debug)]
 pub(crate) struct OversizedResponse;
 
@@ -1540,6 +1532,28 @@ pub(crate) async fn read_json_typed_limited<T: serde::de::DeserializeOwned>(
 #[cfg(test)]
 mod session_error_tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn client_http_recent_errors_are_scoped_to_the_attested_server() {
+        let connect = |server: &str| {
+            let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+            assert!(backend.client.attest(server, vec![]));
+            backend.workspace = "ws_reused".into();
+            backend.session = "ses_reused".into();
+            backend
+        };
+        let first = connect("first");
+        let replacement = connect("replacement");
+        first.set_session_retry(Some("Retry scheduled".into()));
+        assert_eq!(
+            first.clone().recent_session_errors(&[]),
+            ["Retry scheduled"]
+        );
+        let errors = replacement.recent_session_errors(&[]);
+        first.clear_session_errors();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
 
     #[test]
     fn extract_message_error_matches_legacy_assistant_compaction_and_idle_shapes() {

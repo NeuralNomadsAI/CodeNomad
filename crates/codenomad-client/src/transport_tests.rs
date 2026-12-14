@@ -3505,3 +3505,112 @@ fn live_text_and_reasoning_crossing_resident_limit_resync_without_killing_transp
         .expect("SSE reasoning resident limit test must complete");
     });
 }
+
+#[test]
+fn mixed_part_limit_repairs_text_and_keeps_streaming_on_the_same_connection() {
+    use crate::{
+        content::TextEvent,
+        transport::{Command, Event},
+    };
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    async fn request(listener: &tokio::net::TcpListener) -> (String, tokio::net::TcpStream) {
+        let mut reader = BufReader::new(listener.accept().await.unwrap().0);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert!(reader.read_line(&mut headers).await.unwrap() > 0);
+        }
+        let len = headers
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+            .map_or(0, |(_, v)| v.trim().parse::<usize>().unwrap());
+        reader.read_exact(&mut vec![0; len]).await.unwrap();
+        (headers.lines().next().unwrap().into(), reader.into_inner())
+    }
+
+    run(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let mut backend = Backend::unauthenticated(&format!("http://{address}/")).unwrap();
+            backend.workspace = "workspace".into();
+            backend.session = "session".into();
+            let (out, events) = bounded(16);
+            let (commands, input) = bounded(1);
+            let task = tokio::spawn(crate::transport::run_backend(
+                backend, out, input, Arc::new(|| {}),
+            ));
+
+            let (route, mut sse) = request(&listener).await;
+            assert!(route.starts_with("GET /api/events?"));
+            sse.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+                .await.unwrap();
+            let server = tokio::spawn(async move {
+                let mut parts = vec![[
+                    json!({"type":"reasoning","text":"r","time":{"created":1,"completed":2}}),
+                    json!({"type":"text","text":"t","native":{}}),
+                ]; 500].into_flattened();
+                loop {
+                    let (route, mut socket) = request(&listener).await;
+                    let body = if route.contains("/session-history/window") {
+                        let page = json!({"status":"window","latest":true,"messages":[{
+                            "id":"mixed","type":"assistant","time":{"created":1},"content":parts
+                        }]});
+                        if parts.len() == 1000 {
+                            parts.push(json!({"type":"text","text":"restored","native":{}}));
+                        }
+                        page
+                    } else if route.contains("/inbox") {
+                        json!([])
+                    } else {
+                        assert!(route.starts_with("GET /workspaces/workspace/instance/api/session/session "));
+                        json!({"id":"session","time":{"busy":1}})
+                    }.to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    socket.write_all(response.as_bytes()).await.unwrap();
+                }
+            });
+
+            let frame = |kind: &str, id: &str, ordinal: usize| {
+                let data = json!({"sessionID":"session","assistantMessageID":id,"ordinal":ordinal});
+                let value = json!({"type":"instance.event","instanceId":"workspace","event":{"type":kind,"data":data}});
+                format!("data: {value}\n\n")
+            };
+            let mut started = false;
+            while let Ok(received) = events.recv().await {
+                match received {
+                    Event::Sync(page) if !started => {
+                        assert_eq!(page.rows[0].parts.len(), 1000);
+                        // Ordinals count only text, while the live part budget counts both kinds.
+                        started = true;
+                        let start = frame("session.text.started", "mixed", 500);
+                        sse.write_all(start.as_bytes()).await.unwrap();
+                    }
+                    Event::Sync(page) => {
+                        assert!(page.rows[0].body.ends_with("\nrestored"));
+                        let next = frame("session.step.started", "reply", 0)
+                            + &frame("session.text.started", "reply", 0)
+                            + &event("workspace", "session");
+                        sse.write_all(next.as_bytes()).await.unwrap();
+                    }
+                    Event::Text(id, TextEvent::Delta { text, .. }) if id == "reply" => {
+                        assert_eq!(text, "été 🦀");
+                        commands.send(Command::Close).await.unwrap();
+                        task.await.unwrap().unwrap();
+                        server.abort();
+                        return;
+                    }
+                    Event::Failed | Event::ConnectionLost | Event::Reconnecting => panic!("lost transport"),
+                    _ => {}
+                }
+            }
+            panic!("transport ended early: {:?}", task.await);
+        })
+        .await
+        .expect("mixed part limit must not stall streaming");
+    });
+}

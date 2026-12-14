@@ -69,6 +69,42 @@ fn corrupt_window_snapshot_does_not_hide_the_file_sidecar() {
 }
 
 #[test]
+fn shell_restore_retry_reloads_repaired_window_snapshot() {
+    let temp = TempDir::new();
+    let root = temp.0.join("rune");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("state.json"), b"broken").unwrap();
+    let mut s = crate::init();
+    let mut ui = crate::workspace::Ui::new();
+    start_and_wait(&mut ui.persistence, root.clone(), &s.documents);
+    assert!(ui.persistence.poll_load().unwrap().0.is_none());
+    assert!(ui.persistence.read_error && !ui.persistence.restore_read_error);
+
+    let saved = Snapshot {
+        revision: 7,
+        saved_at: 1,
+        panel_widths: [None; 2],
+        file_wrap: None,
+        tabs: vec![super::super::Tab::Blank],
+        active: Some(0),
+    };
+    fs::write(
+        root.join("state.json"),
+        super::super::encode(&saved).unwrap(),
+    )
+    .unwrap();
+    let (wake, done) = completion_signal();
+    s.wake = wake;
+    s.workspace = Some(ui);
+    crate::workspace::retry(&mut s, &mut rune::Tx::default());
+    let p = &mut s.workspace.as_mut().unwrap().persistence;
+    assert!(p.loading, "Retry must reload the repaired snapshot");
+    done.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(p.poll_load().unwrap().0, Some(saved));
+    assert!(!p.read_error);
+}
+
+#[test]
 fn panel_widths_persist_and_restore_even_when_session_restore_is_disabled() {
     let parent = std::env::temp_dir().join(codenomad_client::http::client_id().unwrap());
     fs::create_dir(&parent).unwrap();
@@ -208,6 +244,55 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[cfg(not(mobile))]
+#[test]
+fn audit_host_final_policy_repair_reloads_before_blank_window_can_flush() {
+    use crate::platform::{block_on, storage::windows};
+
+    let root = TempDir::new();
+    let profile = root.0.join("profile");
+    let _window = windows::Window::open(profile.clone(), windows::Start::Ordinary)
+        .unwrap()
+        .unwrap();
+    let store = block_on(Store::open_window(
+        profile.clone(),
+        profile.clone(),
+        true,
+        true,
+    ))
+    .unwrap();
+    let snapshot = br#"{"version":1,"revision":7,"savedAt":42,"layout":{},"session":{"tabs":[{"kind":"blank"}],"activeTabIndex":0}}"#;
+    let mut blank = decode(snapshot).unwrap();
+    blank.revision = 8;
+    block_on(store.save(snapshot.to_vec())).unwrap();
+    let draft = br#"[["installation","/project","/project","note.rs",null,"unsaved",null]]"#;
+    store.save_file_drafts(draft).unwrap();
+    let marker = profile.join("restore-enabled.json");
+    fs::write(&marker, b"{bad").unwrap();
+
+    let mut state = Persistence::new();
+    let (wake, done) = completion_signal();
+    state.reload_from_store(store, wake.clone());
+    done.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(state.poll_load().unwrap().2.is_err());
+    let documents = Documents::default();
+    documents.block_file_draft_updates(true);
+    let mut outlines = Default::default();
+    fs::write(marker, br#"{"restoreEnabled":true}"#).unwrap();
+    state.profile_policy = Some(windows::policy(&profile).unwrap());
+    assert!(state.poll_profile_policy(8, &documents, &mut outlines, wake.clone()));
+    if state.mutating {
+        done.recv_timeout(Duration::from_secs(3)).unwrap();
+        state.poll_profile_policy(8, &documents, &mut outlines, wake);
+    }
+    assert!(!state.flush(&blank));
+    assert!(documents.file_draft_updates_blocked());
+    done.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (saved, _, drafts) = state.poll_load().unwrap();
+    assert_eq!(saved.unwrap().revision, 7);
+    assert_eq!(drafts.unwrap().unwrap(), draft);
 }
 
 #[test]

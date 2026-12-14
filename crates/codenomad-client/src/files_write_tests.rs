@@ -110,6 +110,47 @@ fn conditional_write_preserves_scope_bytes_and_opaque_version_without_retry() {
 }
 
 #[test]
+fn conditional_write_accepts_text_that_exceeds_eight_mib_only_after_json_escaping() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    run(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let b = backend(format!("http://{}/", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut header = String::new();
+            while !header.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut header).await.unwrap(), 0);
+            }
+            let length = header
+                .to_ascii_lowercase()
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: ")?.parse::<usize>().ok())
+                .unwrap();
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&body).unwrap()
+        });
+        let text = "\"".repeat(4 * 1024 * 1024);
+        let result = b
+            .write_file("/trial", "quotes.txt", &text, "v1")
+            .await
+            .unwrap();
+        assert_eq!(result, WriteResult::Saved(None));
+        assert_eq!(
+            server.await.unwrap(),
+            json!({"contents":text,"expectedVersion":"v1"})
+        );
+    });
+}
+
+#[test]
 fn invalid_or_unversioned_writes_fail_before_dispatch() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();

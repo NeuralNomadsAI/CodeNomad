@@ -78,16 +78,17 @@ impl Selection {
         let Some(folder) = self.named_folder(key) else {
             return Remembered::Present;
         };
-        let unavailable = match fs::symlink_metadata(&folder) {
-            Ok(metadata) if linked(&metadata) => Remembered::Unavailable,
-            Ok(_) => Remembered::Missing,
-            Err(error) if missing(&error) => return Remembered::Missing,
-            Err(_) => return Remembered::Present,
-        };
-        match fs::metadata(folder) {
-            Ok(metadata) if !metadata.is_dir() => unavailable,
-            Err(error) if missing(&error) => unavailable,
-            _ => Remembered::Present,
+        match fs::symlink_metadata(&folder) {
+            Ok(_) if folder.is_dir() => Remembered::Present,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // Windows can report a missing child when scopes itself is a file.
+                match fs::symlink_metadata(self.electron_base.join("scopes")) {
+                    Ok(meta) if meta.is_dir() && !linked(&meta) => Remembered::Missing,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Remembered::Missing,
+                    _ => Remembered::Unavailable,
+                }
+            }
+            _ => Remembered::Unavailable,
         }
     }
 
@@ -192,13 +193,6 @@ enum Remembered {
     Unavailable,
 }
 
-fn missing(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    )
-}
-
 fn remembered_entry(choices: &Map<String, Value>, key: &str) -> Option<String> {
     parse_profile_name(choices.get(key)?.as_str()?).ok()
 }
@@ -214,11 +208,15 @@ pub(super) fn read_bounded(path: &Path, limit: u64) -> Option<(Vec<u8>, fs::Meta
     (bytes.len() as u64 <= limit).then_some((bytes, metadata))
 }
 
-/// `None` is reserved for a newer version; absent or corrupt files are treated as empty.
+/// A file we cannot read within the bound may belong to a newer version.
 fn read_choices(directory: &Path) -> Option<Map<String, Value>> {
-    let Some(value) = read_bounded(&directory.join(CHOICES), MAX_BYTES)
-        .and_then(|(bytes, _)| serde_json::from_slice::<Value>(&bytes).ok())
-    else {
+    let path = directory.join(CHOICES);
+    let Some((bytes, _)) = read_bounded(&path, MAX_BYTES) else {
+        return fs::symlink_metadata(path)
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+            .then(Map::new);
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
         return Some(Map::new());
     };
     match value["version"].as_u64() {
@@ -246,16 +244,16 @@ fn read_choices(directory: &Path) -> Option<Map<String, Value>> {
 }
 
 fn create_missing_folder(folder: &Path) -> io::Result<bool> {
-    match fs::symlink_metadata(folder) {
-        Err(error) if missing(&error) => {}
-        _ => return Ok(false),
-    }
     if let Some(parent) = folder.parent() {
         fs::create_dir_all(parent)?;
     }
     match fs::create_dir(folder) {
         Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error)
+            if error.kind() == io::ErrorKind::AlreadyExists && super::non_linked_dir(folder) =>
+        {
+            Ok(false)
+        }
         Err(error) => Err(error),
     }
 }

@@ -438,6 +438,7 @@ impl Snapshot {
             let reenable_scope = if disabled {
                 match controlling_scope.and_then(ConfigScope::control_scope) {
                     Some(scope) if self.scope_available(scope) => Some(scope),
+                    _ if control.is_some_and(|c| c.project == ScopeRuleState::Enabled) => None,
                     _ if self.project_available() => Some(Scope::Project),
                     _ => None,
                 }

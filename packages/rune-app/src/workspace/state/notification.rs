@@ -1,5 +1,6 @@
 use super::{Backend, Entry, State, Tab};
 use crate::shell::notifications::Target;
+use codenomad_client::settings::servers::{display_name, same_destination};
 use codenomad_client::{Receiver, bounded};
 use rune::Tx;
 
@@ -76,6 +77,43 @@ pub(crate) fn owns_notification(s: &State, target: &Target) -> bool {
     }))
 }
 
+impl super::Ui {
+    pub(crate) fn notification_relay_name(
+        &self,
+        s: &State,
+        target: &Target,
+        host: &Backend,
+    ) -> Option<String> {
+        let entry = self
+            .entries
+            .iter()
+            .find(|e| Some(&e.key) == target.tab.as_ref())?;
+        let (Some(binding), Tab::Workspace(saved)) = (&entry.binding, &entry.saved) else {
+            return None;
+        };
+        let selected = entry
+            .selected_server
+            .as_ref()
+            .or_else(|| s.screen.launcher()?.saved_server.as_ref())?;
+        if !binding.client.relayed()
+            || binding.client.attestation_revoked()
+            || binding.host_base() != host.base
+            || saved.backend_id.as_ref() != Some(&selected.profile.id)
+            || saved.server_id.is_none()
+            || binding.client.server_identity() != saved.server_id.as_deref()
+            || !owns_notification(s, target)
+            || !crate::settings::multi_backend(s)
+        {
+            return None;
+        }
+        let profiles = crate::settings::remote_servers_snapshot(s);
+        let current = profiles
+            .iter()
+            .find(|p| same_destination(p, &selected.profile))?;
+        Some(display_name(current, &profiles))
+    }
+}
+
 fn backend(s: &State, target: &Target) -> Option<Backend> {
     if !owns_notification(s, target) {
         return None;
@@ -106,16 +144,18 @@ pub(crate) fn workspace_notification(
     session: &str,
 ) -> Option<(Target, String, Backend)> {
     let ui = s.workspace.as_ref()?;
+    let launcher = s.screen.launcher()?;
+    let source = launcher.connection.as_ref()?;
+    // Catalogue hints carry workspace IDs local to the watched server.
     let (entry, saved) = ui.entries.iter().find_map(|entry| match &entry.saved {
-        Tab::Workspace(saved) if saved.workspace_id.as_deref() == Some(workspace) => {
+        Tab::Workspace(saved)
+            if saved.workspace_id.as_deref() == Some(workspace)
+                && crate::launcher::matches_saved_backend(launcher, saved) =>
+        {
             Some((entry, saved))
         }
         _ => None,
     })?;
-    let source = entry
-        .binding
-        .as_ref()
-        .or_else(|| s.screen.launcher()?.connection.as_ref())?;
     let target = Target {
         tab: Some(entry.key.clone()),
         backend_url: source.base.clone(),
@@ -353,6 +393,7 @@ pub(crate) fn open_notification(
         files.close_reader();
     }
     super::close_mission_reader(s);
+    crate::preview::show_chat(s, tx);
     crate::chat::reading::restore_position(s, tx);
     if target.tab.is_some() {
         crate::launcher::choose_destination(s, target.session.clone(), Some(ticket), tx);

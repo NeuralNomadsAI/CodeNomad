@@ -20,12 +20,16 @@ impl Children {
         let (cancel, cancelled) = bounded(1);
         let (retry, retry_rx) = bounded(1);
         let (expected_parent, child) = ck.clone();
+        let generation = children.next_generation();
         let watcher = Watcher {
+            generation,
+            settlement: settlement.clone(),
+            #[cfg(test)]
+            _fixture_watch: None,
             _cancel: cancel,
             retry,
             result,
         };
-        let generation = children.next_generation();
         if let Some(entry) = children.entries.get_mut(&ck) {
             entry.cards.insert(key.into(), Rc::downgrade(lease));
             entry.watch = WatchState::Active(watcher);
@@ -72,6 +76,7 @@ impl Children {
                 let mut last_exec_end: Option<u64> = None;
                 let mut live_page: Option<crate::history::Page> = None;
                 loop {
+                    let rev_before = settlement.revocation_gen();
                     let drain = settlement.take();
                     if drain.revoked {
                         owed_calls.clear();
@@ -181,7 +186,8 @@ impl Children {
                             }
                         }
                         if live_changed && let Some(page) = live_page.as_ref() {
-                            let snap = snapshot_with_frozen(page.clone(), &frozen_ends);
+                            let mut snap = snapshot_with_frozen(page.clone(), &frozen_ends);
+                            snap.file_epoch = (generation, rev_before);
                             if out
                                 .try_send(ChildUpdate::Loaded {
                                     snapshot: snap,
@@ -194,7 +200,6 @@ impl Children {
                             }
                         }
                     }
-                    let rev_before = settlement.revocation_gen();
                     let fetched = {
                         let Some(_slot) = reads.background(&cancelled).await else {
                             break;
@@ -361,9 +366,11 @@ impl Children {
                                 && pending_events.is_empty();
                             let running = page.running;
                             live_page = Some(page.clone());
+                            let mut snapshot = snapshot_with_frozen(page, &frozen_ends);
+                            snapshot.file_epoch = (generation, rev_before);
                             (
                                 ChildUpdate::Loaded {
-                                    snapshot: snapshot_with_frozen(page, &frozen_ends),
+                                    snapshot,
                                     settled,
                                     unavailable: false,
                                 },

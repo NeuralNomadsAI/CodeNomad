@@ -2,7 +2,7 @@
 mod bridge;
 
 use super::{
-    bridge::Message,
+    bridge::{FrameScope, Message},
     viewport_picker::{Frame, Preset},
 };
 use crate::backend::Backend;
@@ -11,9 +11,13 @@ use rune::WindowHandle;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlIFrameElement;
 
-const WEB_PREVIEW_SANDBOX: &str = "allow-forms allow-modals allow-popups allow-scripts";
-const SIDECAR_SANDBOX: &str =
-    "allow-forms allow-modals allow-popups allow-scripts allow-same-origin";
+fn sandbox(retain_origin: bool) -> &'static str {
+    if retain_origin {
+        "allow-forms allow-modals allow-popups allow-scripts allow-same-origin"
+    } else {
+        "allow-forms allow-modals allow-popups allow-scripts"
+    }
+}
 
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +54,7 @@ pub(super) fn event_init_error_key(key: &'static str) -> &'static str {
 #[derive(Default)]
 pub(super) struct PlatformHost {
     active_key: Option<(ViewKind, String)>,
+    active_restricted: bool,
     iframe: Option<HtmlIFrameElement>,
     current_src: String,
     last_frame: Option<Frame>,
@@ -82,7 +87,11 @@ impl PlatformHost {
         _sidecar_auth: Option<(&Backend, &str)>,
         wake: codenomad_client::Wake,
     ) {
-        if self.active_key.as_ref() == Some(&key) && self.iframe.is_some() {
+        if self.active_key.as_ref() == Some(&key)
+            && self.active_restricted == restricted
+            && self.current_src == url
+            && self.iframe.is_some()
+        {
             return;
         }
         self.close();
@@ -110,16 +119,18 @@ impl PlatformHost {
         } else {
             // A saved server's SideCar is preview content, never the app's origin: its own
             // isolated `<capability>.preview.localhost` origin, or an opaque one on a host path.
-            let isolated = url::Url::parse(url)
-                .ok()
-                .and_then(|u| u.host_str().map(|h| h.ends_with(".preview.localhost")))
-                .unwrap_or(false);
-            let sandbox = if restricted && !isolated {
-                WEB_PREVIEW_SANDBOX
-            } else {
-                SIDECAR_SANDBOX
-            };
-            let _ = iframe.set_attribute("sandbox", sandbox);
+            let trusted = key.0 == ViewKind::SideCar && !restricted;
+            let isolated = url::Url::parse(url).ok().and_then(|url| {
+                let owner = web_sys::Location::origin(&web_sys::window()?.location()).ok()?;
+                FrameScope::new(&url, &owner)?.dedicated_origin
+            });
+            if iframe
+                .set_attribute("sandbox", sandbox(trusted || isolated.is_some()))
+                .is_err()
+            {
+                self.unavailable_key = Some("rune.open_error");
+                return;
+            }
             iframe.set_src(url);
         }
         let style = iframe.style();
@@ -133,8 +144,7 @@ impl PlatformHost {
             return;
         }
         if key.0 == ViewKind::WebPreview {
-            self.bridge = bridge::fenced_guest(&iframe, url)
-                .and_then(|guest| FrameBridge::attach(&guest, url, wake.clone()));
+            self.bridge = bridge::fenced_guest(&iframe, url, wake.clone());
             if self.bridge.is_none() {
                 iframe.remove();
                 self.unavailable_key = Some("rune.open_error");
@@ -142,6 +152,7 @@ impl PlatformHost {
             }
         }
         self.active_key = Some(key);
+        self.active_restricted = restricted;
         self.iframe = Some(iframe);
         self.current_src = url.to_owned();
         self.wake = Some(wake);
@@ -151,18 +162,16 @@ impl PlatformHost {
     }
 
     pub(super) fn navigate(&mut self, url: &str) -> Result<(), &'static str> {
-        if let (Some((ViewKind::WebPreview, id)), Some(wake)) = (&self.active_key, &self.wake) {
+        if let (Some(key), Some(wake)) = (&self.active_key, &self.wake) {
             // A new WindowProxy fences messages posted by the document being replaced.
-            let key = (ViewKind::WebPreview, id.clone());
+            let key = key.clone();
+            let restricted = self.active_restricted;
             let wake = wake.clone();
             self.close();
-            self.ensure(None, key, url, true, None, wake);
+            self.ensure(None, key, url, restricted, None, wake);
             if let Some(key) = self.unavailable_key {
                 return Err(key);
             }
-        } else if let Some(iframe) = &self.iframe {
-            iframe.set_src(url);
-            self.current_src = url.to_owned();
         }
         Ok(())
     }
@@ -267,6 +276,7 @@ impl PlatformHost {
             iframe.remove();
         }
         self.active_key = None;
+        self.active_restricted = false;
         self.current_src.clear();
         self.last_frame = None;
         self.last_visible = false;

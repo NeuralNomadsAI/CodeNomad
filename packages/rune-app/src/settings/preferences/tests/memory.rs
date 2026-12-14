@@ -1,6 +1,325 @@
 use super::*;
 use crate::settings::memory::action;
 
+const SESSION_GET: &str = "GET /workspaces/project/instance/api/session/session HTTP/1.1";
+
+async fn reply_location(req: Request) {
+    assert_eq!(req.first, SESSION_GET);
+    req.reply(
+        200,
+        json!({"data":{"id":"session","location":{"directory":"/repo"}}}),
+    )
+    .await;
+}
+
+async fn loaded_project_memory() -> (TcpListener, Preferences, Value) {
+    let (listener, mut prefs) = fixture().await;
+    prefs.provider_target = Some(crate::settings::providers::Target::fixture(
+        prefs.backend.clone().unwrap(),
+        "project",
+        Some("session"),
+    ));
+    prefs.memory.show(true);
+    poll_next_request(&mut prefs, &listener)
+        .await
+        .reply(200, json!({"enabled":true}))
+        .await;
+    reply_location(poll_next_request(&mut prefs, &listener).await).await;
+    let list = json!({
+        "scopeKey":"a".repeat(64), "cleanupDirectory":"/repo", "cleanupWritable":true,
+        "observedAt":"2026-01-02T00:00:00Z",
+        "entries":[{
+            "id":"entry", "title":"Title", "type":"fact", "text":"Before",
+            "createdAt":"2026-01-01T00:00:00Z", "updatedAt":"2026-01-01T00:00:00Z",
+            "revision":"b".repeat(64), "flagged":false
+        }]
+    });
+    let req = request(&listener).await;
+    assert_eq!(req.body["context"]["directory"], "/repo");
+    req.reply(200, list.clone()).await;
+    wait_until(|| {
+        prefs.poll();
+        prefs.memory.review_first_edit().is_some()
+    })
+    .await;
+    (listener, prefs, list)
+}
+
+#[test]
+fn audit_prefs_global_memory_remains_readable_when_project_is_offline() {
+    use crate::settings::memory::{review::Action, review_action};
+    use codenomad_client::settings::memory::Scope;
+    platform::block_on(async {
+        for online in [true, false] {
+            let (listener, mut prefs, mut list) = loaded_project_memory().await;
+            prefs
+                .provider_target
+                .as_mut()
+                .unwrap()
+                .native_transport(online);
+            prefs.poll();
+            assert!(review_action(&mut prefs, Action::Scope(Scope::Global)));
+            if online {
+                let get = poll_next_request(&mut prefs, &listener).await;
+                assert_eq!(get.first, SESSION_GET);
+                get.reply(503, json!({})).await;
+            }
+            let req = poll_next_request(&mut prefs, &listener).await;
+            assert_eq!(req.first, "POST /api/memory HTTP/1.1");
+            assert_eq!(
+                req.body,
+                json!({"operation":{"scope":"global","action":"list"}})
+            );
+            list["scopeKey"] = json!("global");
+            req.reply(200, list).await;
+            wait_until(|| {
+                prefs.poll();
+                prefs.memory.review_first_edit().is_some()
+            })
+            .await;
+            review_action(&mut prefs, Action::Tidy);
+            assert!(!prefs.memory.cancel_cleanup_confirmation());
+        }
+    });
+}
+
+#[test]
+fn audit_prefs_memory_move_blocks_forget_until_location_is_revalidated() {
+    use crate::settings::memory::{review::Action, review_action};
+    use codenomad_client::transport::{Event, WorkspaceEvent};
+    platform::block_on(async {
+        let (listener, prefs, _) = loaded_project_memory().await;
+        let edit = prefs.memory.review_first_edit().unwrap();
+        assert!(prefs.memory.review_writable(&edit));
+        let root = crate::init();
+        *root.settings.shared.borrow_mut() = prefs;
+        crate::settings::connection_event(
+            &root,
+            &Event::Workspace(WorkspaceEvent::SessionMoved {
+                workspace_id: "project".into(),
+                session_id: "session".into(),
+            }),
+            true,
+        );
+        let mut prefs = root.settings.shared.take();
+        prefs.poll();
+        assert!(!review_action(
+            &mut prefs,
+            Action::Write(edit.clone(), None)
+        ));
+        let get = request(&listener).await;
+        assert_eq!(get.first, SESSION_GET);
+        get.reply(503, json!({})).await;
+        wait_until(|| prefs.poll()).await;
+        assert!(!review_action(&mut prefs, Action::Write(edit, None)));
+    });
+}
+
+#[test]
+fn audit_prefs_memory_move_during_forget_attestation_blocks_delete_before_next_poll() {
+    use crate::settings::memory::{review::Action, review_action};
+    platform::block_on(async {
+        let (listener, mut prefs, _) = loaded_project_memory().await;
+        let backend = prefs.backend.clone().unwrap();
+        let (watch, task) = PreferencesWatch::task(backend.clone(), None, Arc::new(|| {}));
+        platform::spawn(task);
+        let mut events = request(&listener).await;
+        assert!(events.first.starts_with("GET /api/events?"));
+        events
+            .socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+            .await
+            .unwrap();
+        wait_until(|| watch.is_connected()).await;
+        attest(&listener, &backend, "profile-a").await;
+
+        let edit = prefs.memory.review_first_edit().unwrap();
+        assert!(review_action(&mut prefs, Action::Write(edit.clone(), None)));
+        let (wake, settled) = bounded(1);
+        prefs.window_wake = Some(Arc::new(move || {
+            let _ = wake.try_send(());
+        }));
+        assert!(prefs.poll());
+        let meta = request(&listener).await;
+        assert_eq!(meta.first, "GET /api/meta HTTP/1.1");
+        assert!(settled.try_recv().is_err());
+
+        // Only the stream hub sees the move before the worker resumes.
+        let revision = || backend.client.location_revision("project", Some("session"));
+        let before = revision();
+        events
+            .socket
+            .write_all(
+                b"data: {\"type\":\"instance.event\",\"instanceId\":\"project\",\"event\":{\"type\":\"session.moved\",\"data\":{\"sessionID\":\"session\"}}}\n\n",
+            )
+            .await
+            .unwrap();
+        wait_until(|| revision() != before).await;
+        meta.reply(200, json!({"apiContract":1,"serverId":"profile-a"}))
+            .await;
+        timeout(Duration::from_secs(3), async {
+            while settled.try_recv().is_err() {
+                if let Ok(Ok((socket, _))) =
+                    timeout(Duration::from_millis(20), listener.accept()).await
+                {
+                    let req = read_request(socket, Duration::from_secs(2)).await;
+                    assert_ne!(req.body["operation"]["action"], "delete", "{}", req.first);
+                }
+            }
+        })
+        .await
+        .unwrap();
+        prefs.poll();
+        assert!(matches!(
+            prefs.memory.review_write_result(&edit),
+            Some(Err(_))
+        ));
+        assert!(!prefs.memory.has_unconfirmed_entry_write());
+    });
+}
+
+#[test]
+fn audit_prefs_memory_confirmed_readback_clears_unsaved_draft() {
+    use crate::settings::memory::{
+        editor::Editor,
+        review::{Action, Fields},
+        review_action,
+    };
+    platform::block_on(async {
+        let (listener, mut prefs, mut list) = loaded_project_memory().await;
+        let edit = prefs.memory.review_first_edit().unwrap();
+        let mut editor = Editor::default();
+        editor.open(edit.clone());
+        editor.edit_text("After");
+        let fields = Fields {
+            title: edit.entry.title.clone(),
+            kind: edit.entry.kind,
+            text: editor.draft_text().into(),
+        };
+        assert!(review_action(&mut prefs, Action::Write(edit, Some(fields))));
+        editor.mark_submitted();
+        let save = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(save.body["operation"]["content"]["text"], "After");
+        drop(save);
+        let location = poll_next_request(&mut prefs, &listener).await;
+        prefs
+            .memory
+            .poll_editor(prefs.backend.as_ref(), &mut editor);
+        reply_location(location).await;
+        list["entries"][0]["text"] = json!("After");
+        list["entries"][0]["revision"] = json!("c".repeat(64));
+        request(&listener).await.reply(200, list).await;
+        wait_until(|| {
+            prefs.poll();
+            prefs
+                .memory
+                .poll_editor(prefs.backend.as_ref(), &mut editor);
+            prefs
+                .memory
+                .review_first_edit()
+                .is_some_and(|e| e.entry.text == "After")
+        })
+        .await;
+        assert!(!prefs.memory.has_unconfirmed_entry_write());
+        assert!(
+            !editor.has_unsaved(),
+            "the saved text must not prompt for discard"
+        );
+    });
+}
+
+#[test]
+fn audit_prefs_memory_other_namespace_cannot_confirm_lost_delete() {
+    use crate::settings::memory::{review::Action, review_action};
+    platform::block_on(async {
+        let (listener, mut prefs, mut list) = loaded_project_memory().await;
+        let edit = prefs.memory.review_first_edit().unwrap();
+        assert!(review_action(&mut prefs, Action::Write(edit, None)));
+        let delete = poll_next_request(&mut prefs, &listener).await;
+        assert_eq!(delete.body["operation"]["action"], "delete");
+        drop(delete);
+        let location = poll_next_request(&mut prefs, &listener).await;
+        assert!(prefs.memory.has_unconfirmed_entry_write());
+        reply_location(location).await;
+        // The repository at the same path now has a different Git remote.
+        list["scopeKey"] = json!("d".repeat(64));
+        list["entries"] = json!([]);
+        request(&listener).await.reply(200, list).await;
+        wait_until(|| {
+            prefs.poll();
+            prefs.memory.review_first_edit().is_none()
+        })
+        .await;
+        assert!(prefs.memory.has_unconfirmed_entry_write());
+    });
+}
+
+#[cfg(not(mobile))]
+async fn confirmed_tidy() -> (
+    TcpListener,
+    crate::State,
+    rune::Runtime<crate::settings::view::Window>,
+    Value,
+) {
+    use crate::settings::memory::{cleanup, review::Action, review_action};
+    let (listener, mut prefs, list) = loaded_project_memory().await;
+    let mut backend = prefs.backend.clone().unwrap();
+    let project = crate::catalog::Project {
+        id: "project".into(),
+        path: "/repo".into(),
+        temporary: false,
+    };
+    let mut root = crate::init();
+    let mut launcher = crate::launcher::Launcher::fixture();
+    launcher.connection = Some(backend.clone());
+    launcher.project = Some(project.clone());
+    root.screen = crate::Screen::Launcher(Box::new(launcher));
+    root.workspace = Some(crate::workspace::Ui::new());
+    root.workspace.as_mut().unwrap().fixture_ready();
+    crate::workspace::opened(&mut root, &project);
+    backend.workspace = project.id;
+    backend.session = "session".into();
+    crate::workspace::bound(&mut root, &backend);
+    root.show_chat();
+    assert!(review_action(&mut prefs, Action::Tidy));
+    let (shared, mut window) = super::missions::make_window(prefs);
+    root.settings.shared = shared;
+    window.frame(0.02);
+    super::missions::click(&mut window, "file-decision-confirm");
+    assert!(cleanup::poll(&mut root, &mut rune::Tx::default()));
+    request(&listener)
+        .await
+        .reply(200, json!({"enabled":true}))
+        .await;
+    (listener, root, window, list)
+}
+
+#[cfg(not(mobile))]
+#[test]
+fn audit_prefs_tidy_stops_if_project_namespace_changes_at_the_same_path() {
+    use crate::settings::memory::cleanup;
+    platform::block_on(async {
+        let (listener, mut root, _window, mut list) = confirmed_tidy().await;
+        list["scopeKey"] = json!("d".repeat(64));
+        let check = request(&listener).await;
+        assert_eq!(check.first, "POST /api/memory HTTP/1.1");
+        assert_eq!(
+            check.body["operation"],
+            json!({"scope":"project","action":"list"})
+        );
+        assert_eq!(check.body["context"]["directory"], "/repo");
+        check.reply(200, list).await;
+        wait_until(|| cleanup::poll(&mut root, &mut rune::Tx::default())).await;
+        while let Ok(req) = timeout(Duration::from_millis(150), request(&listener)).await {
+            assert_ne!(
+                req.first, "POST /workspaces/project/instance/api/session HTTP/1.1",
+                "consent for the old project must not create a session in the new one"
+            );
+        }
+        assert!(root.settings.memory_cleanup.is_none());
+    });
+}
+
 #[test]
 fn memory_settings_are_demanded_and_failed_writes_only_read_back() {
     platform::block_on(async {

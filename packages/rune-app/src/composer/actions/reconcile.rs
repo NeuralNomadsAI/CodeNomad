@@ -194,7 +194,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         s.composer.draft = send.draft;
         s.composer.restored = true;
     }
-    if s.phase.running() && !send.was_running {
+    if s.phase.running() && send.optimistic_running == Some(s.composer.running_revision) {
         s.phase = optimistic_phase(&s.phase, false);
     }
 }

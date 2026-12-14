@@ -5,13 +5,12 @@
 //! One window serves the whole run (`keep_running`): docking the preview back hides it, so
 //! `on_close` distinguishes a failed first open from the person closing it.
 use super::{
-    MAIN_WINDOW_ID, PlatformHost, ViewKind, active_backend, active_session_id, active_tab_key,
-    cancel_session_proxy_flight, cleanup_proxy_token, native_browser_hold, needs_backend_proxy,
-    start_proxy_preview_on, take_entry_proxy_token,
+    PlatformHost, ViewKind, active_backend, active_session_id, active_tab_key, native_browser_hold,
+    release_session_owner, start_proxy_preview_on,
 };
 use crate::{State, backend::Backend, strings::t};
 use codenomad_client::previews;
-use rune::{Cx, El, TextEdit, Tx, WindowHandle};
+use rune::{Cx, El, Tx, WindowHandle};
 use rune_theme_codenomad::web_preview as theme;
 
 const WINDOW_KEY: &str = "session-web-preview";
@@ -307,30 +306,10 @@ pub(super) fn closed(s: &mut State, tx: &mut Tx) {
         // Rune reports an unsuccessful first open through on_close before the next poll.
         return_to_tab(s);
     } else if let Some(detached) = take(s) {
-        release(s, &detached.session_id, &detached.tab_key);
+        release_session_owner(s, &detached.session_id, &detached.tab_key);
     }
     super::sync(s);
     tx.instant();
-}
-
-fn release(s: &mut State, session_id: &str, tab_key: &str) {
-    if !s
-        .preview
-        .owners
-        .release_session_owner(session_id, MAIN_WINDOW_ID, tab_key)
-    {
-        return;
-    }
-    cancel_session_proxy_flight(s, session_id);
-    if let Some(entry) = s.preview.sessions.get_mut(session_id) {
-        entry.loading = false;
-        if let Some((token, backend)) = take_entry_proxy_token(entry) {
-            cleanup_proxy_token(backend, token);
-        }
-        if entry.restricted {
-            entry.resolved_url.clear();
-        }
-    }
 }
 
 fn minimized(window: &WindowHandle) -> bool {
@@ -469,7 +448,7 @@ pub(super) fn sync_authority(s: &mut State) {
     match current {
         Authority::Close => {
             if let Some(detached) = take(s) {
-                release(s, &detached.session_id, &detached.tab_key);
+                release_session_owner(s, &detached.session_id, &detached.tab_key);
             }
         }
         Authority::Suspend => {
@@ -647,37 +626,7 @@ pub(super) fn navigate(s: &mut State, url: &str, tx: &mut Tx) {
     let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
         return;
     };
-    let connection = connection(s);
-    let is_remote = connection.as_ref().is_some_and(needs_backend_proxy);
-    let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
-        return;
-    };
-    entry.error = None;
-    entry.target_url = url.to_owned();
-    entry.address = TextEdit::new(url);
-    entry.visit(url.to_owned());
-    entry.restricted = is_remote;
-    if is_remote {
-        if let Some((token, backend)) = take_entry_proxy_token(entry) {
-            cleanup_proxy_token(backend, token);
-        }
-        entry.resolved_url.clear();
-        start_proxy_preview_on(s, &session_id, url, connection);
-    } else {
-        entry.resolved_url = url.to_owned();
-        let failed = s
-            .preview
-            .detached
-            .as_mut()
-            .and_then(|d| d.platform.navigate(url).err());
-        if let Some(key) = failed {
-            let message =
-                crate::strings::with_locale(crate::settings::app_locale(s), || t(key).to_owned());
-            if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
-                entry.error = Some(message);
-            }
-        }
-    }
+    super::navigate_session(s, &session_id, Some(url), connection(s));
     if let Some(detached) = &mut s.preview.detached {
         detached.viewport_picker_open = false;
     }
@@ -754,41 +703,7 @@ fn step(s: &mut State, forward: bool, tx: &mut Tx) {
         };
         url
     };
-    navigate_history(s, &url, tx);
-}
-
-/// Shows a history entry without recording a new visit.
-fn navigate_history(s: &mut State, url: &str, tx: &mut Tx) {
-    let Some(session_id) = s.preview.detached.as_ref().map(|d| d.session_id.clone()) else {
-        return;
-    };
-    let is_remote = connection(s).as_ref().is_some_and(needs_backend_proxy);
-    let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
-        return;
-    };
-    entry.target_url = url.to_owned();
-    entry.address = TextEdit::new(url);
-    entry.error = None;
-    entry.restricted = is_remote;
-    if is_remote {
-        if let Some((token, backend)) = take_entry_proxy_token(entry) {
-            cleanup_proxy_token(backend, token);
-        }
-        entry.resolved_url.clear();
-        start_proxy_preview_on(s, &session_id, url, connection(s));
-    } else {
-        entry.resolved_url = url.to_owned();
-        if let Some(detached) = &mut s.preview.detached
-            && detached.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.clone()))
-        {
-            let _ = detached.platform.navigate(url);
-        }
-    }
-    if let Some(detached) = &mut s.preview.detached {
-        detached.viewport_picker_open = false;
-    }
-    super::sync(s);
-    tx.instant();
+    navigate(s, &url, tx);
 }
 
 fn reload(s: &mut State, tx: &mut Tx) {

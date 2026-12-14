@@ -176,6 +176,136 @@ fn test_agent_ui() -> (
 }
 
 #[test]
+fn disabled_aside_shortcut_keeps_the_previous_answer() {
+    let (mut rt, _rx) = chat_runtime_with_backend("http://127.0.0.1:9/", (960.0, 640.0));
+    rt.update(|s, tx| {
+        crate::settings::fixture_shortcuts(s, json!({"aside-send": []}));
+        assert!(btw::launch(s, "", tx));
+        s.composer.aside.answer = "First answer".into();
+        s.composer.aside.question.replace_text("Second question");
+    });
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert!(rt.state.composer.aside.question.focused);
+    assert_eq!(rt.state.composer.aside.answer, "First answer");
+    press_key(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            ctrl: !cfg!(target_os = "macos"),
+            cmd: cfg!(target_os = "macos"),
+            logo: cfg!(target_os = "macos"),
+            ..Mods::default()
+        },
+    );
+    assert_eq!(rt.state.composer.aside.answer, "First answer");
+}
+
+fn user_prompt(id: &str, body: &str) -> crate::history::Row {
+    Message {
+        completed: true,
+        id: id.into(),
+        role: "user".into(),
+        body: body.into(),
+        usage: None,
+        parts: vec![],
+    }
+    .into()
+}
+
+#[test]
+fn pending_undo_blocks_a_new_prompt_until_settlement() {
+    let mock = spawn_mock(2, |request, _| {
+        if request.starts_with("GET /workspaces/ws_1/instance/api/session/ses_1 ") {
+            return (409, "{}".into());
+        }
+        (404, "{}".into())
+    });
+    let (mut rt, _rx) = chat_runtime_with_backend(&mock.base, (960.0, 640.0));
+    rt.update(|s, tx| {
+        s.messages.push(user_prompt("msg_u1", "Previous prompt"));
+        s.draft = TextEdit::new("/undo");
+        send(s, tx, false);
+        assert!(s.composer.builtin_slash.pending());
+        s.draft.replace_text("Next prompt");
+        assert!(!super::can_send(s));
+    });
+    wait_until(&mut rt, |s| !s.composer.builtin_slash.pending());
+    assert!(super::can_send(&rt.state));
+    assert_eq!(rt.state.draft.text, "Next prompt");
+}
+
+#[test]
+fn undo_waits_for_invalidated_history_to_reload() {
+    let (mut rt, _rx) = chat_runtime_with_backend("http://127.0.0.1:9/", (960.0, 640.0));
+    let (mut reader, _lane) = crate::chat::reader::Reader::open();
+    reader.install(false);
+    rt.update(|s, _| {
+        s.reader = Some(reader);
+        s.messages.push(user_prompt("msg_u1", "Previous prompt"));
+        s.draft = TextEdit::new("/undo");
+        assert!(super::can_send(s));
+        crate::chat::reader::invalidate(s);
+        assert!(!super::can_send(s));
+        s.reader.as_mut().unwrap().install(false);
+        assert!(super::can_send(s));
+    });
+}
+
+#[test]
+fn undo_uses_session_order_when_the_window_already_excludes_the_boundary() {
+    let (staged, target) = std::sync::mpsc::channel();
+    let mock = spawn_mock(3, move |request, body| {
+        if request.starts_with("GET /workspaces/ws_1/instance/api/session/ses_1 ") {
+            let record = json!({"id":"ses_1","revert":{"messageID":"msg_b"}});
+            return (200, json!({"data":record}).to_string());
+        }
+        if request.starts_with("POST /workspaces/ws_1/instance/api/session/ses_1/revert/stage ") {
+            let stage: Value = serde_json::from_str(body).unwrap();
+            staged.send(stage["messageID"].clone()).unwrap();
+            return (200, json!({"data":stage}).to_string());
+        }
+        (404, "{}".into())
+    });
+    let (mut rt, _rx) = chat_runtime_with_backend(&mock.base, (960.0, 640.0));
+    rt.update(|s, tx| {
+        s.messages.push(user_prompt("msg_a", "First"));
+        s.messages.push(user_prompt("msg_z", "Last visible"));
+        s.transcript_display
+            .messages
+            .confirm_revert(Some("msg_b".into()));
+        s.draft = TextEdit::new("/undo");
+        send(s, tx, false);
+        assert!(s.composer.builtin_slash.pending());
+    });
+    wait_until(&mut rt, |s| !s.composer.builtin_slash.pending());
+    assert_eq!(target.try_recv().expect("stage POST"), "msg_z");
+    assert!(rt.state.composer.builtin_slash.notice.is_none());
+    assert_eq!(rt.state.draft.text, "Last visible");
+}
+
+#[test]
+fn compact_redirect_is_not_a_success_receipt() {
+    let (redirect, seen) = std::sync::mpsc::channel();
+    let mock = spawn_mock(2, move |request, body| {
+        if request.starts_with("POST /workspaces/ws_1/instance/api/session/ses_1/compact ") {
+            redirect.send(body.to_owned()).unwrap();
+            return (302, String::new());
+        }
+        (404, "{}".into())
+    });
+    let (mut rt, _rx) = chat_runtime_with_backend(&mock.base, (960.0, 640.0));
+    rt.update(|s, tx| {
+        s.draft = TextEdit::new("/compact");
+        send(s, tx, false);
+        assert!(s.composer.builtin_slash.pending());
+    });
+    wait_until(&mut rt, |s| !s.composer.builtin_slash.pending());
+    assert_eq!(seen.try_recv().expect("compact POST"), "{}");
+    assert!(rt.state.composer.builtin_slash.notice.is_some());
+}
+
+#[test]
 fn btw_floats_as_non_modal_overlay_with_links_code_blocks_description_and_error_states() {
     let mock = spawn_mock(5, |_, body| {
         if body.contains("rate-limit-case") {
@@ -661,7 +791,7 @@ fn model_selector_shows_friendly_names_filters_provider_slash_id_and_disables_fa
 
         rt.update(|s, _| {
             if let Some(a) = s.agent.as_mut() {
-                *a.search = TextEdit::new("openai/gpt-5");
+                a.search.replace_text("openai/gpt-5");
             }
         });
         rt.frame(0.02);
@@ -893,4 +1023,103 @@ fn desktop_send_focuses_conversation_stream_and_type_to_focus_resumes_composer()
         Some("history"),
         "touch-only send must not move focus to conversation stream"
     );
+}
+
+#[test]
+fn btw_wrap_after_a_deep_heading_only_toggles_the_second_code_block() {
+    let (mut rt, _rx) = chat_runtime_with_backend("http://127.0.0.1:9/", (1280.0, 1200.0));
+    rt.update(|s, tx| {
+        assert!(btw::launch(s, "", tx));
+        s.composer.aside.answer = format!(
+            "```text\nshort\n```\n\n##### Suite\n\n```text\n{}\n```",
+            "long line ".repeat(20)
+        );
+    });
+    rt.frame(0.02);
+    rt.frame(0.02);
+    let wraps = |rt: &Runtime<State>| {
+        let mut buttons: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|el| {
+                !el.exiting
+                    && el.key.as_deref().is_some_and(|key| {
+                        key.starts_with("composer-btw-code-") && key.ends_with("-wrap")
+                    })
+            })
+            .collect();
+        buttons.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+        assert_eq!(buttons.len(), 2);
+        buttons
+    };
+    let before = rect(&rt, "composer-btw-answer")[3];
+    let [x, y, w, h] = wraps(&rt)[1].rect;
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.02);
+    rt.frame(0.02);
+    let buttons = wraps(&rt);
+    assert_eq!(
+        [buttons[0].label.as_deref(), buttons[1].label.as_deref()],
+        [
+            Some(t("markdown.codeBlock.wrap.disable")),
+            Some(t("markdown.codeBlock.wrap.enable")),
+        ]
+    );
+    assert!(rect(&rt, "composer-btw-answer")[3] < before);
+}
+
+#[test]
+fn consumed_input_pasted_compact_uses_custom_command_after_builtin() {
+    let (posted, compact) = std::sync::mpsc::channel();
+    let mock = spawn_mock(4, move |request, body| {
+        let location = json!({"directory":"/repo"});
+        if request.starts_with("GET /workspaces/ws_1/instance/api/session/ses_1 ") {
+            let session = json!({"id":"ses_1","location":location});
+            return (200, json!({"data":session}).to_string());
+        }
+        if request.starts_with("GET /workspaces/ws_1/instance/api/command?") {
+            let catalogue = json!({"location":location,"data":[{"name":"compact"}]});
+            return (200, catalogue.to_string());
+        }
+        if request.starts_with("POST /workspaces/ws_1/instance/api/session/ses_1/compact ") {
+            posted.send(body.to_owned()).unwrap();
+            return (200, "{}".into());
+        }
+        (404, "{}".into())
+    });
+    let (mut rt, rx) = chat_runtime_with_backend(&mock.base, (960.0, 640.0));
+    click(&mut rt, "composer");
+    rt.paste("/compact");
+    wait_until(&mut rt, |s| s.composer.picker.commands_settled());
+    assert_eq!(
+        rt.state.composer.picker.selected_command("/compact "),
+        Some(("compact", ""))
+    );
+    press_key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.draft.text, "/compact ");
+    press_key(&mut rt, Key::Enter, Mods::default());
+    wait_until(&mut rt, |s| !s.composer.builtin_slash.pending());
+    assert_eq!(compact.try_recv().expect("built-in compact POST"), "{}");
+    assert!(rt.state.composer.builtin_slash.notice.is_none());
+    assert!(rx.is_empty());
+    assert!(rt.state.composer.recall.is_none());
+    assert!(rt.state.draft.text.is_empty());
+
+    click(&mut rt, "composer");
+    rt.paste("/compact ");
+    rt.frame(0.02);
+    assert_eq!(rt.state.draft.text, "/compact ");
+    assert!(!rt.state.composer.picker.open());
+    assert!(super::can_send(&rt.state));
+    press_key(&mut rt, Key::Enter, Mods::default());
+    wait_until(&mut rt, |s| {
+        !rx.is_empty()
+            || s.composer.builtin_slash.pending()
+            || s.composer.builtin_slash.notice.is_some()
+    });
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Command::Slash { name, text, .. }) if name == "compact" && text.is_empty()
+    ));
 }

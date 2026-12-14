@@ -106,7 +106,7 @@ fn main() {
                             ref_id: "fixture".into(),
                             role: "button".into(),
                             key: Some(key.into()),
-                            key_ambiguous: false,
+                            slot_name: None,
                             disabled: false,
                             bounds: None,
                             in_modal: false,

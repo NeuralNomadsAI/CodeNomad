@@ -36,17 +36,15 @@ impl Editor {
             };
             return true;
         }
-        if self.submitted && !prefs.environment_pending() {
-            self.submitted = false;
-            if !prefs.environment_failed() {
-                self.reset_fields();
-            }
+        if self.submitted && !prefs.environment_pending() && !prefs.environment_failed() {
+            self.reset_fields();
             return true;
         }
         false
     }
 
     fn reset_fields(&mut self) {
+        self.submitted = false;
         self.selected = None;
         self.name = TextEdit::default();
         self.value = TextEdit::default();
@@ -57,7 +55,7 @@ impl Editor {
 
     fn ready(&self, prefs: &Preferences) -> bool {
         self.open
-            && !self.submitted
+            && (!self.submitted || prefs.environment_failed())
             && prefs.environment_ready()
             && prefs
                 .backend
@@ -72,9 +70,8 @@ impl Editor {
             .unwrap_or_else(|| self.name.text.trim());
         if !self.ready(prefs)
             || !valid_name(name)
-            || self.value.text.len() > 64 * 1024
-            || self.value.text.contains('\0')
-            || remove && self.selected.is_none()
+            || (remove && self.selected.is_none())
+            || (!remove && !valid_value(&self.value.text))
         {
             return;
         }
@@ -135,13 +132,16 @@ impl Editor {
                         else {
                             return;
                         };
-                        let Some(value) = doc["environmentVariables"][&key].as_str() else {
+                        let Some(value) = doc["environmentVariables"].get(&key) else {
                             return;
                         };
                         let masked = super::super::preferences::env_var_is_masked(doc, &key);
                         editor.reset_fields();
                         editor.name = TextEdit::new(&key);
-                        editor.value = TextEdit::new(value);
+                        editor.value = match value {
+                            serde_json::Value::String(text) => TextEdit::new(text),
+                            _ => TextEdit::new(&value.to_string()),
+                        };
                         editor.unmasked = !masked;
                         editor.reveal = !masked;
                         editor.selected = Some(key.clone());
@@ -169,7 +169,8 @@ impl Editor {
                 .autofill(rune::Autofill::Off)
                 .revealed(self.reveal)
                 .disabled(!ready)
-                .on_edit(move |s| &mut edit(s).value);
+                .on_edit(move |s| &mut edit(s).value)
+                .on_change(move |s, _| edit(s).submitted = false);
             let mask_title = t("advancedSettings.environmentVariables.maskValue");
             body = body
                 .child(
@@ -182,6 +183,7 @@ impl Editor {
                                 .label(name_label)
                                 .disabled(!ready || self.selected.is_some())
                                 .on_edit(move |s| &mut edit(s).name)
+                                .on_change(move |s, _| edit(s).submitted = false)
                                 .build(&field_kit(layout::dark()))
                                 .key("environment-name"),
                         ),
@@ -206,6 +208,7 @@ impl Editor {
                     .disabled(!ready || !prefs.supports_atomic_settings_patches())
                     .on_toggle(move |s| {
                         let editor = edit(s);
+                        editor.submitted = false;
                         editor.unmasked = !editor.unmasked;
                         editor.mask_changed = true;
                     })
@@ -225,7 +228,7 @@ impl Editor {
                                         || self.mask_changed
                                         || !self.unmasked))
                                 || !valid_name(self.name.text.trim())
-                                || self.value.text.len() > 64 * 1024,
+                                || !valid_value(&self.value.text),
                             move |s| edit(s).save(&mut save.borrow_mut(), false),
                         ))
                         .child(layout::button(
@@ -254,7 +257,7 @@ impl Editor {
                             })
                         })),
                 );
-            if prefs.environment_failed() {
+            if prefs.environment_failed() && (self.submitted || !prefs.environment_ready()) {
                 let shared = shared.clone();
                 body = body.child(
                     layout::action_row()
@@ -264,7 +267,7 @@ impl Editor {
                         .child(layout::button(
                             t("sessionList.loadError.retry"),
                             false,
-                            move |_: &mut S| shared.borrow_mut().refresh_environment(),
+                            move |s| shared.borrow_mut().refresh_environment(edit(s).submitted),
                         )),
                 );
             } else if document.is_none() {
@@ -313,4 +316,66 @@ impl Editor {
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 256 && !name.contains('=') && !name.contains(char::is_control)
+}
+
+fn valid_value(value: &str) -> bool {
+    value.len() <= 64 * 1024 && !value.contains('\0')
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn audit_prefs_migrated_numeric_environment_entry_can_be_removed() {
+    let mut prefs = Preferences::default();
+    prefs.fixture_config("http://127.0.0.1:9/", serde_json::json!({}));
+    let backend = prefs.backend.as_ref().unwrap();
+    backend.client.observe_atomic_settings_patches(true);
+    let editor = Editor {
+        open: true,
+        owner: Some(backend.client_id.clone()),
+        ..Editor::default()
+    };
+    prefs.fixture_server(serde_json::json!({"environmentVariables":{"COUNT":12}}));
+    assert!(editor.ready(&prefs));
+    type State = (Editor, Rc<RefCell<Preferences>>);
+    let mut rt = rune::Runtime::new(
+        (editor, Rc::new(RefCell::new(prefs))),
+        |(editor, shared), cx| {
+            chrome::render(cx, true, None, |_| {
+                editor.view(&shared.borrow(), shared, |s: &mut State| &mut s.0)
+            })
+        },
+        (720.0, 640.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(rt.find("environment-var-COUNT").is_some());
+    rt.update(|_, tx| tx.focus("environment-var-COUNT", true));
+    rt.frame(0.02);
+    rt.key(rune::Key::Enter.into());
+    rt.frame(0.02);
+    assert!(rt.find("environment-remove").is_some());
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn audit_prefs_remove_does_not_validate_the_discarded_environment_value() {
+    let mut prefs = Preferences::default();
+    prefs.fixture_config("http://127.0.0.1:9/", serde_json::json!({}));
+    prefs.fixture_server(serde_json::json!({"environmentVariables":{"LANG":"en"}}));
+    let backend = prefs.backend.as_ref().unwrap();
+    backend.client.observe_atomic_settings_patches(true);
+    let mut editor = Editor {
+        open: true,
+        owner: Some(backend.client_id.clone()),
+        selected: Some("LANG".into()),
+        name: TextEdit::new("LANG"),
+        value: TextEdit::new(&"x".repeat(64 * 1024 + 1)),
+        ..Editor::default()
+    };
+    assert!(editor.ready(&prefs));
+    editor.save(&mut prefs, true);
+    assert!(
+        prefs.environment_pending(),
+        "Remove should stage deletion by name"
+    );
 }

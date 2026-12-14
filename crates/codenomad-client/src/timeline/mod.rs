@@ -62,8 +62,21 @@ pub struct Entry {
     pub reasoning: u64,
     pub text: Option<u64>,
     pub tool_name: Option<String>,
+    /// One slot per displayed X, excluding tools in the gap.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "tool_names"
+    )]
+    pub tool_names: Option<Box<[Box<str>]>>,
     pub layout: Option<String>,
     pub omitted: Option<Omitted>,
+}
+
+fn tool_names<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Box<[Box<str>]>>, D::Error> {
+    Box::<[Box<str>]>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -218,6 +231,7 @@ impl Backend {
                 .client
                 .post(&url)
                 .header(HISTORY_PLACEMENT_HEADER, "1")
+                .header("x-codenomad-outline-tools", "1")
                 .json(&body)
                 .send()
                 .await?;
@@ -412,10 +426,8 @@ impl Scan {
         {
             return Err("invalid or duplicate outline entry".into());
         }
-        self.bytes += std::mem::size_of::<Entry>()
-            + 2 * entry.id.len()
-            + entry.layout.as_ref().map_or(0, String::len)
-            + entry.tool_name.as_ref().map_or(0, String::len);
+        // The scan also keeps a copy of the ID for duplicate detection.
+        self.bytes += entry.weight() + entry.id.len();
         if self.bytes > INDEX_BYTES {
             return Err("outline memory budget reached".into());
         }
@@ -426,6 +438,16 @@ impl Scan {
 }
 
 impl Entry {
+    fn weight(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.id.len()
+            + self.layout.as_ref().map_or(0, String::len)
+            + self.tool_name.as_ref().map_or(0, String::len)
+            + self.tool_names.as_deref().map_or(0, |names| {
+                std::mem::size_of_val(names) + names.iter().map(|name| name.len()).sum::<usize>()
+            })
+    }
+
     fn valid(&self) -> bool {
         let run = |s: &str, limit| s.len() <= limit && s.bytes().all(|b| b"RTX".contains(&b));
         let layout = match self.layout.as_deref().and_then(|s| s.split_once('-')) {
@@ -447,6 +469,16 @@ impl Entry {
                 .tool_name
                 .as_ref()
                 .is_none_or(|s| s.encode_utf16().count() <= 256)
+            && self.tool_names.as_deref().is_none_or(|names| {
+                self.kind == Kind::Assistant
+                    && self.tools > 1
+                    && self.layout.as_ref().is_some_and(|layout| {
+                        names.len() == layout.bytes().filter(|&b| b == b'X').count()
+                    })
+                    && names.len() as u64 <= self.tools
+                    && (self.omitted.is_some() || names.len() as u64 == self.tools)
+                    && names.iter().all(|name| name.encode_utf16().count() <= 256)
+            })
     }
 }
 

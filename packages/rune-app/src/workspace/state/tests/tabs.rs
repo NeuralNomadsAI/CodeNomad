@@ -1161,3 +1161,125 @@ fn full_shell_tab_strip_scroll_buttons_and_pointer_drag_reorder_work_end_to_end(
     assert_eq!(ui.entries[1].key, "tab-0");
     assert_eq!(ui.active, 1, "active tab-0 stays active at its new index 1");
 }
+
+#[test]
+fn shell_restored_command_receipt_protects_blank_session() {
+    let mut s = draft_state();
+    let project = s.workspace.as_ref().unwrap().entries[0]
+        .project
+        .clone()
+        .unwrap();
+    let mut snapshot = s.workspace.as_ref().unwrap().snapshot();
+    let Tab::Workspace(w) = &mut snapshot.tabs[0] else {
+        panic!()
+    };
+    w.view.pending_commands.insert(
+        "msg_hold".into(),
+        crate::workspace::SavedCommand {
+            session: "ses_hold".into(),
+            fingerprint: "a".repeat(64),
+            draft_fingerprint: None,
+            shell: true,
+        },
+    );
+    let mut ui = Ui::new();
+    ui.fixture_hydrate(
+        crate::workspace::decode(&crate::workspace::encode(&snapshot).unwrap()).unwrap(),
+    );
+    ui.fixture_ready();
+    s.workspace = Some(ui);
+    let l = s.screen.launcher_mut().unwrap();
+    l.project = Some(project.clone());
+    l.sessions.push(Session {
+        id: "ses_hold".into(),
+        title: "Blank".into(),
+    });
+    opened(&mut s, &project);
+
+    assert!(session_cleanup_protected(&s, &project.id, "ses_hold"));
+    finish_saved_command(&mut s, "msg_hold", false);
+    assert!(!session_cleanup_protected(&s, &project.id, "ses_hold"));
+}
+
+#[test]
+fn shell_stale_catalogue_cannot_clear_linked_creation_hold() {
+    for renewed in [false, true] {
+        let mut s = draft_state();
+        let entry = &mut s.workspace.as_mut().unwrap().entries[0];
+        let l = s.screen.launcher_mut().unwrap();
+        l.project = entry.project.clone();
+        l.creation_uncertain = true;
+        l.creation_uncertain_linked = Some("/linked".into());
+        let (out, rx) = bounded(1);
+        entry.catalogue = Default::default();
+        entry.catalogue.urgent = true;
+        entry.catalogue.request = Some((l.catalogue_generation, l.connection_generation, rx));
+        if renewed {
+            l.connection_generation += 1;
+        }
+        assert!(
+            out.try_send(Some((
+                crate::catalog::Sessions {
+                    rows: vec![],
+                    next: None
+                },
+                true,
+                true,
+                vec![],
+                None,
+            )))
+            .is_ok()
+        );
+        catalogue::poll(&mut s, 1.0, &mut Tx::default());
+        let l = s.screen.launcher().unwrap();
+        assert_eq!(l.creation_uncertain, renewed);
+        assert_eq!(
+            l.creation_uncertain_linked.as_deref(),
+            renewed.then_some("/linked")
+        );
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn shell_remote_recent_after_failed_restore_keeps_remote_backend() {
+    use crate::launcher::saved_server::{self, Selection};
+    use codenomad_client::settings::servers::RemoteServerProfile;
+
+    crate::platform::block_on(async {
+        let home = crate::files::test_http::Http::new().await;
+        let remote = crate::files::test_http::Http::new().await;
+        let mut s = draft_state();
+        s.show_launcher();
+        let l = s.screen.launcher_mut().unwrap();
+        l.connection = Some(home.backend.clone());
+        l.server_id = Some("home".into());
+        l.project = None;
+        saved_server::activate(
+            l,
+            Some(Selection::fixture_connected(
+                RemoteServerProfile {
+                    id: "studio".into(),
+                    name: "Studio".into(),
+                    base_url: remote.backend.base.clone(),
+                    skip_tls_verify: false,
+                    tls_pin: None,
+                    ssh: None,
+                    extra: Default::default(),
+                },
+                remote.backend.clone(),
+                "remote".into(),
+            )),
+        );
+        l.error = Some("rune.restore_error");
+        let mut saved = workspace("ses_saved", "keep");
+        saved.backend_id = Some("studio".into());
+        saved.server_id = Some("remote".into());
+        s.workspace.as_mut().unwrap().entries[0] = entry("tab-0".into(), Tab::Workspace(saved));
+
+        crate::launcher::choose_project(&mut s, "/srv/other", &mut Tx::default());
+        let l = s.screen.launcher().unwrap();
+        assert!(l.pending);
+        assert_eq!(l.openings.pending()[0].backend.base, remote.backend.base);
+    });
+}

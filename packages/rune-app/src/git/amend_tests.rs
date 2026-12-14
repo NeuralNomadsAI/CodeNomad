@@ -183,6 +183,35 @@ fn replace_is_disabled_when_head_is_detached() {
 }
 
 #[test]
+fn git_ui_amend_accepts_an_empty_head_message_without_refetching() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let (wake, ready) = codenomad_client::bounded(1);
+        let head = "a".repeat(40);
+        let mut state = make_state(
+            http.backend.clone(),
+            std::sync::Arc::new(move || {
+                let _ = wake.try_send(());
+            }),
+            Some(head.clone()),
+            vec![modified("a.rs", true, false)],
+            vec![],
+        );
+        let ui = state.git.owner.as_mut().unwrap();
+        ui.toggle_amend();
+        let request = http.accept().await;
+        assert!(request.header.contains(&format!("/git-history/{head}")));
+        request
+            .reply(200, serde_json::json!({"id":head,"message":"","files":[]}))
+            .await;
+        wait(ready.recv()).await.unwrap();
+        assert!(ui.poll(1.0));
+        assert!(ui.changes.draft.text.is_empty());
+        assert!(!ui.requests.slot(Lane::AmendDetails).busy());
+    });
+}
+
+#[test]
 fn amend_rejects_stale_history_and_loads_full_multiline_commit_body_from_details() {
     crate::platform::block_on(async {
         let http = Http::new().await;

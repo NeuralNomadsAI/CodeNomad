@@ -116,6 +116,8 @@ impl Ui {
 
     pub fn new(backend: Backend, directory: String, reads: Reads, wake: Wake) -> Self {
         let (out, incoming) = bounded(16);
+        let mut tree = Box::new(Tree::new(directory));
+        tree.bind(&backend.client);
         Self {
             pictures: Box::new(super::markdown_images::Pictures::new(wake.clone())),
             presentation: Box::new(super::presentation::Presentation::new(wake.clone())),
@@ -126,7 +128,7 @@ impl Ui {
                 wake.clone(),
             )),
             reader: Box::new(Reader::new(backend.clone(), reads.clone(), wake.clone())),
-            tree: Box::new(Tree::new(directory)),
+            tree,
             rows: vec![],
             rows_version: 0,
             panel: false,
@@ -214,10 +216,7 @@ impl Ui {
     }
     pub fn rebind_session(&mut self, backend: &Backend) {
         let renewed = !self.uses_connection(backend);
-        self.close_reader();
-        self.backend = backend.clone();
-        self.reader.rebind_session(backend);
-        self.document.rebind_session(backend);
+        self.switch_session(backend);
         if !backend.session.is_empty() {
             self.online(false);
         }
@@ -231,6 +230,7 @@ impl Ui {
     pub(crate) fn switch_session(&mut self, backend: &Backend) {
         self.close_reader();
         self.backend = backend.clone();
+        self.tree.bind(&backend.client);
         self.reader.rebind_session(backend);
         self.document.rebind_session(backend);
     }
@@ -348,7 +348,11 @@ impl Ui {
     pub fn select(&mut self, path: String, toggle: bool) {
         self.tree.select(path.clone());
         if toggle {
-            let requests = self.tree.toggle(&path);
+            let mut requests = self.tree.toggle(&path);
+            // Collapsing can cancel the last read blocking a queued refresh.
+            if requests.is_empty() && self.due.is_none() {
+                requests = self.tree.take_refresh();
+            }
             self.launch(requests);
         }
     }
@@ -438,7 +442,10 @@ impl Ui {
             .is_some_and(|target| target.directory == self.tree.directory() && target.path == path)
     }
     pub(super) fn toggle_preview(&mut self, directory: &str, path: &str) -> Option<bool> {
-        if self.stopped || self.tree.directory() != directory {
+        if self.stopped
+            || self.tree.directory() != directory
+            || self.tree.is_protected_git_path(path)
+        {
             return None;
         }
         if self.previews(path) {
@@ -550,7 +557,7 @@ impl Ui {
             .then_some(self.due)
             .flatten();
         let copied = self.presentation.copied_until;
-        [pending, refresh, copied]
+        [pending, refresh, self.reader.next_wake(), copied]
             .into_iter()
             .flatten()
             .reduce(f64::min)

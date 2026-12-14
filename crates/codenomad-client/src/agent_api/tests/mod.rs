@@ -75,6 +75,12 @@ impl TestServer {
     pub(super) fn spawn(
         handler: impl Fn(String, &StopGate) -> String + Send + Sync + 'static,
     ) -> Self {
+        Self::spawn_with_status(move |line, gate| ("200 OK", handler(line, gate)))
+    }
+
+    pub(super) fn spawn_with_status(
+        handler: impl Fn(String, &StopGate) -> (&'static str, String) + Send + Sync + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -99,10 +105,10 @@ impl TestServer {
                     let Some(line) = read_http_request_line(&mut stream) else {
                         return;
                     };
-                    let body = handler(line, &gate);
+                    let (status, body) = handler(line, &gate);
                     let _ = write!(
                         stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                         body.len(),
                         body
                     );

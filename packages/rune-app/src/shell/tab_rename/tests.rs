@@ -574,6 +574,151 @@ fn rename_field_disables_autofill_and_preserves_focus_and_editing() {
     assert_eq!(rt.state.tab_rename.input.text, "Renamed Tab");
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn projects_rename_uses_same_name_in_tab_and_recents() {
+    let http = crate::platform::block_on(crate::files::test_http::Http::new());
+    let mut rt = runtime(workspace_state(1));
+    let history = json!({"recentFolders":[{"path":"/repo","lastAccessed":1}]});
+    rt.update(|s, tx| {
+        s.screen.launcher_mut().unwrap().connection = Some(http.backend.clone());
+        settings::fixture_state(s, history.clone());
+        assert!(open_for_tab(s, "tab-0", tx));
+        s.tab_rename.input = TextEdit::new(&"a".repeat(257));
+        commit(s, tx);
+        let recent = crate::launcher::recent::collect_recent_entries(s)
+            .into_iter()
+            .find(|r| r.path == "/repo")
+            .unwrap();
+        assert_eq!(
+            Some(recent.display_name.as_str()),
+            workspace::active_project_title(s)
+        );
+    });
+    crate::platform::block_on(async {
+        http.accept().await.reply(200, history).await;
+        let patch = http.accept().await;
+        assert_eq!(
+            patch.body["recentFolders"][0]["projectName"],
+            "a".repeat(256)
+        );
+    });
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn inactive_saved_tab_renames_only_matching_recents_on_its_own_connection() {
+    use crate::{files::test_http::Http, launcher::saved_server::Selection, platform};
+    use codenomad_client::settings::servers::{RemoteServerProfile, admit_profile};
+
+    let profile = RemoteServerProfile {
+        id: "studio".into(),
+        name: "Studio".into(),
+        base_url: "https://studio.example".into(),
+        skip_tls_verify: false,
+        tls_pin: None,
+        ssh: None,
+        extra: Default::default(),
+    };
+    let (http, remote) = platform::block_on(async {
+        let http = Http::new().await;
+        let host = http.backend.clone();
+        let admission = tokio::spawn(async move {
+            let request = http.accept().await;
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nX-CodeNomad-Backend-Authority: {}\r\nConnection: close\r\n\r\n",
+                "b".repeat(43)
+            );
+            request
+                .send(&headers, br#"{"apiContract":1,"serverId":"remote"}"#)
+                .await;
+            http
+        });
+        let remote = admit_profile(&host, &profile).await.unwrap();
+        (admission.await.unwrap(), remote)
+    });
+    let mut rt = runtime(workspace_state(1));
+    let shared = rt.state.screen.launcher().unwrap().project.clone().unwrap();
+    rt.update(|s, tx| {
+        workspace::new_tab(s, tx);
+        let l = s.screen.launcher_mut().unwrap();
+        l.saved_server = Some(Selection::fixture_connected(
+            profile,
+            remote.clone(),
+            "remote".into(),
+        ));
+        l.server_id = Some("remote".into());
+        l.connection = Some(remote);
+        l.project = Some(shared.clone());
+        workspace::opened(s, &shared);
+        workspace::select(s, "tab-0", tx);
+        assert!(open_for_tab(s, "tab-1", tx));
+        s.tab_rename.input = TextEdit::new("Studio Repo");
+        commit(s, tx);
+    });
+    assert_eq!(
+        workspace::tab_rename_seed(&rt.state, "tab-1").as_deref(),
+        Some("Studio Repo")
+    );
+    assert!(rt.state.screen.launcher().unwrap().custom_names.is_empty());
+    platform::block_on(async {
+        let read = tokio::time::timeout(std::time::Duration::from_secs(3), http.accept())
+            .await
+            .expect("inactive rename did not reach its saved server");
+        assert!(
+            read.header
+                .starts_with("GET /api/backends/studio/api/storage/state/ui?authoritative=1 ")
+        );
+        let history = json!({"recentFolders":[{"path":"/repo","projectName":"Old","other":7},{"path":"/other"}]});
+        read.send("HTTP/1.1 200 OK\r\nX-CodeNomad-Recent-Folders-Revision: before\r\nConnection: close\r\n\r\n", history.to_string().as_bytes()).await;
+        let patch = http.accept().await;
+        assert!(
+            patch
+                .header
+                .starts_with("PATCH /api/backends/studio/api/storage/state/ui ")
+        );
+        assert!(
+            patch
+                .header
+                .contains("x-codenomad-recent-folders-revision: before")
+        );
+        assert_eq!(
+            patch.body,
+            json!({"recentFolders":[{"path":"/repo","projectName":"Studio Repo","other":7},{"path":"/other"}]})
+        );
+        let saved = patch.body.clone();
+        // A second rename issued before settlement must survive on the same connection,
+        // but must not recreate the row if another window has removed it meanwhile.
+        rt.update(|s, tx| {
+            assert!(open_for_tab(s, "tab-1", tx));
+            s.tab_rename.input = TextEdit::new("Newest");
+            commit(s, tx);
+        });
+        patch.reply(200, saved).await;
+        let next = crate::files::test_http::wait(async {
+            let mut read = std::pin::pin!(http.accept());
+            loop {
+                rt.update(|s, tx| {
+                    crate::launcher::poll(s, tx);
+                });
+                if let Ok(req) =
+                    tokio::time::timeout(std::time::Duration::from_millis(10), &mut read).await
+                {
+                    break req;
+                }
+            }
+        })
+        .await;
+        assert!(
+            next.header
+                .starts_with("GET /api/backends/studio/api/storage/state/ui?authoritative=1 ")
+        );
+        next.reply(200, json!({"recentFolders":[{"path":"/other"}]}))
+            .await;
+        http.quiet().await;
+    });
+}
+
 #[test]
 fn renaming_tab_from_other_backend_does_not_mutate_active_backend_recents() {
     let mut rt = runtime(workspace_state(1));

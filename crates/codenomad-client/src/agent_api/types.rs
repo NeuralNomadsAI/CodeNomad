@@ -206,8 +206,7 @@ pub(super) fn tool_source(row: &Value) -> Option<ToolSource> {
 #[derive(Clone)]
 pub struct FormsSnapshot {
     pub forms: Vec<Form>,
-    /// Whether every project directory was authoritatively scanned without errors or truncation.
-    /// When `false`, previously known external forms from unscanned directories are retained.
+    /// Whether all requested directories were scanned without errors or truncation.
     pub global_complete: bool,
     pub scanned_global_directories: Vec<String>,
     /// Whether an unscoped global `/form` read (`FormOwner::Global(None)`) completed without
@@ -254,16 +253,30 @@ impl FormsSnapshot {
         self.merge_prior_with_dirs(prior, settled_id, &empty)
     }
 
+    pub fn covers_owner(&self, owner: &FormOwner, directory: Option<&String>) -> bool {
+        let scanned = |dir: &str| {
+            self.scanned_global_directories
+                .iter()
+                .any(|d| crate::same_server_path(d, dir))
+        };
+        match owner {
+            FormOwner::Session => true,
+            FormOwner::OtherSession(sid) => {
+                self.scanned_other_sessions.contains(sid)
+                    || directory.map_or(self.global_complete, |dir| scanned(dir))
+            }
+            FormOwner::Global(Some(loc)) => scanned(&loc.directory),
+            FormOwner::Global(None) => self.scanned_unscoped_global,
+        }
+    }
+
     pub fn merge_prior_with_dirs(
-        self,
+        mut self,
         prior: &[Form],
         settled_id: Option<&str>,
         prior_dirs: &std::collections::HashMap<String, String>,
     ) -> Vec<Form> {
-        if self.global_complete {
-            return self.forms;
-        }
-        let mut merged = self.forms;
+        let mut merged = std::mem::take(&mut self.forms);
         let mut seen: std::collections::HashSet<String> =
             merged.iter().map(|form| form.id.clone()).collect();
         for existing in prior {
@@ -273,34 +286,10 @@ impl FormsSnapshot {
             if settled_id == Some(existing.id.as_str()) {
                 continue;
             }
-            match &existing.owner {
-                FormOwner::Session => continue,
-                FormOwner::OtherSession(other_sid) => {
-                    let session_scanned = self
-                        .scanned_other_sessions
-                        .iter()
-                        .any(|scanned| scanned == other_sid);
-                    let dir_scanned = prior_dirs.get(&existing.id).is_some_and(|dir| {
-                        self.scanned_global_directories
-                            .iter()
-                            .any(|scanned| crate::same_server_path(scanned, dir))
-                    });
-                    if !session_scanned && !dir_scanned && seen.insert(existing.id.clone()) {
-                        merged.push(existing.clone());
-                    }
-                }
-                FormOwner::Global(location) => {
-                    let covered = match location.as_ref() {
-                        Some(loc) => self
-                            .scanned_global_directories
-                            .iter()
-                            .any(|scanned| crate::same_server_path(scanned, &loc.directory)),
-                        None => self.scanned_unscoped_global,
-                    };
-                    if !covered && seen.insert(existing.id.clone()) {
-                        merged.push(existing.clone());
-                    }
-                }
+            if !self.covers_owner(&existing.owner, prior_dirs.get(&existing.id))
+                && seen.insert(existing.id.clone())
+            {
+                merged.push(existing.clone());
             }
         }
         merged

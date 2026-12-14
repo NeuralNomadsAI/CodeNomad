@@ -101,10 +101,10 @@ fn apply_inner(
     if let ReasoningEvent::Start { at, .. } = event {
         return if ordinal < count {
             TextFit::Drop
-        } else if ordinal != count || row.parts.len() >= 1000 {
+        } else if ordinal != count || row.display_parts().len() >= 1000 {
             TextFit::Repair
         } else {
-            row.parts.push(Part::Reasoning(Reasoning {
+            row.append_fragment(Part::Reasoning(Reasoning {
                 part_index: None,
                 run_ordinal: None,
                 ordinal,

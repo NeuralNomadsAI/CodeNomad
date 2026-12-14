@@ -8,6 +8,8 @@ use crate::{
 };
 
 pub(super) async fn close_for_authentication(wire: &stream::State, out: &Sender<Event>) {
+    wire.auth_expired
+        .store(true, std::sync::atomic::Ordering::SeqCst);
     wire.cancel();
     futures_lite::future::or(out.closed(), wire.wait_stopped()).await;
 }

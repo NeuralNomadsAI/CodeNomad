@@ -203,15 +203,38 @@ pub fn resolve_feed(saved_feed: Option<&str>) -> UpdateFeed {
     )
 }
 
+pub(crate) fn install_source_allowed(
+    base: &str,
+    relayed: bool,
+    local_request: Option<bool>,
+) -> bool {
+    if cfg!(mobile) {
+        return true;
+    }
+    // Backend bases are normalized. The link helper also accepts HTTPS and wildcard hosts.
+    !relayed
+        && local_request != Some(false)
+        && base.starts_with("http://")
+        && !base.starts_with("http://0.0.0.0")
+        && codenomad_client::http::is_loopback_http_url(base)
+}
+
 pub(crate) async fn reported_feed(backend: &Backend) -> Result<Option<UpdateFeed>, String> {
     let meta = tokio::time::timeout(Duration::from_secs(5), metadata(backend))
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
-    Ok(meta
-        .get("updateFeed")
-        .and_then(|feed| feed.as_str())
-        .and_then(UpdateFeed::parse))
+    let local_request = meta.get("localRequest").map(|v| v.as_bool() == Some(true));
+    if !install_source_allowed(&backend.base, backend.client.relayed(), local_request) {
+        return Err("Desktop update requires a local request".into());
+    }
+    let Some(feed) = meta.get("updateFeed") else {
+        return Ok(None);
+    };
+    feed.as_str()
+        .and_then(UpdateFeed::parse)
+        .map(Some)
+        .ok_or_else(|| "Unknown update feed".into())
 }
 
 pub(crate) async fn offer_feed_matches(
@@ -898,9 +921,56 @@ mod tests {
     }
 
     #[test]
-    fn installer_revalidates_the_feed_of_a_retained_alpha_offer() {
+    fn missing_local_request_requires_direct_loopback_on_desktop() {
+        for base in [
+            "http://127.0.0.1:4123/",
+            "http://localhost/",
+            "http://[::1]/",
+        ] {
+            assert!(install_source_allowed(base, false, None));
+            assert!(install_source_allowed(base, false, Some(true)));
+        }
+        for base in ["https://remote.invalid/", "https://127.0.0.1:9898/"] {
+            assert_eq!(
+                install_source_allowed(base, false, None),
+                cfg!(mobile),
+                "{base}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_request_cannot_override_the_desktop_transport() {
+        for base in [
+            "https://remote.invalid/",
+            "https://127.0.0.1:9898/",
+            "http://remote.invalid/",
+            "http://0.0.0.0:4123/",
+        ] {
+            assert_eq!(
+                install_source_allowed(base, false, Some(true)),
+                cfg!(mobile),
+                "{base}"
+            );
+        }
+    }
+
+    #[test]
+    fn relay_cannot_confirm_desktop_install_even_from_a_local_listener() {
+        let relay = "http://127.0.0.1:4123/api/backends/test/";
+        for local in [None, Some(true), Some(false)] {
+            assert_eq!(
+                install_source_allowed(relay, true, local),
+                cfg!(mobile),
+                "{local:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn installer_revalidates_the_feed_of_a_retained_offer() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        super::super::block_on(async {
+        async fn check(body: &'static str, offer: UpdateFeed) -> Result<bool, String> {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let backend =
                 Backend::unauthenticated(&format!("http://{}/", listener.local_addr().unwrap()))
@@ -910,19 +980,33 @@ mod tests {
                 let mut request = [0; 1024];
                 let size = client.read(&mut request).await.unwrap();
                 assert!(request[..size].starts_with(b"GET /api/meta "));
-                let body = r#"{"updateFeed":"stable"}"#;
                 let response = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 client.write_all(response.as_bytes()).await.unwrap();
             });
-            assert!(
-                !offer_feed_matches(UpdateFeed::Alpha, Some(&backend))
-                    .await
-                    .unwrap()
-            );
+            let result = offer_feed_matches(offer, Some(&backend)).await;
             server.await.unwrap();
+            result
+        }
+        super::super::block_on(async {
+            let stable = r#"{"updateFeed":"stable"}"#;
+            assert_eq!(check(stable, UpdateFeed::Alpha).await, Ok(false));
+            assert_eq!(check(stable, UpdateFeed::Stable).await, Ok(true));
+            let default = resolve_feed(None);
+            assert_eq!(check("{}", default).await, Ok(true));
+            assert!(check(r#"{"updateFeed":"nightly"}"#, default).await.is_err());
+            let remote = r#"{"localRequest":false,"updateFeed":"stable"}"#;
+            let malformed = r#"{"localRequest":"true","updateFeed":"stable"}"#;
+            for body in [remote, malformed] {
+                let result = check(body, UpdateFeed::Stable).await;
+                if cfg!(mobile) {
+                    assert_eq!(result, Ok(true));
+                } else {
+                    assert!(result.is_err());
+                }
+            }
         });
     }
 

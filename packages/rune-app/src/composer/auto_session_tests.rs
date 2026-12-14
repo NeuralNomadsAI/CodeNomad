@@ -593,6 +593,49 @@ fn typing_bang_in_no_session_composer_invokes_draft_changed() {
 }
 
 #[test]
+fn admission_auto_session_does_not_dispatch_a_recalled_command() {
+    let server = spawn_mock_server(false);
+    let mut rt = no_session_project_runtime(Some(&server.base));
+    rt.update(|s, tx| {
+        s.composer.shell_mode = true;
+        s.draft = TextEdit::new("echo requested");
+        workspace::draft_changed(s, tx);
+        super::send(s, tx, false);
+    });
+
+    // Bind the new session before draining its first history window.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while rt.state.screen.is_launcher() && Instant::now() < deadline {
+        rt.update(|s, tx| {
+            crate::launcher::poll(s, tx);
+        });
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(workspace::active_session(&rt.state), Some("ses-auto-1"));
+    rt.update(|s, tx| {
+        super::poll_auto_session(s, tx);
+        assert!(s.composer_editing_locked());
+        assert!(super::recall::record_command_attempt(
+            s,
+            "past",
+            "echo old".into()
+        ));
+        assert!(super::recall::available(s));
+        if super::recall::can_browse(s, true) {
+            super::recall::step(s, true, true, tx);
+        }
+    });
+
+    while server.shells.lock().unwrap().is_empty() && Instant::now() < deadline {
+        rt.frame(0.02);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sent = server.shells.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["command"], "echo requested");
+}
+
+#[test]
 fn shell_command_from_no_session_creates_session_and_dispatches_shell() {
     let server = spawn_mock_server(false);
     let mut rt = no_session_project_runtime(Some(&server.base));

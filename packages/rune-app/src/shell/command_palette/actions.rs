@@ -227,44 +227,13 @@ pub(crate) fn run_undo(s: &mut State, tx: &mut Tx) {
     let Some(backend) = active_session_backend(s) else {
         return;
     };
-    // Every loaded message in session order, with the body of user prompts: the undo boundary
-    // may be any message.
-    let messages: Vec<(String, Option<String>)> = s
-        .messages
-        .iter()
-        .map(|m| (m.id.clone(), (m.role == "user").then(|| m.body.clone())))
-        .collect();
-    if messages.iter().all(|(_, body)| body.is_none()) {
-        return;
-    }
+    let undo = crate::chat::message_actions::undo_last(s, &backend, bounded(1));
     let scope = s.input_scope.clone();
     let session_id = backend.session.clone();
-    let req_backend = backend.clone();
     let (done_tx, done_rx) = bounded(1);
     let wake = s.wake.clone();
     platform::spawn(async move {
-        let result = async {
-            let boundary = req_backend
-                .staged_revert()
-                .await
-                .map_err(|err| is_unauthorized(err.as_ref()))?;
-            let end = boundary.as_deref().map_or(messages.len(), |revert_id| {
-                codenomad_client::history::before_revert(&messages, revert_id, |(id, _)| id)
-            });
-            let target = messages[..end]
-                .iter()
-                .rev()
-                .find_map(|(id, body)| Some((id, body.as_ref()?)));
-            let Some((target_id, target_body)) = target else {
-                return Ok(None);
-            };
-            req_backend
-                .stage_message_revert(target_id)
-                .await
-                .map_err(|err| is_unauthorized(err.as_ref()))?;
-            Ok(Some((target_id.clone(), target_body.clone())))
-        }
-        .await;
+        let result = undo.await.map_err(|err| is_unauthorized(err.as_ref()));
         let _ = done_tx.send(result).await;
         wake();
     });
@@ -296,17 +265,16 @@ pub(crate) fn run_redo(s: &mut State, tx: &mut Tx) {
     let session_id = backend.session.clone();
     let req_backend = backend.clone();
     let fence = req_backend.history_fence();
+    let (cancel, cancelled) = bounded(1);
+    s.transcript_display.messages.track_revert_read(cancel);
     let (done_tx, done_rx) = bounded(1);
     let wake = s.wake.clone();
     platform::spawn(async move {
         let result = async {
-            let current = req_backend
-                .staged_revert()
-                .await
-                .map_err(|err| is_unauthorized(err.as_ref()))?;
-            if !fence.is_current() {
-                return Err(false);
-            }
+            let current =
+                crate::chat::message_actions::read_revert(&req_backend, &fence, &cancelled)
+                    .await
+                    .map_err(|err| is_unauthorized(err.as_ref()))?;
             if current.as_deref() != Some(&expected) {
                 return Ok(current);
             }

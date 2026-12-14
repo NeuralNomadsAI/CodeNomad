@@ -15,6 +15,15 @@ pub struct Usage {
 
 impl Usage {
     pub fn decode(record: &Value) -> Option<Self> {
+        let cost = record["cost"]
+            .as_f64()
+            .filter(|cost| cost.is_finite() && *cost >= 0.0);
+        if record.get("tokens").is_none() {
+            return Some(Self {
+                cost: cost?,
+                ..Self::default()
+            });
+        }
         let tokens = record["tokens"].as_object()?;
         let count = |key| tokens.get(key).and_then(Value::as_u64).unwrap_or(0);
         let cache = tokens.get("cache").unwrap_or(&Value::Null);
@@ -24,10 +33,7 @@ impl Usage {
             reasoning: count("reasoning"),
             cache_read: cache["read"].as_u64().unwrap_or(0),
             cache_write: cache["write"].as_u64().unwrap_or(0),
-            cost: record["cost"]
-                .as_f64()
-                .filter(|cost| cost.is_finite() && *cost >= 0.0)
-                .unwrap_or(0.0),
+            cost: cost.unwrap_or(0.0),
         })
     }
 

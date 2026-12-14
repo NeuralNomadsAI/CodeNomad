@@ -150,6 +150,64 @@ fn start_pairing_job(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn inventory_outage(error: &codenomad_client::history::Error) -> bool {
+    use std::{error::Error, io::ErrorKind};
+
+    let Some(http) = error.downcast_ref::<reqwest::Error>() else {
+        return false;
+    };
+    if codenomad_client::pairing::is_pin_mismatch(error.as_ref()) {
+        return false;
+    }
+    if let Some(status) = http.status() {
+        return status.is_server_error() || matches!(status.as_u16(), 408 | 429);
+    }
+    if http.is_timeout() {
+        return true;
+    }
+    if !http.is_connect() && !http.is_decode() {
+        return http.is_request() || http.is_body();
+    }
+    // reqwest can wrap a truncated HTTP body as a decode error. JSON is parsed separately.
+    std::iter::successors(http.source(), |&cause| cause.source())
+        .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .any(|io| {
+            if http.is_decode() && io.kind() == ErrorKind::UnexpectedEof {
+                return true;
+            }
+            matches!(
+                io.kind(),
+                ErrorKind::ConnectionRefused
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::NetworkUnreachable
+                    | ErrorKind::HostUnreachable
+            )
+        })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn convergence_inventory_tcp_refusal_is_an_outage() {
+    crate::platform::block_on(async {
+        // Reserve a loopback port without listening, so no other test can accept the GET.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = socket.local_addr().unwrap();
+        let error = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://{addr}/api/workspaces"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(error.is_connect() && !error.is_timeout() && error.status().is_none());
+        assert!(inventory_outage(&error.into()));
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) async fn finish_pairing(
     paired: codenomad_client::pairing::PairedConnection,
     expected_server: Option<String>,
@@ -193,36 +251,34 @@ pub(super) async fn finish_pairing(
         Some(projects) => projects,
         None => paired.backend.projects().await,
     };
-    let projects = match projects {
-        Ok(projects) => projects,
-        Err(err) if codenomad_client::http::authentication_expired(&err) => {
-            return Ok(Reply::ConnectFailed {
-                error: "remoteBrowse.pairingExpired",
-                password_required: false,
-                clear_saved_pairing: false,
-            });
-        }
-        Err(error) => {
-            return Ok(Reply::ConnectFailed {
-                error: paired_transport_error_key(&error),
-                password_required: false,
-                clear_saved_pairing: false,
-            });
-        }
-    };
-    if let Some(saved) = crate::platform::paired_device::SavedPairing::new(
-        paired.origin.clone(),
-        paired.credential().to_owned(),
-        paired.tls_pin.clone(),
-    ) {
+    // The link is already consumed. Keep the attested pairing through an inventory outage.
+    let saved = if projects.as_ref().err().is_none_or(inventory_outage)
+        && let Some(saved) = crate::platform::paired_device::SavedPairing::new(
+            paired.origin.clone(),
+            paired.credential().to_owned(),
+            paired.tls_pin.clone(),
+        ) {
         let _ = crate::platform::paired_device::save(store_dir.as_deref(), &saved);
-    }
-    Ok(Reply::Connected(
-        paired.backend,
-        projects,
-        server_id,
-        VersionMeta::from_json(&meta),
-    ))
+        Some(saved)
+    } else {
+        None
+    };
+    let version = VersionMeta::from_json(&meta);
+    Ok(match projects {
+        Ok(projects) => match saved {
+            Some(saved) => Reply::Paired(paired.backend, projects, server_id, saved, version),
+            None => Reply::Connected(paired.backend, projects, server_id, version),
+        },
+        Err(error) => Reply::ConnectFailed {
+            error: if codenomad_client::http::authentication_expired(&error) {
+                "remoteBrowse.pairingExpired"
+            } else {
+                paired_transport_error_key(&error)
+            },
+            password_required: false,
+            clear_saved_pairing: false,
+        },
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -263,7 +319,7 @@ fn start_saved_pairing_job(
             saved.tls_pin.as_ref(),
         );
         let Ok(backend) = backend else {
-            let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+            let _ = crate::platform::paired_device::clear(store_dir.as_deref(), &saved);
             return Ok(Reply::ConnectFailed {
                 error: "remoteBrowse.pairingExpired",
                 password_required: false,
@@ -284,7 +340,7 @@ fn start_saved_pairing_job(
                 if let Ok(status) = backend.auth_status_details().await
                     && !status.authenticated
                 {
-                    let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+                    let _ = crate::platform::paired_device::clear(store_dir.as_deref(), &saved);
                     return Ok(Reply::ConnectFailed {
                         error: if status.pairing_required {
                             "remoteBrowse.pairingExpired"
@@ -326,7 +382,7 @@ fn start_saved_pairing_job(
                 if let Ok(status) = backend.auth_status_details().await
                     && !status.authenticated
                 {
-                    let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+                    let _ = crate::platform::paired_device::clear(store_dir.as_deref(), &saved);
                     return Ok(Reply::ConnectFailed {
                         error: if status.pairing_required {
                             "remoteBrowse.pairingExpired"
@@ -351,10 +407,11 @@ fn start_saved_pairing_job(
                 });
             }
         };
-        Ok(Reply::Connected(
+        Ok(Reply::Paired(
             backend,
             projects,
             server_id,
+            saved,
             VersionMeta::from_json(&meta),
         ))
     });

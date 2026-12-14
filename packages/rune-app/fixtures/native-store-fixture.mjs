@@ -13,6 +13,7 @@ import {createFixtureRoot} from '../../../scripts/native-fixture-root.mjs'
 import {assertNoSystemOpenCodeConfig,attestNative,ensurePrivateGitRepo} from './live-access.mjs'
 import {createAttestedFetch,createAttestedRelay,createStreamRedactor,fixtureFetch,redactSecrets,RELAY_PLACEHOLDER_PASSWORD,resolveLocalExecutable,resolveWorktreePackage,withoutFixtureProxy} from '../../../scripts/native-fixture-http.mjs'
 import {onFixtureSignal,registerFixtureChild,rustOrigin} from './fixture-host.mjs'
+import {targetedReads} from './native-store-reads.mjs'
 
 const {OpenCode}=await import(resolveWorktreePackage('@opencode/client'))
 const {values}=parseArgs({options:{opencode:{type:'string'}}})
@@ -82,6 +83,7 @@ async function auditedProxy(base,lane,targetPid,{requireClientAttestation=false,
     injectAuthorization,
     onRequest(req,res,url){
       const row={lane,stage:proof.stage??'setup',method:req.method,path:url.pathname,query:url.search}
+      if(req.headers['x-codenomad-session-placement']==='1')row.placement=true
       requests.push(row)
       let decoded=null
       try{decoded=decodeURIComponent(url.pathname)}catch{}
@@ -181,16 +183,7 @@ try{
     assert.deepEqual(await inventory(),[],'Each Rune boot releases its owned logical records')
     await assertExport(long.id,messages)
   }
-  const target=`/instance/api/session/${long.id}`
-  proof.targetedReads={}
-  for(const stage of ['resume','verify']){
-    const reads=requests.filter(r=>r.stage===stage&&r.lane==='rune-rust'&&r.method==='GET'&&r.path.endsWith(target)).length
-    proof.targetedReads[stage]=reads
-    // Session controls also point-read metadata; those reads share the legitimate route.
-    assert(reads>=1,`${stage} must target the saved session outside the first catalogue page`)
-    assert(!requests.some(r=>r.stage===stage&&r.lane==='rune-rust'&&/\/instance\/api\/session\/?$/.test(r.path)
-      &&new URLSearchParams(r.query).has('cursor')),'Restoration must not traverse historical catalogue cursors')
-  }
+  proof.targetedReads=targetedReads(requests,long.id,project)
   assert(!requests.some(r=>r.blocked),'No generation, tool dispatch or native session creation during app restoration')
   proof.result='ok'
 }catch(error){failure=error;proof.error=redactSecrets(error?.message??String(error),[opencodePassword,rustPassword])}

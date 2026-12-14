@@ -9,10 +9,13 @@ mod rows;
 mod tests;
 mod view;
 
+pub(super) const MAX_TREE_DEPTH: usize = 10;
+
 pub(super) use focus::parse_row_focus_id;
 pub(crate) use projection::is_session_row_visible as row_visible;
 pub(super) use projection::{
-    ProjectionCache, has_multiple_visible_sessions, visible_session_ids, visible_session_titles,
+    ProjectionCache, agent_revision, has_multiple_visible_sessions, visible_session_ids,
+    visible_session_titles,
 };
 pub use view::view;
 

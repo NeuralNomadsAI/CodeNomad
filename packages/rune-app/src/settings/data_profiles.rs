@@ -269,17 +269,54 @@ impl DataProfiles {
         };
         let summary =
             t("settings.appearance.startup.profiles.summary").replace("{name}", &current_label);
+        let disclosure = |body| {
+            chrome::disclosure(&summary, self.open, body, move |s: &mut S| {
+                let p = access(s);
+                p.open = !p.open;
+            })
+            .key("data-profiles-settings")
+        };
+        if !self.open {
+            return Some(disclosure(col()));
+        }
         let next_name = listing
             .next_launch
             .as_deref()
             .unwrap_or(&listing.current.name);
         let loc = locale();
-        let format_entry_size = |bytes: u64, complete: bool| {
+        let details = |bytes, complete, created, last_used| {
             let sz = data_profiles::format_size(bytes, loc);
-            if complete {
+            let mut details = if complete {
                 sz
             } else {
                 t("settings.appearance.startup.otherProfiles.sizeAtLeast").replace("{size}", &sz)
+            };
+            for (key, millis) in [
+                ("settings.appearance.startup.profiles.created", created),
+                ("settings.appearance.startup.profiles.lastUsed", last_used),
+            ] {
+                if let Some(ms) = millis
+                    && let Some(date) = codenomad_host_process::local_date_medium(ms, loc, "")
+                {
+                    details.push_str(" · ");
+                    details.push_str(&t(key).replace("{date}", &date));
+                }
+            }
+            details
+        };
+        let profile_label = |other: &OtherProfileInfo| {
+            let name = if other.is_default {
+                t("settings.appearance.startup.profiles.default")
+            } else {
+                other.name.as_str()
+            };
+            if !other.selectable
+                && let Some(scope) = &other.scope_dir_name
+                && let Some((_, suffix)) = scope.rsplit_once('-')
+            {
+                format!("{name} ({suffix})")
+            } else {
+                name.to_owned()
             }
         };
 
@@ -295,7 +332,12 @@ impl DataProfiles {
         rows = rows.child(chrome::profile_entry_row::<S>(
             "data-profile-current".into(),
             &current_label,
-            &format_entry_size(listing.current.size_bytes, listing.current.size_complete),
+            &details(
+                listing.current.size_bytes,
+                listing.current.size_complete,
+                listing.current.created_at_ms,
+                listing.current.last_used_at_ms,
+            ),
             Some((t("settings.appearance.startup.profiles.open"), true)),
             next_name == listing.current.name,
             listing.pinned || self.busy,
@@ -304,11 +346,7 @@ impl DataProfiles {
         ));
 
         for other in &listing.profiles {
-            let other_label = if other.is_default {
-                t("settings.appearance.startup.profiles.default").to_owned()
-            } else {
-                other.name.clone()
-            };
+            let other_label = profile_label(other);
             let is_next = other.selectable && !listing.pinned && next_name == other.name;
             let other_name = other.name.clone();
             let select_wake = wake.clone();
@@ -329,21 +367,25 @@ impl DataProfiles {
                     },
                 )
             });
-            let row_details = match other.status {
-                ProfileStatus::Available => {
-                    format_entry_size(other.size_bytes, other.size_complete)
+            let mut row_details = details(
+                other.size_bytes,
+                other.size_complete,
+                other.created_at_ms,
+                other.last_used_at_ms,
+            );
+            let status = match other.status {
+                ProfileStatus::Available => None,
+                ProfileStatus::InUse => {
+                    Some("settings.appearance.startup.otherProfiles.status.inUse")
                 }
-                ProfileStatus::InUse => format!(
-                    "{} · {}",
-                    format_entry_size(other.size_bytes, other.size_complete),
-                    t("settings.appearance.startup.otherProfiles.status.inUse")
-                ),
-                ProfileStatus::Unknown => format!(
-                    "{} · {}",
-                    format_entry_size(other.size_bytes, other.size_complete),
-                    t("settings.appearance.startup.otherProfiles.status.unknown")
-                ),
+                ProfileStatus::Unknown => {
+                    Some("settings.appearance.startup.otherProfiles.status.unknown")
+                }
             };
+            if let Some(key) = status {
+                row_details.push_str(" · ");
+                row_details.push_str(t(key));
+            }
             rows = rows.child(chrome::profile_entry_row::<S>(
                 format!("data-profile-{}", other.id),
                 &other_label,
@@ -359,11 +401,7 @@ impl DataProfiles {
         let mut body = col().full_width().separate(Space::Sm).child(rows);
 
         if let Some(target) = &self.confirm_delete {
-            let target_name = if target.is_default {
-                t("settings.appearance.startup.profiles.default").to_owned()
-            } else {
-                target.name.clone()
-            };
+            let target_name = profile_label(target);
             let title = t("settings.appearance.startup.profiles.confirmTitle")
                 .replace("{name}", &target_name);
             let note = if cfg!(target_os = "macos") {
@@ -544,12 +582,86 @@ impl DataProfiles {
             });
         }
 
-        Some(
-            chrome::disclosure(&summary, self.open, body, move |s: &mut S| {
-                let p = access(s);
-                p.open = !p.open;
-            })
-            .key("data-profiles-settings"),
-        )
+        Some(disclosure(body))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    fn profiles() -> rune::Runtime<DataProfiles> {
+        let mut state = DataProfiles::default();
+        state.fixture_dev(true);
+        let listing = state.listing.as_mut().unwrap();
+        let mut other = listing.profiles[0].clone();
+        other.name = "work".into();
+        other.is_default = false;
+        other.created_at_ms = Some(1_600_000_000_000);
+        other.last_used_at_ms = Some(1_700_000_000_000);
+        for suffix in ["1111111111111111", "2222222222222222"] {
+            other.id = format!("scope:work-{suffix}");
+            other.scope_dir_name = Some(format!("work-{suffix}"));
+            other.selectable = false;
+            listing.profiles.push(other.clone());
+        }
+        let mut rt = rune::Runtime::new(
+            state,
+            |state, cx| {
+                chrome::render(cx, true, None, |_| {
+                    state.view(None, |s: &mut DataProfiles| s).unwrap()
+                })
+            },
+            (760.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn audit_prefs_delete_distinguishes_profiles_with_the_same_name() {
+        fn dialog(node: &serde_json::Value) -> Option<&str> {
+            if node["role"] == "alert-dialog" {
+                return node["name"].as_str();
+            }
+            node["children"].as_array()?.iter().find_map(dialog)
+        }
+        let mut rt = profiles();
+        let tree = rt.accessibility_json().to_string();
+        assert!(
+            tree.contains("work (1111111111111111)") && tree.contains("work (2222222222222222)")
+        );
+        let mut title = |key: &'static str| {
+            rt.update(|_, tx| tx.focus(key, true));
+            rt.frame(0.02);
+            rt.key(rune::Key::Enter.into());
+            rt.frame(0.02);
+            let name = dialog(&rt.accessibility_json())
+                .expect("delete confirmation")
+                .to_owned();
+            rt.update(|state, _| {
+                state.dismiss_overlay();
+            });
+            rt.frame(0.02);
+            name
+        };
+        assert_ne!(
+            title("data-profile-delete-scope:work-1111111111111111"),
+            title("data-profile-delete-scope:work-2222222222222222")
+        );
+    }
+
+    #[test]
+    fn audit_prefs_data_profiles_show_creation_and_last_use() {
+        let render = |locale| {
+            crate::strings::with_locale(locale, || profiles().accessibility_json().to_string())
+        };
+        let tree = render("en");
+        assert!(tree.contains("created ") && tree.contains("last used "));
+        let french = render("fr");
+        assert!(french.contains("créé le ") && french.contains("utilisé le "));
+        assert!(french.contains("sept") && french.contains("2020"));
+        assert!(french.contains("nov") && french.contains("2023"));
     }
 }

@@ -1,5 +1,7 @@
 //! Native OS wake-lock coordination mirroring Solid's `wake-lock-eligibility.ts`.
 use crate::State;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{Duration, Instant};
 
 #[cfg(not(target_arch = "wasm32"))]
 const KEEP_AWAKE_REASON: &str = "CodeNomad keeping system awake";
@@ -11,6 +13,8 @@ pub(crate) struct Controller {
     enabled: bool,
     #[cfg(not(target_arch = "wasm32"))]
     guard: Option<rune::KeepAwakeGuard>,
+    #[cfg(not(target_arch = "wasm32"))]
+    last_retry: Option<Instant>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     transitions: Vec<bool>,
 }
@@ -26,6 +30,8 @@ impl Default for Controller {
                 && rune::keep_awake_supported(rune::KeepAwakeScope::System),
             #[cfg(not(target_arch = "wasm32"))]
             guard: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            last_retry: None,
             #[cfg(all(test, not(target_arch = "wasm32")))]
             transitions: Vec::new(),
         }
@@ -35,33 +41,43 @@ impl Default for Controller {
 impl Controller {
     #[cfg(not(target_arch = "wasm32"))]
     fn apply(&mut self, desired: bool) {
-        if self.desired == desired {
-            return;
-        }
+        self.apply_with(desired, || {
+            rune::KeepAwakeGuard::acquire(rune::KeepAwakeScope::System, KEEP_AWAKE_REASON).ok()
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_with(
+        &mut self,
+        desired: bool,
+        acquire: impl FnOnce() -> Option<rune::KeepAwakeGuard>,
+    ) {
+        let changed = self.desired != desired;
         self.desired = desired;
-        if desired {
-            if self.enabled && self.guard.is_none() {
-                self.guard =
-                    rune::KeepAwakeGuard::acquire(rune::KeepAwakeScope::System, KEEP_AWAKE_REASON)
-                        .ok();
-            }
-        } else {
-            self.guard = None;
-        }
         #[cfg(test)]
-        self.transitions.push(desired);
+        if changed {
+            self.transitions.push(desired);
+        }
+        if !desired {
+            self.guard = None;
+            self.last_retry = None;
+        } else if self.enabled
+            && self.guard.is_none()
+            && self
+                .last_retry
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
+        {
+            // Retry once on the next sync, then throttle persistent refusals.
+            self.guard = acquire();
+            if !changed && self.guard.is_none() {
+                self.last_retry = Some(Instant::now());
+            }
+        }
     }
 
     fn release(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            if self.desired {
-                self.desired = false;
-                #[cfg(test)]
-                self.transitions.push(false);
-            }
-            self.guard = None;
-        }
+        self.apply(false);
     }
 
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -340,6 +356,29 @@ mod tests {
                 "inactive tab blocked on permission must not hold wake lock"
             );
         });
+    }
+
+    #[test]
+    fn persistent_refusal_allows_a_retry_without_acquiring_every_frame() {
+        let mut controller = Controller {
+            enabled: true,
+            ..Default::default()
+        };
+        let mut attempts = 0;
+        for _ in 0..100 {
+            controller.apply_with(true, || {
+                attempts += 1;
+                None
+            });
+        }
+        assert_eq!(attempts, 2);
+        assert_eq!(controller.transitions(), &[true]);
+        controller.release();
+        controller.apply_with(true, || {
+            attempts += 1;
+            None
+        });
+        assert_eq!(attempts, 3);
     }
 
     #[test]

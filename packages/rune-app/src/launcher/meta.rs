@@ -1,6 +1,9 @@
 use super::{VersionMeta, update_backend};
 use crate::{State, platform};
-use codenomad_client::{Receiver, Sender, bounded, settings::info::metadata};
+use codenomad_client::{
+    Receiver, Sender, bounded,
+    settings::{Owner, info::metadata},
+};
 use std::time::Duration;
 
 const STARTUP_RETRY_MS: [u64; 4] = [2_000, 4_000, 8_000, 16_000];
@@ -10,6 +13,9 @@ const REFRESH_INTERVAL_MS: u64 = 10 * 60 * 1_000;
 pub(crate) struct Refresh {
     owner: Option<(String, Option<u64>, bool)>,
     flight: Option<(Sender<()>, Receiver<Option<VersionMeta>>)>,
+    server_revision: Option<u64>,
+    confirmed_revision: Option<u64>,
+    delayed: bool,
     home_owner: Option<(String, bool)>,
     home_flight: Option<(String, Sender<()>, Receiver<Option<VersionMeta>>)>,
     home_retry_count: usize,
@@ -17,10 +23,31 @@ pub(crate) struct Refresh {
     pub(super) direct: Option<VersionMeta>,
 }
 
+pub(super) fn invalidate_sidecar_access(s: &mut State) {
+    s.version_refresh.server_revision = None;
+    s.version_refresh.confirmed_revision = None;
+}
+
+impl Refresh {
+    pub(super) fn sidecar_access_current(&self, l: &super::Launcher) -> bool {
+        l.connection.as_ref().is_some_and(|backend| {
+            self.owner.as_ref().is_some_and(|(id, generation, _)| {
+                id == &backend.client_id && *generation == Some(l.connection_generation)
+            }) && self.confirmed_revision
+                == Some(backend.client.preferences_revision(Owner::Server))
+        })
+    }
+}
+
 fn fetch(s: &mut State, backend: crate::backend::Backend, delay_ms: u64) {
     let (cancel, cancelled) = bounded(1);
     let (out, rx) = bounded(1);
     let wake = s.wake.clone();
+    s.version_refresh.delayed = delay_ms != 0;
+    if delay_ms == 0 {
+        s.version_refresh.server_revision =
+            Some(backend.client.preferences_revision(Owner::Server));
+    }
     s.version_refresh.flight = Some((cancel, rx));
     platform::spawn(async move {
         let next = platform::reads::cancellable(&cancelled, async {
@@ -84,6 +111,9 @@ pub(super) fn sync_with_attested(s: &mut State, attested: Option<VersionMeta>) -
         };
         if let Some(backend) = backend {
             if let Some(meta) = attested {
+                let revision = backend.client.preferences_revision(Owner::Server);
+                s.version_refresh.server_revision = Some(revision);
+                s.version_refresh.confirmed_revision = Some(revision);
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let _ = s
@@ -235,6 +265,19 @@ pub(super) fn poll(s: &mut State) -> bool {
     if sync(s) {
         return true;
     }
+    if let Some(backend) = stale_sidecar_host(s) {
+        // Preempt a scheduled retry; coalesce invalidations behind an active read.
+        if !s.version_refresh.delayed
+            && let Some((_, flight)) = &s.version_refresh.flight
+            && flight.is_empty()
+            && !flight.is_closed()
+        {
+            return home_changed;
+        }
+        let backend = backend.clone();
+        fetch(s, backend, 0);
+        return true;
+    }
     let Some((_, flight)) = s.version_refresh.flight.as_ref() else {
         return home_changed;
     };
@@ -244,15 +287,25 @@ pub(super) fn poll(s: &mut State) -> bool {
         Err(_) => return home_changed,
     };
     s.version_refresh.flight = None;
+    let backend = update_backend(s);
     #[cfg(not(target_arch = "wasm32"))]
-    let feed_changed = s.desktop_updates.observe_feed(
-        next.as_ref().and_then(|next| next.update_feed.as_deref()),
-        next.is_some(),
-    );
+    let feed_changed = {
+        let confirmed = next.is_some()
+            && super::desktop_updates::install_allowed(s, backend.as_ref(), next.as_ref());
+        s.desktop_updates.observe_feed(
+            next.as_ref().and_then(|next| next.update_feed.as_deref()),
+            confirmed,
+        )
+    };
     #[cfg(target_arch = "wasm32")]
     let feed_changed = false;
     let missing_meta = match s.screen.launcher() {
-        Some(l) => l.version_meta.is_none(),
+        Some(l) => {
+            l.version_meta.is_none()
+                || (super::sidecars_supported(l)
+                    && l.version_meta.as_ref().and_then(|meta| meta.local_request) != Some(true)
+                    && !s.version_refresh.sidecar_access_current(l))
+        }
         None => s.version_refresh.direct.is_none(),
     };
     let delay = next_refresh_delay_ms(
@@ -261,7 +314,7 @@ pub(super) fn poll(s: &mut State) -> bool {
         &mut s.version_refresh.retry_count,
     );
     if let Some(delay) = delay
-        && let Some(backend) = update_backend(s)
+        && let Some(backend) = backend
     {
         // The server owns release discovery. Refresh only its cached metadata.
         fetch(s, backend, delay);
@@ -269,15 +322,30 @@ pub(super) fn poll(s: &mut State) -> bool {
     let Some(next) = next else {
         return home_changed | feed_changed;
     };
+    // Keep display metadata on failure, but only a successful read can renew the grant.
+    let access_changed = s.version_refresh.confirmed_revision != s.version_refresh.server_revision;
+    s.version_refresh.confirmed_revision = s.version_refresh.server_revision;
     let value = match s.screen.launcher_mut() {
         Some(l) => &mut l.version_meta,
         None => &mut s.version_refresh.direct,
     };
     if value.as_ref() == Some(&next) {
-        return home_changed | feed_changed;
+        return home_changed | feed_changed | access_changed;
     }
     *value = Some(next);
     true
+}
+
+fn stale_sidecar_host(s: &State) -> Option<&crate::backend::Backend> {
+    let l = s.screen.launcher()?;
+    let backend = l.connection.as_ref()?;
+    (l.connection_generation != 0
+        && l.project.is_none()
+        && l.version_meta.as_ref().and_then(|m| m.local_request) != Some(true)
+        && s.version_refresh.server_revision
+            != Some(backend.client.preferences_revision(Owner::Server))
+        && super::sidecars_supported(l))
+    .then_some(backend)
 }
 
 #[cfg(test)]
@@ -295,6 +363,96 @@ pub(super) fn fixture_reply(s: &mut State, value: Option<serde_json::Value>) {
     send.try_send(value.as_ref().and_then(VersionMeta::from_json))
         .unwrap();
     s.version_refresh.flight = Some((cancel, reply));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn direct_sidecar_access_requires_a_current_successful_probe() {
+    use crate::{
+        files::test_http::{Http, wait},
+        launcher::Launcher,
+    };
+    use serde_json::json;
+    platform::block_on(async {
+        let http = Http::new().await;
+        let meta = json!({"serverId":"direct","apiContract":1,"capabilities":["sidecars"],
+                          "localRequest":false,"sidecarsAllowed":true});
+        http.backend.client.require_attestation();
+        let (watch, task) = codenomad_client::settings::PreferencesWatch::task(
+            http.backend.clone(),
+            None,
+            std::sync::Arc::new(|| {}),
+        );
+        platform::spawn(task);
+        let probe = http.accept().await;
+        assert!(probe.header.starts_with("GET /api/meta "));
+        probe.reply(200, meta.clone()).await;
+        let mut events = http.accept().await;
+        assert!(events.header.starts_with("GET /api/events"));
+        events
+            .send_open(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
+                b": ok\n\n",
+            )
+            .await;
+        wait(async {
+            while !watch.is_connected() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        let mut l = Launcher::fixture();
+        l.server_id = Some("direct".into());
+        l.connection = Some(http.backend.clone());
+        l.connection_generation = 1;
+        l.version_meta = VersionMeta::from_json(&meta);
+        let mut s = crate::init();
+        s.screen = crate::Screen::Launcher(Box::new(l));
+        let allowed = super::remote_sidecars::content_allowed;
+        sync_with_attested(&mut s, VersionMeta::from_json(&meta));
+        assert!(allowed(&s));
+        let revision = || http.backend.client.preferences_revision(Owner::Server);
+        let initial = revision();
+        events
+            .send_open(
+                "",
+                b"data: {\"type\":\"storage.configChanged\",\"owner\":\"server\",\"value\":{}}\n\n",
+            )
+            .await;
+        wait(async {
+            while revision() == initial {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        let before_poll = allowed(&s);
+        poll(&mut s);
+        let request = http.accept().await;
+        let pending = allowed(&s);
+        request.reply(503, json!({})).await;
+        wait(async {
+            while !s.version_refresh.delayed {
+                poll(&mut s);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert_eq!(
+            (before_poll, pending, allowed(&s)),
+            (false, false, false),
+            "invalidated, pending and failed probes"
+        );
+        invalidate_sidecar_access(&mut s);
+        poll(&mut s);
+        http.accept().await.reply(200, meta).await;
+        wait(async {
+            while !allowed(&s) {
+                poll(&mut s);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+    });
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

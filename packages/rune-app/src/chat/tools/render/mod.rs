@@ -73,6 +73,9 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: b
             .as_ref()
             .filter(|hit| hit.message == message),
         patch_steps,
+        tool.metadata["diagnostics"]
+            .is_object()
+            .then(|| display.revealed_revision()),
         [
             settings::transcript_mode(s, TranscriptRow::tool(&tool.name)),
             settings::transcript_mode(s, TranscriptRow::Inputs),

@@ -22,6 +22,7 @@ pub struct Recovery {
     retry_timer: Option<Receiver<()>>,
     focus: Option<FocusCheck>,
     conversation_generation: u64,
+    paused_connection: Option<(codenomad_client::http::Http, bool)>,
 }
 
 struct FocusCheck {
@@ -253,6 +254,14 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.pairing.retry_pending = None;
             if let Some(l) = s.screen.launcher_mut() {
                 l.password = rune::edit::TextEdit::new("");
+                // Pause the catalogue and background reads without replacing the open conversation.
+                if !l.authentication_required
+                    && let Some(connection) = l.connection.as_ref().filter(|b| !b.client.relayed())
+                {
+                    l.authentication_required = true;
+                    let watched = l.catalogue_watch.take().is_some();
+                    s.pairing.paused_connection = Some((connection.client.clone(), watched));
+                }
             }
             crate::chat::events::poll_chat(s, 64);
             s.composer.picker.set_attachments_supported(false);
@@ -285,6 +294,17 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Settled::Recovered => {
             s.pairing.retry_timer = None;
             s.pairing.focus = None;
+            if let Some((client, watched)) = s.pairing.paused_connection.take()
+                && let Some(l) = s.screen.launcher_mut()
+                && l.connection
+                    .as_ref()
+                    .is_some_and(|b| b.client.same_connection(&client))
+            {
+                l.authentication_required = false;
+                if watched {
+                    crate::launcher::watch_catalogue(l);
+                }
+            }
             crate::chat::reader::cancel_page(s);
             s.history_error = false;
             let target_tab = observed_tab

@@ -242,7 +242,7 @@ test('runAndroidNativeServe refuses to send password when loopback owner verific
   assert.equal(loginHits,0,'Password must never be sent before loopback listener attestation succeeds')
 })
 
-test('runAndroidNativeServe completes attested login, opens workspace, and shuts down cleanly on stop file',async t=>{
+async function serveWithTestChild(t,{splitPort=false,onReady=info=>void writeFile(info.stop,'stop')}={}){
   const dir=await tempDir(t)
   const fakeExe=path.join(dir,'codenomad-rs.fake')
   await writeFile(fakeExe,'placeholder')
@@ -269,8 +269,8 @@ test('runAndroidNativeServe completes attested login, opens workspace, and shuts
 
   let shutdownReceived=''
   let verifyOwnerCalls=0,verifyPeerCalls=0
+  const child=new EventEmitter()
   const fakeSpawn=()=>{
-    const child=new EventEmitter()
     child.pid=process.pid
     child.stdin=new PassThrough()
     child.stdout=new PassThrough()
@@ -282,24 +282,31 @@ test('runAndroidNativeServe completes attested login, opens workspace, and shuts
     child.stdin.on('finish',()=>{child.exitCode=0;child.emit('close',0)})
     queueMicrotask(()=>{
       child.stderr.write('noise http://127.0.0.1:9999\n')
-      child.stdout.write(`http://127.0.0.1:${boundPort}\n`)
+      const origin=`http://127.0.0.1:${boundPort}`
+      if(!splitPort)return child.stdout.write(`${origin}\n`)
+      child.stdout.write(origin.slice(0,-1))
+      const tail=setTimeout(()=>child.stdout.write(`${origin.slice(-1)}\r\n`),150)
+      t.after(()=>clearTimeout(tail))
     })
     return child
   }
 
-  let readyInfo
-  await runAndroidNativeServe({
+  const readyInfo=await runAndroidNativeServe({
     argv:['--port',String(boundPort),'--minutes','1','--password','secret-pass-123'],
     env:{RUNE_SERVER_EXE:fakeExe,RUNE_FIXTURE_ARTIFACTS:dir},
     spawnChild:fakeSpawn,
     verifyOwner:async(port,pid)=>{assert.equal(port,boundPort);assert.equal(pid,process.pid);verifyOwnerCalls++},
     verifyPeer:async(_local,remote,pid)=>{assert.equal(remote,boundPort);assert.equal(pid,process.pid);verifyPeerCalls++},
-    onReady:info=>{readyInfo=info;void writeFile(info.stop,'stop')},
+    onReady:info=>onReady(info,child),
     startupTimeoutMs:2000,
     shutdownGraceMs:500,
     pollIntervalMs:25,
   })
+  return {readyInfo,boundPort,seen,verifyOwnerCalls,verifyPeerCalls,shutdownReceived}
+}
 
+test('runAndroidNativeServe completes attested login, opens workspace, and shuts down cleanly on stop file',async t=>{
+  const {readyInfo,boundPort,seen,verifyOwnerCalls,verifyPeerCalls,shutdownReceived}=await serveWithTestChild(t)
   assert.equal(readyInfo.port,boundPort)
   assert.equal(readyInfo.password,'secret-pass-123')
   assert.equal(seen.length,2)
@@ -310,6 +317,20 @@ test('runAndroidNativeServe completes attested login, opens workspace, and shuts
   assert(verifyOwnerCalls>=3,'verifyOwner runs before connection and on each attested request')
   assert.equal(verifyPeerCalls,2,'verifyPeer attests both login and workspace open sockets')
   assert.equal(shutdownReceived,'shutdown\n')
+})
+
+test('runAndroidNativeServe waits for the full port across stdout reads',async t=>{
+  const {readyInfo,boundPort}=await serveWithTestChild(t,{splitPort:true})
+  assert.equal(readyInfo.port,boundPort)
+})
+
+test('runAndroidNativeServe reports unexpected child exit after readiness',async t=>{
+  await assert.rejects(serveWithTestChild(t,{
+    onReady:(_info,child)=>{
+      child.exitCode=17
+      child.emit('close',17)
+    },
+  }),/exited unexpectedly.*17/)
 })
 
 test('runAndroidNativeServe kills child process on fatal uncaught error so no orphan survives',async t=>{

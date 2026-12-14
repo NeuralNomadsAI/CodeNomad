@@ -1,5 +1,4 @@
-//! Bounded HTTP adapter for `POST /api/workspaces/clone` and pure destination
-//! path helpers mirroring `packages/ui/src/lib/clone-destination.ts`.
+//! Bounded HTTP adapter for `POST /api/workspaces/clone` and shared clone destination helpers.
 use crate::backend::{Backend, read_json_limited};
 use futures_lite::StreamExt;
 use serde_json::{Value, json};
@@ -93,15 +92,12 @@ fn has_url_scheme(source: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'.' | b'-'))
 }
 
-fn strip_trailing_git_segment(path: &str) -> &str {
-    let bytes = path.as_bytes();
-    if bytes.len() >= 5
-        && matches!(bytes[bytes.len() - 5], b'/' | b'\\')
-        && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".git")
-    {
-        &path[..bytes.len() - 5]
+// The server may use a different OS. Keep slash-rooted names literal except for UNC shares.
+fn path_separators(path: &str) -> &'static [char] {
+    if path.starts_with('/') && !path.starts_with("//") {
+        &['/']
     } else {
-        path
+        &['/', '\\']
     }
 }
 
@@ -115,16 +111,13 @@ fn strip_git_suffix(name: &str) -> &str {
 }
 
 fn is_unc_share_root(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    if bytes.len() < 5 || !matches!(bytes[0], b'/' | b'\\') || !matches!(bytes[1], b'/' | b'\\') {
+    let Some(rest) = path
+        .strip_prefix("\\\\")
+        .or_else(|| path.strip_prefix("//"))
+    else {
         return false;
-    }
-    let rest = &path[2..];
-    let rest = if rest.ends_with(['/', '\\']) {
-        &rest[..rest.len() - 1]
-    } else {
-        rest
     };
+    let rest = rest.strip_suffix(['/', '\\']).unwrap_or(rest);
     let mut parts = rest.split(['/', '\\']);
     let Some(server) = parts.next() else {
         return false;
@@ -137,7 +130,6 @@ fn is_unc_share_root(path: &str) -> bool {
 
 /// The folder `git clone` creates for a repository: its last path segment without `.git`.
 pub fn repository_folder_name(repository_url: &str) -> String {
-    // Like git: a source ending in `/.git` (a repository's Git folder) is named after the folder holding it.
     let source = repository_url.trim();
     // Only URLs carry a query or fragment; `#` is an ordinary character in a local path.
     let stripped = if has_url_scheme(source) {
@@ -145,9 +137,19 @@ pub fn repository_folder_name(repository_url: &str) -> String {
     } else {
         source
     };
-    let path = strip_trailing_git_segment(stripped.trim_end_matches(['/', '\\']))
-        .trim_end_matches(['/', '\\']);
-    let segment = path.rsplit(['/', '\\', ':']).next().unwrap_or("");
+    let separators = path_separators(stripped);
+    let path = stripped.trim_end_matches(separators);
+    let path = match path.rsplit_once(separators) {
+        Some((folder, last)) if last.eq_ignore_ascii_case(".git") => {
+            folder.trim_end_matches(separators)
+        }
+        _ => path,
+    };
+    // A colon separates the host in `host:repo`, but is literal after a path separator.
+    let segment = match path.rsplit_once(separators) {
+        Some((_, name)) => name,
+        None => path.rsplit(':').next().unwrap_or(""),
+    };
     let name = strip_git_suffix(segment);
     if matches!(name, "." | "..") {
         String::new()
@@ -166,22 +168,17 @@ pub fn parent_directory(path: &str) -> String {
             format!("{path}{sep}")
         };
     }
-    let core = path.trim_end_matches(['/', '\\']);
-    let trimmed = if core.len() < path.len()
-        && core
-            .chars()
-            .next_back()
-            .is_some_and(|ch| !matches!(ch, '/' | '\\' | ':'))
-    {
-        core
-    } else {
-        path
-    };
-    let Some(index) = trimmed.rfind(['/', '\\']) else {
+    let separators = path_separators(path);
+    let trimmed = path.trim_end_matches(separators);
+    let root = |prefix: &str| prefix.is_empty() || (prefix.ends_with(':') && !prefix.contains('/'));
+    if trimmed.len() < path.len() && root(trimmed) {
+        return path.to_owned();
+    }
+    let Some(index) = trimmed.rfind(separators) else {
         return String::new();
     };
     let parent = &trimmed[..index];
-    if parent.is_empty() || parent.ends_with(':') {
+    if root(parent) {
         trimmed[..=index].to_owned()
     } else {
         parent.to_owned()
@@ -202,7 +199,7 @@ pub fn suggest_clone_destination(parent: Option<&str>, repository_url: &str) -> 
     } else {
         '/'
     };
-    if parent.ends_with(['/', '\\']) {
+    if parent.ends_with(path_separators(parent)) {
         format!("{parent}{name}")
     } else {
         format!("{parent}{separator}{name}")
@@ -375,6 +372,16 @@ mod tests {
         assert_eq!(repository_folder_name("/foo/..git"), "");
         assert_eq!(repository_folder_name(".git"), "");
         assert_eq!(repository_folder_name("/.git"), "");
+    }
+
+    #[test]
+    fn posix_clone_preserves_literal_separators_around_git_directory() {
+        assert_eq!(
+            suggest_clone_destination(Some("/clones"), r"/srv/team:demo\/.git/"),
+            r"/clones/team:demo\"
+        );
+        assert_eq!(parent_directory("/srv/team:/demo"), "/srv/team:");
+        assert_eq!(parent_directory("/srv/team:/"), "/srv");
     }
 
     #[test]

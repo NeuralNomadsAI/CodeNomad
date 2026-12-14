@@ -702,6 +702,77 @@ fn sessions_added_while_confirm_dialog_is_open_are_not_swept() {
 }
 
 #[test]
+fn projects_cleanup_outage_keeps_dispatched_delete() {
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let mut rt = cleanup_runtime(
+        backend.clone(),
+        ["ses_a", "ses_b"]
+            .into_iter()
+            .map(|id| Session {
+                id: id.into(),
+                title: id.into(),
+            })
+            .collect(),
+        None,
+    );
+    let (done, rx) = bounded(1);
+    let (failed, rx_failed) = bounded(1);
+    let (cancel, _cancelled) = bounded(1);
+    assert!(
+        failed
+            .try_send(StepOutcome::Verified {
+                session_id: "ses_b".into(),
+                result: Err(BlankCleanupError::Unavailable("503".into())),
+            })
+            .is_ok()
+    );
+    rt.update(|s, tx| {
+        let l = s.screen.launcher().unwrap();
+        s.blank_cleanup.sweep = Some(Box::new(Sweep {
+            generation: s.blank_cleanup.generation,
+            backend,
+            project: l.project.clone().unwrap(),
+            connection_generation: l.connection_generation(),
+            candidates: Default::default(),
+            pending_deletes: Default::default(),
+            probed: true,
+            deleted_count: 0,
+            in_flight: vec![
+                InFlight {
+                    session_id: "ses_a".into(),
+                    deleting: true,
+                    aborted: false,
+                    cancel: Some(cancel),
+                    rx,
+                },
+                InFlight {
+                    session_id: "ses_b".into(),
+                    deleting: false,
+                    aborted: false,
+                    cancel: None,
+                    rx: rx_failed,
+                },
+            ],
+        }));
+        assert!(is_deleting_session(s, "ws-clean", "ses_a"));
+        poll(s, tx);
+        assert!(is_deleting_session(s, "ws-clean", "ses_a"));
+        assert!(
+            done.try_send(StepOutcome::Deleted {
+                session_id: "ses_a".into(),
+                result: Ok(true),
+            })
+            .is_ok()
+        );
+        poll(s, tx);
+        assert!(!s.blank_cleanup.is_sweeping());
+        let sessions = &s.screen.launcher().unwrap().sessions;
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, "ses_b");
+    });
+}
+
+#[test]
 fn server_503_outage_stops_sweep_immediately_without_touching_remaining_candidates() {
     let server = MockCleanupServer::start(|_| (503, json!({"error": "Unavailable"})));
     let mut rt = cleanup_runtime(

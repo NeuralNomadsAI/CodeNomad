@@ -31,7 +31,7 @@ pub(super) fn control(
     stage.disabled = !ui.can_change_index();
     stage.select_before_close = true;
     let mut discard = Item::new("discard", discard_name, discard_select);
-    discard.disabled = !ui.can_change_index();
+    discard.disabled = !ui.can_use_checked_index();
     let mut menu = Menu::new(&key, &label, vec![Rc::new(stage), Rc::new(discard)]);
     let id = id.clone();
     let scope = ui.scope.clone();

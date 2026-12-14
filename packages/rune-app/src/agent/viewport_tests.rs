@@ -31,11 +31,24 @@ fn settle(rt: &mut Runtime<State>) {
         rt.frame(0.02);
     }
 }
-fn composer_element(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
-    rt.elements()
+
+struct ComposerProbe {
+    path: String,
+    rect: [f32; 4],
+    caret: Option<[f32; 4]>,
+}
+
+fn composer_element(rt: &Runtime<State>, key: &str) -> ComposerProbe {
+    let node = rt
+        .elements()
         .into_iter()
         .find(|e| e.path.contains("/composer/") && e.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("missing composer {key}"))
+        .unwrap_or_else(|| panic!("missing composer {key}"));
+    ComposerProbe {
+        path: node.path,
+        rect: node.rect,
+        caret: node.caret,
+    }
 }
 
 fn visible(rt: &Runtime<State>, key: &str) {

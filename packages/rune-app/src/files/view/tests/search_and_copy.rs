@@ -137,6 +137,34 @@ fn file_search_ctrl_f_steps_matches_and_closes_on_escape() {
 }
 
 #[test]
+fn reader_attachments_distinguish_the_same_path_in_two_checkouts() {
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = shell_runtime(http.ui(Store::default(), "attach-checkouts"));
+        rt.update(|s, tx| {
+            s.draft = rune::TextEdit::new("");
+            s.composer.picker.set_attachments_supported(true);
+            for directory in ["/private", "/review", "/review"] {
+                attach_path_to_composer(s, directory, "lib.rs", false, tx);
+            }
+        });
+        let s = &rt.state;
+        let (prompt, _) = s
+            .composer
+            .draft
+            .prepare(
+                &s.draft,
+                "msg_review",
+                codenomad_client::prompt::Delivery::Queue,
+            )
+            .unwrap();
+        let uris: Vec<_> = prompt.files.iter().map(|file| file.uri.as_str()).collect();
+        assert_eq!(uris, ["file:///private/lib.rs", "file:///review/lib.rs"]);
+        assert_eq!(s.draft.text, "@./lib.rs @./lib.rs @./lib.rs ");
+    });
+}
+
+#[test]
 fn attach_file_respects_attachment_capability_shell_mode_and_existing_draft() {
     crate::platform::block_on(async {
         let http = http::Http::new().await;

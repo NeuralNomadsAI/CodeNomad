@@ -37,6 +37,8 @@ pub(crate) struct Preferences {
     pub(super) backend: Option<Backend>,
     pub(super) device_approval: super::remote::approval::Approval,
     pub(super) provider_target: Option<super::providers::Target>,
+    pub(super) visibility_invalidated: Option<String>,
+    pub(super) closing_visibility: Option<Box<super::providers::Visibility>>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) open_section: Option<super::responsive::Section>,
     pub(super) memory: super::memory::Setting,
@@ -46,7 +48,7 @@ pub(crate) struct Preferences {
     pub(super) sidecar_request: Option<super::opencode::remote::Target>,
     pub(super) sidecar_destination: Option<Box<super::sidecars::Destination>>,
     pub(super) parked_sidecar_writes: Vec<super::sidecars::UncertainSideCarWrite>,
-    sidecar_preview_events: Vec<(String, codenomad_client::transport::WorkspaceEvent)>,
+    pub(super) sidecar_preview_events: Vec<(Backend, codenomad_client::transport::WorkspaceEvent)>,
     pub(super) startup: super::startup_state::StartupState,
     pub(super) opencode_install: super::opencode::install::Install,
     pub(super) notification_update: Option<String>,
@@ -114,6 +116,8 @@ impl Preferences {
             || self.show_environment
             || self.show_speech
             || self.show_sidecars
+            // Composer playback keeps consuming the loaded settings after Voice closes.
+            || self.server.snapshot.is_some()
             || self.server.unsettled()
     }
 
@@ -306,7 +310,7 @@ impl Preferences {
 
     pub(super) fn take_sidecar_preview_events(
         &mut self,
-    ) -> Vec<(String, codenomad_client::transport::WorkspaceEvent)> {
+    ) -> Vec<(Backend, codenomad_client::transport::WorkspaceEvent)> {
         std::mem::take(&mut self.sidecar_preview_events)
     }
 
@@ -415,6 +419,9 @@ impl Preferences {
     }
 
     pub fn invalidate_from_sse(&mut self, owner: Owner) {
+        if owner == Owner::Server {
+            super::speech::bump_capabilities_change_epoch();
+        }
         let server_active = self.server_active();
         if owner != Owner::Server || server_active {
             self.doc_mut(owner).invalidate_from_sse();
@@ -422,6 +429,38 @@ impl Preferences {
         if owner == Owner::Config && server_active {
             self.server.invalidate_from_sse();
         }
+        if owner == Owner::Config {
+            self.invalidate_visibility();
+        }
+    }
+
+    pub(super) fn invalidate_visibility(&mut self) {
+        if let Some(target) = &self.provider_target {
+            if let Some(vis) = self.closing_visibility.as_mut() {
+                vis.invalidate();
+            } else {
+                self.visibility_invalidated = Some(target.backend().client_id.clone());
+            }
+            if let Some(wake) = &self.window_wake {
+                wake();
+            }
+        }
+    }
+
+    pub(super) fn visibility_draining(&self) -> bool {
+        self.can_retry()
+            && self
+                .closing_visibility
+                .as_ref()
+                .is_some_and(|vis| vis.draining(self.provider_target.as_ref()))
+    }
+
+    pub(super) fn poll_closing_visibility(&mut self) -> bool {
+        self.can_retry()
+            && self.closing_visibility.as_mut().is_some_and(|vis| {
+                let target = self.provider_target.as_ref();
+                vis.draining(target) && vis.poll(target, self.main_wake.as_ref())
+            })
     }
 
     fn doc_mut(&mut self, owner: Owner) -> &mut Document {

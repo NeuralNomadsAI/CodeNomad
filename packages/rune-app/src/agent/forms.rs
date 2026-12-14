@@ -1,10 +1,11 @@
 //! Editable Form drafts and native conditional answer construction.
 use super::string_constraints;
-use crate::agent_api::Form;
+use crate::agent_api::{Form, FormOwner};
 use rune::edit::TextEdit;
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NormalizedOption<'a> {
@@ -689,7 +690,9 @@ fn strip_leaked_defaults(
         next.preserved_custom.retain(|item| !blocked(item));
         next.preserved_custom_selected.retain(|item| !blocked(item));
         if let Some(items) = &mut next.multiselect_order {
-            items.retain(|entry| !blocked(&entry.value));
+            items.retain(|entry| {
+                entry.source == MultiselectOrderSource::Selected || !blocked(&entry.value)
+            });
         }
         if !next.custom.text.is_empty()
             && remove_promoted_lines(&mut next.custom, |trimmed| blocked(trimmed))
@@ -748,6 +751,7 @@ pub struct MultiselectOrderEntry {
 
 #[derive(Clone)]
 pub struct Draft {
+    pub owner: Arc<FormOwner>,
     pub edit: TextEdit,
     pub custom: TextEdit,
     pub edit_baseline: String,
@@ -948,7 +952,7 @@ impl Draft {
         &mut self,
         options: &[NormalizedOption<'_>],
     ) -> bool {
-        self.custom_was_focused = false;
+        self.custom_was_focused = self.custom.focused;
         if self.kind != Some(FieldKind::Multiselect)
             || self.oversized_multiselect_default
             || exceeds_custom_input_budget(&self.custom.text)
@@ -1083,6 +1087,7 @@ impl Draft {
 impl Default for Draft {
     fn default() -> Self {
         Self {
+            owner: Default::default(),
             edit: TextEdit::new(""),
             custom: TextEdit::new(""),
             edit_baseline: String::new(),
@@ -1134,10 +1139,11 @@ fn declared_option_set(field: &Value) -> Option<BTreeSet<String>> {
     has_declared_options(field).then(|| all_declared_option_values(field))
 }
 
-fn fresh_draft(field: &Value) -> Draft {
+fn fresh_draft(field: &Value, owner: &Arc<FormOwner>) -> Draft {
     let declared = declared_option_set(field);
     let hidden = field["hidden"] == true && field["type"] != "external";
     let mut d = Draft {
+        owner: owner.clone(),
         kind: Some(field_kind(field)),
         declared_options: declared.clone(),
         hidden_only: hidden,
@@ -1345,14 +1351,16 @@ pub(super) fn seed_with_coverage(forms: &[Form], drafts: &mut Drafts, complete: 
         },
     );
     for form in forms {
+        let owner = Arc::new(form.owner.clone());
         for field in &form.fields {
             let key = field["key"].as_str().unwrap_or_default().to_string();
             let id = (form.id.clone(), key);
             let kind = field_kind(field);
             let Some(draft) = drafts.get_mut(&id) else {
-                drafts.insert(id, fresh_draft(field));
+                drafts.insert(id, fresh_draft(field, &owner));
                 continue;
             };
+            draft.owner = owner.clone();
             if draft
                 .server_rejected_schema
                 .as_ref()
@@ -1373,10 +1381,12 @@ pub(super) fn seed_with_coverage(forms: &[Form], drafts: &mut Drafts, complete: 
             if draft.hidden_only || (hidden && (!draft.is_dirty() || draft_empty)) {
                 let hidden_provenance = collect_hidden_provenance(draft);
                 let choice_provenance = collect_choice_provenance(draft);
-                let mut next = fresh_draft(field);
+                let mut next = fresh_draft(field, &owner);
                 strip_leaked_defaults(field, &mut next, &choice_provenance, &hidden_provenance);
                 next.prior_choice_values.merge(choice_provenance);
                 next.prior_hidden_values.merge(hidden_provenance);
+                next.server_rejected_schema = draft.server_rejected_schema.take();
+                next.server_rejected_value = draft.server_rejected_value.take();
                 *draft = next;
                 continue;
             }
@@ -1409,7 +1419,7 @@ pub(super) fn seed_with_coverage(forms: &[Form], drafts: &mut Drafts, complete: 
                             draft.kind = Some(kind);
                             continue;
                         }
-                        let mut next = fresh_draft(field);
+                        let mut next = fresh_draft(field, &owner);
                         strip_leaked_defaults(
                             field,
                             &mut next,
@@ -1423,7 +1433,7 @@ pub(super) fn seed_with_coverage(forms: &[Form], drafts: &mut Drafts, complete: 
                     }
                     (FieldKind::StringFree, FieldKind::StringOptions) => {
                         if !draft.is_dirty() && draft.edit.text.is_empty() {
-                            let mut next = fresh_draft(field);
+                            let mut next = fresh_draft(field, &owner);
                             strip_leaked_defaults(
                                 field,
                                 &mut next,
@@ -1441,7 +1451,7 @@ pub(super) fn seed_with_coverage(forms: &[Form], drafts: &mut Drafts, complete: 
                         draft.kind = Some(kind);
                     }
                     _ => {
-                        let mut next = fresh_draft(field);
+                        let mut next = fresh_draft(field, &owner);
                         strip_leaked_defaults(
                             field,
                             &mut next,
@@ -1475,10 +1485,20 @@ pub(super) fn seed_with_coverage(forms: &[Form], drafts: &mut Drafts, complete: 
                 let allowed = normalized_options(field);
                 let allow_custom = field["custom"] == true;
                 let prev_options = draft.declared_options.as_ref();
-                let is_newly_declared = |val: &str| {
-                    allowed.iter().any(|opt| opt.value == val)
-                        && prev_options.is_none_or(|prev| !prev.contains(val))
-                };
+                let newly_declared: HashSet<_> = allowed
+                    .iter()
+                    .map(|opt| opt.value)
+                    .filter(|value| prev_options.is_none_or(|prev| !prev.contains(*value)))
+                    .collect();
+                // Capture pending edits in wire order before refresh promotes every occurrence.
+                if !newly_declared.is_empty()
+                    && draft.is_custom_edited()
+                    && parse_custom_entries(&draft.custom.text)
+                        .iter()
+                        .any(|entry| newly_declared.contains(entry.value.as_str()))
+                {
+                    draft.reconcile_committed_multiselect_custom(&[]);
+                }
                 if has_declared_options(field) {
                     draft.selected.retain(|selected| {
                         allowed.iter().any(|opt| opt.value == selected.as_str())
@@ -1489,7 +1509,7 @@ pub(super) fn seed_with_coverage(forms: &[Form], drafts: &mut Drafts, complete: 
                 let mut promoted_preserved = HashSet::new();
                 for item in std::mem::take(&mut draft.preserved_custom) {
                     let was_selected = draft.preserved_custom_selected.contains(&item);
-                    if is_newly_declared(&item) {
+                    if newly_declared.contains(item.as_str()) {
                         if was_selected {
                             promoted_preserved.insert(item.clone());
                             draft.selected.insert(item);
@@ -1514,9 +1534,8 @@ pub(super) fn seed_with_coverage(forms: &[Form], drafts: &mut Drafts, complete: 
                     if !custom_oversized {
                         let mut newly_selected = Vec::new();
                         let was_dirty = draft.is_dirty();
-                        let was_custom_edited = draft.is_custom_edited();
                         if remove_promoted_lines(&mut draft.custom, |trimmed| {
-                            if is_newly_declared(trimmed) {
+                            if newly_declared.contains(trimmed) {
                                 newly_selected.push(trimmed.to_string());
                                 true
                             } else {
@@ -1526,9 +1545,6 @@ pub(super) fn seed_with_coverage(forms: &[Form], drafts: &mut Drafts, complete: 
                             draft.custom_baseline = draft.custom.text.clone();
                             if was_dirty {
                                 draft.text_dirty.set(true);
-                            }
-                            if was_custom_edited {
-                                draft.custom_dirty.set(true);
                             }
                         }
                         for item in newly_selected {
@@ -1672,7 +1688,7 @@ pub(super) fn seed_with_coverage(forms: &[Form], drafts: &mut Drafts, complete: 
                         draft.edit_baseline = draft.edit.text.clone();
                     }
                 } else if hidden && draft.edit.text.is_empty() {
-                    let seeded = fresh_draft(field);
+                    let seeded = fresh_draft(field, &owner);
                     draft.hidden_value = seeded.hidden_value;
                 } else {
                     draft.hidden_value = None;

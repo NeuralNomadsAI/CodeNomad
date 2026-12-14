@@ -325,6 +325,15 @@ impl Dashboard {
         }
     }
 
+    fn reject_snapshot(&mut self) {
+        if let Some(flight) = &mut self.flight {
+            flight.rejected = true;
+        }
+        self.snapshot = None;
+        self.failed = true;
+        self.stale = true;
+    }
+
     fn receive(&mut self, reply: Reply, now: f64) {
         let Some(flight) = self.flight.as_mut() else {
             return;
@@ -345,10 +354,7 @@ impl Dashboard {
                 }
                 if let Some(mut fresh) = fresh {
                     if flight.proof.different_owner(&fresh.proof) {
-                        self.snapshot = None;
-                        flight.rejected = true;
-                        self.failed = true;
-                        self.stale = true;
+                        self.reject_snapshot();
                         return;
                     }
                     fresh.proof.adopt_identity(&flight.proof);
@@ -363,10 +369,15 @@ impl Dashboard {
             }
             _ => return,
         };
-        if flight.rejected || flight.fresh && !self.failed {
-            if !flight.rejected
-                && let Some(snapshot) = self.snapshot.as_mut()
-            {
+        if flight.rejected {
+            return;
+        }
+        if flight.fresh && !self.failed {
+            if let Some(snapshot) = self.snapshot.as_mut() {
+                if cache.is_none() && snapshot.proof.conflicts(&proof) {
+                    self.reject_snapshot();
+                    return;
+                }
                 snapshot.proof.adopt_identity(&proof);
             }
             return;

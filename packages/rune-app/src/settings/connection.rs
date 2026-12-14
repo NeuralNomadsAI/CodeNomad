@@ -1,5 +1,15 @@
 use crate::State;
 
+impl super::Preferences {
+    pub(super) fn show_memory(&mut self, general: bool) {
+        let relayed = self
+            .provider_target
+            .as_ref()
+            .is_some_and(|target| target.backend().client.relayed());
+        self.memory.show(general && !relayed);
+    }
+}
+
 pub(crate) fn connected(s: &mut State, backend: &crate::backend::Backend) {
     let mut prefs = s.settings.shared.borrow_mut();
     if s.screen.launcher().is_none() {

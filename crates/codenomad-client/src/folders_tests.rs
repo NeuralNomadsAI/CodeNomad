@@ -60,6 +60,31 @@ fn a_restricted_server_lists_relative_folders_under_its_root() {
 }
 
 #[test]
+fn restricted_posix_root_with_a_literal_backslash_opens_the_displayed_folder() {
+    let listing = parse(&json!({
+        "entries": [],
+        "metadata": {"scope": "restricted", "currentPath": "src", "rootPath": r"/srv/team\tools",
+            "displayPath": r"/srv/team\tools/src", "pathKind": "relative", "parentPath": "."}
+    }))
+    .unwrap();
+    assert_eq!(listing.absolute.as_deref(), Some(r"/srv/team\tools/src"));
+}
+
+#[test]
+fn restricted_posix_folders_keep_literal_names_and_skip_rewritten_aliases() {
+    let listing = parse(&json!({
+        "entries": [
+            {"name": r"a\b", "path": r"\src/a\b", "type": "directory"},
+            {"name": r"c\d", "path": r"\src/c/d", "type": "directory"}
+        ],
+        "metadata": {"currentPath": r"\src", "rootPath": "/srv/", "pathKind": "relative"}
+    }))
+    .unwrap();
+    assert_eq!(listing.absolute.as_deref(), Some(r"/srv/\src"));
+    assert_eq!(listing.folders, [folder(r"a\b", r"\src/a\b")]);
+}
+
+#[test]
 fn the_list_of_windows_drives_is_no_folder_to_open() {
     let drives = parse(&json!({
         "entries": [{"name": "C:", "path": "C:\\", "absolutePath": "C:\\", "type": "directory"}],

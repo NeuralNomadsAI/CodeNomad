@@ -3,7 +3,7 @@ mod integration_actions;
 pub(super) use integration_actions::{ADD_TRIGGER, CATALOG_CLOSE, CONFIRM_CANCEL};
 
 use super::barrier::{self, Kind};
-use crate::{backend::Backend, platform, strings::t};
+use crate::{backend::Backend, platform, settings::integrations::Conversation, strings::t};
 use codenomad_client::{
     Receiver, Sender,
     backend::HistoryFence,
@@ -13,7 +13,8 @@ use codenomad_client::{
         Snapshot,
     },
     settings::integrations::{
-        self, ConfiguredSourceRef, IntegrationScope, IntegrationView, IntegrationsSnapshot,
+        self, CatalogState, ConfiguredSourceRef, IntegrationFamily, IntegrationScope,
+        IntegrationView, IntegrationsSnapshot,
     },
 };
 use integration_actions::IntegrationActions;
@@ -133,6 +134,7 @@ pub(crate) struct PluginsPanel {
     pub(super) open_info_key: Option<String>,
     pub(super) open_overflow_key: Option<String>,
     pub(super) integration_actions: IntegrationActions,
+    pub(super) conversation: Conversation,
     pub(super) integrations: Option<IntegrationsSnapshot>,
     pub(super) integrations_failed: bool,
     integrations_dirty: bool,
@@ -189,6 +191,7 @@ impl Default for PluginsPanel {
             open_info_key: None,
             open_overflow_key: None,
             integration_actions: IntegrationActions::default(),
+            conversation: Conversation::default(),
             integrations: None,
             integrations_failed: false,
             integrations_dirty: true,
@@ -222,6 +225,7 @@ impl PluginsPanel {
                 .as_ref()
                 .is_some_and(|old| old.session != backend.session)
             {
+                self.conversation.invalidate();
                 let needs_integrations_refresh = self.integrations_read.is_some()
                     || self.integrations_failed
                     || self
@@ -230,6 +234,13 @@ impl PluginsPanel {
                         .is_none_or(|snap| snap.integrations.iter().any(|entry| entry.configured));
                 self.pause_integrations_read();
                 self.integrations_handoff = true;
+                if self
+                    .controls_placement
+                    .as_ref()
+                    .is_some_and(HistoryFence::placement_current)
+                {
+                    self.controls_placement = Some(backend.history_fence());
+                }
                 if needs_integrations_refresh {
                     self.integrations_dirty = true;
                 }
@@ -291,6 +302,7 @@ impl PluginsPanel {
             self.online = online;
             self.dirty = true;
             if !online {
+                self.conversation.invalidate();
                 self.read = None;
                 self.unconfirmed_revision_scope = None;
                 self.revision_retry_at = None;
@@ -312,6 +324,7 @@ impl PluginsPanel {
     }
 
     pub(super) fn require_revalidation(&mut self) {
+        self.conversation.invalidate();
         self.online = true;
         self.write_unconfirmed = true;
         self.location_unconfirmed = true;
@@ -337,6 +350,7 @@ impl PluginsPanel {
     }
 
     pub(super) fn location_moved(&mut self) {
+        self.conversation.invalidate();
         self.unconfirmed_revision_scope = None;
         self.revision_retry_at = None;
         self.revision_retries = 0;
@@ -484,6 +498,49 @@ impl PluginsPanel {
             .integrations
             .iter()
             .find(|entry| !entry.ambiguous && integration_matches_target(snap, entry, target))
+    }
+
+    pub(super) fn project_locked(
+        &self,
+        control: &ActivationControl,
+        entry: Option<&IntegrationView>,
+    ) -> bool {
+        if control.managed_by_codenomad {
+            return false;
+        }
+        if entry.is_some_and(|entry| entry.family == IntegrationFamily::Native) {
+            return true;
+        }
+        if !self.catalog_supported() {
+            return false;
+        }
+        if self.integrations_dirty
+            || self.integrations_handoff
+            || self.integrations_catalog_stamp.is_some()
+        {
+            return true;
+        }
+        // A passive refresh keeps the family already identified for this control.
+        if entry.is_some() {
+            return false;
+        }
+        if self.catalog_reading() {
+            return true;
+        }
+        if self.integrations_failed
+            || self
+                .integrations
+                .as_ref()
+                .is_some_and(|s| s.catalog_state == CatalogState::Unavailable)
+        {
+            // The server catalogue admits only neuralnomads.<integration-id> plugin IDs.
+            // This excludes ordinary controls without assigning a family to a candidate.
+            return control
+                .id
+                .strip_prefix("neuralnomads.")
+                .is_some_and(integrations::valid_integration_id);
+        }
+        self.integrations.is_none()
     }
 
     pub(super) fn request_refresh(&mut self) {
@@ -665,6 +722,15 @@ impl PluginsPanel {
         };
         if !snap.controls_available || !snap.scope_available(scope) {
             return;
+        }
+        if scope == Scope::Project {
+            let Some(control) = snap.controls.iter().find(|c| c.id == plugin_id) else {
+                return;
+            };
+            let entry = self.recognized_integration_for_control(snap, control);
+            if self.project_locked(control, entry) {
+                return;
+            }
         }
         let directory = snap.directory.clone();
         let Some(guard) = barrier::try_begin(
@@ -1035,7 +1101,8 @@ impl PluginsPanel {
                     .read
                     .as_ref()
                     .is_some_and(|(_, _, read_gen, _, _)| *read_gen == obs.settled_id);
-                let already_failed = self.failed && self.attempted_settled_id == obs.settled_id;
+                let already_failed = (self.failed || self.unsupported)
+                    && self.attempted_settled_id == obs.settled_id;
                 if foreign_settled {
                     if self.pending_activation.is_none()
                         && self.pending_add.is_none()
@@ -1046,7 +1113,7 @@ impl PluginsPanel {
                             self.revoke_consent();
                             changed = true;
                         }
-                        if !in_flight_covers && !already_failed {
+                        if !self.dirty && !in_flight_covers && !already_failed {
                             self.dirty = true;
                             changed = true;
                         }
@@ -1288,6 +1355,25 @@ impl PluginsPanel {
         if !self.unconfirmed_packages.is_empty() {
             self.pause_integrations_read();
         }
+        // Consume detail results only against an already published catalogue.
+        let binding_source = self
+            .backend
+            .as_ref()
+            .zip(self.integrations.as_ref())
+            .filter(|(backend, _)| {
+                !backend.session.is_empty()
+                    && self.integrations_writable()
+                    && !self.reading()
+                    && !self.dirty
+                    && self.unconfirmed_packages.is_empty()
+            });
+        changed |= self.conversation.poll(
+            binding_source,
+            reads,
+            wake,
+            &mut self.integrations_dirty,
+            &mut self.feedback_error,
+        );
         if let Some(outcome) =
             self.integrations_read
                 .as_ref()
@@ -1310,6 +1396,7 @@ impl PluginsPanel {
                 self.integrations_loaded_at = outcome.as_ref().map(|_| now);
                 if let Some(snap) = outcome {
                     self.integrations = Some(snap);
+                    wake();
                 }
             }
             changed = true;
@@ -1335,6 +1422,7 @@ impl PluginsPanel {
             && !self.write_active
             && !self.write_unconfirmed
             && !self.integration_actions.in_flight()
+            && !self.conversation.writing()
             && self.unconfirmed_packages.is_empty()
             && self.integrations_read.is_none()
             && self.read.is_none()

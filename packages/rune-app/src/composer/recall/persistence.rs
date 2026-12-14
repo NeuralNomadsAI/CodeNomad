@@ -4,8 +4,9 @@ use codenomad_client::{Receiver, Sender, bounded, prompt_history};
 use rune::edit::TextEdit;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-type AgentModelMap = BTreeMap<String, (String, String)>;
-type ReadPayload = (Vec<String>, AgentModelMap);
+type Model = (String, String);
+type AgentModelMap = BTreeMap<String, Model>;
+type ReadPayload = (Vec<String>, AgentModelMap, Vec<u64>);
 
 const MAX_CACHED_PROJECTS: usize = 128;
 
@@ -16,41 +17,144 @@ enum Job {
 }
 
 #[derive(Default)]
-struct FailedWrites(VecDeque<(Project, prompt_history::Document)>);
+struct PendingChanges {
+    unsent: prompt_history::Document,
+    additions: prompt_history::Document,
+    base: Vec<u64>,
+    models: BTreeMap<String, ModelChange>,
+}
+
+#[derive(Default)]
+struct ModelChange {
+    before: Option<Model>,
+    attempted: Option<Model>,
+    desired: Model,
+}
+
+fn fingerprint(text: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    text.hash(&mut hash);
+    hash.finish()
+}
+
+impl PendingChanges {
+    fn rebase(&mut self, history: &[String], models: &AgentModelMap) -> Vec<u64> {
+        let current: Vec<_> = history.iter().map(|text| fingerprint(text)).collect();
+        let mut confirmed = Vec::new();
+        let attempted = self.additions.history();
+        if !attempted.is_empty() {
+            // Only a new prefix can confirm a lost PUT. The bounded history may shed its tail.
+            let added = (0..current.len())
+                .find(|&start| self.base.starts_with(&current[start..]))
+                .unwrap_or(current.len());
+            if history[..added].ends_with(attempted) {
+                confirmed.extend(attempted.iter().rev().map(|text| fingerprint(text)));
+                self.additions = Default::default();
+            }
+        }
+        self.base = current;
+        self.models.retain(|agent, change| {
+            let current = models.get(agent);
+            change.attempted.is_none()
+                || current == change.before.as_ref()
+                || current == change.attempted.as_ref()
+        });
+        confirmed
+    }
+}
+
+#[derive(Default)]
+struct FailedWrites {
+    pending: VecDeque<(Project, PendingChanges)>,
+    written: VecDeque<(Project, Vec<u64>)>,
+}
 
 impl FailedWrites {
-    fn take(&mut self, key: &Project) -> Option<prompt_history::Document> {
-        let index = self.0.iter().position(|(project, _)| project == key)?;
-        self.0.remove(index).map(|(_, document)| document)
+    fn take<T: Default>(queue: &mut VecDeque<(Project, T)>, key: &Project) -> T {
+        queue
+            .iter()
+            .position(|(project, _)| project == key)
+            .and_then(|index| queue.remove(index))
+            .map_or_else(T::default, |(_, value)| value)
     }
 
-    fn store(&mut self, key: Project, document: prompt_history::Document) {
-        // A failed PUT remains local until the next explicit submission.
-        if self.0.len() == 16 {
-            self.0.pop_front();
+    fn store(&mut self, key: Project, changes: PendingChanges) {
+        // Failed reads and writes remain local until the next explicit submission.
+        if self.pending.len() == 16 {
+            self.pending.pop_front();
         }
-        self.0.push_back((key, document));
+        self.pending.push_back((key, changes));
     }
 
-    async fn load_or_read(
+    fn read_payload(&mut self, key: &Project, document: prompt_history::Document) -> ReadPayload {
+        let models = document.agent_models();
+        let mut written = Self::take(&mut self.written, key);
+        if let Some((_, pending)) = self.pending.iter_mut().find(|(project, _)| project == key) {
+            written.extend(pending.rebase(document.history(), &models));
+        }
+        (document.history().to_vec(), models, written)
+    }
+
+    async fn update(
         &mut self,
         backend: &Backend,
-        key: &Project,
-    ) -> Option<prompt_history::Document> {
-        match self.take(key) {
-            Some(document) => Some(document),
-            None => prompt_history::read_document(backend).await.ok(),
+        key: Project,
+        edit: impl FnOnce(&mut PendingChanges),
+    ) {
+        let mut pending = Self::take(&mut self.pending, &key);
+        let Ok(mut document) = prompt_history::read_document(backend).await else {
+            edit(&mut pending);
+            self.store(key, pending);
+            return;
+        };
+        // Rebase just our edits: another window may have saved since the failed PUT.
+        let models = document.agent_models();
+        let mut confirmed = pending.rebase(document.history(), &models);
+        edit(&mut pending);
+        // A failed GET never sent these entries, even if the same text is already present.
+        let unsent = std::mem::take(&mut pending.unsent);
+        if pending.additions.history().is_empty() {
+            pending.additions = unsent;
+        } else {
+            for text in unsent.history().iter().rev() {
+                pending.additions.prepend(text.clone());
+            }
+        }
+        let mut changed = !pending.additions.history().is_empty();
+        for text in pending.additions.history().iter().rev() {
+            document.prepend(text.clone());
+        }
+        for (agent, change) in &mut pending.models {
+            change.before = models.get(agent).cloned();
+            change.attempted = Some(change.desired.clone());
+            let (provider, model) = &change.desired;
+            changed |= document.set_agent_model(agent.clone(), provider.clone(), model.clone());
+        }
+        if changed {
+            match document.write(backend).await {
+                Ok(true) => {
+                    let added = pending.additions.history();
+                    confirmed.extend(added.iter().rev().map(|text| fingerprint(text)));
+                }
+                Ok(false) => {}
+                Err(_) => self.store(key.clone(), pending),
+            }
+        }
+        if !confirmed.is_empty() {
+            let mut written = Self::take(&mut self.written, &key);
+            written.extend(confirmed);
+            written.drain(..written.len().saturating_sub(MAX_ENTRIES));
+            if self.written.len() == MAX_CACHED_PROJECTS {
+                self.written.pop_front();
+            }
+            self.written.push_back((key, written));
         }
     }
 
     async fn append(&mut self, backend: &Backend, key: Project, text: String) {
-        let Some(mut document) = self.load_or_read(backend, &key).await else {
-            return;
-        };
-        document.prepend(text);
-        if document.write(backend).await.is_err() {
-            self.store(key, document);
-        }
+        self.update(backend, key, |pending| pending.unsent.prepend(text))
+            .await;
     }
 
     async fn set_agent_model(
@@ -61,15 +165,10 @@ impl FailedWrites {
         provider_id: String,
         model_id: String,
     ) {
-        let Some(mut document) = self.load_or_read(backend, &key).await else {
-            return;
-        };
-        if !document.set_agent_model(agent, provider_id, model_id) {
-            return;
-        }
-        if document.write(backend).await.is_err() {
-            self.store(key, document);
-        }
+        self.update(backend, key, |pending| {
+            pending.models.entry(agent).or_default().desired = (provider_id, model_id);
+        })
+        .await;
     }
 }
 
@@ -110,7 +209,7 @@ impl Storage {
                             let payload = prompt_history::read_document(&backend)
                                 .await
                                 .ok()
-                                .map(|doc| (doc.history().to_vec(), doc.agent_models()));
+                                .map(|doc| failed.read_payload(&project, doc));
                             if results.send((project, payload)).await.is_err() {
                                 return;
                             }
@@ -464,6 +563,9 @@ pub(crate) fn poll(s: &mut State) -> bool {
         && s.reader.as_ref().is_none_or(|reader| reader.has_visible_window())
     {
         connect(s);
+    } else {
+        // One attempt per focus, even if the request fails while the field stays focused.
+        s.prompt_history.persistence.last_binding = None;
     }
     let history = &mut s.prompt_history;
     while let Some((project, payload)) = history
@@ -473,13 +575,31 @@ pub(crate) fn poll(s: &mut State) -> bool {
         .and_then(|(_, read)| read.try_recv().ok())
     {
         history.persistence.loading.retain(|p| p != &project);
-        let Some((texts, agent_models)) = payload else {
+        let Some((mut texts, agent_models, mut written)) = payload else {
             continue;
         };
         history.persistence.mark_loaded(project.clone());
         let slot = history.persistence.agent_models_slot(project.clone());
         for (agent, model) in agent_models {
             slot.entry(agent).or_insert(model);
+        }
+        // Consume one stored occurrence per confirmed write still present in local recall.
+        for entry in history
+            .entries
+            .iter()
+            .filter(|e| e.project == project && e.id > 0)
+        {
+            if written.is_empty() {
+                break;
+            }
+            let Some(row) = texts.iter().position(|text| *text == entry.resolved) else {
+                continue;
+            };
+            let hash = fingerprint(&texts[row]);
+            if let Some(index) = written.iter().position(|&id| id == hash) {
+                written.swap_remove(index);
+                texts.remove(row);
+            }
         }
         let available = MAX_ENTRIES.saturating_sub(history.count(&project));
         for resolved in texts
@@ -499,7 +619,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 draft: Default::default(),
                 bytes: resolved.len(),
                 resolved,
-                slash: None,
+                kind: super::InputKind::StoredText,
                 id: history.oldest,
             });
             changed = true;
@@ -535,7 +655,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_put_keeps_the_modified_document_for_the_next_submission() {
+    fn a_failed_put_keeps_local_changes_for_the_next_submission() {
         use crate::files::test_http::Http;
         use serde_json::json;
 
@@ -573,6 +693,14 @@ mod tests {
                 first.reply(503, json!({})).await;
                 http.quiet().await;
                 idle.send(()).await.unwrap();
+                let refresh = http.accept().await;
+                assert!(refresh.header.starts_with("GET "));
+                refresh
+                    .reply(
+                        200,
+                        json!({"messageHistory":["old"], "agentModelSelections":models}),
+                    )
+                    .await;
                 let second = http.accept().await;
                 assert!(
                     second
@@ -587,10 +715,10 @@ mod tests {
             });
             let mut failed = FailedWrites::default();
             failed.append(&backend, key.clone(), "first".into()).await;
-            assert_eq!(failed.0.len(), 1);
+            assert_eq!(failed.pending.len(), 1);
             after_idle.recv().await.unwrap();
             failed.append(&backend, key, "second".into()).await;
-            assert!(failed.0.is_empty());
+            assert!(failed.pending.is_empty());
             exchange.await.unwrap();
         });
     }
@@ -606,7 +734,7 @@ mod tests {
         results
             .try_send((
                 Project::Direct("different".into(), "project".into()),
-                Some((vec!["foreign".into()], BTreeMap::new())),
+                Some((vec!["foreign".into()], BTreeMap::new(), vec![])),
             ))
             .unwrap();
         results
@@ -615,6 +743,7 @@ mod tests {
                 Some((
                     (0..100).map(|n| format!("stored {n}")).collect(),
                     BTreeMap::new(),
+                    vec![],
                 )),
             ))
             .unwrap();
@@ -687,5 +816,294 @@ mod tests {
         assert!(storage.loaded.contains(&project(0)));
         assert!(storage.agent_models.contains_key(&project(0)));
         assert!(storage.loaded.contains(&next));
+    }
+
+    #[test]
+    fn draft_review_refocusing_retries_a_failed_history_read() {
+        let mut s = crate::init();
+        s.phase = Phase::Ready;
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.session_directory = Some("/repo".into());
+        s.composer.picker.bind(backend);
+        let (jobs, worker) = bounded(1);
+        let (results, read) = bounded(1);
+        s.prompt_history.persistence.pipe = Some((jobs, read));
+        s.draft.focused = true;
+        poll(&mut s);
+        let Job::Read(_, project) = worker.try_recv().unwrap() else {
+            panic!("expected initial read");
+        };
+        results.try_send((project, None)).unwrap();
+        poll(&mut s);
+        poll(&mut s);
+        assert!(worker.is_empty());
+        s.draft.focused = false;
+        poll(&mut s);
+        s.draft.focused = true;
+        poll(&mut s);
+        assert!(matches!(worker.try_recv(), Ok(Job::Read(..))));
+    }
+
+    #[test]
+    fn draft_review_retry_keeps_history_written_by_another_window() {
+        use crate::files::test_http::Http;
+        use serde_json::json;
+
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.session_directory = Some("/repo".into());
+            let key = Project::Direct(backend.base.clone(), "/repo".into());
+            let exchange = tokio::spawn(async move {
+                let mut document = json!({"messageHistory":["old"]});
+                for status in [503, 503, 204, 204, 204] {
+                    let mut request = http.accept().await;
+                    if request.header.starts_with("GET ") {
+                        request.reply(200, document.clone()).await;
+                        request = http.accept().await;
+                    }
+                    assert!(request.header.starts_with("PUT "));
+                    if status == 204 {
+                        document = request.body.clone();
+                    }
+                    request.reply(status, json!({})).await;
+                }
+                document
+            });
+            let mut first = FailedWrites::default();
+            let mut other = FailedWrites::default();
+            first
+                .set_agent_model(
+                    &backend,
+                    key.clone(),
+                    "build".into(),
+                    "fixture".into(),
+                    "local".into(),
+                )
+                .await;
+            first.append(&backend, key.clone(), "first".into()).await;
+            other
+                .set_agent_model(
+                    &backend,
+                    key.clone(),
+                    "build".into(),
+                    "fixture".into(),
+                    "remote".into(),
+                )
+                .await;
+            other.append(&backend, key.clone(), "other".into()).await;
+            first.append(&backend, key, "second".into()).await;
+            let document = exchange.await.unwrap();
+            assert_eq!(
+                document["messageHistory"],
+                json!(["second", "first", "other", "old"])
+            );
+            assert_eq!(
+                document["agentModelSelections"]["build"]["modelId"],
+                "remote"
+            );
+        });
+    }
+
+    #[test]
+    fn review_input_failed_model_read_keeps_the_latest_choice() {
+        use crate::files::test_http::Http;
+        use serde_json::json;
+
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.session_directory = Some("/repo".into());
+            let key = Project::Direct(backend.base.clone(), "/repo".into());
+            let exchange = tokio::spawn(async move {
+                let original = json!({"agentModelSelections":{
+                    "build":{"providerId":"fixture","modelId":"M0"}
+                }});
+                http.accept().await.reply(200, original.clone()).await;
+                let first = http.accept().await;
+                assert_eq!(first.body["agentModelSelections"]["build"]["modelId"], "M1");
+                first.reply(503, json!({})).await;
+                let failed = http.accept().await;
+                assert!(failed.header.starts_with("GET "));
+                failed.reply(503, json!({})).await;
+                let refresh = http.accept().await;
+                assert!(refresh.header.starts_with("GET "));
+                refresh.reply(200, original).await;
+                let last = http.accept().await;
+                let body = last.body.clone();
+                last.reply(204, json!({})).await;
+                body
+            });
+            let mut writes = FailedWrites::default();
+            for model in ["M1", "M2"] {
+                writes
+                    .set_agent_model(
+                        &backend,
+                        key.clone(),
+                        "build".into(),
+                        "fixture".into(),
+                        model.into(),
+                    )
+                    .await;
+            }
+            writes.append(&backend, key, "next".into()).await;
+            let body = exchange.await.unwrap();
+            assert_eq!(body["messageHistory"], json!(["next"]));
+            assert_eq!(body["agentModelSelections"]["build"]["modelId"], "M2");
+        });
+    }
+
+    #[test]
+    fn review_input_retry_preserves_a_repeated_prompt_after_refusal() {
+        use crate::files::test_http::Http;
+        use serde_json::json;
+
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.session_directory = Some("/repo".into());
+            let key = Project::Direct(backend.base.clone(), "/repo".into());
+            let exchange = tokio::spawn(async move {
+                let original = json!({"messageHistory":["B","A"]});
+                http.accept().await.reply(200, original.clone()).await;
+                let first = http.accept().await;
+                assert_eq!(first.body["messageHistory"], json!(["A", "B", "A"]));
+                first.reply(503, json!({})).await;
+                http.accept().await.reply(200, original).await;
+                let last = http.accept().await;
+                let history = last.body["messageHistory"].clone();
+                last.reply(204, json!({})).await;
+                history
+            });
+            let mut writes = FailedWrites::default();
+            writes.append(&backend, key.clone(), "A".into()).await;
+            writes.append(&backend, key, "C".into()).await;
+            assert_eq!(exchange.await.unwrap(), json!(["C", "A", "B", "A"]));
+        });
+    }
+
+    #[test]
+    fn review_input_lost_put_and_failed_get_keep_only_the_unsent_repeat() {
+        use crate::files::test_http::Http;
+        use serde_json::json;
+
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.session_directory = Some("/repo".into());
+            let key = Project::Direct(backend.base.clone(), "/repo".into());
+            let exchange = tokio::spawn(async move {
+                http.accept()
+                    .await
+                    .reply(200, json!({"messageHistory":["B","A"]}))
+                    .await;
+                let first = http.accept().await;
+                assert_eq!(first.body["messageHistory"], json!(["A", "B", "A"]));
+                drop(first); // Saved, but the reply never reached the client.
+                let failed = http.accept().await;
+                assert!(failed.header.starts_with("GET "));
+                failed.reply(503, json!({})).await;
+                let refresh = http.accept().await;
+                assert!(refresh.header.starts_with("GET "));
+                refresh
+                    .reply(200, json!({"messageHistory":["other","A","B","A"]}))
+                    .await;
+                let last = http.accept().await;
+                let history = last.body["messageHistory"].clone();
+                last.reply(204, json!({})).await;
+                history
+            });
+            let mut writes = FailedWrites::default();
+            for text in ["A", "A", "C"] {
+                writes.append(&backend, key.clone(), text.into()).await;
+            }
+            assert_eq!(
+                exchange.await.unwrap(),
+                json!(["C", "A", "other", "A", "B", "A"])
+            );
+        });
+    }
+
+    fn recall_after_failed_read(previous: &[&str], accepted: bool) -> Vec<String> {
+        use crate::files::test_http::{Http, wait};
+        use serde_json::json;
+
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut backend = http.backend.clone();
+            backend.session_directory = Some("/repo".into());
+            let mut s = crate::init();
+            s.phase = Phase::Ready;
+            s.composer.picker.bind(backend);
+            let (wake, ready) = bounded(1);
+            s.wake = std::sync::Arc::new(move || {
+                let _ = wake.try_send(());
+            });
+            s.draft.focused = true;
+            poll(&mut s);
+            http.accept().await.reply(503, json!({})).await;
+            wait(ready.recv()).await.unwrap();
+            poll(&mut s);
+
+            s.draft.replace_text("A");
+            assert!(super::super::record_prompt_attempt(
+                &mut s,
+                "msg_a",
+                "A".into()
+            ));
+            settle_recall(&mut s, "msg_a");
+            s.draft.clear();
+            s.draft.focused = false;
+            poll(&mut s);
+            http.accept()
+                .await
+                .reply(200, json!({"messageHistory":previous}))
+                .await;
+            let put = http.accept().await;
+            assert!(put.header.starts_with("PUT "));
+            let saved = put.body.clone();
+            let mut expected = vec!["A"];
+            expected.extend_from_slice(previous);
+            assert_eq!(saved["messageHistory"], json!(expected));
+            put.reply(if accepted { 204 } else { 503 }, json!({})).await;
+
+            s.draft.focused = true;
+            poll(&mut s);
+            let refresh = http.accept().await;
+            assert!(refresh.header.starts_with("GET "));
+            let current = if accepted {
+                saved
+            } else {
+                json!({"messageHistory":previous})
+            };
+            refresh.reply(200, current).await;
+            while !s.prompt_history.persistence.loading.is_empty() {
+                wait(ready.recv()).await.unwrap();
+                poll(&mut s);
+            }
+            let mut recalled = Vec::new();
+            let mut tx = rune::Tx::default();
+            while super::super::can_browse(&s, true) {
+                assert!(super::super::step(&mut s, true, true, &mut tx));
+                recalled.push(s.draft.text.clone());
+                assert!(recalled.len() <= MAX_ENTRIES);
+            }
+            recalled
+        })
+    }
+
+    #[test]
+    fn final_input_refocus_recalls_a_persisted_local_prompt_once() {
+        assert_eq!(recall_after_failed_read(&["B"], true), ["A", "B"]);
+    }
+
+    #[test]
+    fn final_input_refocus_keeps_a_real_repeat_of_the_local_prompt() {
+        for accepted in [true, false] {
+            assert_eq!(
+                recall_after_failed_read(&["A", "B"], accepted),
+                ["A", "A", "B"]
+            );
+        }
     }
 }

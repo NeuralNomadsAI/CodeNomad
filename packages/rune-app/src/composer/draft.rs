@@ -60,13 +60,16 @@ impl Attachment {
     }
 }
 
-fn token_ranges<'a>(text: &'a str, token: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+fn token_ranges<'a>(edit: &'a TextEdit, token: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+    let text = &edit.text;
     // `@` mentions need word boundaries; bracketed `[Image #N]` markers delimit themselves.
     let bracketed = token.starts_with('[') && token.ends_with(']');
     text.match_indices(token).filter_map(move |(start, found)| {
         let end = start + found.len();
-        (bracketed
-            || mention_start(text, start) && text[end..].chars().next().is_none_or(whitespace))
+        let boundary = bracketed
+            || mention_start(text, start) && text[end..].chars().next().is_none_or(whitespace);
+        (boundary
+            && super::literal::ranges(edit).all(|span| end <= span.start || span.end <= start))
         .then_some(start..end)
     })
 }
@@ -196,7 +199,7 @@ impl Draft {
         }
         let item = self.attachments.remove(index);
         for token in item.tokens() {
-            let ranges: Vec<_> = token_ranges(&edit.text, &token).collect();
+            let ranges: Vec<_> = token_ranges(edit, &token).collect();
             for range in ranges.into_iter().rev() {
                 edit.set_selection(range.start, range.end);
                 edit.insert("");
@@ -210,7 +213,7 @@ impl Draft {
         let mut deletion = None;
         self.attachments.retain(|item| {
             let matched = item.tokens().iter().find_map(|token| {
-                token_ranges(&edit.text, token).find(|range| {
+                token_ranges(edit, token).find(|range| {
                     if selection {
                         start <= range.start && range.end <= end
                     } else if backwards {
@@ -352,18 +355,7 @@ impl Draft {
             .attachments
             .iter()
             .any(|existing| match (existing, &item) {
-                (
-                    Attachment::Project {
-                        path: a,
-                        directory: da,
-                        ..
-                    },
-                    Attachment::Project {
-                        path: b,
-                        directory: db,
-                        ..
-                    },
-                ) => a == b && da == db,
+                (Attachment::Project { uri: a, .. }, Attachment::Project { uri: b, .. }) => a == b,
                 (Attachment::Skill { id: a, .. }, Attachment::Skill { id: b, .. }) => a == b,
                 _ => existing == &item,
             })
@@ -470,5 +462,25 @@ mod tests {
             assert!(draft.attach(small.clone()));
         }
         assert!(!draft.attach(small));
+    }
+
+    #[test]
+    fn draft_review_removing_agent_keeps_the_literal_occurrence() {
+        let mut draft = Draft::default();
+        assert!(draft.attach(Attachment::Agent("reviewer".into())));
+        let mut edit = TextEdit::new("@reviewer ");
+        crate::composer::literal::paste(&mut edit, "quoted @reviewer text");
+        draft.remove(&mut edit, 0);
+        assert_eq!(edit.text, " quoted @reviewer text");
+    }
+
+    #[test]
+    fn draft_review_backspace_inside_literal_does_not_detach_an_agent() {
+        let mut draft = Draft::default();
+        assert!(draft.attach(Attachment::Agent("reviewer".into())));
+        let mut edit = TextEdit::new("@reviewer ");
+        crate::composer::literal::paste(&mut edit, "quoted @reviewer");
+        assert!(!draft.delete_mention(&mut edit, true));
+        assert_eq!(draft.attachments.len(), 1);
     }
 }

@@ -359,17 +359,16 @@ pub(super) fn sync_text_edits_to_answers(
     answers: &mut BTreeMap<String, Value>,
 ) {
     for field in fields {
+        if !touched.contains(&field.key) {
+            continue;
+        }
         let Some(edit) = edits.get(&field.key) else {
             continue;
         };
-        let is_touched = touched.contains(&field.key);
         match &field.kind {
             FormFieldKind::String {
                 options, custom, ..
             } if options.is_empty() || *custom => {
-                if edit.text.is_empty() && !is_touched && !answers.contains_key(&field.key) {
-                    continue;
-                }
                 answers.insert(field.key.clone(), Value::String(edit.text.clone()));
             }
             FormFieldKind::Number { integer, .. } => {
@@ -395,7 +394,6 @@ pub(super) fn sync_text_edits_to_answers(
                 custom: true,
                 ..
             } => {
-                let had_key = answers.contains_key(&field.key);
                 let option_values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
                 let mut merged: Vec<String> = answers
                     .get(&field.key)
@@ -413,9 +411,6 @@ pub(super) fn sync_text_edits_to_answers(
                     if !trimmed.is_empty() && !merged.iter().any(|existing| existing == trimmed) {
                         merged.push(trimmed.to_owned());
                     }
-                }
-                if merged.is_empty() && !is_touched && !had_key {
-                    continue;
                 }
                 answers.insert(field.key.clone(), json!(merged));
             }

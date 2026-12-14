@@ -3,6 +3,8 @@ use crate::platform;
 use codenomad_client::{Receiver, Sender, bounded, settings::info::metadata};
 use std::sync::atomic::Ordering;
 
+type Stamp = (u64, u64, u64);
+
 #[derive(Clone, Copy, Default)]
 struct Capabilities {
     local: bool,
@@ -17,8 +19,8 @@ struct Capabilities {
 #[derive(Default)]
 pub(super) struct HostSupport {
     owner: Option<String>,
-    stamp: Option<(u64, u64)>,
-    flight: Option<((u64, u64), Sender<()>, Receiver<Option<Capabilities>>)>,
+    stamp: Option<Stamp>,
+    flight: Option<(Stamp, Sender<()>, Receiver<Option<Capabilities>>)>,
     capabilities: Capabilities,
     loaded: bool,
     failed: bool,
@@ -32,10 +34,13 @@ impl HostSupport {
         self.failed = false;
     }
 
-    fn current_stamp(prefs: &Preferences, backend: &crate::backend::Backend) -> (u64, u64) {
+    fn current_stamp(prefs: &Preferences, backend: &crate::backend::Backend) -> Stamp {
         (
             prefs.authority_handle().load(Ordering::SeqCst),
             backend.client.drop_generation(),
+            backend
+                .client
+                .preferences_revision(codenomad_client::settings::Owner::Server),
         )
     }
 
@@ -163,6 +168,10 @@ impl HostSupport {
 
     pub fn sidecars_allowed(&self, prefs: &Preferences) -> bool {
         self.current(prefs) && self.loaded && self.capabilities.sidecars_allowed
+    }
+
+    pub fn pending(&self, prefs: &Preferences) -> bool {
+        self.flight.is_some() && self.current(prefs)
     }
 
     pub fn config_files(&self, prefs: &Preferences) -> bool {

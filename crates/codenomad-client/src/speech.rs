@@ -248,6 +248,54 @@ pub async fn synthesize_speech(
     backend: &Backend,
     request: SynthesizeSpeechRequest,
 ) -> Result<SynthesizedAudio, SpeechApiError> {
+    synthesize_stream(backend, request).await?.buffered().await
+}
+
+pub struct SpeechStream {
+    pub mime_type: String,
+    response: reqwest::Response,
+}
+
+impl SpeechStream {
+    pub async fn buffered(self) -> Result<SynthesizedAudio, SpeechApiError> {
+        let mut bytes = Vec::new();
+        let mime_type = self
+            .read_chunks(|chunk| {
+                bytes.extend_from_slice(chunk);
+                std::future::ready(Ok(()))
+            })
+            .await?;
+        Ok(SynthesizedAudio { bytes, mime_type })
+    }
+
+    /// Await each append before pulling the next fragment from the same response.
+    pub async fn read_chunks<F: Future<Output = Result<(), SpeechApiError>>>(
+        self,
+        mut append: impl FnMut(&[u8]) -> F,
+    ) -> Result<String, SpeechApiError> {
+        let mut chunks = self.response.bytes_stream();
+        let mut total = 0usize;
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk.map_err(|_| SpeechApiError::Failed)?;
+            total = total.saturating_add(chunk.len());
+            if total > MAX_SYNTHESIZED_AUDIO_BYTES {
+                return Err(SpeechApiError::PayloadTooLarge);
+            }
+            if !chunk.is_empty() {
+                append(&chunk).await?;
+            }
+        }
+        if total == 0 {
+            return Err(SpeechApiError::Failed);
+        }
+        Ok(self.mime_type)
+    }
+}
+
+pub async fn synthesize_stream(
+    backend: &Backend,
+    request: SynthesizeSpeechRequest,
+) -> Result<SpeechStream, SpeechApiError> {
     let trimmed = request.text.trim();
     if trimmed.is_empty() {
         return Err(SpeechApiError::InvalidRequest);
@@ -285,24 +333,15 @@ pub async fn synthesize_speech(
         .headers()
         .get(reqwest::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.trim().parse::<usize>().ok())
-        && len > MAX_SYNTHESIZED_AUDIO_BYTES
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        && len > MAX_SYNTHESIZED_AUDIO_BYTES as u64
     {
         return Err(SpeechApiError::PayloadTooLarge);
     }
-    let mut chunks = response.bytes_stream();
-    let mut bytes = Vec::new();
-    while let Some(chunk) = chunks.next().await {
-        let chunk = chunk.map_err(|_| SpeechApiError::Failed)?;
-        if bytes.len().saturating_add(chunk.len()) > MAX_SYNTHESIZED_AUDIO_BYTES {
-            return Err(SpeechApiError::PayloadTooLarge);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    if bytes.is_empty() {
-        return Err(SpeechApiError::Failed);
-    }
-    Ok(SynthesizedAudio { bytes, mime_type })
+    Ok(SpeechStream {
+        mime_type,
+        response,
+    })
 }
 
 /// Computes lowercase hex SHA-256 of an in-memory byte slice.

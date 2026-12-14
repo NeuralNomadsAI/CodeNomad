@@ -1,6 +1,7 @@
 //! Decode only the messages emitted by the current sandboxed preview document.
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(super) use codenomad_client::previews::FrameHistoryAction as HistoryAction;
+#[cfg(any(test, not(target_os = "android")))]
 use serde_json::Value;
 use url::{Position, Url};
 
@@ -36,6 +37,53 @@ impl Document {
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
+pub(super) struct FrameScope {
+    pub(super) base: String,
+    pub(super) dedicated_origin: Option<String>,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl FrameScope {
+    pub(super) fn new(url: &Url, owner_origin: &str) -> Option<Self> {
+        let token = url.path().strip_prefix("/previews/")?.split_once('/')?.0;
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || token.is_empty()
+            || !token
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        {
+            return None;
+        }
+        let origin = &url[..Position::BeforePath];
+        let dedicated_origin = if origin == owner_origin {
+            None
+        } else {
+            // The listener's capability names the host; the remote token names the path.
+            let capability = url.host_str()?.strip_suffix(".preview.localhost")?;
+            if url.scheme() != "http"
+                || capability.is_empty()
+                || !capability
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            {
+                return None;
+            }
+            Some(origin.to_owned())
+        };
+        Some(Self {
+            base: format!("/previews/{token}"),
+            dedicated_origin,
+        })
+    }
+
+    pub(super) fn accepts_sender(&self, same_window: bool, origin: &str) -> bool {
+        same_window && origin == self.dedicated_origin.as_deref().unwrap_or("null")
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(super) fn frame_csp(
     url: &Url,
     base: &str,
@@ -56,6 +104,7 @@ pub(super) fn frame_csp(
     Some((format!("frame-src {origin}{base}/"), None))
 }
 
+#[cfg(any(test, not(target_os = "android")))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Element {
     pub(super) path: String,
@@ -65,10 +114,12 @@ pub(super) struct Element {
     pub(super) selector: Option<String>,
 }
 
+#[cfg(any(test, not(target_os = "android")))]
 fn field<'a>(data: &'a Value, key: &str, limit: usize) -> Option<&'a str> {
     data.get(key)?.as_str().filter(|s| s.len() <= limit)
 }
 
+#[cfg(any(test, not(target_os = "android")))]
 pub(super) fn element(value: &Value) -> Option<Element> {
     let path = field(value, "pagePath", 2048)?;
     let tag = field(value, "tagName", 128)?;
@@ -110,7 +161,13 @@ pub(super) fn proxy_location(resolved: &str, path: &str) -> Option<String> {
     ))
 }
 
-#[cfg(any(test, target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(any(
+    test,
+    target_os = "android",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux"
+))]
 pub(super) fn logical_path(resolved: &str, observed: &str, token: &str) -> Option<String> {
     let expected = Url::parse(resolved).ok()?;
     let observed = Url::parse(observed).ok()?;
@@ -183,15 +240,8 @@ impl Site {
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
-pub(super) fn route(
-    same_window: bool,
-    actual_origin: &str,
-    expected_base: &str,
-    comment_mode: bool,
-    data: &Value,
-) -> Option<Message> {
-    // The Web Preview sandbox deliberately has an opaque origin.
-    if !same_window || actual_origin != "null" || data.get("base")?.as_str()? != expected_base {
+pub(super) fn route(expected_base: &str, comment_mode: bool, data: &Value) -> Option<Message> {
+    if data.get("base")?.as_str()? != expected_base {
         return None;
     }
     match data.get("type")?.as_str()? {
@@ -236,28 +286,59 @@ mod tests {
         let nav = json!({"type":"codenomad-preview-location", "base":"/previews/token", "path":"/items?q=1#top", "action":"visit", "entryID":"entry_a"});
         let selection = json!({"type":"codenomad-preview-comment", "base":"/previews/token", "kind":"select",
             "target":{"pagePath":"/items", "tagName":"button", "text":"Save", "selector":"button#save"}});
+        let owner = "https://example.test";
+        let url = Url::parse("https://example.test/previews/token/").unwrap();
+        let scope = FrameScope::new(&url, owner).unwrap();
+        assert!(scope.accepts_sender(true, "null"));
+        assert!(!scope.accepts_sender(false, "null"));
+        assert!(!scope.accepts_sender(true, owner));
         for data in [&nav, &selection] {
-            assert!(route(false, "null", "/previews/token", true, data).is_none());
-            assert!(route(true, "https://example.test", "/previews/token", true, data).is_none());
-            assert!(route(true, "null", "/previews/other", true, data).is_none());
+            assert!(route("/previews/other", true, data).is_none());
         }
         assert_eq!(
-            route(true, "null", "/previews/token", false, &nav),
+            route(&scope.base, false, &nav),
             Some(Message::Location(
                 "/items?q=1#top".into(),
                 "entry_a".into(),
                 HistoryAction::Visit
             ))
         );
-        assert!(route(true, "null", "/previews/token", false, &selection).is_none());
+        assert!(route(&scope.base, false, &selection).is_none());
         assert!(matches!(
-            route(true, "null", "/previews/token", true, &selection),
+            route(&scope.base, true, &selection),
             Some(Message::Select(target)) if target.label.as_deref() == Some("Save")
         ));
         assert!(accepts_session("ses_a", Some("ses_a"), true, false));
         assert!(!accepts_session("ses_a", Some("ses_b"), true, false));
         assert!(!accepts_session("ses_a", Some("ses_a"), false, false));
         assert!(!accepts_session("ses_a", Some("ses_a"), true, true));
+    }
+
+    #[test]
+    fn only_a_separate_preview_listener_can_retain_its_origin() {
+        let origin = "http://cap.preview.localhost:4999";
+        let url = Url::parse(&format!("{origin}/previews/token/")).unwrap();
+        let scope = FrameScope::new(&url, "http://localhost:9898").unwrap();
+        assert!(scope.accepts_sender(true, origin));
+        assert!(!scope.accepts_sender(false, origin));
+        for other in [
+            "null",
+            "http://cap.preview.localhost:4998",
+            "http://other.preview.localhost:4999",
+        ] {
+            assert!(!scope.accepts_sender(true, other));
+        }
+        let app = FrameScope::new(&url, origin).unwrap();
+        assert!(app.accepts_sender(true, "null"));
+        assert!(!app.accepts_sender(true, origin));
+        for url in [
+            "http://cap.preview.localhost.example/previews/token/",
+            "http://a.b.preview.localhost/previews/token/",
+            "http://user@cap.preview.localhost/previews/token/",
+            "http://cap.preview.localhost/other/",
+        ] {
+            assert!(FrameScope::new(&Url::parse(url).unwrap(), origin).is_none());
+        }
     }
 
     #[test]

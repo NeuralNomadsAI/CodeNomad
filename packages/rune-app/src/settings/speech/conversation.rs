@@ -64,15 +64,21 @@ impl ProviderDraft {
         }
     }
 
-    fn reset(&mut self, model: &str, voice: &str) {
-        self.api_key = TextEdit::default();
-        self.clear_key = false;
-        self.model_baseline = model.to_owned();
-        self.model_edited = false;
-        self.model = TextEdit::new(model);
-        self.voice_baseline = voice.to_owned();
-        self.voice_edited = false;
-        self.voice = TextEdit::new(voice);
+    fn confirm(&mut self, submitted: &VoiceConversationDraft, model: &str, voice: &str) {
+        let current = self.to_draft();
+        if current.api_key == submitted.api_key {
+            self.clear_secrets();
+        }
+        if current.model == submitted.model {
+            self.model_baseline = model.to_owned();
+            self.model_edited = false;
+            self.model = TextEdit::new(model);
+        }
+        if current.voice == submitted.voice {
+            self.voice_baseline = voice.to_owned();
+            self.voice_edited = false;
+            self.voice = TextEdit::new(voice);
+        }
     }
 
     fn clear_secrets(&mut self) {
@@ -107,6 +113,7 @@ enum EngineReply {
 pub(in crate::settings) struct VoiceConversation {
     pub(super) engine: VoiceConversationEngine,
     engine_loaded: bool,
+    local_engine_epoch: u64,
     engine_read_failed: bool,
     engine_save_failed: bool,
     changing_engine: bool,
@@ -116,7 +123,7 @@ pub(in crate::settings) struct VoiceConversation {
     flight: Option<Receiver<EngineReply>>,
     gemini: ProviderDraft,
     openai: ProviderDraft,
-    pending_save: bool,
+    pending_save: Option<(VoiceConversationProvider, VoiceConversationDraft)>,
     save_failed: bool,
 }
 
@@ -126,6 +133,7 @@ impl VoiceConversation {
         self.changing_engine || self.unconfirmed_engine
     }
     pub(super) fn clear_secrets(&mut self) {
+        self.pending_save = None;
         self.gemini.clear_secrets();
         self.openai.clear_secrets();
     }
@@ -145,26 +153,49 @@ impl VoiceConversation {
     }
 
     pub(super) fn sync_config(&mut self, config: &VoiceConversationConfig, saved_just_now: bool) {
-        let g_model = config.gemini_live.model.as_deref().unwrap_or("");
-        let g_voice = config.gemini_live.voice.as_deref().unwrap_or("");
-        let o_model = config.openai_realtime.model.as_deref().unwrap_or("");
-        let o_voice = config.openai_realtime.voice.as_deref().unwrap_or("");
-        if saved_just_now && self.pending_save {
-            self.pending_save = false;
-            self.save_failed = false;
-            self.gemini.reset(g_model, g_voice);
-            self.openai.reset(o_model, o_voice);
+        let confirmed = if saved_just_now {
+            self.pending_save.take()
         } else {
-            self.gemini.sync(g_model, g_voice);
-            self.openai.sync(o_model, o_voice);
+            None
+        };
+        for provider in [
+            VoiceConversationProvider::GeminiLive,
+            VoiceConversationProvider::OpenAiRealtime,
+        ] {
+            let saved = config.provider(provider);
+            let model = saved.model.as_deref().unwrap_or("");
+            let voice = saved.voice.as_deref().unwrap_or("");
+            if let Some((sent, submitted)) = &confirmed
+                && *sent == provider
+            {
+                self.save_failed = false;
+                self.draft_mut(provider).confirm(submitted, model, voice);
+            } else {
+                self.draft_mut(provider).sync(model, voice);
+            }
         }
     }
 
     pub(super) fn note_save_failed(&mut self) {
-        if self.pending_save {
-            self.pending_save = false;
+        if self.pending_save.take().is_some() {
             self.save_failed = true;
         }
+    }
+
+    fn poll_local_engine(
+        &mut self,
+        epoch: u64,
+        read: impl FnOnce(&str) -> VoiceConversationEngine,
+    ) -> bool {
+        if self.engine_loaded && self.local_engine_epoch == epoch {
+            return false;
+        }
+        self.local_engine_epoch = epoch;
+        if let Some(origin) = self.scope_origin.as_deref() {
+            self.engine = read(origin);
+        }
+        self.engine_loaded = true;
+        true
     }
 
     pub(super) fn poll(
@@ -203,7 +234,6 @@ impl VoiceConversation {
                     self.engine = engine;
                     self.engine_loaded = true;
                     self.engine_save_failed = false;
-                    note_engine_changed();
                     changed = true;
                 }
                 Ok(EngineReply::Saved(None)) => {
@@ -233,7 +263,7 @@ impl VoiceConversation {
         }
         let origin = current_origin(prefs);
         if self.scope_origin.as_deref() != origin.as_deref() {
-            self.scope_origin = origin.clone();
+            self.scope_origin = origin;
             self.engine = VoiceConversationEngine::Classic;
             self.engine_loaded = false;
             self.engine_read_failed = false;
@@ -248,13 +278,8 @@ impl VoiceConversation {
         let desktop_engine =
             !cfg!(target_arch = "wasm32") && caps.desktop_voice_conversation_engine;
         if !desktop_engine {
-            if !self.engine_loaded {
-                if let Some(origin) = origin.as_deref() {
-                    self.engine = read_local_conversation_engine(origin);
-                }
-                self.engine_loaded = true;
-                changed = true;
-            }
+            changed |=
+                self.poll_local_engine(engine_change_epoch(), read_local_conversation_engine);
             return changed;
         }
         if !self.engine_loaded
@@ -293,44 +318,58 @@ impl VoiceConversation {
         self.save_failed = false;
         let desktop_engine = !cfg!(target_arch = "wasm32")
             && caps.is_some_and(|c| c.desktop_voice_conversation_engine);
-        if !desktop_engine {
-            if let Some(origin) = current_origin(prefs) {
-                if write_local_conversation_engine(&origin, engine) {
-                    self.engine = engine;
-                    self.engine_loaded = true;
-                    note_engine_changed();
-                } else {
-                    self.engine_save_failed = true;
+        if desktop_engine {
+            let Some(backend) = prefs.backend.clone().filter(|_| prefs.can_retry()) else {
+                return;
+            };
+            #[cfg(mobile)]
+            let marker_gen = platform::storage::android_startup_generation();
+            return self.start_engine_save(wake, async move {
+                #[cfg(mobile)]
+                if platform::storage::persist_unconfirmed_preference_writes(marker_gen)
+                    .await
+                    .is_err()
+                {
+                    return None;
                 }
-            } else {
-                self.engine = engine;
-                self.engine_loaded = true;
-                note_engine_changed();
-            }
-            return;
+                set_desktop_voice_conversation_engine(&backend, engine).await
+            });
         }
-        let Some(backend) = prefs.backend.clone().filter(|_| prefs.can_retry()) else {
-            return;
-        };
+        if let Some(origin) = current_origin(prefs) {
+            #[cfg(not(target_arch = "wasm32"))]
+            return self.start_engine_save(wake, async move {
+                tokio::task::spawn_blocking(move || {
+                    write_local_conversation_engine(&origin, engine)
+                })
+                .await
+                .unwrap_or(false)
+                .then_some(engine)
+            });
+            #[cfg(target_arch = "wasm32")]
+            if !write_local_conversation_engine(&origin, engine) {
+                self.engine_save_failed = true;
+                return;
+            }
+        }
+        self.engine = engine;
+        self.engine_loaded = true;
+        note_engine_changed();
+    }
+
+    fn start_engine_save(
+        &mut self,
+        wake: Option<&Waker>,
+        save: impl Future<Output = Option<VoiceConversationEngine>> + platform::TaskBound + 'static,
+    ) {
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
         self.changing_engine = true;
         let wake = wake.cloned();
-        #[cfg(mobile)]
-        let marker_gen = crate::platform::storage::android_startup_generation();
         platform::spawn(async move {
-            #[cfg(mobile)]
-            let saved =
-                if crate::platform::storage::persist_unconfirmed_preference_writes(marker_gen)
-                    .await
-                    .is_err()
-                {
-                    None
-                } else {
-                    set_desktop_voice_conversation_engine(&backend, engine).await
-                };
-            #[cfg(not(mobile))]
-            let saved = set_desktop_voice_conversation_engine(&backend, engine).await;
+            let saved = save.await;
+            if saved.is_some() {
+                note_engine_changed();
+            }
             let _ = tx.send(EngineReply::Saved(saved)).await;
             if let Some(wake) = wake {
                 wake();
@@ -339,6 +378,9 @@ impl VoiceConversation {
     }
 
     pub(super) fn retry(&mut self) {
+        if self.changing_engine {
+            return;
+        }
         self.engine_read_failed = false;
         self.engine_save_failed = false;
         self.engine_loaded = false;
@@ -350,11 +392,10 @@ impl VoiceConversation {
             return;
         };
         let saved_config = normalize_voice_conversation_config(prefs.saved(Owner::Server));
-        let Some(patch) = build_voice_conversation_patch(
-            provider,
-            saved_config.provider(provider),
-            &self.draft(provider).to_draft(),
-        ) else {
+        let submitted = self.draft(provider).to_draft();
+        let Some(patch) =
+            build_voice_conversation_patch(provider, saved_config.provider(provider), &submitted)
+        else {
             return;
         };
         let Some(wake) = wake
@@ -366,7 +407,7 @@ impl VoiceConversation {
         };
         self.save_failed = false;
         if prefs.start_speech_save(patch, &wake) {
-            self.pending_save = true;
+            self.pending_save = Some((provider, submitted));
         }
     }
 
@@ -390,6 +431,8 @@ impl VoiceConversation {
         let speech_saved = normalize_speech_settings(prefs.saved(Owner::Server));
         let status = if cfg!(mobile) {
             t(crate::platform::VOICE_UNAVAILABLE)
+        } else if speech.cap_state() == CapState::Unsupported {
+            t("settings.voice.unavailable")
         } else if unavailable {
             t("settings.voice.conversation.loadError")
         } else if !self.engine_loaded || speech.cap_state() == CapState::Loading {
@@ -461,8 +504,12 @@ impl VoiceConversation {
             .iter()
             .position(|e| *e == self.engine)
             .unwrap_or(0);
-        let engine_disabled =
-            !active || !self.engine_loaded || unavailable || self.changing_engine || saving;
+        let engine_disabled = !active
+            || caps.is_none()
+            || !self.engine_loaded
+            || unavailable
+            || self.changing_engine
+            || saving;
         let engine_shared = shared.clone();
         let engine_picker = chrome::build_stacked_picker(
             chrome::picker(
@@ -632,7 +679,12 @@ impl VoiceConversation {
 
             let dirty = build_voice_conversation_patch(provider, pcfg, &draft.to_draft()).is_some();
             let save_shared = shared.clone();
-            let save_label = t(if saving && self.pending_save {
+            let saving_provider = saving
+                && self
+                    .pending_save
+                    .as_ref()
+                    .is_some_and(|(p, _)| *p == provider);
+            let save_label = t(if saving_provider {
                 "settings.speech.save.saving"
             } else {
                 "settings.speech.save.action"
@@ -655,7 +707,7 @@ impl VoiceConversation {
                                 .save(&mut save_shared.borrow_mut(), wake.as_ref());
                         },
                     )
-                    .busy(saving && self.pending_save)
+                    .busy(saving_provider)
                     .key("speech-conversation-save"),
                 ),
             );
@@ -845,11 +897,14 @@ fn write_local_engine_to_file(
     if std::fs::create_dir_all(parent).is_err() {
         return false;
     }
-    let mut map = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+    let mut map = match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(serde_json::Value::Object(map)) => map,
+            _ => return false,
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(_) => return false,
+    };
     map.insert(
         origin.to_owned(),
         serde_json::Value::String(engine.as_str().to_owned()),
@@ -930,6 +985,9 @@ fn write_local_conversation_engine(origin: &str, engine: VoiceConversationEngine
     let Some(path) = local_engine_store_path() else {
         return false;
     };
+    if !write_local_engine_to_file(&path, origin, engine) {
+        return false;
+    }
     if let Ok(mut guard) = LOCAL_ENGINE_CACHE
         .get_or_init(|| std::sync::Mutex::new(None))
         .lock()
@@ -938,18 +996,185 @@ fn write_local_conversation_engine(origin: &str, engine: VoiceConversationEngine
             .get_or_insert_with(std::collections::HashMap::new)
             .insert(origin.to_owned(), engine);
     }
-    let origin_owned = origin.to_owned();
-    let _ = std::thread::Builder::new()
-        .name("rune-conv-engine-write".into())
-        .spawn(move || {
-            let _ = write_local_engine_to_file(&path, &origin_owned, engine);
-        });
     true
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use crate::files::test_http::{Http, wait};
+    use serde_json::json;
+
+    async fn uncertain_provider_save(wake: &Waker) -> (Http, Preferences, Speech) {
+        let http = Http::new().await;
+        let mut prefs = Preferences::default();
+        prefs.backend = Some(http.backend.clone());
+        prefs.fixture();
+        prefs.fixture_server(json!({}));
+        let mut speech = Speech::default();
+        speech.poll(&mut prefs, wake, false);
+        speech.conversation.engine = VoiceConversationEngine::GeminiLive;
+        speech.conversation.gemini.model = TextEdit::new("submitted");
+        speech.conversation.gemini.model_edited = true;
+        speech.conversation.save(&mut prefs, Some(wake));
+        let patch = http.accept().await;
+        assert_eq!(
+            patch.body,
+            json!({"voiceConversation":{"geminiLive":{"model":"submitted"}}})
+        );
+        drop(patch);
+        wait(async {
+            while prefs.speech.saving() {
+                speech.poll(&mut prefs, wake, false);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(prefs.speech.needs_reconciliation());
+        (http, prefs, speech)
+    }
+
+    async fn settle_server(prefs: &mut Preferences, speech: &mut Speech, wake: &Waker) {
+        wait(async {
+            loop {
+                prefs.poll();
+                speech.poll(prefs, wake, false);
+                if prefs.speech_server_ready() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+    }
+
+    #[test]
+    fn audit_prefs_voice_retry_during_readback_keeps_provider_draft_after_playback_save() {
+        platform::block_on(async {
+            let wake: Waker = std::sync::Arc::new(|| {});
+            let (http, mut prefs, mut speech) = uncertain_provider_save(&wake).await;
+            speech.request_retry(&mut prefs);
+            prefs.poll();
+            let get = http.accept().await;
+            assert!(
+                get.header
+                    .starts_with("GET /api/storage/config/server?authoritative=1 ")
+            );
+            get.reply(200, json!({})).await;
+            settle_server(&mut prefs, &mut speech, &wake).await;
+
+            speech.drafts.playback_mode =
+                Some(codenomad_client::settings::speech::SpeechPlaybackMode::Buffered);
+            speech.save(&mut prefs);
+            let patch = http.accept().await;
+            let playback = json!({"speech":{"playbackMode":"buffered"}});
+            assert_eq!(patch.body, playback);
+            patch.reply(200, playback).await;
+            settle_server(&mut prefs, &mut speech, &wake).await;
+            assert_eq!(speech.conversation.gemini.model.text, "submitted");
+        });
+    }
+
+    #[test]
+    fn audit_prefs_voice_late_readback_keeps_new_edits_for_the_same_provider() {
+        platform::block_on(async {
+            let wake: Waker = std::sync::Arc::new(|| {});
+            let (http, mut prefs, mut speech) = uncertain_provider_save(&wake).await;
+            prefs.poll();
+            let get = http.accept().await;
+            assert!(
+                get.header
+                    .starts_with("GET /api/storage/config/server?authoritative=1 ")
+            );
+            let draft = &mut speech.conversation.gemini;
+            draft.model = TextEdit::new("newer");
+            draft.voice = TextEdit::new("Kore");
+            draft.voice_edited = true;
+            draft.api_key = TextEdit::new("fixture");
+            get.reply(
+                200,
+                json!({"voiceConversation":{"geminiLive":{"model":"submitted"}}}),
+            )
+            .await;
+            settle_server(&mut prefs, &mut speech, &wake).await;
+            assert!(!prefs.speech.has_unconfirmed());
+            let draft = speech.conversation.gemini.to_draft();
+            assert_eq!(draft.model.as_deref(), Some("newer"));
+            assert_eq!(draft.voice.as_deref(), Some("Kore"));
+            assert_eq!(draft.api_key, Some(Some("fixture".into())));
+        });
+    }
+
+    #[test]
+    fn audit_prefs_voice_local_engine_follows_completed_background_read() {
+        let origin = "https://voice-cache.test";
+        let mut conv = VoiceConversation {
+            scope_origin: Some(origin.into()),
+            ..Default::default()
+        };
+        let mut cache = std::collections::HashMap::new();
+        conv.poll_local_engine(0, |key| cache.get(key).copied().unwrap_or_default());
+        assert_eq!(conv.engine, VoiceConversationEngine::Classic);
+        cache.insert(origin, VoiceConversationEngine::GeminiLive);
+        conv.poll_local_engine(1, |key| cache.get(key).copied().unwrap_or_default());
+        assert_eq!(conv.engine, VoiceConversationEngine::GeminiLive);
+    }
+
+    #[test]
+    fn audit_prefs_voice_saving_openai_keeps_unsaved_gemini_changes() {
+        let mut conv = VoiceConversation::default();
+        conv.gemini.model = TextEdit::new("gemini-draft");
+        conv.gemini.api_key = TextEdit::new("fixture");
+        conv.engine = VoiceConversationEngine::OpenAiRealtime;
+        conv.openai.model = TextEdit::new("gpt-realtime");
+        conv.pending_save = Some((
+            VoiceConversationProvider::OpenAiRealtime,
+            conv.openai.to_draft(),
+        ));
+        let mut saved = VoiceConversationConfig::default();
+        saved.openai_realtime.model = Some("gpt-realtime".into());
+        conv.sync_config(&saved, true);
+
+        assert_eq!(conv.openai.to_draft(), VoiceConversationDraft::default());
+        assert_eq!(conv.gemini.model.text, "gemini-draft");
+        assert_eq!(conv.gemini.api_key.text, "fixture");
+    }
+
+    #[test]
+    fn audit_prefs_voice_retry_during_engine_save_allows_another_selection() {
+        let (tx, rx) = bounded(1);
+        let mut conv = VoiceConversation {
+            changing_engine: true,
+            flight: Some(rx),
+            ..Default::default()
+        };
+        conv.retry();
+        let saved = VoiceConversationEngine::GeminiLive;
+        tx.try_send(EngineReply::Saved(Some(saved))).unwrap();
+        let wake: Waker = std::sync::Arc::new(|| {});
+        conv.poll(&Preferences::default(), None, &wake, false);
+        assert_eq!(conv.engine, saved);
+        assert!(
+            !conv.changing_engine,
+            "the selector remains locked after the reply"
+        );
+    }
+
+    #[cfg(not(mobile))]
+    #[test]
+    fn audit_prefs_voice_failed_engine_store_read_preserves_other_origins() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("voice-conversation-engines.json");
+        let truncated = r#"{"https://a.test":"gemini-live","#;
+        std::fs::write(&path, truncated).unwrap();
+        let saved = write_local_engine_to_file(
+            &path,
+            "https://b.test",
+            VoiceConversationEngine::OpenAiRealtime,
+        );
+        assert_eq!(std::fs::read_to_string(path).unwrap(), truncated);
+        assert!(!saved);
+    }
 
     #[test]
     fn remote_conversation_engine_persists_independently_per_server_origin() {

@@ -507,6 +507,78 @@ fn live_driver_executes_click_right_click_hover_drag_wheel_select_unkeyed_type_a
 
 #[cfg(feature = "test-support")]
 #[test]
+fn a_keyed_ref_cannot_activate_a_replacement_with_another_role() {
+    #[derive(Default)]
+    struct State {
+        replaced: bool,
+        clicks: Vec<&'static str>,
+    }
+
+    fn view(state: &State, _: &mut Cx<State>) -> El {
+        use rune_theme_codenomad::button::Button;
+
+        let control = |key: &'static str, name: &'static str| {
+            Button::link(name)
+                .navigation_link(state.replaced)
+                .key(key)
+                .on_press(move |s: &mut State| s.clicks.push(name))
+                .build()
+        };
+        rune::col()
+            .child(
+                Button::secondary("Replace")
+                    .key("replace")
+                    .on_press(|s: &mut State| s.replaced = true)
+                    .build(),
+            )
+            .child(control("B", "Target"))
+            .child(
+                rune::row()
+                    .key("status-section-header-Usage")
+                    .child(control("trigger", "Usage")),
+            )
+    }
+
+    let bridge = Arc::new(AutomationBridge::default());
+    let harness =
+        HeadlessLiveHarness::spawn(bridge.clone(), State::default(), view, (400.0, 240.0));
+    bridge.set_dispatcher(harness.clone());
+    bridge.set_live_driver(harness.clone());
+    bridge.mark_ready("win-live-1".into(), "doc-live-1".into());
+    let inspect = || exec(&bridge, json!({"action": "inspect"}));
+    let click = |id: &str| exec(&bridge, json!({"action": "click", "ref": id}));
+    let initial = inspect();
+    let snapshot = initial["snapshot"].as_str().unwrap();
+    let names = ["Target", "Usage"];
+    let old = names.map(|name| find_ref(snapshot, &format!("button \"{name}\"")));
+    assert_eq!(click(&find_ref(snapshot, "Replace")), json!({}));
+    let reject_old = || {
+        for id in &old {
+            let result = click(id);
+            assert!(
+                result["error"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("no longer in the page")),
+                "stale click on {id}: {result}"
+            );
+        }
+        assert!(harness.read_state(|s| s.clicks.is_empty()));
+    };
+    reject_old();
+    let current = inspect();
+    reject_old();
+    for name in names {
+        let id = find_ref(
+            current["snapshot"].as_str().unwrap(),
+            &format!("link \"{name}\""),
+        );
+        assert_eq!(click(&id), json!({}));
+    }
+    assert_eq!(harness.read_state(|s| s.clicks.clone()), names);
+}
+
+#[cfg(feature = "test-support")]
+#[test]
 fn live_driver_refuses_clicks_on_covered_elements_without_firing_handler() {
     // 1. Covered by an interactive scrim/dialog.
     let bridge = Arc::new(AutomationBridge::default());

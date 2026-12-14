@@ -63,6 +63,127 @@ fn empty_global_snapshot(scanned_dirs: Vec<String>) -> FormsSnapshot {
     }
 }
 
+fn edited_question(owner: FormOwner) -> Ui {
+    let mut ui = Ui::new(Handle::test_for_session("ses_active"));
+    ui.test_apply_forms(vec![Form {
+        id: "frm_note".into(),
+        title: "Note".into(),
+        fields: vec![json!({"key": "note", "type": "string"})],
+        tool: None,
+        infer_websearch: false,
+        owner,
+    }]);
+    ui.drafts
+        .get_mut(&("frm_note".into(), "note".into()))
+        .unwrap()
+        .edit
+        .insert("unfinished");
+    ui
+}
+
+#[test]
+fn restored_session_answer_survives_global_scan_before_session_read() {
+    let previous = edited_question(FormOwner::Session);
+    let mut saved = super::SavedDrafts::default();
+    saved.save("base", "ws", "ses_active", &previous);
+    let (drafts, reasons) = saved.take("base", "ws", "ses_active").unwrap();
+    let mut h = harness(Some("ws"));
+    h.ui.mark_offline();
+    h.ui.restore_saved_drafts(drafts, reasons);
+    h.ui.stream_opened();
+    let generation = h.sf_rx.try_recv().unwrap();
+    h.out
+        .try_send(Result::GlobalForms(
+            FormsSnapshot::complete(vec![]),
+            generation,
+        ))
+        .unwrap();
+    h.out
+        .try_send(Result::SessionForms(Some(previous.forms), generation))
+        .unwrap();
+    h.ui.poll();
+    assert_eq!(
+        h.ui.drafts[&("frm_note".into(), "note".into())].edit.text,
+        "unfinished"
+    );
+}
+
+#[test]
+fn review_input_restored_answer_releases_close_guard_on_empty_owner_read() {
+    let ui = restored_after_partial_scan(FormOwner::Session);
+    assert!(!ui.navigation_blocked());
+}
+
+#[test]
+fn review_input_restored_answer_survives_without_owner_coverage() {
+    let mut ui = restored_after_partial_scan(FormOwner::OtherSession("ses_unavailable".into()));
+    assert_eq!(
+        ui.drafts[&("frm_note".into(), "note".into())].edit.text,
+        "unfinished"
+    );
+    assert!(ui.navigation_blocked());
+    let mut scan = empty_global_snapshot(vec![]);
+    scan.scanned_other_sessions.push("ses_unavailable".into());
+    ui.apply_forms_with_authority(Some(scan), None, false);
+    assert!(!ui.navigation_blocked());
+}
+
+#[test]
+fn review_input_restored_global_answer_needs_its_own_directory() {
+    let mut ui = restored_after_partial_scan(FormOwner::Global(Some(FormLocation {
+        directory: "/repo/unavailable".into(),
+        workspace_id: None,
+    })));
+    assert!(ui.navigation_blocked());
+    let scan = empty_global_snapshot(vec!["/repo/unavailable".into()]);
+    ui.apply_forms_with_authority(Some(scan), None, false);
+    assert!(!ui.navigation_blocked());
+}
+
+fn restored_after_partial_scan(owner: FormOwner) -> Ui {
+    let mut saved = super::SavedDrafts::default();
+    saved.save("base", "ws", "ses_active", &edited_question(owner));
+    let mut other = Ui::new(Handle::test_for_session("ses_other"));
+    let (drafts, reasons) = saved.take("base", "ws", "ses_other").unwrap();
+    other.restore_saved_drafts(drafts, reasons);
+    saved.save("base", "ws", "ses_other", &other);
+
+    let mut h = harness(Some("ws"));
+    let (drafts, reasons) = saved.take("base", "ws", "ses_active").unwrap();
+    h.ui.mark_offline();
+    h.ui.restore_saved_drafts(drafts, reasons);
+    h.ui.stream_opened();
+    let generation = h.sf_rx.try_recv().unwrap();
+    let mut scan = empty_global_snapshot(vec!["/repo".into()]);
+    scan.attempted_global_directories
+        .push("/repo/unavailable".into());
+    h.out
+        .try_send(Result::GlobalForms(scan, generation))
+        .unwrap();
+    h.ui.poll();
+    assert!(h.ui.navigation_blocked());
+    h.out
+        .try_send(Result::SessionForms(Some(vec![]), generation))
+        .unwrap();
+    h.ui.poll();
+    h.ui
+}
+
+#[test]
+fn partial_scan_releases_close_guard_only_when_edited_form_owner_is_covered() {
+    let mut ui = edited_question(FormOwner::Global(Some(FormLocation {
+        directory: "/repo/wt".into(),
+        workspace_id: None,
+    })));
+    let scan = |dir: &str| Some(empty_global_snapshot(vec![dir.into()]));
+    ui.apply_forms_with_authority(scan("/repo/other"), None, false);
+    assert_eq!(ui.forms.len(), 1);
+    assert!(ui.navigation_blocked());
+    ui.apply_forms_with_authority(scan("/repo/wt"), None, false);
+    assert!(ui.forms.is_empty());
+    assert!(!ui.navigation_blocked());
+}
+
 #[test]
 fn global_forms_never_clears_read_failed_when_session_forms_fails_before_or_after() {
     let mut h = harness(None);

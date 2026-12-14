@@ -1,12 +1,47 @@
-use super::CONTROL_READ_BUDGET;
 use super::decode::{forms, models};
 use super::types::{Form, Model, Permission, Snapshot, root_directory};
+use super::{CONTROL_READ_BUDGET, PermissionList};
 use crate::{
     backend::{Backend, read_json},
     history::{Result, valid_id},
 };
 use serde_json::Value;
 use std::time::Duration;
+
+pub(super) enum OwnerAbsence {
+    Deleted,
+    Local(crate::catalog::SessionAbsence),
+}
+
+// A workspace can disappear while the native session and its queues remain live.
+pub(super) async fn owner_absence(
+    response: reqwest::Response,
+    session: &str,
+) -> Option<OwnerAbsence> {
+    use crate::catalog::SessionAbsence;
+    let status = response.status().as_u16();
+    let body = crate::backend::read_json_limited(response, 4096)
+        .await
+        .ok()?;
+    match status {
+        403 if body["reason"] == "session_located_elsewhere" => {
+            Some(OwnerAbsence::Local(SessionAbsence::LocatedElsewhere))
+        }
+        404 if body["_tag"] == "SessionNotFoundError" && body["sessionID"] == session => {
+            Some(OwnerAbsence::Deleted)
+        }
+        404 if body.get("_tag").is_none()
+            && body.get("sessionID").is_none()
+            && matches!(
+                body["error"].as_str(),
+                Some("session not found" | "session deleted")
+            ) =>
+        {
+            Some(OwnerAbsence::Local(SessionAbsence::NotFound))
+        }
+        _ => None,
+    }
+}
 
 impl Backend {
     pub async fn notification_label(&self) -> Option<String> {
@@ -66,6 +101,7 @@ impl Backend {
                 .control_get_permissions_within(&format!("{path}/permission"), remaining)
                 .await
                 .ok()?
+                .rows
                 .iter()
                 .any(|permission| permission.id == id),
             None => self.session_inactive_at_within(&directory, remaining).await,
@@ -92,7 +128,7 @@ impl Backend {
         &self,
         path: &str,
         timeout: Duration,
-    ) -> Result<Vec<Permission>> {
+    ) -> Result<PermissionList> {
         self.control_get_permissions_for_within(&self.session, path, timeout)
             .await
     }
@@ -101,7 +137,7 @@ impl Backend {
         session: &str,
         path: &str,
         timeout: Duration,
-    ) -> Result<Vec<Permission>> {
+    ) -> Result<PermissionList> {
         if timeout.is_zero() {
             return Err("control read timed out".into());
         }
@@ -180,14 +216,14 @@ impl Backend {
             && matches!((time["busy"].as_u64(), time["idle"].as_u64()), (Some(busy), Some(idle)) if busy <= idle)
     }
     pub(super) async fn control_post(&self, path: &str, input: Value) -> Result<()> {
-        self.client
+        let response = self
+            .client
             .post(self.control_url(path))
             .json(&input)
             .timeout(Duration::from_secs(10))
             .send()
-            .await?
-            .error_for_status()?;
-        Ok(())
+            .await?;
+        super::confirm_control(response)
     }
     pub async fn model_catalog(&self, directory: &str) -> Option<Vec<Model>> {
         self.model_catalog_within(directory, CONTROL_READ_BUDGET)
@@ -335,7 +371,7 @@ impl Backend {
         let session = self.control_get(&format!("session/{}", self.session)).await;
         self.decode_session_snapshot(&session, None, None, None)
     }
-    pub async fn permissions_snapshot(&self) -> Option<Vec<Permission>> {
+    pub async fn permissions_snapshot(&self) -> Option<PermissionList> {
         self.control_get_permissions_within(
             &format!("session/{}/permission", self.session),
             CONTROL_READ_BUDGET,
@@ -344,7 +380,18 @@ impl Backend {
         .ok()
     }
 
-    pub async fn permissions_snapshot_for(&self, session: &str) -> Option<Vec<Permission>> {
+    pub async fn permissions_snapshot_for(&self, session: &str) -> Option<PermissionList> {
+        self.permission_owner_read(session)
+            .await
+            .map(|result| result.unwrap_or_default())
+    }
+
+    /// Only a successful list or a matching native deletion proves absence across
+    /// occurrences. A local departure can retire this occurrence's dock rows only.
+    pub async fn permission_owner_read(
+        &self,
+        session: &str,
+    ) -> Option<std::result::Result<PermissionList, crate::catalog::SessionAbsence>> {
         if !valid_id(session) {
             return None;
         }
@@ -356,26 +403,19 @@ impl Backend {
             .send()
             .await
             .ok()?;
-        match response.status().as_u16() {
-            404 => {
-                // Confirmed absent session: retire any stale permissions for this owner.
-                return Some(Vec::new());
-            }
-            403 => {
-                // Moved-out session no longer belongs to this workspace; generic/auth 403 fails closed.
-                if read_json(response).await.ok().is_some_and(|body| {
-                    body["reason"].as_str() == Some("session_located_elsewhere")
-                }) {
-                    return Some(Vec::new());
-                }
-                return None;
-            }
-            _ => {}
+        if matches!(response.status().as_u16(), 403 | 404) {
+            return Some(match owner_absence(response, session).await? {
+                OwnerAbsence::Deleted => Ok(PermissionList::default()),
+                OwnerAbsence::Local(reason) => Err(reason),
+            });
         }
-        let response = response.error_for_status().ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
         crate::agent_permissions::read_permissions(response, session)
             .await
             .ok()
+            .map(Ok)
     }
 
     pub async fn permission_detail(&self, id: &str) -> Result<Permission> {

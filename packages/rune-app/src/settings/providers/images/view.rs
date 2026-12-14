@@ -5,21 +5,7 @@ use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole, info_trigger, layout::Layout, select::SelectOption, settings as chrome,
 };
-use std::{cell::RefCell, rc::Rc};
-
-fn generation_label(
-    selection: &GenerationSelection,
-    models: Option<&[images::ModelOption]>,
-) -> String {
-    match selection {
-        GenerationSelection::Off => t("settings.images.generation.off").to_owned(),
-        GenerationSelection::Auto => t("settings.images.generation.auto").to_owned(),
-        GenerationSelection::Model(model_ref) => models
-            .and_then(|list| list.iter().find(|m| m.model_ref == *model_ref))
-            .map(|m| m.name.clone())
-            .unwrap_or_else(|| model_ref.clone()),
-    }
-}
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 fn generation_options(
     generation: &images::GenerationSettings,
@@ -37,10 +23,19 @@ fn generation_options(
         ),
     ];
     if let Some(list) = generation.models.as_deref() {
+        let mut counts = HashMap::new();
         for model in list {
+            *counts.entry(&model.name).or_insert(0) += 1;
+        }
+        for model in list {
+            let label = if counts[&model.name] > 1 {
+                format!("{} ({})", model.name, model.model_ref)
+            } else {
+                model.name.clone()
+            };
             options.push((
                 GenerationSelection::Model(model.model_ref.clone()),
-                model.name.clone(),
+                label,
                 format!("model-{}", model.model_ref),
             ));
         }
@@ -152,12 +147,23 @@ fn generation_section<S: 'static>(
     disabled: bool,
     layers: &mut Vec<El>,
 ) -> El {
-    let models = generation.models.as_deref();
-    let current = generation_label(&generation.global, models);
     let options = generation_options(generation);
     let selected_index = options
         .iter()
         .position(|(choice, _, _)| *choice == generation.global);
+    let current = selected_index.map(|index| options[index].1.clone());
+    let effective = generation.overridden.as_ref().map(|overridden| {
+        let label = match &generation.effective {
+            GenerationSelection::Off => t("settings.images.generation.off"),
+            GenerationSelection::Auto => t("settings.images.generation.auto"),
+            GenerationSelection::Model(saved) => options
+                .iter()
+                .find(|(choice, _, _)| *choice == generation.effective)
+                .map(|(_, label, _)| label.as_str())
+                .unwrap_or(saved),
+        };
+        (overridden, label.to_owned())
+    });
     let select_options: Vec<SelectOption> = options
         .iter()
         .map(|(_, label, suffix)| {
@@ -191,7 +197,7 @@ fn generation_section<S: 'static>(
         )
         .trigger_key("images-generation-picker")
         .selected_index(selected_index)
-        .current_label(Some(current))
+        .current_label(current)
         .open(state.generation_picker_open)
         .disabled(disabled)
         .on_toggle(move |_: &mut S| {
@@ -223,8 +229,7 @@ fn generation_section<S: 'static>(
             trigger,
         ));
 
-    if let Some(overridden) = &generation.overridden {
-        let effective = generation_label(&generation.effective, models);
+    if let Some((overridden, effective)) = effective {
         let mut note =
             text(t("settings.images.generation.override").replace("{value}", &effective))
                 .wrap()

@@ -205,9 +205,7 @@ impl Preferences {
             if config {
                 self.config.invalidate_from_sse();
             }
-            if (config | stream.take_server_changed()) && (self.server_active()) {
-                self.server.invalidate_from_sse();
-            }
+            let server = stream.take_server_changed();
             if state {
                 self.state.invalidate_from_sse();
             }
@@ -218,10 +216,14 @@ impl Preferences {
                 self.device_approval.invalidate();
             }
             let (sidecars_reconnect, sidecar_events) = stream.take_sidecars();
+            if server {
+                self.invalidate_from_sse(Owner::Server);
+            } else if config && self.server_active() {
+                self.server.invalidate_from_sse();
+            }
             let mut sidecars_changed = false;
-            let owner = self.backend.as_ref().map(|b| b.client_id.clone());
             for event in sidecar_events {
-                if let Some(owner) = &owner {
+                if let Some(owner) = &self.backend {
                     self.sidecar_preview_events
                         .push((owner.clone(), event.clone()));
                 }
@@ -245,6 +247,13 @@ impl Preferences {
             if sidecars_reconnect && self.transport_lost {
                 self.revalidate_transport();
             }
+            // The host watch may belong to a different server than the captured project.
+            if config
+                && let (Some(source), Some(target)) = (&self.stream_backend, &self.provider_target)
+                && source.client.same_connection(&target.backend().client)
+            {
+                self.invalidate_visibility();
+            }
         }
         if disconnected {
             for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
@@ -261,7 +270,8 @@ impl Preferences {
 
     pub(super) fn poll_documents_inner(&mut self, revalidate_idle: bool) -> (bool, bool, bool) {
         let install = self.opencode_install.poll();
-        let sidecars_polled = self.sidecars.poll(self.backend.as_ref());
+        let sidecars_polled =
+            self.sidecars.poll(self.backend.as_ref()) | self.poll_detached_sidecar_write();
         if sidecars_polled {
             self.revision += 1;
         }
@@ -431,4 +441,48 @@ impl Preferences {
         }
         (changed, dropped_mid_poll, settled)
     }
+}
+
+#[test]
+fn visibility_watch_invalidates_only_the_host_connection() {
+    use crate::{
+        files::test_http::{Http, wait},
+        platform,
+        settings::providers::Target,
+    };
+
+    platform::block_on(async {
+        let host = Http::new().await;
+        let remote = Http::new().await;
+        let mut prefs = Preferences::default();
+        prefs.backend = Some(host.backend.clone());
+        prefs.provider_target = Some(Target::fixture(remote.backend, "owned", None));
+        let (tx, rx) = codenomad_client::bounded(1);
+        let wake: rune::Waker = Arc::new(move || {
+            let _ = tx.try_send(());
+        });
+        prefs.watch(&wake);
+        let mut stream = host.accept().await;
+        assert!(stream.header.starts_with("GET /api/events?"));
+        stream
+            .send_open(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
+                b"",
+            )
+            .await;
+        wait(rx.recv()).await.unwrap();
+        prefs.take_invalidations();
+        assert!(prefs.visibility_invalidated.is_none());
+
+        prefs.provider_target = Some(Target::fixture(host.backend.clone(), "owned", None));
+        stream
+            .send_open(
+                "data: {\"type\":\"storage.configChanged\",\"owner\":\"ui\",\"value\":{}}\n\n",
+                b"",
+            )
+            .await;
+        wait(rx.recv()).await.unwrap();
+        prefs.take_invalidations();
+        assert_eq!(prefs.visibility_invalidated, Some(host.backend.client_id));
+    });
 }

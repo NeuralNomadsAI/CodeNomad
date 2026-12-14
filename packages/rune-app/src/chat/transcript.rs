@@ -72,15 +72,16 @@ pub(crate) fn row_has_visible_content(s: &State, row: &crate::Message) -> bool {
                 || tools::shell_fallback(row).is_some()
         }
         _ => {
-            if row.parts.is_empty() {
+            let parts = row.display_parts();
+            if parts.is_empty() {
                 return !row.body.trim().is_empty();
             }
-            if row.parts.len() > PART_LIMIT {
+            if parts.len() > PART_LIMIT {
                 return true;
             }
-            let (head, tail) = part_window(row.parts.len(), super::anchors::steps(s, &row.id));
+            let (head, tail) = part_window(parts.len(), super::anchors::steps(s, &row.id));
             let show_reasoning = super::anchors::reasoning_visible(s);
-            row.parts.iter().enumerate().any(|(i, part)| {
+            parts.iter().enumerate().any(|(i, part)| {
                 if !(i < head || i >= tail) {
                     return false;
                 }
@@ -126,7 +127,7 @@ pub(super) fn paints_part(s: &State, row: usize, part: usize) -> bool {
         return false;
     }
     let row = &s.messages[row];
-    let (head, tail) = part_window(row.parts.len(), super::anchors::steps(s, &row.id));
+    let (head, tail) = part_window(row.display_parts().len(), super::anchors::steps(s, &row.id));
     part < head || part >= tail
 }
 
@@ -348,10 +349,11 @@ fn estimate_message_height(
     let mut in_text_segment = false;
     let mut has_attachment = false;
     let mut unconfirmed = false;
-    if m.parts.len() > PART_LIMIT {
+    let parts = m.display_parts();
+    if parts.len() > PART_LIMIT {
         height += metrics.compact_item;
     }
-    if m.parts.is_empty() {
+    if parts.is_empty() {
         match estimate_text_height(&m.body, metrics, &mut row_budget, total_budget) {
             Some(body_h) if body_h > 0.0 => height += metrics.card_overhead + body_h,
             Some(_) => {}
@@ -363,12 +365,12 @@ fn estimate_message_height(
         height += metrics.card_overhead + body_h;
         in_text_segment = true;
     }
-    let scan_end = m.parts.len().min(PART_LIMIT / 2);
+    let scan_end = parts.len().min(PART_LIMIT / 2);
     let mut part_index = 0usize;
     let mut parts_inspected = 0usize;
     while part_index < scan_end && parts_inspected < ESTIMATE_MAX_PARTS_PER_ROW {
         parts_inspected += 1;
-        let part = &m.parts[part_index];
+        let part = &parts[part_index];
         match part {
             Part::Text(body) => {
                 match estimate_text_height(&body.text, metrics, &mut row_budget, total_budget) {
@@ -884,8 +886,9 @@ fn build_message_with_groups(
         rune_theme_codenomad::markdown::ProseAccent::Assistant
     };
     let gap_key = format!("parts-gap-{}", m.id);
-    let (initial, _) = part_window(m.parts.len(), 0);
-    let (head, tail) = part_window(m.parts.len(), s.transcript_display.steps(&gap_key));
+    let parts = m.display_parts();
+    let (initial, _) = part_window(parts.len(), 0);
+    let (head, tail) = part_window(parts.len(), s.transcript_display.steps(&gap_key));
     let usage_after = super::usage::last_text(m).filter(|&index| index < head || index >= tail);
     let mut reveal_start = (head > initial).then(|| head.saturating_sub(PART_LIMIT));
     let mut group_end = 0;
@@ -1083,7 +1086,7 @@ fn build_message_with_groups(
         content_segments += 1;
     };
 
-    if m.parts.is_empty() && !m.body.trim().is_empty() {
+    if parts.is_empty() && !m.body.trim().is_empty() {
         agent_meta_attached = true;
         streaming_segment = !m.completed;
         let key = format!("body-{}", m.id);
@@ -1105,7 +1108,7 @@ fn build_message_with_groups(
         ));
     }
 
-    for (index, part) in m.parts.iter().enumerate() {
+    for (index, part) in parts.iter().enumerate() {
         if index == head && head < tail {
             flush_content(&mut items, &mut pending_content, &mut streaming_segment);
             items.push(make_gap_row());

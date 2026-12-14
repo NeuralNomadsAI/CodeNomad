@@ -1,6 +1,7 @@
 //! Real Rune widgets and real Rust relay, driven without a native window.
 use crate::{Phase, State, init, poll, view};
 use rune::{Env, Runtime, edit::TextEdit};
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 fn wait(rt: &mut Runtime<State>, label: &str, p: impl Fn(&State) -> bool) {
     let until = Instant::now() + Duration::from_secs(30);
@@ -22,6 +23,9 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
     for _ in 0..12 {
         rt.frame(1.0 / 60.0);
     }
+    click(rt, key);
+}
+fn click(rt: &mut Runtime<State>, key: &str) {
     let (x, y) = rt
         .find(key)
         .unwrap_or_else(|| panic!("missing control: {key}"));
@@ -34,6 +38,68 @@ fn idle(s: &State) -> bool {
         .as_ref()
         .is_some_and(|a| a.idle() && a.pending_known && a.known)
 }
+pub(super) fn pick_base(rt: &mut Runtime<State>, target: &Value) {
+    let agent = rt.state.agent.as_ref().unwrap();
+    assert!(
+        agent.models.iter().any(|m| m.reference == *target),
+        "target missing from catalogue"
+    );
+    let base = json!({"providerID":target["providerID"], "id":target["id"]});
+    let key = format!("model-{base}");
+    rt.frame(1.0 / 60.0);
+    rt.update(|_, tx| {
+        tx.scroll_into_view_in("model-list", &key);
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    click(rt, &key);
+}
+
+pub(super) fn pick_thinking(rt: &mut Runtime<State>, target: &Value) {
+    tap(rt, "composer-thinking-selector");
+    let tree = rt.accessibility_json();
+    let key = match target["variant"].as_str() {
+        Some(variant) => super::nodes(&tree)
+            .filter_map(|node| {
+                let key = node["key"].as_str()?;
+                (key.starts_with("thinking-option-")
+                    && key != "thinking-option-0"
+                    && node["name"] == variant)
+                    .then_some(key)
+            })
+            .next()
+            .expect("named Thinking option"),
+        None => "thinking-option-0",
+    };
+    rt.update(|_, tx| {
+        tx.scroll_into_view_in("thinking-list", key);
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    click(rt, key);
+}
+
+pub(super) fn select_model(rt: &mut Runtime<State>, target: &Value) {
+    pick_base(rt, target);
+    wait(rt, "base model confirmed", |s| {
+        idle(s)
+            && s.agent
+                .as_ref()
+                .unwrap()
+                .current
+                .as_ref()
+                .is_some_and(|model| {
+                    model["providerID"] == target["providerID"] && model["id"] == target["id"]
+                })
+    });
+    // The base picker may restore a remembered Thinking selection.
+    if target["variant"].is_string()
+        || rt.state.agent.as_ref().unwrap().current.as_ref() != Some(target)
+    {
+        pick_thinking(rt, target);
+    }
+}
+
 pub fn run() {
     let mut s = init();
     crate::setup(&mut s, std::sync::Arc::new(|| {}));
@@ -223,8 +289,8 @@ pub fn run() {
     }
     tap(&mut rt, "composer-model-selector");
     wait(&mut rt, "catalogue", idle);
-    let reference = rt.state.agent.as_ref().unwrap().models[1].reference.clone();
-    tap(&mut rt, &format!("model-{reference}"));
+    let reference = json!({"providerID":"fixture","id":"fixture-model","variant":"fast"});
+    select_model(&mut rt, &reference);
     wait(&mut rt, "model confirmed", |s| {
         idle(s) && s.agent.as_ref().unwrap().current.as_ref() == Some(&reference)
     });

@@ -440,7 +440,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             t("commands.clearInput.keywords"),
             Category::InputFocus,
             Some("clear-input"),
-            !crate::composer::menu::can_clear(s),
+            launcher::pending_selection(s).is_some() || !crate::composer::menu::can_clear(s),
         ));
     }
 

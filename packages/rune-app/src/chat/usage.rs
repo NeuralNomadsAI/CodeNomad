@@ -27,20 +27,34 @@ fn boundary(part: &Part) -> bool {
         || matches!(part, Part::File(file) if file.name.as_deref().is_some_and(|name| !name.is_empty()))
 }
 
+fn technical_part(part: &Part) -> bool {
+    matches!(part, Part::Tool(_))
+        || matches!(part, Part::Reasoning(reasoning) if reasoning.visible())
+}
+
 pub(super) fn last_text(row: &Message) -> Option<usize> {
     (row.role == "assistant" && row.usage.is_some())
         .then(|| row.parts.iter().rposition(text_part))
         .flatten()
 }
 
-fn prior_turn_usage(row: &crate::history::Row) -> Option<Usage> {
-    let mut total: Option<Usage> = None;
-    for part in &row.parts {
-        if let Part::PriorUsage(prior) = part {
-            total = Some(total.map_or(*prior, |acc| acc.plus(*prior)));
+// Visual runs can contain only usage-blank text. Before the first filtered
+// part the broker leaves ordinals implicit, so count those runs as anchors do.
+fn first_answer_run(parts: &[Part]) -> Option<usize> {
+    let mut run = 0;
+    let mut in_text = false;
+    for part in parts {
+        if let Part::Text(text) = part {
+            if non_blank(&text.text) {
+                return Some(text.text_run_ordinal.unwrap_or(run));
+            }
+            in_text |= !text.text.trim().is_empty();
+        } else if in_text && technical_part(part) {
+            run += 1;
+            in_text = false;
         }
     }
-    total
+    None
 }
 
 fn response_total_in(
@@ -51,55 +65,84 @@ fn response_total_in(
 ) -> Option<Usage> {
     let row = rows.get(index)?;
     let mut usage = row.usage?;
+    // Filtering may have removed the separator between two answers.
+    if let Some(Part::Text(text)) = row.parts.get(final_text)
+        && let Some(run) = text.text_run_ordinal
+        && run > 0
+        && first_answer_run(&row.parts[..final_text]).is_some_and(|first| first < run)
+    {
+        return Some(usage);
+    }
     for (i, row) in rows[..=index].iter().enumerate().rev() {
-        if row.role == "user" {
+        if row.starts_usage_turn() {
             break;
         }
-        if i != index && row.role == "assistant" && row.parts.is_empty() && non_blank(&row.body) {
+        if row.role != "assistant" {
+            continue;
+        }
+        let parts = row.display_parts();
+        let projection = row.projection();
+        if i == index && projection.is_some_and(|p| p.separated_answer) {
+            break;
+        }
+        if i != index && parts.is_empty() && non_blank(&row.body) {
             break;
         }
         let (head, tail) = super::transcript::part_window(
-            row.parts.len(),
+            parts.len(),
             s.transcript_display.steps(&format!("parts-gap-{}", row.id)),
         );
         let mut end = if i == index {
-            final_text.min(row.parts.len())
+            final_text.min(parts.len())
         } else {
-            row.parts.len()
+            parts.len()
         };
         // Solid starts technical cleanup from the first part of the content block containing
         // the final text fragment, so consecutive text/file parts stay inside one answer block.
         if i == index {
-            while end > 0
-                && !(head..tail).contains(&(end - 1))
-                && !matches!(row.parts[end - 1], Part::Tool(_) | Part::Reasoning(_))
+            while end > 0 && !(head..tail).contains(&(end - 1)) && !technical_part(&parts[end - 1])
             {
                 end -= 1;
             }
         }
-        let mut technical = false;
-        let mut stop = false;
-        for (at, part) in row.parts[..end].iter().enumerate().rev() {
+        let hidden = projection.and_then(|p| p.hidden_technical_after);
+        // Any file before this answer's block bounds it. On earlier steps only
+        // the work following the last named file can contribute.
+        let file = projection.and_then(|p| {
+            let (first, last) = p.named_file_bounds?;
+            if i == index {
+                (first < end).then_some(first)
+            } else {
+                Some(last)
+            }
+        });
+        let mut technical = hidden == Some(end);
+        let mut reasoning = false;
+        let mut stop = file.is_some();
+        for at in (file.unwrap_or(0)..end).rev() {
+            let part = &parts[at];
             if (head..tail).contains(&at) || boundary(part) {
                 stop = true;
                 break;
             }
-            technical |= matches!(part, Part::Tool(_) | Part::Reasoning(_));
+            technical |= technical_part(part) || hidden == Some(at);
+            reasoning |= matches!(part, Part::Reasoning(_));
         }
-        if i == index {
-            if !stop && let Some(prior) = prior_turn_usage(row) {
-                usage = usage.plus(prior);
-            }
-        } else if technical {
-            if let Some(previous) = row.usage {
-                usage = usage.plus(previous);
-            }
-            if !stop && let Some(prior) = prior_turn_usage(row) {
-                usage = usage.plus(prior);
-            }
+        if i != index
+            && (technical || (!stop && reasoning))
+            && let Some(previous) = row.usage
+        {
+            usage = usage.plus(previous);
         }
         if stop {
             break;
+        }
+        // A step can carry skipped usage even without work of its own.
+        if let Some(p) = projection {
+            usage = usage.plus(p.prior);
+            if p.prior_turn_complete {
+                break;
+            }
         }
     }
     Some(usage)

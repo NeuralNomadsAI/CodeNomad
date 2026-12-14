@@ -210,8 +210,7 @@ pub(in crate::workspace::state) fn path_within_or_equal(
     if parent.0 && parent.1.is_empty() {
         return child.1.starts_with('/');
     }
-    child.1.starts_with(parent.1.as_str())
-        && child.1.as_bytes().get(parent.1.len()) == Some(&b'/')
+    child.1.starts_with(parent.1.as_str()) && child.1.as_bytes().get(parent.1.len()) == Some(&b'/')
 }
 
 pub(in crate::workspace::state) fn path_strictly_within(

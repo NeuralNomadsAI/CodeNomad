@@ -1,5 +1,156 @@
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn client_http_server_platform_follows_accepted_meta_only() {
+    use futures_lite::future::poll_once;
+    use serde_json::json;
+
+    let meta = |id: &str, system| {
+        let body = json!({"apiContract":1, "serverId":id, "capabilities":[], "system":system});
+        ("GET /api/meta HTTP/1.1", None, body, false)
+    };
+    crate::timeline::tests::http_probe(
+        vec![
+            meta("fixture", json!({"platform":"win32"})),
+            meta("fixture", json!({"platform":"linux"})),
+            meta("fixture", json!({})),
+            meta("fixture", json!({"platform":"win32"})),
+            meta("fixture", json!({"platform":"win32"})),
+            meta("fixture", json!({"platform":"linux"})),
+            meta("other", json!({"platform":"win32"})),
+        ],
+        async |backend, _| {
+            let client = backend.client.clone();
+            let platform = || -> Option<String> { client.server_platform() };
+            assert_eq!(platform(), None);
+            backend.attest_server().await.unwrap();
+            assert_eq!(platform().as_deref(), Some("win32"));
+            backend.attest_server().await.unwrap();
+            assert_eq!(platform().as_deref(), Some("linux"));
+            backend.attest_server().await.unwrap();
+            assert_eq!(platform(), None);
+
+            let mut older = std::pin::pin!(backend.attest_server());
+            assert!(poll_once(&mut older).await.is_none());
+            client.observe_atomic_settings_patches(true);
+            older.await.unwrap();
+            assert_eq!(platform(), None);
+
+            backend.attest_server().await.unwrap();
+            assert_eq!(platform().as_deref(), Some("win32"));
+            let guard = client.track_stream("platform");
+            assert!(guard.try_mark_open(&client, true));
+            let mut dropped = std::pin::pin!(backend.attest_server());
+            assert!(poll_once(&mut dropped).await.is_none());
+            guard.close_and_revoke(&client, true, true);
+            assert_eq!(platform(), None);
+            assert!(dropped.await.is_err());
+            client.observe_atomic_settings_patches(true);
+            assert_eq!(platform(), None);
+
+            assert!(backend.attest_server().await.is_err());
+            assert!(client.server_identity_mismatch());
+            assert_eq!(platform(), None);
+        },
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn client_http_reattestation_refreshes_named_capabilities() {
+    let meta = |capability: &str| {
+        let body = serde_json::json!({
+            "apiContract": 1, "serverId": "fixture", "capabilities": [capability]
+        });
+        ("GET /api/meta HTTP/1.1", None, body, false)
+    };
+    crate::timeline::tests::http_probe(
+        vec![meta("integrations"), meta("history-prefetch")],
+        async |backend, _| {
+            backend.attest_server().await.unwrap();
+            assert!(backend.client.supports("integrations"));
+            backend.attest_server().await.unwrap();
+            assert!(!backend.client.supports("integrations"));
+            assert!(backend.client.supports("history-prefetch"));
+        },
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn client_http_late_search_preserves_newer_child_title_and_directory() {
+    let child = |title: &str, directory: &str, updated: u64| {
+        serde_json::json!({"data":[{
+            "id":"child", "parentID":"root", "title":title,
+            "location":{"directory":directory}, "time":{"updated":updated}
+        }]})
+    };
+    let old = "GET /workspaces/workspace/instance/api/session?directory=%2Fold&limit=200&order=desc HTTP/1.1";
+    let new = "GET /workspaces/workspace/instance/api/session?directory=%2Fnew&limit=200&order=desc HTTP/1.1";
+    crate::timeline::tests::http_probe(
+        vec![
+            (old, None, child("Original", "/old", 100), false),
+            (new, None, child("Renamed", "/new", 200), false),
+        ],
+        async |backend, _| {
+            let project = crate::catalog::Project {
+                id: backend.workspace.clone(),
+                path: "/new".into(),
+                temporary: false,
+            };
+            let read = backend.client.begin_session_archive_read();
+            let search = backend
+                .filter_sessions(&project, None, Some("/old"), None, None)
+                .await
+                .unwrap();
+            backend
+                .session_page_with_mode(&project, "/new", None, false)
+                .await
+                .unwrap();
+            backend.publish_session_search(&project.id, &search.rows, &read);
+            assert_eq!(
+                (
+                    backend.session_child_title(&project, "child"),
+                    backend.cached_session_directory(&project, "child"),
+                    backend.cached_session_updated(&project, "child"),
+                ),
+                (Some("Renamed".into()), Some("/new".into()), 200)
+            );
+        },
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn client_http_late_inventory_cannot_restore_interruption_after_work_resumes() {
+    use crate::catalog::{InventoryScope, Project};
+
+    let route = "GET /workspaces/workspace/instance/api/session?directory=%2Frepo&limit=200&order=desc HTTP/1.1";
+    let page = serde_json::json!({"data":[{
+        "id":"session", "location":{"directory":"/repo"},
+        "outcome":"interrupted", "time":{"idle":90, "updated":100}
+    }]});
+    crate::timeline::tests::http_probe(vec![(route, None, page, false)], async |backend, _| {
+        let project = Project {
+            id: backend.workspace.clone(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let read = backend.session_inventory(&project, InventoryScope::Directory(&project.path));
+        let mut read = std::pin::pin!(read);
+        assert!(futures_lite::future::poll_once(&mut read).await.is_none());
+        backend
+            .client
+            .set_session_interrupted_boundary(&project.id, "session", None);
+        assert_eq!(read.await.unwrap().members[0].interrupted_idle, Some(90));
+        assert_eq!(
+            backend.session_interrupted_boundary(&project, "session"),
+            None
+        );
+    });
+}
+
 #[cfg(test)]
 #[test]
 fn loopback_requires_an_explicit_http_scheme_and_literal_host() {

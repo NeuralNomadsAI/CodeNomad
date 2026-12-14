@@ -25,7 +25,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
             s.start_gallery_backend(&wake);
             let mut prefs = s.shared.borrow_mut();
-            prefs.memory.show(s.section == Section::General);
+            prefs.show_memory(s.section == Section::General);
             if prefs.backend.is_some() {
                 prefs.refresh();
             }
@@ -147,7 +147,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         && !s.config_files.dirty()
                     {
                         s.section = Section::General;
-                        prefs.memory.show(true);
+                        prefs.show_memory(true);
                         config_changed = true;
                     }
                 }
@@ -189,7 +189,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         s.section == Section::Stats && !super::super::stats::supported(&prefs);
                     if leave {
                         s.section = Section::General;
-                        prefs.memory.show(true);
+                        prefs.show_memory(true);
                     }
                     s.stats.poll(
                         prefs.provider_target.as_ref().filter(|_| prefs.can_retry()),
@@ -224,7 +224,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 if leave_servers {
                     s.servers.close();
                     s.section = Section::General;
-                    prefs.memory.show(true);
+                    prefs.show_memory(true);
                 }
                 let servers_changed = s.servers.poll(
                     &mut prefs,
@@ -235,14 +235,15 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     servers_support,
                     s.section == Section::SideCars && s.confirm_close.is_none() && !s.closing,
                 );
+                s.providers.observe_visibility(&mut prefs);
                 drop(prefs);
                 if s.servers.take_opened() {
                     s.request_close(tx);
                 }
+                let prefs = s.shared.borrow();
+                let target = prefs.provider_target.as_ref().filter(|_| prefs.can_retry());
                 let providers_changed =
                     if s.section == Section::Providers && s.confirm_close.is_none() && !s.closing {
-                        let prefs = s.shared.borrow();
-                        let target = prefs.provider_target.as_ref().filter(|_| prefs.can_retry());
                         s.providers.poll(
                             target,
                             now,
@@ -252,7 +253,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                             |s: &mut Window| &mut *s.providers,
                         )
                     } else {
-                        s.providers.cancel_on_hide()
+                        s.providers.poll_hidden(target, prefs.window_wake.as_ref())
                     };
                 gallery_connected
                     | (s.section == Section::Shortcuts && crate::platform::keyboard::poll(true, tx))
@@ -473,6 +474,7 @@ pub(in crate::settings) fn quit_blocked(locale: &&'static str, cx: &mut Cx<&'sta
 
 fn settings_warning(locale: &&'static str, cx: &mut Cx<&'static str>, key: &str) -> El {
     use rune_theme_codenomad::Space;
+    const OK: &str = "settings-save-warning-ok";
     crate::strings::with_locale(locale, || {
         layout::render(cx, |_| {
             col()
@@ -502,8 +504,9 @@ fn settings_warning(locale: &&'static str, cx: &mut Cx<&'static str>, key: &str)
                             tx.close_window();
                         },
                     )
-                    .key("settings-save-warning-ok")
-                    .autofocus(),
+                    .key(OK)
+                    .autofocus()
+                    .on_mount(|_: &mut &str, tx| tx.focus(OK, true)),
                 ]))
         })
         .locale_direction(locale)

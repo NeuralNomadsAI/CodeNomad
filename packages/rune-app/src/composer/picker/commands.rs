@@ -7,6 +7,23 @@ use crate::{backend::Backend, platform::reads::Reads};
 use codenomad_client::prompt_catalogue::Named;
 use rune::{Waker, edit::TextEdit};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::composer) enum CommandOrigin {
+    Builtin,
+    Custom,
+}
+
+pub(super) struct Intent {
+    name: String,
+    origin: CommandOrigin,
+}
+
+#[derive(Default)]
+struct Route<'a> {
+    custom: Option<(&'a str, &'a str)>,
+    blocked: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Commands {
     pub(super) items: Vec<Item>,
@@ -14,7 +31,7 @@ pub(super) struct Commands {
     pub(super) dirty: bool,
     loaded: bool,
     failed: bool,
-    pub(super) intent: Option<String>,
+    pub(super) intent: Option<Intent>,
 }
 
 impl Commands {
@@ -43,18 +60,64 @@ impl Commands {
     }
 
     pub(super) fn retain_intent(&mut self, text: &str) {
-        if self.intent.as_deref() != parts(text).map(|(name, _)| name) {
-            self.intent = None;
+        let name = parts(text).map(|(name, _)| name);
+        if self.intent.as_ref().map(|intent| intent.name.as_str()) != name {
+            self.intent = name
+                .filter(|&name| {
+                    name != "btw"
+                        && super::super::slash_builtin::is_builtin_name(name)
+                        && self.known(name)
+                })
+                .map(Intent::custom);
         }
     }
 
+    fn known(&self, name: &str) -> bool {
+        self.items.iter().any(|command| command.label() == name)
+    }
+
     pub(super) fn choose(&mut self, edit: &mut TextEdit, command: &Named) {
-        self.intent = Some(command.name.clone());
+        self.intent = Some(Intent {
+            name: command.name.clone(),
+            origin: if command.id.strip_prefix("builtin:") == Some(command.name.as_str()) {
+                CommandOrigin::Builtin
+            } else {
+                CommandOrigin::Custom
+            },
+        });
         let end = edit
             .text
             .find(super::super::tokens::whitespace)
             .unwrap_or(edit.text.len());
         replace(edit, 0..end, &format!("/{} ", command.name));
+    }
+
+    fn selected_origin(&self, name: &str) -> Option<CommandOrigin> {
+        self.intent
+            .as_ref()
+            .filter(|intent| intent.name == name)
+            .map(|intent| intent.origin)
+    }
+
+    fn route<'a>(&self, text: &'a str) -> Route<'a> {
+        let Some((name, args)) = parts(text) else {
+            return Route::default();
+        };
+        let origin = self.selected_origin(name);
+        let available = self.known(name);
+        if name == "btw"
+            || (args.is_empty()
+                && super::super::slash_builtin::is_builtin_name(name)
+                && origin.map_or(!available, |origin| origin == CommandOrigin::Builtin))
+        {
+            return Route::default();
+        }
+        // A missing custom selection must still bypass the local handler while admission waits.
+        let selected = available || origin == Some(CommandOrigin::Custom);
+        Route {
+            custom: selected.then_some((name, args)),
+            blocked: self.loading() || self.error() || (selected && !available),
+        }
     }
 
     fn refresh(&mut self, backend: Option<&Backend>, reads: &Reads, wake: &Waker) {
@@ -66,18 +129,41 @@ impl Commands {
     }
 }
 
+impl Intent {
+    fn custom(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            origin: CommandOrigin::Custom,
+        }
+    }
+}
+
 impl Picker {
+    pub(in crate::composer) fn command_origin(&self, text: &str) -> Option<CommandOrigin> {
+        let (name, _) = parts(text)?;
+        self.commands.selected_origin(name)
+    }
+
+    pub(in crate::composer) fn restore_command(
+        &mut self,
+        text: &str,
+        origin: Option<CommandOrigin>,
+    ) {
+        self.commands.intent = origin.and_then(|origin| {
+            let (name, _) = parts(text)?;
+            Some(Intent {
+                name: name.into(),
+                origin,
+            })
+        });
+    }
+
     pub fn remember_command(&mut self, name: &str) {
-        self.commands.intent = Some(name.into());
+        self.commands.intent = Some(Intent::custom(name));
     }
 
     pub fn selected_command<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
-        let (name, args) = parts(text)?;
-        self.commands
-            .items
-            .iter()
-            .any(|command| command.label() == name)
-            .then_some((name, args))
+        self.commands.route(text).custom
     }
 
     pub fn commands_settled(&self) -> bool {
@@ -85,21 +171,11 @@ impl Picker {
     }
 
     pub fn command_pending(&self, text: &str) -> bool {
-        parts(text).is_some_and(|(name, args)| {
-            name != "btw"
-                && !(super::super::slash_builtin::is_builtin_name(name) && args.is_empty())
-        }) && (self.commands.loading() || self.command_unavailable(text))
+        self.commands.route(text).blocked
     }
 
     pub fn command_unavailable(&self, text: &str) -> bool {
-        !self.commands.loading()
-            && parts(text).is_some_and(|(name, args)| {
-                name != "btw"
-                    && !(super::super::slash_builtin::is_builtin_name(name) && args.is_empty())
-                    && (self.commands.error()
-                        || (self.commands.intent.as_deref() == Some(name)
-                            && self.selected_command(text).is_none()))
-            })
+        !self.commands.loading() && self.command_pending(text)
     }
 
     pub fn refresh_commands(&mut self, reads: &Reads, wake: &Waker) {

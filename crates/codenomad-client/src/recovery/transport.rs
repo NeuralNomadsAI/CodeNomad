@@ -17,11 +17,18 @@ use crate::{
     transport::{Command, Event, PromptOutcome, publish},
 };
 use std::{
-    sync::{Arc, atomic::Ordering::SeqCst},
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::Duration,
 };
 
 pub(super) const DELTA_WAKE_INTERVAL: Duration = Duration::from_millis(16);
+
+// The worker and terminal shutdown compete for the same right to leave preparation.
+type PendingShells = HashMap<String, Arc<AtomicBool>>;
 
 #[derive(Default)]
 pub(super) struct WakeCoalescer {
@@ -125,16 +132,20 @@ async fn reject_command(command: Command, out: &Sender<Event>, wake: &crate::Wak
         _ => None,
     };
     if let Some(attempted) = attempted {
-        publish(
-            out,
-            wake,
-            Event::PromptAcknowledged {
-                attempted,
-                outcome: PromptOutcome::Rejected,
-            },
-        )
-        .await;
+        reject_attempt(attempted, out, wake).await;
     }
+}
+
+async fn reject_attempt(attempted: String, out: &Sender<Event>, wake: &crate::Wake) {
+    publish(
+        out,
+        wake,
+        Event::PromptAcknowledged {
+            attempted,
+            outcome: PromptOutcome::Rejected,
+        },
+    )
+    .await;
 }
 
 fn inbox_delta(kind: &str, native: &serde_json::Value) -> Option<crate::inbox::InboxDelta> {
@@ -155,10 +166,12 @@ async fn settle_on_close(
     out: &Sender<Event>,
     wake: &crate::Wake,
     scope: (&str, u64),
+    pending_shells: &mut PendingShells,
 ) {
     match input {
         Input::Command(command) => reject_command(command, out, wake).await,
         Input::ShellSettled(_, attempted, settlement) => {
+            pending_shells.remove(&attempted);
             let outcome = match settlement {
                 receipts::ShellSettlement::Outcome(outcome)
                 | receipts::ShellSettlement::AuthExpired { outcome } => outcome,
@@ -184,32 +197,38 @@ async fn close_and_reject_queued(
     out: &Sender<Event>,
     wake: &crate::Wake,
     scope: (&str, u64),
+    mut pending_shells: PendingShells,
 ) {
     // Close admission before draining so no caller can enqueue after revocation starts.
     commands.close();
     loop {
         while let Ok(queued) = rx.try_recv() {
-            settle_on_close(queued, out, wake, scope).await;
+            settle_on_close(queued, out, wake, scope, &mut pending_shells).await;
         }
         if forward_done.is_closed() {
             break;
         }
         if let Some(queued) = runtime::recv_timeout(rx, Duration::from_millis(5)).await {
-            settle_on_close(queued, out, wake, scope).await;
+            settle_on_close(queued, out, wake, scope, &mut pending_shells).await;
         }
     }
     while let Ok(queued) = rx.try_recv() {
-        settle_on_close(queued, out, wake, scope).await;
+        settle_on_close(queued, out, wake, scope, &mut pending_shells).await;
     }
     while let Ok(command) = commands.try_recv() {
         reject_command(command, out, wake).await;
+    }
+    for (attempted, preparing) in pending_shells {
+        if preparing.swap(false, SeqCst) {
+            reject_attempt(attempted, out, wake).await;
+        }
     }
 }
 
 async fn settle_departing_transport(
     rx: &Receiver<Input>,
     producers_done: impl std::future::Future<Output = ()>,
-    mut pending_shells: std::collections::HashSet<String>,
+    mut pending_shells: PendingShells,
     out: &Sender<Event>,
     wake: &crate::Wake,
     scope: (&str, u64),
@@ -237,10 +256,7 @@ async fn settle_departing_transport(
                 continue;
             }
         };
-        if let Input::ShellSettled(_, id, _) = &input {
-            pending_shells.remove(id);
-        }
-        settle_on_close(input, out, wake, scope).await;
+        settle_on_close(input, out, wake, scope, &mut pending_shells).await;
     }
 }
 
@@ -252,7 +268,7 @@ async fn finish_authentication_required(
     wake: &crate::Wake,
     (backend, epoch): (&Backend, u64),
     confirmed: bool,
-    pending_shells: std::collections::HashSet<String>,
+    pending_shells: PendingShells,
 ) {
     commands.close();
     let drain = settle_departing_transport(
@@ -282,22 +298,6 @@ async fn finish_authentication_required(
         }),
     )
     .await;
-}
-
-fn can_admit_send(
-    backend: &Backend,
-    wire: &stream::State,
-    reading: Option<&ReadingLane>,
-    reader: &Reader,
-    ever_opened: bool,
-    out: &Sender<Event>,
-) -> bool {
-    !out.is_closed()
-        && !backend.client.server_identity_mismatch()
-        && !wire.placement_closed()
-        && !wire.auth_expired.load(SeqCst)
-        && !reading.is_some_and(|lane| lane.revoked.load(SeqCst))
-        && (reading.is_some() || !reader.historical && ever_opened)
 }
 
 pub(super) async fn next_input(
@@ -429,14 +429,11 @@ pub(crate) async fn run_with_reading_fenced(
     {
         return Ok(());
     }
-    let make_wire = || {
-        Arc::new(
-            stream::State::observing_preferences(out.clone(), wake.clone())
-                .with_provider_usage(provider_usage.clone())
-                .with_session_deleted(reading.and_then(|r| r.on_session_deleted.clone())),
-        )
-    };
-    let mut wire = make_wire();
+    let mut wire = Arc::new(
+        stream::State::observing_preferences(out.clone(), wake.clone())
+            .with_provider_usage(provider_usage)
+            .with_session_deleted(reading.and_then(|r| r.on_session_deleted.clone())),
+    );
     stream::start(backend.clone(), epoch, tx.clone(), wire.clone());
     let mut opened = false;
     let mut ever_opened = false;
@@ -451,7 +448,7 @@ pub(crate) async fn run_with_reading_fenced(
     reader.cold_start = placement.is_some();
     let (inbox_tx, inbox_rx) = crate::bounded::<InboxReply>(8);
     let mut rx_burst = 0u8;
-    let mut pending_shells = std::collections::HashSet::new();
+    let mut pending_shells = PendingShells::new();
     let mut shell_checks = std::collections::BTreeSet::new();
     let mut shell_check_running = false;
     let mut shell_check_owed = false;
@@ -516,6 +513,7 @@ pub(crate) async fn run_with_reading_fenced(
                         &out,
                         &wake,
                         (&backend.session, epoch),
+                        pending_shells,
                     )
                     .await;
                     return Ok(());
@@ -546,7 +544,7 @@ pub(crate) async fn run_with_reading_fenced(
             reader.streaming_reconcile = false;
             reader.last_repair_at = None;
             reader.settlement_reads = 0;
-            wire = make_wire();
+            wire = Arc::new(wire.reconnect());
             stream::start(backend.clone(), epoch, tx.clone(), wire.clone());
         }
         let is_coalesced_delta = matches!(
@@ -566,6 +564,22 @@ pub(crate) async fn run_with_reading_fenced(
         if !is_coalesced_delta && input.is_some() {
             wake_coalescer.flush_now(&wake);
         }
+        // Keep the gesture's binding, but recheck revocation even in the detached shell task.
+        let send_admission = || {
+            let bound = reading.is_some() || !reader.historical && ever_opened;
+            let revoked = reading.map(|lane| lane.revoked.clone());
+            let client = backend.client.clone();
+            let wire = wire.clone();
+            let out = out.clone();
+            move || {
+                bound
+                    && !out.is_closed()
+                    && !client.server_identity_mismatch()
+                    && !wire.placement_closed()
+                    && !wire.auth_expired.load(SeqCst)
+                    && !revoked.as_ref().is_some_and(|flag| flag.load(SeqCst))
+            }
+        };
         match input {
             Some(Input::Workspace(e, event)) if e == epoch => {
                 let stopped = matches!(event, crate::transport::WorkspaceEvent::Stopped { .. });
@@ -574,20 +588,7 @@ pub(crate) async fn run_with_reading_fenced(
                     return Ok(());
                 }
                 if stopped {
-                    wire.close_placement();
-                    wire.cancel();
-                    ReadingLane::invalidate_connection(reading);
-                    close_and_reject_queued(
-                        &pending_commands,
-                        &rx,
-                        &forward_done,
-                        &out,
-                        &wake,
-                        (&backend.session, epoch),
-                    )
-                    .await;
-                    publish(&out, &wake, Event::Failed).await;
-                    return Ok(());
+                    break;
                 }
             }
             Some(Input::Command(Command::Close)) => {
@@ -600,7 +601,7 @@ pub(crate) async fn run_with_reading_fenced(
                         wire.clone(),
                         epoch,
                         wire.history_revision.load(SeqCst),
-                        pending_shells.iter().cloned().collect(),
+                        pending_shells.keys().cloned().collect(),
                     );
                 }
                 let drain = async {
@@ -628,7 +629,6 @@ pub(crate) async fn run_with_reading_fenced(
                             }
                             input => {
                                 if let Input::ShellSettled(_, id, settlement) = &input {
-                                    pending_shells.remove(id);
                                     if matches!(
                                         settlement,
                                         receipts::ShellSettlement::Outcome(
@@ -640,8 +640,14 @@ pub(crate) async fn run_with_reading_fenced(
                                         shell_checks.remove(id);
                                     }
                                 }
-                                settle_on_close(input, &out, &wake, (&backend.session, epoch))
-                                    .await;
+                                settle_on_close(
+                                    input,
+                                    &out,
+                                    &wake,
+                                    (&backend.session, epoch),
+                                    &mut pending_shells,
+                                )
+                                .await;
                             }
                         }
                         if shell_check_owed && !shell_check_running && !shell_checks.is_empty() {
@@ -686,6 +692,7 @@ pub(crate) async fn run_with_reading_fenced(
                 if placement
                     .take()
                     .is_some_and(|fence| !fence.placement_current())
+                    && !wire.workspace_stopped()
                 {
                     wire.cancel();
                     close_and_reject_queued(
@@ -695,6 +702,7 @@ pub(crate) async fn run_with_reading_fenced(
                         &out,
                         &wake,
                         (&backend.session, epoch),
+                        pending_shells,
                     )
                     .await;
                     publish(
@@ -716,6 +724,10 @@ pub(crate) async fn run_with_reading_fenced(
                 publish(&out, &wake, Event::AgentHint(true)).await;
             }
             Some(Input::Closed(e)) if e == epoch => {
+                // Overflow can lose the final workspace.stopped after its definitive status.
+                if wire.workspace_stopped() {
+                    break;
+                }
                 reader.initial_window = None;
                 ReadingLane::invalidate_connection(reading);
                 stream_gap = opened && attempts == 0;
@@ -889,6 +901,7 @@ pub(crate) async fn run_with_reading_fenced(
                             &out,
                             &wake,
                             (&backend.session, epoch),
+                            pending_shells,
                         )
                         .await;
                         return Ok(());
@@ -932,14 +945,13 @@ pub(crate) async fn run_with_reading_fenced(
                 text,
                 instructions,
             })) => {
-                let admitted = can_admit_send(&backend, &wire, reading, &reader, ever_opened, &out);
                 if let receipts::SlashReceipt::AuthenticationRequired { confirmed } =
-                    receipts::slash(
+                    receipts::send_slash(
                         &backend,
                         &out,
                         &wake,
                         &wire,
-                        admitted,
+                        send_admission(),
                         attempt,
                         name,
                         text,
@@ -966,13 +978,11 @@ pub(crate) async fn run_with_reading_fenced(
                 instructions,
                 settled,
             })) => {
+                let admitted = send_admission();
                 let result = receipts::admitted_command(
                     &backend,
                     Some(&instructions),
-                    || {
-                        !pending_commands.is_closed()
-                            && can_admit_send(&backend, &wire, reading, &reader, ever_opened, &out)
-                    },
+                    || !pending_commands.is_closed() && admitted(),
                     backend.session_goal_command(action),
                 )
                 .await;
@@ -1008,27 +1018,20 @@ pub(crate) async fn run_with_reading_fenced(
                 command,
                 instructions,
             })) => {
-                let admitted = can_admit_send(&backend, &wire, reading, &reader, ever_opened, &out);
-                if !admitted {
-                    publish(
-                        &out,
-                        &wake,
-                        Event::PromptAcknowledged {
-                            attempted: attempt,
-                            outcome: PromptOutcome::Rejected,
-                        },
-                    )
-                    .await;
+                let admitted = send_admission();
+                if !admitted() {
+                    reject_attempt(attempt, &out, &wake).await;
                     continue;
                 }
                 let dispatch_epoch = epoch;
                 let backend = backend.clone();
                 let done = tx.clone();
-                pending_shells.insert(attempt.clone());
+                let preparing = Arc::new(AtomicBool::new(true));
+                pending_shells.insert(attempt.clone(), preparing.clone());
                 if shell_checks.len() >= 100
                     && let Some(old) = shell_checks
                         .iter()
-                        .find(|id| !pending_shells.contains(*id))
+                        .find(|id| !pending_shells.contains_key(*id))
                         .cloned()
                 {
                     shell_checks.remove(&old);
@@ -1039,7 +1042,14 @@ pub(crate) async fn run_with_reading_fenced(
                 runtime::spawn(async move {
                     if let Some(settlement) = runtime::until_closed(
                         &done,
-                        receipts::shell(&backend, &attempt, &command, instructions.as_ref()),
+                        receipts::send_shell(
+                            &backend,
+                            &attempt,
+                            &command,
+                            instructions.as_ref(),
+                            admitted,
+                            || preparing.swap(false, SeqCst),
+                        ),
                     )
                     .await
                     {
@@ -1112,60 +1122,32 @@ pub(crate) async fn run_with_reading_fenced(
             }
             Some(Input::Command(Command::Prompt(prompt))) => {
                 let Some(id) = &prompt.id else { continue };
-                // The compose gesture owns one attempt even if its tab suspends before dispatch.
-                let encoded =
-                    if can_admit_send(&backend, &wire, reading, &reader, ever_opened, &out) {
-                        crate::prompt::encode(&prompt)
-                            .inspect_err(|_| {
-                                eprintln!("Prompt refused locally: request encoding failed")
-                            })
-                            .ok()
-                    } else {
-                        eprintln!(
-                            "Prompt refused locally: conversation transport admission revoked"
-                        );
-                        None
-                    };
-                // Re-check placement and revocation right after encoding, before dispatching the POST.
-                let outcome = match encoded {
-                    Some(body)
-                        if can_admit_send(&backend, &wire, reading, &reader, ever_opened, &out) =>
-                    {
-                        match receipts::prompt_encoded(
-                            &backend,
+                let outcome = match receipts::send_prompt(
+                    &backend,
+                    &out,
+                    &wake,
+                    &wire,
+                    send_admission(),
+                    id,
+                    &prompt,
+                )
+                .await
+                {
+                    receipts::PromptReceipt::Outcome(outcome) => outcome,
+                    receipts::PromptReceipt::AuthenticationRequired { confirmed } => {
+                        finish_authentication_required(
+                            &pending_commands,
+                            &rx,
+                            &forward_done,
                             &out,
                             &wake,
-                            &wire,
-                            id,
-                            body,
-                            prompt.instructions.as_ref(),
+                            (&backend, epoch),
+                            confirmed,
+                            pending_shells,
                         )
-                        .await
-                        {
-                            receipts::PromptReceipt::Outcome(outcome) => outcome,
-                            receipts::PromptReceipt::AuthenticationRequired { confirmed } => {
-                                finish_authentication_required(
-                                    &pending_commands,
-                                    &rx,
-                                    &forward_done,
-                                    &out,
-                                    &wake,
-                                    (&backend, epoch),
-                                    confirmed,
-                                    pending_shells,
-                                )
-                                .await;
-                                return Ok(());
-                            }
-                        }
+                        .await;
+                        return Ok(());
                     }
-                    Some(_) => {
-                        eprintln!(
-                            "Prompt refused locally: conversation transport admission revoked during encoding"
-                        );
-                        PromptOutcome::Rejected
-                    }
-                    None => PromptOutcome::Rejected,
                 };
                 if !matches!(outcome, PromptOutcome::Rejected)
                     && (reader.busy || prompt.delivery == Some(crate::prompt::Delivery::Queue))
@@ -1255,6 +1237,7 @@ pub(crate) async fn run_with_reading_fenced(
                         &out,
                         &wake,
                         (&backend.session, epoch),
+                        pending_shells,
                     )
                     .await;
                     publish(
@@ -1324,6 +1307,7 @@ pub(crate) async fn run_with_reading_fenced(
                         &out,
                         &wake,
                         (&backend.session, epoch),
+                        pending_shells,
                     )
                     .await;
                     publish(&out, &wake, Event::SessionDeleted).await;
@@ -2144,6 +2128,7 @@ pub(crate) async fn run_with_reading_fenced(
                     &out,
                     &wake,
                     (&backend.session, epoch),
+                    pending_shells,
                 )
                 .await;
                 publish(
@@ -2169,6 +2154,7 @@ pub(crate) async fn run_with_reading_fenced(
                     &out,
                     &wake,
                     (&backend.session, epoch),
+                    pending_shells,
                 )
                 .await;
                 return Ok(());
@@ -2201,6 +2187,21 @@ pub(crate) async fn run_with_reading_fenced(
         }
         reader.maybe_start_inbox(epoch, &backend, reading, &wire, opened, &inbox_tx);
     }
+    wire.close_placement();
+    wire.cancel();
+    ReadingLane::invalidate_connection(reading);
+    close_and_reject_queued(
+        &pending_commands,
+        &rx,
+        &forward_done,
+        &out,
+        &wake,
+        (&backend.session, epoch),
+        pending_shells,
+    )
+    .await;
+    publish(&out, &wake, Event::Failed).await;
+    Ok(())
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -2221,6 +2222,13 @@ fn reader_stop_refuses_commands_on_both_admission_queues() {
     forward_tx
         .try_send(Input::Command(prompt("forwarded")))
         .unwrap();
+    forward_tx
+        .try_send(Input::ShellSettled(
+            1,
+            "already_rejected".into(),
+            receipts::ShellSettlement::Outcome(PromptOutcome::Rejected),
+        ))
+        .unwrap();
     commands_tx.try_send(prompt("queued")).unwrap();
     drop(finished);
     futures_lite::future::block_on(close_and_reject_queued(
@@ -2230,12 +2238,14 @@ fn reader_stop_refuses_commands_on_both_admission_queues() {
         &out,
         &wake,
         ("ses_active", 1),
+        [("already_rejected".into(), Arc::new(AtomicBool::new(true)))].into(),
     ));
-    for id in ["forwarded", "queued"] {
+    for id in ["forwarded", "already_rejected", "queued"] {
         assert!(matches!(events.try_recv().unwrap(),
             Event::PromptAcknowledged { attempted, outcome: PromptOutcome::Rejected } if attempted == id
         ));
     }
+    assert!(events.is_empty());
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -2259,7 +2269,7 @@ fn close_drains_inbox_and_waits_for_an_admitted_shell_receipt() {
             settle_departing_transport(
                 &rx,
                 std::future::ready(()),
-                ["msg_shell".into()].into(),
+                [("msg_shell".into(), Default::default())].into(),
                 &out,
                 &wake,
                 ("ses_active", 1),
@@ -2328,7 +2338,7 @@ fn auth_close_preserves_inbox_evidence_for_the_current_session_and_epoch() {
                 &wake,
                 (&backend, 2),
                 true,
-                ["msg_shell".into()].into(),
+                [("msg_shell".into(), Default::default())].into(),
             ),
             async {
                 assert!(matches!(events.recv().await.unwrap(),

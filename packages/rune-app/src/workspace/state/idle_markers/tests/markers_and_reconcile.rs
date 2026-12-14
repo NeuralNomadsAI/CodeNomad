@@ -46,6 +46,95 @@ fn subagent_idle_marker_respects_keep_unseen_preference_and_timeout() {
 }
 
 #[test]
+fn shell_restore_idle_rows_wake_at_first_expiry_even_with_idle_root() {
+    let mut tracker = Tracker::default();
+    for (id, at) in [("ses_first", 10.0), ("ses_second", 12.0)] {
+        tracker.observe_working(id, Some(Some("ses_root")), at - 1.0, false);
+        tracker.observe_idle(id, Some(Some("ses_root")), at);
+    }
+    assert_eq!(tracker.idle_presentation(13.0, false), (true, Some(15.0)));
+    tracker.observe_working("ses_root", Some(None), 12.0, false);
+    tracker.observe_idle("ses_root", Some(None), 13.0);
+    assert_eq!(tracker.idle_presentation(13.0, false), (true, Some(15.0)));
+    assert_eq!(tracker.idle_presentation(15.0, false), (true, Some(17.0)));
+    assert_eq!(tracker.idle_presentation(17.0, false), (true, None));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn review_window_idle_follows_attested_server_across_profiles() {
+    use crate::files::test_http::{Http, wait};
+    use codenomad_client::settings::servers::{RemoteServerProfile, admit_profile};
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut state = crate::init();
+        state.show_chat();
+        let mut ui = workspace::Ui::new();
+        ui.entries.clear();
+        for (id, server) in [("studio", "a"), ("alias", "a"), ("other", "b")] {
+            let profile: RemoteServerProfile = serde_json::from_value(json!({
+                "id":id, "name":id, "baseUrl":format!("https://{id}.test")
+            }))
+            .unwrap();
+            let host = http.backend.clone();
+            let admit = tokio::spawn(async move { admit_profile(&host, &profile).await });
+            let body = json!({"apiContract":1,"serverId":server}).to_string();
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nX-CodeNomad-Backend-Authority: {}\r\nConnection: close\r\n\r\n",
+                body.len(),
+                "a".repeat(43)
+            );
+            http.accept().await.send(&headers, body.as_bytes()).await;
+            let mut binding = wait(admit).await.unwrap().unwrap();
+            assert_eq!(binding.client.server_identity(), Some(server));
+            binding.workspace = format!("ws_{id}");
+            binding.session = "ses_shared".into();
+            let saved = Workspace {
+                backend_id: Some(id.into()),
+                server_id: Some(server.into()),
+                folder: "/repo".into(),
+                project_name: None,
+                temporary: false,
+                occurrence: 0,
+                workspace_id: Some(binding.workspace.clone()),
+                active_session_id: Some(binding.session.clone()),
+                drafts: Default::default(),
+                attachment_drafts: Default::default(),
+                attachment_parts: Default::default(),
+                view: Default::default(),
+            };
+            let mut entry = super::super::super::entry(id.into(), Tab::Workspace(saved));
+            entry.binding = Some(binding);
+            entry
+                .idle_markers
+                .observe_working("ses_shared", Some(None), 1.0, true);
+            entry
+                .idle_markers
+                .observe_idle("ses_shared", Some(None), 2.0);
+            assert!(entry.idle_markers.tab_idle_visible(2.0, true));
+            ui.entries.push(entry);
+        }
+
+        let alias = ui.entries[1].binding.take();
+        super::super::poll(&mut state, &mut ui, 2.5, &mut rune::Tx::default());
+        assert!(
+            ui.entries[1].idle_markers.tab_idle_visible(2.5, true),
+            "a saved identity alone cannot acknowledge another profile"
+        );
+        ui.entries[1].binding = alias;
+        super::super::poll(&mut state, &mut ui, 3.0, &mut rune::Tx::default());
+        let idle = |index: usize| ui.entries[index].idle_markers.tab_idle_visible(3.0, true);
+        assert!(!idle(0), "the focused tab has seen the conversation");
+        assert!(
+            idle(2),
+            "another server owns its own copy of the session ID"
+        );
+        assert!(!idle(1), "the second profile reaches the same server");
+    });
+}
+
+#[test]
 fn resuming_work_clears_idle_marker_until_next_completion() {
     let mut tracker = Tracker::default();
     tracker.observe_working("ses_child", Some(Some("ses_root")), 0.5, true);

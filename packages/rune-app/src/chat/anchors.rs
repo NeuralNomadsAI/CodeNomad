@@ -54,7 +54,8 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
             part,
         });
     };
-    if row.role != "assistant" || row.parts.is_empty() {
+    let parts = row.display_parts();
+    if row.role != "assistant" || parts.is_empty() {
         if row.role == "shell" {
             push(
                 Tool,
@@ -95,7 +96,13 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
         );
         return out;
     }
-    let (head, tail) = super::transcript::part_window(row.parts.len(), steps);
+    let (head, tail) = super::transcript::part_window(parts.len(), steps);
+    // A filtered window can move or remove the gap. A jump from the outline
+    // still targets its native tail; resident markers follow the local gap.
+    let continuation = row
+        .projection()
+        .filter(|_| hidden)
+        .and_then(|p| p.continuation_part_index);
     let mut text = 0;
     let mut runs = [0, 0];
     let mut active_run_ord = [None, None];
@@ -103,9 +110,9 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
     let mut current = None;
     let mut segment = None;
     let mut first_at = 0;
-    for (i, part) in row.parts.iter().enumerate() {
+    for (i, part) in parts.iter().enumerate() {
         let omitted = i >= head && i < tail;
-        let (kind, family, native_run_ord, key, source) = match part {
+        let (kind, family, native_run_ord, native_index, key, source) = match part {
             Part::Text(part) => {
                 let fragment = text;
                 text += 1;
@@ -116,6 +123,7 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
                     Assistant,
                     0,
                     part.text_run_ordinal,
+                    part.part_index,
                     format!("fragment-{}:{fragment}", row.id),
                     part.text.as_str(),
                 )
@@ -124,6 +132,7 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
                 Reasoning,
                 1,
                 part.run_ordinal,
+                part.part_index,
                 super::reasoning::block_key(&row.id, part.ordinal),
                 part.text.as_str(),
             ),
@@ -165,7 +174,11 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
         let hidden_start = (head..tail).contains(&first_at);
         let run_ord =
             active_run_ord[family].unwrap_or_else(|| runs[family].saturating_sub(1)) as u64;
-        if !omitted && segment != Some(back) {
+        let resumed = match continuation {
+            Some(index) => native_index == Some(index),
+            None => segment != Some(back),
+        };
+        if !omitted && (segment.is_none() || resumed) {
             push(
                 kind,
                 run_ord,
@@ -205,7 +218,7 @@ pub(crate) fn blocks(row: &crate::Message, steps: usize, hidden: bool) -> Vec<Bl
 }
 
 pub(crate) fn reasoning_key(row: &Row, steps: usize, run: u64, continued: bool) -> Option<String> {
-    let (head, tail) = super::transcript::part_window(row.parts.len(), steps);
+    let (head, tail) = super::transcript::part_window(row.display_parts().len(), steps);
     super::reasoning::run_anchor(row, head..tail, run.try_into().ok()?, continued)
 }
 
@@ -214,7 +227,8 @@ pub(crate) fn visible_rows(s: &State) -> &[Row] {
 }
 
 pub(crate) fn visible_slice<'a>(s: &State, rows: &'a [Row]) -> &'a [Row] {
-    s.transcript_display.messages.visible(rows)
+    // Inspect an incoming broker page for a landing before it is installed.
+    s.transcript_display.messages.broker_rows(rows)
 }
 
 #[cfg(test)]

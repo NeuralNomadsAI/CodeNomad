@@ -1,6 +1,7 @@
-use super::{UpdateOffer, update_backend};
+use super::{UpdateOffer, VersionMeta, update_backend, version::update_meta};
 use crate::{
     State,
+    backend::Backend,
     platform::updater::{self, CheckResult, InstallProgress, UpdateFeed, VerifiedOffer},
     shell::notifications::{DesktopNotice, desktop_notice},
 };
@@ -114,8 +115,25 @@ impl DesktopUpdates {
     }
 }
 
+pub(super) fn install_allowed(
+    s: &State,
+    backend: Option<&Backend>,
+    meta: Option<&VersionMeta>,
+) -> bool {
+    cfg!(mobile)
+        || s.screen.launcher().is_none_or(|l| l.saved_server.is_none())
+            && backend.is_none_or(|b| {
+                updater::install_source_allowed(
+                    &b.base,
+                    b.client.relayed(),
+                    meta.and_then(|m| m.local_request),
+                )
+            })
+}
+
 fn begin_check(s: &mut State) {
     let backend = update_backend(s);
+    let allowed = install_allowed(s, backend.as_ref(), update_meta(s));
     let updates = &mut s.desktop_updates;
     updates.set_source(backend.as_ref().map(|b| b.client_id.as_str()));
     let last = updates.feed;
@@ -130,7 +148,7 @@ fn begin_check(s: &mut State) {
             if out.is_closed() {
                 return;
             }
-            let confirmed = reported.is_ok();
+            let confirmed = allowed && reported.is_ok();
             let feed = reported
                 .unwrap_or(last)
                 .unwrap_or_else(|| updater::resolve_feed(None));
@@ -157,6 +175,15 @@ pub(crate) fn trigger_check(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn check_announced(s: &mut State, url: String, tx: &mut Tx) {
     request_check(s, Some(url), tx);
+}
+
+pub(crate) fn remote_release_url<'a>(s: &'a State, version: &str) -> Option<&'a str> {
+    let offer = s.desktop_updates.offer.as_ref()?;
+    let backend = update_backend(s);
+    (offer.version == version
+        && s.desktop_updates.source.as_deref() == backend.as_ref().map(|b| b.client_id.as_str())
+        && !install_allowed(s, backend.as_ref(), update_meta(s)))
+    .then_some(offer.release_url.as_str())
 }
 
 pub(crate) fn open_apk(s: &mut State, version: &str, tx: &mut Tx) {
@@ -245,7 +272,8 @@ fn request_check(s: &mut State, announced_url: Option<String>, tx: &mut Tx) {
 }
 
 pub(crate) fn start_install(s: &mut State, version: &str, tx: &mut Tx) -> bool {
-    if !updater::in_place_ready() {
+    let backend = update_backend(s);
+    if !install_allowed(s, backend.as_ref(), update_meta(s)) || !updater::in_place_ready() {
         return false;
     }
     let Some(offer) = s.desktop_updates.installable_offer(version).cloned() else {
@@ -256,7 +284,6 @@ pub(crate) fn start_install(s: &mut State, version: &str, tx: &mut Tx) -> bool {
         && s.desktop_updates.restarting.is_none()
     {
         let url = offer.release_url.clone();
-        let backend = update_backend(s);
         if s.desktop_updates.source.as_deref() != backend.as_ref().map(|b| b.client_id.as_str()) {
             trigger_check(s, tx);
             return true;
@@ -288,7 +315,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         None
     };
     let result = s.desktop_updates.finish();
-    let changed = result.is_some();
+    // Metadata can revoke installation while a release check is in flight.
+    let revoked = s.desktop_updates.offer_feed_confirmed
+        && s.desktop_updates.offer.is_some()
+        && !install_allowed(s, source.as_ref(), update_meta(s));
+    if revoked {
+        s.desktop_updates.offer_feed_confirmed = false;
+    }
+    let changed = result.is_some() || revoked;
     if cfg!(mobile)
         && let Some((_, confirmed, result)) = &result
     {
@@ -422,7 +456,7 @@ pub(crate) fn fixture_check(s: &mut State) -> codenomad_client::Sender<Checked> 
 mod tests {
     use super::*;
     use crate::launcher::meta;
-    use crate::{backend::Backend, shell::notifications};
+    use crate::shell::notifications;
     use codenomad_client::bounded;
 
     fn server_alpha(s: &mut State, version: &str) {
@@ -464,6 +498,146 @@ mod tests {
             assert!(s.desktop_updates.check.is_some());
         });
         assert!(rt.take_url_requests().is_empty());
+    }
+
+    #[cfg(not(mobile))]
+    #[test]
+    fn offline_saved_server_cannot_confirm_a_desktop_install() {
+        use crate::launcher::{Launcher, saved_server};
+
+        for remote in [false, true] {
+            let mut s = crate::init();
+            let mut l = Launcher::fixture();
+            if remote {
+                let profile = serde_json::from_value(serde_json::json!({
+                    "id": "studio", "name": "Studio", "baseUrl": "https://studio.invalid"
+                }))
+                .unwrap();
+                l.saved_server = Some(saved_server::Selection::fixture_connected(
+                    profile,
+                    Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+                    "studio".into(),
+                ));
+                l.saved_server = saved_server::capture(&l);
+            }
+            assert_eq!(l.saved_server.is_some(), remote);
+            s.screen = crate::Screen::Launcher(Box::new(l));
+            assert!(update_backend(&s).is_none());
+            let feed = updater::resolve_feed(None);
+            let offer = updater::fixture_offer("2.0.0", feed);
+            let (send, reply) = bounded(1);
+            s.desktop_updates.fixture = Some(reply);
+            let mut tx = Tx::default();
+            trigger_check(&mut s, &mut tx);
+            send.try_send((feed, true, CheckResult::Available(offer.clone())))
+                .unwrap();
+            assert!(poll(&mut s, &mut tx));
+            assert!(s.desktop_updates.offer().is_some());
+            assert_eq!(
+                s.desktop_updates
+                    .installable_offer(&offer.version)
+                    .is_some(),
+                !remote,
+                "remote={remote}"
+            );
+        }
+    }
+
+    #[cfg(not(mobile))]
+    fn connected_check(base: &str, confirmed: bool) -> State {
+        let mut s = crate::init();
+        crate::settings::notification_fixture_for(
+            &s,
+            Backend::unauthenticated(base).unwrap(),
+            serde_json::json!({"settings":{"notificationRouting":{
+                "updates":{"screen":true,"history":true,"system":false}
+            }}}),
+        );
+        let feed = updater::resolve_feed(None);
+        let offer = updater::fixture_offer("2.0.0", feed);
+        let (send, reply) = bounded(1);
+        s.desktop_updates.fixture = Some(reply);
+        let mut tx = Tx::default();
+        trigger_check(&mut s, &mut tx);
+        send.try_send((feed, confirmed, CheckResult::Available(offer)))
+            .unwrap();
+        assert!(poll(&mut s, &mut tx));
+        s
+    }
+
+    #[cfg(not(mobile))]
+    #[test]
+    fn connected_remote_meta_cannot_reconfirm_install() {
+        use serde_json::json;
+        let local = "http://127.0.0.1:9/";
+        for (base, metadata, allowed) in [
+            (local, json!({"localRequest": true}), true),
+            (local, json!({"serverVersion": "1.0.0"}), true),
+            (
+                "https://remote.invalid/",
+                json!({"localRequest": true}),
+                false,
+            ),
+            (local, json!({"localRequest": false}), false),
+            (local, json!({"localRequest": "true"}), false),
+        ] {
+            let mut s = connected_check(base, false);
+            assert!(s.desktop_updates.installable_offer("2.0.0").is_none());
+            meta::fixture_reply(&mut s, Some(metadata.clone()));
+            assert!(meta::poll(&mut s));
+            poll(&mut s, &mut Tx::default());
+            assert_eq!(s.desktop_updates.offer().unwrap().version, "2.0.0");
+            assert_eq!(
+                s.desktop_updates.installable_offer("2.0.0").is_some(),
+                allowed,
+                "{base} {metadata}"
+            );
+        }
+    }
+
+    #[cfg(not(mobile))]
+    #[test]
+    fn connected_remote_notification_keeps_download_action() {
+        let mut s = connected_check("http://127.0.0.1:9/", true);
+        let mut tx = Tx::default();
+        notifications::measure_notices(&mut s, [0.0, 0.0, 1000.0, 720.0], &mut tx);
+        let mut rt = rune::Runtime::new(
+            s,
+            |s: &State, _| {
+                let mut layers = Vec::new();
+                notifications::app_layers(s, &mut layers);
+                rune::col().children(layers)
+            },
+            (1000.0, 720.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let install = crate::strings::t("releases.desktop.install");
+        assert!(rt.accessibility_json().to_string().contains(install));
+        rt.update(|s, tx| {
+            let (send, reply) = bounded(1);
+            s.desktop_updates.check = Some(reply);
+            meta::fixture_reply(s, Some(serde_json::json!({"localRequest": false})));
+            assert!(meta::poll(s));
+            assert!(s.desktop_updates.installable_offer("2.0.0").is_none());
+            let offer = s.desktop_updates.offer.clone().unwrap();
+            send.try_send((offer.feed, true, CheckResult::Available(offer.clone())))
+                .unwrap();
+            assert!(poll(s, tx));
+            assert_eq!(
+                remote_release_url(s, "2.0.0"),
+                Some(offer.release_url.as_str())
+            );
+        });
+        rt.frame(0.02);
+        let tree = rt.accessibility_json().to_string();
+        assert!(
+            !tree.contains(install),
+            "remote notification still offers installation"
+        );
+        assert!(tree.contains(crate::strings::t(
+            "releases.upgradeRequired.action.getUpdate"
+        )));
     }
 
     #[test]

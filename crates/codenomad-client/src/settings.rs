@@ -90,7 +90,16 @@ impl Owner {
     }
 
     pub async fn read(self, backend: &Backend) -> Result<Value> {
-        self.validate(read_json(self.read_response(backend).await?).await?)
+        self.read_document(self.read_response(backend).await?).await
+    }
+
+    async fn read_document(self, response: reqwest::Response) -> Result<Value> {
+        let value = match self {
+            // Match the Missions reader: saved briefs can exceed 2 MiB in UTF-8.
+            Self::Config => crate::backend::read_json_limited(response, 4 * 1024 * 1024).await?,
+            Self::State | Self::Server => read_json(response).await?,
+        };
+        self.validate(value)
     }
 
     async fn read_response(self, backend: &Backend) -> Result<reqwest::Response> {
@@ -124,7 +133,7 @@ impl Owner {
         let Ok(response) = response.error_for_status() else {
             return PatchOutcome::Uncertain;
         };
-        match read_json(response).await.and_then(|v| self.validate(v)) {
+        match self.read_document(response).await {
             Ok(value) => PatchOutcome::Applied(value),
             Err(_) => PatchOutcome::Uncertain,
         }
@@ -141,6 +150,63 @@ impl Owner {
             Err("Invalid preferences owner document".into())
         }
     }
+}
+
+/// Recompute the same local edits on fresh state only when the server refused a stale list.
+/// Returning false from `merge` keeps the authoritative snapshot without sending a replacement.
+pub async fn mutate_recent_folders(
+    backend: &Backend,
+    merge: impl Fn(&mut Vec<Value>) -> bool,
+) -> PatchOutcome {
+    const REVISION: &str = "x-codenomad-recent-folders-revision";
+    let owner = Owner::State;
+    for attempt in 0..3 {
+        let Ok(read) = owner.read_response(backend).await else {
+            return PatchOutcome::Uncertain;
+        };
+        if read.status() != reqwest::StatusCode::OK {
+            return PatchOutcome::Uncertain;
+        }
+        let mut revisions = read.headers().get_all(REVISION).into_iter();
+        let revision = revisions.next().cloned();
+        if revisions.next().is_some() || (attempt > 0 && revision.is_none()) {
+            return PatchOutcome::Rejected;
+        }
+        let Ok(mut state) = owner.read_document(read).await else {
+            return PatchOutcome::Uncertain;
+        };
+        let mut rows = match state.get_mut("recentFolders") {
+            Some(Value::Array(rows)) => std::mem::take(rows),
+            None | Some(Value::Null) => Vec::new(),
+            _ => return PatchOutcome::Rejected,
+        };
+        if !merge(&mut rows) {
+            state["recentFolders"] = Value::Array(rows);
+            return PatchOutcome::Applied(state);
+        }
+        let patch = serde_json::json!({"recentFolders": rows});
+        let Some(revision) = revision else {
+            return owner.patch(backend, &patch, false).await;
+        };
+        let request = backend
+            .client
+            .patch(owner.url(backend))
+            .header(REVISION, revision);
+        let Ok(response) = request.json(&patch).send().await else {
+            return PatchOutcome::Uncertain;
+        };
+        if response.status() == reqwest::StatusCode::PRECONDITION_FAILED {
+            continue;
+        }
+        if response.status() != reqwest::StatusCode::OK {
+            return PatchOutcome::Uncertain;
+        }
+        return match owner.read_document(response).await {
+            Ok(value) if value["recentFolders"].is_array() => PatchOutcome::Applied(value),
+            _ => PatchOutcome::Uncertain,
+        };
+    }
+    PatchOutcome::Rejected
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

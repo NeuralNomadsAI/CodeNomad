@@ -37,16 +37,15 @@ pub(super) fn ordered_windows<'a>(
 }
 
 pub(super) fn has_section_content(usage: &Usage, s: &State) -> bool {
-    if !usage.supported
-        || matches!(
-            usage.unavailable_reason.as_deref(),
-            Some("openai-token-sharing-unsupported" | "minimax-limits-not-shared")
-        )
-    {
+    if !usage.supported {
         return false;
     }
-    if unavailable(usage).is_some() {
-        return true;
+    if let Some((_, link)) = unavailable(usage) {
+        return link.is_some()
+            || !matches!(
+                usage.unavailable_reason.as_deref(),
+                Some("openai-token-sharing-unsupported" | "minimax-limits-not-shared")
+            );
     }
     let balance = settings::show_provider_usage_credit_balance(s);
     usage.configured

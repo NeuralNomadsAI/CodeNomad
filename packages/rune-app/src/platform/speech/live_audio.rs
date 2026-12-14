@@ -128,6 +128,16 @@ fn zero_pcm_base64(byte_len: usize) -> String {
     STANDARD.encode(vec![0u8; aligned])
 }
 
+#[cfg(not(mobile))]
+fn send_event(tx: &Sender<LiveAudioEvent>, event: LiveAudioEvent) {
+    if matches!(event, LiveAudioEvent::Error(_)) {
+        // Other producers keep the channel open, so the consumer needs the terminal event.
+        let _ = tx.force_send(event);
+    } else {
+        let _ = tx.try_send(event);
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_mock {
     use super::*;
@@ -306,7 +316,7 @@ mod windows_impl {
                     true
                 });
                 if res.is_err() && !in_stop.load(Ordering::Acquire) {
-                    let _ = in_tx.try_send(LiveAudioEvent::Error(CaptureError::Failed));
+                    send_event(&in_tx, LiveAudioEvent::Error(CaptureError::Failed));
                     in_wake();
                 }
             })
@@ -359,7 +369,7 @@ mod windows_impl {
                     },
                 );
                 if res.is_err() && !out_stop.load(Ordering::Acquire) {
-                    let _ = out_tx.try_send(LiveAudioEvent::Error(CaptureError::Failed));
+                    send_event(&out_tx, LiveAudioEvent::Error(CaptureError::Failed));
                     out_wake();
                 }
             })
@@ -542,6 +552,129 @@ mod unix_impl {
         *AVAILABLE.get_or_init(|| record_cmd(16_000).is_some() && play_cmd(24_000).is_some())
     }
 
+    fn stream_input(
+        mut input: impl Read,
+        chunk_bytes: usize,
+        stopped: impl Fn() -> bool,
+        muted: &AtomicBool,
+        send_silence_when_muted: bool,
+        level: &AtomicU32,
+        mut emit: impl FnMut(LiveAudioEvent),
+    ) {
+        let mut buf = vec![0u8; chunk_bytes];
+        let mut carried = 0;
+        while !stopped() {
+            let n = match input.read(&mut buf[carried..]) {
+                Ok(0) => break,
+                Ok(n) => carried + n,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            let aligned = n & !1;
+            let muted = muted.load(Ordering::Acquire);
+            if muted {
+                level.store(0.0f32.to_bits(), Ordering::Relaxed);
+                if send_silence_when_muted && aligned != 0 {
+                    emit(LiveAudioEvent::InputPcm {
+                        pcm_base64: zero_pcm_base64(aligned),
+                        rms: 0.0,
+                    });
+                }
+            } else if aligned != 0 {
+                let pcm = &buf[..aligned];
+                let rms = pcm16_rms(pcm);
+                level.store(rms.to_bits(), Ordering::Relaxed);
+                emit(LiveAudioEvent::InputPcm {
+                    pcm_base64: STANDARD.encode(pcm),
+                    rms,
+                });
+            }
+            // A pipe read can split a sample. Never carry microphone data across unmute.
+            carried = n - aligned;
+            if carried != 0 {
+                buf[0] = if muted { 0 } else { buf[aligned] };
+            }
+        }
+        if !stopped() {
+            emit(LiveAudioEvent::Error(CaptureError::Failed));
+        }
+    }
+
+    #[test]
+    fn pipe_streams_complete_samples_before_unexpected_eof() {
+        let mut events = Vec::new();
+        stream_input(
+            (&[1, 2, 3][..]).chain(&[4, 5, 6][..]),
+            320,
+            || false,
+            &AtomicBool::new(false),
+            false,
+            &AtomicU32::new(0),
+            |event| events.push(event),
+        );
+        let pcm = |bytes: &[u8]| LiveAudioEvent::InputPcm {
+            pcm_base64: STANDARD.encode(bytes),
+            rms: pcm16_rms(bytes),
+        };
+        assert_eq!(
+            events,
+            [
+                pcm(&[1, 2]),
+                pcm(&[3, 4, 5, 6]),
+                LiveAudioEvent::Error(CaptureError::Failed),
+            ]
+        );
+    }
+
+    #[test]
+    fn unexpected_eof_reaches_a_full_audio_queue() {
+        let (tx, rx) = bounded(128);
+        let mic_tx = tx.clone();
+        stream_input(
+            &[0u8; 128 * 2][..],
+            2,
+            || false,
+            &AtomicBool::new(false),
+            false,
+            &AtomicU32::new(0),
+            |event| send_event(&mic_tx, event),
+        );
+        drop(mic_tx);
+        assert!(tx.is_full());
+        for _ in 0..127 {
+            assert!(matches!(rx.try_recv(), Ok(LiveAudioEvent::InputPcm { .. })));
+        }
+        assert_eq!(
+            rx.try_recv(),
+            Ok(LiveAudioEvent::Error(CaptureError::Failed))
+        );
+    }
+
+    #[test]
+    fn muted_partial_sample_stays_silent_and_stopping_is_not_an_error() {
+        let muted = AtomicBool::new(true);
+        let stop = AtomicBool::new(false);
+        let mut chunks = Vec::new();
+        stream_input(
+            (&[1, 2, 3][..]).chain(&[4][..]),
+            320,
+            || stop.load(Ordering::Acquire),
+            &muted,
+            true,
+            &AtomicU32::new(0),
+            |event| {
+                let LiveAudioEvent::InputPcm { pcm_base64, .. } = event else {
+                    panic!("unexpected event: {event:?}");
+                };
+                chunks.push(STANDARD.decode(pcm_base64).unwrap());
+                if !muted.swap(false, Ordering::AcqRel) {
+                    stop.store(true, Ordering::Release);
+                }
+            },
+        );
+        assert_eq!(chunks, [[0, 0], [0, 4]]);
+    }
+
     pub(super) fn start(
         input_rate: u32,
         output_rate: u32,
@@ -561,7 +694,7 @@ mod unix_impl {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| CaptureError::Unavailable)?;
-        let Some(mut stdout) = rec_child.stdout.take() else {
+        let Some(stdout) = rec_child.stdout.take() else {
             let _ = rec_child.kill();
             let _ = rec_child.wait();
             return Err(CaptureError::Failed);
@@ -587,45 +720,18 @@ mod unix_impl {
         std::thread::Builder::new()
             .name("rune-live-mic-unix".into())
             .spawn(move || {
-                let mut buf = vec![0u8; chunk_bytes];
-                while !in_stop.load(Ordering::Acquire) && !super::super::is_shutting_down() {
-                    match stdout.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            let aligned = n & !1;
-                            if aligned == 0 {
-                                continue;
-                            }
-                            if in_muted.load(Ordering::Acquire) {
-                                in_level.store(0.0f32.to_bits(), Ordering::Relaxed);
-                                if send_silence_when_muted {
-                                    let _ = in_tx.try_send(LiveAudioEvent::InputPcm {
-                                        pcm_base64: zero_pcm_base64(aligned),
-                                        rms: 0.0,
-                                    });
-                                    in_wake();
-                                }
-                                continue;
-                            }
-                            let pcm = &buf[..aligned];
-                            let rms = pcm16_rms(pcm);
-                            in_level.store(rms.to_bits(), Ordering::Relaxed);
-                            let _ = in_tx.try_send(LiveAudioEvent::InputPcm {
-                                pcm_base64: STANDARD.encode(pcm),
-                                rms,
-                            });
-                            in_wake();
-                        }
-                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                        Err(_) => {
-                            if !in_stop.load(Ordering::Acquire) {
-                                let _ = in_tx.try_send(LiveAudioEvent::Error(CaptureError::Failed));
-                                in_wake();
-                            }
-                            break;
-                        }
-                    }
-                }
+                stream_input(
+                    stdout,
+                    chunk_bytes,
+                    || in_stop.load(Ordering::Acquire) || super::super::is_shutting_down(),
+                    &in_muted,
+                    send_silence_when_muted,
+                    &in_level,
+                    |event| {
+                        send_event(&in_tx, event);
+                        in_wake();
+                    },
+                );
                 if let Some(mut c) = in_child.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     let _ = c.kill();
                     let _ = c.wait();
@@ -1013,13 +1119,16 @@ mod web_impl {
             let stream_val = match JsFuture::from(promise).await {
                 Ok(v) => v,
                 Err(_) => {
-                    let _ = mic_tx.try_send(LiveAudioEvent::Error(CaptureError::PermissionDenied));
+                    send_event(
+                        &mic_tx,
+                        LiveAudioEvent::Error(CaptureError::PermissionDenied),
+                    );
                     mic_wake();
                     return;
                 }
             };
             let Ok(stream) = stream_val.dyn_into::<MediaStream>() else {
-                let _ = mic_tx.try_send(LiveAudioEvent::Error(CaptureError::Failed));
+                send_event(&mic_tx, LiveAudioEvent::Error(CaptureError::Failed));
                 mic_wake();
                 return;
             };
@@ -1033,13 +1142,13 @@ mod web_impl {
                 return;
             }
             let Ok(source) = ctx.create_media_stream_source(&stream) else {
-                let _ = mic_tx.try_send(LiveAudioEvent::Error(CaptureError::Failed));
+                send_event(&mic_tx, LiveAudioEvent::Error(CaptureError::Failed));
                 mic_wake();
                 return;
             };
             #[allow(deprecated)]
             let Ok(processor) = ctx.create_script_processor_with_buffer_size_and_number_of_input_channels_and_number_of_output_channels(2048, 1, 1) else {
-                let _ = mic_tx.try_send(LiveAudioEvent::Error(CaptureError::Failed));
+                send_event(&mic_tx, LiveAudioEvent::Error(CaptureError::Failed));
                 mic_wake();
                 return;
             };

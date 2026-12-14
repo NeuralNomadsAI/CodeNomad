@@ -378,6 +378,36 @@ fn keyboard_navigation_escape_restore_focus_and_error_retry_work() {
 }
 
 #[test]
+fn projects_retry_reloads_failed_clicked_child() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let count = attempts.clone();
+    let base = spawn_filesystem_server(move |path| match path {
+        Some("/work/sub") if count.fetch_add(1, Ordering::SeqCst) == 0 => (500, json!({})),
+        Some("/work/sub") => fs_reply("/work/sub", Some("/work"), None, "absolute", json!([])),
+        _ => fs_reply(
+            "/work",
+            Some("/"),
+            None,
+            "absolute",
+            json!([{"name":"sub","path":"/work/sub","type":"directory"}]),
+        ),
+    });
+    let mut rt = state_with_backend(&base, english);
+    rt.update(|s, tx| {
+        assert!(open(s, Some("/work".into()), tx));
+    });
+    wait_until(&mut rt, |rt| !rt.state.shell.directory_browser.is_loading());
+    click(&mut rt, &folder_row_key(0));
+    wait_until(&mut rt, |rt| {
+        rt.state.shell.directory_browser.error.is_some()
+    });
+    click(&mut rt, RETRY_BUTTON);
+    wait_until(&mut rt, |rt| !rt.state.shell.directory_browser.is_loading());
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(current_path_for_test(&rt.state), "/work/sub");
+}
+
+#[test]
 fn drives_root_disables_open_and_connection_change_closes_dialog() {
     let base = spawn_filesystem_server(|_| {
         fs_reply(

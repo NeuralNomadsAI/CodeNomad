@@ -7,6 +7,10 @@ use codenomad_client::{
         servers::{RemoteAdmissionError, relay_error},
     },
 };
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 const FAILED: &str = "settings.opencode.setup.actionFailed";
 
@@ -28,6 +32,9 @@ struct RecordedCompletion {
 
 struct Check {
     owner: String,
+    authority: Arc<AtomicU64>,
+    generation: u64,
+    drop_generation: u64,
     _cancel: Sender<()>,
     reply: Receiver<std::result::Result<OpenCodeStatus, Option<RemoteAdmissionError>>>,
     expected: Offer,
@@ -72,7 +79,13 @@ impl Install {
         Offer::read(status).is_some()
     }
 
-    pub fn start(&mut self, backend: &Backend, status: &OpenCodeStatus, wake: rune::Waker) {
+    pub fn start(
+        &mut self,
+        backend: &Backend,
+        status: &OpenCodeStatus,
+        authority: Arc<AtomicU64>,
+        wake: rune::Waker,
+    ) {
         if self.busy() {
             return;
         }
@@ -84,6 +97,9 @@ impl Install {
         self.completion = None;
         self.check = Some(Check {
             owner: backend.client_id.clone(),
+            generation: authority.load(Ordering::SeqCst),
+            authority,
+            drop_generation: backend.client.drop_generation(),
             _cancel: cancel,
             reply,
             expected,
@@ -161,7 +177,10 @@ impl Install {
         let Some(check) = &self.check else {
             return false;
         };
-        let Some(backend) = backend.filter(|backend| backend.client_id == check.owner) else {
+        let Some(backend) = backend.filter(|backend| {
+            backend.client_id == check.owner
+                && check.authority.load(Ordering::SeqCst) == check.generation
+        }) else {
             self.cancel_check();
             return true;
         };
@@ -170,7 +189,7 @@ impl Install {
             Err(_) if check.reply.is_closed() => Err(None),
             Err(_) => return false,
         };
-        let expected = self.check.take().unwrap().expected;
+        let check = self.check.take().unwrap();
         match result {
             Err(relay_failure) => {
                 self.record(
@@ -183,7 +202,8 @@ impl Install {
                 );
                 return true;
             }
-            Ok(status) if Offer::read(&status).as_ref() != Some(&expected) => {
+            Ok(_) if backend.client.drop_generation() != check.drop_generation => return true,
+            Ok(status) if Offer::read(&status).as_ref() != Some(&check.expected) => {
                 self.record(
                     backend.client_id.clone(),
                     Completion {
@@ -199,7 +219,7 @@ impl Install {
         let (out, input) = bounded(1);
         let backend = backend.clone();
         let relayed = backend.client.relayed();
-        let replace_legacy = expected.legacy;
+        let replace_legacy = check.expected.legacy;
         self.write = Some((backend.client_id.clone(), input));
         #[cfg(mobile)]
         let marker_gen = crate::platform::storage::android_startup_generation();
@@ -211,7 +231,10 @@ impl Install {
                     .is_ok();
             #[cfg(not(mobile))]
             let marker_ok = true;
-            let completion = if !marker_ok {
+            let completion = if !marker_ok
+                || check.authority.load(Ordering::SeqCst) != check.generation
+                || backend.client.drop_generation() != check.drop_generation
+            {
                 Completion {
                     error: Some(FAILED),
                     status: None,

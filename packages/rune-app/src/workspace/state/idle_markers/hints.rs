@@ -119,15 +119,17 @@ pub(super) fn spawn_parent_lookup(
     let reads = s.reads.clone();
     let wake = s.wake.clone();
     let sid = session_id.clone();
+    let started_at = codenomad_client::stream::pending_observation();
     let workspace_id = project.id.clone();
     let req_backend = backend.clone();
     crate::platform::spawn(async move {
         let work = async {
             let _permit = reads.background(&cancelled).await?;
             Some(
-                match req_backend.session_parent_info(&project, &sid).await {
-                    Ok(Some(info)) => {
-                        let directory = (!info.directory.is_empty()).then(|| info.directory.clone());
+                match req_backend.read_session_parent(&project, &sid).await {
+                    Ok(info) => {
+                        let directory =
+                            (!info.directory.is_empty()).then(|| info.directory.clone());
                         let child = info.parent_id.as_ref().map(|parent_id| {
                             (
                                 codenomad_client::http::ChildSession {
@@ -145,13 +147,16 @@ pub(super) fn spawn_parent_lookup(
                             directory,
                         }
                     }
-                    Ok(None) => ParentLookupReply {
-                        outcome: ParentLookupOutcome::ConfirmedAbsent,
-                        child: None,
-                        directory: None,
-                    },
-                    Err(_) => ParentLookupReply {
-                        outcome: ParentLookupOutcome::TransientFailure,
+                    Err(error) => ParentLookupReply {
+                        outcome: match error
+                            .downcast_ref::<codenomad_client::catalog::SessionMissing>()
+                        {
+                            Some(missing) if missing.is_deleted() => {
+                                ParentLookupOutcome::ConfirmedAbsent
+                            }
+                            Some(_) => ParentLookupOutcome::LocatedElsewhere,
+                            None => ParentLookupOutcome::TransientFailure,
+                        },
                         child: None,
                         directory: None,
                     },
@@ -167,6 +172,7 @@ pub(super) fn spawn_parent_lookup(
         }
     });
     ParentLookup {
+        started_at,
         workspace_id,
         backend,
         session_id,
@@ -284,6 +290,25 @@ pub(super) fn apply_hints(
     let activity_overflowed = hints
         .iter()
         .any(|h| matches!(h.kind, SessionActivityKind::ActivityOverflow));
+    let source = s
+        .screen
+        .launcher()
+        .and_then(|l| l.catalogue_watch.as_ref().and(l.connection.as_ref()))
+        .map(|b| b.client.clone());
+    let server = source
+        .as_ref()
+        .filter(|c| !c.attestation_revoked() && !c.server_identity_mismatch())
+        .and_then(|c| c.server_identity());
+    // Resolutions can arrive after the originating tab has closed. Native request
+    // IDs identify the queue item on the attested server even without that tab.
+    let resolutions: Vec<_> = hints
+        .iter()
+        .filter_map(|hint| match &hint.kind {
+            SessionActivityKind::FormResolved(id) => Some((true, id.clone())),
+            SessionActivityKind::PermissionReplied(id) => Some((false, id.clone())),
+            _ => None,
+        })
+        .collect();
     for (index, entry) in ui.entries.iter_mut().enumerate() {
         if entry.idle_markers.watch_generation != generation || activity_overflowed {
             entry.idle_markers.watch_generation = generation;
@@ -291,6 +316,28 @@ pub(super) fn apply_hints(
             entry.idle_markers.schedule_reconnect_hydration();
             activity_changed = true;
         }
+        let same_server = server.is_some_and(|id| super::poll::attested_server(entry) == Some(id));
+        if let Some(server) = server
+            && !resolutions.is_empty()
+        {
+            if same_server {
+                for (form, id) in &resolutions {
+                    activity_changed |= entry.idle_markers.retire_request(*form, id);
+                }
+            } else if !entry.idle_markers.deferred_requests.is_empty() {
+                entry.idle_markers.prune_deferred(server, &resolutions, &[]);
+            }
+        }
+        let accepts_requests = source.as_ref().is_none_or(|client| {
+            same_server
+                || (client.server_identity().is_none()
+                    && !client.attestation_revoked()
+                    && !client.server_identity_mismatch()
+                    && entry
+                        .binding
+                        .as_ref()
+                        .is_some_and(|b| client.same_connection(&b.client)))
+        });
         let Some(ws_id) = entry
             .project
             .as_ref()
@@ -304,7 +351,41 @@ pub(super) fn apply_hints(
         };
         let ws_id = ws_id.to_owned();
         for hint in hints.iter().filter(|h| h.workspace == ws_id) {
+            match hint.kind {
+                SessionActivityKind::FormResolved(_)
+                | SessionActivityKind::PermissionReplied(_)
+                    if same_server || !accepts_requests =>
+                {
+                    continue;
+                }
+                SessionActivityKind::FormCreated(_) | SessionActivityKind::PermissionAsked(_)
+                    if !accepts_requests =>
+                {
+                    continue;
+                }
+                _ => {}
+            }
             activity_changed = true;
+            if hint.session.is_empty() {
+                match &hint.kind {
+                    SessionActivityKind::FormCreated(id) => {
+                        entry.idle_markers.reconcile_request(
+                            true,
+                            "",
+                            id,
+                            (hint.directory.as_deref(), hint.observed),
+                            now,
+                            keep_unseen,
+                        );
+                        continue;
+                    }
+                    SessionActivityKind::FormResolved(id) => {
+                        entry.idle_markers.retire_request(true, id);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             let known_parent =
                 entry_knows_root(entry, index == active, s, &hint.session).then_some(None);
             match &hint.kind {
@@ -427,6 +508,15 @@ pub(super) fn apply_hints(
                         .observe_idle(&hint.session, known_parent, now);
                 }
                 SessionActivityKind::PermissionAsked(request_id) => {
+                    if entry.idle_markers.superseded(
+                        false,
+                        &hint.session,
+                        request_id,
+                        hint.directory.as_deref(),
+                        hint.observed,
+                    ) {
+                        continue;
+                    }
                     entry.idle_markers.observe_permission_asked(
                         &hint.session,
                         request_id.clone(),
@@ -452,6 +542,15 @@ pub(super) fn apply_hints(
                         .observe_permission_replied(&hint.session, request_id);
                 }
                 SessionActivityKind::FormCreated(form_id) => {
+                    if entry.idle_markers.superseded(
+                        true,
+                        &hint.session,
+                        form_id,
+                        hint.directory.as_deref(),
+                        hint.observed,
+                    ) {
+                        continue;
+                    }
                     entry.idle_markers.observe_form_created(
                         &hint.session,
                         form_id.clone(),
@@ -578,21 +677,11 @@ pub(super) fn apply_hints(
                     entry.idle_markers.reset_working_on_reconnect();
                 }
             }
-            if entry.idle_markers.tracks(&hint.session) {
-                let dir = hint.directory.clone().or_else(|| {
+            if let Some(dir) = &hint.directory {
+                activity_changed |=
                     entry
-                        .binding
-                        .as_ref()
-                        .or_else(|| {
-                            (index == active)
-                                .then(|| s.screen.launcher().and_then(|l| l.connection.as_ref()))
-                                .flatten()
-                        })
-                        .and_then(|conn| conn.client.session_directory(&ws_id, &hint.session))
-                });
-                if let Some(dir) = dir {
-                    activity_changed |= entry.idle_markers.set_directory(&hint.session, dir);
-                }
+                        .idle_markers
+                        .set_directory_at(&hint.session, dir, hint.observed);
             }
         }
     }

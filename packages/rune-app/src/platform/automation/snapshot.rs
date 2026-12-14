@@ -1,7 +1,11 @@
 //! Accessibility outline rendering, ref assignment, and budget collapsing matching
 //! `packages/server/src/automation/page/snapshot.ts`.
+use rune_theme_codenomad::automation::canonical_role;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 pub(crate) const DEFAULT_SNAPSHOT_BUDGET: usize = 32_000;
 const STRING_LIMIT: usize = 120;
@@ -149,11 +153,25 @@ impl CapturedTree {
     }
 
     pub(crate) fn focused_key(&self) -> Option<String> {
-        self.root.focused_key()
+        let node = self.root.focused_node()?;
+        if node
+            .identity
+            .starts_with(rune_theme_codenomad::automation::STATUS_TRIGGER_ID_PREFIX)
+        {
+            return Some(node.identity.clone());
+        }
+        node.key.clone()
     }
 
     pub(crate) fn describe_focused(&self) -> Option<String> {
-        self.root.describe_focused()
+        let node = self.root.focused_node()?;
+        Some(if !node.name.is_empty() {
+            format!("{} {}", node.role, quote(&clip(&node.name)))
+        } else if let Some(ref key) = node.key {
+            format!("{} {}", node.role, quote(&clip(key)))
+        } else {
+            node.role.clone()
+        })
     }
 }
 
@@ -216,11 +234,14 @@ impl RawNode {
         let key_ambiguous = key
             .as_deref()
             .is_some_and(|k| key_counts.get(k).copied().unwrap_or(0) > 1);
+        // Only the Status disclosure button borrows its header's key for focus.
         let section_header = parent_key.filter(|parent| {
-            key.as_deref() == Some("trigger")
+            role == "button"
+                && key.as_deref() == Some("trigger")
                 && parent.starts_with("status-section-header-")
                 && key_counts.get(*parent) == Some(&1)
         });
+        let name = clean_text(obj.get("name"));
         let identity = if let Some(header) = section_header {
             format!(
                 "{}{header}",
@@ -229,7 +250,7 @@ impl RawNode {
         } else if let Some(ref k) = key
             && !key_ambiguous
         {
-            format!("key:{k}")
+            format!("key:{}:{role}:{k}", role.len())
         } else {
             let mut path_id = String::from(if key.is_some() { "dup:" } else { "path:" });
             for (index, segment) in path.iter().enumerate() {
@@ -242,11 +263,12 @@ impl RawNode {
                 path_id.push(':');
                 path_id.push_str(k);
             }
-            path_id.push(':');
-            path_id.push_str(&role);
-            path_id
+            // A path identifies a slot. Bind it to the full accessible name, without
+            // duplicating potentially long text or tying a field to its mutable value.
+            let mut witness = DefaultHasher::new();
+            name.hash(&mut witness);
+            format!("{path_id}:{role}:{:x}", witness.finish())
         };
-        let name = clean_text(obj.get("name"));
         let val = clean_text(obj.get("value"));
         let description = clean_text(obj.get("description"));
         let url = obj
@@ -307,7 +329,7 @@ impl RawNode {
         })
     }
 
-    fn find_by_identity(&self, identity: &str) -> Option<&RawNode> {
+    pub(super) fn find_by_identity(&self, identity: &str) -> Option<&RawNode> {
         if self.identity == identity {
             return Some(self);
         }
@@ -408,41 +430,11 @@ impl RawNode {
         None
     }
 
-    fn focused_key(&self) -> Option<String> {
+    pub(super) fn focused_node(&self) -> Option<&RawNode> {
         if self.states.iter().any(|state| state == "focused") {
-            if self
-                .identity
-                .starts_with(rune_theme_codenomad::automation::STATUS_TRIGGER_ID_PREFIX)
-            {
-                return Some(self.identity.clone());
-            }
-            return self.key.clone();
+            return Some(self);
         }
-        for child in &self.children {
-            if let Some(found) = child.focused_key() {
-                return Some(found);
-            }
-        }
-        None
-    }
-
-    fn describe_focused(&self) -> Option<String> {
-        if self.states.iter().any(|state| state == "focused") {
-            let desc = if !self.name.is_empty() {
-                format!("{} {}", self.role, quote(&clip(&self.name)))
-            } else if let Some(ref key) = self.key {
-                format!("{} {}", self.role, quote(&clip(key)))
-            } else {
-                self.role.clone()
-            };
-            return Some(desc);
-        }
-        for child in &self.children {
-            if let Some(found) = child.describe_focused() {
-                return Some(found);
-            }
-        }
-        None
+        self.children.iter().find_map(Self::focused_node)
     }
 
     fn collect_searchable_text(&self, out: &mut Vec<String>) {
@@ -624,7 +616,7 @@ fn build_views(node: &RawNode, context: &BuildContext) -> Vec<ViewNode> {
     let name = clip(&node.name);
     let value = clip(&node.value);
     if role == "text" {
-        let normalized = normalize(&name);
+        let normalized = normalize(&node.name);
         if normalized.is_empty()
             || (!context.name.is_empty()
                 && (context.name == normalized
@@ -664,7 +656,7 @@ fn build_views(node: &RawNode, context: &BuildContext) -> Vec<ViewNode> {
         Vec::new()
     } else {
         let child_ctx = BuildContext {
-            name: normalize(&name),
+            name: normalize(&node.name),
             from_contents: is_name_from_contents(role),
         };
         node.children
@@ -698,7 +690,10 @@ fn build_views(node: &RawNode, context: &BuildContext) -> Vec<ViewNode> {
     } else {
         format!("{role} {}", quote(&name))
     };
-    let searchable = normalize(&format!("{name} {value} {description}"));
+    let searchable = normalize(&format!(
+        "{} {} {}",
+        node.name, node.value, node.description
+    ));
 
     vec![ViewNode {
         head,
@@ -966,41 +961,6 @@ fn indent(depth: usize) -> String {
     "  ".repeat(depth)
 }
 
-fn canonical_role(raw: &str) -> &str {
-    match raw {
-        "label" => "text",
-        "default-button" => "button",
-        "text-input" | "multiline-text-input" | "password-input" => "textbox",
-        "search-input" => "searchbox",
-        "check-box" => "checkbox",
-        "radio-button" => "radio",
-        "list-box" => "listbox",
-        "list-box-option" | "menu-list-option" => "option",
-        "combo-box" | "editable-combo-box" => "combobox",
-        "spin-button" => "spinbutton",
-        "progress-indicator" => "progressbar",
-        "tab-list" => "tablist",
-        "tab-panel" => "tabpanel",
-        "menu-item" => "menuitem",
-        "menu-item-check-box" => "menuitemcheckbox",
-        "menu-item-radio" => "menuitemradio",
-        "tree-item" => "treeitem",
-        "list-item" => "listitem",
-        "grid-cell" => "gridcell",
-        "column-header" => "columnheader",
-        "row-header" => "rowheader",
-        "alert-dialog" => "alertdialog",
-        "radio-group" => "radiogroup",
-        "row-group" => "rowgroup",
-        "tree-grid" => "treegrid",
-        "menu-bar" => "menubar",
-        "content-info" => "contentinfo",
-        "generic-container" => "generic",
-        "scroll-view" => "group",
-        other => other,
-    }
-}
-
 fn is_transparent_role(role: &str) -> bool {
     matches!(
         role,
@@ -1018,7 +978,7 @@ fn is_transparent_role(role: &str) -> bool {
 }
 
 fn is_decorative_role(role: &str) -> bool {
-    matches!(role, "image" | "img" | "canvas" | "svg-root")
+    matches!(role, "image" | "canvas" | "svg-root")
 }
 
 fn is_field_role(role: &str) -> bool {

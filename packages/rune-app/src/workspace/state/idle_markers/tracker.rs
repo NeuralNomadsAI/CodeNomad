@@ -1,9 +1,22 @@
+use super::super::catalogue::families::{exact_key, path_strictly_within, path_within_or_equal};
 use super::{
     IDLE_STATUS_VISIBILITY_SECS, MAX_TRACKED_SESSIONS, RetryMarker, SessionRowStatus, TabScope,
     Tracker, retry_seconds_and_wake,
 };
-use super::super::catalogue::families::{exact_key, path_within_or_equal};
 use std::collections::HashSet;
+
+fn matching_depth(
+    target: Option<&(bool, String)>,
+    root: Option<&(bool, String)>,
+    owned: Option<&HashSet<(bool, String)>>,
+) -> Option<usize> {
+    let target = target?;
+    root.into_iter()
+        .chain(owned.into_iter().flatten())
+        .filter(|dir| path_within_or_equal(target, dir))
+        .map(|dir| dir.1.len())
+        .max()
+}
 
 impl Tracker {
     pub(in crate::workspace::state) fn mission_working_sessions(
@@ -29,22 +42,40 @@ impl Tracker {
         })
     }
 
+    #[cfg(test)]
     pub(in crate::workspace::state) fn set_directory(
         &mut self,
         session_id: &str,
         directory: String,
     ) -> bool {
-        if directory.is_empty() {
+        self.set_directory_at(
+            session_id,
+            &directory,
+            codenomad_client::stream::pending_observation(),
+        )
+    }
+
+    pub(super) fn set_directory_at(
+        &mut self,
+        session_id: &str,
+        directory: &str,
+        observed: u64,
+    ) -> bool {
+        let Some(marker) = self.sessions.get_mut(session_id) else {
+            return false;
+        };
+        if directory.is_empty() || observed < marker.directory_observed {
             return false;
         }
-        if let Some(marker) = self.sessions.get_mut(session_id)
-            && marker.directory.as_deref() != Some(directory.as_str())
-        {
-            marker.directory = Some(directory);
-            self.bump_status_version();
-            return true;
+        marker.directory_observed = observed;
+        if marker.directory.as_deref() == Some(directory) {
+            return false;
         }
-        false
+        marker.directory = Some(directory.to_owned());
+        self.pending_changed |=
+            !marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty();
+        self.bump_status_version();
+        true
     }
 
     pub(in crate::workspace::state) fn invalidate_owned_dirs(&mut self) {
@@ -66,18 +97,18 @@ impl Tracker {
         backend: Option<&crate::backend::Backend>,
         project_id: Option<&str>,
     ) -> bool {
-        self.sessions.iter().any(|(id, marker)| {
-            let dir = marker
-                .directory
-                .as_deref()
-                .and_then(exact_key)
-                .or_else(|| {
-                    backend
-                        .zip(project_id)
-                        .and_then(|(b, pid)| b.client.session_directory(pid, id))
-                        .as_deref()
-                        .and_then(exact_key)
-                });
+        self.global_forms.values().any(|(dir, _)| {
+            exact_key(dir)
+                .as_ref()
+                .is_some_and(|key| project_root != Some(key))
+        }) || self.sessions.iter().any(|(id, marker)| {
+            let dir = marker.directory.as_deref().and_then(exact_key).or_else(|| {
+                backend
+                    .zip(project_id)
+                    .and_then(|(b, pid)| b.client.session_directory(pid, id))
+                    .as_deref()
+                    .and_then(exact_key)
+            });
             dir.as_ref().is_some_and(|key| project_root != Some(key))
         })
     }
@@ -133,11 +164,32 @@ impl Tracker {
             };
             cur = parent_id;
         }
-        // If a live strictly-nested tab on the same host is already tracking this session (or
-        // displaying it), defer to that tab even before worktree/service_directory metadata loads.
-        // For pending input, defer only when that nested tab is actually surfacing pending input
-        // for the session so pending permissions/questions are never silently lost across tabs.
+        // A linked checkout can make two tabs nested in each other. Defer only toward a
+        // closer root for this family. Without comparable placement, use the opened roots.
+        let target = chain_dirs.last();
+        let own_depth = if scope.nested_live_tabs.is_empty() {
+            None
+        } else {
+            matching_depth(target, scope.project_root.as_ref(), scope.owned_directories)
+        };
         if scope.nested_live_tabs.iter().any(|nested| {
+            let depth = matching_depth(
+                target,
+                nested.project_root.as_ref(),
+                nested.owned_directories,
+            );
+            let closer = if depth.is_none() && own_depth.is_none() {
+                nested
+                    .project_root
+                    .as_ref()
+                    .zip(scope.project_root.as_ref())
+                    .is_some_and(|(child, parent)| path_strictly_within(child, parent))
+            } else {
+                depth > own_depth
+            };
+            if !closer {
+                return false;
+            }
             if for_needs_input {
                 chain_ids.iter().any(|id| {
                     nested.tracker.has_pending_input_for(id)
@@ -168,8 +220,26 @@ impl Tracker {
         scope.owned_directories.is_none()
     }
 
-    pub(in crate::workspace::state) fn any_needs_input_in_scope(&self, scope: &TabScope<'_>) -> bool {
-        self.sessions.iter().any(|(id, marker)| {
+    pub(in crate::workspace::state) fn any_needs_input_in_scope(
+        &self,
+        scope: &TabScope<'_>,
+    ) -> bool {
+        self.global_forms.iter().any(|(id, (dir, _))| {
+            let key = exact_key(dir);
+            let depth = matching_depth(
+                key.as_ref(),
+                scope.project_root.as_ref(),
+                scope.owned_directories,
+            );
+            !scope.nested_live_tabs.iter().any(|tab| {
+                tab.tracker.global_forms.contains_key(id)
+                    && matching_depth(
+                        key.as_ref(),
+                        tab.project_root.as_ref(),
+                        tab.owned_directories,
+                    ) > depth
+            })
+        }) || self.sessions.iter().any(|(id, marker)| {
             (!marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty())
                 && self.session_in_tab_scope(id, scope, true)
         })
@@ -183,9 +253,10 @@ impl Tracker {
 
     #[cfg(test)]
     pub(crate) fn any_needs_input(&self) -> bool {
-        self.sessions.values().any(|marker| {
-            !marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty()
-        })
+        !self.global_forms.is_empty()
+            || self.sessions.values().any(|marker| {
+                !marker.pending_permissions.is_empty() || !marker.pending_forms.is_empty()
+            })
     }
 
     pub(in crate::workspace::state) fn parent_id(&self, session_id: &str) -> Option<&str> {
@@ -326,6 +397,7 @@ impl Tracker {
                 self.active_continuation = None;
                 self.active_hydration_needed = true;
             }
+            self.invalidate_pending_before(oldest_stamp);
             self.recent_activity.remove(&oldest);
         }
         self.recent_activity.insert(session_id.to_owned(), observed);
@@ -333,6 +405,7 @@ impl Tracker {
 
     pub(in crate::workspace::state) fn clear(&mut self) {
         self.sessions.clear();
+        self.global_forms.clear();
         if !self.children_by_parent.is_empty() {
             self.children_by_parent.clear();
             self.parent_version = self.parent_version.wrapping_add(1);
@@ -340,6 +413,12 @@ impl Tracker {
         self.seen_interrupted.clear();
         self.recent_activity.clear();
         self.request_dirs.clear();
+        self.deferred_requests.clear();
+        self.retired_requests.clear();
+        self.pending_reads.clear();
+        self.recent_reads = Default::default();
+        self.pending_changed = false;
+        self.settled_requests = Default::default();
         self.pending_parents.clear();
         self.parent_lookup = None;
         self.active_hydration = None;
@@ -357,15 +436,19 @@ impl Tracker {
         self.bound_working = None;
         self.last_visible = false;
         self.reconciled_agent_instance = 0;
+        self.reconciled_settlements = 0;
         self.reconciled_external_perms_rev = 0;
         self.reconciled_forms_rev = 0;
         self.reconciled_own_perms_rev = 0;
         self.reconciled_own_forms_rev = 0;
         self.reconciled_external_requests_rev = 0;
+        self.reconciled_coverage = Default::default();
         self.bump_status_version();
     }
 
     pub(in crate::workspace::state) fn remove(&mut self, session_id: &str) {
+        self.deferred_requests
+            .retain(|_, request| request.session != session_id);
         self.record_recent_activity(session_id, codenomad_client::stream::pending_observation());
         self.remove_session_marker(session_id);
         self.seen_interrupted.remove(session_id);
@@ -626,7 +709,7 @@ impl Tracker {
         }
     }
 
-    fn add_pending(
+    pub(super) fn add_pending(
         &mut self,
         form: bool,
         session_id: &str,
@@ -645,14 +728,20 @@ impl Tracker {
             self.set_known_parent(session_id, parent.map(str::to_owned));
         }
         let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        if entry.pending_forms.is_empty() && entry.pending_permissions.is_empty() {
+            entry.inherited_pending = false;
+        }
         let pending = if form {
             &mut entry.pending_forms
         } else {
             &mut entry.pending_permissions
         };
-        let inserted = pending.len() < 128 && !pending.contains_key(&request_id);
+        // The visible page (128) can be disjoint from previously observed pending IDs.
+        const MAX_PENDING_IDS: usize = 1024;
+        let inserted = pending.len() < MAX_PENDING_IDS && !pending.contains_key(&request_id);
         if inserted {
             pending.insert(request_id, 0);
+            self.pending_changed = true;
         }
         let cleared_idle = entry.idle_since.take().is_some();
         if !entry.parent_known {
@@ -668,7 +757,9 @@ impl Tracker {
         session_id: &str,
         request_id: &str,
     ) {
+        self.retired_requests.push((false, request_id.into()));
         self.settled_requests.record(false, request_id);
+        self.deferred_requests.remove(&(false, request_id.into()));
         self.request_dirs.remove(&(false, request_id.to_owned()));
         if let Some(entry) = self.sessions.get_mut(session_id)
             && entry.pending_permissions.remove(request_id).is_some()
@@ -700,7 +791,9 @@ impl Tracker {
         session_id: &str,
         form_id: &str,
     ) {
+        self.retired_requests.push((true, form_id.into()));
         self.settled_requests.record(true, form_id);
+        self.deferred_requests.remove(&(true, form_id.into()));
         self.request_dirs.remove(&(true, form_id.to_owned()));
         if let Some(entry) = self.sessions.get_mut(session_id)
             && entry.pending_forms.remove(form_id).is_some()
@@ -722,8 +815,11 @@ impl Tracker {
             } else {
                 &mut marker.pending_permissions
             };
-            if let Some(stamp) = pending.get_mut(request_id) {
+            if let Some(stamp) = pending.get_mut(request_id)
+                && observed > *stamp
+            {
                 *stamp = observed;
+                self.pending_changed = true;
             }
         }
     }
@@ -749,6 +845,7 @@ impl Tracker {
         let had_retry = entry.retry.take().is_some();
         entry.activity_observed = obs;
         if entry.working {
+            entry.relay_only = false;
             entry.working = false;
             entry.compacting = false;
             entry.idle_since = Some(now);
@@ -1057,6 +1154,8 @@ mod parent_index_tests {
             owned_directories: None,
             nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
             nested_live_tabs: vec![super::super::NestedLiveTab {
+                project_root: exact_key("/parent/sub-repo"),
+                owned_directories: None,
                 tracker: &live_nested,
                 active_session: None,
                 active_has_own_input: false,
@@ -1078,6 +1177,8 @@ mod parent_index_tests {
             owned_directories: None,
             nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
             nested_live_tabs: vec![super::super::NestedLiveTab {
+                project_root: exact_key("/parent/sub-repo"),
+                owned_directories: None,
                 tracker: &live_nested,
                 active_session: None,
                 active_has_own_input: false,
@@ -1104,6 +1205,8 @@ mod parent_index_tests {
             owned_directories: None,
             nested_open_tabs: vec![exact_key(r"D:\parent\sub-repo").unwrap()],
             nested_live_tabs: vec![super::super::NestedLiveTab {
+                project_root: exact_key(r"D:\parent\sub-repo"),
+                owned_directories: None,
                 tracker: &wsl_nested,
                 active_session: None,
                 active_has_own_input: false,
@@ -1123,6 +1226,8 @@ mod parent_index_tests {
             owned_directories: None,
             nested_open_tabs: vec![exact_key(r"D:\parent\sub-repo").unwrap()],
             nested_live_tabs: vec![super::super::NestedLiveTab {
+                project_root: exact_key(r"D:\parent\sub-repo"),
+                owned_directories: None,
                 tracker: &wsl_nested,
                 active_session: None,
                 active_has_own_input: false,
@@ -1190,6 +1295,8 @@ mod parent_index_tests {
             owned_directories: Some(&owned),
             nested_open_tabs: vec![exact_key("/parent/sub-repo").unwrap()],
             nested_live_tabs: vec![super::super::NestedLiveTab {
+                project_root: exact_key("/parent/sub-repo"),
+                owned_directories: None,
                 tracker: &child_nested,
                 active_session: None,
                 active_has_own_input: false,

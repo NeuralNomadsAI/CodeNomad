@@ -1,6 +1,6 @@
 //! Bookmark reconciliation, anchor preservation and scroll restoration.
 
-use super::{ManualProbeWait, Reader};
+use super::{ManualProbeWait, Reader, demand::Target};
 use crate::{
     State,
     chat::reading::{Bookmark, Reading},
@@ -326,6 +326,25 @@ pub(crate) fn reconcile_bookmark_for_sync(s: &mut State, page: &crate::history::
         } else if let Some(reader) = &mut s.reader {
             reader.awaiting_manual_probe = ManualProbeWait::Armed;
         }
+    }
+    // Closing search leaves the measured bookmark in charge. The around read clears
+    // filter_target, so a truncated reply can trigger at most one recovery.
+    if !user_scrolled
+        && let Some(reader) = &mut s.reader
+        && reader.is_resuming()
+        && let Some(target) = &reader.filter_target
+        && let Bookmark::Message { id, .. } = &reader.bookmark
+        && !matches!(target, Target::Around(anchor) if anchor == id)
+        && s.transcript_display
+            .search_highlight
+            .as_ref()
+            .is_none_or(|hit| {
+                hit.message == *id && s.transcript_display.timeline.resuming_search(hit.id)
+            })
+        && reading.trims_passage(id, &s.messages, page, history_bounds)
+    {
+        reader.resume_watching(reader.bookmark.clone(), reading);
+        return Reconcile::Refetch;
     }
     if let Some(reader) = &mut s.reader
         && reader.resume_pending

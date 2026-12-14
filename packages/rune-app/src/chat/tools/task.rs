@@ -31,7 +31,7 @@ use rune_theme_codenomad::{
 use std::{rc::Rc, sync::Arc};
 
 pub(super) const PANE_LIMIT: usize = 20_000;
-pub(super) const MAX_DEPTH: usize = 12;
+pub(in crate::chat) const MAX_DEPTH: usize = 12;
 
 fn bounded_meta_label(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
@@ -349,7 +349,7 @@ pub(super) fn body(
     Some(result)
 }
 
-pub(super) fn watched_child(tool: &Tool) -> Option<&str> {
+pub(in crate::chat) fn watched_child(tool: &Tool) -> Option<&str> {
     let id = child(tool);
     (matches!(tool.status.as_str(), "running" | "completed" | "error")
         && crate::history::valid_id(id))

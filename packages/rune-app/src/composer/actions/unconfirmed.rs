@@ -59,7 +59,7 @@ impl UnconfirmedPrompt {
             id,
             edit,
             draft,
-            was_running: false,
+            optimistic_running: None,
             command: None,
             edited: false,
             stashed: false,

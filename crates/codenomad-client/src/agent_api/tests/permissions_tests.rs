@@ -217,6 +217,7 @@ fn approving_revalidates_the_patch_before_post_but_rejecting_does_not_require_a_
     let current = rt
         .block_on(backend.permissions_snapshot())
         .unwrap()
+        .rows
         .remove(0);
     reply("once", current.diff).unwrap();
     assert_eq!(posts.lock().unwrap().len(), 2);
@@ -254,7 +255,7 @@ fn deferred_patches_load_by_request_and_denial_uses_the_compact_queue() {
         .enable_all()
         .build()
         .unwrap();
-    let rows = rt.block_on(backend.permissions_snapshot()).unwrap();
+    let rows = rt.block_on(backend.permissions_snapshot()).unwrap().rows;
     assert_eq!(rows.len(), 2);
     assert!(
         rows.iter()
@@ -333,7 +334,8 @@ fn large_permission_response_above_16mib_streams_and_remains_rejectable() {
         .unwrap();
     let snapshot = rt
         .block_on(backend.permissions_snapshot())
-        .expect("> 16 MiB permission payload must stream without bricking the dock");
+        .expect("> 16 MiB permission payload must stream without bricking the dock")
+        .rows;
     assert_eq!(snapshot.len(), 2);
     assert_eq!(snapshot[0].id, "perm_huge_meta");
     assert!(snapshot[0].supported);
@@ -537,7 +539,7 @@ fn bounded_permission_allows_reject_and_never_blocks_valid_sibling_replies() {
 }
 
 #[test]
-fn permissions_snapshot_for_reads_target_session_treats_404_as_empty_and_rejects_invalid_id() {
+fn permissions_snapshot_for_distinguishes_queue_coverage_from_local_departure() {
     use std::io::Write;
     use std::net::{TcpListener, TcpStream};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -574,6 +576,20 @@ fn permissions_snapshot_for_reads_target_session_treats_404_as_empty_and_rejects
                     })
                     .to_string(),
                 )
+            } else if line.contains("/session/ses_workspace/permission") {
+                ("404 Not Found", r#"{"error":"Workspace not found"}"#.into())
+            } else if line.contains("/session/ses_mismatch/permission") {
+                (
+                    "404 Not Found",
+                    r#"{"_tag":"SessionNotFoundError","sessionID":"other"}"#.into(),
+                )
+            } else if line.contains("/session/ses_gone/permission") {
+                (
+                    "404 Not Found",
+                    r#"{"_tag":"SessionNotFoundError","sessionID":"ses_gone"}"#.into(),
+                )
+            } else if line.contains("/session/ses_empty/permission") {
+                ("200 OK", r#"{"data":[]}"#.into())
             } else if line.contains("/session/ses_deleted/permission") {
                 ("404 Not Found", r#"{"error":"session not found"}"#.into())
             } else if line.contains("/session/ses_moved/permission") {
@@ -613,20 +629,21 @@ fn permissions_snapshot_for_reads_target_session_treats_404_as_empty_and_rejects
     let perms = rt
         .block_on(backend.permissions_snapshot_for("ses_other"))
         .expect("target session snapshot should succeed");
-    assert_eq!(perms.len(), 1);
-    assert_eq!(perms[0].id, "perm_ext");
-    assert_eq!(perms[0].session_id, "ses_other");
-    assert_eq!(perms[0].diff, Some(PermissionDiff::Deferred));
+    assert!(!perms.truncated);
+    assert_eq!(perms.rows.len(), 1);
+    assert_eq!(perms.rows[0].id, "perm_ext");
+    assert_eq!(perms.rows[0].session_id, "ses_other");
+    assert_eq!(perms.rows[0].diff, Some(PermissionDiff::Deferred));
 
     let gone = rt
         .block_on(backend.permissions_snapshot_for("ses_deleted"))
         .expect("HTTP 404 on deleted external session must confirm empty permissions");
-    assert!(gone.is_empty());
+    assert!(!gone.truncated && gone.rows.is_empty());
 
     let moved = rt
         .block_on(backend.permissions_snapshot_for("ses_moved"))
         .expect("HTTP 403 session_located_elsewhere must confirm empty permissions");
-    assert!(moved.is_empty());
+    assert!(!moved.truncated && moved.rows.is_empty());
 
     assert!(
         rt.block_on(backend.permissions_snapshot_for("ses_forbidden"))
@@ -640,8 +657,25 @@ fn permissions_snapshot_for_reads_target_session_treats_404_as_empty_and_rejects
         "HTTP 500 on external session read must fail closed as None"
     );
 
+    for session in ["ses_workspace", "ses_mismatch"] {
+        assert!(
+            rt.block_on(backend.permission_owner_read(session))
+                .is_none()
+        );
+    }
+    for session in ["ses_empty", "ses_gone"] {
+        let queue = rt
+            .block_on(backend.permission_owner_read(session))
+            .unwrap()
+            .unwrap();
+        assert!(!queue.truncated && queue.rows.is_empty());
+    }
+    assert!(matches!(
+        rt.block_on(backend.permission_owner_read("ses_moved")),
+        Some(Err(crate::catalog::SessionAbsence::LocatedElsewhere))
+    ));
     let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 5);
+    assert_eq!(reqs.len(), 10);
     assert!(reqs[0].contains("/session/ses_other/permission"));
     assert!(reqs[1].contains("/session/ses_deleted/permission"));
     assert!(reqs[2].contains("/session/ses_moved/permission"));

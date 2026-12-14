@@ -521,7 +521,11 @@ fn bind_title_update_bumps_sessions_revision_and_invalidates_projection_cache() 
         "bind title change in l.sessions must invalidate ProjectionCache"
     );
     assert_eq!(
-        after_root.iter().find(|r| r.id == "ses_root").unwrap().title,
+        after_root
+            .iter()
+            .find(|r| r.id == "ses_root")
+            .unwrap()
+            .title,
         "Root New"
     );
 

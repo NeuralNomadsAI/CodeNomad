@@ -413,7 +413,7 @@ pub(crate) fn desktop_notice(s: &mut State, notice: DesktopNotice<'_>) {
         &message_key,
         &[("version", version.unwrap_or_default())],
     );
-    s.notifications.in_app.replace_desktop_notice();
+    s.notifications.in_app.replace_desktop_notice(route.screen);
     publish_with_action(
         s,
         crate::strings::with_locale(locale, || crate::strings::t("window.title.main")),
@@ -433,7 +433,7 @@ pub(crate) fn desktop_notice(s: &mut State, notice: DesktopNotice<'_>) {
 
 pub(super) fn poll(s: &mut State) {
     poll_app_update(s);
-    for message in std::mem::take(&mut s.notifications.messages) {
+    for mut message in std::mem::take(&mut s.notifications.messages) {
         if message
             .target
             .as_ref()
@@ -465,6 +465,18 @@ pub(super) fn poll(s: &mut State) {
             && (!route.system || !allow_focused && s.notifications.focused())
         {
             continue;
+        }
+        if let Some(target) = &message.target
+            && let Some(host) = super::relay_host(s, target)
+        {
+            let Some(name) = s
+                .workspace
+                .as_ref()
+                .and_then(|ui| ui.notification_relay_name(s, target, host))
+            else {
+                continue;
+            };
+            message.title = format!("{name} · {}", message.title);
         }
         if let (Some(target), Some(id)) = (&message.target, &message.event) {
             claim_routes(
@@ -548,6 +560,9 @@ fn publish_with_action(
     allow_focused: bool,
     bubble: BubbleOptions,
 ) {
+    let relayed = target
+        .as_ref()
+        .is_some_and(|t| super::relay_host(s, t).is_some());
     let host = &mut s.notifications;
     if route.history || route.screen {
         host.in_app.push_variant_with_action(
@@ -555,6 +570,7 @@ fn publish_with_action(
             body,
             variant,
             target.clone(),
+            relayed,
             action.clone(),
             &route,
             bubble,

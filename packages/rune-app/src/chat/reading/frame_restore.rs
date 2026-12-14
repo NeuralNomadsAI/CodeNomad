@@ -309,7 +309,7 @@ pub(super) fn replay_anchor_present(s: &State, anchor: &Bookmark) -> bool {
     }
 }
 
-fn live_history_metrics(cx: &rune::Cx<State>) -> Option<(f32, f32, f32, f32)> {
+pub(super) fn live_history_metrics(cx: &rune::Cx<State>) -> Option<(f32, f32, f32, f32)> {
     // Query all four layout subscriptions unconditionally so Rune registers them in one frame.
     let rows_unscrolled = rune_theme_codenomad::layout::layout_rect(cx, "rows");
     let rows_scrolled = rune_theme_codenomad::layout::window_layout(cx, "rows");
@@ -333,8 +333,9 @@ fn live_history_metrics(cx: &rune::Cx<State>) -> Option<(f32, f32, f32, f32)> {
         .then_some((live_offset, live_max, live_w, live_h))
 }
 
-pub(super) fn live_history_offset(cx: &rune::Cx<State>) -> Option<f32> {
-    live_history_metrics(cx).map(|(offset, _, _, _)| offset)
+// Prepending virtual rows shifts the offset and scroll extent by the same amount.
+pub(super) fn layout_compensated(delta: f32, growth: f32) -> bool {
+    growth.abs() > 0.5 && (delta - growth).abs() <= 0.5
 }
 
 pub(crate) fn probe_resuming_scroll(s: &State, cx: &rune::Cx<State>) {
@@ -360,8 +361,7 @@ pub(crate) fn probe_resuming_scroll(s: &State, cx: &rune::Cx<State>) {
     };
     if (live_w - cur.viewport_w).abs() > 0.5
         || live_h > cur.viewport_h + 0.5
-        || ((live_max - cur.max).abs() > 0.5
-            && ((live_offset - cur.offset) - (live_max - cur.max)).abs() <= 0.5)
+        || layout_compensated(live_offset - cur.offset, live_max - cur.max)
     {
         return;
     }

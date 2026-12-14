@@ -1215,8 +1215,8 @@ fn blocked_unavailable_prefetch_does_not_repeat_cold_latest_window() {
         }
         assert_eq!(
             trace.count_after("window", switched),
-            4,
-            "blocked/unavailable prefetch must count as the initial attempt (1 + 3 retries = 4), not fire an extra immediate cold_latest window request (5)"
+            1 + 4,
+            "the prefetch must be the initial attempt, followed by four retries"
         );
         assert!(
             rt.state

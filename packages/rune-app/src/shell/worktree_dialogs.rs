@@ -18,7 +18,7 @@ use codenomad_client::{
     session_actions::is_unauthorized,
     transport::WorkspaceEvent,
     worktrees::{
-        CreatedWorktree, WorktreeActionError, WorktreeDeleteErrorKind, sanitize_error_message,
+        WorktreeActionError, WorktreeDeleteErrorKind, sanitize_error_message,
         valid_new_worktree_slug,
     },
 };
@@ -27,7 +27,12 @@ use rune_theme_codenomad::{
     catalogue, field_kit, layout,
     shell::notices::worktrees::{self as theme, DeleteErrorView, WorktreeOption},
 };
-use std::{rc::Rc, time::Duration as StdDuration};
+use std::{
+    collections::HashSet,
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::Duration as StdDuration,
+};
 
 const INVENTORY_RETRY_BACKOFF: StdDuration = StdDuration::from_secs(5);
 const INVENTORY_RETRY_MAX_BACKOFF: StdDuration = StdDuration::from_secs(300);
@@ -38,16 +43,35 @@ const CREATE_FOCUS: &str = "worktree-create-input/value/input";
 const CREATE_CLOSE_KEY: &str = "worktree-create-close";
 const DELETE_CLOSE_KEY: &str = "worktree-delete-close";
 
+struct Creation {
+    name: String,
+    placement: Option<crate::history::Result<launcher::placement::Placement>>,
+}
+
+struct CreationReply {
+    rx: Receiver<Result<Creation, WorktreeActionError>>,
+    origin: launcher::placement::PlacementServer,
+    // The guard follows this reply across rebinds and expires only with its own operation.
+    family: Arc<Mutex<HashSet<String>>>,
+}
+
+impl CreationReply {
+    fn pending(&self, backend: &Backend) -> bool {
+        self.family.lock().unwrap().contains(&backend.session)
+            && self.origin == launcher::placement::server(backend)
+    }
+}
+
 struct CreateDialog {
     scope: Rc<()>,
     backend: Backend,
-    workspace_id: String,
+    project: Project,
     from_slug: String,
     from_label: String,
     input: TextEdit,
     submitting: bool,
     error: Option<String>,
-    flight: Option<Receiver<Result<(CreatedWorktree, String), (WorktreeActionError, bool)>>>,
+    flight: Option<CreationReply>,
     return_focus: Option<String>,
 }
 
@@ -85,13 +109,35 @@ pub(crate) struct Host {
     inventory_retry_failures: u32,
     inventory_read: Option<(Backend, Receiver<Result<Worktrees, bool>>)>,
     create: Option<Box<CreateDialog>>,
+    detached_creations: Vec<CreationReply>,
     delete: Option<Box<DeleteDialog>>,
     viewport: (f32, f32),
 }
 
 impl Host {
+    pub(crate) fn placement_pending(&self, backend: &Backend) -> bool {
+        self.create.as_ref().is_some_and(|dialog| {
+            dialog
+                .flight
+                .as_ref()
+                .is_some_and(|flight| flight.pending(backend))
+        }) || self
+            .detached_creations
+            .iter()
+            .any(|flight| flight.pending(backend))
+    }
+
+    fn dismiss_create(&mut self) {
+        // SessionMoved can rebind the conversation before the placement POST settles.
+        if let Some(dialog) = self.create.take()
+            && let Some(reply) = dialog.flight
+        {
+            self.detached_creations.push(reply);
+        }
+    }
+
     pub(crate) fn dismiss(&mut self) {
-        self.create = None;
+        self.dismiss_create();
         self.delete = None;
     }
 
@@ -102,8 +148,7 @@ impl Host {
         self.inventory_retry_at = None;
         self.inventory_retry_failures = 0;
         self.inventory_read = None;
-        self.create = None;
-        self.delete = None;
+        self.dismiss();
     }
 
     fn inventory_retry_delay(failures: u32) -> StdDuration {
@@ -347,10 +392,11 @@ pub(crate) fn open_create(s: &mut State, return_focus: Option<String>, tx: &mut 
     s.shell.worktree_dialogs.inventory_retry_at = None;
     s.shell.worktree_dialogs.inventory_retry_failures = 0;
     start_inventory_read(s, backend.clone(), true);
+    s.shell.worktree_dialogs.dismiss_create();
     s.shell.worktree_dialogs.create = Some(Box::new(CreateDialog {
         scope,
         backend,
-        workspace_id: project.id,
+        project,
         from_slug,
         from_label,
         input,
@@ -463,37 +509,49 @@ fn submit_create(s: &mut State, tx: &mut Tx) {
     let slug = dialog.input.text.trim().to_owned();
     let from_slug = dialog.from_slug.clone();
     let backend = dialog.backend.clone();
+    let project = dialog.project.clone();
     let should_place = !backend.session.is_empty() && can_place_now;
     dialog.submitting = true;
     dialog.error = None;
     let (done_tx, done_rx) = bounded(1);
+    let flight = CreationReply {
+        rx: done_rx,
+        origin: launcher::placement::server(&backend),
+        family: Default::default(),
+    };
+    let origin = flight.origin.clone();
+    let family = flight.family.clone();
     let wake = s.wake.clone();
     platform::spawn(async move {
-        let result = match backend.create_worktree(&slug, &from_slug).await {
-            Ok(created) => {
-                if should_place {
-                    match backend.place_session(&created.slug).await {
-                        Ok(_) => Ok((created, slug)),
-                        Err(err) => Err((
-                            WorktreeActionError {
-                                status: None,
-                                code: None,
-                                message: err.to_string(),
-                                unauthorized: is_unauthorized(err.as_ref()),
-                            },
-                            true,
-                        )),
-                    }
-                } else {
-                    Ok((created, slug))
-                }
-            }
-            Err(err) => Err((err, false)),
-        };
+        let result = async {
+            let created = backend.create_worktree(&slug, &from_slug).await?;
+            let placement = if should_place {
+                Some(
+                    launcher::placement::move_family(
+                        origin,
+                        &backend,
+                        &project,
+                        &backend.session,
+                        &from_slug,
+                        &created.slug,
+                        |members| *family.lock().unwrap() = members.clone(),
+                    )
+                    .await,
+                )
+            } else {
+                None
+            };
+            let name = created
+                .branch
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(slug);
+            Ok(Creation { name, placement })
+        }
+        .await;
         let _ = done_tx.send(result).await;
         wake();
     });
-    dialog.flight = Some(done_rx);
+    dialog.flight = Some(flight);
     tx.instant();
 }
 
@@ -715,11 +773,28 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     if let Some(dialog) = s.shell.worktree_dialogs.create.as_ref()
-        && !s.current_scope(&dialog.scope)
+        && (!s.current_scope(&dialog.scope)
+            || active.as_ref().is_none_or(|(backend, _, _)| {
+                !backend.client.same_connection(&dialog.backend.client)
+            }))
     {
-        s.shell.worktree_dialogs.create = None;
+        s.shell.worktree_dialogs.dismiss_create();
         changed = true;
     }
+    s.shell.worktree_dialogs.detached_creations.retain(|reply| {
+        match reply.rx.try_recv() {
+            Err(TryRecvError::Empty) => return true,
+            Ok(Ok(Creation {
+                placement: Some(Ok(launcher::placement::Placement::Held(origin, hold))),
+                ..
+            })) => {
+                s.git.hold_placement_for(origin, hold);
+            }
+            _ => {}
+        }
+        changed = true;
+        false
+    });
     if let Some(dialog) = s.shell.worktree_dialogs.delete.as_ref()
         && !s.current_scope(&dialog.scope)
     {
@@ -728,8 +803,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     if let Some(flight_result) = s.shell.worktree_dialogs.create.as_mut().and_then(|dialog| {
-        let rx = dialog.flight.as_ref()?;
-        match rx.try_recv() {
+        let flight = dialog.flight.as_ref()?;
+        match flight.rx.try_recv() {
             Ok(res) => {
                 dialog.flight = None;
                 Some(res)
@@ -737,58 +812,58 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Closed) => {
                 dialog.flight = None;
-                Some(Err((
-                    WorktreeActionError {
-                        status: None,
-                        code: None,
-                        message: String::new(),
-                        unauthorized: false,
-                    },
-                    false,
-                )))
+                Some(Err(WorktreeActionError {
+                    status: None,
+                    code: None,
+                    message: String::new(),
+                    unauthorized: false,
+                }))
             }
         }
     }) {
         changed = true;
         match flight_result {
-            Ok((created, entered_name)) => {
-                let display_name = created
-                    .branch
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(entered_name.as_str());
-                let done = s.shell.worktree_dialogs.create.take();
-                if let Some(dialog) = done {
-                    refresh_after_mutation(s, &dialog.workspace_id);
-                    if let Some(target) = dialog.return_focus {
-                        tx.return_focus(target, tx.focus_visible());
+            Ok(Creation { name, placement }) => {
+                let dialog = s.shell.worktree_dialogs.create.take().unwrap();
+                let placed = match placement {
+                    None => true,
+                    Some(Ok(outcome)) => outcome.apply_created(s, tx),
+                    Some(Err(error)) if is_unauthorized(error.as_ref()) => {
+                        handle_unauthorized(s, &dialog.backend);
+                        return true;
                     }
+                    Some(Err(_)) => false,
+                };
+                refresh_after_mutation(s, &dialog.project.id);
+                if let Some(target) = dialog.return_focus {
+                    tx.return_focus(target, tx.focus_visible());
                 }
                 let loc = crate::settings::app_locale(s);
                 with_locale(loc, || {
                     let message = catalogue::format(
                         loc,
                         "instanceShell.worktree.create.success",
-                        &[("slug", display_name)],
+                        &[("slug", &name)],
                     );
-                    notifications::emit(s, Category::Settings, None, message);
+                    if placed {
+                        notifications::emit(s, Category::Settings, None, message);
+                    } else {
+                        notifications::emit_outcome(
+                            s,
+                            Category::Settings,
+                            Some(message),
+                            t("sessionList.worktreeMove.error"),
+                            true,
+                        );
+                    }
                 });
             }
-            Err((err, created_on_disk)) => {
-                let workspace_id = s
-                    .shell
-                    .worktree_dialogs
-                    .create
-                    .as_ref()
-                    .map(|d| d.workspace_id.clone());
+            Err(err) => {
                 if err.unauthorized {
                     if let Some(dialog) = s.shell.worktree_dialogs.create.take() {
                         handle_unauthorized(s, &dialog.backend);
                     }
                 } else {
-                    if created_on_disk && let Some(workspace_id) = workspace_id {
-                        refresh_after_mutation(s, &workspace_id);
-                    }
                     let loc = crate::settings::app_locale(s);
                     let display = with_locale(loc, || {
                         if err.is_nested_folder_unavailable() {
@@ -1193,8 +1268,13 @@ mod tests {
                 let first_line = req.lines().next().unwrap_or("");
                 seen_bg.lock().unwrap().push(req.clone());
                 let (status, body) = handler(first_line);
+                let mime = if first_line.starts_with("GET /api/events") {
+                    "text/event-stream"
+                } else {
+                    "application/json"
+                };
                 let resp = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = stream.write_all(resp.as_bytes());
@@ -1314,29 +1394,45 @@ mod tests {
         );
     }
 
+    fn creation_reply(line: &str, moved: &std::cell::Cell<bool>) -> serde_json::Value {
+        use serde_json::json;
+        let target = "/repo/.codenomad/worktrees/wt-new";
+        let directory = if moved.get() { target } else { "/repo" };
+        let root = json!({"id":"ses-1","title":"Root","location":{"directory":directory},
+            "listWorktreeSlug": if moved.get() { "wt-new" } else { "root" }});
+        if line.starts_with("POST ") && line.contains("/worktrees ") {
+            json!({"slug":"wt-new","directory":target,"branch":"wt-new"})
+        } else if line.starts_with("POST ") && line.contains("/sessions/ses-1/worktree ") {
+            moved.set(true);
+            json!({"worktreeSlug":"wt-new","rootSessionId":"ses-1","sessionIds":["ses-1","ses-child"]})
+        } else if line.contains("/instance/api/location?") {
+            json!({"data":{"directory":"/repo","project":{"id":"proj-1"}}})
+        } else if line.contains("/instance/api/session/ses-1 ") {
+            json!({"data":root})
+        } else if line.contains("/instance/api/session?project=proj-1") {
+            json!({"data":[root,{"id":"ses-child","parentID":"ses-1","location":{"directory":directory}}],"cursor":{}})
+        } else if line.contains("/session/active?") {
+            json!({"data":{}})
+        } else if line.contains("/worktrees") {
+            json!({"gitAvailable":true,"isGitRepo":true,"worktrees":[
+                {"slug":"root","branch":"main","directory":"/repo"},
+                {"slug":"wt-new","branch":"wt-new","directory":target}]})
+        } else {
+            json!({"sessions":[]})
+        }
+    }
+
     #[test]
     fn create_worktree_from_composer_selector_validates_posts_and_closes() {
+        let moved = std::cell::Cell::new(false);
         let (base, seen, _handle) = mock_router(
-            |line| {
-                if line.starts_with("POST ") && line.contains("/worktrees ") {
-                    (
-                        "201 Created",
-                        r#"{"slug":"wt-new","directory":"/repo/.codenomad/worktrees/wt-new","branch":"wt-new"}"#.into(),
-                    )
-                } else if line.starts_with("POST ") && line.contains("/worktree ") {
-                    (
-                        "200 OK",
-                        r#"{"worktreeSlug":"wt-new","rootSessionId":"ses-1","sessionIds":["ses-1"]}"#
-                            .into(),
-                    )
-                } else if line.contains("/worktrees") {
-                    (
-                        "200 OK",
-                        r#"{"gitAvailable":true,"isGitRepo":true,"worktrees":[{"slug":"root","branch":"main","directory":"/repo"},{"slug":"wt-new","branch":"wt-new","directory":"/repo/.codenomad/worktrees/wt-new"}]}"#.into(),
-                    )
+            move |line| {
+                let status = if line.starts_with("POST ") && line.contains("/worktrees ") {
+                    "201 Created"
                 } else {
-                    ("200 OK", r#"{"sessions":[]}"#.into())
-                }
+                    "200 OK"
+                };
+                (status, creation_reply(line, &moved).to_string())
             },
             16,
         );
@@ -1404,6 +1500,27 @@ mod tests {
                 .any(|req| req.starts_with("POST /api/workspaces/")
                     && req.contains("\"slug\":\"wt-new\"")),
             "expected POST worktrees request, got {requests:?}"
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|req| req.starts_with("POST ")
+                    && req.contains("/sessions/ses-1/worktree ")
+                    && req.contains("\"worktreeSlug\":\"wt-new\""))
+                .count(),
+            1
+        );
+        assert_eq!(crate::git::placement(&rt.state), Some("wt-new"));
+        assert!(!crate::git::placement_unconfirmed(&rt.state));
+        assert_eq!(
+            rt.state
+                .transcript_display
+                .messages
+                .backend()
+                .unwrap()
+                .session_directory
+                .as_deref(),
+            Some("/repo/.codenomad/worktrees/wt-new")
         );
     }
 
@@ -1888,6 +2005,566 @@ mod tests {
                 .iter()
                 .any(|req| req.contains("/sessions/") && req.contains("/worktree ")),
             "must not bypass can_place() and move a running session: {requests:?}"
+        );
+    }
+
+    #[test]
+    fn review_window_rebound_family_stays_blocked_through_move_and_reconciliation() {
+        use crate::files::test_http::{Http, Request, wait};
+
+        async fn serve_until(http: &Http, moved: &std::cell::Cell<bool>, route: &str) -> Request {
+            loop {
+                let request = http.accept().await;
+                let line = request.header.lines().next().unwrap();
+                if line.contains(route) {
+                    return request;
+                }
+                let body = creation_reply(line, moved);
+                let status = if line.starts_with("POST ") && line.contains("/worktrees ") {
+                    201
+                } else {
+                    200
+                };
+                let _ = request.try_reply(status, body).await;
+            }
+        }
+
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let moved = std::cell::Cell::new(false);
+            let mut s = ready_state_with_server(&http.backend.base, sample_trees());
+            let mut tx = Tx::default();
+            assert!(open_create(&mut s, None, &mut tx));
+            s.shell.worktree_dialogs.create.as_mut().unwrap().input = TextEdit::new("wt-new");
+            let (done, reply) = bounded(1);
+            let wake = std::mem::replace(
+                &mut s.wake,
+                Arc::new(move || {
+                    let _ = done.try_send(());
+                }),
+            );
+            submit_create(&mut s, &mut tx);
+            s.wake = wake;
+            let post = wait(serve_until(&http, &moved, "/sessions/ses-1/worktree ")).await;
+            let receipt = creation_reply(&post.header, &moved);
+            let (events, incoming) = bounded(1);
+            s.incoming = Some(incoming);
+            events
+                .try_send(crate::transport::Event::Workspace(
+                    WorkspaceEvent::SessionMoved {
+                        workspace_id: "header-windows".into(),
+                        session_id: "ses-1".into(),
+                    },
+                ))
+                .unwrap();
+            assert!(crate::chat::events::poll_chat(&mut s, 1));
+            launcher::poll(&mut s, &mut tx);
+            let rebind = wait(serve_until(&http, &moved, "/instance/api/session/ses-1 ")).await;
+            let bound = creation_reply(&rebind.header, &moved);
+            rebind.reply(200, bound).await;
+            wait(async {
+                while s.screen.launcher().unwrap().pending {
+                    launcher::poll(&mut s, &mut tx);
+                    crate::platform::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await;
+            assert_eq!(crate::git::placement(&s), Some("wt-new"));
+            poll(&mut s, &mut tx);
+            // The new reader and agent are ready before the move POST answers.
+            s.phase = crate::Phase::Ready;
+            s.reader = None;
+            if let Some(agent) = &mut s.agent {
+                agent.fixture_ready();
+            }
+            let (commands, _sent) = bounded(1);
+            s.commands = Some(commands);
+            s.incoming = None;
+            s.draft = TextEdit::new("Follow-up");
+            let blocked_during_post = !crate::composer::can_send(&s);
+            post.reply(200, receipt).await;
+            let inventory = wait(serve_until(
+                &http,
+                &moved,
+                "/instance/api/session?project=proj-1",
+            ))
+            .await;
+            poll(&mut s, &mut tx);
+            let blocked_during_reconciliation = !crate::composer::can_send(&s);
+            let mut child = s.transcript_display.messages.backend().unwrap().clone();
+            child.session = "ses-child".into();
+            workspace::bound(&mut s, &child);
+            crate::git::connected_placed(&mut s, &child, "wt-new");
+            s.draft = TextEdit::new("Follow-up in child");
+            let child_blocked = !crate::composer::can_send(&s);
+            let family = creation_reply(&inventory.header, &moved);
+            inventory.reply(200, family).await;
+            let placement = wait(serve_until(&http, &moved, "/instance/api/session/ses-1 ")).await;
+            let bound = creation_reply(&placement.header, &moved);
+            placement.reply(200, bound).await;
+            let activity = wait(serve_until(&http, &moved, "/session/active?")).await;
+            activity.reply(200, serde_json::json!({"data":{}})).await;
+            wait(reply.recv()).await.unwrap();
+            poll(&mut s, &mut tx);
+            assert!(
+                crate::composer::can_send(&s),
+                "verified move must release the composer"
+            );
+            assert!(
+                blocked_during_post,
+                "rebind admitted a prompt before the move POST answered"
+            );
+            assert!(
+                blocked_during_reconciliation,
+                "rebind admitted a prompt during reconciliation"
+            );
+            assert!(
+                child_blocked,
+                "a child accepted a prompt during reconciliation"
+            );
+        });
+    }
+
+    #[test]
+    fn convergence_placement_child_only_in_post() {
+        check_extended_move("ses-receipt", false, false);
+    }
+
+    #[test]
+    fn convergence_placement_child_only_in_reconciliation() {
+        check_extended_move("ses-late", false, false);
+    }
+
+    #[test]
+    fn convergence_placement_shared_by_attested_profiles() {
+        check_extended_move("ses-child", true, false);
+    }
+
+    #[test]
+    fn final_window_revoked_before_placement_hold_recovers_only_on_original_server() {
+        check_extended_move("ses-child", true, true);
+    }
+
+    #[test]
+    fn final_window_ordinary_move_keeps_origin_across_revocation_and_owner_switch() {
+        ordinary_move_across_outage(false);
+    }
+
+    #[test]
+    fn final_window_ordinary_move_after_stream_drop_cannot_escape_its_hold() {
+        ordinary_move_across_outage(true);
+    }
+
+    fn ordinary_move_across_outage(drop_first: bool) {
+        let (sent, posted) = std::sync::mpsc::channel();
+        let moved = std::cell::Cell::new(false);
+        let deny = Arc::new(AtomicBool::new(false));
+        let revoked = deny.clone();
+        let (base, _, _guard) = mock_router(
+            move |line| {
+                if line.contains("/api/meta") {
+                    if revoked.load(Ordering::SeqCst) {
+                        return ("401 Unauthorized", "{}".into());
+                    }
+                    return (
+                        "200 OK",
+                        r#"{"serverId":"server-a","apiContract":1}"#.into(),
+                    );
+                }
+                if line.contains("/sessions/ses-1/worktree ") {
+                    sent.send(()).unwrap();
+                    return ("200 OK", "{".into());
+                }
+                if line.contains("/api/events") {
+                    return ("200 OK", ": connected\n\n".into());
+                }
+                ("200 OK", creation_reply(line, &moved).to_string())
+            },
+            12,
+        );
+        let mut trees = sample_trees();
+        trees[1].slug = "wt-new".into();
+        let mut s = ready_state_with_server(&base, trees);
+        let (original, _, _) = active_scope(&s).unwrap();
+        platform::block_on(original.attest_server()).unwrap();
+        if drop_first {
+            platform::block_on(async {
+                let (out, events) = bounded(8);
+                codenomad_client::stream::start(original.clone(), 1, out, Default::default());
+                crate::files::test_http::wait(async {
+                    while !matches!(
+                        events.recv().await.unwrap(),
+                        codenomad_client::recovery::Input::Closed(1)
+                    ) {}
+                })
+                .await;
+            });
+            assert!(original.client.has_unattested_stream_drop());
+            assert!(original.client.attestation_revoked());
+            assert_eq!(original.client.server_identity(), Some("server-a"));
+        }
+        launcher::place(&mut s, "wt-new".into());
+        if drop_first && !s.screen.launcher().unwrap().pending {
+            assert!(posted.try_recv().is_err());
+            return;
+        }
+        posted.recv_timeout(Duration::from_secs(5)).unwrap();
+        deny.store(true, Ordering::SeqCst);
+        assert!(platform::block_on(original.attest_server()).is_err());
+        assert!(original.client.attestation_revoked());
+        let mut other = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        other.workspace = original.workspace.clone();
+        other.session = original.session.clone();
+        crate::git::connected(&mut s, &other);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut tx = Tx::default();
+        while s.screen.launcher().unwrap().pending {
+            assert!(Instant::now() < deadline);
+            launcher::poll(&mut s, &mut tx);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!crate::git::placement_unconfirmed(&s));
+        crate::git::connected(&mut s, &original);
+        let protected_before_reattestation = crate::git::placement_unconfirmed(&s);
+        deny.store(false, Ordering::SeqCst);
+        platform::block_on(original.attest_server()).unwrap();
+        crate::git::connected(&mut s, &original);
+        let hold =
+            crate::git::placement_hold(&s).expect("reattestation lost the ordinary move hold");
+        assert!(!hold.answered && hold.members.contains("ses-child"));
+        assert!(
+            protected_before_reattestation,
+            "ordinary move unprotected during outage"
+        );
+    }
+
+    fn check_extended_move(child: &str, alias: bool, revoke_before_hold: bool) {
+        use serde_json::json;
+        let (entered, waiting) = std::sync::mpsc::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        let revoke = Arc::new(AtomicBool::new(false));
+        let revoked = revoke.clone();
+        let moved = std::cell::Cell::new(false);
+        let at_receipt = child == "ses-receipt";
+        let (base, _, _guard) = mock_router(
+            move |line| {
+                let mut body = creation_reply(line, &moved);
+                let inventory =
+                    line.contains("/instance/api/session?project=proj-1") && moved.get();
+                let activity = line.contains("/session/active?") && moved.get();
+                if line.contains("/api/meta") {
+                    if revoked.load(Ordering::SeqCst) {
+                        return ("401 Unauthorized", "{}".into());
+                    }
+                    body = json!({"serverId":"server-a","apiContract":1,"capabilities":[]});
+                } else if line.contains("/sessions/ses-1/worktree ") {
+                    body["sessionIds"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!("ses-receipt"));
+                } else if inventory {
+                    body["data"].as_array_mut().unwrap().push(json!({
+                        "id":"ses-late","parentID":"ses-1",
+                        "location":{"directory":"/repo/.codenomad/worktrees/wt-new"}
+                    }));
+                }
+                if (at_receipt && inventory) || (!at_receipt && activity) {
+                    entered.send(()).unwrap();
+                    let _ = resume.recv_timeout(Duration::from_secs(5));
+                }
+                if activity {
+                    return ("503 Unavailable", "{}".into());
+                }
+                let status = if line.starts_with("POST ") && line.contains("/worktrees ") {
+                    "201 Created"
+                } else {
+                    "200 OK"
+                };
+                (status, body.to_string())
+            },
+            16,
+        );
+        let mut s = ready_state_with_server(&base, sample_trees());
+        let (mut original, _, _) = active_scope(&s).unwrap();
+        original.session = child.into();
+        let profile = |id: &'static str| {
+            let attested = std::cell::Cell::new(false);
+            let (base, _, guard) = mock_router(
+                move |line| {
+                    if line.contains("/api/meta") && attested.replace(true) {
+                        attested.set(false);
+                        return ("401 Unauthorized", "{}".into());
+                    }
+                    (
+                        "200 OK",
+                        json!({"serverId":id,"apiContract":1,"capabilities":[]}).to_string(),
+                    )
+                },
+                1,
+            );
+            let mut backend = Backend::unauthenticated(&base).unwrap();
+            backend.workspace = "another-occurrence".into();
+            backend.session = child.into();
+            assert_eq!(platform::block_on(backend.attest_server()).unwrap(), id);
+            (backend, guard)
+        };
+        let profiles = alias.then(|| {
+            assert_eq!(
+                platform::block_on(original.attest_server()).unwrap(),
+                "server-a"
+            );
+            (profile("server-a"), profile("server-b"))
+        });
+        let mut tx = Tx::default();
+        assert!(open_create(&mut s, None, &mut tx));
+        s.shell.worktree_dialogs.create.as_mut().unwrap().input = TextEdit::new("wt-new");
+        let (done, reply) = std::sync::mpsc::channel();
+        let wake = std::mem::replace(
+            &mut s.wake,
+            Arc::new(move || {
+                let _ = done.send(());
+            }),
+        );
+        submit_create(&mut s, &mut tx);
+        s.wake = wake;
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        s.renew_scope();
+        poll(&mut s, &mut tx);
+        let blocked = |s: &mut State| {
+            if let Some(((same, _), (other, _))) = &profiles {
+                crate::git::connected(s, other);
+                assert!(
+                    !crate::git::placement_unconfirmed(s),
+                    "unrelated server blocked"
+                );
+                crate::git::connected(s, same);
+            } else {
+                crate::git::connected(s, &original);
+            }
+            crate::git::placement_unconfirmed(s)
+        };
+        let during = blocked(&mut s);
+        release.send(()).unwrap();
+        reply.recv_timeout(Duration::from_secs(5)).unwrap();
+        if revoke_before_hold {
+            revoke.store(true, Ordering::SeqCst);
+            assert!(platform::block_on(original.attest_server()).is_err());
+            assert!(original.client.attestation_revoked());
+            crate::git::connected(&mut s, &original);
+        }
+        let in_flight = crate::git::placement_unconfirmed(&s);
+        poll(&mut s, &mut tx);
+        if revoke_before_hold {
+            let deposited = crate::git::placement_unconfirmed(&s);
+            revoke.store(false, Ordering::SeqCst);
+            assert_eq!(
+                platform::block_on(original.attest_server()).unwrap(),
+                "server-a"
+            );
+            let (_, (other, _)) = profiles.as_ref().unwrap();
+            crate::git::connected(&mut s, other);
+            assert!(!crate::git::placement_unconfirmed(&s));
+            crate::git::connected(&mut s, &original);
+            assert!(
+                crate::git::placement_hold(&s).is_some_and(|hold| {
+                    hold.answered && hold.members.contains("ses-1") && hold.members.contains(child)
+                }),
+                "reattestation lost the original family hold"
+            );
+            assert_eq!(
+                (in_flight, deposited),
+                (true, true),
+                "original connection during outage: in flight, then deposited"
+            );
+        }
+        let after = blocked(&mut s);
+        assert_eq!(
+            (during, after),
+            (true, true),
+            "{child}: in flight, then failed activity read"
+        );
+        let hold = crate::git::placement_hold(&s).unwrap();
+        assert!(hold.answered);
+        if let Some(((same, _), (other, _))) = &profiles {
+            assert!(platform::block_on(same.attest_server()).is_err());
+            assert!(same.client.attestation_revoked());
+            assert!(crate::git::placement_hold(&s).is_none());
+            crate::git::release_placement(&mut s, &same.base, &hold);
+            assert_eq!(
+                platform::block_on(same.attest_server()).unwrap(),
+                "server-a"
+            );
+            assert!(crate::git::placement_hold(&s).is_some());
+            let mut independent = original.clone();
+            independent.session = "ses-independent".into();
+            s.git.hold_placement_for(
+                launcher::placement::server(&independent),
+                crate::git::PlacementHold {
+                    members: HashSet::from([independent.session.clone()]),
+                    answered: true,
+                },
+            );
+            s.git
+                .hold_placement_for(launcher::placement::server(other), hold.clone());
+            crate::git::release_placement(&mut s, &same.base, &hold);
+            for backend in [same, &original] {
+                crate::git::connected(&mut s, backend);
+                assert!(!crate::git::placement_unconfirmed(&s));
+            }
+            for backend in [other, &independent] {
+                crate::git::connected(&mut s, backend);
+                assert!(crate::git::placement_unconfirmed(&s));
+            }
+        }
+    }
+
+    #[test]
+    fn projects_create_uncertain_move_holds_session() {
+        check_uncertain_move(false);
+    }
+
+    #[test]
+    fn projects_session_moved_before_reply_keeps_original_family_hold() {
+        check_uncertain_move(true);
+    }
+
+    fn check_uncertain_move(rebind: bool) {
+        let (entered, moving) = std::sync::mpsc::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        let moved = std::cell::Cell::new(false);
+        let (base, seen, _guard) = mock_router(
+            move |line| {
+                if line.starts_with("POST ") && line.contains("/worktrees ") {
+                    (
+                        "201 Created",
+                        r#"{"slug":"wt-new","directory":"/repo/wt-new"}"#.into(),
+                    )
+                } else if line.starts_with("POST ") && line.contains("/worktree ") {
+                    if rebind {
+                        moved.set(true);
+                        entered.send(()).unwrap();
+                        let _ = resume.recv_timeout(Duration::from_secs(5));
+                    }
+                    // The move reached the server, but its acknowledgement was truncated.
+                    ("200 OK", "{".into())
+                } else if line.contains("/instance/api/location?") {
+                    (
+                        "200 OK",
+                        r#"{"data":{"directory":"/repo","project":{"id":"proj-1"}}}"#.into(),
+                    )
+                } else if line.contains("/instance/api/session/ses-1 ") && moved.get() {
+                    ("200 OK", r#"{"data":{"id":"ses-1","title":"Moved","location":{"directory":"/repo/wt-new"},"listWorktreeSlug":"wt-new"}}"#.into())
+                } else if line.contains("/instance/api/session/ses-1 ") {
+                    ("200 OK", r#"{"data":{"id":"ses-1","title":"Root","location":{"directory":"/repo"},"listWorktreeSlug":"root"}}"#.into())
+                } else if line.contains("/instance/api/session?project=proj-1") {
+                    ("200 OK", r#"{"data":[{"id":"ses-1","location":{"directory":"/repo"}},{"id":"ses-unrelated","location":{"directory":"/repo"}}],"cursor":{"next":"next-page"}}"#.into())
+                } else if line.contains("/instance/api/session?cursor=next-page") {
+                    ("200 OK", r#"{"data":[{"id":"ses-unseen","parentID":"ses-1","location":{"directory":"/repo"}}],"cursor":{}}"#.into())
+                } else if line.contains("/worktrees") {
+                    ("200 OK", r#"{"gitAvailable":true,"isGitRepo":true,"worktrees":[{"slug":"root","directory":"/repo"},{"slug":"wt-new","directory":"/repo/wt-new"}]}"#.into())
+                } else {
+                    ("200 OK", "{}".into())
+                }
+            },
+            16,
+        );
+        let mut s = ready_state_with_server(&base, sample_trees());
+        let mut tx = Tx::default();
+        assert!(crate::git::can_place(&s));
+        assert!(open_create(&mut s, None, &mut tx));
+        s.shell.worktree_dialogs.create.as_mut().unwrap().input = TextEdit::new("wt-new");
+        let (done, reply) = std::sync::mpsc::channel();
+        let wake = std::mem::replace(
+            &mut s.wake,
+            Arc::new(move || {
+                let _ = done.send(());
+            }),
+        );
+        submit_create(&mut s, &mut tx);
+        s.wake = wake;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        if rebind {
+            moving.recv_timeout(Duration::from_secs(5)).unwrap();
+            let original = s.screen.launcher().unwrap().connection.clone().unwrap();
+            let scope = s.input_scope.clone();
+            let (events, incoming) = bounded(1);
+            s.incoming = Some(incoming);
+            events
+                .try_send(crate::transport::Event::Workspace(
+                    WorkspaceEvent::SessionMoved {
+                        workspace_id: original.workspace.clone(),
+                        session_id: original.session.clone(),
+                    },
+                ))
+                .unwrap();
+            assert!(crate::chat::events::poll_chat(&mut s, 1));
+            assert_eq!(
+                s.screen.launcher().unwrap().rebind_after_send.as_deref(),
+                Some("ses-1")
+            );
+            launcher::poll(&mut s, &mut tx);
+            assert!(s.screen.launcher().unwrap().pending);
+            release.send(()).unwrap();
+            while s.screen.launcher().unwrap().pending {
+                assert!(Instant::now() < deadline, "rebind did not settle");
+                launcher::poll(&mut s, &mut tx);
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!s.current_scope(&scope));
+            assert_eq!(crate::git::placement(&s), Some("wt-new"));
+            // The launcher has rebound before the dialog consumes the move receipt.
+            reply.recv_timeout(Duration::from_secs(5)).unwrap();
+            let mut other = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+            other.workspace = original.workspace.clone();
+            other.session = original.session.clone();
+            s.screen.launcher_mut().unwrap().connection = Some(other.clone());
+            crate::git::connected(&mut s, &other);
+            poll(&mut s, &mut tx);
+            assert!(
+                !crate::git::placement_unconfirmed(&s),
+                "hold leaked to another backend"
+            );
+            s.screen.launcher_mut().unwrap().connection = Some(original.clone());
+            crate::git::connected_placed(&mut s, &original, "wt-new");
+        }
+        while s
+            .shell
+            .worktree_dialogs
+            .create
+            .as_ref()
+            .is_some_and(|d| d.submitting)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "worktree creation did not settle"
+            );
+            poll(&mut s, &mut tx);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            seen.lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.starts_with("POST ") && r.contains("/sessions/ses-1/worktree "))
+        );
+        assert!(crate::git::placement_unconfirmed(&s));
+        let hold = crate::git::placement_hold(&s).unwrap();
+        assert!(!hold.answered);
+        assert_eq!(
+            hold.members,
+            std::collections::HashSet::from(["ses-1".to_owned(), "ses-unseen".to_owned()])
+        );
+        let requests = seen.lock().unwrap();
+        let mut moves = requests.iter().enumerate().filter(|(_, req)| {
+            req.starts_with("POST ") && req.contains("/sessions/ses-1/worktree ")
+        });
+        let (first_move, _) = moves.next().unwrap();
+        assert!(moves.next().is_none(), "must not replay an uncertain move");
+        assert!(
+            requests[..first_move]
+                .iter()
+                .any(|req| req.contains("/instance/api/session?cursor=next-page")),
+            "the family inventory must complete before placement"
         );
     }
 

@@ -225,9 +225,7 @@ fn accounts_controls<S: 'static>(
         let cred_submit = id.clone();
         let prov_cancel = provider.id.clone();
         let cred_cancel = id.clone();
-        let trimmed = draft.text.text.trim();
-        let can_save =
-            !busy && draft.dirty && !trimmed.is_empty() && trimmed.chars().take(257).count() <= 256;
+        let can_save = !busy && draft.new_label().is_some();
         let input = layout::literal_field(&draft.text)
             .label(t("settings.accounts.label"))
             .autofill(RENAME_AUTOFILL)

@@ -101,6 +101,17 @@ fn sample_request(cleanup: bool) -> CloneWorkspaceRequest {
 }
 
 #[test]
+fn projects_clone_suggests_child_of_posix_parent_ending_in_backslash() {
+    assert_eq!(
+        crate::workspaces_clone::suggest_clone_destination(
+            Some(r"/srv/work\"),
+            "https://example.org/demo.git"
+        ),
+        r"/srv/work\/demo"
+    );
+}
+
+#[test]
 fn clone_sends_strict_post_body_without_query_and_parses_201() {
     let (backend, seen, handle) = spawn_server(vec![
         MockReply {

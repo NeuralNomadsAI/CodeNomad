@@ -521,8 +521,26 @@ fn flush_after_disconnect_revalidates_or_fails_promptly_and_hidden_tab_disconnec
         }
         prefs3.set_transcript(None, "minimal");
         prefs3.poll();
-        let p1 = request(&listener3).await;
+        // Opening the conversation stream invalidated Config before the UI consumed its notices.
+        // The preset must back up the latest custom rows before replacing them.
+        let initial = request(&listener3).await;
+        assert_eq!(
+            initial.first,
+            "GET /api/storage/config/ui?authoritative=1 HTTP/1.1"
+        );
+        initial
+            .reply(
+                200,
+                json!({"settings":{"locale":"en","diagnosticsExpansion":"hidden"}}),
+            )
+            .await;
+        let p1 = poll_next_request(&mut prefs3, &listener3).await;
         assert_eq!(p1.first, "PATCH /api/storage/config/ui HTTP/1.1");
+        assert_eq!(p1.body["settings"]["diagnosticsExpansion"], "collapsed");
+        assert_eq!(
+            p1.body["settings"]["transcriptCustomPreset"]["diagnosticsExpansion"],
+            "hidden"
+        );
         prefs3.set_transcript(Some(Row::Groups), "hidden");
         (sse, p1)
     });

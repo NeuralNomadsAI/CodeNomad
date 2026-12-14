@@ -259,9 +259,10 @@ pub enum InboxDelta {
 
 const DEADLINE: Duration = Duration::from_secs(15);
 pub const MAX_ITEMS: usize = 256;
-const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// Accommodates a legal 20 MiB base64 attachment bundle (~26.7 MiB) plus JSON envelope overhead.
 const MAX_INBOX_BYTES: usize = 64 * 1024 * 1024;
+// Live enqueues can accumulate up to MAX_ITEMS before the authoritative read.
+const MAX_INLINE_TEXT_BYTES: usize = MAX_INBOX_BYTES / MAX_ITEMS;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct QueuedPrompt {
@@ -358,7 +359,12 @@ fn payload_is_plain_text(payload: &Value, display_text: &str) -> bool {
     true
 }
 
-fn decode_user_item(id: &str, item: &Value, created: Option<u64>) -> Result<Option<QueuedPrompt>> {
+fn decode_user_item(
+    id: &str,
+    item: &Value,
+    created: Option<u64>,
+    text_limit: usize,
+) -> Result<Option<QueuedPrompt>> {
     if item["type"] != "user" {
         return Ok(None);
     }
@@ -374,10 +380,12 @@ fn decode_user_item(id: &str, item: &Value, created: Option<u64>) -> Result<Opti
         .or_else(|| payload["text"].as_str())
         .or_else(|| (!parts.is_empty()).then_some(""))
         .ok_or("invalid inbox prompt text")?;
-    if text.len() > MAX_TEXT_BYTES {
+    if text.len() > text_limit {
         return Err("inbox prompt text exceeds limit".into());
     }
-    let editable = parts.is_empty() && payload_is_plain_text(payload, text);
+    let editable = text.len() <= MAX_INLINE_TEXT_BYTES
+        && parts.is_empty()
+        && payload_is_plain_text(payload, text);
     let created = created.or_else(|| item["time"]["created"].as_u64());
     Ok(Some(QueuedPrompt {
         id: id.into(),
@@ -398,6 +406,7 @@ pub fn decode_list(value: &Value) -> Result<Vec<QueuedPrompt>> {
         .ok_or("invalid session inbox list")?;
     let mut seen = HashSet::with_capacity(rows.len());
     let mut items = Vec::new();
+    let mut remaining = MAX_INBOX_BYTES;
     for row in rows {
         let id = row["id"]
             .as_str()
@@ -406,7 +415,9 @@ pub fn decode_list(value: &Value) -> Result<Vec<QueuedPrompt>> {
         if !seen.insert(id) {
             return Err("duplicate inbox item id".into());
         }
-        if let Some(prompt) = decode_user_item(id, row, None)? {
+        let limit = remaining.min(crate::prompt::MAX_BODY_BYTES);
+        if let Some(prompt) = decode_user_item(id, row, None, limit)? {
+            remaining -= prompt.text.len();
             items.push(prompt);
         }
     }
@@ -420,7 +431,7 @@ pub(crate) fn decode_enqueued(native: &Value) -> Option<QueuedPrompt> {
         .as_str()
         .or_else(|| item["id"].as_str())
         .filter(|id| valid_id(id))?;
-    decode_user_item(id, item, native["created"].as_u64())
+    decode_user_item(id, item, native["created"].as_u64(), MAX_INLINE_TEXT_BYTES)
         .ok()
         .flatten()
 }
@@ -487,8 +498,7 @@ impl Backend {
         if response.status() == reqwest::StatusCode::NOT_IMPLEMENTED {
             return Err(InboxUnavailable.into());
         }
-        response.error_for_status()?;
-        Ok(())
+        crate::agent_api::confirm_control(response)
     }
 
     pub async fn cancel_queued_prompt(&self, inbox_id: &str) -> Result<()> {
@@ -504,7 +514,6 @@ impl Backend {
         if response.status() == reqwest::StatusCode::NOT_IMPLEMENTED {
             return Err(InboxUnavailable.into());
         }
-        response.error_for_status()?;
-        Ok(())
+        crate::agent_api::confirm_control(response)
     }
 }

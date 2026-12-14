@@ -117,6 +117,7 @@ pub(super) enum PaletteOp {
         id: &'static str,
         dark: bool,
         colors: ColorSchemeColors,
+        edited_fields: Option<Vec<ColorField>>,
     },
     ResetOverride {
         id: &'static str,
@@ -168,6 +169,20 @@ fn is_valid_mode(value: &Value) -> bool {
     matches!(value.as_str(), Some("light" | "dark" | "system"))
 }
 
+pub(super) fn merge_edited_colors(
+    live: &ColorSchemeColors,
+    draft: &ColorSchemeColors,
+    fields: &[ColorField],
+) -> ColorSchemeColors {
+    let mut merged = live.clone();
+    for &field in fields {
+        if let Some(updated) = merged.with(field, draft.get(field)) {
+            merged = updated;
+        }
+    }
+    merged
+}
+
 impl PaletteMutation {
     pub(super) fn target_dark(&self) -> Option<bool> {
         self.op.target_dark()
@@ -177,6 +192,10 @@ impl PaletteMutation {
         match &self.op {
             PaletteOp::SelectPreset { .. }
             | PaletteOp::SelectCustom { .. }
+            | PaletteOp::SaveOverride {
+                edited_fields: Some(_),
+                ..
+            }
             | PaletteOp::SavePreset { .. } => true,
             PaletteOp::SelectBuiltIn { dark, .. } => {
                 needs_slot_migration(snapshot, &self.legacy_config, *dark, None)
@@ -318,6 +337,7 @@ impl PaletteMutation {
                 | PaletteOp::DeletePreset { .. }
         ) && snapshot["customColorScheme"].is_null()
             && self.legacy_config["customColorScheme"].is_null()
+            && patch["customColorScheme"].is_null()
             && snapshot["activeColorSchemePresetId"].is_null()
             && let Some(LegacyScheme {
                 id: "custom",
@@ -370,9 +390,25 @@ impl PaletteMutation {
                     "presetId": preset_id,
                 });
             }
-            PaletteOp::SaveOverride { id, dark, colors } => {
+            PaletteOp::SaveOverride {
+                id,
+                dark,
+                colors,
+                edited_fields,
+            } => {
                 let mode = mode_str(*dark);
-                let colors_json = colors.to_json();
+                let colors_json = if let Some(fields) = edited_fields {
+                    let live = ColorSchemeColors::from_json(&snapshot["colorSchemeOverrides"][*id])
+                        .or_else(|| {
+                            let active =
+                                resolve_slot(snapshot, &self.legacy_config, legacy.as_ref(), *dark);
+                            active.colors.filter(|_| active.builtin_id == Some(*id))
+                        })
+                        .or_else(|| built_in().iter().find(|p| p.id == *id).map(|p| p.colors()));
+                    merge_edited_colors(live.as_ref().unwrap_or(colors), colors, fields).to_json()
+                } else {
+                    colors.to_json()
+                };
                 let scheme = json!({
                     "id": id,
                     "appearance": mode,
@@ -432,16 +468,11 @@ impl PaletteMutation {
                 };
                 if let Some((live, fields)) = delta_fields {
                     let mut delta = serde_json::Map::new();
-                    let mut merged = live.colors.clone();
                     for &field in fields {
-                        let hex = colors.get(field);
-                        delta.insert(field.key().to_owned(), json!(hex));
-                        if let Some(updated) = merged.with(field, hex) {
-                            merged = updated;
-                        }
+                        delta.insert(field.key().to_owned(), json!(colors.get(field)));
                     }
                     let delta_colors = Value::Object(delta);
-                    let full_colors = merged.to_json();
+                    let full_colors = merge_edited_colors(&live.colors, colors, fields).to_json();
                     let top_matches_live = snapshot["activeColorSchemePresetId"].as_str()
                         == Some(preset_id.as_str())
                         && snapshot["colorScheme"]["id"].as_str() == Some("custom")
@@ -475,13 +506,7 @@ impl PaletteMutation {
                 } else {
                     let merged_colors = match (live_preset.as_ref(), edited_fields.as_deref()) {
                         (Some(live), Some(fields)) if !fields.is_empty() => {
-                            let mut merged = live.colors.clone();
-                            for &field in fields {
-                                if let Some(updated) = merged.with(field, colors.get(field)) {
-                                    merged = updated;
-                                }
-                            }
-                            merged
+                            merge_edited_colors(&live.colors, colors, fields)
                         }
                         _ => colors.clone(),
                     };
@@ -559,15 +584,26 @@ impl PaletteMutation {
                     && slot["scheme"]["appearance"] == mode
                     && ColorSchemeColors::from_json(&slot["scheme"]["colors"]) == preset_colors
             }
-            PaletteOp::SaveOverride { id, dark, colors } => {
+            PaletteOp::SaveOverride {
+                id,
+                dark,
+                colors,
+                edited_fields,
+            } => {
                 let mode = mode_str(*dark);
                 let slot = &appearance[mode];
-                ColorSchemeColors::from_json(&snapshot["colorSchemeOverrides"][*id]).as_ref()
-                    == Some(colors)
+                let Some(saved) =
+                    ColorSchemeColors::from_json(&snapshot["colorSchemeOverrides"][*id])
+                else {
+                    return false;
+                };
+                let fields = edited_fields.as_deref().unwrap_or(&ColorField::ALL);
+                fields
+                    .iter()
+                    .all(|&field| saved.get(field) == colors.get(field))
                     && slot["scheme"]["id"] == *id
                     && slot["scheme"]["appearance"] == mode
-                    && ColorSchemeColors::from_json(&slot["scheme"]["colors"]).as_ref()
-                        == Some(colors)
+                    && ColorSchemeColors::from_json(&slot["scheme"]["colors"]) == Some(saved)
                     && slot["presetId"].is_null()
                     && snapshot["activeColorSchemePresetId"].is_null()
             }

@@ -647,6 +647,398 @@ fn remote_control_tunnel_start_previews_stop_and_devices_flow() {
 }
 
 #[test]
+fn audit_prefs_remote_status_receipts_accept_configured_https_aliases() {
+    platform::block_on(async {
+        const ID: &str = "11111111-2222-4333-8444-555555555555";
+        let mut failures = Vec::new();
+        for count in [1, 300, 600] {
+            let origins: Vec<_> = (0..count)
+                .map(|n| format!("https://alias-{n:03}.studio.example"))
+                .collect();
+            let server = MockServer::start(move |method, path, _| {
+                let mut status = json!({
+                    "manageable":true, "enabled":false, "state":"stopped",
+                    "directOrigins":origins, "previews":method == "PUT"
+                });
+                let body = if path == "/api/remote-control/start" {
+                    status["enabled"] = json!(true);
+                    status["state"] = json!("connected");
+                    status["remoteUrl"] = json!("https://tunnel.test");
+                    status["tunnelPairingId"] = json!(ID);
+                    json!({"status":status, "pairing":{
+                        "id":ID, "expiresAt":future_expiry(),
+                        "url":format!("https://tunnel.test/remote-pair#{}", "x".repeat(32))
+                    }})
+                } else {
+                    status
+                };
+                (200, "application/json", body.to_string())
+            })
+            .await;
+            let backend = Backend::unauthenticated(&server.base).unwrap();
+            for (route, result) in [
+                ("status", remote::status(&backend).await),
+                ("stop", remote::stop(&backend).await),
+                ("cancel_start", remote::cancel_start(&backend, ID).await),
+                ("set_previews", remote::set_previews(&backend, true).await),
+                ("start", remote::start(&backend, ID).await.map(|r| r.status)),
+            ] {
+                match result {
+                    Ok(status) => assert_eq!(status.direct_origins.len(), count),
+                    Err(error) => failures.push((count, route, error)),
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    });
+}
+
+#[test]
+fn audit_prefs_connected_tunnel_detects_autonomous_stop_while_open() {
+    platform::block_on(async {
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let failed = stopped.clone();
+        let server = MockServer::start(move |_, path, _| {
+            let body = match path {
+                "/api/remote-control/status"
+                    if failed.load(std::sync::atomic::Ordering::Acquire) =>
+                {
+                    json!({"manageable":true, "enabled":false, "startsOnLaunch":true,
+                        "state":"error", "error":"Tunnel disconnected"})
+                }
+                "/api/remote-control/status" => json!({
+                    "manageable":true, "enabled":true, "startsOnLaunch":true,
+                    "state":"connected", "remoteUrl":"https://tunnel.test"
+                }),
+                "/api/remote-control/devices" => json!({"devices":[]}),
+                _ => json!({}),
+            };
+            (200, "application/json", body.to_string())
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "ready", |s| s.remote.snapshot_verified).await;
+        assert!(rt.find("remote-control-new-link").is_some());
+        stopped.store(true, std::sync::atomic::Ordering::Release);
+        // Advance only a recheck the panel actually scheduled.
+        if let Some((_, timer)) = &mut rt.state.remote.recheck {
+            let (tx, ready) = bounded(1);
+            tx.try_send(()).unwrap();
+            *timer = ready;
+        }
+        pump(&mut rt, "idle", |s| s.remote.flight.is_none()).await;
+        assert!(
+            rt.find("remote-control-start").is_some(),
+            "requests: {:?}",
+            server.log.lock().unwrap()
+        );
+        assert!(rt.a11y_json().contains("Tunnel disconnected"));
+    });
+}
+
+#[test]
+fn audit_prefs_direct_link_consumed_after_tunnel_stop() {
+    platform::block_on(check_direct_link_after_stop(false, None));
+}
+
+#[test]
+fn audit_prefs_direct_link_replaced_on_the_same_origin() {
+    platform::block_on(check_direct_link_after_stop(
+        false,
+        Some("11111111-2222-4333-8444-555555555556"),
+    ));
+}
+
+#[test]
+fn audit_prefs_legacy_direct_link_survives_tunnel_stop_and_refresh() {
+    platform::block_on(check_direct_link_after_stop(true, None));
+}
+
+async fn check_direct_link_after_stop(legacy: bool, next: Option<&'static str>) {
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+    let slot = Arc::new(Mutex::new((true, None)));
+    let state = slot.clone();
+    let server = MockServer::start(move |method, path, _| {
+        let mut state = state.lock().unwrap();
+        let body = match (method, path) {
+            ("GET", "/api/meta") => json!({"apiContract":1,"serverId":"home"}),
+            ("GET", "/api/remote-control/devices") => json!({"devices":[]}),
+            ("POST", "/api/remote-control/pairings") => {
+                state.1 = Some(ID);
+                let mut receipt = json!({
+                    "url":format!("https://lan.test/remote-pair#{}", "a".repeat(32)),
+                    "expiresAt":future_expiry()
+                });
+                if !legacy {
+                    receipt["id"] = json!(ID);
+                }
+                receipt
+            }
+            ("GET", "/api/remote-control/status") | ("DELETE", "/api/remote-control") => {
+                if method == "DELETE" {
+                    state.0 = false;
+                }
+                let mut status = json!({
+                    "manageable":true, "enabled":state.0, "directOrigins":["https://lan.test"],
+                    "state":if state.0 { "connected" } else { "stopped" }
+                });
+                if state.0 {
+                    status["remoteUrl"] = json!("https://tunnel.test");
+                }
+                if !legacy {
+                    status["serverId"] = json!("home");
+                    status["directPairingId"] = json!(state.1);
+                }
+                status
+            }
+            _ => json!({}),
+        };
+        (200, "application/json", body.to_string())
+    })
+    .await;
+    let mut rt = new_runtime(&server.base);
+    let backend = rt.state.shared.borrow().backend.clone().unwrap();
+    backend.attest_server().await.unwrap();
+    pump(&mut rt, "ready", |s| s.remote.snapshot_verified).await;
+    click(&mut rt, "remote-direct-new-link");
+    pump(&mut rt, "direct link", |s| s.remote.pairing.is_some()).await;
+    click(&mut rt, "remote-control-stop");
+    pump(&mut rt, "stopped", |s| s.remote.flight.is_none()).await;
+    assert!(rt.find("remote-control-start").is_some());
+    assert!(rt.find("remote-control-qr").is_some());
+    slot.lock().unwrap().1 = next;
+    click(&mut rt, "remote-control-refresh");
+    assert!(rt.state.remote.flight.is_some());
+    pump(&mut rt, "refreshed", |s| s.remote.flight.is_none()).await;
+    assert!(rt.state.remote.snapshot_verified);
+    assert_eq!(rt.find("remote-control-qr").is_some(), legacy);
+    assert_eq!(rt.a11y_json().contains("/remote-pair#"), legacy);
+}
+
+#[test]
+fn audit_prefs_refresh_removes_direct_link_replaced_by_a_tunnel_link() {
+    platform::block_on(check_replaced_pairing(true));
+}
+
+#[test]
+fn audit_prefs_preview_receipt_removes_replaced_tunnel_link() {
+    platform::block_on(check_replaced_pairing(false));
+}
+
+async fn check_replaced_pairing(direct: bool) {
+    const OLD: &str = "11111111-2222-4333-8444-555555555555";
+    const NEW: &str = "11111111-2222-4333-8444-555555555556";
+    let replaced = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let other_window = replaced.clone();
+    let server = MockServer::start(move |method, path, _| {
+        let body = match (method, path) {
+            ("GET", "/api/remote-control/status") | ("PUT", "/api/remote-control/previews") => {
+                let id = replaced
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    .then_some(NEW);
+                json!({
+                    "manageable":true, "enabled":true, "state":"connected",
+                    "remoteUrl":"https://tunnel.test", "directOrigins":["https://lan.test"],
+                    "previews":method == "PUT", "tunnelPairingId":id
+                })
+            }
+            ("POST", "/api/remote-control/pairings") => {
+                let host = if direct { "lan.test" } else { "tunnel.test" };
+                json!({
+                    "url":format!("https://{host}/remote-pair#{}", "a".repeat(32)),
+                    "expiresAt":future_expiry(), "id":(!direct).then_some(OLD)
+                })
+            }
+            ("GET", "/api/remote-control/devices") => json!({"devices":[]}),
+            _ => json!({}),
+        };
+        (200, "application/json", body.to_string())
+    })
+    .await;
+    let mut rt = new_runtime(&server.base);
+    pump(&mut rt, "ready", |s| s.remote.snapshot_verified).await;
+    let create = if direct {
+        "remote-direct-new-link"
+    } else {
+        "remote-control-new-link"
+    };
+    click(&mut rt, create);
+    pump(&mut rt, "link issued", |s| s.remote.pairing.is_some()).await;
+    assert!(rt.find("remote-control-qr").is_some());
+    other_window.store(true, std::sync::atomic::Ordering::Release);
+    let update = if direct {
+        "remote-control-refresh"
+    } else {
+        "remote-control-previews-switch"
+    };
+    click(&mut rt, update);
+    pump(&mut rt, "replacement observed", |s| {
+        s.remote
+            .snapshot
+            .as_ref()
+            .is_some_and(|(status, _)| status.tunnel_pairing_id.as_deref() == Some(NEW))
+    })
+    .await;
+    assert!(rt.find("remote-control-qr").is_none());
+    assert!(!rt.a11y_json().contains("/remote-pair#"));
+}
+
+#[test]
+fn audit_prefs_reopening_remote_reconciles_a_late_preview_save() {
+    platform::block_on(async {
+        let release = Arc::new(tokio::sync::Notify::new());
+        let held = release.clone();
+        let saved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server = MockServer::start_async(move |method, path, _| {
+            let held = held.clone();
+            let saved = saved.clone();
+            async move {
+                if method == "PUT" && path == "/api/remote-control/previews" {
+                    held.notified().await;
+                    saved.store(true, std::sync::atomic::Ordering::Release);
+                }
+                let body = match path.as_str() {
+                    "/api/remote-control/status" | "/api/remote-control/previews" => json!({
+                        "manageable":true, "previews":saved.load(std::sync::atomic::Ordering::Acquire)
+                    }),
+                    "/api/remote-control/devices" => json!({"devices":[]}),
+                    _ => json!({}),
+                };
+                (200, "application/json", body.to_string())
+            }
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "ready", |s| s.remote.snapshot_verified).await;
+        click(&mut rt, "remote-control-previews-switch");
+        pump(&mut rt, "save started", |_| {
+            server
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(m, _, _)| m == "PUT")
+        })
+        .await;
+        rt.update(|s, _| s.remote.close());
+        pump(&mut rt, "reopened", |s| s.remote.snapshot_verified).await;
+        release.notify_one();
+        pump(&mut rt, "preview save visible after reopening", |s| {
+            s.remote
+                .snapshot
+                .as_ref()
+                .is_some_and(|(status, _)| status.previews)
+        })
+        .await;
+    });
+}
+
+#[test]
+fn audit_prefs_listening_change_can_be_undone_before_restart() {
+    platform::block_on(async {
+        let server = MockServer::start(|method, path, body| {
+            let value = match (method, path) {
+                ("GET", "/api/meta") => json!({"listeningMode":"all","localRequest":true}),
+                ("GET", "/api/remote-control/status") => json!({"manageable":true}),
+                ("GET", "/api/remote-control/devices") => json!({"devices":[]}),
+                ("PATCH", "/api/storage/config/server") => serde_json::from_str(body).unwrap(),
+                _ => json!({}),
+            };
+            (200, "application/json", value.to_string())
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "listening", |s| s.remote.direct.meta_loaded()).await;
+        for _ in 0..2 {
+            click(&mut rt, "remote-listening-mode-switch");
+            click(&mut rt, "remote-listening-confirm-apply");
+            pump(&mut rt, "saved", |s| {
+                s.remote.direct.mode_idle() && s.remote.direct.meta_loaded()
+            })
+            .await;
+        }
+        let log = server.log.lock().unwrap();
+        let patches: Vec<Value> = log
+            .iter()
+            .filter(|(method, _, _)| method == "PATCH")
+            .map(|(_, _, body)| serde_json::from_str(body).unwrap())
+            .collect();
+        assert_eq!(
+            patches,
+            [
+                json!({"listeningMode":"local"}),
+                json!({"listeningMode":"all"})
+            ]
+        );
+    });
+}
+
+#[test]
+fn audit_prefs_reopening_after_failed_config_read_keeps_confirmed_listening_mode_until_retry() {
+    platform::block_on(async {
+        let config = Arc::new(Mutex::new(Some(json!({"listeningMode":"local"}))));
+        let stored = config.clone();
+        let server = MockServer::start(move |method, path, body| {
+            let value = match (method, path) {
+                ("GET", "/api/meta") => json!({"listeningMode":"local","localRequest":true}),
+                ("GET", "/api/auth/status") => json!({"authenticated":true}),
+                ("GET", "/api/remote-control/status") => json!({"manageable":true}),
+                ("GET", "/api/remote-control/devices") => json!({"devices":[]}),
+                ("GET", "/api/storage/config/server?authoritative=1") => {
+                    let Some(doc) = stored.lock().unwrap().clone() else {
+                        return (503, "application/json", "{}".into());
+                    };
+                    doc
+                }
+                ("PATCH", "/api/storage/config/server") => {
+                    let doc: Value = serde_json::from_str(body).unwrap();
+                    *stored.lock().unwrap() = Some(doc.clone());
+                    doc
+                }
+                _ => return (404, "application/json", "{}".into()),
+            };
+            (200, "application/json", value.to_string())
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "local listener", |s| s.remote.direct.meta_loaded()).await;
+        click(&mut rt, "trigger");
+        click(&mut rt, "remote-listening-mode-switch");
+        click(&mut rt, "remote-listening-confirm-apply");
+        pump(&mut rt, "all saved", |s| {
+            s.remote.direct.restart_notice_shown()
+        })
+        .await;
+        let saved = config.lock().unwrap().take().unwrap();
+        assert_eq!(saved["listeningMode"], "all");
+
+        rt.update(|s, _| s.remote.close());
+        pump(&mut rt, "reopened", |s| s.remote.direct.meta_loaded()).await;
+        if rt.find("remote-access-refresh").is_none() {
+            click(&mut rt, "trigger");
+        }
+        assert!(find_text(
+            &rt.accessibility_json(),
+            "Restart the app to apply the change."
+        ));
+        assert!(rt.a11y_json().contains("\"alert\""));
+        assert!(find_text(&rt.accessibility_json(), "Retry"));
+        click(&mut rt, "remote-listening-mode-switch");
+        assert!(rt.find("remote-listening-confirm-apply").is_none());
+
+        *config.lock().unwrap() = Some(saved);
+        click(&mut rt, "remote-access-refresh");
+        pump(&mut rt, "config recovered", |s| {
+            s.remote.direct.meta_loaded()
+        })
+        .await;
+        assert!(!rt.a11y_json().contains("\"alert\""));
+        click(&mut rt, "remote-listening-mode-switch");
+        assert!(find_text(&rt.accessibility_json(), "Limit to this device"));
+    });
+}
+
+#[test]
 fn direct_access_listening_mode_password_and_addresses_flow() {
     platform::block_on(async {
         const LAN: &str = "https://192.168.1.42:9899";
@@ -654,6 +1046,7 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
         let expiry = future_expiry();
         let authenticated = Arc::new(Mutex::new(true));
         let auth_srv = authenticated.clone();
+        let config = Mutex::new(json!({"listeningMode":"all"}));
         let server = MockServer::start(move |method, path, body| match (method, path) {
             ("GET", "/api/remote-control/status") => (
                 200,
@@ -705,8 +1098,12 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
                 };
                 (200, "application/json", body.to_string())
             }
+            ("GET", "/api/storage/config/server?authoritative=1") => {
+                (200, "application/json", config.lock().unwrap().to_string())
+            }
             ("PATCH", "/api/storage/config/server") => {
                 let v: Value = serde_json::from_str(body).unwrap();
+                *config.lock().unwrap() = v.clone();
                 (200, "application/json", v.to_string())
             }
             ("POST", "/api/auth/password") => {
@@ -866,7 +1263,7 @@ fn direct_access_listening_mode_password_and_addresses_flow() {
             "Authentication status unavailable."
         ));
         assert!(rt.state.remote.direct.password_drafts_empty());
-        // Before restart, the listening-mode switch still reflects live /api/meta ("all").
+        // Before restart, advertised addresses still reflect live /api/meta ("all").
         assert!(find_text(
             &rt.accessibility_json(),
             "https://192.168.1.42:9899"
@@ -1175,6 +1572,11 @@ fn direct_access_client_errors_localize_while_server_errors_surface_verbatim() {
                 "application/json",
                 json!({"authenticated": true, "username": "codenomad", "passwordUserProvided": true})
                     .to_string(),
+            ),
+            ("GET", "/api/storage/config/server?authoritative=1") => (
+                200,
+                "application/json",
+                json!({"listeningMode":"all"}).to_string(),
             ),
             ("PATCH", "/api/storage/config/server") => (400, "application/json", String::new()),
             ("POST", "/api/auth/password") => {
@@ -1537,6 +1939,7 @@ fn connecting_poll_backs_off_on_errors_and_resets_on_verified_ok() {
             error: None,
             paired_devices: 0,
             tunnel_pairing_id: None,
+            direct_pairing_id: None,
             server_id: Some("srv-backoff".into()),
             direct_origins: Vec::new(),
         };
@@ -1571,6 +1974,127 @@ fn connecting_poll_backs_off_on_errors_and_resets_on_verified_ok() {
         assert_eq!(remote.consecutive_poll_errors, 0);
         assert!(remote.recheck.is_some());
         remote.close();
+    });
+}
+
+#[test]
+fn audit_prefs_approval_expired_during_decision_reports_the_refusal() {
+    platform::block_on(async {
+        let pending = std::sync::atomic::AtomicBool::new(true);
+        let server = MockServer::start(move |method, path, _| {
+            let body = match (method, path) {
+                ("GET", "/api/meta") => json!({
+                    "serverId":"home", "apiContract":1, "capabilities":["device-approval"]
+                }),
+                ("GET", "/api/remote-control/device-requests") => {
+                    let request = pending.load(std::sync::atomic::Ordering::Acquire).then(|| {
+                        json!({
+                            "id":"a", "device":"Phone", "createdAt":"2026-12-07T03:04:05Z"
+                        })
+                    });
+                    json!({"pending":request,"devices":[]})
+                }
+                ("POST", "/api/remote-control/device-requests/decision") => {
+                    pending.store(false, std::sync::atomic::Ordering::Release);
+                    return (
+                        410,
+                        "application/json",
+                        json!({"code":"approval_expired"}).to_string(),
+                    );
+                }
+                _ => json!({}),
+            };
+            (200, "application/json", body.to_string())
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        let backend = rt.state.shared.borrow().backend.clone().unwrap();
+        backend.attest_server().await.unwrap();
+        rt.state.shared.borrow_mut().main_wake = Some(rt.state.wake.clone());
+        for visible in [true, false] {
+            for _ in 0..100 {
+                rt.update(|s, _| {
+                    s.shared
+                        .borrow_mut()
+                        .device_approval
+                        .poll(Some(&backend), None, true, &s.wake);
+                });
+                rt.frame(0.02);
+                if rt.find("device-approve").is_some() == visible {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(rt.find("device-approve").is_some(), visible);
+            if visible {
+                click(&mut rt, "device-approval-code-a");
+                rt.paste("H6P3WD");
+                rt.frame(0.02);
+                click(&mut rt, "device-approve");
+            }
+        }
+        assert!(rt.a11y_json().contains("Request expired"));
+    });
+}
+
+#[test]
+fn audit_prefs_approval_error_belongs_to_the_original_request() {
+    platform::block_on(async {
+        let next = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let changed = next.clone();
+        let server = MockServer::start(move |method, path, _| {
+            let body = match (method, path) {
+                ("GET", "/api/meta") => json!({
+                    "serverId":"home", "apiContract":1, "capabilities":["device-approval"]
+                }),
+                ("GET", "/api/remote-control/device-requests") => {
+                    let id = if changed.load(std::sync::atomic::Ordering::Acquire) {
+                        "b"
+                    } else {
+                        "a"
+                    };
+                    json!({"devices":[], "pending":{
+                        "id":id, "device":"Phone", "createdAt":"2026-12-07T03:04:05Z"
+                    }})
+                }
+                ("POST", "/api/remote-control/device-requests/decision") => {
+                    return (422, "application/json", "{}".into());
+                }
+                _ => json!({}),
+            };
+            (200, "application/json", body.to_string())
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        let backend = rt.state.shared.borrow().backend.clone().unwrap();
+        backend.attest_server().await.unwrap();
+        rt.state.shared.borrow_mut().main_wake = Some(rt.state.wake.clone());
+        async fn show(rt: &mut Runtime<Harness>, backend: &Backend, expected: &str) {
+            for _ in 0..100 {
+                rt.update(|s, _| {
+                    s.shared
+                        .borrow_mut()
+                        .device_approval
+                        .poll(Some(backend), None, true, &s.wake);
+                });
+                rt.frame(0.02);
+                if rt.find(expected).is_some() || rt.a11y_json().contains(expected) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("expected {expected}");
+        }
+        show(&mut rt, &backend, "device-approval-code-a").await;
+        click(&mut rt, "device-approval-code-a");
+        rt.paste("H6P3WD");
+        rt.frame(0.02);
+        click(&mut rt, "device-approve");
+        show(&mut rt, &backend, "Incorrect code").await;
+        next.store(true, std::sync::atomic::Ordering::Release);
+        rt.state.shared.borrow_mut().device_approval.invalidate();
+        show(&mut rt, &backend, "device-approval-code-b").await;
+        assert!(!rt.a11y_json().contains("Incorrect code"));
     });
 }
 
@@ -1663,4 +2187,106 @@ fn saved_device_approval_requires_a_code_and_dispatches_to_the_saved_profile() {
             json!({"action":"approve","id":"req-1","code":"H6P3WD"})
         );
     });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn audit_prefs_reopened_remote_cancels_the_original_start() {
+    platform::block_on(check_reopened_start(false));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn audit_prefs_reopened_remote_does_not_cancel_under_changed_authority() {
+    platform::block_on(check_reopened_start(true));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn check_reopened_start(change_authority: bool) {
+    use crate::files::test_http::Http;
+
+    fn start_id(header: &str) -> &str {
+        header
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("x-codenomad-remote-start")
+                    .then_some(value.trim())
+            })
+            .filter(|id| !id.is_empty())
+            .expect("missing Start UUID")
+    }
+
+    let http = Http::new().await;
+    let mut rt = new_runtime(&http.backend.base);
+    let (send, writes) = bounded(2);
+    let server = tokio::spawn(async move {
+        let mut connecting = false;
+        loop {
+            let request = http.accept().await;
+            if !request.header.starts_with("GET ") {
+                connecting = request
+                    .header
+                    .starts_with("POST /api/remote-control/start ");
+                if send.send(request).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            let body = match request.header.split_whitespace().nth(1) {
+                Some("/api/meta") => json!({"apiContract":1,"serverId":"home"}),
+                Some("/api/remote-control/status") => json!({
+                    "manageable":true, "enabled":connecting,
+                    "state":if connecting { "connecting" } else { "stopped" }
+                }),
+                Some("/api/remote-control/devices") => json!({"devices":[]}),
+                _ => json!({}),
+            };
+            let _ = request.try_reply(200, body).await;
+        }
+    });
+    let backend = rt.state.shared.borrow().backend.clone().unwrap();
+    backend.attest_server().await.unwrap();
+    pump(&mut rt, "ready", |s| s.remote.snapshot_verified).await;
+    click(&mut rt, "remote-control-start");
+    pump(&mut rt, "start admitted", |_| !writes.is_empty()).await;
+    let start = writes.try_recv().unwrap();
+    assert!(start.header.starts_with("POST /api/remote-control/start "));
+    rt.update(|s, _| s.remote.close());
+    if change_authority {
+        rt.state
+            .shared
+            .borrow()
+            .authority_handle()
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    pump(&mut rt, "reopened", |s| s.remote.snapshot_verified).await;
+    assert!(rt.a11y_json().contains("Connecting"));
+    click(&mut rt, "remote-control-stop");
+    if change_authority {
+        pump(&mut rt, "stale cancellation blocked", |s| {
+            s.remote.flight.is_none()
+        })
+        .await;
+        assert!(writes.is_empty());
+    } else {
+        pump(&mut rt, "cancel while Start is pending", |_| {
+            !writes.is_empty()
+        })
+        .await;
+        let stop = writes.try_recv().unwrap();
+        assert!(stop.header.starts_with("POST /api/remote-control/stop "));
+        assert_eq!(start_id(&stop.header), start_id(&start.header));
+        stop.reply(200, json!({"manageable":true, "state":"stopped"}))
+            .await;
+        pump(&mut rt, "stopped", |s| {
+            s.remote
+                .snapshot
+                .as_ref()
+                .is_some_and(|(status, _)| !status.enabled)
+        })
+        .await;
+        assert!(rt.find("remote-control-start").is_some());
+    }
+    server.abort();
 }

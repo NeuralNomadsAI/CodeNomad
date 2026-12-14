@@ -231,7 +231,8 @@ pub(super) fn to_live_target(target: &RefTarget) -> LiveTarget {
         } else {
             target.key.clone()
         },
-        key_ambiguous: target.key_ambiguous && !scoped_header,
+        slot_name: (!scoped_header && (target.key.is_none() || target.key_ambiguous))
+            .then(|| target.name.clone()),
         disabled: target.disabled,
         bounds: target.bounds,
         in_modal: target.in_modal,

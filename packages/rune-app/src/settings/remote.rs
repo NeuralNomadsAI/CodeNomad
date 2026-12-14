@@ -203,16 +203,22 @@ impl Remote {
     }
 
     pub fn close(&mut self) {
+        // Keep the UUID with its pending request. A completed Start only needs a fresh read.
+        let starting = self
+            .starting
+            .take_if(|start| start.flight.2.is_empty() && !start.flight.2.is_closed());
+        self.detach_active_mutation();
         #[cfg(mobile)]
         let suspended_unconfirmed = self.unconfirmed.is_some()
             || self.suspended_unconfirmed
-            || self.starting.is_some()
-            || !self.detached_mutations.is_empty()
-            || matches!(self.flight, Some((_, None, _)));
+            || starting.is_some()
+            || !self.detached_mutations.is_empty();
         self.direct.close();
         let direct = std::mem::take(&mut self.direct);
         *self = Self {
             direct,
+            starting,
+            detached_mutations: std::mem::take(&mut self.detached_mutations),
             #[cfg(mobile)]
             suspended_unconfirmed,
             ..Self::default()
@@ -271,33 +277,11 @@ impl Remote {
         }
     }
 
-    fn drain_detached_mutations(&mut self, backend: Option<&Backend>) -> bool {
-        let mut settled_for_active = false;
+    fn drain_detached_mutations(&mut self) -> bool {
+        let before = self.detached_mutations.len();
         self.detached_mutations
-            .retain(|(client_id, server, rx)| match rx.try_recv() {
-                Ok(_) => {
-                    if let Some(b) = backend
-                        && (b.client_id == *client_id
-                            || (server.is_some()
-                                && b.client.server_identity() == server.as_deref()))
-                    {
-                        settled_for_active = true;
-                    }
-                    false
-                }
-                Err(_) if rx.is_closed() => {
-                    if let Some(b) = backend
-                        && (b.client_id == *client_id
-                            || (server.is_some()
-                                && b.client.server_identity() == server.as_deref()))
-                    {
-                        settled_for_active = true;
-                    }
-                    false
-                }
-                Err(_) => true,
-            });
-        settled_for_active
+            .retain(|(_, _, rx)| rx.try_recv().is_err() && !rx.is_closed());
+        self.detached_mutations.len() != before
     }
 
     pub fn poll(&mut self, prefs: &Preferences, wake: &Waker) -> bool {
@@ -312,26 +296,22 @@ impl Remote {
             .authority_handle()
             .load(std::sync::atomic::Ordering::SeqCst);
         if self.owner.as_deref() != owner {
-            self.detach_active_mutation();
-            let carried: Vec<_> = if let Some(server_id) = server {
-                self.detached_mutations
-                    .drain(..)
-                    .filter(|(_, s, _)| s.as_deref() == Some(server_id))
-                    .collect()
-            } else {
-                Vec::new()
-            };
             self.close();
-            self.detached_mutations = carried;
+            if let Some(start) = &self.starting
+                && !backend.is_some_and(|b| Self::stamp_matches(prefs, b, &start.flight.0))
+            {
+                self.detach_active_mutation();
+            }
             self.owner = owner.map(str::to_owned);
             self.owner_server = server.map(str::to_owned);
             self.owner_drop_gen = drop_gen;
             self.owner_stream_drop_epoch = stream_drop_epoch;
             self.owner_auth_gen = auth_gen;
-            if self.drain_detached_mutations(backend) {
-                self.pending_refresh = true;
-            }
             if let Some(backend) = backend {
+                self.detached_mutations.retain(|(id, saved, _)| {
+                    *id == backend.client_id || (server.is_some() && saved.as_deref() == server)
+                });
+                self.drain_detached_mutations();
                 self.start(prefs, backend, wake, Action::Refresh { explicit: false });
                 self.direct.poll(prefs, Some(backend), wake);
             }
@@ -368,7 +348,7 @@ impl Remote {
             self.direct.refresh(prefs, backend, wake);
             changed = true;
         }
-        if self.drain_detached_mutations(backend) {
+        if self.drain_detached_mutations() {
             self.pending_refresh = true;
             changed = true;
         }
@@ -390,7 +370,8 @@ impl Remote {
             self.clear_pairing();
             changed = true;
         }
-        if let Some((_, timer)) = &self.recheck
+        if !self.direct_origin_open
+            && let Some((_, timer)) = &self.recheck
             && timer.try_recv().is_ok()
         {
             self.recheck = None;
@@ -430,7 +411,7 @@ impl Remote {
                 self.needs_read = true;
                 self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
                 self.error = Some(ErrorText::Key("remoteControl.state.error"));
-                self.sync_connecting_poll(wake);
+                self.sync_status_poll(wake);
                 return true;
             }
             Err(_) => return changed,
@@ -454,7 +435,7 @@ impl Remote {
                     self.consecutive_poll_errors = self.consecutive_poll_errors.saturating_add(1);
                     self.clear_pairing();
                     self.error = Some(ErrorText::Key("remoteControl.state.error"));
-                    self.sync_connecting_poll(wake);
+                    self.sync_status_poll(wake);
                     return true;
                 }
                 self.consecutive_poll_errors = 0;
@@ -466,17 +447,6 @@ impl Remote {
                     self.mutation_error = Some((MutationOutcome::Revoke(id.clone()), err_text));
                 }
                 let status = read.status;
-                let keep_direct = self.pairing.as_ref().is_some_and(|p| p.direct);
-                let tunnel_pairing_changed = self.pairing.as_ref().is_some_and(|p| {
-                    !p.direct && p.pairing.id.is_some() && p.pairing.id != status.tunnel_pairing_id
-                });
-                if !status.manageable
-                    || status.disabled_by_administrator
-                    || (!status.enabled && !keep_direct)
-                    || tunnel_pairing_changed
-                {
-                    self.clear_pairing();
-                }
                 let devices = if !status.manageable {
                     None
                 } else if read.devices_error.is_some() {
@@ -493,7 +463,8 @@ impl Remote {
                 self.snapshot_verified = !self.needs_read;
                 #[cfg(mobile)]
                 if self.snapshot_verified && self.devices_verified {
-                    self.suspended_unconfirmed = false;
+                    self.suspended_unconfirmed =
+                        !self.detached_mutations.is_empty() || self.pending_refresh;
                 }
                 if self.needs_read {
                     let stored = self
@@ -559,11 +530,7 @@ impl Remote {
                             && !status.disabled_by_administrator
                             && status.enabled
                             && status.remote_url == started.status.remote_url
-                            && started
-                                .pairing
-                                .id
-                                .as_ref()
-                                .is_none_or(|id| status.tunnel_pairing_id.as_ref() == Some(id))
+                            && started.pairing.id == status.tunnel_pairing_id
                     })
                 {
                     self.set_pairing(started.pairing, false);
@@ -647,12 +614,8 @@ impl Remote {
                     self.needs_read = false;
                     self.snapshot_verified = true;
                     self.error = None;
-                    let keep_direct = self.pairing.as_ref().is_some_and(|p| p.direct);
-                    if matches!(mutation, Some(Mutation::Stop)) && !keep_direct {
-                        self.clear_pairing();
-                    } else if !status.manageable
-                        || status.disabled_by_administrator
-                        || (!status.enabled && !keep_direct)
+                    if matches!(mutation, Some(Mutation::Stop))
+                        && self.pairing.as_ref().is_some_and(|p| !p.direct)
                     {
                         self.clear_pairing();
                     }
@@ -735,7 +698,7 @@ impl Remote {
             self.pending_refresh = false;
             self.start(prefs, backend, wake, Action::Refresh { explicit: false });
         }
-        self.sync_connecting_poll(wake);
+        self.sync_status_poll(wake);
         true
     }
 
@@ -755,6 +718,19 @@ impl Remote {
     }
 
     fn publish_snapshot(&mut self, status: Status, devices: Option<Vec<Device>>) {
+        // Legacy direct links have no ID on either the receipt or the status.
+        let replaced = self.pairing.as_ref().is_some_and(|active| {
+            if active.direct {
+                status.tunnel_pairing_id.is_some() || active.pairing.id != status.direct_pairing_id
+            } else {
+                !status.enabled
+                    || status.direct_pairing_id.is_some()
+                    || active.pairing.id != status.tunnel_pairing_id
+            }
+        });
+        if !status.manageable || status.disabled_by_administrator || replaced {
+            self.clear_pairing();
+        }
         if self
             .direct_origin
             .as_ref()
@@ -779,13 +755,11 @@ impl Remote {
             .or_else(|| status.direct_origins.first().map(String::as_str))
     }
 
-    fn sync_connecting_poll(&mut self, wake: &Waker) {
-        let connecting = self.starting.is_some()
-            || self
-                .snapshot
-                .as_ref()
-                .is_some_and(|(status, _)| status.state.is_connecting());
-        if !connecting {
+    fn sync_status_poll(&mut self, wake: &Waker) {
+        let status = self.snapshot.as_ref().map(|(status, _)| status);
+        let connecting = self.starting.is_some() || status.is_some_and(|s| s.state.is_connecting());
+        let link_id = self.pairing.as_ref().and_then(|p| p.pairing.id.as_ref());
+        if !connecting && !status.is_some_and(|s| s.enabled) && link_id.is_none() {
             self.recheck = None;
             self.consecutive_poll_errors = 0;
             return;
@@ -796,7 +770,10 @@ impl Remote {
         let (cancel, cancelled) = bounded(1);
         let (out, ready) = bounded(1);
         self.recheck = Some((cancel, ready));
-        let delay = connecting_poll_delay(self.consecutive_poll_errors);
+        let mut delay = connecting_poll_delay(self.consecutive_poll_errors);
+        if !connecting {
+            delay = delay.max(Duration::from_secs(15));
+        }
         let wake = wake.clone();
         platform::spawn(async move {
             if platform::reads::cancellable(&cancelled, platform::sleep(delay))
@@ -826,7 +803,10 @@ impl Remote {
         if self.flight.is_some() || (self.starting.is_some() && !is_refresh) {
             return;
         }
-        if !is_refresh && !is_cancel && (!self.snapshot_verified || self.needs_read) {
+        if !is_refresh
+            && !is_cancel
+            && (!self.snapshot_verified || self.needs_read || !self.detached_mutations.is_empty())
+        {
             return;
         }
         let eligible = match &action {
@@ -901,7 +881,7 @@ impl Remote {
                 id: id.clone(),
                 flight: (flight_stamp, None, input),
             });
-            self.sync_connecting_poll(wake);
+            self.sync_status_poll(wake);
             Some(id)
         } else {
             self.flight = Some((flight_stamp, is_refresh.then_some(cancel), input));
@@ -1130,7 +1110,7 @@ impl Remote {
         edit: fn(&mut S) -> &mut Self,
     ) -> El {
         let prefs = shared.borrow();
-        let busy = self.flight.is_some();
+        let busy = self.flight.is_some() || !self.detached_mutations.is_empty();
         let starting = self.starting.is_some();
         let available = host_ready
             && prefs.can_retry()

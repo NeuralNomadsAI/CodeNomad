@@ -1,4 +1,5 @@
-use super::decode::{decode_workspace_form_rows, forms, parse_form_location, rows};
+use super::control::{OwnerAbsence, owner_absence};
+use super::decode::{decode_workspace_form_rows, forms, parse_form_location};
 use super::pending_accumulator::PendingRequestsOutcome;
 use super::types::{
     Action, Form, FormLocation, FormOwner, FormsSnapshot, Permission, encode_uri_component,
@@ -77,6 +78,15 @@ impl Backend {
     }
 
     pub async fn reconcile_form_owner(&self, owner: &FormOwner) -> Option<FormsSnapshot> {
+        self.form_owner_read(owner).await?.ok()
+    }
+
+    /// A departure affects only this occurrence. Only a verified list or an
+    /// exact deletion contributes to `scanned_other_sessions`.
+    pub async fn form_owner_read(
+        &self,
+        owner: &FormOwner,
+    ) -> Option<std::result::Result<FormsSnapshot, crate::catalog::SessionAbsence>> {
         let mut out = self.session_forms_snapshot().await?;
         let mut seen: std::collections::HashSet<String> =
             out.iter().map(|form| form.id.clone()).collect();
@@ -100,17 +110,12 @@ impl Backend {
                     {
                         let status = response.status();
                         match status.as_u16() {
-                            404 => {
-                                // Confirmed absent session: retire any stale form for this owner.
-                                scanned_other_sessions.push(session_id.clone());
-                            }
-                            403 => {
-                                if read_json(response).await.ok().is_some_and(|body| {
-                                    body["reason"].as_str() == Some("session_located_elsewhere")
-                                }) {
-                                    scanned_other_sessions.push(session_id.clone());
+                            403 | 404 => match owner_absence(response, session_id).await? {
+                                OwnerAbsence::Deleted => {
+                                    scanned_other_sessions.push(session_id.clone())
                                 }
-                            }
+                                OwnerAbsence::Local(reason) => return Some(Err(reason)),
+                            },
                             _ if status.is_success() => {
                                 if let Ok(raw) = read_json(response).await
                                     && let Ok(other_forms) = forms(&raw, session_id)
@@ -213,7 +218,7 @@ impl Backend {
                 }
             }
         }
-        Some(FormsSnapshot {
+        Some(Ok(FormsSnapshot {
             forms: out,
             global_complete: false,
             scanned_global_directories,
@@ -224,7 +229,7 @@ impl Backend {
             external_permissions: Vec::new(),
             external_permissions_known: false,
             external_permissions_complete: false,
-        })
+        }))
     }
 
     pub async fn forms_snapshot(&self) -> Option<FormsSnapshot> {
@@ -360,12 +365,11 @@ impl Backend {
         }
         let response = req.send().await?.error_for_status()?;
         let body = read_json(response).await?;
-        let rows = rows(&body)?;
+        let rows = body["data"].as_array().ok_or("invalid workspace forms")?;
         let resolved_location = parse_form_location(&body["location"], fallback_dir);
-        let complete = body["complete"].as_bool() != Some(false) && rows.len() <= 128;
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        decode_workspace_form_rows(
+        let decoded = decode_workspace_form_rows(
             rows,
             &self.session,
             include_other_sessions,
@@ -373,6 +377,7 @@ impl Backend {
             &mut seen,
             &mut out,
         );
+        let complete = decoded && body["complete"].as_bool() != Some(false);
         Ok((out, resolved_location, complete))
     }
 
@@ -472,7 +477,6 @@ impl Backend {
                 all_ok = false;
                 break;
             }
-            tried += 1;
             attempted_directories.push(dir.clone());
             let loc = FormLocation {
                 directory: dir.clone(),
@@ -502,6 +506,7 @@ impl Backend {
                         all_ok = false;
                     }
                     if truncated {
+                        // Resume at the first directory whose results did not fit.
                         break;
                     }
                 }
@@ -509,6 +514,7 @@ impl Backend {
                     all_ok = false;
                 }
             }
+            tried += 1;
         }
         if all_ok {
             self.client.set_pending_scan_cursor(&self.workspace, 0);

@@ -180,14 +180,16 @@ impl Backend {
         if !valid_id(&self.workspace) || !valid_id(&self.session) || !valid_agent_id(agent) {
             return Err("invalid agent switch request".into());
         }
-        with_timeout(
+        let response = with_timeout(
             self.client
                 .post(self.agent_api_url(&format!("session/{}/agent", self.session)))
                 .json(&json!({"agent": agent})),
         )
         .send()
-        .await?
-        .error_for_status()?;
+        .await?;
+        if !response.status().is_success() {
+            return Err(format!("agent switch failed: {}", response.status()).into());
+        }
         Ok(())
     }
 }
@@ -332,6 +334,14 @@ mod tests {
             serde_json::from_str::<Value>(&reqs[2].1).unwrap(),
             json!({"agent": "plan"})
         );
+    }
+
+    #[test]
+    fn agent_switch_does_not_confirm_a_redirect() {
+        let (backend, _, handle) = spawn(vec![("307 Temporary Redirect", String::new())]);
+        let result = block_on(backend.switch_agent("plan"));
+        handle.join().unwrap();
+        assert!(result.is_err(), "unexpected confirmation: {result:?}");
     }
 
     #[test]

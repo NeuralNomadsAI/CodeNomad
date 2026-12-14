@@ -100,6 +100,7 @@ impl IntegrationActions {
 impl PluginsPanel {
     pub(in crate::shell) fn revoke_integration_consent(&mut self) {
         self.integration_actions.revoke();
+        self.conversation.invalidate();
     }
 
     pub(in crate::shell) fn open_catalog(&mut self, tx: &mut Tx) {

@@ -46,9 +46,11 @@ pub fn mention(text: &str, token: &str, pasted: &[Range<usize>]) -> Option<Menti
     }
     let (at, _) = text.match_indices(token).find(|(start, _)| {
         let end = start + token.len();
-        pasted
-            .iter()
-            .all(|span| end <= span.start || *start >= span.end)
+        mention_start(text, *start)
+            && text[end..].chars().next().is_none_or(whitespace)
+            && pasted
+                .iter()
+                .all(|span| end <= span.start || *start >= span.end)
     })?;
     let start = text[..at].encode_utf16().count();
     Some(Mention {

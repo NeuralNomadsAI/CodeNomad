@@ -204,3 +204,59 @@ fn valid_v1_with_twenty_four_empty_drafts_can_accept_new_text() {
         matches!(&snapshot.tabs[0], Tab::Workspace(w) if w.drafts.len() == 1 && w.drafts["session-new"] == "nouveau brouillon 🦀")
     );
 }
+
+#[test]
+fn shell_restore_archive_budget_cannot_resurrect_cleared_copy() {
+    let big = "x".repeat(crate::workspace::MAX_DRAFT);
+    let a = workspace("ses_a", "cleared");
+    let mut b = workspace("ses_b", &big);
+    b.occurrence = 1;
+    b.drafts.insert("ses_a".into(), String::new());
+    let mut c = workspace("ses_c", &big);
+    c.occurrence = 2;
+    let mut ui = Ui::new();
+    ui.hydrate(Snapshot {
+        revision: 1,
+        saved_at: 1,
+        panel_widths: [None; 2],
+        file_wrap: None,
+        tabs: vec![Tab::Workspace(a), Tab::Workspace(b), Tab::Workspace(c)],
+        active: Some(0),
+    });
+    // The open tabs fit. Adding the archive exceeds the text budget by one unit.
+    let mut archive = workspace("ses_d", &big);
+    archive.occurrence = 3;
+    archive.view.archived_for_prompt_receipts = true;
+    let mut full = ui.snapshot();
+    full.tabs.push(Tab::Workspace(archive.clone()));
+    let excess =
+        crate::workspace::snapshot_string_units(&full).unwrap() - crate::workspace::MAX_STRINGS;
+    archive
+        .drafts
+        .get_mut("ses_d")
+        .unwrap()
+        .truncate(big.len() - excess + 1);
+    ui.fixture_push_closed(archive, false);
+
+    let (bytes, _) = crate::workspace::encode_for_save(&ui.snapshot()).unwrap();
+    let mut restarted = Ui::new();
+    restarted.hydrate(crate::workspace::decode(&bytes).unwrap());
+    restarted.fixture_ready();
+    let mut s = draft_state();
+    s.workspace = Some(restarted);
+    s.show_launcher();
+    assert!(!recover_missing_session_draft(&mut s, "ses_a"));
+}
+
+#[test]
+fn shell_restore_git_preview_does_not_acknowledge_hidden_chat() {
+    let mut s = draft_state();
+    s.draft = TextEdit::new(bound(&mut s, &backend("ses_hidden")));
+    crate::shell::notifications::set_focus_for_test(&mut s, true);
+    assert_eq!(viewed_session(&s).as_deref(), Some("ses_hidden"));
+    crate::git::fixture_open_preview(&mut s);
+    assert!(crate::git::has_preview(&s));
+    assert_eq!(viewed_session(&s), None);
+    crate::git::close_preview(&mut s);
+    assert_eq!(viewed_session(&s).as_deref(), Some("ses_hidden"));
+}

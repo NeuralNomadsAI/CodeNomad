@@ -49,7 +49,7 @@ pub(super) fn poll(s: &mut State, ui: &mut Ui, tx: &mut Tx) -> bool {
         let still_applicable = index != ui.active
             && entry.project.is_none()
             && entry.cache.is_none()
-            && matches!(&entry.saved, Tab::Workspace(_))
+            && matches!(&entry.saved, Tab::Workspace(saved) if crate::launcher::matches_saved_backend(l, saved))
             && !auth_required
             && in_flight.connection_generation == connection_generation;
         if !still_applicable {
@@ -60,13 +60,18 @@ pub(super) fn poll(s: &mut State, ui: &mut Ui, tx: &mut Tx) -> bool {
             Ok(Ok(opening)) => {
                 let project = opening.project.clone();
                 let binding = opening.backend.clone();
-                if opening.adopt().is_ok() {
+                if backend
+                    .as_ref()
+                    .is_some_and(|b| b.client.same_connection(&binding.client))
+                    && opening.adopt().is_ok()
+                {
                     if let Tab::Workspace(saved) = &mut entry.saved {
                         saved.workspace_id = Some(project.id.clone());
                         saved.temporary = project.temporary;
                     }
                     entry.project = Some(project);
                     entry.binding = Some(binding);
+                    entry.selected_server = crate::launcher::saved_server::capture(l);
                     entry.background_only = true;
                     adopted_any = true;
                     changed = true;

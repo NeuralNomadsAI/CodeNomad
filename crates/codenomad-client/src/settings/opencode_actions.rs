@@ -15,23 +15,25 @@ pub async fn local_opencode_offer(
 pub async fn opencode_offer(backend: &Backend) -> crate::history::Result<super::OpenCodeStatus> {
     if backend.client.relayed() {
         backend.attest_server().await?;
-        super::opencode_status(backend, false).await
+    } else if backend.client.is_paired_device() {
+        let meta = super::info::metadata(backend).await?;
+        if backend.client.server_identity().is_none()
+            || backend.client.attestation_revoked()
+            || meta["apiContract"] != 1
+            || !meta["capabilities"]
+                .as_array()
+                .is_some_and(|caps| caps.iter().any(|cap| cap == "opencode-admin"))
+        {
+            return Err("OpenCode maintenance unavailable on this server".into());
+        }
     } else {
-        local_opencode_offer(backend).await
+        return local_opencode_offer(backend).await;
     }
+    super::opencode_status(backend, false).await
 }
 
 pub async fn opencode_local(backend: &Backend) -> crate::history::Result<bool> {
-    let request = backend.client.get(format!("{}api/meta", backend.base));
-    #[cfg(target_arch = "wasm32")]
-    let request = request.fetch_cache_no_store();
-    let response = request.send().await?.error_for_status()?;
-    let meta = read_json_limited(response, 65536).await?;
-    Ok(meta["localRequest"] == true
-        && backend
-            .client
-            .server_identity()
-            .is_none_or(|id| meta["serverId"] == id))
+    Ok(super::info::metadata(backend).await?["localRequest"] == true)
 }
 
 fn install_error_key(code: Option<&str>) -> &'static str {
@@ -323,6 +325,78 @@ pub async fn opencode_logs(backend: &Backend) -> crate::history::Result<OpenCode
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_host_offer(paired: bool, notes: String, denied_meta: Option<serde_json::Value>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let base = format!("http://{}/", listener.local_addr().unwrap());
+                let backend = if paired {
+                    Backend::connect_with_device_cookie_for_loopback_test(
+                        &base,
+                        "https://host.example",
+                        "fixture",
+                    )
+                    .unwrap()
+                } else {
+                    Backend::unauthenticated(&base).unwrap()
+                };
+                let meta = json!({
+                    "apiContract": 1, "serverId": "fixture", "localRequest": !paired,
+                    "capabilities": ["opencode-admin"], "update": {"notes": notes}
+                });
+                let denied = denied_meta.is_some();
+                tokio::spawn(async move {
+                    let mut probes = [meta.clone(), denied_meta.unwrap_or(meta)].into_iter();
+                    while let Ok((mut stream, _)) = listener.accept().await {
+                        let mut buf = [0; 4096];
+                        let n = stream.read(&mut buf).await.unwrap();
+                        let body = if buf[..n].starts_with(b"GET /api/meta ") {
+                            probes.next().unwrap().to_string()
+                        } else {
+                            assert!(buf[..n].starts_with(b"GET /api/opencode/update "));
+                            json!({"state":"missing","binaryPath":"opencode2","canUpgrade":true,
+                                   "latestVersion":"2.5.1","updateAvailable":true}).to_string()
+                        };
+                        let reply = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(reply.as_bytes()).await;
+                    }
+                });
+                backend.attest_server().await.unwrap();
+                let offer = opencode_offer(&backend).await;
+                if denied {
+                    assert!(offer.is_err());
+                } else {
+                    assert!(offer.unwrap().can_upgrade);
+                }
+            });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn audit_prefs_paired_native_host_can_recheck_its_install_offer() {
+        check_host_offer(true, String::new(), None);
+        for denied in [
+            json!({"apiContract":1,"serverId":"fixture","capabilities":[]}),
+            json!({"apiContract":1,"serverId":"other","capabilities":["opencode-admin"]}),
+        ] {
+            check_host_offer(true, String::new(), Some(denied));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn audit_prefs_local_install_accepts_metadata_with_release_notes() {
+        check_host_offer(false, "é".repeat(34_000), None);
+    }
 
     #[test]
     fn parses_validation_login_start_and_logs_strictly() {

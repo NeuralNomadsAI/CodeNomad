@@ -75,6 +75,10 @@ pub(crate) fn oldest(s: &mut State, tx: &mut Tx) -> bool {
         }
         crate::timeline::cancel_jump(s);
         s.transcript_display.reading_mut().go_to_top();
+        if s.reader.as_ref().is_some_and(Reader::defers_scroll) {
+            // The local First action owns the next measured position, just like a wheel gesture.
+            s.transcript_display.reading().note_pending_manual_scroll();
+        }
         tx.instant();
         tx.scroll_to_instant("history", 0.0, 0.0);
         return true;
@@ -166,6 +170,13 @@ pub(crate) fn admit_page(
     accepted.then_some(edge)
 }
 
+fn settle_navigation(reader: &mut Reader, phase: &mut crate::Phase) {
+    if reader.is_settling() && *phase == crate::Phase::Streaming {
+        *phase = crate::Phase::Ready;
+    }
+    reader.settling = false;
+}
+
 pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Option<HistoryEdge>) {
     if !page.rows.is_empty() || edge == Some(HistoryEdge::Oldest) {
         let visible = crate::chat::anchors::visible_rows(s);
@@ -190,6 +201,10 @@ pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Opti
             reader.clear_sync_undo();
             reader.install(s.history_detached);
             reader.note_filter_installed();
+            if s.history_detached {
+                // A historical window stops tail syncs, including the final one for this turn.
+                settle_navigation(reader, &mut s.phase);
+            }
             if let Some(bookmark) = bookmark {
                 reader.anchor_in_place(bookmark);
             } else if edge == Some(HistoryEdge::Oldest) {
@@ -201,6 +216,7 @@ pub(crate) fn install_page(s: &mut State, page: crate::history::Page, edge: Opti
         }
         s.composer.clear_optimistic(None);
         s.messages = page.rows;
+        s.transcript_display.messages.admit_window(&s.messages);
         s.transcript_display.note_session_candidates_changed();
         if s.history_detached {
             s.transcript_display.tool_clock.pause();
@@ -249,13 +265,14 @@ pub(crate) fn install_anchor(s: &mut State, page: crate::history::Page) {
         reader.pending_scroll = false;
         reader.install(s.history_detached);
         reader.note_filter_installed();
-        reader.sync_activity(false, false);
+        settle_navigation(reader, &mut s.phase);
     }
     s.composer.clear_optimistic(None);
     s.composer
         .picker
         .set_attachments_supported(page.user_file_references);
     s.messages = page.rows;
+    s.transcript_display.messages.admit_window(&s.messages);
     s.transcript_display.note_session_candidates_changed();
     crate::composer::reconcile(s);
     if s.history_detached {
@@ -287,6 +304,8 @@ pub(crate) fn await_pending_anchor(s: &mut State) {
     if let Some(reader) = &mut s.reader
         && reader.resume_pending
     {
+        let manual_seq = reader.resume_manual_seq;
         reader.resume_at(reader.bookmark.clone(), Target::AwaitAnchor);
+        reader.resume_manual_seq = manual_seq;
     }
 }

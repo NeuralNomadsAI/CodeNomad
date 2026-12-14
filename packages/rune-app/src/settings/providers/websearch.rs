@@ -154,6 +154,7 @@ impl WebSearch {
         self.error = false;
         self.open_picker = None;
         if wipe_form {
+            self.owned_write = None;
             self.selected_id.clear();
             self.active_id.clear();
             self.wipe_external_key = true;
@@ -201,7 +202,7 @@ impl WebSearch {
 
     pub fn poll(&mut self, target: Option<&Target>, wake: Option<&Waker>) -> bool {
         let Some((target, wake)) = target.zip(wake).filter(|(target, _)| target.online()) else {
-            let mut changed = self.snapshot.is_some()
+            let changed = self.snapshot.is_some()
                 || self.read_flight.is_some()
                 || self.error
                 || self.write_active;
@@ -209,7 +210,6 @@ impl WebSearch {
             self.write_active = false;
             self.seen_settled_id = None;
             self.reset_read_state(true);
-            changed |= self.drain_owned_write();
             return changed;
         };
 

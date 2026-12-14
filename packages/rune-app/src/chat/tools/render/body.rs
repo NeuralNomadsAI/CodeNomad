@@ -134,7 +134,7 @@ pub(super) fn render_body(
     let structured = super::super::format::structured_output(tool);
     let has_output =
         !pending && (structured.is_some() || parts.iter().any(|part| !part.trim().is_empty()));
-    let skill = tool.name == "skill" && tool.status == "completed" && has_output;
+    let skill = tool.name == "skill" && tool.status == "completed";
     let result_list =
         (expanded && !active && tool.name == "websearch" && tool.status == "completed")
             .then(|| search::view(s, parts[0]))
@@ -296,21 +296,6 @@ pub(super) fn render_body(
             diagnostics(),
         );
     }
-    if tool.name == "todowrite" {
-        let pictures: Vec<_> = media::tool(s, key, &tool.pictures).collect();
-        if failure.is_none() && pictures.is_empty() {
-            return transcript::tool_card_framed(header, Some(todo::view(tool)), diagnostics());
-        }
-        let body = tool_card::padded_block(
-            col()
-                .full_width()
-                .separate(Space::Sm)
-                .children(failure)
-                .child(todo::view(tool))
-                .children(pictures),
-        );
-        return tool_card::card(header, Some(body), diagnostics());
-    }
     let mut block = col().full_width();
     let mut has_body_content = false;
     let task_body = (is_task && !probe)
@@ -434,6 +419,31 @@ pub(super) fn render_body(
             }
         }
     }
+    if tool.name == "todowrite" {
+        let pictures: Vec<_> = media::tool(s, key, &tool.pictures).collect();
+        if failure.is_none() && pictures.is_empty() {
+            let plan = todo::view(tool);
+            let body = if has_body_content {
+                col()
+                    .full_width()
+                    .child(tool_card::io_section_box(block, true, false))
+                    .child(plan)
+            } else {
+                plan
+            };
+            return transcript::tool_card_framed(header, Some(body), diagnostics());
+        }
+        let body = tool_card::padded_block(
+            col()
+                .full_width()
+                .separate(Space::Sm)
+                .children(failure)
+                .child(todo::view(tool))
+                .children(pictures),
+        );
+        push_section(&mut block, &mut has_body_content, body);
+        return tool_card::card(header, Some(block), diagnostics());
+    }
     if let Some(details) = task_body.or(execute_details) {
         push_section(
             &mut block,
@@ -459,7 +469,7 @@ pub(super) fn render_body(
             pending,
             active,
             probe,
-            skill,
+            skill: skill && (has_output || expanded_tool_output.is_some()),
             has_output,
             specialized_task,
             input_section_visible,

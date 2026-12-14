@@ -1,4 +1,4 @@
-use super::{LoadOutcome, LoadStamp, PendingSideCarOpen, SharedSideCars};
+use super::{LoadStamp, PendingSideCarOpen, SharedSideCars};
 use crate::{platform, strings::t};
 use codenomad_client::{
     bounded,
@@ -128,9 +128,13 @@ impl SharedSideCars {
     }
 
     pub(crate) fn apply_event(&mut self, event: WorkspaceEvent) -> bool {
-        // Only removals replay: an update may predate the answer, a removed ID never returns.
-        if self.flight.is_some() && matches!(event, WorkspaceEvent::SidecarRemoved { .. }) {
-            self.flight_events.push(event.clone());
+        if self.flight.is_some() {
+            let (id, value) = match &event {
+                WorkspaceEvent::SidecarUpdated(item) => (&item.id, Some(item.clone())),
+                WorkspaceEvent::SidecarRemoved { id } => (id, None),
+                _ => return false,
+            };
+            self.flight_events.insert(id.clone(), value);
         }
         if !self.loaded {
             return false;
@@ -189,6 +193,9 @@ impl SharedSideCars {
         };
         self.reset_for_owner(Some(&backend.client_id));
         self.drop_stale_flight(backend);
+        if !crate::settings::ServerOwner::backend_verified(backend) {
+            return false;
+        }
         if self.flight.is_some() {
             if force {
                 self.trailing_refresh = true;
@@ -200,9 +207,7 @@ impl SharedSideCars {
         }
         // The observer wakes us after reattestation. Starting a rejected read here would
         // wake the poller again immediately while the connection is still down.
-        if ((self.loaded || self.parked) && !force)
-            || !crate::settings::ServerOwner::backend_verified(backend)
-        {
+        if (self.loaded || self.parked) && !force {
             return false;
         }
         self.start_load(backend, wake);
@@ -255,14 +260,14 @@ impl SharedSideCars {
             {
                 Err(connect_error)
             } else {
-                match sidecars::list(&backend).await {
-                    Ok(items) => {
+                match sidecars::catalog(&backend).await {
+                    Ok(catalog) => {
                         let post_ok = attested_ok()
                             && (!backend.client.tracks_server_attestation()
                                 || backend.attest_server().await.is_ok())
                             && attested_ok();
                         if post_ok {
-                            Ok(items)
+                            Ok(catalog)
                         } else {
                             Err(connect_error)
                         }
@@ -270,7 +275,7 @@ impl SharedSideCars {
                     Err(e) => Err(e.to_string()),
                 }
             };
-            let _ = out.send(LoadOutcome::Loaded(result)).await;
+            let _ = out.send(result).await;
             if let Some(wake) = wake {
                 wake();
             }
@@ -286,6 +291,13 @@ impl SharedSideCars {
             !stamp.matches(backend) || !crate::settings::ServerOwner::backend_verified(backend)
         });
         if stale {
+            if current_backend.is_some_and(|backend| {
+                backend.client_id == stamp.owner
+                    && !crate::settings::ServerOwner::backend_verified(backend)
+            }) {
+                self.parked = true;
+                self.error = Some(t("rune.connect_error").to_owned());
+            }
             self.flight = None;
             self.trailing_refresh = false;
             self.trailing_wake = None;
@@ -295,22 +307,38 @@ impl SharedSideCars {
         }
         let stamp = stamp.clone();
         match rx.try_recv() {
-            Ok(LoadOutcome::Loaded(result)) => {
+            Ok(result) => {
                 self.flight = None;
                 self.loading = false;
                 let events = std::mem::take(&mut self.flight_events);
                 let trailing = std::mem::take(&mut self.trailing_refresh);
                 let trailing_wake = self.trailing_wake.take();
                 match result {
-                    Ok(items) => {
-                        if !trailing || (!self.loaded && self.items.is_empty()) {
-                            self.items = items;
+                    Ok(catalog) => {
+                        if !trailing {
+                            self.items = catalog.items;
                             self.loaded = true;
-                            self.parked = false;
+                            self.parked = !catalog.complete;
                             self.error = None;
-                            self.last_ok_load = Some(stamp);
-                            for event in events {
-                                self.apply_event(event);
+                            // Partial rows are displayable, but cannot settle writes or prune tabs.
+                            if catalog.complete {
+                                self.last_ok_load = Some(stamp);
+                            } else {
+                                self.last_ok_load = None;
+                                self.last_failed_load = Some(stamp);
+                            }
+                            for (id, update) in events {
+                                // The server stamps updates in fixed-width UTC. On a tie the
+                                // list wins: an older event may still be in transit.
+                                if let Some(item) = update {
+                                    if !self.items.iter().any(|listed| {
+                                        listed.id == id && listed.updated_at >= item.updated_at
+                                    }) {
+                                        self.upsert(item);
+                                    }
+                                } else {
+                                    self.remove(&id);
+                                }
                             }
                         }
                     }

@@ -12,9 +12,14 @@ pub enum Content<'a> {
     Binary,
 }
 
+fn extension(path: &str) -> String {
+    path.rsplit_once('.')
+        .map_or("", |(_, ext)| ext)
+        .to_ascii_lowercase()
+}
+
 pub fn content<'a>(path: &str, bytes: &'a [u8]) -> Content<'a> {
-    let extension = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    let mime = match extension.as_str() {
+    let mime = match extension(path).as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
         "webp" => Some("image/webp"),
@@ -41,14 +46,10 @@ pub fn content<'a>(path: &str, bytes: &'a [u8]) -> Content<'a> {
 }
 
 pub fn text_format(path: &str) -> Format {
-    match path
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("md" | "markdown") => Format::Markdown,
-        Some("mmd") => Format::Mermaid,
-        Some("html" | "htm") => Format::Html,
+    match extension(path).as_str() {
+        "md" | "markdown" => Format::Markdown,
+        "mmd" => Format::Mermaid,
+        "html" | "htm" => Format::Html,
         _ => Format::Source,
     }
 }

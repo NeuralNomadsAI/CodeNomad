@@ -11,6 +11,7 @@ import {chromium} from 'playwright'
 import {bundleAssetPaths} from '../../../scripts/rune/web-workspace-policy.mjs'
 import {serverBinary} from './fixture-binaries.mjs'
 import {privateEnvironment} from './private-profile.mjs'
+import {waitForRustOrigin} from './fixture-origin.mjs'
 
 const bundle = path.resolve(process.argv[2])
 const loseCreation = !process.argv.includes('--success')
@@ -80,12 +81,7 @@ rust.stdout.on('data',chunk=>log+=chunk)
 rust.stderr.on('data',chunk=>log+=chunk)
 const mime = {'.html':'text/html','.js':'text/javascript','.wasm':'application/wasm','.css':'text/css','.json':'application/json'}
 try {
-  let origin
-  for (const until = Date.now()+20_000; !origin;) {
-    assert(Date.now()<until && rust.exitCode===null,log)
-    origin = log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
-    if (!origin) await new Promise(resolve=>setTimeout(resolve,25))
-  }
+  const origin = await waitForRustOrigin(rust)
   const login = await fetch(`${origin}/api/auth/login`,{method:'POST',headers:{'content-type':'application/json'},
     body:JSON.stringify({username:'codenomad',password:'fixture-backend'})})
   assert.equal(login.status,200)

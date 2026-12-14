@@ -185,6 +185,19 @@ struct ExpandAttemptKey {
     children_version: u64,
 }
 
+#[derive(Default)]
+struct BranchActivity {
+    revision: Option<(u64, u64, u64, (u64, u64, u64, u64, u64))>,
+    seen: HashMap<String, crate::workspace::SessionRowStatus>,
+}
+
+#[derive(Default)]
+struct SavedExpansion {
+    expanded: HashSet<String>,
+    last_active: Option<String>,
+    activity: BranchActivity,
+}
+
 enum DeleteOutcome {
     Deleted,
     Failed,
@@ -234,7 +247,8 @@ pub(crate) struct Host {
     expanded_version: u64,
     /// Each other project's expanded rows and the active session it last opened the path of,
     /// kept while another project's list shows.
-    expanded_by_project: HashMap<(String, String), (HashSet<String>, Option<String>)>,
+    expanded_by_project: HashMap<(String, String), SavedExpansion>,
+    activity: BranchActivity,
     filters: FilterBarState,
     collation: std::cell::OnceCell<Option<crate::platform::collation::Collation>>,
     pub(in crate::shell) projection_cache:
@@ -259,12 +273,19 @@ impl Host {
         if let Some((backend, project, _)) = self.scope_key.take() {
             let expanded = std::mem::take(&mut self.expanded);
             let last_active = self.last_active_session.take();
+            let activity = std::mem::take(&mut self.activity);
             if !expanded.is_empty() || last_active.is_some() {
-                self.expanded_by_project
-                    .insert((backend, project), (expanded, last_active));
+                self.expanded_by_project.insert(
+                    (backend, project),
+                    SavedExpansion {
+                        expanded,
+                        last_active,
+                        activity,
+                    },
+                );
             }
         }
-        let (restored, last_active) = next
+        let restored = next
             .as_ref()
             .and_then(|(backend, project, _)| {
                 self.expanded_by_project
@@ -293,14 +314,16 @@ impl Host {
         self.delete_writes.clear();
         self.rename = None;
         self.delete_confirm = None;
-        self.expanded = restored;
+        self.expanded = restored.expanded;
+        self.activity = restored.activity;
+        self.activity.revision = None;
         self.expanded_version = self.expanded_version.wrapping_add(1);
         self.filters = FilterBarState::default();
         self.projection_cache.borrow_mut().take();
         self.selected_sessions.clear();
         self.selection_sweep = Default::default();
         self.badge_sweep = Default::default();
-        self.last_active_session = last_active;
+        self.last_active_session = restored.last_active;
         self.last_expand_attempt = None;
         self.auto_page = None;
         self.auto_page_epoch = 0;

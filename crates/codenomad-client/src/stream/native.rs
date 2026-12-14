@@ -58,7 +58,7 @@ fn spawn_pong<C: Clock + Clone + Send + Sync + 'static>(
     watchdog: &Arc<Watchdog<C>>,
     probes: &ProbeSource,
     cancel_rx: &crate::Receiver<()>,
-    abort_tx: &crate::Sender<bool>,
+    shared: &Arc<SharedStream>,
 ) -> Option<crate::Receiver<()>> {
     if in_flight
         .compare_exchange(false, true, SeqCst, SeqCst)
@@ -74,7 +74,7 @@ fn spawn_pong<C: Clock + Clone + Send + Sync + 'static>(
     let pong_watchdog = watchdog.fork();
     let pong_probe = probes.subscribe();
     let cancel_rx = cancel_rx.clone();
-    let abort_tx = abort_tx.clone();
+    let shared = shared.clone();
     crate::runtime::spawn(async move {
         let _done = done_tx;
         let _guard = ClearOnDrop(in_flight);
@@ -115,13 +115,8 @@ fn spawn_pong<C: Clock + Clone + Send + Sync + 'static>(
         .await;
         match step {
             PongStep::Done(Ok(_)) => watchdog.activity(),
-            PongStep::Done(Err(err)) => {
-                let expired = super::terminal_auth_failure(&b, &err);
-                let _ = abort_tx.try_send(expired);
-            }
-            PongStep::Stale => {
-                let _ = abort_tx.try_send(false);
-            }
+            PongStep::Done(Err(err)) => shared.abort_read(super::terminal_auth_failure(&b, &err)),
+            PongStep::Stale => shared.abort_read(false),
             PongStep::Cancelled => {}
         }
         drop(pong_probe);
@@ -169,9 +164,7 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
         Chunk(Option<std::result::Result<B, reqwest::Error>>),
         Stale,
         Stopped,
-        PongAbort(bool),
     }
-    let mut auth_expired = false;
     let mut pong_done: Option<crate::Receiver<()>> = None;
     {
         let handshake_probe = probes.subscribe();
@@ -211,8 +204,7 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
         let response = match connected {
             ConnectOutcome::Response(Ok(response)) => response,
             ConnectOutcome::Response(Err(err)) => {
-                auth_expired = super::terminal_auth_failure(&b, &err);
-                shared.finish(&hub, auth_expired);
+                shared.finish(&hub, super::terminal_auth_failure(&b, &err));
                 return;
             }
             ConnectOutcome::Stale | ConnectOutcome::Stopped => {
@@ -240,14 +232,9 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
         let read_probe = probes.subscribe();
         let pong_in_flight = Arc::new(AtomicBool::new(false));
         let (pong_cancel_tx, pong_cancel_rx) = crate::bounded::<()>(1);
-        let (pong_abort_tx, pong_abort_rx) = crate::bounded::<bool>(1);
         let mut chunks = std::pin::pin!(response.bytes_stream());
         let mut parser = Parser::default();
         loop {
-            if let Ok(expired) = pong_abort_rx.try_recv() {
-                auth_expired = expired;
-                break;
-            }
             let next = futures_lite::future::or(
                 async {
                     futures_lite::future::or(
@@ -255,19 +242,10 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
                             let _ = stop_rx.recv().await;
                             NextChunk::Stopped
                         },
-                        futures_lite::future::or(
-                            async {
-                                if let Ok(expired) = pong_abort_rx.recv().await {
-                                    NextChunk::PongAbort(expired)
-                                } else {
-                                    std::future::pending().await
-                                }
-                            },
-                            async {
-                                watchdog.wait_until_stale(&read_probe, None).await;
-                                NextChunk::Stale
-                            },
-                        ),
+                        async {
+                            watchdog.wait_until_stale(&read_probe, None).await;
+                            NextChunk::Stale
+                        },
                     )
                     .await
                 },
@@ -277,14 +255,10 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
             let chunk = match next {
                 NextChunk::Chunk(Some(Ok(bytes))) => bytes,
                 NextChunk::Chunk(Some(Err(err))) => {
-                    auth_expired = super::terminal_auth_failure(&b, &err.into());
+                    shared.abort_read(super::terminal_auth_failure(&b, &err.into()));
                     break;
                 }
                 NextChunk::Chunk(None) | NextChunk::Stale | NextChunk::Stopped => break,
-                NextChunk::PongAbort(expired) => {
-                    auth_expired = expired;
-                    break;
-                }
             };
             if chunk.as_ref().is_empty() {
                 continue;
@@ -302,7 +276,7 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
                             &watchdog,
                             &probes,
                             &pong_cancel_rx,
-                            &pong_abort_tx,
+                            &shared,
                         ) {
                             pong_done = Some(done);
                         }
@@ -334,7 +308,7 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
     if let Some(done) = pong_done {
         let _ = done.recv().await;
     }
-    shared.finish(&hub, auth_expired);
+    shared.finish(&hub, false);
 }
 
 #[cfg(test)]

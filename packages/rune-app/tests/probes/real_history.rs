@@ -30,6 +30,11 @@ fn wait_frames(
         sample(rt);
     }
 }
+pub(super) fn count_reconnecting(state: &State, frames: &mut usize) {
+    if state.phase.reconnecting() {
+        *frames += 1;
+    }
+}
 fn canonical(rt: &Runtime<State>, rows: &[serde_json::Value]) {
     assert_eq!(
         rt.state.messages.len(),
@@ -73,9 +78,7 @@ pub fn run() {
     let (mut max_jump, mut frames, mut reconnecting) = (0.0f32, 0, 0);
     let mut sample = |rt: &Runtime<State>| {
         frames += 1;
-        if rt.state.phase == Phase::Reconnecting {
-            reconnecting += 1;
-        }
+        count_reconnecting(&rt.state, &mut reconnecting);
         max_jump = max_jump.max(check_anchor(rt, &reading));
     };
     sample(&rt);

@@ -63,8 +63,11 @@ pub fn request(s: &mut State, tx: &mut Tx) {
             return;
         }
         if !super::long_paste::paste(s, content.text(), tx) {
+            let literals: Vec<_> = super::literal::ranges(&s.draft).collect();
             s.draft.paste(content.text());
-            super::view::changed(s, tx);
+            if s.draft.text != text || !super::literal::ranges(&s.draft).eq(literals) {
+                super::view::changed(s, tx);
+            }
         }
     });
 }
@@ -348,5 +351,27 @@ mod tests {
         rt.frame(0.0);
         assert_eq!(rt.state.draft.text, "PASTED_CLIPBOARD");
         assert!(rt.state.draft.focused);
+    }
+
+    #[test]
+    fn draft_review_identical_primary_paste_keeps_late_confirmation_authority() {
+        let mut rt = composer_runtime("same");
+        rt.update(|s, _| {
+            s.draft = rune::TextEdit::new("same");
+            s.draft.set_selection(0, 4);
+            s.composer.restore_unconfirmed(
+                crate::composer::UnconfirmedPrompt::fixture_unedited_text(
+                    "msg_same".into(),
+                    "same",
+                ),
+            );
+        });
+        rt.update(|s, tx| request(s, tx));
+        rt.frame(0.0);
+        rt.frame(0.0);
+        assert!(!rt.state.composer.device.busy());
+        assert_eq!(rt.state.draft.text, "same");
+        crate::composer::confirm_unconfirmed_id(&mut rt.state, "msg_same");
+        assert!(rt.state.draft.text.is_empty());
     }
 }

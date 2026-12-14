@@ -207,9 +207,9 @@ pub(crate) fn append_overlay(s: &State, cx: &rune::Cx<State>, layer: &mut Vec<El
     });
 
     let mut rows: Vec<El> = Vec::new();
-    if let Some(error) = &browser.error {
+    if browser.error.is_some() {
         rows.push(rune_theme_codenomad::feedback::retry_block(
-            error.as_str(),
+            t("directoryBrowser.load.errorFallback"),
             None,
             Some(button_tx(
                 RETRY_BUTTON,

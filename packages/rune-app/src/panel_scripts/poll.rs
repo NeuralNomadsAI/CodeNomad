@@ -36,11 +36,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         host.revalidate();
     }
     host.list_demanded = ready_to_list;
-    let session = host
-        .backend
-        .as_ref()
-        .map(|backend| backend.session.clone())
-        .filter(|session| !session.is_empty());
+    let session = host.session_id().map(str::to_owned);
     let followed = *host.session.borrow() != session;
     if followed {
         *host.session.borrow_mut() = session.clone();

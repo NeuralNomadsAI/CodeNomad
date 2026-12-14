@@ -4,6 +4,9 @@ use codenomad_client::sidecars::{PrefixMode, SideCarStatus};
 use rune::{Env, Runtime};
 use rune_theme_codenomad::layout;
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod lifecycle;
+
 fn test_state() -> State {
     let mut s = crate::init();
     s.screen = crate::Screen::Chat { launcher: None };
@@ -180,6 +183,10 @@ fn unavailable_session_preview_offers_external_open_for_direct_urls_and_fits_nar
     let mut restricted_entry = SessionPreview::new(DEFAULT_PREVIEW_URL.into(), true);
     restricted_entry.proxy_token = Some("tok".into());
     restricted_entry.resolved_url = "https://host/previews/tok/".into();
+    restricted
+        .preview
+        .owners
+        .request("direct-session", MAIN_WINDOW_ID, "direct", None);
     restricted
         .preview
         .shown
@@ -830,6 +837,51 @@ fn detached_preview_follows_project_lifetime_and_localizes_errors() {
         !detached::is_detached(&rt.state, "direct-session"),
         "leaving the owning project must close the detached preview"
     );
+}
+
+#[test]
+#[cfg(any(
+    target_os = "android",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux"
+))]
+fn restricted_native_navigation_records_only_the_logical_site_address() {
+    let mut s = test_state();
+    let mut entry = SessionPreview::new("https://app.test/a".into(), true);
+    entry.proxy_token = Some("fixture".into());
+    entry.resolved_url = "https://host.test/previews/fixture/a".into();
+    s.preview.sessions.insert("session".into(), entry);
+    let mut rt = Runtime::new(s, |_, _| rune::el(), (400.0, 300.0), Env::new(true, 1.0));
+    let content = "https://host.test/previews/fixture/b?q=1#item";
+    let logical = "https://app.test/b?q=1#item";
+    for source in [
+        content,
+        "https://other.test/previews/fixture/c",
+        "https://host.test/previews/fixture-other/c",
+    ] {
+        rt.update(|s, tx| {
+            apply_session_events(
+                s,
+                "session",
+                vec![
+                    WebViewEvent::SourceChanged(source.into()),
+                    WebViewEvent::HistoryChanged {
+                        can_go_back: true,
+                        can_go_forward: false,
+                    },
+                ],
+                tx,
+            );
+        });
+        let entry = &rt.state.preview.sessions["session"];
+        assert_eq!(entry.resolved_url, content);
+        assert_eq!(entry.address.text, logical);
+        assert_eq!(entry.target_url, logical);
+        assert_eq!(entry.history.current(), Some(logical));
+    }
+    let entry = rt.state.preview.sessions.get_mut("session").unwrap();
+    assert_eq!(entry.history.back(), Some("https://app.test/a"));
 }
 
 #[test]

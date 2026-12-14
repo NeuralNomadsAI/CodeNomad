@@ -356,6 +356,7 @@ pub(crate) fn undo_sync_for_manual_scroll(s: &mut State, min_scroll_seq: u64, tx
     let manual_seq = s.transcript_display.reading().manual_scroll_seq();
     let scroll_seq = s.transcript_display.reading().scroll_seq();
     s.messages = undo.messages;
+    s.transcript_display.messages.revoke_window();
     s.transcript_display.note_session_candidates_changed();
     s.can_older = undo.can_older;
     s.history_detached = undo.history_detached;

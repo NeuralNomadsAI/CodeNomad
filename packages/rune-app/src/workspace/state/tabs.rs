@@ -2,7 +2,7 @@ use super::{
     Cache, State, Tab, TextEdit, Tx, Ui, Workspace, busy, capture, capture_files_mode, entry,
     same_project,
 };
-use crate::platform;
+use crate::{launcher::remote_sidecars::same_remote_server, platform};
 
 pub(super) fn stash(s: &mut State) {
     // History browsing is temporary; inactive tabs retain only their fresh draft.
@@ -236,40 +236,41 @@ pub(crate) fn active_sidecar_tab_key(s: &State) -> Option<String> {
     matches!(entry.saved, Tab::SideCar(_)).then(|| entry.key.clone())
 }
 
-/// Closes the tabs of SideCars the host no longer lists, as soon as the window can: whichever
-/// stream reported the removal, and for tabs restored from a previous run. A pending or failed
-/// read keeps them.
+/// Close confirmed removals when the window is free. Remote tabs carry their own receipt;
+/// only host tabs can be pruned against the host's catalogue.
 pub(crate) fn close_unlisted_sidecar_tabs(s: &mut State, tx: &mut Tx) -> bool {
-    // A saved server's SideCar is not among the host's.
-    let host_sidecar = |entry: &super::Entry| {
-        matches!(entry.saved, Tab::SideCar(_)) && entry.remote_sidecar.is_none()
+    let Some(ui) = s.workspace.as_ref().filter(|_| !busy(s)) else {
+        return false;
     };
-    let has_sidecar_tab = s
-        .workspace
-        .as_ref()
-        .is_some_and(|ui| ui.entries.iter().any(host_sidecar));
-    if !has_sidecar_tab || busy(s) {
+    let has_host_tab = ui
+        .entries
+        .iter()
+        .any(|entry| matches!(entry.saved, Tab::SideCar(_)) && entry.remote_sidecar.is_none());
+    let listed = if has_host_tab {
+        crate::settings::listed_sidecar_ids(s)
+    } else {
+        None
+    };
+    if has_host_tab && listed.is_none() {
+        crate::settings::reread_stale_sidecars(s);
+    }
+    let keys: Vec<_> = ui
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let Tab::SideCar(id) = &entry.saved else {
+                return None;
+            };
+            let removed = match &entry.remote_sidecar {
+                Some((item, _)) => entry.remote_sidecar_removed && item.id == *id,
+                None => listed.as_ref().is_some_and(|items| !items.contains(id)),
+            };
+            removed.then(|| entry.key.clone())
+        })
+        .collect();
+    if keys.is_empty() {
         return false;
     }
-    let Some(listed) = crate::settings::listed_sidecar_ids(s) else {
-        crate::settings::reread_stale_sidecars(s);
-        return false;
-    };
-    let keys: Vec<String> = s
-        .workspace
-        .as_ref()
-        .map(|ui| {
-            ui.entries
-                .iter()
-                .filter_map(|entry| match &entry.saved {
-                    Tab::SideCar(id) if host_sidecar(entry) && !listed.contains(id) => {
-                        Some(entry.key.clone())
-                    }
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     let tabs = |s: &State| {
         s.workspace.as_ref().map_or(0, |ui| {
             ui.entries
@@ -290,7 +291,7 @@ pub(super) fn poll_sidecar_activation(s: &mut State, tx: &mut Tx) -> bool {
         let (key, opened) = ui.sidecar_activation.as_ref()?;
         let entry = &ui.entries[ui.active];
         match &entry.saved {
-            Tab::SideCar(id) if !opened && key == &entry.key => {
+            Tab::SideCar(id) if !opened && key == &entry.key && !entry.remote_sidecar_removed => {
                 Some((id.clone(), entry.remote_sidecar.clone()))
             }
             _ => None,
@@ -458,6 +459,7 @@ pub(crate) fn open_remote_sidecar_in_tab(
         if let Some(ui) = &mut s.workspace {
             let active = ui.active;
             ui.entries[active].remote_sidecar = Some(bound.clone());
+            ui.entries[active].remote_sidecar_removed = false;
             // A new revision so the snapshot saved next replaces the one taken as a host SideCar.
             ui.changed();
         }
@@ -587,6 +589,15 @@ fn open_sidecar_tab_entry(
 }
 
 fn append_tab(s: &mut State, tab: Tab, tx: &mut Tx) {
+    append_tab_on_server(s, tab, None, tx);
+}
+
+pub(super) fn append_tab_on_server(
+    s: &mut State,
+    tab: Tab,
+    server: Option<crate::launcher::saved_server::Selection>,
+    tx: &mut Tx,
+) {
     if !can_new(s) {
         return;
     }
@@ -594,7 +605,9 @@ fn append_tab(s: &mut State, tab: Tab, tx: &mut Tx) {
     stash(s);
     let created_key = if let Some(ui) = &mut s.workspace {
         let key = format!("tab-{}", ui.next_key);
-        ui.entries.push(entry(key.clone(), tab));
+        let mut item = entry(key.clone(), tab);
+        item.selected_server = server;
+        ui.entries.push(item);
         ui.next_key += 1;
         ui.active = ui.entries.len() - 1;
         ui.changed();
@@ -715,27 +728,31 @@ pub(super) fn path_basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-pub(super) fn sanitize_project_name(raw: &str) -> Option<String> {
-    let cleaned: String = raw
-        .chars()
-        .map(|ch| if ch.is_control() { ' ' } else { ch })
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut out = String::new();
-    let mut units = 0usize;
-    for ch in trimmed.chars() {
-        let next = ch.len_utf16();
-        if units + next > 256 {
-            break;
+impl Workspace {
+    pub(crate) fn matches_primary_host(&self, server: Option<&str>) -> bool {
+        match self.backend_id.as_deref() {
+            None => true,
+            Some("web" | "external") => self.server_id.as_deref() == server,
+            Some(_) => false,
         }
-        out.push(ch);
-        units += next;
     }
-    let final_name = out.trim();
-    (!final_name.is_empty()).then(|| final_name.to_owned())
+
+    pub(crate) fn sanitize_project_name(raw: &str) -> Option<String> {
+        let mut out = String::new();
+        let mut units = 0;
+        for ch in raw
+            .trim_start_matches(|c: char| c.is_whitespace() || c.is_control())
+            .chars()
+        {
+            units += ch.len_utf16();
+            if units > 256 {
+                break;
+            }
+            out.push(if ch.is_control() { ' ' } else { ch });
+        }
+        out.truncate(out.trim_end().len());
+        (!out.is_empty()).then_some(out)
+    }
 }
 
 pub fn active_project_title(s: &State) -> Option<&str> {
@@ -775,6 +792,38 @@ pub fn tab_folder(s: &State, tab_key: &str) -> Option<String> {
         })
 }
 
+impl Ui {
+    pub(crate) fn inactive_recent_target(
+        &self,
+        key: &str,
+    ) -> Option<(
+        &str,
+        &crate::backend::Backend,
+        Option<&crate::launcher::saved_server::Selection>,
+    )> {
+        let entry = self.entries.iter().find(|entry| entry.key == key)?;
+        let Tab::Workspace(w) = &entry.saved else {
+            return None;
+        };
+        let backend = entry.binding.as_ref()?;
+        let selected = entry.selected_server.as_ref();
+        if w.temporary
+            || backend.client.attestation_revoked()
+            || backend.client.server_identity_mismatch()
+            || backend.client.relayed() != selected.is_some()
+            || selected.is_some_and(|server| {
+                w.backend_id.as_ref() != Some(&server.profile.id) || w.server_id.is_none()
+            })
+            || w.server_id
+                .as_deref()
+                .is_some_and(|id| backend.client.server_identity() != Some(id))
+        {
+            return None;
+        }
+        Some((&w.folder, backend, selected))
+    }
+}
+
 fn apply_folder_name(
     ui: &mut super::Ui,
     folder: &str,
@@ -782,7 +831,7 @@ fn apply_folder_name(
     server_id: &Option<String>,
     raw_name: &str,
 ) -> bool {
-    let next_name = sanitize_project_name(raw_name);
+    let next_name = Workspace::sanitize_project_name(raw_name);
     let mut changed = false;
     for entry in &mut ui.entries {
         if let Tab::Workspace(w) = &mut entry.saved
@@ -919,22 +968,6 @@ pub(crate) fn open_tab_for_host_sidecar(s: &State, sidecar_id: &str) -> Option<S
     })
 }
 
-fn same_remote_server(a: &crate::backend::Backend, b: &crate::backend::Backend) -> bool {
-    // Closing a Settings observer expires its live attestation, not the relay identity.
-    if a.client.relayed() || b.client.relayed() {
-        return a.client.same_relay_generation(&b.client)
-            && a.client.server_identity() == b.client.server_identity();
-    }
-    if a.base != b.base || a.client.attestation_revoked() || b.client.attestation_revoked() {
-        return false;
-    }
-    match (a.client.server_identity(), b.client.server_identity()) {
-        (Some(id_a), Some(id_b)) => id_a == id_b,
-        (None, None) => true,
-        _ => false,
-    }
-}
-
 impl Ui {
     pub(crate) fn device_sidecar_name(
         &self,
@@ -983,8 +1016,7 @@ impl Ui {
             let matches = match &e.saved {
                 Tab::Workspace(w) if !sidecar => {
                     let same = if profile.is_empty() {
-                        e.selected_server.is_none()
-                            && matches!(w.backend_id.as_deref(), None | Some("external" | "web"))
+                        e.selected_server.is_none() && w.matches_primary_host(Some(server))
                     } else {
                         w.backend_id.as_deref() == Some(profile)
                             && w.server_id.as_deref() == Some(server)
@@ -1063,13 +1095,24 @@ impl Ui {
     pub(crate) fn update_remote_sidecar(
         &mut self,
         backend: &crate::backend::Backend,
-        updated: &codenomad_client::sidecars::SideCar,
+        id: &str,
+        updated: Option<&codenomad_client::sidecars::SideCar>,
     ) {
-        if let Some((item, owner)) = &mut self.entries[self.active].remote_sidecar
-            && item.id == updated.id
-            && owner.client.same_connection(&backend.client)
-        {
-            *item = updated.clone();
+        let mut renamed = false;
+        for entry in &mut self.entries {
+            if let Some((item, owner)) = &mut entry.remote_sidecar
+                && item.id == id
+                && same_remote_server(owner, backend)
+            {
+                entry.remote_sidecar_removed = updated.is_none();
+                if let Some(updated) = updated {
+                    renamed |= item.name != updated.name;
+                    *item = updated.clone();
+                }
+            }
+        }
+        if renamed {
+            self.changed();
         }
     }
 }
@@ -1203,7 +1246,7 @@ pub fn remove_closed_recent(s: &mut State, folder: &str) -> bool {
         {
             continue;
         }
-        if !w.view.has_pending_inputs() {
+        if !w.view.has_pending_inputs() && !w.has_saved_draft() && w.attachment_parts.is_empty() {
             ui.closed.remove(index);
             ui.closed_restored.remove(index);
             ui.closed_derived_from.remove(index);

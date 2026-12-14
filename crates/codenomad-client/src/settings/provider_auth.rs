@@ -1143,6 +1143,14 @@ pub async fn activate_credential(
     check_empty_response(response).await
 }
 
+pub fn credential_label(label: &str) -> Option<&str> {
+    let trimmed = label.trim();
+    (!trimmed.is_empty()
+        && trimmed.encode_utf16().take(MAX_LABEL + 1).count() <= MAX_LABEL
+        && !trimmed.contains(char::is_control))
+    .then_some(trimmed)
+}
+
 pub async fn rename_credential(
     backend: &Backend,
     workspace: &str,
@@ -1150,13 +1158,7 @@ pub async fn rename_credential(
     credential_id: &str,
     label: &str,
 ) -> std::result::Result<(), AuthError> {
-    let trimmed = label.trim();
-    if trimmed.is_empty()
-        || trimmed.chars().take(MAX_LABEL + 1).count() > MAX_LABEL
-        || trimmed.contains(char::is_control)
-    {
-        return Err(AuthError::Failed);
-    }
+    let trimmed = credential_label(label).ok_or(AuthError::Failed)?;
     let url = instance_url(backend, workspace, &["credential", credential_id])?;
     let response = backend
         .client
@@ -1564,6 +1566,7 @@ fn parse_connections(value: &Value) -> Vec<Connection> {
                 };
                 out.push(Connection::Env { name, needs_auth });
             }
+            _ if out.is_empty() => break,
             _ => {}
         }
     }
@@ -1777,6 +1780,26 @@ fn email(value: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audit_prefs_unknown_primary_connection_never_promotes_a_saved_account() {
+        let rows = parse_catalog(
+            &json!([{"id":"demo","connections":[
+                {"type":"unrecognized"},
+                {"type":"credential","id":"c2","label":"Secondary"}
+            ]}]),
+            &json!([{"id":"demo"}]),
+            &json!([]),
+            &json!([]),
+        )
+        .unwrap();
+        assert!(
+            rows[0]
+                .active_connection()
+                .and_then(Connection::credential_id)
+                .is_none()
+        );
+    }
 
     #[test]
     fn parse_catalog_classifies_configured_configurable_and_excludes_search_only() {

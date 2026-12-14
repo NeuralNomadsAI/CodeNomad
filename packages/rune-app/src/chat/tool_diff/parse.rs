@@ -86,6 +86,10 @@ fn check_patch(patch: &str) -> Option<usize> {
     };
     let mut lines = patch.lines().peekable();
     while let Some(line) = lines.next() {
+        // A leftover historical directive would be silently dropped by the unified parser.
+        if line.starts_with("*** ") {
+            return None;
+        }
         if is_hunk(line)
             || line.starts_with("diff --git ")
             || (remaining == Some([0, 0])

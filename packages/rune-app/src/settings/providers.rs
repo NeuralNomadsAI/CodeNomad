@@ -6,6 +6,7 @@ mod modal;
 #[cfg(test)]
 mod tests;
 mod visibility;
+pub(super) use visibility::Visibility;
 mod websearch;
 
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -260,7 +261,8 @@ impl Target {
     ) -> bool {
         let mut changed = std::mem::replace(&mut self.stats_status, status) != status;
         for (index, lane) in changes.iter().enumerate() {
-            if self.matches(lane) {
+            // Usage totals cover every workspace on this service.
+            if !matches!(lane, CatalogueChanges::None) {
                 self.stats[index] = self.stats[index].wrapping_add(1);
                 changed = true;
             }
@@ -268,11 +270,9 @@ impl Target {
         changed
     }
 
-    pub(super) fn stats_hint(&mut self, workspace: &str, urgent: bool) {
-        if self.is_workspace(workspace) {
-            let counter = &mut self.stats[usize::from(!urgent)];
-            *counter = counter.wrapping_add(1);
-        }
+    pub(super) fn stats_hint(&mut self, _workspace: &str, urgent: bool) {
+        let counter = &mut self.stats[usize::from(!urgent)];
+        *counter = counter.wrapping_add(1);
     }
 
     pub(super) fn backend(&self) -> &Backend {
@@ -467,6 +467,27 @@ impl Default for Catalog {
 }
 
 impl Catalog {
+    pub(super) fn prepare_visibility_close(&mut self, prefs: &mut super::Preferences) {
+        if self.visibility.has_unresolved_write() {
+            self.visibility.suspend();
+            prefs.closing_visibility = Some(Box::new(std::mem::take(&mut self.visibility)));
+        }
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", mobile)))]
+    pub(super) fn visibility_pending(&self) -> bool {
+        self.visibility.has_unresolved_write()
+    }
+
+    pub(super) fn observe_visibility(&mut self, prefs: &mut super::Preferences) {
+        if let Some(owner) = prefs.visibility_invalidated.take()
+            && let Some(target) = &prefs.provider_target
+            && owner == target.backend().client_id
+        {
+            self.visibility.invalidate();
+        }
+    }
+
     #[cfg(mobile)]
     pub(super) fn has_unresolved_writes(&self) -> bool {
         self.manager.has_unresolved_write()
@@ -504,7 +525,11 @@ impl Catalog {
         self.cancel_websearch_key();
     }
 
-    pub fn cancel_on_hide(&mut self) -> bool {
+    pub(super) fn poll_hidden(
+        &mut self,
+        target: Option<&Target>,
+        wake: Option<&rune::Waker>,
+    ) -> bool {
         let mut changed = self.manager.cancel_on_hide();
         if self.visibility.is_open() {
             self.visibility.close();
@@ -513,6 +538,7 @@ impl Catalog {
         changed |= self.websearch.borrow_mut().suspend();
         changed |= self.images.borrow_mut().suspend();
         changed |= self.cancel_websearch_key();
+        changed |= self.visibility.poll(target, wake);
         changed
     }
 

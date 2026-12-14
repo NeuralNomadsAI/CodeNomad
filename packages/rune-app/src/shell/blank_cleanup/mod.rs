@@ -72,6 +72,7 @@ struct Sweep {
 pub(crate) struct Host {
     dialog: Option<Box<ConfirmDialog>>,
     sweep: Option<Box<Sweep>>,
+    unavailable: Option<BlankCleanupError>,
     viewport: (f32, f32),
     generation: u64,
 }
@@ -329,6 +330,7 @@ fn confirm(s: &mut State, tx: &mut Tx) {
     }
 
     s.blank_cleanup.generation = s.blank_cleanup.generation.wrapping_add(1);
+    s.blank_cleanup.unavailable = None;
     let generation = s.blank_cleanup.generation;
     s.blank_cleanup.sweep = Some(Box::new(Sweep {
         generation,
@@ -431,7 +433,7 @@ fn spawn_delete(s: &State, backend: Backend, project: Project, session_id: Strin
     }
 }
 
-fn finish_sweep(s: &mut State, sweep: Sweep, unavailable: Option<&BlankCleanupError>, tx: &mut Tx) {
+fn finish_sweep(s: &mut State, sweep: Sweep, tx: &mut Tx) {
     if !sweep_current(s, &sweep) {
         return;
     }
@@ -454,7 +456,7 @@ fn finish_sweep(s: &mut State, sweep: Sweep, unavailable: Option<&BlankCleanupEr
         }
         emitted = true;
     }
-    if let Some(err) = unavailable {
+    if let Some(err) = s.blank_cleanup.unavailable.take() {
         let body = if err.is_route_unavailable() {
             t("instanceShell.worktree.unavailable")
         } else {
@@ -529,7 +531,7 @@ fn advance(s: &mut State, tx: &mut Tx) -> bool {
 
     if sweep.in_flight.is_empty() && sweep.pending_deletes.is_empty() && sweep.candidates.is_empty()
     {
-        finish_sweep(s, *sweep, None, tx);
+        finish_sweep(s, *sweep, tx);
         return true;
     }
     s.blank_cleanup.sweep = Some(sweep);
@@ -603,14 +605,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
     // Apply any already-completed deletions first so counts/sidebar stay accurate even if a
     // sibling reports route unavailability or a server outage in the same poll cycle.
-    let mut unavailable: Option<BlankCleanupError> = None;
     for (aborted, outcome) in completed {
         match outcome {
             StepOutcome::Verified { session_id, result } => match result {
                 Err(err) if err.is_unavailable() => {
-                    if unavailable.is_none() {
-                        unavailable = Some(err);
-                    }
+                    s.blank_cleanup.unavailable.get_or_insert(err);
                 }
                 Ok(true) => {
                     if !aborted
@@ -625,9 +624,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             },
             StepOutcome::Deleted { session_id, result } => match result {
                 Err(err) if err.is_unavailable() => {
-                    if unavailable.is_none() {
-                        unavailable = Some(err);
-                    }
+                    s.blank_cleanup.unavailable.get_or_insert(err);
                 }
                 Ok(true) => {
                     sweep.probed = true;
@@ -642,10 +639,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
-    if let Some(err) = unavailable {
-        sweep.in_flight.clear();
-        finish_sweep(s, *sweep, Some(&err), tx);
-        return true;
+    if s.blank_cleanup.unavailable.is_some() {
+        sweep.candidates.clear();
+        sweep.pending_deletes.clear();
+        sweep.in_flight.retain(|active| active.deleting);
     }
 
     s.blank_cleanup.sweep = Some(sweep);

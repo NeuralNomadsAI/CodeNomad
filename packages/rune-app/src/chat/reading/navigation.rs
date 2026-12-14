@@ -105,6 +105,10 @@ pub(super) fn user_target(s: &State, previous: bool) -> Option<String> {
     let visible = crate::chat::anchors::visible_rows(s);
     let current = user_position(s);
     let position = current.and_then(|id| visible.iter().position(|row| row.id == id));
+    // A pending jump outside the window must advance from its target in the outline.
+    if position.is_none() && s.transcript_display.reading().active_jump().is_some() {
+        return None;
+    }
     let rows = if previous {
         &visible[..position.unwrap_or(visible.len())]
     } else {
@@ -123,25 +127,38 @@ fn outline_user_target(
     entries: &[codenomad_client::timeline::Entry],
     boundary: Option<&str>,
     current: Option<&str>,
-    previous: bool,
+    steps: &[bool],
 ) -> Option<String> {
     use codenomad_client::timeline::Kind;
-    let visible = match boundary {
-        Some(boundary) => {
-            &entries[..codenomad_client::history::before_revert(entries, boundary, |row| &row.id)]
-        }
-        None => entries,
+    // The broker filters by sequence. Only an exact boundary can shorten a pending index.
+    let visible = boundary
+        .and_then(|id| entries.iter().position(|row| row.id == id))
+        .map_or(entries, |cut| &entries[..cut]);
+    let position = match current {
+        Some(id) => visible.iter().position(|row| row.id == id)?,
+        None => visible.len(),
     };
-    let position = current.and_then(|id| visible.iter().position(|row| row.id == id));
-    if previous {
-        visible[..position.unwrap_or(visible.len())]
-            .iter()
-            .rev()
-            .find(|row| row.kind == Kind::User)
-    } else {
-        position.and_then(|i| visible[i + 1..].iter().find(|row| row.kind == Kind::User))
+    // Visit each side once. Reversing direction retraces users, skipping an assistant origin.
+    let user = |row: &&codenomad_client::timeline::Entry| row.kind == Kind::User;
+    let mut earlier = visible[..position].iter().rev().filter(user);
+    let mut later = visible[(position + 1).min(visible.len())..]
+        .iter()
+        .filter(user);
+    let mut back = Vec::new();
+    let mut forward = Vec::new();
+    let origin = visible.get(position).filter(user);
+    let mut cursor = None;
+    for &previous in steps {
+        let (next, retrace) = if previous {
+            (back.pop().or_else(|| earlier.next()), &mut forward)
+        } else {
+            (forward.pop().or_else(|| later.next()), &mut back)
+        };
+        if let Some(row) = next {
+            retrace.extend(cursor.replace(row).or(origin));
+        }
     }
-    .map(|row| row.id.clone())
+    cursor.map(|row| row.id.clone())
 }
 
 fn can_read(s: &State) -> bool {
@@ -155,35 +172,55 @@ fn can_read(s: &State) -> bool {
             .is_none_or(|r| !r.reconnect_sync_pending())
 }
 
+fn in_window(s: &State, id: &str) -> bool {
+    crate::chat::anchors::visible_rows(s)
+        .iter()
+        .any(|row| row.id == id)
+}
+
 fn outside_window(s: &State, previous: bool) -> bool {
+    let more = if previous {
+        s.can_older
+    } else {
+        s.history_detached
+    };
     s.reader.is_some()
-        && if previous {
-            s.can_older
-        } else {
-            s.history_detached
-        }
+        && (more
+            || s.transcript_display
+                .reading()
+                .active_jump()
+                .is_some_and(|id| !in_window(s, id)))
+}
+
+fn current_lookup(s: &State) -> bool {
+    let reading = s.transcript_display.reading();
+    reading.lookup.as_ref().is_some_and(|jump| {
+        s.current_scope(&jump.scope)
+            && jump.manual_seq == reading.manual_scroll_seq()
+            && jump.position.as_deref() == user_position(s)
+    })
 }
 
 pub(crate) fn can_jump_user(s: &State, previous: bool) -> bool {
-    can_read(s) && (user_target(s, previous).is_some() || outside_window(s, previous))
+    can_read(s)
+        && (current_lookup(s) || user_target(s, previous).is_some() || outside_window(s, previous))
 }
 
 fn reveal(s: &mut State, id: String, tx: &mut Tx) {
     crate::chat::reader::cancel_page(s);
     crate::timeline::cancel_jump(s);
-    let in_window = crate::chat::anchors::visible_rows(s)
-        .iter()
-        .any(|row| row.id == id);
+    let resident = in_window(s, &id);
     let reading = s.transcript_display.reading_mut();
     reading.set_jump(id.clone());
     reading.resize_anchor = None;
     reading.frame_restore = None;
-    if in_window {
+    if resident {
         reading.note_programmatic_scroll();
+        crate::chat::reader::retarget_pending_resume(s, &id);
         tx.scroll_key_to(id, 0.0);
         tx.instant();
     } else if let Some(reader) = &mut s.reader {
-        reader.resume(Bookmark::Message { id, offset: 0.0 });
+        reader.resume_watching(Bookmark::Message { id, offset: 0.0 }, reading);
     }
 }
 
@@ -191,19 +228,26 @@ pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
     if !can_jump_user(s, previous) {
         return false;
     }
-    s.transcript_display.reading_mut().lookup = None;
+    if current_lookup(s)
+        && let Some(jump) = &mut s.transcript_display.reading_mut().lookup
+    {
+        if jump.steps.len() >= crate::history::MAX_ROWS {
+            return false;
+        }
+        jump.steps.push(previous);
+        return true;
+    }
     if let Some(id) = user_target(s, previous) {
         reveal(s, id, tx);
         return true;
     }
-    let current = user_position(s).map(str::to_owned);
-    let boundary = s.transcript_display.messages.boundary().map(str::to_owned);
+    let current = user_position(s);
     if let Some(outline) = s.transcript_display.timeline.current_outline()
         && let Some(id) = outline_user_target(
             &outline.entries,
-            boundary.as_deref(),
-            current.as_deref(),
-            previous,
+            s.transcript_display.messages.boundary(),
+            current,
+            &[previous],
         )
     {
         reveal(s, id, tx);
@@ -212,12 +256,16 @@ pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
     let Some(backend) = s.composer.picker.backend().cloned() else {
         return false;
     };
+    let position = current.map(str::to_owned);
+    crate::timeline::cancel_jump(s);
     let revision = s.transcript_display.timeline.outline_revision();
     let (send, recv) = codenomad_client::bounded(1);
     let wake = s.wake.clone();
     s.transcript_display.reading_mut().lookup = Some(Jump {
         scope: s.input_scope.clone(),
-        position: current.clone(),
+        position,
+        manual_seq: s.transcript_display.reading().manual_scroll_seq(),
+        steps: vec![previous],
         result: recv,
     });
     crate::platform::spawn(async move {
@@ -226,17 +274,7 @@ pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
             backend.read_outline_cached(&revision, None, None, |_| ()),
         )
         .await;
-        let id = if let Some(Ok(outline)) = outline {
-            outline_user_target(
-                &outline.entries,
-                boundary.as_deref(),
-                current.as_deref(),
-                previous,
-            )
-        } else {
-            None
-        };
-        if send.try_send(id).is_ok() {
+        if send.try_send(outline.and_then(Result::ok)).is_ok() {
             wake();
         }
     });
@@ -244,24 +282,31 @@ pub(crate) fn jump_user(s: &mut State, previous: bool, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn poll_jump(s: &mut State, tx: &mut Tx) -> bool {
-    let reading = s.transcript_display.reading_mut();
-    let Some(id) = reading
-        .lookup
-        .as_ref()
-        .and_then(|jump| jump.result.try_recv().ok())
-    else {
+    let Some(jump) = &s.transcript_display.reading().lookup else {
         return false;
     };
-    let Some(jump) = reading.lookup.take() else {
+    if !current_lookup(s) || !can_read(s) {
+        s.transcript_display.reading_mut().cancel_user_lookup();
         return false;
-    };
-    if s.current_scope(&jump.scope)
-        && user_position(s) == jump.position.as_deref()
-        && can_read(s)
-        && let Some(id) = id
+    }
+    if jump.result.is_empty() {
+        return false;
+    }
+    if tx.input_waiting() {
+        tx.wake_after(std::time::Duration::ZERO);
+        return false;
+    }
+    if let Ok(Some(outline)) = jump.result.try_recv()
+        && let Some(id) = outline_user_target(
+            &outline.entries,
+            s.transcript_display.messages.boundary(),
+            jump.position.as_deref(),
+            &jump.steps,
+        )
     {
         reveal(s, id, tx);
         return true;
     }
+    s.transcript_display.reading_mut().cancel_user_lookup();
     false
 }

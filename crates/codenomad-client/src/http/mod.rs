@@ -57,7 +57,7 @@ struct PromptTransport {
 type DropTable = Arc<Mutex<Vec<(String, u64, usize, bool, bool)>>>;
 struct CapabilityState {
     drop_generation: Arc<AtomicU64>,
-    observed: Mutex<(u64, u64, bool, bool)>,
+    observed: Mutex<attestation::ObservedCapabilities>,
     required: AtomicBool,
     identity_mismatch: AtomicBool,
     open_streams: Arc<AtomicUsize>,
@@ -76,6 +76,7 @@ struct CapabilityState {
     pending_scan_states: Mutex<std::collections::HashMap<String, PendingScanState>>,
     message_timestamps: Mutex<MessageTimestamps>,
     message_meta: Mutex<MessageMetaTable>,
+    session_errors: Mutex<crate::backend::SessionErrorTable>,
     window_filter: Arc<Mutex<Option<String>>>,
     paired_device: AtomicBool,
     tls_pin_mismatch: AtomicBool,
@@ -90,7 +91,7 @@ struct CapabilityState {
 #[derive(Clone)]
 pub struct Http(
     Client,
-    Arc<OnceLock<Identity>>,
+    Arc<OnceLock<String>>,
     Arc<crate::stream::Children>,
     Arc<AtomicBool>,
     Arc<[AtomicU64; 3]>,
@@ -105,10 +106,6 @@ struct RelayAuthority {
     tls_pin: Option<crate::pairing::TlsPin>,
     #[cfg(not(target_arch = "wasm32"))]
     local_origin: Option<reqwest::header::HeaderValue>,
-}
-struct Identity {
-    server: String,
-    capabilities: Vec<String>,
 }
 
 impl Http {

@@ -15,6 +15,9 @@ use codenomad_client::{
 };
 use std::{collections::BTreeMap, time::Duration};
 
+mod conversation;
+pub(crate) use conversation::Conversation;
+
 pub(super) const EVENT_COALESCE_SECS: f64 = 0.3;
 
 pub(super) enum LoadState {
@@ -131,12 +134,16 @@ pub(in crate::settings) struct Panel {
     visible: bool,
     visibility: Visibility,
     wake: Option<rune::Waker>,
+    reads: platform::reads::Reads,
     pub(super) load: LoadState,
     pub(super) stale: bool,
     pub(super) refresh_error: bool,
     read_flight: Option<ReadFlight>,
     pub(super) bindings: BTreeMap<String, BindingState>,
     pub(super) offers: BTreeMap<String, Vec<HostOffer>>,
+    // Missing attachment routes affect their own operation, not the catalogue or its installer.
+    attach_unsupported: bool,
+    detach_unsupported: bool,
     detail_flights: Vec<DetailFlight>,
     attach_probe: Option<AttachProbe>,
     pub(super) chooser: Option<OfferChooser>,
@@ -318,7 +325,7 @@ impl Panel {
     }
 
     pub(super) fn request_attach(&mut self, id: &str, expected_offer: Option<String>) {
-        if !self.fresh() || self.busy() || self.confirm.is_some() {
+        if self.attach_unsupported || !self.fresh() || self.busy() || self.confirm.is_some() {
             return;
         }
         let Some(binding) = self.bindings.get(id) else {
@@ -367,7 +374,11 @@ impl Panel {
             cancel,
             rx,
         });
+        let reads = self.reads.clone();
         platform::spawn(async move {
+            let Some(_slot) = reads.visible(&cancelled).await else {
+                return;
+            };
             if let Some(result) = platform::reads::cancellable(
                 &cancelled,
                 api::list_hosts(&backend, &workspace, &probe_dir, &probe_id),
@@ -384,7 +395,8 @@ impl Panel {
         let Some(chooser) = self.chooser.take() else {
             return;
         };
-        if !self.fresh()
+        if self.attach_unsupported
+            || !self.fresh()
             || self.busy()
             || chooser.authority != self.authority
             || chooser.epoch != self.epoch
@@ -407,7 +419,7 @@ impl Panel {
     }
 
     pub(super) fn request_detach(&mut self, id: &str) {
-        if !self.fresh() || self.busy() || self.confirm.is_some() {
+        if self.detach_unsupported || !self.fresh() || self.busy() || self.confirm.is_some() {
             return;
         }
         if !matches!(self.bindings.get(id), Some(BindingState::Attached(_))) {
@@ -746,24 +758,27 @@ impl Panel {
         let valid_ids: Vec<_> = snapshot
             .integrations
             .iter()
-            .filter(|e| native_attachable(e))
+            .filter(|e| native_binding(e))
             .map(|e| {
                 (
                     e.id.clone(),
-                    e.status
-                        .as_ref()
-                        .and_then(|s| s.connection.as_ref())
-                        .and_then(|c| c.offers)
-                        .unwrap_or(0),
+                    native_attachable(e)
+                        && e.status
+                            .as_ref()
+                            .and_then(|s| s.connection.as_ref())
+                            .and_then(|c| c.offers)
+                            .is_some_and(|offers| offers > 0),
                 )
             })
             .collect();
         self.bindings.clear();
         self.offers.clear();
+        self.attach_unsupported = false;
+        self.detach_unsupported = false;
         let Some(session_id) = self.session.clone() else {
             return;
         };
-        for (id, offer_count) in valid_ids {
+        for (id, has_offers) in valid_ids {
             {
                 let (cancel, cancelled) = bounded(1);
                 let (out, rx) = bounded(1);
@@ -781,7 +796,11 @@ impl Panel {
                     epoch: self.epoch,
                     session_epoch: self.session_epoch,
                 });
+                let reads = self.reads.clone();
                 platform::spawn(async move {
+                    let Some(_slot) = reads.background(&cancelled).await else {
+                        return;
+                    };
                     if let Some(binding) = platform::reads::cancellable(
                         &cancelled,
                         api::read_binding(&backend, &workspace, &dir, &id_clone, &session),
@@ -796,7 +815,7 @@ impl Panel {
                     }
                 });
             }
-            if offer_count > 0 {
+            if has_offers {
                 let (cancel, cancelled) = bounded(1);
                 let (out, rx) = bounded(1);
                 let (backend, workspace, dir, id_clone, wake) = (
@@ -812,7 +831,11 @@ impl Panel {
                     epoch: self.epoch,
                     session_epoch: self.session_epoch,
                 });
+                let reads = self.reads.clone();
                 platform::spawn(async move {
+                    let Some(_slot) = reads.background(&cancelled).await else {
+                        return;
+                    };
                     if let Some(result) = platform::reads::cancellable(
                         &cancelled,
                         api::list_hosts(&backend, &workspace, &dir, &id_clone),
@@ -844,7 +867,9 @@ impl Panel {
                             DetailReply::Offers(id, Ok(list)) => {
                                 self.offers.insert(id, list);
                             }
-                            DetailReply::Offers(id, Err(_)) => {
+                            DetailReply::Offers(id, Err(err)) => {
+                                self.attach_unsupported |=
+                                    matches!(err, IntegrationError::RouteUnsupported);
                                 self.offers.remove(&id);
                             }
                         }
@@ -868,7 +893,8 @@ impl Panel {
         let Some(probe) = self.attach_probe.take() else {
             return false;
         };
-        if !self.fresh()
+        if self.attach_unsupported
+            || !self.fresh()
             || probe.authority != self.authority
             || probe.epoch != self.epoch
             || probe.session_epoch != self.session_epoch
@@ -914,7 +940,7 @@ impl Panel {
                 }
             }
             Some(Err(IntegrationError::RouteUnsupported)) => {
-                self.load = LoadState::Unsupported;
+                self.attach_unsupported = true;
             }
             Some(Err(_)) | None => {
                 self.notice = Some(Notice {
@@ -995,6 +1021,7 @@ impl Panel {
             Some(Ok(reply)) => reply,
             Some(Err(TryRecvError::Closed)) => {
                 self.mutation = None;
+                self.reconcile_after_mutation();
                 return true;
             }
             Some(Err(TryRecvError::Empty)) | None => return false,
@@ -1040,7 +1067,7 @@ impl Panel {
                 self.reconcile_after_mutation();
             }
             MutationReply::Attach(Err(IntegrationError::RouteUnsupported)) => {
-                self.mark_unsupported();
+                self.attach_unsupported = true;
             }
             MutationReply::Attach(Err(_)) => {
                 self.notice = Some(Notice {
@@ -1054,7 +1081,7 @@ impl Panel {
                 self.reconcile_after_mutation();
             }
             MutationReply::Detach(Err(IntegrationError::RouteUnsupported)) => {
-                self.mark_unsupported();
+                self.detach_unsupported = true;
             }
             MutationReply::Detach(Err(_)) => {
                 self.notice = Some(Notice {
@@ -1068,15 +1095,17 @@ impl Panel {
     }
 }
 
+fn native_binding(entry: &IntegrationView) -> bool {
+    entry.family == IntegrationFamily::Native && entry.state == RuntimeState::Ok && !entry.ambiguous
+}
+
 fn native_attachable(entry: &IntegrationView) -> bool {
-    entry.family == IntegrationFamily::Native
-        && entry.state == RuntimeState::Ok
-        && !entry.ambiguous
+    native_binding(entry)
         && entry
             .status
             .as_ref()
             .and_then(|s| s.host.as_ref())
-            .is_none_or(|h| h.state != HostState::Unsupported)
+            .is_none_or(|h| h.state == HostState::Ok)
 }
 
 #[cfg(test)]

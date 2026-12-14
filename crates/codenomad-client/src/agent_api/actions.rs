@@ -207,7 +207,7 @@ impl Backend {
                             CONTROL_READ_BUDGET,
                         )
                         .await?;
-                    let Some(permission) = pending.iter().find(|p| p.id == *id) else {
+                    let Some(permission) = pending.rows.iter().find(|p| p.id == *id) else {
                         return Err("permission is no longer pending".into());
                     };
                     if !permission.supported {
@@ -238,13 +238,12 @@ impl Backend {
                         format!("{:x}", Sha256::digest(format!("{session}\0{id}\0{patch}"))),
                     );
                 }
-                reply
+                let response = reply
                     .json(&json!({"decision":decision,"message":message}))
                     .timeout(CONTROL_WRITE_TIMEOUT)
                     .send()
-                    .await?
-                    .error_for_status()?;
-                Ok(())
+                    .await?;
+                super::confirm_control(response)
             }
             Action::Answer(id, answer, fields, owner) => {
                 let pending = self.pending_forms_for_owner(owner).await?;
@@ -257,11 +256,7 @@ impl Backend {
                     .post(self.control_url(&format!("{base}/form/{id}/reply")))
                     .json(&json!({"answer": answer}))
                     .timeout(CONTROL_WRITE_TIMEOUT);
-                self.apply_owner_headers(req, owner)
-                    .send()
-                    .await?
-                    .error_for_status()?;
-                Ok(())
+                super::confirm_control(self.apply_owner_headers(req, owner).send().await?)
             }
             Action::Cancel(id, owner) => {
                 let pending = self.pending_forms_for_owner(owner).await?;
@@ -273,11 +268,7 @@ impl Backend {
                     .client
                     .delete(self.control_url(&format!("{base}/form/{id}")))
                     .timeout(CONTROL_WRITE_TIMEOUT);
-                self.apply_owner_headers(req, owner)
-                    .send()
-                    .await?
-                    .error_for_status()?;
-                Ok(())
+                super::confirm_control(self.apply_owner_headers(req, owner).send().await?)
             }
         }
     }

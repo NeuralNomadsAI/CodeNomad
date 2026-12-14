@@ -12,13 +12,17 @@ pub(crate) fn set_project(l: &mut Launcher, project: Option<Project>) {
 }
 
 pub fn choose_project(s: &mut State, path: &str, tx: &mut Tx) {
-    open_path(s, path.trim().to_owned(), tx);
+    if !path.trim().is_empty() {
+        open_path(s, path.to_owned(), tx);
+    }
 }
 pub fn open(s: &mut State, tx: &mut Tx) {
     let Some(folder) = s
         .screen
         .launcher()
-        .map(|l| l.folder.text.trim().to_string())
+        .map(|l| &l.folder.text)
+        .filter(|path| !path.trim().is_empty())
+        .cloned()
     else {
         return;
     };

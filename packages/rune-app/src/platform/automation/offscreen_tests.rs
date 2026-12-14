@@ -520,3 +520,352 @@ fn a_status_header_ref_keeps_its_section_when_neighbors_reorder() {
     }
     assert_eq!(rt.state.1, Some("Usage"));
 }
+
+#[cfg(not(mobile))]
+mod hosts_automation {
+    use super::*;
+
+    fn check_provider_key(key: &str, expected: &str) {
+        let bridge = Arc::new(AutomationBridge::new("settings".into(), "Settings"));
+        bridge.mark_ready("window".into(), "doc".into());
+        let _loop =
+            OffscreenLoop::with_runtime(&bridge, false, crate::settings::automation_window_fixture);
+        let run = |command: Value| {
+            bridge.handle_request("developer.execute",
+            &json!({"windowId":"settings","windowInstance":"window","document":"doc","command":command}),
+            &HostIdentity {native_identity:"rune:fixture".into(), run_id:"run".into()},
+            Instant::now()+Duration::from_secs(5), &|| false)
+        };
+        let inspect = || {
+            run(json!({"action":"inspect"}))["snapshot"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let initial = inspect();
+        let nav = ref_for(&initial, "\"Providers\"");
+        assert_eq!(run(json!({"action":"click","ref":nav})), json!({}));
+        let snapshot = inspect();
+        let id = ref_for(&snapshot, "button \"Web search\"");
+        let before = snapshot.lines().find(|line| line.contains(id)).unwrap();
+        assert!(before.contains("collapsed"), "{snapshot}");
+        let result = run(json!({"action":"press","ref":id,"key":key}));
+        let fresh = inspect();
+        let after = fresh
+            .lines()
+            .find(|line| line.contains("button \"Web search\""))
+            .unwrap();
+        assert_eq!(result["focused"], "button \"Web search\"", "{result}");
+        assert!(
+            after.contains(expected),
+            "key={key}, before={before}, after={after}"
+        );
+    }
+
+    #[test]
+    fn providers_arrow_does_not_toggle() {
+        check_provider_key("ArrowDown", "collapsed");
+    }
+
+    #[test]
+    fn providers_enter_opens_once() {
+        check_provider_key("Enter", "expanded");
+    }
+
+    #[test]
+    fn status_ambiguous_arrow_does_not_toggle() {
+        exercise_scene(
+            crate::init,
+            |s, _| {
+                col().children(["Tokens", "Usage"].map(|label| {
+                    rune_theme_codenomad::status_panel::status_section_header::<State>(
+                        label,
+                        label,
+                        s.phase == Phase::Ready,
+                        None,
+                        None,
+                        None,
+                        "Reorder",
+                        false,
+                        |s, _| s.phase = Phase::Ready,
+                        |_, _, _| {},
+                        |_, _, _| {},
+                    )
+                }))
+            },
+            |run| {
+                let snap = run(json!({"action":"inspect"}));
+                let id = ref_for(snap["snapshot"].as_str().unwrap(), "button \"Usage\"");
+                let result = run(json!({"action":"press","ref":id,"key":"ArrowDown"}));
+                assert_eq!(result["focused"], "button \"Usage\"", "{result}");
+                let after = run(json!({"action":"inspect","ref":id}));
+                assert!(
+                    after["snapshot"].as_str().unwrap().contains("collapsed"),
+                    "{after}"
+                );
+            },
+        );
+    }
+
+    fn exercise_scene(
+        init: fn() -> State,
+        view: fn(&State, &mut Cx<State>) -> El,
+        test: impl FnOnce(&dyn Fn(Value) -> Value),
+    ) {
+        let bridge = Arc::new(AutomationBridge::default());
+        bridge.mark_ready("window".into(), "doc".into());
+        let _loop = OffscreenLoop::with_runtime(&bridge, false, move || {
+            Runtime::new(init(), view, (900., 650.), Env::new(true, 1.))
+        });
+        test(&|command| {
+            bridge.handle_request(
+                "developer.execute",
+                &json!({"command":command,"document":"doc"}),
+                &HostIdentity {
+                    native_identity: "rune:fixture".into(),
+                    run_id: "run".into(),
+                },
+                Instant::now() + Duration::from_secs(5),
+                &|| false,
+            )
+        });
+    }
+
+    #[test]
+    fn append_after_select_all() {
+        exercise_scene(crate::init, view, |run| {
+            let snap = run(json!({"action":"inspect"}));
+            let id = ref_for(snap["snapshot"].as_str().unwrap(), "Subject");
+            let append = |text| run(json!({"action":"type","text":text,"ref":id,"clear":false}));
+            assert_eq!(append("base")["value"], "base");
+            assert_eq!(append("!")["value"], "base!");
+            let select = run(json!({"action":"press","ref":id,"key":"Mod+A"}));
+            assert!(select["error"].is_null(), "{select}");
+            let after = append("X");
+            assert_eq!(after["value"], "base!X", "focus={select}, result={after}");
+        });
+    }
+
+    #[test]
+    fn press_tab_is_not_click() {
+        for keyed in [true, false] {
+            fn buttons(s: &State, keyed: bool) -> El {
+                let button = layout::button("Test", false, |s: &mut State| s.phase = Phase::Ready);
+                col()
+                    .child(if keyed { button.key("keyed") } else { button })
+                    .child(
+                        layout::input(&s.draft)
+                            .key("next")
+                            .label("Next")
+                            .on_edit(|s: &mut State| &mut s.draft),
+                    )
+                    .child(text(if s.phase == Phase::Ready {
+                        "Activated"
+                    } else {
+                        "Idle"
+                    }))
+            }
+            let scene: fn(&State, &mut Cx<State>) -> El = if keyed {
+                |s, _| buttons(s, true)
+            } else {
+                |s, _| buttons(s, false)
+            };
+            exercise_scene(crate::init, scene, |run| {
+                let snap = run(json!({"action":"inspect"}));
+                let id = ref_for(snap["snapshot"].as_str().unwrap(), "Test");
+                let result = run(json!({"action":"press","ref":id,"key":"Tab"}));
+                let after = run(json!({"action":"inspect"}));
+                assert_eq!(
+                    result["focused"], "textbox \"Next\"",
+                    "keyed={keyed}, result={result}, after={after}"
+                );
+                assert!(
+                    after["snapshot"].as_str().unwrap().contains("Idle"),
+                    "keyed={keyed}, before={snap}, result={result}, after={after}"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn query_tail() {
+        exercise_scene(
+            crate::init,
+            |_, _| text(format!("prefix {} needle", "a".repeat(130))),
+            |run| {
+                let wait = run(json!({"action":"wait","text":"needle","timeout":0}));
+                assert_eq!(wait["found"], true, "{wait}");
+                let query = |q| run(json!({"action":"inspect","query":q}));
+                assert!(query("prefix")["snapshot"].as_str().unwrap().contains("[e"));
+                let found = query("needle");
+                assert!(
+                    found["snapshot"].as_str().unwrap().contains("[e"),
+                    "wait={wait}, query={found}"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn stale_anonymous_ref_after_reorder() {
+        exercise_scene(
+            crate::init,
+            |s, _| {
+                let order = if s.phase == Phase::Ready {
+                    ["Beta", "Alpha"]
+                } else {
+                    ["Alpha", "Beta"]
+                };
+                col()
+                    .child(
+                        layout::button("Reverse", false, |s: &mut State| s.phase = Phase::Ready)
+                            .key("reverse"),
+                    )
+                    .children(order.map(|name| {
+                        layout::button(name, false, move |s: &mut State| {
+                            s.chat_title = name.to_owned()
+                        })
+                    }))
+                    .child(text(format!("Chosen: {}", s.chat_title)))
+            },
+            |run| {
+                let before = run(json!({"action":"inspect"}));
+                let snap = before["snapshot"].as_str().unwrap();
+                let click = |label| run(json!({"action":"click","ref":ref_for(snap,label)}));
+                assert_eq!(click("Reverse"), json!({}));
+                let result = click("Alpha");
+                let after = run(json!({"action":"inspect"}));
+                assert!(
+                    result["error"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("is no longer in the page")),
+                    "{result}"
+                );
+                assert!(
+                    !after["snapshot"].as_str().unwrap().contains("Chosen: Beta"),
+                    "before={before}, click={result}, after={after}"
+                );
+                assert_ne!(
+                    ref_for(snap, "Alpha"),
+                    ref_for(after["snapshot"].as_str().unwrap(), "Beta")
+                );
+            },
+        );
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn titlebar_exposes_terminal_for_a_local_workspace() {
+        fn fixture() -> State {
+            let mut s = crate::init();
+            crate::gallery::shell::fixture(&mut s);
+            let l = s.screen.launcher_mut().unwrap();
+            let mut conn = crate::backend::Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+            conn.base = "invalid-url".into();
+            l.connection = Some(conn);
+            l.set_fixture_host(crate::platform::LocalHost::fixture(|| {
+                crate::platform::ManagedRenewal::Denied
+            }));
+            assert!(crate::shell::workspace_open::can_open(&s));
+            s
+        }
+        exercise_scene(
+            fixture,
+            |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+            |run| {
+                let info = run(json!({"action":"inspect","query":"File"}));
+                let id = ref_for(info["snapshot"].as_str().unwrap(), "\"File\"");
+                assert_eq!(run(json!({"action":"click","ref":id})), json!({}));
+                let label = crate::strings::with_locale("en", || {
+                    crate::strings::t("window.menu.native.openTerminal")
+                });
+                let menu = run(json!({"action":"inspect","query":label}));
+                let snapshot = menu["snapshot"].as_str().unwrap();
+                let item = ref_for(snapshot, &format!("\"{label}\""));
+                let line = snapshot.lines().find(|line| line.contains(item)).unwrap();
+                assert!(!line.contains(" disabled"), "{snapshot}");
+            },
+        );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn multiselect_matches_git_state() {
+        fn fixture() -> State {
+            use codenomad_client::git::{Change, Diff, Page, Repository, Status, Worktrees};
+            let mut s = crate::init();
+            let mut conn = crate::backend::Backend::unauthenticated("http://127.0.0.1:1/").unwrap();
+            conn.session = "fixture".into();
+            conn.workspace = "fixture".into();
+            let mut ui =
+                crate::git::Ui::new(conn, Some("/repo".into()), s.reads.clone(), s.wake.clone());
+            ui.load_scene(
+                crate::git::Mode::Changes,
+                Worktrees {
+                    repository: Repository::Git,
+                    default_directory: None,
+                    non_removable: Default::default(),
+                    trees: vec![],
+                },
+                ["a.rs", "b.rs", "c.rs"]
+                    .map(|p| Status {
+                        path: p.into(),
+                        original_path: None,
+                        staged: None,
+                        whitespace_only: false,
+                        unstaged: Some(Change {
+                            kind: "modified".into(),
+                            additions: 1,
+                            deletions: 0,
+                        }),
+                    })
+                    .to_vec(),
+                Page {
+                    head: None,
+                    commits: vec![],
+                    has_more: false,
+                },
+                "a.rs",
+                Diff::Text {
+                    before: "a".into(),
+                    after: "b".into(),
+                },
+            );
+            s.git.owner = Some(ui);
+            s
+        }
+        exercise_scene(
+            fixture,
+            |s, _| crate::strings::with_locale("en", || crate::git::panel(s, 900., rune::el())),
+            |run| {
+                let inspect = || {
+                    run(json!({"action":"inspect"}))["snapshot"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned()
+                };
+                let before = inspect();
+                let id = ref_for(&before, "listbox");
+                let values = ["M a.rs +1 −0", "M c.rs +1 −0"];
+                let result = run(json!({"action":"select","ref":id,"values":values}));
+                let after = inspect();
+                assert_eq!(
+                    result["selected"],
+                    json!(values),
+                    "{before}\n{result}\n{after}"
+                );
+                for label in ["M a.rs +1 −0", "M b.rs +1 −0", "M c.rs +1 −0"] {
+                    let row = after
+                        .lines()
+                        .find(|line| line.contains(&format!("- option \"{label}\"")))
+                        .unwrap();
+                    assert_eq!(
+                        row.contains("selected") || row.contains("pressed"),
+                        values.contains(&label),
+                        "{result}\n{after}"
+                    );
+                }
+            },
+        );
+    }
+}

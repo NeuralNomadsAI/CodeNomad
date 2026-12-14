@@ -181,7 +181,8 @@ impl Groups {
                 index.finish(run.take(), true);
                 continue;
             }
-            if message.parts.is_empty() {
+            let parts = message.display_parts();
+            if parts.is_empty() {
                 continue;
             }
             let steps = override_steps
@@ -193,8 +194,8 @@ impl Groups {
                     },
                     |(_, steps)| steps,
                 );
-            let (head, tail) = super::transcript::part_window(message.parts.len(), steps);
-            if !message.parts.iter().any(|part| match part {
+            let (head, tail) = super::transcript::part_window(parts.len(), steps);
+            if !parts.iter().any(|part| match part {
                 Part::Text(text) => !text.text.trim().is_empty(),
                 Part::Reasoning(fragment) => show_thinking && fragment.visible(),
                 Part::Tool(tool) => {
@@ -211,12 +212,13 @@ impl Groups {
                 }
                 continue;
             }
-            for (part, content) in message.parts.iter().enumerate() {
+            for (part, content) in parts.iter().enumerate() {
                 if part >= head && part < tail {
                     index.finish(run.take(), true);
                     continue;
                 }
                 match content {
+                    Part::PriorUsage(_) => (),
                     Part::Text(text) if text.text.trim().is_empty() => (),
                     Part::Reasoning(fragment) if !fragment.visible() => (),
                     Part::Reasoning(_) if !show_thinking => index.finish(run.take(), true),
@@ -701,6 +703,28 @@ impl Summary {
             &[("tools", &details)],
         )
     }
+}
+
+#[cfg(test)]
+#[test]
+fn audit_chat_prior_turn_usage_does_not_split_adjacent_tools() {
+    use serde_json::json;
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility":"collapsed"}));
+    let rows: Vec<Row> = [
+        json!({"id":"a","type":"assistant","time":{"completed":1},
+            "priorTurnUsage":{"tokens":{"input":10}},
+            "content":[{"type":"tool","id":"r","name":"read","state":{"status":"completed"}}]}),
+        json!({"id":"b","type":"assistant","time":{"completed":2},
+            "content":[{"type":"tool","id":"g","name":"grep","state":{"status":"completed"}}]}),
+    ]
+    .into_iter()
+    .map(|value| crate::history::decode_message(&value).unwrap().into())
+    .collect();
+    assert_eq!(
+        Groups::project_with_steps(&s, &rows, true, None).collapsed_target(&s, 1, 0),
+        Some(("a".into(), "group-tool-a:1:r".into()))
+    );
 }
 
 #[cfg(test)]

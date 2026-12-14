@@ -76,7 +76,6 @@ impl SearchHit {
         if self.part.is_none_or(|(kind, _)| kind == Kind::Text) {
             if let Some((Kind::Text, target)) = self.part
                 && row.role == "assistant"
-                && !row.parts.is_empty()
             {
                 let mut ordinal = 0usize;
                 for (i, part) in row.parts.iter().enumerate() {
@@ -88,7 +87,7 @@ impl SearchHit {
                                 return Landing::Missing;
                             }
                             let (head, tail) =
-                                super::transcript::part_window(row.parts.len(), steps);
+                                super::transcript::part_window(row.display_parts().len(), steps);
                             let step = super::transcript::PART_LIMIT;
                             let reveal = if (head..tail).contains(&i) {
                                 (i - step / 2) / step + 1
@@ -99,6 +98,7 @@ impl SearchHit {
                         }
                     }
                 }
+                return Landing::Missing;
             }
             return Landing::Visible(
                 super::anchors::context(row).map_or_else(|| row.id.clone(), |(key, _)| key),
@@ -151,7 +151,7 @@ impl SearchHit {
             }
             _ => None,
         })?;
-        let (head, tail) = super::transcript::part_window(row.parts.len(), steps);
+        let (head, tail) = super::transcript::part_window(row.display_parts().len(), steps);
         let step = super::transcript::PART_LIMIT;
         Some((
             i,

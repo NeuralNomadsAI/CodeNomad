@@ -1,6 +1,30 @@
 use super::{fixture, request, wait_until};
 use serde_json::{Value, json};
 
+#[cfg(not(mobile))]
+#[test]
+fn audit_prefs_command_palette_and_folder_picker_warn_about_shared_home_key() {
+    let mut prefs = super::Preferences::default();
+    prefs.fixture_shortcuts(json!({
+        "open-command-palette": [{"key":"F8"}],
+        "browse-folder": [{"key":"F8"}]
+    }));
+    let rows = crate::settings::shortcuts::catalog::rows(&prefs, "");
+    let row = |id: &str| rows.iter().find(|row| row.id == id).unwrap();
+    let palette = row("open-command-palette");
+    let browse = row("browse-folder");
+    for (action, other) in [(palette, browse), (browse, palette)] {
+        assert!(
+            action
+                .conflicts
+                .iter()
+                .any(|(_, names)| names.contains(&other.label)),
+            "{} is also active on Home",
+            other.id
+        );
+    }
+}
+
 #[test]
 fn reset_all_clears_the_map_without_writing_other_settings() {
     crate::platform::block_on(async {

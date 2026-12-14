@@ -270,6 +270,69 @@ fn ba21_model_picker_favorites_provider_headers_two_level_rows_and_manage_provid
 }
 
 #[test]
+fn agent_refresh_preserves_the_keyboard_choice_when_rows_move() {
+    let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    let (ui, jobs, _confirm) = sample_agent_ui();
+    rt.update(|s, _| s.agent = Some(ui));
+    rt.frame(0.02);
+    click(&mut rt, "composer-agent-selector");
+    press_key(&mut rt, Key::Down); // Plan
+    rt.update(|s, _| s.agent.as_mut().unwrap().agents.swap(1, 2));
+    rt.frame(0.02);
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(chosen_agent(&jobs).as_deref(), Some("plan"));
+}
+
+#[test]
+fn provider_names_arriving_after_navigation_preserve_the_keyboard_model() {
+    let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    let (ui, jobs, _confirm) = sample_agent_ui();
+    rt.update(|s, _| s.agent = Some(ui));
+    rt.frame(0.02);
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| s.agent.as_mut().unwrap().fixture_ready());
+    rt.frame(0.02);
+    press_key(&mut rt, Key::Down); // Sonnet
+    rt.update(|s, _| {
+        let agent = s.agent.as_mut().unwrap();
+        agent.provider_names.insert("openai".into(), "Azure".into());
+    });
+    rt.frame(0.02);
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(
+        chosen_model(&jobs),
+        Some(json!({"providerID": "claude-agent", "id": "sonnet"}))
+    );
+}
+
+fn chosen_model(jobs: &codenomad_client::Receiver<crate::agent::Job>) -> Option<Value> {
+    std::iter::from_fn(|| jobs.try_recv().ok()).find_map(|job| match job {
+        crate::agent::Job::PickModel(model, _, _) => Some(model),
+        _ => None,
+    })
+}
+
+#[test]
+fn enter_on_agent_saved_by_display_name_chooses_its_native_id() {
+    let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
+    let (mut ui, jobs, _confirm) = sample_agent_ui();
+    ui.current_agent = Some("Plan".into());
+    rt.update(|s, _| s.agent = Some(ui));
+    rt.frame(0.02);
+    click(&mut rt, "composer-agent-selector");
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(chosen_agent(&jobs).as_deref(), Some("plan"));
+}
+
+fn chosen_agent(jobs: &codenomad_client::Receiver<crate::agent::Job>) -> Option<String> {
+    std::iter::from_fn(|| jobs.try_recv().ok()).find_map(|job| match job {
+        crate::agent::Job::Act(crate::agent_api::Action::Agent(id), _)
+        | crate::agent::Job::Act(crate::agent_api::Action::AgentModel(id, _), _) => Some(id),
+        _ => None,
+    })
+}
+
+#[test]
 fn m5_agent_switch_applies_agent_model_selections_and_model_pick_persists_recents() {
     let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
     let (ui, jobs_rx, confirm) = sample_agent_ui();
@@ -738,21 +801,19 @@ fn model_picker_clears_search_on_close_and_reopen() {
         "Escape dismissal must clear search text"
     );
 
-    // Verify shell-level Escape path (when focus is outside the picker popover) clears search.
+    // Returning focus to the trigger dismisses the popover and clears search.
     click(&mut rt, "composer-model-selector");
+    assert!(rt.state.agent.as_ref().unwrap().picker);
     rt.update(|s, tx| {
-        if let Some(a) = s.agent.as_mut() {
-            a.search.replace_text("opus");
-        }
+        s.agent.as_mut().unwrap().search.replace_text("opus");
         tx.focus("composer-model-selector", false);
     });
     rt.frame(0.02);
-    assert!(rt.state.agent.as_ref().unwrap().picker);
-    press_key(&mut rt, Key::Escape);
+    assert!(!rt.state.agent.as_ref().unwrap().picker);
     assert!(rt.find("composer-model-menu").is_none());
     assert!(
         rt.state.agent.as_ref().unwrap().search.text.is_empty(),
-        "shell-level Escape dismissal must clear search text"
+        "leaving the model popover must clear search text"
     );
 
     // Verify Tab navigates internal popover controls first and clears search once focus leaves.

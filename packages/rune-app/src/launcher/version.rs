@@ -26,13 +26,15 @@ pub(crate) fn update_offer(s: &State) -> Option<UpdateOffer> {
 }
 
 pub(crate) fn server_update_offer(s: &State) -> Option<UpdateOffer> {
+    update_meta(s)?.update.clone()
+}
+
+pub(super) fn update_meta(s: &State) -> Option<&VersionMeta> {
     match s.screen.launcher() {
         Some(l) if l.project.is_none() => super::saved_server::host_version_meta(l),
         Some(l) => l.version_meta.as_ref(),
         None => s.version_refresh.direct.as_ref(),
-    }?
-    .update
-    .clone()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,6 +49,7 @@ pub(crate) struct VersionMeta {
     pub servers_manageable: Option<bool>,
     pub secret_entry_allowed: Option<bool>,
     pub saved_profile_open: bool,
+    pub sidecars_allowed: bool,
     /// The server saw this client on its own machine (`localRequest`).
     pub local_request: Option<bool>,
 }
@@ -113,9 +116,7 @@ impl VersionMeta {
         let update_pending = update_feed.as_deref().is_some_and(|feed| {
             feed.eq_ignore_ascii_case("preview") || feed.eq_ignore_ascii_case("alpha")
         }) && value.get("update").is_none();
-        let local_request = value
-            .get("localRequest")
-            .and_then(serde_json::Value::as_bool);
+        let local_request = value.get("localRequest").map(|v| v.as_bool() == Some(true));
         let local = local_request == Some(true);
         let servers_usable_bool = value
             .get("serversUsable")
@@ -135,6 +136,7 @@ impl VersionMeta {
             .as_array()
             .is_some_and(|items| items.iter().any(|cap| cap == "saved-profile-open"));
         let has_policy = value.get("localRequest").is_some()
+            || value.get("sidecarsAllowed").is_some()
             || value.get("serversUsable").is_some()
             || value.get("serversManageable").is_some()
             || value.get("secretEntryAllowed").is_some()
@@ -150,6 +152,7 @@ impl VersionMeta {
             servers_manageable: Some(servers_manageable_bool),
             secret_entry_allowed: Some(secret_entry_allowed_bool),
             saved_profile_open,
+            sidecars_allowed: value["sidecarsAllowed"] == true,
             local_request,
         };
         (meta.server_version.is_some()

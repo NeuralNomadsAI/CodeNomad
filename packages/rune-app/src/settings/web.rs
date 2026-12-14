@@ -54,6 +54,8 @@ pub(super) struct Panel {
     pub(super) save_warning: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) closing_drain: Option<super::preferences::CloseDrain>,
+    #[cfg(target_arch = "wasm32")]
+    closing_visibility: bool,
     stats: super::stats::Dashboard,
     opencode: opencode::Status,
     logging: opencode::logging::Logging,
@@ -170,8 +172,9 @@ impl Panel {
         let leave = self.section == Section::Stats && !super::stats::supported(prefs);
         if leave {
             self.section = Section::General;
-            prefs.memory.show(self.shown && paired);
+            prefs.show_memory(self.shown && paired);
         }
+        self.catalog.observe_visibility(prefs);
         let target = prefs.provider_target.as_ref().filter(|_| prefs.can_retry());
         let stats_changed = self.stats.poll(
             target,
@@ -180,7 +183,8 @@ impl Panel {
             now,
             tx,
         );
-        let providers_changed = if self.shown && paired && self.section == Section::Providers {
+        let active = self.shown && paired && !self.is_closing();
+        let providers_changed = if active && self.section == Section::Providers {
             let changed = self.catalog.poll(
                 target,
                 now,
@@ -191,14 +195,15 @@ impl Panel {
             );
             changed | (!self.websearch_key_allowed(prefs) && self.catalog.cancel_websearch_key())
         } else {
-            self.catalog.cancel_on_hide()
+            self.catalog
+                .poll_hidden(target.filter(|_| active), Some(wake))
         };
         let leave_servers = self.section == Section::Servers
             && (!prefs.multi_backend() || self.scope.servers_unsupported(prefs));
         if leave_servers {
             self.servers.close();
             self.section = Section::General;
-            prefs.memory.show(self.shown && paired);
+            prefs.show_memory(self.shown && paired);
         }
         let servers_changed = self.servers.poll(
             prefs,
@@ -232,7 +237,7 @@ impl Panel {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            false
+            self.closing_visibility
         }
     }
 
@@ -258,7 +263,18 @@ impl Panel {
         #[cfg(not(target_arch = "wasm32"))]
         let mut drain_settled = false;
         #[cfg(target_arch = "wasm32")]
-        let drain_settled = false;
+        let drain_settled = if self.closing_visibility {
+            let changed = prefs.poll_closing_visibility();
+            if !prefs.visibility_draining() {
+                self.closing_visibility = false;
+                request_close_panel(self, prefs);
+                true
+            } else {
+                changed
+            }
+        } else {
+            false
+        };
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(mut drain) = self.closing_drain.take() {
             let (still_draining, drain_changed) = prefs.step_close_drain(&mut drain);
@@ -456,7 +472,7 @@ impl Panel {
             self.remote.close();
             self.opencode = opencode::Status::default();
             self.section = Section::General;
-            prefs.memory.show(true);
+            prefs.show_memory(true);
             changed = true;
         }
         let capable = self.scope.config_files(prefs);
@@ -470,7 +486,7 @@ impl Panel {
             && !self.config_files.dirty()
         {
             self.section = Section::General;
-            prefs.memory.show(true);
+            prefs.show_memory(true);
             changed = true;
         }
         changed
@@ -618,9 +634,7 @@ fn open_panel(s: &mut State) {
     {
         s.settings.web.closing_drain = None;
     }
-    prefs
-        .memory
-        .show(s.settings.web.section == Section::General);
+    prefs.show_memory(s.settings.web.section == Section::General);
     prefs.show_sidecars(s.settings.web.section == Section::SideCars);
     s.settings.web.shown = true;
     (s.wake)();
@@ -765,6 +779,17 @@ fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
         panel.confirm_memory_close = true;
         return;
     }
+    panel.catalog.prepare_visibility_close(prefs);
+    #[cfg(target_arch = "wasm32")]
+    if prefs
+        .closing_visibility
+        .as_ref()
+        .is_some_and(|vis| vis.has_unresolved_write())
+    {
+        panel.closing_visibility = prefs.visibility_draining();
+        panel.save_warning = !panel.closing_visibility;
+        return;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if panel.save_warning {
         panel.save_warning = false;
@@ -790,6 +815,31 @@ fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
         return;
     }
     close_panel(panel, prefs);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn can_retry_visibility(prefs: &Preferences) -> bool {
+    prefs.can_retry()
+        && prefs
+            .closing_visibility
+            .as_ref()
+            .is_some_and(|vis| vis.can_retry_close(prefs.provider_target.as_ref()))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn retry_visibility_close(s: &mut State) {
+    let mut prefs = s.settings.shared.borrow_mut();
+    if can_retry_visibility(&prefs)
+        && let Some(vis) = prefs.closing_visibility.as_mut()
+    {
+        vis.retry_close();
+        request_close_panel(&mut s.settings.web, &mut prefs);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn acknowledge_save_warning(s: &mut State) {
+    close_panel(&mut s.settings.web, &mut s.settings.shared.borrow_mut());
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -825,6 +875,11 @@ fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.notification_sweep = Default::default();
     panel.behavior.close();
     panel.catalog.suspend();
+    prefs.closing_visibility = None;
+    #[cfg(target_arch = "wasm32")]
+    {
+        panel.closing_visibility = false;
+    }
     panel.servers.close();
     panel.sidecars.close();
     prefs.show_sidecars(false);
@@ -993,24 +1048,29 @@ pub(super) fn view(
                     Some("embedded-preferences"),
                     |s: &mut State| &mut s.settings.web.general,
                 ))
-                .child(super::memory::view(
-                    prefs,
-                    &panel.memory_help,
-                    &mut layers,
-                    |s: &mut State, desired| {
-                        super::memory::action(&mut s.settings.shared.borrow_mut(), desired)
-                    },
-                    |s: &mut State| {
-                        let paired = !pairing_required(s);
-                        let panel = &mut s.settings.web;
-                        (paired && panel.shown && panel.section == Section::General)
-                            .then_some(&mut panel.memory_help)
-                    },
-                    |s: &mut State, edit| s.settings.web.memory_editor.open(edit),
-                    |s: &mut State, action| {
-                        super::memory::review_action(&mut s.settings.shared.borrow_mut(), action);
-                    },
-                ))
+                .children(prefs.memory.visible.then(|| {
+                    super::memory::view(
+                        prefs,
+                        &panel.memory_help,
+                        &mut layers,
+                        |s: &mut State, desired| {
+                            super::memory::action(&mut s.settings.shared.borrow_mut(), desired)
+                        },
+                        |s: &mut State| {
+                            let paired = !pairing_required(s);
+                            let panel = &mut s.settings.web;
+                            (paired && panel.shown && panel.section == Section::General)
+                                .then_some(&mut panel.memory_help)
+                        },
+                        |s: &mut State, edit| s.settings.web.memory_editor.open(edit),
+                        |s: &mut State, action| {
+                            super::memory::review_action(
+                                &mut s.settings.shared.borrow_mut(),
+                                action,
+                            );
+                        },
+                    )
+                }))
                 .child(super::startup_state::view(
                     &s.settings.shared,
                     panel.general.startup_help,
@@ -1435,7 +1495,18 @@ pub(super) fn view(
     let palette_dirty = panel.general.dirty() && !panel.general.busy(prefs);
     if panel.is_closing() {
         #[cfg(not(target_arch = "wasm32"))]
-        layout::waiting_dialog("settings-closing-drain", t("settings.title"))
+        let waiting = layout::waiting_dialog("settings-closing-drain", t("settings.title"));
+        #[cfg(target_arch = "wasm32")]
+        let waiting = layout::dialog(
+            "settings-closing-drain",
+            t("settings.title"),
+            t("alertDialog.actions.cancel"),
+            |s: &mut State| {
+                s.settings.web.closing_visibility = false;
+                s.settings.web.save_warning = true;
+            },
+        );
+        waiting
             .open(true)
             .fit()
             .child(
@@ -1479,7 +1550,6 @@ pub(super) fn view(
             },
         ));
     } else if panel.save_warning {
-        #[cfg(not(target_arch = "wasm32"))]
         layout::dialog(
             "settings-save-warning",
             t("settings.title"),
@@ -1497,6 +1567,22 @@ pub(super) fn view(
                     "settings.preferenceSaveFailed",
                 )))
                 .child(rune_theme_codenomad::button::modal_footer([
+                    #[cfg(target_arch = "wasm32")]
+                    layout::button(
+                        t("settings.memory.discardConfirm"),
+                        false,
+                        acknowledge_save_warning,
+                    )
+                    .key("settings-save-warning-discard"),
+                    #[cfg(target_arch = "wasm32")]
+                    layout::primary_button(
+                        t("sessionList.loadError.retry"),
+                        !can_retry_visibility(prefs),
+                        retry_visibility_close,
+                    )
+                    .key("settings-save-warning-retry")
+                    .autofocus(),
+                    #[cfg(not(target_arch = "wasm32"))]
                     layout::primary_button(
                         t("alertDialog.actions.ok"),
                         false,
@@ -1686,7 +1772,6 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
         panel.confirm_memory_close = false;
         return true;
     }
-    #[cfg(not(target_arch = "wasm32"))]
     if panel.save_warning {
         acknowledge_save_warning(s);
         return true;
@@ -1786,7 +1871,7 @@ fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, section: Sectio
         panel.memory_editor.close();
     }
     panel.memory_help.clear();
-    prefs.memory.show(panel.section == Section::General);
+    prefs.show_memory(panel.section == Section::General);
 }
 
 fn open_remote_from_info(s: &mut State) {
@@ -1801,4 +1886,47 @@ fn open_remote_from_info(s: &mut State) {
         panel.section = Section::Remote;
         panel.narrow.close_picker();
     }
+}
+
+#[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
+#[test]
+fn audit_prefs_inline_close_settles_second_visibility_edit_without_reopening() {
+    use crate::{files::test_http::Http, platform};
+    use std::{sync::Arc, time::Duration};
+
+    platform::block_on(async {
+        let host = Http::new().await;
+        let mut prefs = Preferences::default();
+        prefs.fixture();
+        prefs.backend = Some(host.backend.clone());
+        let mut panel = Panel {
+            shown: true,
+            section: Section::Providers,
+            ..Panel::default()
+        };
+        let received = panel.catalog.audit_prefs_queue_visibility(&mut prefs).await;
+        request_close_panel(&mut panel, &mut prefs);
+        let wake: rune::Waker = Arc::new(|| {});
+        let mut tx = rune::Tx::default();
+        let patch = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                panel.poll(&mut prefs, &wake, true);
+                panel.poll_stats(&mut prefs, &wake, true, 0.0, &mut tx);
+                if !panel.shown()
+                    && let Ok(patch) = received.try_recv()
+                {
+                    break patch;
+                }
+                platform::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("inline close lost the second edit");
+        assert_eq!(
+            patch["settings"]["modelVisibility"]["demo"]["hiddenModelIds"],
+            serde_json::json!(["A", "B"])
+        );
+        assert!(prefs.provider_target.is_none());
+        assert!(!panel.save_warning);
+    });
 }

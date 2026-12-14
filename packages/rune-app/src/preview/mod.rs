@@ -4,6 +4,7 @@ mod android;
 #[cfg(any(
     test,
     target_arch = "wasm32",
+    target_os = "android",
     target_os = "windows",
     target_os = "macos",
     target_os = "linux"
@@ -241,7 +242,17 @@ pub(crate) fn is_showing_for_active_session(s: &State) -> bool {
     s.preview.shown.contains(&(tab_key, session_id))
 }
 
+fn owns_session_preview(s: &State, session_id: &str, tab_key: &str) -> bool {
+    s.preview
+        .owners
+        .get(session_id)
+        .is_some_and(|owner| owner.window == MAIN_WINDOW_ID && owner.instance_id == tab_key)
+}
+
 pub(crate) fn is_open_for_session(s: &State, session_id: &str, tab_key: &str) -> bool {
+    if !owns_session_preview(s, session_id, tab_key) {
+        return false;
+    }
     if s.preview
         .shown
         .contains(&(tab_key.to_owned(), session_id.to_owned()))
@@ -451,95 +462,100 @@ fn open_docked_preview(
         .shown
         .insert((tab_key.to_owned(), session_id.to_owned()));
 
-    // A transfer to this tab retires the previous owner's floating window.
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    if owner.window == MAIN_WINDOW_ID
-        && owner.instance_id == tab_key
-        && detached::is_detached(s, session_id)
-    {
-        detached::take(s);
-    }
-
     if owner.window == MAIN_WINDOW_ID && owner.instance_id == tab_key {
-        let desired_url = match url {
-            Some(raw) => match previews::normalize_url(raw) {
-                Ok(normalized) => normalized,
-                Err(key) => {
-                    let is_remote = backend.as_ref().is_some_and(needs_backend_proxy);
-                    let message = strings::with_locale(crate::settings::app_locale(s), || {
-                        strings::t(key).to_owned()
-                    });
-                    let entry = s
-                        .preview
-                        .sessions
-                        .entry(session_id.to_owned())
-                        .or_insert_with(|| {
-                            SessionPreview::new(DEFAULT_PREVIEW_URL.to_owned(), is_remote)
-                        });
-                    entry.error = Some(message);
-                    sync(s);
-                    tx.instant();
-                    return;
-                }
-            },
-            None => s
-                .preview
-                .sessions
-                .get(session_id)
-                .map(|p| p.target_url.clone())
-                .unwrap_or_else(|| DEFAULT_PREVIEW_URL.to_owned()),
-        };
-        let is_remote = backend.as_ref().is_some_and(needs_backend_proxy);
+        // A transfer to this tab retires the previous owner's floating window.
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if detached::is_detached(s, session_id) {
+            detached::take(s);
+        }
+        let target = url.map(previews::normalize_url).transpose().map_err(|key| {
+            strings::with_locale(crate::settings::app_locale(s), || {
+                strings::t(key).to_owned()
+            })
+        });
         let entry = s
             .preview
             .sessions
             .entry(session_id.to_owned())
-            .or_insert_with(|| SessionPreview::new(desired_url.clone(), is_remote));
-        entry.error = None;
-        let url_changed = url.is_some() || entry.target_url != desired_url;
-        let mode_changed = entry.restricted != is_remote
-            || entry.proxy_backend.as_ref().is_some_and(|old| {
-                backend
-                    .as_ref()
-                    .is_none_or(|b| !old.client.same_connection(&b.client))
+            .or_insert_with(|| {
+                let initial = match &target {
+                    Ok(Some(url)) => url.as_str(),
+                    _ => DEFAULT_PREVIEW_URL,
+                };
+                SessionPreview::new(
+                    initial.to_owned(),
+                    backend.as_ref().is_some_and(needs_backend_proxy),
+                )
             });
-        entry.restricted = is_remote;
-        if url_changed {
-            entry.target_url = desired_url.clone();
-            entry.address = TextEdit::new(&desired_url);
-            entry.visit(desired_url.clone());
-        }
-        if is_remote {
-            if url_changed || mode_changed || !entry.can_navigate_resolved() {
-                if let Some((token, backend)) = take_entry_proxy_token(entry) {
-                    cleanup_proxy_token(backend, token);
-                }
-                entry.resolved_url.clear();
-                start_proxy_preview_on(s, session_id, &desired_url, backend);
-            }
-        } else {
-            if let Some((token, backend)) = take_entry_proxy_token(entry) {
-                cleanup_proxy_token(backend, token);
-            }
-            entry.resolved_url = desired_url.clone();
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            let host = native_browser_views::platform_mut(s, session_id);
-            #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-            let host = s
-                .preview
-                .is_target(ViewKind::WebPreview, session_id)
-                .then_some(&mut s.preview.platform);
-            if (url_changed || mode_changed)
-                && let Some(host) = host
-                && let Err(key) = host.navigate(&desired_url)
-                && let Some(entry) = s.preview.sessions.get_mut(session_id)
-            {
-                entry.error = Some(strings::t(key).to_owned());
-            }
+        match target {
+            Ok(url) => navigate_session(s, session_id, url.as_deref(), backend),
+            Err(error) => entry.error = Some(error),
         }
     }
     sync(s);
     tx.instant();
+}
+
+/// A missing URL reveals the existing document. History steps have already moved the journal.
+fn navigate_session(s: &mut State, session_id: &str, url: Option<&str>, backend: Option<Backend>) {
+    let Some(entry) = s.preview.sessions.get_mut(session_id) else {
+        return;
+    };
+    entry.error = None;
+    let remote = backend.as_ref().filter(|b| needs_backend_proxy(b));
+    let target = url.unwrap_or(&entry.target_url);
+    let resolved = remote.and_then(|b| entry.proxy_url_for(b, target));
+    if url.is_none()
+        && entry.restricted == remote.is_some()
+        && (!entry.restricted || resolved.is_some())
+    {
+        return;
+    }
+    if let Some(url) = url {
+        entry.address = TextEdit::new(url);
+        entry.target_url = url.to_owned();
+        entry.visit(url.to_owned());
+    }
+    entry.restricted = remote.is_some();
+    if let Some(resolved) = resolved {
+        entry.resolved_url = resolved;
+        #[cfg(target_arch = "wasm32")]
+        entry.history.await_frame();
+    } else {
+        if let Some((token, issuer)) = take_entry_proxy_token(entry) {
+            cleanup_proxy_token(issuer, token);
+        }
+        if entry.restricted {
+            let target = entry.target_url.clone();
+            start_proxy_preview_on(s, session_id, &target, backend);
+            return;
+        }
+        entry.resolved_url.clone_from(&entry.target_url);
+    }
+    entry.loading = false;
+    let resolved = entry.resolved_url.clone();
+    cancel_session_proxy_flight(s, session_id);
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    let host = if detached::is_detached(s, session_id) {
+        s.preview.detached.as_mut().map(|d| &mut d.platform)
+    } else {
+        native_browser_views::platform_mut(s, session_id)
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    let host = s
+        .preview
+        .is_target(ViewKind::WebPreview, session_id)
+        .then_some(&mut s.preview.platform);
+    if let Some(host) = host
+        && let Err(key) = host.navigate(&resolved)
+    {
+        let error = strings::with_locale(crate::settings::app_locale(s), || {
+            strings::t(key).to_owned()
+        });
+        if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+            entry.error = Some(error);
+        }
+    }
 }
 
 pub(crate) fn transfer_active_ownership(s: &mut State, revision: u64, tx: &mut Tx) {
@@ -598,20 +614,18 @@ pub(crate) fn open_sidecar_with_backend(
 }
 
 fn show_sidecar(s: &mut State, preview: SideCarPreview, tx: &mut Tx) {
+    install_sidecar(s, preview);
+    tx.instant();
+}
+
+fn install_sidecar(s: &mut State, preview: SideCarPreview) {
     let url = preview.current_url.clone();
     let key = preview.platform_key();
     if let Some((_, backend, stale)) = s.preview.sidecar_flight.take() {
         s.preview.draining_proxy_flights.push((backend, stale));
     }
-    if preview
-        .remote
-        .as_ref()
-        .is_some_and(|remote| remote.verified)
-        && preview.sidecar.status.is_running()
-    {
-        request_sidecar_content(s, &preview);
-    }
     release_sidecar(s.preview.active_sidecar.replace(preview));
+    request_sidecar_content(s);
     if s.preview.platform.active_key() == Some(&(ViewKind::SideCar, key)) {
         if url.is_empty() {
             // Same SideCar, new capability: ensure must not reuse the revoked page.
@@ -623,7 +637,32 @@ fn show_sidecar(s: &mut State, preview: SideCarPreview, tx: &mut Tx) {
         }
     }
     sync(s);
-    tx.instant();
+}
+
+fn same_sidecar_target(a: &SideCar, b: &SideCar) -> bool {
+    a.port == b.port
+        && a.insecure == b.insecure
+        && a.prefix_mode == b.prefix_mode
+        && a.status == b.status
+}
+
+fn replace_changed_endpoint(s: &mut State, saved: &SideCar) -> bool {
+    if let Some(active) = &s.preview.active_sidecar
+        && !same_sidecar_target(&active.sidecar, saved)
+    {
+        // Retire the old capability and any late creation before revalidating the new target.
+        let next = SideCarPreview::new(saved.clone(), active.backend.clone());
+        install_sidecar(s, next);
+        return true;
+    }
+    false
+}
+
+pub(crate) fn saved_remote_sidecar(s: &mut State, saved: &SideCar, tx: &mut Tx) {
+    if replace_changed_endpoint(s, saved) {
+        tx.instant();
+    }
+    refresh_remote_sidecar(s, tx);
 }
 
 pub(crate) fn refresh_remote_sidecar(s: &mut State, tx: &mut Tx) {
@@ -650,29 +689,29 @@ fn poll_remote_registration(s: &mut State, tx: &mut Tx) -> bool {
     let Some(result) = remote.registrations.poll(&active.backend, &s.wake, tx) else {
         return false;
     };
-    let Ok(items) = result else {
-        if !remote.verified {
-            active.error = Some(strings::t("rune.connect_error").to_owned());
+    let catalog = result.ok();
+    let complete = catalog.as_ref().is_some_and(|c| c.complete);
+    let Some(item) = catalog.and_then(|c| {
+        c.items
+            .into_iter()
+            .find(|item| item.id == active.sidecar.id)
+    }) else {
+        if complete {
+            close_active(s, tx);
             return true;
         }
-        return false;
-    };
-    let Some(item) = items.into_iter().find(|item| item.id == active.sidecar.id) else {
-        close_active(s, tx);
-        return true;
+        if !remote.verified {
+            active.error = Some(strings::t("rune.connect_error").to_owned());
+        }
+        return !remote.verified;
     };
     if remote.verified && active.sidecar == item {
         return false;
     }
     if let Some(ui) = &mut s.workspace {
-        ui.update_remote_sidecar(&active.backend, &item);
+        ui.update_remote_sidecar(&active.backend, &item.id, Some(&item));
     }
-    if remote.verified
-        && active.sidecar.port == item.port
-        && active.sidecar.insecure == item.insecure
-        && active.sidecar.prefix_mode == item.prefix_mode
-        && active.sidecar.status == item.status
-    {
+    if remote.verified && same_sidecar_target(&active.sidecar, &item) {
         active.sidecar = item;
         return true;
     }
@@ -692,7 +731,13 @@ fn poll_remote_registration(s: &mut State, tx: &mut Tx) -> bool {
 /// Asks the local host for a content capability standing for a saved server's SideCar. The
 /// remote server proxies it like any of its previews: an isolated origin, no cookies and none of
 /// the application privileges a host SideCar has.
-fn request_sidecar_content(s: &mut State, preview: &SideCarPreview) {
+fn request_sidecar_content(s: &mut State) {
+    let Some(preview) = s.preview.active_sidecar.as_mut().filter(|sc| {
+        sc.remote.as_ref().is_some_and(|remote| remote.verified) && sc.sidecar.status.is_running()
+    }) else {
+        return;
+    };
+    preview.error = None;
     let (out, rx) = bounded(1);
     let backend = preview.backend.clone();
     let session = format!("sidecar:{}", preview.sidecar.id);
@@ -715,10 +760,7 @@ fn poll_sidecar_content(s: &mut State) -> bool {
         .map(|(_, _, rx)| rx.try_recv())
     {
         Some(Ok(result)) => result,
-        Some(Err(codenomad_client::TryRecvError::Closed)) => {
-            s.preview.sidecar_flight = None;
-            return false;
-        }
+        Some(Err(codenomad_client::TryRecvError::Closed)) => Err(PreviewError::RequestFailed(None)),
         _ => return false,
     };
     let Some((key, backend, _)) = s.preview.sidecar_flight.take() else {
@@ -800,31 +842,43 @@ pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
         s.preview
             .shown
             .remove(&(tab_key.clone(), session_id.clone()));
-        let released =
-            s.preview
-                .owners
-                .release_session_owner(&session_id, MAIN_WINDOW_ID, &tab_key);
-        if released {
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            s.preview.parked.close_and_remove(&session_id);
-            cancel_session_proxy_flight(s, &session_id);
-            if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
-                entry.loading = false;
-                if let Some((token, backend)) = take_entry_proxy_token(entry) {
-                    cleanup_proxy_token(backend, token);
-                }
-                if entry.restricted {
-                    entry.resolved_url.clear();
-                }
-            }
-            if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.clone()))
-            {
-                s.preview.platform.close();
-            }
-        }
+        release_session_owner(s, &session_id, &tab_key);
         s.preview.viewport_bounds = None;
         sync(s);
         tx.instant();
+    }
+}
+
+fn release_session_owner(s: &mut State, session_id: &str, tab_key: &str) {
+    if s.preview
+        .owners
+        .release_session_owner(session_id, MAIN_WINDOW_ID, tab_key)
+    {
+        close_session_content(s, session_id);
+    }
+}
+
+fn close_session_content(s: &mut State, session_id: &str) {
+    // Other tabs showing the conflict prompt lose that surface with its owner.
+    s.preview.shown.retain(|(_, sid)| sid != session_id);
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    s.preview.parked.close_and_remove(session_id);
+    cancel_session_proxy_flight(s, session_id);
+    if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+        entry.loading = false;
+        entry.native_history_known = false;
+        entry.native_restore = None;
+        entry.address = TextEdit::new(&entry.target_url);
+        if let Some((token, backend)) = take_entry_proxy_token(entry) {
+            cleanup_proxy_token(backend, token);
+        }
+        if entry.restricted {
+            entry.resolved_url.clear();
+        }
+    }
+    if s.preview.is_target(ViewKind::WebPreview, session_id) {
+        s.preview.viewport_bounds = None;
+        s.preview.platform.close();
     }
 }
 
@@ -839,6 +893,7 @@ pub(crate) fn submit_address(s: &mut State, tx: &mut Tx) {
             return;
         }
         let next_url = sidecar.resolve_relative_path(&sidecar.path_edit.text);
+        sidecar.pending_event = None;
         sidecar.current_url = next_url.clone();
         sidecar.path_edit = TextEdit::new(sidecar.display_path_from_url(&next_url));
         sidecar.history.visit(next_url.clone());
@@ -875,6 +930,7 @@ pub(crate) fn submit_address(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn go_back(s: &mut State, tx: &mut Tx) {
     if let Some(sidecar) = &mut s.preview.active_sidecar {
+        sidecar.pending_event = None;
         if s.preview.platform.is_native_active() && sidecar.native_can_back {
             s.preview.platform.go_back();
         } else if let Some(prev) = sidecar.history.back().map(str::to_owned) {
@@ -925,6 +981,7 @@ pub(crate) fn go_back(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn go_forward(s: &mut State, tx: &mut Tx) {
     if let Some(sidecar) = &mut s.preview.active_sidecar {
+        sidecar.pending_event = None;
         if s.preview.platform.is_native_active() && sidecar.native_can_forward {
             s.preview.platform.go_forward();
         } else if let Some(next) = sidecar.history.forward().map(str::to_owned) {
@@ -974,29 +1031,7 @@ pub(crate) fn go_forward(s: &mut State, tx: &mut Tx) {
 }
 
 fn navigate_session_history_url(s: &mut State, session_id: &str, url: &str, tx: &mut Tx) {
-    let is_remote = active_backend(s).as_ref().is_some_and(needs_backend_proxy);
-    if let Some(entry) = s.preview.sessions.get_mut(session_id) {
-        entry.target_url = url.to_owned();
-        entry.address = TextEdit::new(url);
-        entry.error = None;
-        entry.restricted = is_remote;
-        if is_remote {
-            if let Some((token, backend)) = take_entry_proxy_token(entry) {
-                cleanup_proxy_token(backend, token);
-            }
-            entry.resolved_url.clear();
-        } else {
-            entry.resolved_url = url.to_owned();
-            if s.preview.platform.active_key()
-                == Some(&(ViewKind::WebPreview, session_id.to_owned()))
-            {
-                let _ = s.preview.platform.navigate(url);
-            }
-        }
-    }
-    if is_remote {
-        start_proxy_preview(s, session_id, url);
-    }
+    navigate_session(s, session_id, Some(url), active_backend(s));
     sync(s);
     tx.instant();
 }
@@ -1113,45 +1148,13 @@ pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
     }
     let released = s.preview.owners.release(MAIN_WINDOW_ID, Some(tab_key));
     s.preview.shown.retain(|(tab, _)| tab != tab_key);
-    let mut should_close_platform = false;
     for (session_id, _, _) in released {
-        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-        s.preview.parked.close_and_remove(&session_id);
-        cancel_session_proxy_flight(s, &session_id);
-        let detached = {
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            {
-                detached::is_detached(s, &session_id)
-            }
-            #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-            {
-                false
-            }
-        };
-        let still_referenced = s.preview.owners.get(&session_id).is_some()
-            || s.preview.shown.iter().any(|(_, sid)| sid == &session_id);
-        if !detached && !still_referenced {
-            if let Some(mut removed) = s.preview.sessions.remove(&session_id)
-                && let Some((token, backend)) = take_entry_proxy_token(&mut removed)
-            {
-                cleanup_proxy_token(backend, token);
-            }
-        } else if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
-            entry.loading = false;
-            if let Some((token, backend)) = take_entry_proxy_token(entry) {
-                cleanup_proxy_token(backend, token);
-            }
-            if entry.restricted {
-                entry.resolved_url.clear();
-            }
+        // A duplicate tab can explicitly reopen the session at its saved location.
+        if s.preview.shown.iter().any(|(_, sid)| sid == &session_id) {
+            close_session_content(s, &session_id);
+        } else {
+            remove_session_preview(s, &session_id);
         }
-        if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id)) {
-            should_close_platform = true;
-        }
-    }
-    if should_close_platform {
-        s.preview.viewport_bounds = None;
-        s.preview.platform.close();
     }
     sync(s);
 }
@@ -1176,34 +1179,19 @@ pub(crate) fn on_catalogue_session_deleted(
         .native_browser_hold
         .forget_session(session_id, Some(backend));
     let _ = backend;
-    if s.preview
-        .owners
-        .get(session_id)
-        .is_some_and(|owner| owner.window == MAIN_WINDOW_ID && owner.instance_id == tab)
-    {
+    if owns_session_preview(s, session_id, tab) {
         remove_session_preview(s, session_id);
     }
 }
 
 fn remove_session_preview(s: &mut State, session_id: &str) {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    s.preview.parked.close_and_remove(session_id);
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     if detached::is_detached(s, session_id) {
         detached::take(s);
     }
     s.preview.owners.release_session(session_id);
-    s.preview.shown.retain(|(_, sid)| sid != session_id);
-    cancel_session_proxy_flight(s, session_id);
-    if let Some(mut removed) = s.preview.sessions.remove(session_id)
-        && let Some((token, backend)) = take_entry_proxy_token(&mut removed)
-    {
-        cleanup_proxy_token(backend, token);
-    }
-    if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.to_owned())) {
-        s.preview.viewport_bounds = None;
-        s.preview.platform.close();
-    }
+    close_session_content(s, session_id);
+    s.preview.sessions.remove(session_id);
 }
 
 pub(crate) fn on_sidecar_updated(s: &mut State, owner: Option<&str>, updated: &SideCar) {
@@ -1215,9 +1203,9 @@ pub(crate) fn on_sidecar_updated(s: &mut State, owner: Option<&str>, updated: &S
         && active.sidecar.id == updated.id
     {
         if let Some(remote) = &mut active.remote {
-            // The displayed endpoint belongs to the current capability until revalidation.
             if &active.sidecar != updated {
                 remote.registrations = Default::default();
+                replace_changed_endpoint(s, updated);
             }
         } else {
             active.sidecar = updated.clone();
@@ -1369,9 +1357,10 @@ pub(crate) fn sync(s: &mut State) {
             )
         })
     } else if !crate::shell::launcher_replaces_project(s)
+        && crate::launcher::pending_selection(s).is_none()
         && is_showing_for_active_session(s)
-        && conflict_for_active(s).is_none()
         && let Some(session_id) = active_session_id(s)
+        && owns_session_preview(s, &session_id, &active_tab_key(s))
         && let Some(entry) = s.preview.sessions.get(&session_id)
     {
         if !entry.can_navigate_resolved() {
@@ -1666,7 +1655,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed |= native_browser_bridge::poll(s, tx);
         changed |= native_browser_views::reap(s);
     }
-    // Keep GLib/WebKitGTK and macOS WKWebView responsive only while a native preview is visible.
+    // Keep native views and related GTK windows responsive while visible.
     #[cfg(target_os = "linux")]
     if needs_native_wake(s)
         || s.preview
@@ -1715,6 +1704,19 @@ fn should_wake_native(
     target_os = "linux"
 ))]
 fn needs_native_wake(s: &State) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let preview = &s.preview;
+        let parked = &preview.parked;
+        if std::iter::once(&preview.platform)
+            .chain(preview.detached.iter().map(|d| &d.platform))
+            .chain(parked.keys().filter_map(|id| parked.get(id)))
+            .filter_map(PlatformHost::webview)
+            .any(|view| view.needs_popup_pump())
+        {
+            return true;
+        }
+    }
     should_wake_native(
         s.preview.is_native_active(),
         has_active_preview(s),
@@ -1725,25 +1727,26 @@ fn needs_native_wake(s: &State) -> bool {
 }
 
 fn apply_sidecar_events(s: &mut State, key: &str, events: Vec<WebViewEvent>, tx: &mut Tx) {
+    use state::PendingSideCarEvent::{History, Source};
+
+    let Some(sidecar) = &mut s.preview.active_sidecar else {
+        return;
+    };
+    if events.is_empty() || sidecar.platform_key() != key {
+        return;
+    }
+    let previously_could_back = sidecar.native_can_back;
+    let previously_could_forward = sidecar.native_can_forward;
+    let mut committed_url = None;
+    let mut reported_history = false;
     for event in events {
-        let Some(sidecar) = &mut s.preview.active_sidecar else {
-            return;
-        };
-        if sidecar.platform_key() != key {
-            return;
-        }
         match event {
             WebViewEvent::Ready | WebViewEvent::NavigationBlocked => {}
+            WebViewEvent::NavigationStarting(_) => sidecar.pending_event = None,
             WebViewEvent::InitFailed(err) => {
                 sidecar.error = Some(strings::t(event_init_error_key(err)).to_owned());
             }
-            WebViewEvent::NavigationStarting(url) | WebViewEvent::SourceChanged(url) => {
-                sidecar.current_url = url.clone();
-                if !sidecar.path_edit.focused {
-                    sidecar.path_edit = TextEdit::new(sidecar.display_path_from_url(&url));
-                }
-                sidecar.history.visit(url);
-            }
+            WebViewEvent::SourceChanged(url) => committed_url = Some(url),
             WebViewEvent::NavigationCompleted {
                 can_go_back,
                 can_go_forward,
@@ -1753,6 +1756,7 @@ fn apply_sidecar_events(s: &mut State, key: &str, events: Vec<WebViewEvent>, tx:
                 can_go_back,
                 can_go_forward,
             } => {
+                reported_history = true;
                 sidecar.native_can_back = can_go_back;
                 sidecar.native_can_forward = can_go_forward;
             }
@@ -1763,6 +1767,44 @@ fn apply_sidecar_events(s: &mut State, key: &str, events: Vec<WebViewEvent>, tx:
             }
         }
     }
+    if reported_history {
+        let changed = previously_could_back != sidecar.native_can_back
+            || previously_could_forward != sidecar.native_can_forward;
+        match (sidecar.pending_event.take(), committed_url.as_deref()) {
+            (Some(History(previous)), url) if url.is_none_or(|url| url == sidecar.current_url) => {
+                sidecar.history = previous;
+                committed_url = Some(sidecar.current_url.clone());
+            }
+            // A repeated status (such as NavigationCompleted) cannot start a pair.
+            (Some(Source), None) => sidecar.pending_event = Some(Source),
+            (None, None) if changed => sidecar.pending_event = Some(Source),
+            _ => {}
+        }
+    } else if let Some(url) = &committed_url {
+        if matches!(sidecar.pending_event, Some(Source)) {
+            sidecar.pending_event = None;
+        } else if url != &sidecar.current_url {
+            sidecar.pending_event = Some(History(sidecar.history.clone()));
+        }
+    }
+    if let Some(url) = committed_url {
+        if !sidecar.path_edit.focused {
+            sidecar.path_edit = TextEdit::new(sidecar.display_path_from_url(&url));
+        }
+        if !sidecar.history.reconcile_native_traversal(
+            &url,
+            sidecar.native_can_forward,
+            previously_could_forward,
+        ) {
+            sidecar.history.visit(url.clone());
+        }
+        sidecar.current_url = url;
+    }
+    // HistoryChanged can arrive on its own for a same-URL push. Reconcile a real
+    // Forward step first, then drop any branch the live engine has discarded.
+    if previously_could_forward && !sidecar.native_can_forward {
+        sidecar.history.discard_forward();
+    }
 }
 
 /// Applies a session view's native events, from the main window or the floating window.
@@ -1771,7 +1813,8 @@ fn apply_session_events(s: &mut State, session_id: &str, events: Vec<WebViewEven
         .preview
         .sessions
         .get(session_id)
-        .is_some_and(|entry| entry.native_can_forward);
+        .is_some_and(|entry| entry.native_history_known && entry.native_can_forward);
+    let mut gained_back = false;
     let mut committed_url = None;
     for event in events {
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -1802,6 +1845,8 @@ fn apply_session_events(s: &mut State, session_id: &str, events: Vec<WebViewEven
                 can_go_forward,
             } => {
                 if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+                    gained_back |=
+                        entry.native_history_known && !entry.native_can_back && can_go_back;
                     entry.native_can_back = can_go_back;
                     entry.native_can_forward = can_go_forward;
                     entry.native_history_known = true;
@@ -1828,14 +1873,20 @@ fn apply_session_events(s: &mut State, session_id: &str, events: Vec<WebViewEven
         }
     }
 
-    if let Some(url) = committed_url
-        && let Some(entry) = s.preview.sessions.get_mut(session_id)
-    {
+    let Some(entry) = s.preview.sessions.get_mut(session_id) else {
+        return;
+    };
+    if let Some(url) = committed_url {
         if !entry.restricted {
             entry.resolved_url = url.clone();
             entry.record_native_location(url, previously_could_forward);
         } else {
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            #[cfg(any(
+                target_os = "android",
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "linux"
+            ))]
             if let Some(path) = entry
                 .proxy_token
                 .as_deref()
@@ -1845,6 +1896,17 @@ fn apply_session_events(s: &mut State, session_id: &str, events: Vec<WebViewEven
                 entry.resolved_url = url;
                 entry.record_native_location(logical.into(), previously_could_forward);
             }
+        }
+    }
+    // A fresh view starts with no native steps. Its first push can branch at
+    // the restored URL without changing the address or the native Forward flag.
+    if (previously_could_forward || gained_back)
+        && !entry.native_can_forward
+        && entry.history.can_forward()
+    {
+        entry.history.discard_forward();
+        if let Some(restored) = &mut entry.native_restore {
+            restored.discard_forward();
         }
     }
 }

@@ -1,5 +1,5 @@
 use super::notification_routing;
-use crate::{State, strings};
+use crate::{State, backend::Backend, shell::notifications::Target, strings};
 
 pub(crate) enum Delivery {
     Suppressed,
@@ -14,15 +14,31 @@ pub(crate) enum ConfirmedRoute {
     Ready(notification_routing::Route, bool),
 }
 
+fn relayed_project(
+    s: &State,
+    host: &Backend,
+    workspace: &str,
+    session: &str,
+) -> Option<(Target, Backend)> {
+    let (target, _, backend) = crate::workspace::workspace_notification(s, workspace, session)?;
+    (backend.client.relayed()
+        && backend.host_base() == host.base
+        && super::ServerOwner::backend_verified(&backend))
+    .then_some((target, backend))
+}
+
 pub(crate) fn notification_route(
     s: &State,
-    source: &crate::backend::Backend,
+    source: &Backend,
     category: notification_routing::Category,
 ) -> ConfirmedRoute {
     let prefs = s.settings.shared.borrow();
     if !prefs.can_retry()
         || !prefs.backend.as_ref().is_some_and(|backend| {
             backend.base == source.base && backend.client.same_connection(&source.client)
+                || source.client.relayed()
+                    && relayed_project(s, backend, &source.workspace, &source.session)
+                        .is_some_and(|(_, current)| current.same_session_scope(source))
         })
     {
         return ConfirmedRoute::Unavailable;
@@ -38,7 +54,7 @@ pub(crate) fn notification_route(
 
 pub(crate) fn system_notification(
     s: &State,
-    target: &crate::shell::notifications::Target,
+    target: &Target,
     category: notification_routing::Category,
     focused: bool,
     label: &str,
@@ -48,6 +64,9 @@ pub(crate) fn system_notification(
         || !prefs.backend.as_ref().is_some_and(|backend| {
             backend.base == target.backend_url
                 && backend.client.server_identity() == target.server.as_deref()
+                || target.tab.is_some()
+                    && relayed_project(s, backend, &target.workspace, &target.session)
+                        .is_some_and(|(current, _)| current == *target)
         })
     {
         return Delivery::Suppressed;

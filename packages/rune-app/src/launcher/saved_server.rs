@@ -200,7 +200,7 @@ pub(crate) fn capture(l: &Launcher) -> Option<Selection> {
 }
 
 pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) -> bool {
-    l.device_tabs.clear_selection();
+    clear_device_selection(l);
     if l.saved_server.is_none() && selected.is_none() {
         return false;
     }
@@ -408,6 +408,7 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) {
     l.folder = TextEdit::default();
     l.error = None;
     if switched {
+        s.renew_scope();
         s.session_snapshots.clear();
         if let Some(ui) = &mut s.workspace {
             ui.clear_active_selected_server();
@@ -436,7 +437,12 @@ pub(crate) fn use_home(s: &mut State, tx: &mut Tx) -> bool {
     })
 }
 
-pub(super) fn select_device(s: &mut State, id: &str, tx: &mut Tx) {
+fn clear_device_selection(l: &mut Launcher) {
+    l.device_tabs.clear_selection();
+    super::remote_sidecars::clear_retry(l);
+}
+
+pub(super) fn select_device(s: &mut State, id: Option<&str>, tx: &mut Tx) {
     let intent = current_intent(s);
     let Some(l) = s.screen.launcher_mut().filter(|l| l.project.is_none()) else {
         return;
@@ -446,8 +452,8 @@ pub(super) fn select_device(s: &mut State, id: &str, tx: &mut Tx) {
     if l.pending || l.managed_renewal.is_some() {
         return;
     }
-    l.device_tabs.cancel_open();
-    l.device_tabs.selected = Some(id.to_owned());
+    clear_device_selection(l);
+    l.device_tabs.selected = id.map(str::to_owned);
     l.recent_query = Default::default();
     tx.instant();
 }
@@ -545,6 +551,8 @@ fn connect_with(l: &mut Launcher, request_access: bool, browse: bool) {
     #[cfg(not(target_arch = "wasm32"))]
     let access = request_access.then(|| l.access_request.begin());
     #[cfg(not(target_arch = "wasm32"))]
+    let password_required = l.password_required;
+    #[cfg(not(target_arch = "wasm32"))]
     let wake = l.wake.clone();
     #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
     let loopback = l.pairing_loopback_base.clone();
@@ -571,7 +579,7 @@ fn connect_with(l: &mut Launcher, request_access: bool, browse: bool) {
                 Err(error) => {
                     return Ok(Reply::ConnectFailed {
                         error: error.message_key(),
-                        password_required: false,
+                        password_required,
                         clear_saved_pairing: false,
                     });
                 }

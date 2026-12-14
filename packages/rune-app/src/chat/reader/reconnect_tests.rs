@@ -17,6 +17,173 @@ fn user_row(id: &str) -> crate::history::Row {
     .into()
 }
 
+fn window(id: &str) -> crate::history::Page {
+    crate::history::Page {
+        rows: vec![user_row(id)],
+        older: None,
+        newer: None,
+        running: false,
+        user_file_references: false,
+    }
+}
+
+fn expect_refreshed_window(state: &mut crate::State, lane: &ReadingLane, id: &str) {
+    let page = window(id);
+    lane.events
+        .try_send((
+            lane.demand.current().generation,
+            0,
+            Event::ReaderSync { page, version: 2 },
+        ))
+        .unwrap();
+    poll_chat(state, 8);
+    assert_eq!(state.messages[0].id, id);
+}
+
+#[test]
+fn audit_chat_cold_activity_alone_cannot_admit_a_follow_up() {
+    let mut state = init();
+    state.show_chat();
+    state.phase = Phase::Loading;
+    let (mut reader, lane) = Reader::open();
+    reader.cold_start();
+    state.reader = Some(reader);
+    let (commands, _input) = bounded(1);
+    state.commands = Some(commands);
+    state.draft = rune::edit::TextEdit::new("Follow-up");
+    let (out, incoming) = bounded(2);
+    state.incoming = Some(incoming);
+    out.try_send(Event::AgentHint(true)).unwrap();
+    out.try_send(Event::ObservedRunning {
+        running: true,
+        version: 1,
+    })
+    .unwrap();
+    poll_chat(&mut state, 8);
+    assert!(!crate::composer::can_send(&state));
+
+    let mut page = window("prompt");
+    page.running = true;
+    lane.events
+        .try_send((0, 0, Event::ReaderSync { page, version: 1 }))
+        .unwrap();
+    poll_chat(&mut state, 8);
+    assert!(crate::composer::can_send(&state));
+}
+
+#[test]
+fn audit_chat_first_page_settles_a_turn_when_it_detaches_from_the_tail() {
+    let mut state = init();
+    state.show_chat();
+    let (mut reader, _lane) = Reader::open();
+    reader.install(false);
+    state.reader = Some(reader);
+    state.phase = Phase::Streaming;
+    state.can_older = true;
+    state.messages = vec![user_row("recent")];
+    let (commands, _input) = bounded(1);
+    state.commands = Some(commands);
+    let (out, incoming) = bounded(1);
+    state.incoming = Some(incoming);
+    out.try_send(Event::ObservedRunning {
+        running: false,
+        version: 2,
+    })
+    .unwrap();
+    poll_chat(&mut state, 8);
+    assert!(state.reader.as_ref().unwrap().is_settling());
+    assert!(oldest(&mut state, &mut rune::Tx::default()));
+    let mut page = window("first");
+    page.newer = Some(json!({"kind":"after","messageID":"first"}));
+    install_page(&mut state, page, Some(HistoryEdge::Oldest));
+    assert!(state.history_detached);
+    assert!(state.phase == Phase::Ready);
+    assert!(!state.reader.as_ref().unwrap().is_settling());
+}
+
+#[test]
+fn audit_chat_revert_overtaking_a_queued_sync_keeps_removed_rows_out() {
+    let mut state = init();
+    state.show_chat();
+    let (mut reader, lane) = Reader::open();
+    reader.install(false);
+    state.reader = Some(reader);
+    state.phase = Phase::Ready;
+    let (out, incoming) = bounded(1);
+    state.incoming = Some(incoming);
+    let page = window("before-revert");
+    lane.events
+        .try_send((0, 0, Event::ReaderSync { page, version: 1 }))
+        .unwrap();
+    out.try_send(Event::RevertChanged).unwrap();
+    poll_chat(&mut state, 8);
+    assert!(state.messages.is_empty());
+
+    expect_refreshed_window(&mut state, &lane, "after-revert");
+}
+
+fn set_read(s: &mut crate::State, mode: &str) {
+    crate::settings::fixture_transcript(
+        s,
+        json!({"toolCallExpansionDefaults":{"preset":"custom","tools":{"read":mode}}}),
+    );
+    crate::settings::sync_window_filter(s);
+}
+
+#[test]
+fn audit_chat_filter_change_during_loading_rejects_the_stripped_window() {
+    let mut state = init();
+    state.show_chat();
+    state.phase = Phase::Loading;
+    let (reader, lane) = Reader::open();
+    state.reader = Some(reader);
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    state.transcript_display.messages.seed_backend(backend);
+    set_read(&mut state, "hidden");
+    let previous = crate::settings::window_filter_header(&state);
+    let page = window("prompt");
+    set_read(&mut state, "expanded");
+    assert_ne!(previous, crate::settings::window_filter_header(&state));
+    refresh_for_filter_change(&mut state);
+    lane.events
+        .try_send((0, 0, Event::ReaderSync { page, version: 1 }))
+        .unwrap();
+    poll_chat(&mut state, 8);
+    assert!(!state.reader.as_ref().unwrap().has_visible_window());
+
+    expect_refreshed_window(&mut state, &lane, "expanded");
+}
+
+#[test]
+fn audit_chat_filter_change_during_reconnecting_rejects_the_stripped_window() {
+    let mut state = init();
+    state.show_chat();
+    let (reader, lane) = Reader::open();
+    state.reader = Some(reader);
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    state.transcript_display.messages.seed_backend(backend);
+    set_read(&mut state, "hidden");
+    expect_refreshed_window(&mut state, &lane, "initial");
+
+    let (out, incoming) = bounded(1);
+    state.incoming = Some(incoming);
+    out.try_send(Event::HistoryInvalidated).unwrap();
+    poll_chat(&mut state, 8);
+    assert!(state.phase == Phase::Reconnecting);
+    let generation = lane.demand.current().generation;
+
+    set_read(&mut state, "expanded");
+    refresh_for_filter_change(&mut state);
+    let page = window("stripped");
+    lane.events
+        .try_send((generation, 0, Event::ReaderSync { page, version: 2 }))
+        .unwrap();
+    poll_chat(&mut state, 8);
+    assert!(state.messages.is_empty());
+    assert!(state.phase == Phase::Reconnecting);
+    expect_refreshed_window(&mut state, &lane, "expanded");
+}
+
 #[test]
 fn reconnect_refresh_gates_user_navigation_and_scroll_to_first() {
     let mut state = init();

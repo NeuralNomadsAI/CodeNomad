@@ -140,11 +140,21 @@ export async function journeyBrowser(host, web, report, executablePath){
     await step('new-session',async()=>{
       await panel(left)
       const created=response('POST',/\/instance\/api\/session$/);void created.catch(()=>{})
-      await input(label('rune.session_title'),title)
-      await page.keyboard.press('Enter')
-      id=(await (await created).json()).data.id
+      await press(button(label('sessionList.actions.newSession.ariaLabel')))
+      const session=(await (await created).json()).data
+      id=session.id
       assert.match(id,/^ses_[\w-]+$/)
       report.sessionID=id
+      await named('region',label(left)).waitFor({state:'hidden'})
+      await panel(left)
+      const row=named('group',session.title||label('sessionList.session.untitled'))
+      await press(row.getByRole('button',{name:label('messageItem.actions.more'),exact:true}))
+      await press(named('menuitem',label('sessionList.actions.rename.title')))
+      await input(label('sessionRenameDialog.input.label'),title)
+      const renamed=response('PATCH',new RegExp(`/instance/api/session/${id}$`));void renamed.catch(()=>{})
+      await press(button(label('sessionRenameDialog.actions.rename')))
+      assert.deepEqual((await renamed).request().postDataJSON(),{title})
+      await panel(left,false)
       await named('heading',title).waitFor()
     })
     await step('permission',async()=>{

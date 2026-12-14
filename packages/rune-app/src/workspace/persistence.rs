@@ -78,7 +78,7 @@ pub(super) struct Persistence {
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
     pub(super) profile_policy: Option<RestorePolicy>,
     #[cfg(not(any(target_arch = "wasm32", mobile)))]
-    resetting_profile: Option<Receiver<(bool, ClearOutcome)>>,
+    resetting_profile: Option<Receiver<(bool, Option<ClearOutcome>)>>,
     #[cfg(not(target_arch = "wasm32"))]
     layout_dir: Option<PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -453,6 +453,8 @@ impl Persistence {
         self.loading = true;
         let (out, input) = bounded(1);
         self.loaded = Some(input);
+        // A healthy file sidecar may already have local edits or deletions.
+        let reload_drafts = self.restore_read_error || self.file_draft_read_error;
         #[cfg(not(target_arch = "wasm32"))]
         let layout_dir = self.layout_dir.clone();
         crate::platform::spawn(async move {
@@ -461,7 +463,11 @@ impl Persistence {
                 let (snapshot, drafts) = match restore_enabled {
                     Some(true) => {
                         let snapshot = load_snapshot(&store).await;
-                        let drafts = store.load_file_drafts().await;
+                        let drafts = if reload_drafts {
+                            store.load_file_drafts().await
+                        } else {
+                            Ok(None)
+                        };
                         (snapshot, drafts)
                     }
                     Some(false) => (Ok(None), Ok(None)),
@@ -501,11 +507,8 @@ impl Persistence {
         let Some(store) = self.store.clone() else {
             return;
         };
-        if self.restore_read_error {
-            // Re-read the restore preference and saved data on the existing Store without
-            // dropping it (dropping Store on Web cancels openings; on desktop it can collide
-            // with Preferences' lock clone).
-            self.read_error = false;
+        if self.read_error || self.restore_read_error {
+            // Keep the store lock and block writes until poll_load accepts the new read.
             self.reload_from_store(store, wake);
             return;
         }
@@ -595,12 +598,23 @@ impl Persistence {
             let (enabled, outcome) = match reset.try_recv() {
                 Ok(result) => result,
                 Err(TryRecvError::Empty) => return false,
-                Err(TryRecvError::Closed) => (false, failed),
+                Err(TryRecvError::Closed) => (false, Some(failed)),
             };
             self.resetting_profile = None;
-            self.restore_enabled = enabled && outcome.all_ok();
-            self.restore_read_error = !outcome.all_ok();
-            self.apply_cleared(outcome, revision, documents, outlines);
+            if let Some(outcome) = outcome {
+                self.restore_enabled = enabled && outcome.all_ok();
+                self.restore_read_error = !outcome.all_ok();
+                self.apply_cleared(outcome, revision, documents, outlines);
+            } else {
+                // Keep all writers, including caches, idle until poll_load delivers the saved data.
+                self.mutating = false;
+                self.mutation_baseline = None;
+                self.restore_enabled = false;
+                outlines.restore_after_failed_mutation();
+                if let Some(store) = self.store.clone() {
+                    self.reload_from_store(store, wake.clone());
+                }
+            }
             changed = true;
         }
         let Some(store) = self.store.clone().filter(|_| !self.mutating) else {
@@ -618,7 +632,10 @@ impl Persistence {
         self.resetting_profile = Some(input);
         crate::platform::spawn(async move {
             let enabled = policy.enabled;
-            let outcome = store.apply_profile_policy(policy).await.unwrap_or(failed);
+            let outcome = store
+                .apply_profile_policy(policy)
+                .await
+                .unwrap_or(Some(failed));
             let _ = out.send((enabled, outcome)).await;
             wake();
         });

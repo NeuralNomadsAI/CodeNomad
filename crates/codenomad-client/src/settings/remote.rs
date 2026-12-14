@@ -10,6 +10,8 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 const MAX_ERROR_BYTES: usize = 4096;
 const MAX_ERROR_CHARS: usize = 320;
 const MAX_ADDRESSES: usize = 128;
+// Every status receipt can include the full list of configured HTTPS aliases.
+const MAX_STATUS_BYTES: usize = 256 * 1024;
 const START_REQUEST_HEADER: &str = "x-codenomad-remote-start";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +73,8 @@ pub struct Status {
     pub remote_url: Option<String>,
     #[serde(default)]
     pub tunnel_pairing_id: Option<String>,
+    #[serde(default)]
+    pub direct_pairing_id: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default)]
@@ -159,11 +163,18 @@ pub struct NetworkAddress {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DirectAccessMeta {
     pub listening_mode: ListeningMode,
+    pub saved_listening_mode: Option<ListeningMode>,
     pub listening_locked: bool,
     pub local_request: bool,
     pub host: Option<String>,
     pub local_url: Option<String>,
     pub addresses: Vec<NetworkAddress>,
+}
+
+impl DirectAccessMeta {
+    pub fn listening_config_unavailable(&self) -> bool {
+        self.local_request && !self.listening_locked && self.saved_listening_mode.is_none()
+    }
 }
 
 pub fn split_remote_addresses(
@@ -209,6 +220,7 @@ pub fn parse_direct_access_meta(value: &Value) -> DirectAccessMeta {
         .collect();
     DirectAccessMeta {
         listening_mode,
+        saved_listening_mode: None,
         listening_locked,
         local_request,
         host,
@@ -233,7 +245,20 @@ pub async fn direct_access_meta(backend: &Backend) -> Result<DirectAccessMeta> {
     {
         return Err(Error::InvalidResponse);
     }
-    Ok(parse_direct_access_meta(&value))
+    let mut meta = parse_direct_access_meta(&value);
+    // The listener stays on its current interface until the next launch.
+    if meta.local_request
+        && !meta.listening_locked
+        && let Ok(config) = super::Owner::Server.read(backend).await
+    {
+        meta.saved_listening_mode = match config.get("listeningMode") {
+            None | Some(Value::Null) => Some(meta.listening_mode),
+            Some(Value::String(mode)) if mode == "all" => Some(ListeningMode::All),
+            Some(Value::String(mode)) if mode == "local" => Some(ListeningMode::Local),
+            _ => None,
+        };
+    }
+    Ok(meta)
 }
 
 pub async fn direct_access_snapshot(
@@ -249,11 +274,7 @@ pub async fn status(backend: &Backend) -> Result<Status> {
     #[cfg(target_arch = "wasm32")]
     let request = request.fetch_cache_no_store();
     let response = check_response(request.send().await.map_err(|_| Error::Transport)?).await?;
-    parse_status(
-        read_json_limited(response, 8192)
-            .await
-            .map_err(|_| Error::InvalidResponse)?,
-    )
+    read_status(backend, response).await
 }
 
 pub async fn start(backend: &Backend, request_id: &str) -> Result<StartResponse> {
@@ -264,10 +285,10 @@ pub async fn start(backend: &Backend, request_id: &str) -> Result<StartResponse>
         .header(START_REQUEST_HEADER, request_id)
         .timeout(std::time::Duration::from_secs(300));
     let response = check_response(request.send().await.map_err(|_| Error::Transport)?).await?;
-    let mut value = read_json_limited(response, 16384)
+    let mut value = read_json_limited(response, MAX_STATUS_BYTES)
         .await
         .map_err(|_| Error::InvalidResponse)?;
-    let status = parse_status(value["status"].take())?;
+    let status = parse_status(value["status"].take(), backend.client.server_identity())?;
     let expected = status
         .remote_url
         .as_deref()
@@ -292,11 +313,7 @@ pub async fn cancel_start(backend: &Backend, request_id: &str) -> Result<Status>
         return Err(Error::Transport);
     }
     let response = check_response(response).await?;
-    parse_status(
-        read_json_limited(response, 8192)
-            .await
-            .map_err(|_| Error::InvalidResponse)?,
-    )
+    read_status(backend, response).await
 }
 
 pub async fn stop(backend: &Backend) -> Result<Status> {
@@ -309,11 +326,7 @@ pub async fn stop(backend: &Backend) -> Result<Status> {
             .map_err(|_| Error::Transport)?,
     )
     .await?;
-    parse_status(
-        read_json_limited(response, 8192)
-            .await
-            .map_err(|_| Error::InvalidResponse)?,
-    )
+    read_status(backend, response).await
 }
 
 pub async fn set_previews(backend: &Backend, enabled: bool) -> Result<Status> {
@@ -327,11 +340,7 @@ pub async fn set_previews(backend: &Backend, enabled: bool) -> Result<Status> {
             .map_err(|_| Error::Transport)?,
     )
     .await?;
-    parse_status(
-        read_json_limited(response, 8192)
-            .await
-            .map_err(|_| Error::InvalidResponse)?,
-    )
+    read_status(backend, response).await
 }
 
 pub async fn devices(backend: &Backend) -> Result<Option<Vec<Device>>> {
@@ -549,7 +558,20 @@ fn matches_listening_mode(doc: &Value, target: &str) -> bool {
     }
 }
 
-fn parse_status(value: Value) -> Result<Status> {
+async fn read_status(backend: &Backend, response: reqwest::Response) -> Result<Status> {
+    let value = read_json_limited(response, MAX_STATUS_BYTES)
+        .await
+        .map_err(|_| Error::InvalidResponse)?;
+    parse_status(value, backend.client.server_identity())
+}
+
+fn parse_status(value: Value, expected_server: Option<&str>) -> Result<Status> {
+    if let Some(expected) = expected_server
+        && (value.get("serverId").is_some() || value.get("directPairingId").is_some())
+        && value["serverId"] != expected
+    {
+        return Err(Error::InvalidResponse);
+    }
     let mut status: Status = serde_json::from_value(value).map_err(|_| Error::InvalidResponse)?;
     status
         .direct_origins
@@ -557,6 +579,7 @@ fn parse_status(value: Value) -> Result<Status> {
     status.remote_url = status.remote_url.filter(|value| origin(value).is_some());
     status.error = clean_text(status.error.as_deref(), MAX_ERROR_CHARS);
     status.tunnel_pairing_id = status.tunnel_pairing_id.filter(|value| device_id(value));
+    status.direct_pairing_id = status.direct_pairing_id.filter(|value| device_id(value));
     if !status.manageable || status.disabled_by_administrator {
         status.direct_origins.clear();
     }
@@ -736,7 +759,7 @@ mod tests {
 
     #[test]
     fn status_and_direct_meta_sanitize_fields_and_split_addresses() {
-        let parsed = parse_status(json!({
+        let status = json!({
             "manageable": true,
             "enabled": true,
             "startsOnLaunch": true,
@@ -746,8 +769,8 @@ mod tests {
             "remoteUrl": "https://codenomad-abc.opentunnel.xyz",
             "directOrigins": ["https://lan.test:9898", "http://insecure.test"],
             "error": "line1\nline2",
-        }))
-        .unwrap();
+        });
+        let parsed = parse_status(status, None).unwrap();
         assert_eq!(parsed.state, TunnelState::Connected);
         assert_eq!(
             parsed.remote_url.as_deref(),
@@ -756,12 +779,12 @@ mod tests {
         assert_eq!(parsed.direct_origins, ["https://lan.test:9898"]);
         assert_eq!(parsed.error.as_deref(), Some("line1line2"));
 
-        let disabled = parse_status(json!({
+        let status = json!({
             "manageable": true,
             "disabledByAdministrator": true,
             "directOrigins": ["https://lan.test:9898"],
-        }))
-        .unwrap();
+        });
+        let disabled = parse_status(status, None).unwrap();
         assert!(disabled.direct_origins.is_empty());
 
         let meta = parse_direct_access_meta(&json!({

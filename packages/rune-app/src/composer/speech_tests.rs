@@ -14,7 +14,6 @@ use serde_json::json;
 use std::{
     io::{Read, Write},
     net::TcpListener,
-    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -66,8 +65,7 @@ fn dictation_transcription_while_composer_blocked_retains_recovery_banner_and_in
     let mut cancelled = None;
     rt.update(|s, _| {
         s.draft = rune::edit::TextEdit::new("Existing");
-        let scope = Rc::downgrade(&s.input_scope);
-        cancelled = Some(s.composer.voice.fixture_transcribing(scope, rx_reply));
+        cancelled = Some(fixture_transcribing(s, rx_reply));
         // Composer becomes blocked while transcription is in flight.
         s.composer.shell_mode = true;
     });
@@ -132,8 +130,7 @@ fn dictation_recovery_banner_discard_clears_buffer_without_modifying_draft() {
     let (tx_reply, rx_reply) = bounded::<Result<String, &'static str>>(1);
     rt.update(|s, _| {
         s.draft = rune::edit::TextEdit::new("Keep me");
-        let scope = Rc::downgrade(&s.input_scope);
-        let _ = s.composer.voice.fixture_transcribing(scope, rx_reply);
+        let _ = fixture_transcribing(s, rx_reply);
         s.composer.shell_mode = true;
     });
     tx_reply
@@ -154,13 +151,7 @@ fn dictation_recovery_buffer_retains_when_draft_changes_and_clears_on_scope_chan
     let (tx_reply, rx_reply) = bounded::<Result<String, &'static str>>(1);
     rt.update(|s, _| {
         s.draft = rune::edit::TextEdit::new("Initial");
-        let scope = Rc::downgrade(&s.input_scope);
-        let text = s.draft.text.clone();
-        let range = s.draft.range();
-        let _ = s
-            .composer
-            .voice
-            .fixture_transcribing_with_snapshot(scope, text, range, rx_reply);
+        let _ = fixture_transcribing(s, rx_reply);
         // User edits draft before transcription completes.
         s.draft = rune::edit::TextEdit::new("User edited draft");
     });
@@ -499,8 +490,7 @@ fn transcribing_state_shows_spinner_glyph_and_overflow_menu_toggles_dictation_mo
     let (_tx_reply, rx_reply) = bounded::<Result<String, &'static str>>(1);
     let mut cancelled = None;
     rt.update(|s, _| {
-        let scope = Rc::downgrade(&s.input_scope);
-        cancelled = Some(s.composer.voice.fixture_transcribing(scope, rx_reply));
+        cancelled = Some(fixture_transcribing(s, rx_reply));
     });
     let cancelled = cancelled.expect("cancelled receiver");
     rt.frame(0.02);
@@ -822,8 +812,7 @@ fn dictation_error_renders_visible_inline_alert_and_disabled_insert_remains_focu
     let mut rt = dictation_runtime();
     let (tx_reply, rx_reply) = bounded::<Result<String, &'static str>>(1);
     rt.update(|s, _| {
-        let scope = Rc::downgrade(&s.input_scope);
-        let _ = s.composer.voice.fixture_transcribing(scope, rx_reply);
+        let _ = fixture_transcribing(s, rx_reply);
     });
     tx_reply
         .try_send(Err("promptInput.voiceInput.error.transcribe"))
@@ -844,8 +833,7 @@ fn dictation_error_renders_visible_inline_alert_and_disabled_insert_remains_focu
     // Disabled recovery insert button with explanation stays keyboard-focusable and aria-disabled.
     let (tx_ok, rx_ok) = bounded::<Result<String, &'static str>>(1);
     rt.update(|s, _| {
-        let scope = Rc::downgrade(&s.input_scope);
-        let _ = s.composer.voice.fixture_transcribing(scope, rx_ok);
+        let _ = fixture_transcribing(s, rx_ok);
         s.composer.shell_mode = true;
     });
     tx_ok.try_send(Ok("saved words".into())).expect("send ok");
@@ -860,4 +848,57 @@ fn dictation_error_renders_visible_inline_alert_and_disabled_insert_remains_focu
         insert_el.focusable,
         "disabled recovery insert button with explanation must remain keyboard-focusable"
     );
+}
+
+#[test]
+fn voice_dictation_preserves_selection_after_attachment_only_edit() {
+    let mut rt = dictation_runtime();
+    let (reply, replies) = bounded(1);
+    rt.update(|s, tx| {
+        s.draft = rune::edit::TextEdit::new("Keep me");
+        s.draft.set_selection(0, 7);
+        let _ = fixture_transcribing(s, replies);
+        assert!(s.composer.draft.attach_for(
+            &s.draft,
+            super::draft::Attachment::Device {
+                name: "notes.txt".into(),
+                mime: "text/plain".into(),
+                bytes: Arc::from(&b"notes"[..]),
+                token: None,
+            },
+        ));
+        crate::workspace::draft_changed(s, tx);
+    });
+    reply.try_send(Ok("spoken".into())).unwrap();
+    rt.update_if(poll);
+    assert_eq!(rt.state.draft.text, "Keep me");
+    assert_eq!(rt.state.draft.range(), (0, 7));
+    assert_eq!(recovered_transcript(&rt.state), Some("spoken"));
+}
+
+#[test]
+fn voice_conversation_reports_initial_capabilities_failure_instead_of_loading() {
+    use crate::files::test_http::{Http, wait};
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = dictation_runtime();
+        rt.state.composer.picker.bind(http.backend.clone());
+        rt.update_if(poll);
+        let request = http.accept().await;
+        assert!(request.header.starts_with("GET /api/speech/capabilities "));
+        request.reply(500, json!({})).await;
+        wait(async {
+            while rt.state.composer.voice.capabilities_read_pending() {
+                tokio::task::yield_now().await;
+                rt.update_if(poll);
+            }
+        })
+        .await;
+        rt.update_if(super::live_voice::poll);
+        assert_eq!(
+            super::live_voice::conversation_unavailable_reason(&rt.state),
+            Some(("voice.command.capabilitiesError", true))
+        );
+    });
 }

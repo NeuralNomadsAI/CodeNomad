@@ -9,6 +9,7 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     status_panel,
 };
+use std::collections::HashMap;
 
 const MODES: [Mode; 2] = [Mode::Autonomous, Mode::Supervised];
 
@@ -17,6 +18,37 @@ fn label(mode: Mode) -> &'static str {
         Mode::Autonomous => "permissions.mode.autonomous",
         Mode::Supervised => "permissions.mode.supervised",
     })
+}
+
+type Write = (Mode, Receiver<Result<Snapshot, WriteIssue>>);
+
+fn session_key(backend: &Backend) -> Option<(String, String, String)> {
+    Some((
+        backend.base.clone(),
+        backend.client.server_identity()?.to_owned(),
+        backend.session.clone(),
+    ))
+}
+
+fn family_root<'a>(backend: &'a Backend, snapshot: &'a Snapshot) -> &'a str {
+    snapshot.root.as_deref().unwrap_or(&backend.session)
+}
+
+struct Suspended {
+    backend: Backend,
+    confirmed: Option<Snapshot>,
+    write: Option<Write>,
+    checking: Option<(Mode, WriteIssue)>,
+}
+
+impl Suspended {
+    fn root(&self) -> &str {
+        self.confirmed
+            .as_ref()
+            .map_or(self.backend.session.as_str(), |s| {
+                family_root(&self.backend, s)
+            })
+    }
 }
 
 pub(crate) struct Permissions {
@@ -30,8 +62,13 @@ pub(crate) struct Permissions {
     failed: bool,
     confirmed: Option<Snapshot>,
     read: Option<(Sender<()>, Receiver<Option<Snapshot>>)>,
-    write: Option<(Mode, Receiver<Result<Snapshot, WriteIssue>>)>,
+    write: Option<Write>,
     checking: Option<(Mode, WriteIssue)>,
+    write_origin: Option<Backend>,
+    suspended: Vec<Suspended>,
+    // Only permission-mode responses establish membership. Forks have their own root.
+    family_roots: HashMap<(String, String, String), String>,
+    family_probe: bool,
     issue: Option<WriteIssue>,
     #[cfg(any(test, target_arch = "wasm32"))]
     announced_errors: [Option<&'static str>; 2],
@@ -52,6 +89,10 @@ impl Default for Permissions {
             read: None,
             write: None,
             checking: None,
+            write_origin: None,
+            suspended: Vec::new(),
+            family_roots: HashMap::new(),
+            family_probe: false,
             issue: None,
             #[cfg(any(test, target_arch = "wasm32"))]
             announced_errors: [None, None],
@@ -63,11 +104,15 @@ impl Permissions {
     pub(crate) fn detach(&mut self) {
         *self = Self {
             expanded: self.expanded,
+            suspended: std::mem::take(&mut self.suspended),
+            family_roots: std::mem::take(&mut self.family_roots),
             ..Self::default()
         };
     }
 
     pub(crate) fn detach_workspace(&mut self, workspace_id: &str) {
+        self.suspended
+            .retain(|p| p.backend.workspace != workspace_id);
         if self
             .backend
             .as_ref()
@@ -78,20 +123,61 @@ impl Permissions {
     }
 
     pub(crate) fn attach(&mut self, backend: Option<&Backend>) {
-        if !self.settling() || backend.is_some_and(|backend| !self.same_session(backend)) {
-            self.detach();
-        } else {
+        if self.pending_write()
+            && let Some(previous) = self.backend.as_ref().or(self.write_origin.as_ref())
+        {
+            if backend.is_none_or(|next| {
+                previous.session == next.session && Self::same_server(previous, next)
+            }) {
+                self.online(false);
+                return;
+            }
+            // Keep the PUT's origin until a member of its family confirms the mode.
+            self.suspended.push(Suspended {
+                backend: self.write_origin.as_ref().unwrap_or(previous).clone(),
+                confirmed: self.confirmed.take(),
+                write: self.write.take(),
+                checking: self.checking.take(),
+            });
+        }
+        self.detach();
+        let Some(next) = backend.filter(|_| !self.suspended.is_empty()) else {
+            return;
+        };
+        let known_root = session_key(next).and_then(|key| self.family_roots.get(&key));
+        let root: &str = known_root.unwrap_or(&next.session);
+        if let Some(index) = self.suspended.iter().position(|p| {
+            (p.backend.session == next.session || p.root() == root)
+                && Self::same_server(&p.backend, next)
+        }) {
+            self.backend = Some(next.clone());
+            self.resume(index);
             self.online(false);
+        } else if known_root.is_none()
+            && self
+                .suspended
+                .iter()
+                .any(|p| Self::same_server(&p.backend, next))
+        {
+            // Until the first GET, this session may belong to any pending family.
+            self.family_probe = true;
         }
     }
 
+    fn resume(&mut self, index: usize) {
+        let pending = self.suspended.swap_remove(index);
+        self.write_origin = Some(pending.backend);
+        self.confirmed = pending.confirmed;
+        self.write = pending.write;
+        self.checking = pending.checking;
+    }
+
     pub(crate) fn bind(&mut self, backend: &Backend) {
-        if self.backend.as_ref().is_none_or(|previous| {
-            previous.session != backend.session
-                || previous.workspace != backend.workspace
-                || previous.base != backend.base
-                || !previous.client.same_connection(&backend.client)
-        }) {
+        if self
+            .backend
+            .as_ref()
+            .is_none_or(|previous| !previous.same_session_scope(backend))
+        {
             self.attach(Some(backend));
         }
         self.backend = (backend.session.starts_with("ses")
@@ -99,18 +185,16 @@ impl Permissions {
             && !backend.session.starts_with("ses_cn_schedule_")
             && backend.client.supports("conversation-permissions"))
         .then(|| backend.clone());
+        self.family_probe &= self.backend.is_some();
     }
 
-    fn same_session(&self, backend: &Backend) -> bool {
-        self.backend.as_ref().is_some_and(|previous| {
-            previous.session == backend.session
-                && previous.base == backend.base
-                && (previous.client.same_connection(&backend.client)
-                    || previous
-                        .client
-                        .server_identity()
-                        .is_some_and(|id| backend.client.server_identity() == Some(id)))
-        })
+    fn same_server(previous: &Backend, backend: &Backend) -> bool {
+        previous.base == backend.base
+            && (previous.client.same_connection(&backend.client)
+                || previous
+                    .client
+                    .server_identity()
+                    .is_some_and(|id| backend.client.server_identity() == Some(id)))
     }
 
     pub(crate) fn online(&mut self, online: bool) {
@@ -131,9 +215,10 @@ impl Permissions {
     pub(crate) fn invalidate(&mut self, root: Option<&str>) {
         if let Some(backend) = &self.backend
             && root.is_none_or(|root| {
-                self.confirmed.as_ref().is_none_or(|snapshot| {
-                    snapshot.root.as_deref().unwrap_or(&backend.session) == root
-                })
+                let origin = self.write_origin.as_ref().unwrap_or(backend);
+                self.confirmed
+                    .as_ref()
+                    .is_none_or(|snapshot| family_root(origin, snapshot) == root)
             })
         {
             self.dirty = true;
@@ -146,7 +231,7 @@ impl Permissions {
             self.dirty = true;
             if !visible {
                 self.info = false;
-                if self.checking.is_none() {
+                if self.checking.is_none() && !self.family_probe {
                     self.read = None;
                 }
             }
@@ -183,6 +268,10 @@ impl Permissions {
     }
 
     pub(crate) fn settling(&self) -> bool {
+        self.family_probe || self.pending_write()
+    }
+
+    fn pending_write(&self) -> bool {
         self.writing()
             || self
                 .checking
@@ -235,7 +324,18 @@ impl Permissions {
             && let Some(result) = arrived(reply, Err(WriteIssue::Unconfirmed))
         {
             match result {
-                Ok(snapshot) => self.confirmed = Some(snapshot),
+                Ok(mut snapshot) => {
+                    if let Some(origin) = &self.write_origin
+                        && self
+                            .backend
+                            .as_ref()
+                            .is_some_and(|b| b.session != origin.session)
+                        && snapshot.root.is_none()
+                    {
+                        snapshot.root = Some(origin.session.clone());
+                    }
+                    self.confirmed = Some(snapshot);
+                }
                 Err(issue) => {
                     self.failed = false;
                     self.checking = Some((*wanted, issue));
@@ -250,9 +350,34 @@ impl Permissions {
         {
             self.read = None;
             if !self.dirty {
+                let snapshot = match (&self.backend, &self.confirmed, self.checking) {
+                    (Some(backend), Some(last), Some(_)) => {
+                        let origin = self.write_origin.as_ref().unwrap_or(backend);
+                        snapshot
+                            .filter(|next| family_root(backend, next) == family_root(origin, last))
+                    }
+                    _ => snapshot,
+                };
                 self.failed = snapshot.is_none();
                 if let Some(snapshot) = snapshot {
                     self.revalidating = false;
+                    self.family_probe = false;
+                    if let Some(backend) = &self.backend
+                        && let Some(key) = session_key(backend)
+                    {
+                        self.family_roots
+                            .insert(key, family_root(backend, &snapshot).to_owned());
+                    }
+                    // A newly discovered sibling may have a PUT still in flight.
+                    if self.checking.is_none()
+                        && let Some(backend) = &self.backend
+                        && let Some(index) = self.suspended.iter().position(|p| {
+                            p.root() == family_root(backend, &snapshot)
+                                && Self::same_server(&p.backend, backend)
+                        })
+                    {
+                        self.resume(index);
+                    }
                     if let Some((wanted, issue)) = self.checking.take() {
                         self.issue = (snapshot.mode != wanted).then_some(issue);
                     }
@@ -263,8 +388,11 @@ impl Permissions {
             }
             changed = true;
         }
+        if !self.settling() {
+            self.write_origin = None;
+        }
         if self.dirty
-            && (self.visible || self.checking.is_some())
+            && (self.visible || self.checking.is_some() || self.family_probe)
             && self.online
             && self.read.is_none()
             && self.write.is_none()

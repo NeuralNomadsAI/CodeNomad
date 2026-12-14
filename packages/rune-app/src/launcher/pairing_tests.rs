@@ -113,6 +113,9 @@ struct RecordedRequest {
     body: String,
 }
 
+const DROP_BEFORE_HEADERS: &str = "";
+const DROP_DURING_BODY: &str = "drop during body";
+
 struct MockServer {
     base: String,
     requests: Arc<Mutex<Vec<RecordedRequest>>>,
@@ -147,14 +150,21 @@ impl MockServer {
                         };
                         req_log.lock().unwrap().push(req.clone());
                         let (status, extra_headers, body) = handler(&req);
+                        if status == DROP_BEFORE_HEADERS {
+                            continue;
+                        }
+                        let (status, length) = if status == DROP_DURING_BODY {
+                            ("200 OK", body.len() + 1)
+                        } else {
+                            (status, body.len())
+                        };
                         let mut response =
                             format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\n");
                         for (name, value) in extra_headers {
                             response.push_str(&format!("{name}: {value}\r\n"));
                         }
                         response.push_str(&format!(
-                            "Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                            body.len()
+                            "Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
                         ));
                         let _ = stream.write_all(response.as_bytes());
                     }
@@ -277,6 +287,269 @@ fn click_key(rt: &mut Runtime<State>, key: &str) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
+}
+
+fn pair_with_invalid_inventory(store: &TempStoreDir, status: &'static str) -> String {
+    pair_with_inventory_response(store, status, "{}")
+}
+
+fn pair_with_inventory_response(
+    store: &TempStoreDir,
+    status: &'static str,
+    body: &'static str,
+) -> String {
+    let server = MockServer::start(move |r| match r.path.as_str() {
+        "/api/remote-control/pair" => (
+            "200 OK",
+            vec![(
+                "Set-Cookie".into(),
+                "__Host-codenomad_device=fixture_device; Path=/; Secure; HttpOnly".into(),
+            )],
+            "{}".into(),
+        ),
+        "/api/meta" => (
+            "200 OK",
+            vec![],
+            r#"{"serverId":"srv-pair","apiContract":1,"capabilities":[]}"#.into(),
+        ),
+        "/api/workspaces" => (status, vec![], body.into()),
+        _ => ("404 Not Found", vec![], "{}".into()),
+    });
+    let link = codenomad_client::pairing::parse_pairing_link(
+        "https://studio.example/remote-pair#fixture_pairing_code",
+    )
+    .unwrap();
+    crate::platform::block_on(async {
+        let paired = Backend::pair_loopback(&link, &server.base).await.unwrap();
+        connection::finish_pairing(paired, Some("srv-pair".into()), Some(store.0.clone()))
+            .await
+            .unwrap();
+    });
+    assert!(
+        server
+            .requests()
+            .iter()
+            .any(|r| r.method == "GET" && r.path == "/api/workspaces")
+    );
+    link.origin
+}
+
+#[test]
+fn debug_shell_sources_attested_pairing_survives_inventory_503() {
+    let store = TempStoreDir::new();
+    let origin = pair_with_invalid_inventory(&store, "503 Service Unavailable");
+    assert!(
+        crate::platform::paired_device::load_in(&store.0)
+            .is_some_and(|saved| saved.server_origin == origin),
+        "an attested pairing must survive a transient inventory failure"
+    );
+}
+
+#[test]
+fn convergence_attested_pairing_survives_inventory_disconnect() {
+    let store = TempStoreDir::new();
+    let origin = pair_with_invalid_inventory(&store, DROP_BEFORE_HEADERS);
+    assert!(
+        crate::platform::paired_device::load_in(&store.0)
+            .is_some_and(|saved| saved.server_origin == origin)
+    );
+}
+
+#[test]
+fn final_window_attested_pairing_survives_truncated_inventory_body() {
+    let store = TempStoreDir::new();
+    let origin = pair_with_inventory_response(&store, DROP_DURING_BODY, "[");
+    assert!(
+        crate::platform::paired_device::load_in(&store.0)
+            .is_some_and(|saved| saved.server_origin == origin)
+    );
+}
+
+#[test]
+fn final_window_complete_malformed_inventory_does_not_save_pairing() {
+    let store = TempStoreDir::new();
+    pair_with_inventory_response(&store, "200 OK", "[");
+    assert!(crate::platform::paired_device::load_in(&store.0).is_none());
+}
+
+#[test]
+fn convergence_refused_inventory_does_not_save_pairing() {
+    for status in ["401 Unauthorized", "403 Forbidden"] {
+        let store = TempStoreDir::new();
+        pair_with_invalid_inventory(&store, status);
+        assert!(crate::platform::paired_device::load_in(&store.0).is_none());
+    }
+}
+
+#[test]
+fn review_window_invalid_inventory_preserves_previous_pairing() {
+    use crate::platform::paired_device::{SavedPairing, load_in, save_in};
+    let store = TempStoreDir::new();
+    let previous = SavedPairing::new(
+        "https://lan.example".into(),
+        "saved-fixture-token".into(),
+        Some("ab".repeat(32).try_into().unwrap()),
+    )
+    .unwrap();
+    save_in(&store.0, &previous).unwrap();
+    pair_with_invalid_inventory(&store, "200 OK");
+    assert_eq!(load_in(&store.0), Some(previous));
+}
+
+#[test]
+fn debug_shell_sources_host_sidecar_without_content_cannot_open() {
+    let meta = serde_json::json!({
+        "serverId":"srv-direct","apiContract":1,"capabilities":["sidecars"],
+        "localRequest":false,"sidecarsAllowed":false
+    });
+    let allowed = Arc::new(AtomicBool::new(false));
+    let flag = allowed.clone();
+    let body = meta.clone();
+    let server = MockServer::start(move |r| match r.path.as_str() {
+        "/api/meta" => {
+            let mut response = body.clone();
+            response["sidecarsAllowed"] = flag.load(Ordering::SeqCst).into();
+            ("200 OK", vec![], response.to_string())
+        }
+        _ => ("404 Not Found", vec![], "{}".into()),
+    });
+    let backend = Backend::connect_with_device_cookie_for_loopback_test(
+        &server.base,
+        "https://studio.example",
+        "fixture_device",
+    )
+    .unwrap();
+    let mut l = Launcher::fixture();
+    l.server_id = Some(crate::platform::block_on(backend.attest_server()).unwrap());
+    l.connection = Some(backend.clone());
+    l.connection_generation = 1;
+    l.version_meta = VersionMeta::from_json(&meta);
+    let mut s = crate::init();
+    let mut ui = crate::workspace::Ui::new();
+    ui.fixture_ready();
+    s.workspace = Some(ui);
+    s.screen = crate::Screen::Launcher(Box::new(l));
+    crate::settings::fixture_backend(&mut s, backend);
+    crate::settings::fixture_settings(&s, serde_json::json!({}));
+    crate::settings::fixture_state(&mut s, serde_json::json!({"sidecarRecents":{"docs":4001}}));
+    let docs = codenomad_client::sidecars::parse_sidecar(&serde_json::json!({
+        "id":"docs","kind":"port","name":"Docs","port":4100,
+        "insecure":true,"prefixMode":"strip","status":"running"
+    }))
+    .unwrap();
+    crate::settings::seed_sidecars_for_test(&mut s, vec![docs]);
+    let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.02);
+    assert!(rt.find("recent-sidecar-docs").is_some());
+    click_key(&mut rt, "recent-sidecar-docs");
+    assert!(crate::workspace::active_sidecar_tab_key(&rt.state).is_none());
+
+    // Content access can be revoked while the SideCar remains open in another tab.
+    rt.poll = Some(|s, _, _| meta::poll(s));
+    let refresh = |rt: &mut Runtime<State>, grant: bool| {
+        allowed.store(grant, Ordering::SeqCst);
+        meta::invalidate_sidecar_access(&mut rt.state);
+        pump_until(rt, |s| {
+            s.screen
+                .launcher()
+                .unwrap()
+                .version_meta
+                .as_ref()
+                .is_some_and(|meta| meta.sidecars_allowed == grant)
+        });
+    };
+    refresh(&mut rt, true);
+    click_key(&mut rt, "recent-sidecar-docs");
+    assert!(crate::workspace::active_sidecar_tab_key(&rt.state).is_some());
+    rt.update(crate::workspace::new_tab);
+    // Both controls were rendered while allowed. Re-check the grant on dispatch,
+    // even before the next metadata poll can replace those controls.
+    rt.poll = None;
+    rt.frame(0.02);
+    meta::invalidate_sidecar_access(&mut rt.state);
+    for key in ["recent-sidecar-open-docs", "recent-sidecar-docs"] {
+        click_key(&mut rt, key);
+        assert!(
+            crate::workspace::active_sidecar_tab_key(&rt.state).is_none(),
+            "{key}"
+        );
+    }
+    rt.poll = Some(|s, _, _| meta::poll(s));
+    refresh(&mut rt, false);
+
+    fn disabled(node: &serde_json::Value, key: &str) -> bool {
+        if node["key"] == key {
+            return node["states"]
+                .as_array()
+                .is_some_and(|states| states.iter().any(|state| state == "disabled"));
+        }
+        node["children"]
+            .as_array()
+            .is_some_and(|children| children.iter().any(|child| disabled(child, key)))
+    }
+    let tree = rt.accessibility_json();
+    for key in ["recent-sidecar-docs", "recent-sidecar-open-docs"] {
+        click_key(&mut rt, key);
+        assert!(
+            crate::workspace::active_sidecar_tab_key(&rt.state).is_none(),
+            "{key}"
+        );
+        assert!(disabled(&tree, key), "{key} must report disabled");
+    }
+    click_key(&mut rt, "recent-sidecar-actions-docs:trigger");
+    click_key(&mut rt, "recent-sidecar-actions-docs:item:remove");
+    rt.update(|s, tx| {
+        rune_theme_codenomad::action_menu::poll(s, recent_menu_state, tx);
+    });
+    rt.frame(0.02);
+    assert!(rt.find("recent-sidecar-docs").is_none());
+    assert!(crate::workspace::open_tab_for_host_sidecar(&rt.state, "docs").is_some());
+    assert!(
+        crate::settings::sidecars_snapshot(&rt.state)
+            .iter()
+            .any(|sc| sc.id == "docs")
+    );
+}
+
+#[test]
+fn debug_shell_sources_failed_approval_keeps_pairing_field() {
+    let server = MockServer::start(|r| {
+        if r.path.ends_with("/connect") {
+            (
+                "409 Conflict",
+                vec![],
+                r#"{"error":"needs_credentials"}"#.into(),
+            )
+        } else {
+            ("404 Not Found", vec![], "{}".into())
+        }
+    });
+    let mut s = crate::init();
+    let mut l = Launcher::fixture();
+    l.connection = Some(Backend::unauthenticated(&server.base).unwrap());
+    l.server_id = Some("home".into());
+    l.version_meta = Some(VersionMeta::fixture_local_servers());
+    l.pairing_loopback_base = Some(server.base.clone());
+    s.screen = crate::Screen::Launcher(Box::new(l));
+    let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+    rt.poll = Some(|s, _, tx| super::poll(s, tx));
+    let profile = serde_json::from_value(serde_json::json!({
+        "id":"srv-studio","name":"Studio","baseUrl":"https://studio.example"
+    }))
+    .unwrap();
+    rt.update(|s, tx| {
+        assert!(saved_server::select(s, profile, true, tx));
+    });
+    pump_until(&mut rt, |s| !s.screen.launcher().unwrap().pending);
+    assert!(rt.find("saved-server-pairing").is_some());
+    click_key(&mut rt, "saved-server-request-device-access");
+    pump_until(&mut rt, |s| !s.screen.launcher().unwrap().pending);
+    assert_eq!(
+        rt.state.screen.launcher().unwrap().error,
+        Some("remoteBrowse.pairingUnavailable")
+    );
+    assert!(rt.find("saved-server-pairing").is_some());
 }
 
 #[test]
