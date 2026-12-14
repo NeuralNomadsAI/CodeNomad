@@ -426,6 +426,9 @@ pub async fn put(
     let emit_dir = w.path.clone();
     let emit_parent =
         p.rsplit_once('/').map_or(".", |(parent, _)| if parent.is_empty() { "." } else { parent }).to_owned();
+    let emit_gitignore_dir = p.rsplit('/').next().is_some_and(|name| name.eq_ignore_ascii_case(".gitignore")).then(|| {
+        if emit_parent == "." { emit_dir.clone() } else { emit_dir.join(&emit_parent) }
+    });
     tokio::task::spawn_blocking(move || {
         let (_write, _aliases, _admitted) = (write, aliases, admitted);
         let current = || {
@@ -450,10 +453,6 @@ pub async fn put(
     })
     .await
     .map_err(|_| unavailable())??;
-    let saved_gitignore = p.rsplit('/').next().is_some_and(|name| name.eq_ignore_ascii_case(".gitignore"));
-    let emit_gitignore_dir = saved_gitignore.then(|| {
-        if emit_parent == "." { emit_dir.clone() } else { emit_dir.join(&emit_parent) }
-    });
     {
         let live = emit_app.inner.lock().unwrap();
         if live.workspaces.iter().any(|w| w.id == emit_id) {
