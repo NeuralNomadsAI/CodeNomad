@@ -172,7 +172,7 @@ fn build_palette(dark: bool, c: &dyn Fn(&str) -> Color) -> Palette {
         } else {
             c("surface-field")
         },
-        knob_on: crate::selection_controls::selection_mark_on(c("accent-primary")),
+        knob_on: c("text-on-accent"),
         success: state("status-ready-bg", "status-ready-fg"),
         warning: state("status-starting-bg", "status-starting-fg"),
         danger: state("status-error-bg", "status-error-fg"),
@@ -378,7 +378,7 @@ fn fill_control_metrics(
     metrics.checkbox = Some(CheckboxColors {
         fill: c("accent-primary"),
         border: c("accent-primary"),
-        mark: crate::selection_controls::selection_mark_on(c("accent-primary")),
+        mark: c("text-on-accent"),
         unchecked_fill: Some(c("surface-field")),
         unchecked_border: Some(crate::selection_controls::unchecked_border(dark, c)),
         size: 16.0,
@@ -591,10 +591,7 @@ mod tests {
             let checkbox = k.metrics.checkbox.expect("checkbox colours");
             assert_eq!(checkbox.fill, t.color("accent-primary"));
             assert_eq!(checkbox.border, t.color("accent-primary"));
-            assert_eq!(
-                checkbox.mark,
-                crate::selection_controls::selection_mark_on(t.color("accent-primary"))
-            );
+            assert_eq!(checkbox.mark, t.color("text-on-accent"));
 
             let code_area = crate::document_reader::editor::metrics(dark);
             assert_eq!(code_area.style, crate::document_reader::source_font(dark));

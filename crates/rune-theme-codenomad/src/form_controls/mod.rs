@@ -1,7 +1,6 @@
 //! Native accessible radio and checkbox controls for interruption question forms.
 mod buttons;
 mod clamp;
-mod contrast;
 mod fields;
 mod options;
 #[cfg(test)]
@@ -26,12 +25,7 @@ pub use text_edit::{bounded_textarea, form_text_input, form_textarea};
 #[cfg(test)]
 use crate::{TextRole, layout, tokens};
 #[cfg(test)]
-use contrast::{
-    checked_checkbox_colors, composite_linear, composite_over, effective_backgrounds, srgb_decode,
-    worst_contrast,
-};
-#[cfg(test)]
-use rune::{Color, El, col};
+use rune::{El, col};
 
 fn non_empty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|s| !s.is_empty())

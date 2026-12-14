@@ -75,6 +75,11 @@ fn unified_markdown_style_matches_solid_values() {
             )),
             "heading_color must match Solid --text-primary: {debug}"
         );
+        assert!(
+            debug.contains(&format!("accent: {:?}", t.color("accent-primary")))
+                && debug.contains(&format!("link_hover: Some({:?})", t.color("accent-hover"))),
+            "markdown links must use accent-primary and accent-hover directly: {debug}"
+        );
         let assistant_debug = format!("{:?}", markdown::prose_style(&k, dark, true));
         assert!(
             assistant_debug.contains("paragraph_margin: [0.0, 0.0]"),

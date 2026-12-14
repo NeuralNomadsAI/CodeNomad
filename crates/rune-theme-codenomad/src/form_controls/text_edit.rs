@@ -2,14 +2,10 @@ use super::{
     clamp::{
         MAX_FORM_EDITOR_UTF16, build_bounded_text_edit, clamp_text_edit_utf16, edit_exceeds_cap,
     },
-    contrast::{
-        composite_linear, composite_srgb, contrasting_color, effective_backgrounds,
-        try_contrasting_color, worst_contrast,
-    },
     non_empty,
 };
 use crate::{Space, layout, tokens};
-use rune::{Color, El, col};
+use rune::{El, col};
 
 #[allow(clippy::too_many_arguments)]
 pub fn form_textarea<S: 'static>(
@@ -108,124 +104,22 @@ fn form_text_field_inner<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let k = crate::field_kit(dark);
-    let base = composite_linear(t.color("surface-overlay"), Color::BLACK);
-    let raw_fill = t.color("surface-field");
-    let raw_bgs = effective_backgrounds(raw_fill, base);
-    let mut fill =
-        if try_contrasting_color(t, &["text-primary", "text-secondary"], &raw_bgs, 4.5).is_some() {
-            raw_fill
-        } else {
-            composite_srgb(raw_fill, base)
-        };
-    let mut fill_bgs = effective_backgrounds(fill, base);
-    // Prefer Solid `var(--border-base)` / `var(--border-strong)`, stepping to a discrete
-    // muted-gray blend before brighter fallbacks so borders stay subtle yet >= 3:1 across themes.
-    let border_candidates = [
-        "border-base",
-        "border-strong",
-        "text-muted",
-        "text-secondary",
-        "text-primary",
-    ];
-    let subtle_gray = composite_srgb(
-        t.color("text-muted").alpha(0.58),
-        composite_linear(t.color("border-base"), base),
-    );
+    let fill = t.color("surface-field");
     let border = if disabled {
-        let disabled_candidates = [
-            "border-muted",
-            "border-base",
-            "text-muted",
-            "text-secondary",
-            "text-primary",
-        ];
-        if worst_contrast(fill, &[base]) >= 3.0 {
-            t.color("border-muted")
-        } else if let Some(color) = try_contrasting_color(
-            t,
-            &disabled_candidates,
-            &[base, fill_bgs[0], fill_bgs[1]],
-            3.0,
-        ) {
-            color
-        } else {
-            fill = base;
-            fill_bgs = effective_backgrounds(fill, base);
-            contrasting_color(t, &disabled_candidates, &[base], 3.0)
-        }
+        t.color("border-muted")
     } else if invalid {
-        let err_candidates = ["status-error", "text-primary", "text-secondary"];
-        if let Some(color) =
-            try_contrasting_color(t, &err_candidates, &[base, fill_bgs[0], fill_bgs[1]], 3.0)
-        {
-            color
-        } else {
-            fill = base;
-            fill_bgs = effective_backgrounds(fill, base);
-            contrasting_color(t, &err_candidates, &[base], 3.0)
-        }
-    } else if worst_contrast(fill, &[base]) >= 3.0 {
-        t.color("border-base")
-    } else if let Some(color) = try_contrasting_color(
-        t,
-        &["border-base", "border-strong"],
-        &[base, fill_bgs[0], fill_bgs[1]],
-        3.0,
-    ) {
-        color
-    } else if worst_contrast(subtle_gray, &[base, fill_bgs[0], fill_bgs[1]]) >= 3.0 {
-        subtle_gray
-    } else if let Some(color) = try_contrasting_color(
-        t,
-        &border_candidates,
-        &[base, fill_bgs[0], fill_bgs[1]],
-        3.0,
-    ) {
-        color
+        t.color("status-error")
     } else {
-        fill = base;
-        fill_bgs = effective_backgrounds(fill, base);
-        contrasting_color(t, &border_candidates, &[base], 3.0)
+        t.color("border-base")
     };
     let ink = if disabled {
-        contrasting_color(
-            t,
-            &["text-muted", "text-secondary", "text-primary"],
-            &fill_bgs,
-            4.5,
-        )
+        t.color("text-muted")
     } else {
-        contrasting_color(t, &["text-primary", "text-secondary"], &fill_bgs, 4.5)
+        t.color("text-primary")
     };
-    let raw_sel = contrasting_color(
-        t,
-        &[
-            "accent-primary",
-            "focus-ring-color",
-            "text-primary",
-            "text-secondary",
-        ],
-        &[fill_bgs[0], fill_bgs[1]],
-        3.0,
-    );
-    let sel_bg = composite_linear(raw_sel, fill_bgs[0]);
-    let sel_ink = contrasting_color(
-        t,
-        &["text-on-accent", "text-primary", "surface-field"],
-        &[sel_bg],
-        4.5,
-    );
-    let focus_color = contrasting_color(
-        t,
-        &[
-            "focus-ring-color",
-            "accent-primary",
-            "text-primary",
-            "text-secondary",
-        ],
-        &[fill_bgs[0], fill_bgs[1]],
-        3.0,
-    );
+    let sel_bg = t.color("accent-primary");
+    let sel_ink = t.color("text-on-accent");
+    let focus_color = t.color("focus-ring-color");
     let metrics = k
         .metrics
         .text_area
@@ -260,13 +154,7 @@ fn form_text_field_inner<S: 'static>(
         input = input.single_line();
     }
     if let Some(hint) = placeholder.filter(|h| !h.trim().is_empty()) {
-        let hint_color = contrasting_color(
-            t,
-            &["text-muted", "text-secondary", "text-primary"],
-            &fill_bgs,
-            3.0,
-        );
-        input = input.placeholder(hint, hint_color);
+        input = input.placeholder(hint, t.color("text-muted"));
     }
     if let Some(desc) = non_empty(description) {
         input = input.description(desc);

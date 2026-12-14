@@ -29,25 +29,6 @@ pub const CHECKBOX_CELL_SIZE: f32 = 20.0;
 /// Standalone hit target side for inline sidebar row selection checkboxes on desktop.
 pub const ROW_CHECKBOX_SIZE: f32 = 20.0;
 
-/// Explicit indicator colors for surfaces that run their own contrast solver (e.g. Form cards).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct IndicatorColors {
-    pub fill: Color,
-    pub border: Color,
-    pub mark: Color,
-}
-
-/// High-contrast mark or thumb color on a filled selection control (`Switch`, `Checkbox`, `Radio`).
-/// Uses OKLab perceptual lightness (`L < 0.70`) so medium and saturated fills (such as Classic blue
-/// `#4D7AFE` and green `#4CAF50`) keep a white mark/thumb while pale pastel fills switch to black.
-pub(crate) fn selection_mark_on(fill: Color) -> Color {
-    if fill.to_oklab()[0] < 0.70 {
-        Color::WHITE
-    } else {
-        Color::BLACK
-    }
-}
-
 /// High-visibility contour for unchecked checkboxes and radios across dark and light palettes.
 pub(crate) fn unchecked_border(dark: bool, color: &dyn Fn(&str) -> Color) -> Color {
     crate::palettes::mix_oklab_color(
@@ -67,57 +48,45 @@ pub fn checkbox_indicator(checked: bool, indeterminate: bool, disabled: bool) ->
         .metrics
         .checkbox
         .unwrap_or_else(|| rune_kit::CheckboxColors::kit(&k));
-    let colors = if on {
-        IndicatorColors {
-            fill: checked_colors.fill,
-            border: checked_colors.border,
-            mark: checked_colors.mark,
-        }
+    let (fill, border, mark) = if on {
+        (
+            checked_colors.fill,
+            checked_colors.border,
+            checked_colors.mark,
+        )
     } else {
-        IndicatorColors {
-            fill: checked_colors
+        (
+            checked_colors
                 .unchecked_fill
                 .unwrap_or_else(|| t.color("surface-field")),
-            border: checked_colors
+            checked_colors
                 .unchecked_border
                 .unwrap_or_else(|| unchecked_border(dark, &|key| t.color(key))),
-            mark: checked_colors.mark,
-        }
+            checked_colors.mark,
+        )
     };
-    k.disabled_dim(
-        checkbox_indicator_colored(checked, indeterminate, colors),
-        disabled,
-    )
-}
-
-/// Square checkbox indicator with caller-verified colors (keeps shared geometry, glyph, and keys).
-pub fn checkbox_indicator_colored(
-    checked: bool,
-    indeterminate: bool,
-    colors: IndicatorColors,
-) -> El {
-    let k = kit(layout::dark());
-    let on = checked || indeterminate;
     let glyph = if indeterminate {
         k.glyph.dash
     } else {
         k.glyph.check
     };
-    el().key("indicator")
+    let indicator = el()
+        .key("indicator")
         .size(INDICATOR_SIZE, INDICATOR_SIZE)
         .center()
         .radius(k.radius.sm)
-        .fill(colors.fill)
-        .border(1.0, colors.border)
+        .fill(fill)
+        .border(1.0, border)
         .border_layout()
         .motion(Spring::NONE)
         .child(
             icon(glyph, 10.0)
                 .key("mark")
-                .color(colors.mark)
+                .color(mark)
                 .opacity(if on { 1.0 } else { 0.0 }),
         )
-        .a11y_hidden()
+        .a11y_hidden();
+    k.disabled_dim(indicator, disabled)
 }
 
 /// Default circular radio indicator (`16×16` ring, `8×8` dot).
@@ -126,42 +95,35 @@ pub fn radio_indicator(selected: bool, disabled: bool) -> El {
     let t = tokens(dark);
     let k = kit(dark);
     let accent = t.color("accent-primary");
-    let colors = if selected {
-        IndicatorColors {
-            fill: accent,
-            border: accent,
-            mark: k.c.knob_on,
-        }
+    let (fill, border, mark) = if selected {
+        (accent, accent, k.c.knob_on)
     } else {
-        IndicatorColors {
-            fill: t.color("surface-field"),
-            border: unchecked_border(dark, &|key| t.color(key)),
-            mark: k.c.knob_on,
-        }
+        (
+            t.color("surface-field"),
+            unchecked_border(dark, &|key| t.color(key)),
+            k.c.knob_on,
+        )
     };
-    k.disabled_dim(radio_indicator_colored(selected, colors), disabled)
-}
-
-/// Circular radio indicator with caller-verified colors (keeps shared geometry and keys).
-pub fn radio_indicator_colored(selected: bool, colors: IndicatorColors) -> El {
     let outer_radius = INDICATOR_SIZE * 0.5;
     let dot_size = INDICATOR_SIZE * 0.5;
-    el().key("indicator")
+    let indicator = el()
+        .key("indicator")
         .size(INDICATOR_SIZE, INDICATOR_SIZE)
         .center()
         .radius(outer_radius)
-        .fill(colors.fill)
-        .border(1.0, colors.border)
+        .fill(fill)
+        .border(1.0, border)
         .border_layout()
         .motion(Spring::NONE)
         .child(
             el().key("mark")
                 .size(dot_size, dot_size)
                 .radius(dot_size * 0.5)
-                .fill(colors.mark)
+                .fill(mark)
                 .opacity(if selected { 1.0 } else { 0.0 }),
         )
-        .a11y_hidden()
+        .a11y_hidden();
+    k.disabled_dim(indicator, disabled)
 }
 
 /// Size tier for kit-backed activation switches.
@@ -259,7 +221,7 @@ impl Switch {
                 let green = t.color("status-success");
                 success_kit.c.bg_accent = green;
                 success_kit.c.contrast_hover = green;
-                success_kit.c.knob_on = selection_mark_on(green);
+                success_kit.c.knob_on = t.color("text-on-success");
                 if let Some(look) = &mut success_kit.metrics.switch_look {
                     look.track_border_on = green;
                 }

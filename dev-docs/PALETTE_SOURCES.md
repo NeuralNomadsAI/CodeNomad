@@ -30,10 +30,12 @@ sets contrast `1.3` and pivot shift `0.3`. Each normalized sRGB channel uses
 The pivot mirrors around `0.5`: `0.5 - pivotShift` (`0.2`) for dark palettes,
 `0.5 + pivotShift` (`0.8`) for light palettes. All palette inputs share this
 image-editor contrast operation. Ordinary token derivation then uses these colors.
-Filled-action ink (`--text-on-accent`, `--text-inverted`) chooses black or white
-by the higher contrast ratio against the palette's original accent, keeping the
-same ink in normal and high contrast. Saved palette inputs remain intact, and
-Off derives the normal tokens directly from them.
+Filled-action ink (`--text-on-accent`, `--text-inverted`, `--text-on-success`,
+`--button-danger-text`) chooses white for fills with OKLab perceptual lightness
+`L < 0.70` and black otherwise. Accent ink (`--text-on-accent`, `--text-inverted`)
+follows the palette's original accent, keeping the same ink in normal and high
+contrast. Saved palette inputs remain intact, and Off derives the normal tokens
+directly from them.
 
 `scripts/rune/text-contrast.mjs` measures whether sampled rendered text
 contains enough ink pixels at 4.5:1 contrast, with an erased-ink control.

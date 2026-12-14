@@ -2,8 +2,8 @@
 mod derive;
 pub(crate) use derive::mix_oklab_color;
 pub use derive::{
-    ColorField, ColorSchemeColors, contrast_ratio, format_hex, high_contrast_colors,
-    is_canonical_hex, luminance, normalize_hex, parse_rgb,
+    ColorField, ColorSchemeColors, format_hex, high_contrast_colors, is_canonical_hex, luminance,
+    normalize_hex, parse_rgb,
 };
 
 use rune::Theme;

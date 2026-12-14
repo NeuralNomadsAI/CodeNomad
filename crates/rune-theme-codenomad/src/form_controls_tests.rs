@@ -1,9 +1,6 @@
 use super::*;
-use crate::palettes::{self, ColorField, ColorSchemeColors};
-use rune::{
-    Cx, Env, Key, KeyEvent, Mods, Runtime,
-    render::{KIND_GLYPH, KIND_RECT},
-};
+use crate::palettes;
+use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, render::KIND_RECT};
 use serde_json::Value;
 
 fn full_editor(start: usize, end: usize) -> Runtime<rune::TextEdit> {
@@ -281,370 +278,87 @@ fn assert_palette_controls(label: &str, dark: bool) {
         }
     }
 
-    let decode_instance_color = |rgba: [f32; 4], srgb_blend: bool| -> Color {
-        let a = rgba[3].clamp(0.0, 1.0);
-        let decode = |v: f32| {
-            let straight = if a > 0.0 {
-                (v / a).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            if srgb_blend {
-                srgb_decode(straight)
-            } else {
-                straight
-            }
-        };
-        Color {
-            r: decode(rgba[0]),
-            g: decode(rgba[1]),
-            b: decode(rgba[2]),
-            a,
-        }
-    };
-    let painted_card_fill = |rt: &Runtime<Demo>, key: &str| -> Color {
-        let card = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some(key))
-            .unwrap();
-        let rect = rt
-            .instances
-            .iter()
-            .find(|inst| {
-                inst.params[1] == KIND_RECT
-                    && inst.fill[3] > 0.0
-                    && (0..4).all(|i| (inst.rect[i] - card.rect[i]).abs() <= 1.0)
-            })
-            .unwrap_or_else(|| panic!("{label}/{key}: missing painted card rect {:?}", card.rect));
-        decode_instance_color(rect.fill, rt.srgb_blend())
-    };
-
-    // Inspect actual painted rest, hover, and selected colors across all cards and Clear button.
     let t = tokens(dark);
-    let base = composite_linear(t.color("surface-overlay"), Color::BLACK);
-    let mut painted_hover_fills: std::collections::HashMap<&str, Color> =
-        std::collections::HashMap::new();
-    let mut now = 0.0;
-    for key in ["opt-b", "clear-btn", "chk-a"] {
-        let (x, y) = rt.find(key).unwrap();
-        rt.pointer_move(x, y);
-        now += 1.0;
-        rt.frame(now);
-        painted_hover_fills.insert(key, painted_card_fill(&rt, key));
-    }
-    rt.pointer_move(-10.0, -10.0);
-    now += 1.0;
-    rt.frame(now);
-    let els = rt.elements();
-
-    // Form header, error banner, required field heading + marker, and field description meet >= 4.5:1 against base.
-    for key in [
-        "form-eyebrow",
-        "form-title",
-        "form-unsupported",
-        "heading-text",
-        "required-marker",
-        "field-description",
+    for (key, expected) in [
+        ("form-eyebrow", t.color("text-secondary")),
+        ("form-title", t.color("text-primary")),
+        ("form-unsupported", t.color("status-error")),
+        ("heading-text", t.color("text-secondary")),
+        ("required-marker", t.color("status-error")),
+        ("field-description", t.color("text-secondary")),
     ] {
         let text_el = els
             .iter()
             .find(|e| e.key.as_deref() == Some(key))
             .unwrap_or_else(|| panic!("{label}: missing form copy {key}"));
-        let color = text_el.text_color.expect("form copy text_color");
-        let ratio = worst_contrast(color, &[base]);
-        assert!(
-            ratio >= 4.5,
-            "{label}/{key} form copy contrast below 4.5:1: {ratio:.2} (color={color:?}, base={base:?})"
+        assert_eq!(
+            text_el.text_color,
+            Some(expected),
+            "{label}/{key} must use its palette token"
         );
     }
 
-    // Enabled Clear control meets >= 4.5:1 text contrast and >= 3:1 boundary contrast at rest and hover.
-    {
-        let clear = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("clear-btn"))
-            .unwrap();
-        let rest = effective_backgrounds(painted_card_fill(&rt, "clear-btn"), base);
-        let hover = effective_backgrounds(painted_hover_fills["clear-btn"], base);
-        let text_bgs = [rest[0], rest[1], hover[0], hover[1]];
-        let label_el = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&clear.path))
-            .unwrap();
-        let label_color = label_el.text_color.expect("clear label text_color");
-        let label_ratio = worst_contrast(label_color, &text_bgs);
-        assert!(
-            label_ratio >= 4.5,
-            "{label}/clear-btn label text contrast below 4.5:1: {label_ratio:.2}"
-        );
-        let clear_border = clear.border_color.expect("clear-btn border_color");
-        let rest_fill = painted_card_fill(&rt, "clear-btn");
-        let hover_fill = painted_hover_fills["clear-btn"];
-        let rest_boundary = worst_contrast(rest_fill, &[base])
-            .max(worst_contrast(clear_border, &[base, rest[0], rest[1]]));
-        let hover_boundary = worst_contrast(hover_fill, &[base])
-            .max(worst_contrast(clear_border, &[base, hover[0], hover[1]]));
-        assert!(
-            rest_boundary >= 3.0 && hover_boundary >= 3.0,
-            "{label}/clear-btn boundary contrast below 3:1: rest={rest_boundary:.2} hover={hover_boundary:.2} (border={clear_border:?}, rest={rest_fill:?}, hover={hover_fill:?}, base={base:?})"
-        );
-    }
+    let clear = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("clear-btn"))
+        .unwrap();
+    assert_eq!(clear.fill, t.color("surface-control"));
+    assert_eq!(clear.border_color, Some(t.color("border-base")));
+    let clear_label = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&clear.path))
+        .unwrap();
+    assert_eq!(clear_label.text_color, Some(t.color("text-primary")));
 
-    // Form custom/text editor meets >= 4.5:1 ink contrast against its actual painted field fill,
-    // >= 3:1 boundary visibility against the dock, and >= 3:1 selection fill + >= 4.5:1 selected
-    // glyph contrast when focused with a range selection.
-    {
-        let box_el = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("custom-input"))
-            .expect("custom-input box");
-        assert_eq!(box_el.radius, 0.0, "{label}/custom-input must stay square");
-        let input_el = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("input") && e.path.starts_with(&box_el.path))
-            .expect("custom-input inner input");
-        let field_fill = painted_card_fill(&rt, "custom-input");
-        let field_bgs = effective_backgrounds(field_fill, base);
-        let ink = input_el.text_color.expect("custom-input text_color");
-        let ink_ratio = worst_contrast(ink, &field_bgs);
-        assert!(
-            ink_ratio >= 4.5,
-            "{label}/custom-input ink contrast below 4.5:1: {ink_ratio:.2} (ink={ink:?}, bgs={field_bgs:?})"
-        );
-        let field_border = box_el.border_color.expect("custom-input border_color");
-        let field_boundary = worst_contrast(field_fill, &[base]).max(worst_contrast(
-            field_border,
-            &[base, field_bgs[0], field_bgs[1]],
-        ));
-        assert!(
-            field_boundary >= 3.0,
-            "{label}/custom-input boundary contrast below 3:1: {field_boundary:.2}"
-        );
+    let box_el = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("custom-input"))
+        .expect("custom-input box");
+    assert_eq!(box_el.radius, 0.0, "{label}/custom-input must stay square");
+    assert_eq!(box_el.fill, t.color("surface-field"));
+    assert_eq!(box_el.border_color, Some(t.color("border-base")));
+    let input_el = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("input") && e.path.starts_with(&box_el.path))
+        .expect("custom-input inner input");
+    assert_eq!(input_el.text_color, Some(t.color("text-primary")));
 
-        let submit_el = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("submit-btn"))
-            .expect("submit-btn element");
-        let submit_bgs = effective_backgrounds(submit_el.fill, base);
-        let submit_label = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&submit_el.path))
-            .expect("submit-btn label element");
-        let submit_ink = submit_label
-            .text_color
-            .expect("submit-btn label text_color");
-        let submit_ratio = worst_contrast(submit_ink, &submit_bgs);
-        assert!(
-            submit_ratio >= 4.5,
-            "{label}/submit-btn label contrast below 4.5:1: {submit_ratio:.2} (ink={submit_ink:?}, bgs={submit_bgs:?})"
-        );
+    let submit_el = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("submit-btn"))
+        .expect("submit-btn element");
+    assert_eq!(submit_el.fill, t.color("accent-primary"));
+    let submit_label = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&submit_el.path))
+        .expect("submit-btn label element");
+    assert_eq!(submit_label.text_color, Some(t.color("text-on-accent")));
 
-        let ix = input_el.rect[0] + input_el.rect[2] * 0.5;
-        let iy = input_el.rect[1] + input_el.rect[3] * 0.5;
-        rt.pointer_down(ix, iy);
-        rt.pointer_up(ix, iy);
-        now += 1.0;
-        rt.frame(now);
-        rt.update(|s, _| {
-            s.custom.anchor = 0;
-            s.custom.focus = 6;
-        });
-        now += 1.0;
-        rt.frame(now);
-        let sel_rect = rt
-            .instances
-            .iter()
-            .find(|inst| {
-                inst.params[1] == KIND_RECT
-                    && inst.fill[3] > 0.0
-                    && inst.rect[0] >= input_el.rect[0] - 1.0
-                    && inst.rect[1] >= input_el.rect[1] - 1.0
-                    && inst.rect[0] + inst.rect[2] <= input_el.rect[0] + input_el.rect[2] + 1.0
-                    && inst.rect[1] + inst.rect[3] <= input_el.rect[1] + input_el.rect[3] + 1.0
-                    && inst.rect[2] > 4.0
-                    && inst.rect[2] < input_el.rect[2] - 1.0
-            })
-            .unwrap_or_else(|| {
-                panic!(
-                    "{label}/custom-input: missing painted selection rect inside {:?}",
-                    input_el.rect
-                )
-            });
-        let sel_fill = decode_instance_color(sel_rect.fill, rt.srgb_blend());
-        let sel_fill_ratio = worst_contrast(sel_fill, &field_bgs);
-        assert!(
-            sel_fill_ratio >= 3.0,
-            "{label}/custom-input painted selection fill contrast below 3:1: {sel_fill_ratio:.2} (sel={sel_fill:?}, field={field_bgs:?})"
-        );
-        let sel_bgs = effective_backgrounds(sel_fill, field_bgs[0]);
-        let mut selected_glyphs = 0usize;
-        for inst in &rt.instances {
-            if inst.params[1] != KIND_GLYPH || inst.fill[3] <= 0.0 {
-                continue;
-            }
-            let cx = inst.rect[0] + inst.rect[2] * 0.5;
-            let cy = inst.rect[1] + inst.rect[3] * 0.5;
-            if cx >= sel_rect.rect[0]
-                && cx <= sel_rect.rect[0] + sel_rect.rect[2]
-                && cy >= sel_rect.rect[1]
-                && cy <= sel_rect.rect[1] + sel_rect.rect[3]
-            {
-                selected_glyphs += 1;
-                let glyph_ink = decode_instance_color(inst.fill, rt.srgb_blend());
-                let glyph_ratio = worst_contrast(glyph_ink, &sel_bgs);
-                assert!(
-                    glyph_ratio >= 4.5,
-                    "{label}/custom-input painted selected glyph contrast below 4.5:1: {glyph_ratio:.2} (ink={glyph_ink:?}, sel={sel_bgs:?})"
-                );
-            }
-        }
-        assert!(
-            selected_glyphs > 0,
-            "{label}/custom-input: expected painted glyphs inside selection rect {:?}",
-            sel_rect.rect
-        );
-    }
-
-    // Unchecked radio and checkbox indicator outlines (>= 3:1) and option copy (>= 4.5:1)
-    // against actual composited indicator pixels, rest card fill, and hovered card fill.
-    for key in ["opt-b", "chk-a"] {
-        let card = els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
-        let indicator = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("indicator") && e.path.starts_with(&card.path))
-            .unwrap();
-        let border = indicator.border_color.expect("unchecked outline border");
-        let rest = effective_backgrounds(painted_card_fill(&rt, key), base);
-        let hover = effective_backgrounds(painted_hover_fills[key], base);
-        let card_bgs = [rest[0], rest[1], hover[0], hover[1]];
-        let nested_fill = composite_over(indicator.fill, &card_bgs);
-        let mut backgrounds = Vec::with_capacity(nested_fill.len() + card_bgs.len());
-        backgrounds.extend_from_slice(&nested_fill);
-        backgrounds.extend_from_slice(&card_bgs);
-        let ratio = worst_contrast(border, &backgrounds);
-        assert!(
-            ratio >= 3.0,
-            "{label}/{key} unchecked indicator border contrast below 3:1: {ratio:.2}"
-        );
-        let text_bgs = [rest[0], rest[1], hover[0], hover[1]];
-        let label_el = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&card.path))
-            .unwrap();
-        let label_color = label_el.text_color.expect("option label text_color");
-        let label_ratio = worst_contrast(label_color, &text_bgs);
-        assert!(
-            label_ratio >= 4.5,
-            "{label}/{key} unchecked label text contrast below 4.5:1: {label_ratio:.2}"
-        );
-        if let Some(desc_el) = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("description") && e.path.starts_with(&card.path))
-        {
-            let desc_color = desc_el.text_color.expect("option description text_color");
-            let desc_ratio = worst_contrast(desc_color, &text_bgs);
-            assert!(
-                desc_ratio >= 4.5,
-                "{label}/{key} unchecked description text contrast below 4.5:1: {desc_ratio:.2}"
-            );
-        }
-    }
-
-    // Checked radio & checkbox text contrast (>= 4.5:1) against actual painted selected card fill.
     for key in ["opt-a", "chk-b"] {
         let card = els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
-        let rest = effective_backgrounds(painted_card_fill(&rt, key), base);
-        let label_el = els
+        assert_eq!(card.fill, t.color("menu-item-selected-bg"));
+        assert_eq!(card.border_color, Some(t.color("accent-primary")));
+        let indicator = els
             .iter()
-            .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&card.path))
+            .find(|e| e.key.as_deref() == Some("indicator") && e.path.starts_with(&card.path))
             .unwrap();
-        let label_color = label_el.text_color.expect("selected label text_color");
-        let label_ratio = worst_contrast(label_color, &rest);
-        assert!(
-            label_ratio >= 4.5,
-            "{label}/{key} selected label text contrast below 4.5:1: {label_ratio:.2}"
-        );
-        if let Some(desc_el) = els
+        assert_eq!(indicator.fill, t.color("accent-primary"));
+        assert_eq!(indicator.border_color, Some(t.color("accent-primary")));
+        let mark = els
             .iter()
-            .find(|e| e.key.as_deref() == Some("description") && e.path.starts_with(&card.path))
-        {
-            let desc_color = desc_el.text_color.expect("selected description text_color");
-            let desc_ratio = worst_contrast(desc_color, &rest);
-            assert!(
-                desc_ratio >= 4.5,
-                "{label}/{key} selected description text contrast below 4.5:1: {desc_ratio:.2}"
-            );
+            .find(|e| e.key.as_deref() == Some("mark") && e.path.starts_with(&card.path))
+            .unwrap();
+        if key == "opt-a" {
+            assert_eq!(mark.fill, t.color("text-on-accent"));
+        } else {
+            assert_eq!(mark.text_color, Some(t.color("text-on-accent")));
         }
     }
 
-    // Checked radio indicator border and inner mark meet WCAG 3:1 against composited nested pixels.
-    {
-        let card = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("opt-a"))
-            .unwrap();
-        let indicator = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("indicator") && e.path.starts_with(&card.path))
-            .unwrap();
-        let mark = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("mark") && e.path.starts_with(&card.path))
-            .unwrap();
-        let border = indicator.border_color.expect("checked radio border");
-        let rest = effective_backgrounds(painted_card_fill(&rt, "opt-a"), base);
-        let fill = composite_over(indicator.fill, &rest);
-        let mut border_bgs = Vec::with_capacity(fill.len() + rest.len());
-        border_bgs.extend_from_slice(&fill);
-        border_bgs.extend_from_slice(&rest);
-        let border_ratio = worst_contrast(border, &border_bgs);
-        assert!(
-            border_ratio >= 3.0,
-            "{label}/opt-a checked radio border contrast below 3:1: {border_ratio:.2}"
-        );
-        let mark_ratio = worst_contrast(mark.fill, &fill);
-        assert!(
-            mark_ratio >= 3.0,
-            "{label}/opt-a checked radio mark contrast below 3:1: {mark_ratio:.2}"
-        );
-    }
-
-    // Checked checkbox indicator is distinguishable from the card and its checkmark meets >= 3:1
-    // against actual composited nested pixels (no translucent double-coating).
-    {
-        let card = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("chk-b"))
-            .unwrap();
-        let indicator = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("indicator") && e.path.starts_with(&card.path))
-            .unwrap();
-        let mark = els
-            .iter()
-            .find(|e| e.key.as_deref() == Some("mark") && e.path.starts_with(&card.path))
-            .unwrap();
-        let border = indicator.border_color.expect("checked checkbox border");
-        let rest = effective_backgrounds(painted_card_fill(&rt, "chk-b"), base);
-        let fill = composite_over(indicator.fill, &rest);
-        let mut border_bgs = Vec::with_capacity(fill.len() + rest.len());
-        border_bgs.extend_from_slice(&fill);
-        border_bgs.extend_from_slice(&rest);
-        let box_visible =
-            worst_contrast(indicator.fill, &rest).max(worst_contrast(border, &border_bgs));
-        assert!(
-            box_visible >= 3.0,
-            "{label}/chk-b checked checkbox box contrast below 3:1: {box_visible:.2}"
-        );
-        let mark_color = mark
-            .text_color
-            .unwrap_or_else(|| checked_checkbox_colors(t, card.fill).2);
-        let mark_ratio = worst_contrast(mark_color, &fill);
-        assert!(
-            mark_ratio >= 3.0,
-            "{label}/chk-b checked checkbox mark contrast below 3:1: {mark_ratio:.2} (mark={mark_color:?}, nested_fill={fill:?})"
-        );
+    for key in ["opt-b", "chk-a"] {
+        let card = els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+        assert_eq!(card.fill, t.color("surface-control"));
+        assert_eq!(card.border_color, Some(t.color("border-base")));
     }
 
     // Overlong unbroken option label and description wrap within 240px width.
@@ -684,10 +398,9 @@ fn assert_palette_controls(label: &str, dark: bool) {
     );
 
     // Tabbing into an already-selected radio, Clear button, or unchecked checkbox paints a square
-    // 2px focus ring inset inside its 1px border with >= 3:1 linear-RGB contrast against actual
-    // painted rest and hover fills; programmatic keyboard focus on form-header paints a >= 3:1 ring
-    // against base.
-    let assert_ring = |rt: &Runtime<Demo>, key: &str, inset: f32, backgrounds: &[Color]| {
+    // 2px focus ring inset inside its 1px border; programmatic keyboard focus on form-header paints
+    // a square 2px focus ring around the header.
+    let assert_ring = |rt: &Runtime<Demo>, key: &str, inset: f32| {
         let focused_el = rt
             .elements()
             .into_iter()
@@ -710,25 +423,19 @@ fn assert_palette_controls(label: &str, dark: bool) {
                 && inst.radii == [0.0; 4]
                 && (0..4).all(|i| (inst.rect[i] - expected_ring[i]).abs() <= 1.0)
         });
-        let ring = ring.unwrap_or_else(|| {
-            panic!(
-                "{label}/{key}: missing expected square 2px focus ring: el={:?} expected_ring={:?}",
-                focused_el.rect, expected_ring
-            )
-        });
-        let ring_color = decode_instance_color(ring.border, rt.srgb_blend());
-        let ratio = worst_contrast(ring_color, backgrounds);
         assert!(
-            ratio >= 3.0,
-            "{label}/{key}: painted focus ring contrast below 3:1: {ratio:.2} (ring={ring_color:?}, raw_border={:?}, bgs={backgrounds:?})",
-            ring.border
+            ring.is_some(),
+            "{label}/{key}: missing expected square 2px focus ring: el={:?} expected_ring={:?}",
+            focused_el.rect,
+            expected_ring
         );
     };
 
+    let mut now = 0.0;
     rt.update(|_, tx| tx.focus(FORM_FOCUS_ANCHOR, true));
     now += 1.0;
     rt.frame(now);
-    assert_ring(&rt, FORM_FOCUS_ANCHOR, 0.0, &[base]);
+    assert_ring(&rt, FORM_FOCUS_ANCHOR, 0.0);
 
     let tab = KeyEvent {
         key: Key::Tab,
@@ -738,24 +445,14 @@ fn assert_palette_controls(label: &str, dark: bool) {
     rt.key_up(tab.clone());
     now += 1.0;
     rt.frame(now);
-    let checked_bgs = effective_backgrounds(painted_card_fill(&rt, "opt-a"), base);
-    assert_ring(&rt, "opt-a", 2.0, &checked_bgs);
+    assert_ring(&rt, "opt-a", 2.0);
 
-    // Tabbing moves focus to the Clear button and paints a >= 3:1 focus ring on rest & hover.
     rt.key(tab.clone());
     rt.key_up(tab.clone());
     now += 1.0;
     rt.frame(now);
-    let clear_rest = effective_backgrounds(painted_card_fill(&rt, "clear-btn"), base);
-    let clear_hover = effective_backgrounds(painted_hover_fills["clear-btn"], base);
-    assert_ring(
-        &rt,
-        "clear-btn",
-        2.0,
-        &[clear_rest[0], clear_rest[1], clear_hover[0], clear_hover[1]],
-    );
+    assert_ring(&rt, "clear-btn", 2.0);
 
-    // Tabbing again moves focus through custom-input to the unchecked checkbox without toggling it.
     rt.key(tab.clone());
     rt.key_up(tab.clone());
     now += 1.0;
@@ -764,23 +461,28 @@ fn assert_palette_controls(label: &str, dark: bool) {
     rt.key_up(tab);
     now += 1.0;
     rt.frame(now);
-    let unchecked_rest = effective_backgrounds(painted_card_fill(&rt, "chk-a"), base);
-    let unchecked_hover = effective_backgrounds(painted_hover_fills["chk-a"], base);
-    assert_ring(
-        &rt,
-        "chk-a",
-        2.0,
-        &[
-            unchecked_rest[0],
-            unchecked_rest[1],
-            unchecked_hover[0],
-            unchecked_hover[1],
-        ],
-    );
+    assert_ring(&rt, "chk-a", 2.0);
+
+    let locked_demo = Demo {
+        radio: 0,
+        checked_a: false,
+        checked_b: true,
+        custom: rune::TextEdit::new("Locked answer"),
+        locked: true,
+    };
+    let mut lrt = Runtime::new(locked_demo, demo_view, (240.0, 720.0), Env::new(dark, 1.0));
+    lrt.frame(0.0);
+    let ltree = lrt.accessibility_json();
+    for disabled_key in ["opt-a", "opt-b", "clear-btn", "chk-a", "chk-b"] {
+        assert!(
+            has_state(node(&ltree, disabled_key).unwrap(), "disabled"),
+            "{label}: locked {disabled_key} must expose disabled state"
+        );
+    }
 }
 
 #[test]
-fn radio_and_checkbox_options_meet_contrast_focus_and_wrapping_across_all_palettes() {
+fn radio_and_checkbox_options_preserve_tokens_focus_and_wrapping_across_all_palettes() {
     for dark in [false, true] {
         palettes::with_palette(None, || {
             assert_palette_controls(
@@ -805,7 +507,6 @@ fn radio_and_checkbox_options_meet_contrast_focus_and_wrapping_across_all_palett
         });
     }
 
-    // Verify every built-in palette (including Iris and Parchment) and its high-contrast variant.
     for palette in palettes::built_in() {
         palettes::with_palette(Some(palette), || {
             assert_palette_controls(palette.id, palette.dark);
@@ -815,240 +516,6 @@ fn radio_and_checkbox_options_meet_contrast_focus_and_wrapping_across_all_palett
                 assert_palette_controls(&format!("{}-hc", palette.id), palette.dark);
             });
         }
-    }
-
-    // Verify pathological low-contrast custom palette triggers the verified black/white fallback.
-    let low_contrast = ColorField::ALL
-        .into_iter()
-        .fold(ColorSchemeColors::default_custom(), |colors, field| {
-            colors.with(field, "#848484").expect("canonical grey hex")
-        });
-    for dark in [false, true] {
-        let custom = palettes::custom(Some("low-contrast-test"), dark, false, low_contrast.clone());
-        palettes::with_resolved(Some(custom), || {
-            assert_palette_controls(
-                if dark {
-                    "custom-low-contrast-dark"
-                } else {
-                    "custom-low-contrast-light"
-                },
-                dark,
-            );
-        });
-    }
-
-    // Verify mixed-surface custom palette (black surfaceBase with white surfaceSecondary &
-    // textPrimary, producing black field + mid-grey card + white hover) still passes >= 3:1.
-    let mixed_surface = ColorSchemeColors::default_custom()
-        .with(ColorField::SurfaceBase, "#000000")
-        .unwrap()
-        .with(ColorField::SurfaceSecondary, "#FFFFFF")
-        .unwrap()
-        .with(ColorField::TextPrimary, "#FFFFFF")
-        .unwrap();
-    for dark in [false, true] {
-        let custom = palettes::custom(
-            Some("mixed-surface-test"),
-            dark,
-            false,
-            mixed_surface.clone(),
-        );
-        palettes::with_resolved(Some(custom), || {
-            assert_palette_controls(
-                if dark {
-                    "custom-mixed-surface-dark"
-                } else {
-                    "custom-mixed-surface-light"
-                },
-                dark,
-            );
-        });
-    }
-
-    // Verify translucent double-coat regression palette (#3C3C3C surfaces, #909090 muted,
-    // #A8A8A8 primary, #9A9A9A accent in dark mode) keeps checked checkbox mark >= 3:1.
-    let mid_grey_dark = ColorSchemeColors::default_custom()
-        .with(ColorField::SurfaceBase, "#3C3C3C")
-        .unwrap()
-        .with(ColorField::SurfaceSecondary, "#3C3C3C")
-        .unwrap()
-        .with(ColorField::TextMuted, "#909090")
-        .unwrap()
-        .with(ColorField::TextPrimary, "#A8A8A8")
-        .unwrap()
-        .with(ColorField::AccentPrimary, "#9A9A9A")
-        .unwrap();
-    let custom_mid_grey = palettes::custom(Some("mid-grey-dark"), true, false, mid_grey_dark);
-    palettes::with_resolved(Some(custom_mid_grey), || {
-        assert_palette_controls("custom-mid-grey-dark", true);
-    });
-
-    // Verify no-mans-land boundary palette (SurfaceBase=#343434, SurfaceSecondary=#CACACA)
-    // keeps Clear and editor boundaries >= 3:1 at rest and on hover.
-    let mid_gap = ColorSchemeColors::default_custom()
-        .with(ColorField::SurfaceBase, "#343434")
-        .unwrap()
-        .with(ColorField::SurfaceSecondary, "#CACACA")
-        .unwrap();
-    for dark in [false, true] {
-        let custom_gap = palettes::custom(Some("mid-gap"), dark, false, mid_gap.clone());
-        palettes::with_resolved(Some(custom_gap), || {
-            assert_palette_controls(
-                if dark {
-                    "custom-mid-gap-dark"
-                } else {
-                    "custom-mid-gap-light"
-                },
-                dark,
-            );
-        });
-    }
-
-    // Verify monochromatic mid-gray palette (all swatches #848484) keeps editor text,
-    // focused selection highlight (>= 3:1), and selected glyphs (>= 4.5:1) visible.
-    let monochrome_mid = ColorField::ALL
-        .into_iter()
-        .fold(ColorSchemeColors::default_custom(), |colors, field| {
-            colors.with(field, "#848484").unwrap()
-        });
-    for dark in [false, true] {
-        let custom_mono =
-            palettes::custom(Some("monochrome-mid"), dark, false, monochrome_mid.clone());
-        palettes::with_resolved(Some(custom_mono), || {
-            assert_palette_controls(
-                if dark {
-                    "custom-monochrome-mid-dark"
-                } else {
-                    "custom-monochrome-mid-light"
-                },
-                dark,
-            );
-
-            // Locked (disabled) controls must stay readable (>= 4.5:1) with distinguishable
-            // selected radio and checked checkbox marks (>= 3:1) even on all-#848484 palettes.
-            let locked_demo = Demo {
-                radio: 0,
-                checked_a: false,
-                checked_b: true,
-                custom: rune::TextEdit::new("Locked answer"),
-                locked: true,
-            };
-            let mut lrt = Runtime::new(locked_demo, demo_view, (240.0, 720.0), Env::new(dark, 1.0));
-            lrt.frame(0.0);
-            let ltree = lrt.accessibility_json();
-            for disabled_key in ["opt-a", "opt-b", "clear-btn", "chk-a", "chk-b"] {
-                assert!(
-                    has_state(node(&ltree, disabled_key).unwrap(), "disabled"),
-                    "locked {disabled_key} must expose disabled state"
-                );
-            }
-            let lels = lrt.elements();
-            let t = tokens(dark);
-            let base = composite_linear(t.color("surface-overlay"), Color::BLACK);
-            let decode = |rgba: [f32; 4], srgb_blend: bool| -> Color {
-                let a = rgba[3].clamp(0.0, 1.0);
-                let ch = |v: f32| {
-                    let s = if a > 0.0 {
-                        (v / a).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    if srgb_blend { srgb_decode(s) } else { s }
-                };
-                Color {
-                    r: ch(rgba[0]),
-                    g: ch(rgba[1]),
-                    b: ch(rgba[2]),
-                    a,
-                }
-            };
-            let painted_fill = |key: &str| -> Color {
-                let el = lels.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
-                let inst = lrt
-                    .instances
-                    .iter()
-                    .find(|i| {
-                        i.params[1] == KIND_RECT
-                            && i.fill[3] > 0.0
-                            && (0..4).all(|k| (i.rect[k] - el.rect[k]).abs() <= 1.0)
-                    })
-                    .unwrap();
-                decode(inst.fill, lrt.srgb_blend())
-            };
-            let box_el = lels
-                .iter()
-                .find(|e| e.key.as_deref() == Some("custom-input"))
-                .unwrap();
-            let input_el = lels
-                .iter()
-                .find(|e| e.key.as_deref() == Some("input") && e.path.starts_with(&box_el.path))
-                .unwrap();
-            let f_bgs = effective_backgrounds(painted_fill("custom-input"), base);
-            assert!(
-                worst_contrast(input_el.text_color.unwrap(), &f_bgs) >= 4.5,
-                "locked custom-input text must stay readable on monochrome palette"
-            );
-            for card_key in ["opt-a", "chk-b", "clear-btn"] {
-                let card = lels
-                    .iter()
-                    .find(|e| e.key.as_deref() == Some(card_key))
-                    .unwrap();
-                let c_bgs = effective_backgrounds(painted_fill(card_key), base);
-                let lbl = lels
-                    .iter()
-                    .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&card.path))
-                    .unwrap();
-                assert!(
-                    worst_contrast(lbl.text_color.unwrap(), &c_bgs) >= 4.5,
-                    "locked {card_key} label must stay readable on monochrome palette"
-                );
-            }
-            for checked_key in ["opt-a", "chk-b"] {
-                let card = lels
-                    .iter()
-                    .find(|e| e.key.as_deref() == Some(checked_key))
-                    .unwrap();
-                let c_bgs = effective_backgrounds(painted_fill(checked_key), base);
-                let ind = lels
-                    .iter()
-                    .find(|e| {
-                        e.key.as_deref() == Some("indicator") && e.path.starts_with(&card.path)
-                    })
-                    .unwrap();
-                let mark = lels
-                    .iter()
-                    .find(|e| e.key.as_deref() == Some("mark") && e.path.starts_with(&card.path))
-                    .unwrap();
-                let ind_bgs = composite_over(ind.fill, &c_bgs);
-                let mut border_bgs = ind_bgs.clone();
-                border_bgs.extend_from_slice(&c_bgs);
-                assert!(
-                    worst_contrast(ind.border_color.unwrap(), &border_bgs) >= 3.0,
-                    "locked {checked_key} indicator border must stay visible on monochrome palette"
-                );
-                let mark_color = if checked_key == "opt-a" {
-                    mark.fill
-                } else {
-                    lrt.instances
-                        .iter()
-                        .find(|i| {
-                            i.params[1] == KIND_GLYPH
-                                && i.fill[3] > 0.0
-                                && i.rect[0] >= ind.rect[0] - 1.0
-                                && i.rect[1] >= ind.rect[1] - 1.0
-                                && i.rect[0] + i.rect[2] <= ind.rect[0] + ind.rect[2] + 1.0
-                                && i.rect[1] + i.rect[3] <= ind.rect[1] + ind.rect[3] + 1.0
-                        })
-                        .map(|i| decode(i.fill, lrt.srgb_blend()))
-                        .or(mark.text_color)
-                        .expect("painted locked checkbox mark")
-                };
-                assert!(
-                    worst_contrast(mark_color, &ind_bgs) >= 3.0,
-                    "locked {checked_key} checked mark must stay distinguishable on monochrome palette"
-                );
-            }
-        });
     }
 }
 

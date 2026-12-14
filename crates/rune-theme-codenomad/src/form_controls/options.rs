@@ -1,18 +1,9 @@
-use super::{
-    FORM_FOCUS_ANCHOR,
-    contrast::{
-        card_fill, card_focus_ring_color, card_hover_fill, card_text_colors,
-        checked_checkbox_colors, checked_radio_colors, disabled_indicator_colors,
-        unchecked_indicator_colors,
-    },
-    non_empty,
-};
+use super::{FORM_FOCUS_ANCHOR, non_empty};
 use crate::{
     Space, TextRole,
     layout::{self, Layout},
     selection_controls::{
-        IndicatorColors, checkbox_indicator_colored, radio_indicator_colored, wire_checkbox_card,
-        wire_radio_card,
+        checkbox_indicator, radio_indicator, wire_checkbox_card, wire_radio_card,
     },
     tokens,
 };
@@ -114,8 +105,11 @@ fn option_card_visual(
     indicator: El,
 ) -> El {
     let t = tokens(layout::dark());
-    let card_fill = card_fill(t, selected, disabled);
-    let hover_fill = card_hover_fill(t, card_fill);
+    let card_fill = if selected && !disabled {
+        t.color("menu-item-selected-bg")
+    } else {
+        t.color("surface-control")
+    };
     let card_border = if disabled {
         t.color("border-muted")
     } else if selected {
@@ -123,8 +117,11 @@ fn option_card_visual(
     } else {
         t.color("border-base")
     };
-    let focus_color = card_focus_ring_color(t, selected, card_fill, hover_fill);
-    let (label_color, desc_color) = card_text_colors(t, selected, disabled, card_fill, hover_fill);
+    let (label_color, desc_color) = if disabled {
+        (t.color("text-muted"), t.color("text-muted"))
+    } else {
+        (t.color("text-primary"), t.color("text-secondary"))
+    };
     let mut item = row()
         .focus_return(FORM_FOCUS_ANCHOR)
         .min_h(t.metric("button", "minHeight").px())
@@ -133,7 +130,7 @@ fn option_card_visual(
         .radius(0.0)
         .fill(card_fill)
         .border(1.0, card_border)
-        .focus_ring(2.0, -4.0, focus_color)
+        .focus_ring(2.0, -4.0, t.color("focus-ring-color"))
         .focus_ring_radius(0.0)
         .child(indicator)
         .child(option_copy(label, desc, label_color, desc_color));
@@ -146,7 +143,7 @@ fn option_card_visual(
         item = item.w_full();
     }
     if !disabled && !selected {
-        item = item.hover(hover_fill);
+        item = item.hover(t.color("surface-hover"));
     }
     item
 }
@@ -163,19 +160,8 @@ pub fn radio_option<S: 'static>(
     position: (usize, usize),
     press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
     let desc = non_empty(description);
-    let card_fill = card_fill(t, selected, disabled);
-    let hover_fill = card_hover_fill(t, card_fill);
-    let (fill, border, mark) = if disabled {
-        disabled_indicator_colors(t, card_fill)
-    } else if selected {
-        checked_radio_colors(t, card_fill)
-    } else {
-        let (fill, border) = unchecked_indicator_colors(t, card_fill, hover_fill);
-        (fill, border, border)
-    };
-    let indicator = radio_indicator_colored(selected, IndicatorColors { fill, border, mark });
+    let indicator = radio_indicator(selected, disabled);
     let visual = option_card_visual(label, desc, selected, disabled, full_width, indicator);
     wire_radio_card(
         visual,
@@ -214,20 +200,8 @@ pub fn checkbox_option<S: 'static>(
     invalid: bool,
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
     let desc = non_empty(description);
-    let card_fill = card_fill(t, checked, disabled);
-    let hover_fill = card_hover_fill(t, card_fill);
-    let (fill, border, mark) = if disabled {
-        disabled_indicator_colors(t, card_fill)
-    } else if checked {
-        checked_checkbox_colors(t, card_fill)
-    } else {
-        let (fill, border) = unchecked_indicator_colors(t, card_fill, hover_fill);
-        (fill, border, t.color("text-on-accent"))
-    };
-    let indicator =
-        checkbox_indicator_colored(checked, false, IndicatorColors { fill, border, mark });
+    let indicator = checkbox_indicator(checked, false, disabled);
     let visual = option_card_visual(label, desc, checked, disabled, true, indicator);
     wire_checkbox_card(
         visual,
