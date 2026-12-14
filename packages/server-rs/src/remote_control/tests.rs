@@ -565,7 +565,6 @@ impl TunnelSession for ClosingSpy {
 async fn unexpected_tunnel_drop_sets_error_preserves_starts_on_launch_and_resumes_on_next_launch() {
     let dir = crate::shared::test_dir("rc-drop-resume");
     let app = build_test_app(&dir, vec![], false);
-
     let drop_tx_slot: Arc<Mutex<Option<oneshot::Sender<Option<String>>>>> = Arc::new(Mutex::new(None));
     let drop_ref = drop_tx_slot.clone();
     let opener: TunnelOpener = Arc::new(move |req: OpenRequest| {
@@ -578,10 +577,8 @@ async fn unexpected_tunnel_drop_sets_error_preserves_starts_on_launch_and_resume
         })
     });
     app.remote_control.set_opener(opener.clone());
-
     let (code, _) = response_json(start_route(State(app.clone())).await).await;
     assert_eq!(code, Status::OK);
-
     // Simulate fatal tunnel drop from relay.
     let tx = drop_tx_slot.lock().unwrap().take().unwrap();
     tx.send(Some("bridge attach failed: bad_token".into())).unwrap();
@@ -591,7 +588,10 @@ async fn unexpected_tunnel_drop_sets_error_preserves_starts_on_launch_and_resume
     tokio::time::timeout(Duration::from_secs(5), async {
         while auth::devices::status(State(app.clone()), None).await.0["state"] != "error"
             || app.remote_control.ingress_port().is_some()
-            || owner.try_exists().unwrap_or_else(|e| cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied)
+            || owner.try_exists().unwrap_or_else(|e| {
+                assert!(cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied, "lease path check: {e}");
+                true
+            })
         {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
