@@ -589,11 +589,11 @@ async fn unexpected_tunnel_drop_sets_error_preserves_starts_on_launch_and_resume
     // The watcher reports the error before closing ingress and releasing the lease.
     let owner = dir.join("remote-control.owner");
     tokio::time::timeout(Duration::from_secs(5), async {
-        while auth::devices::status(State(app.clone()), None).await.0["state"] != "error" {
-            tokio::task::yield_now().await;
-        }
-        while app.remote_control.ingress_port().is_some() || owner.try_exists().unwrap() {
-            tokio::task::yield_now().await;
+        while auth::devices::status(State(app.clone()), None).await.0["state"] != "error"
+            || app.remote_control.ingress_port().is_some()
+            || owner.try_exists().unwrap_or_else(|e| cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied)
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
