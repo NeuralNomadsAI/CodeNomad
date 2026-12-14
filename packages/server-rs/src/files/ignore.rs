@@ -51,28 +51,29 @@ impl CompiledBucket {
         Ok(Self { set, meta })
     }
 
+    fn shrink_prefix(patterns: &[(String, RuleMeta)]) -> Option<Self> {
+        let mut lo = 0usize;
+        let mut hi = patterns.len();
+        let mut best: Option<Self> = None;
+        while lo < hi {
+            let mid = lo + (hi - lo).div_ceil(2);
+            if let Ok(bucket) = Self::build_slice(&patterns[..mid]) {
+                best = Some(bucket);
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        best
+    }
+
     fn build(patterns: Vec<(String, RuleMeta)>) -> Option<Self> {
         if patterns.is_empty() {
             return None;
         }
         match Self::build_slice(&patterns) {
             Ok(bucket) => Some(bucket),
-            Err(regex::Error::CompiledTooBig(_)) => {
-                // Binary-search the largest prefix that fits within the aggregate size budget.
-                let mut lo = 0usize;
-                let mut hi = patterns.len();
-                let mut best: Option<Self> = None;
-                while lo < hi {
-                    let mid = lo + (hi - lo).div_ceil(2);
-                    if let Ok(bucket) = Self::build_slice(&patterns[..mid]) {
-                        best = Some(bucket);
-                        lo = mid;
-                    } else {
-                        hi = mid - 1;
-                    }
-                }
-                best
-            }
+            Err(regex::Error::CompiledTooBig(_)) => Self::shrink_prefix(&patterns),
             Err(_) => {
                 // Filter out any individually invalid pattern (e.g. reversed range) once.
                 let valid: Vec<(String, RuleMeta)> = patterns
@@ -88,7 +89,11 @@ impl CompiledBucket {
                 if valid.is_empty() {
                     return None;
                 }
-                Self::build_slice(&valid).ok()
+                match Self::build_slice(&valid) {
+                    Ok(bucket) => Some(bucket),
+                    Err(regex::Error::CompiledTooBig(_)) => Self::shrink_prefix(&valid),
+                    Err(_) => None,
+                }
             }
         }
     }
@@ -400,7 +405,8 @@ fn load_rules(path: &Path) -> Option<Arc<RuleSet>> {
     if path_has_unsafe_link(path, 0) {
         return None;
     }
-    let meta = fs::metadata(path).ok()?;
+    let cache_key = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let meta = fs::metadata(&cache_key).ok()?;
     if !meta.is_file() || meta.len() > MAX_IGNORE_FILE_BYTES {
         return None;
     }
@@ -411,7 +417,7 @@ fn load_rules(path: &Path) -> Option<Arc<RuleSet>> {
         .is_some_and(|age| age >= FRESH_MTIME_WINDOW);
     if trust_stat {
         let cache = RULE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = cache.get(path)
+        if let Some(entry) = cache.get(&cache_key)
             && entry.len == len
             && entry.modified == modified
         {
@@ -419,11 +425,11 @@ fn load_rules(path: &Path) -> Option<Arc<RuleSet>> {
         }
     }
 
-    let bytes = read_bounded_bytes(path, MAX_IGNORE_FILE_BYTES)?;
+    let bytes = read_bounded_bytes(&cache_key, MAX_IGNORE_FILE_BYTES)?;
     let digest: [u8; 32] = Sha256::digest(&bytes).into();
     {
         let mut cache = RULE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = cache.get_mut(path)
+        if let Some(entry) = cache.get_mut(&cache_key)
             && entry.digest == digest
         {
             entry.len = len;
@@ -439,27 +445,54 @@ fn load_rules(path: &Path) -> Option<Arc<RuleSet>> {
         if cache.len() >= MAX_CACHE_ENTRIES {
             cache.clear();
         }
-        cache.insert(path.to_path_buf(), CachedRuleFile { len, modified, digest, rules: rules.clone() });
+        cache.insert(cache_key, CachedRuleFile { len, modified, digest, rules: rules.clone() });
     }
     rules
 }
 
+#[cfg(windows)]
+fn is_windows_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix)
+            .is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
+    };
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || numbered("COM") || numbered("LPT")
+}
+
 fn is_safe_git_pointer(raw: &str, resolved: &Path) -> bool {
+    if raw.contains('\0') {
+        return false;
+    }
     let is_verbatim_disk = raw.starts_with(r"\\?\")
         && raw.as_bytes().get(4).is_some_and(u8::is_ascii_alphabetic)
         && raw.as_bytes().get(5) == Some(&b':')
         && matches!(raw.as_bytes().get(6), Some(b'\\' | b'/'));
-    if !is_verbatim_disk && (raw.starts_with("\\\\") || raw.starts_with("//")) {
+    // Reject UNC (`\\host`, `//host`), device (`\\.\`, `\\?\UNC\`, `\\?\GLOBALROOT\`) and raw NT
+    // object-namespace paths (`\Device\...`, `\??\...`).
+    if !is_verbatim_disk && (raw.starts_with('\\') || raw.starts_with("//")) {
+        return false;
+    }
+    #[cfg(windows)]
+    if !is_verbatim_disk && raw.starts_with('/') {
         return false;
     }
     for comp in resolved.components() {
-        if let Component::Prefix(prefix) = comp {
-            match prefix.kind() {
+        match comp {
+            Component::Prefix(prefix) => match prefix.kind() {
                 Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..) | Prefix::Verbatim(..) => {
                     return false;
                 }
                 _ => {}
+            },
+            #[cfg(windows)]
+            Component::Normal(seg) => {
+                let name = seg.to_string_lossy();
+                if name.contains(':') || is_windows_device_name(&name) {
+                    return false;
+                }
             }
+            _ => {}
         }
     }
     true
@@ -897,6 +930,14 @@ mod tests {
         assert!(!is_safe_git_pointer(r"\\.\pipe\evil", Path::new(r"\\.\pipe\evil")));
         assert!(!is_safe_git_pointer(r"\\?\UNC\attacker\share", Path::new(r"\\?\UNC\attacker\share")));
         assert!(!is_safe_git_pointer(r"\\?\GLOBALROOT\Device\Harddisk0", Path::new(r"\\?\GLOBALROOT\Device\Harddisk0")));
+        assert!(!is_safe_git_pointer(r"\Device\Mup\attacker\share", Path::new(r"\Device\Mup\attacker\share")));
+        assert!(!is_safe_git_pointer(r"\??\pipe\evil", Path::new(r"\??\pipe\evil")));
+        #[cfg(windows)]
+        {
+            assert!(!is_safe_git_pointer("CON", Path::new("CON")));
+            assert!(!is_safe_git_pointer("COM1.txt", Path::new("COM1.txt")));
+            assert!(!is_safe_git_pointer(r"D:\repo\foo:stream", Path::new(r"D:\repo\foo:stream")));
+        }
         assert!(is_safe_git_pointer(r"\\?\D:\CodeNomad\.git", Path::new(r"\\?\D:\CodeNomad\.git")));
         assert!(is_safe_git_pointer("../.git/worktrees/wt1", Path::new("/repo/.git/worktrees/wt1")));
     }

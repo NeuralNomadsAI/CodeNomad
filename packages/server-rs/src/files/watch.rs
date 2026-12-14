@@ -62,14 +62,23 @@ fn dispatch_event(
             let mut saw_gitignore = false;
             for path in &event.paths {
                 let simplified = dunce::simplified(path);
-                if let Some(name) = simplified.file_name().and_then(|n| n.to_str())
-                    && (name.eq_ignore_ascii_case(".gitignore") || name.eq_ignore_ascii_case(".ignore"))
-                {
-                    ignore_file_paths.push(simplified.to_path_buf());
-                    if name.eq_ignore_ascii_case(".gitignore") {
-                        saw_gitignore = true;
-                        if let Some(parent) = simplified.parent() {
-                            gitignore_dirs.push(parent.to_path_buf());
+                if let Some(name) = simplified.file_name().and_then(|n| n.to_str()) {
+                    let is_info_exclude = name.eq_ignore_ascii_case("exclude")
+                        && simplified
+                            .parent()
+                            .and_then(|p| p.file_name())
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.eq_ignore_ascii_case("info"));
+                    if name.eq_ignore_ascii_case(".gitignore")
+                        || name.eq_ignore_ascii_case(".ignore")
+                        || is_info_exclude
+                    {
+                        ignore_file_paths.push(simplified.to_path_buf());
+                        if name.eq_ignore_ascii_case(".gitignore") || is_info_exclude {
+                            saw_gitignore = true;
+                            if let Some(parent) = simplified.parent() {
+                                gitignore_dirs.push(parent.to_path_buf());
+                            }
                         }
                     }
                 }
