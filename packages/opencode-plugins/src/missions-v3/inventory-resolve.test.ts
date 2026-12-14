@@ -138,8 +138,8 @@ for (const ruleKind of ["every", "future at"] as const) {
   })
 }
 
-for (const present of [true, false]) for (const unload of [false, true]) {
-  it(`inventory-resolve: deferred reopen check keeps waiting until confirmed (present: ${present}, unload: ${unload})`, async () => {
+for (const present of [true, false]) for (const mode of ["normal", "unload", "edit"]) {
+  it(`inventory-resolve: deferred reopen check keeps waiting until confirmed (present: ${present}, ${mode})`, async () => {
     const now = 1_760_000_000_000
     const h = await createMockPluginHarness({ autonomous: true, skipStartupReconcile: true, now: () => now })
     try {
@@ -154,7 +154,7 @@ for (const present of [true, false]) for (const unload of [false, true]) {
       h.storageData.set(cKey, { ...rawC, schedules: rawC.schedules.map(({ oneShotDueAt: _, ...s }: any) => s) })
       if (!present) h.automations.delete(c.schedules[0].automationID)
 
-      // Hold child's lifecycle lock without mutating its revision.
+      // The first observation precedes the optional edit under the child's lock.
       let enteredLock!: () => void, releaseLock!: () => void
       const lockEntered = new Promise<void>(resolve => { enteredLock = resolve })
       const lockHold = new Promise<void>(resolve => { releaseLock = resolve })
@@ -162,6 +162,7 @@ for (const present of [true, false]) for (const unload of [false, true]) {
       const holding = withMissionLifecycleLock(projectToken, c.id, async () => {
         enteredLock()
         await lockHold
+        if (mode === "edit") await harnessStore(h, c).update(c.id, undefined, cur => ({ ...cur, notes: "Edited" }))
       })
       await lockEntered
       const promptsBefore = h.prompts.filter(row => row.sessionID === p.sessionID).length
@@ -174,7 +175,7 @@ for (const present of [true, false]) for (const unload of [false, true]) {
         const mid = (await h.callRpc("document", { missionID: p.id })).mission
         assert.deepEqual([mid.autonomy.phase, mid.autonomy.turns, mid.nodes[0].status], ["children", 0, "failed"])
         assert.equal(h.prompts.filter(row => row.sessionID === p.sessionID).length, promptsBefore)
-        if (unload) await h.dispose()
+        if (mode === "unload") await h.dispose()
       } finally { releaseLock() }
 
       await holding

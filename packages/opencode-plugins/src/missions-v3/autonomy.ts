@@ -435,7 +435,7 @@ export class MissionAutonomy {
     if (child.status === "idle") {
       // Join once per Location so another reader can finish if the first unloads.
       if (!track) return true
-      let confirmed = false
+      let confirmed: boolean | undefined
       return this.native.hasFutureLaunch(child, async (checked, remaining, deferred) => {
         if (checked !== child) this.emit(checked)
         const projected = firstLaunchStatus(checked, remaining)
