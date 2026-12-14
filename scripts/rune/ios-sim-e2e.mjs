@@ -42,10 +42,15 @@ function simctl(args, opts = {}) {
   return run('xcrun', ['simctl', ...args], opts)
 }
 
-function terminateApp() {
+async function terminateApp(pid) {
   try {
     simctl(['terminate', UDID, BUNDLE_ID])
   } catch {}
+  if (!pid) return
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline && isAlive(pid)) {
+    await delay(100)
+  }
 }
 
 function isAlive(pid) {
@@ -118,6 +123,7 @@ function connectPinnedTls(hostname, port, tlsPin, callback) {
   }
   const socket = tls.connect({host: hostname, port, rejectUnauthorized: false}, () => {
     try {
+      socket.setTimeout(0)
       const cert = socket.getPeerCertificate(false)
       assert(cert?.raw, 'Missing peer TLS certificate')
       const digest = createHash('sha256').update(cert.raw).digest('hex')
@@ -133,7 +139,13 @@ function connectPinnedTls(hostname, port, tlsPin, callback) {
       finish(err)
     }
   })
+  socket.setTimeout(15000, () => {
+    const err = new Error(`TLS handshake timed out for ${hostname}:${port}`)
+    socket.destroy(err)
+    finish(err)
+  })
   socket.once('error', err => finish(err))
+  socket.once('close', () => finish(new Error(`TLS socket closed before handshake for ${hostname}:${port}`)))
   return undefined
 }
 
@@ -158,7 +170,6 @@ function httpJson(urlStr, {method = 'GET', headers = {}, body, tlsPin} = {}) {
         },
         ...(isHttps && tlsPin
           ? {
-              agent: false,
               createConnection: (_opts, cb) => connectPinnedTls(url.hostname, port, tlsPin, cb),
             }
           : isHttps
@@ -360,6 +371,7 @@ async function startFixtureServer(profileRoot) {
 
 const workRoot = createFixtureRoot(path.join(os.tmpdir(), `cn-ios-e2e-${randomUUID()}`))
 let fixture
+let activePid = null
 try {
   simctl(['install', UDID, APP_PATH])
   const container = simctl(['get_app_container', UDID, BUNDLE_ID, 'data']).trim()
@@ -368,17 +380,19 @@ try {
   const stateDir = path.join(appDataDir, 'state')
 
   // Stage 1: Unpaired launcher (light + dark).
-  terminateApp()
+  await terminateApp()
   await rm(appDataDir, {recursive: true, force: true})
   simctl(['ui', UDID, 'appearance', 'light'])
   const unpaired = launchApp('unpaired')
+  activePid = unpaired.pid
   const lightPath = path.join(SHOTS_DIR, 'light.png')
   const darkPath = path.join(SHOTS_DIR, 'dark.png')
   await capture(unpaired.pid, lightPath)
   simctl(['ui', UDID, 'appearance', 'dark'])
   await capture(unpaired.pid, darkPath, lightPath)
   assert(isAlive(unpaired.pid), 'Unpaired app exited unexpectedly')
-  terminateApp()
+  await terminateApp(unpaired.pid)
+  activePid = null
 
   // Stage 2: Seed legacy credential -> verify iOS migration, backup exclusion, TLS-pinned HTTPS
   // auto-reconnect, native state store creation, and connected launcher rendering.
@@ -400,6 +414,7 @@ try {
   await delay(1200)
   simctl(['ui', UDID, 'appearance', 'light'])
   const connected = launchApp('connected-launcher')
+  activePid = connected.pid
 
   await pollUntil('iOS credential migration + TLS-pinned HTTPS reconnect + state store', 35000, async () => {
     assert(isAlive(connected.pid), 'Connected launcher app exited unexpectedly')
@@ -425,7 +440,8 @@ try {
   simctl(['ui', UDID, 'appearance', 'dark'])
   await capture(connected.pid, connDarkPath, darkPath)
   assert(isAlive(connected.pid), 'Connected launcher app exited after dark capture')
-  terminateApp()
+  await terminateApp(connected.pid)
+  activePid = null
 
   // Stage 3: Restore saved workspace tab + `ses_short` transcript over TLS-pinned HTTPS.
   await mkdir(stateDir, {recursive: true})
@@ -455,6 +471,7 @@ try {
   )
   simctl(['ui', UDID, 'appearance', 'light'])
   const chat = launchApp('connected-chat')
+  activePid = chat.pid
   await pollUntil('iOS restored workspace + ses_short transcript fetch', 35000, async () => {
     assert(isAlive(chat.pid), 'Connected chat app exited unexpectedly')
     const fresh = (await readFile(fixture.requestsLog, 'utf8').catch(() => '')).slice(beforeRequests)
@@ -468,10 +485,11 @@ try {
   simctl(['ui', UDID, 'appearance', 'dark'])
   await capture(chat.pid, chatDarkPath, connDarkPath)
   assert(isAlive(chat.pid), 'Connected chat app exited after dark capture')
-  terminateApp()
+  await terminateApp(chat.pid)
+  activePid = null
   console.log('[ios-e2e] all stages passed')
 } catch (err) {
-  terminateApp()
+  await terminateApp(activePid)
   if (fixture) {
     const {stdout, stderr} = fixture.logs()
     console.error('--- codenomad-rs stdout ---\n' + stdout)

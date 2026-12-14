@@ -92,11 +92,12 @@ jobs:
           run_sim_tests() {
             local pkg="$1"
             shift
-            local bin out
+            local bin out rc=0
             bin=$(cargo test --no-run --target aarch64-apple-ios-sim -p "$pkg" --lib --message-format=json \
               | python3 -c 'import json,sys; bins=[m["executable"] for line in sys.stdin if line.startswith("{") for m in [json.loads(line)] if m.get("reason")=="compiler-artifact" and m.get("profile",{}).get("test") and m.get("executable")]; print(bins[-1])')
-            out=$(xcrun simctl spawn "$UDID" "$bin" "$@")
+            out=$(xcrun simctl spawn "$UDID" "$bin" "$@") || rc=$?
             printf '%s\n' "$out"
+            [ "$rc" -eq 0 ] || return "$rc"
             python3 -c 'import re, sys; m = re.search(r"test result: ok\. (\d+) passed;", sys.argv[1]); assert m and int(m.group(1)) > 0, "Expected at least one passing simulator test"' "$out"
           }
           run_sim_tests codenomad-desktop-webview ios_backup_impl
