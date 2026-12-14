@@ -738,6 +738,12 @@ impl QuotaMarks {
         }
         (failed_at - UNOBSERVED_STEP_MS, None)
     }
+
+    pub(super) fn manual_change_after_step(&self, session_id: &str) -> bool {
+        self.steps
+            .get(&session_id.to_owned())
+            .is_some_and(|step| step.after_seq.map_or(self.manual_at >= step.at, |sequence| self.manual_seq > sequence))
+    }
 }
 
 #[derive(Default)]

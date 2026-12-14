@@ -325,17 +325,13 @@ pub(super) async fn decide_retry(
     let state = service.connection_state(endpoint);
     let epoch = {
         let inner = state.inner.lock().unwrap();
-        if inner.manual != 0 {
+        if inner.manual != 0 || inner.marks.manual_change_after_step(session_id) {
             return keep();
         }
         inner.epoch
     };
     let policy_revision = service.policy_revision();
-    let current_authority = || {
-        app.native.current(endpoint)
-            && policy_revision == service.policy_revision()
-            && state.inner.lock().unwrap().epoch == epoch
-    };
+    let current_authority = || app.native.current(endpoint) && state.inner.lock().unwrap().epoch == epoch;
 
     let work = async {
         let _gate = state.gate.lock().await;
@@ -349,7 +345,11 @@ pub(super) async fn decide_retry(
         // A retry on a rotated account advances this session's switch watermark, so the switch
         // that produced it is not read again as another session's switch on the next failure.
         let rotated_retry = || {
-            state.inner.lock().unwrap().marks.retry_started(
+            let mut inner = state.inner.lock().unwrap();
+            if inner.epoch != epoch {
+                return keep();
+            }
+            inner.marks.retry_started(
                 session_id,
                 now_ms() as f64,
                 Some(provider_id.to_owned()),
@@ -487,7 +487,10 @@ pub(super) async fn decide_retry(
                             continue;
                         }
 
-                        if !current_authority() || !service.is_enabled(app, integration_id) {
+                        if !current_authority()
+                            || policy_revision != service.policy_revision()
+                            || !service.is_enabled(app, integration_id)
+                        {
                             return keep();
                         }
                         let Ok(latest) = native_integration(app, endpoint, integration_id, directory).await else {

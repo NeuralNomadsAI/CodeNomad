@@ -589,13 +589,15 @@ async fn audit_prefs_copilot_chat_429_skips_exhausted_candidate_and_waits_for_fi
 }
 
 #[tokio::test]
-async fn queued_retry_cannot_stop_a_turn_after_a_manual_switch() {
+async fn manual_switch_invalidates_queued_and_late_failures_but_not_a_new_attempt() {
     let h = Harness::new("agy-agent", "agy-agent", "gemini-4-neon", vec![]).await;
     let service = &h.app.provider_usage.accounts;
     let state = service.connection_state(&h.endpoint);
     let gate = state.gate.lock().await;
     let session = h.session_record("ses_switch");
     let failure = json!({"error":{"type":"provider.quota","retryAfterMs":3600000}});
+    let step = crate::shared::now_ms() as f64;
+    state.inner.lock().unwrap().marks.step_started("ses_switch", step, None, None);
     let retry = decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http());
     tokio::pin!(retry);
     tokio::select! {
@@ -606,6 +608,9 @@ async fn queued_retry_cannot_stop_a_turn_after_a_manual_switch() {
     drop(service.manual_fence(&h.endpoint).await);
     drop(gate);
     assert_eq!(retry.await["decision"], "keep");
+    let late = decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http());
+    assert_eq!(late.await["decision"], "keep");
+    state.inner.lock().unwrap().marks.retry_started("ses_switch", step, None, None);
     let retry = decide_retry(&h.app, &h.endpoint, "ses_switch", &session, &failure, h.app.provider_usage.http());
     assert_eq!(retry.await["decision"], "retry");
 }
