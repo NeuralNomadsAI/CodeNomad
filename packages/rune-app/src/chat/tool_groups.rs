@@ -113,20 +113,17 @@ fn waiting_fingerprint(s: &State) -> u64 {
 }
 
 fn cache_key(s: &State, rows: &[Row], at_tail: bool) -> CacheKey {
+    let display = &s.transcript_display;
     CacheKey {
-        groups_revision: s.transcript_display.groups_revision(s.revision),
+        groups_revision: display.groups_revision(s.revision),
         rows_ptr: rows.as_ptr() as usize,
         rows_len: rows.len(),
         first_row: rows.first().map(|r| Arc::as_ptr(r) as usize),
         last_row: rows.last().map(|r| Arc::as_ptr(r) as usize),
         at_tail,
         visibility_mask: crate::settings::transcript_visibility_mask(s),
-        revealed_revision: s.transcript_display.revealed_revision(),
-        search_hit_id: s
-            .transcript_display
-            .search_highlight
-            .as_ref()
-            .map(|hit| hit.id),
+        revealed_revision: display.revealed_revision(),
+        search_hit_id: display.search_highlight.as_ref().map(|hit| hit.id),
         waiting_fingerprint: waiting_fingerprint(s),
     }
 }
@@ -135,6 +132,7 @@ fn cache_key(s: &State, rows: &[Row], at_tail: bool) -> CacheKey {
 pub(crate) struct Groups {
     chunks: HashMap<(usize, usize), Chunk>,
     waiting: HashMap<String, HashSet<String>>,
+    pub(super) waiting_fingerprint: u64,
 }
 
 impl Groups {
@@ -147,7 +145,10 @@ impl Groups {
         {
             return cached.clone();
         }
-        let projected = Rc::new(Self::project_with_steps(s, rows, at_tail, None));
+        let projected = Rc::new(Self {
+            waiting_fingerprint: key.waiting_fingerprint,
+            ..Self::project_with_steps(s, rows, at_tail, None)
+        });
         *s.transcript_display.groups_cache.borrow_mut() = Some((key, projected.clone()));
         projected
     }

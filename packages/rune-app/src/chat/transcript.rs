@@ -451,7 +451,8 @@ pub fn rows(s: &State, touch: bool) -> El {
         pending.len(),
         &s.input_scope,
     );
-    let estimates_version = row_estimates::estimates_version(s, row_keys_ver);
+    let estimates_version =
+        row_estimates::estimates_version(s, row_keys_ver, groups.waiting_fingerprint);
     let groups_est = groups.clone();
     let group_memo = std::cell::RefCell::new(row_estimates::GroupExpansionMemo::default());
     transcript::message_rows_with_estimates(

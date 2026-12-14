@@ -167,12 +167,19 @@ fn visibility_fingerprint(s: &State) -> VisibilityFingerprint {
 /// Version key for `virtual_row_estimates`: stays constant across streaming in-place text deltas
 /// (so Rune skips `0..count` scans per token) while invalidating on stream completion, filter
 /// visibility and group-expansion mode changes, local group toggles, search-hit expansion,
-/// part-gap reveals, and list/scope changes.
+/// pending permission/form changes (`waiting_fingerprint` from [`Groups::project`]), part-gap
+/// reveals, and list/scope changes.
 pub(super) fn estimates_version(
     s: &State,
     row_keys_ver: (usize, usize, u64, usize),
-) -> ((usize, usize, u64, usize), VisibilityFingerprint, bool) {
-    (row_keys_ver, visibility_fingerprint(s), s.history_detached)
+    waiting_fingerprint: u64,
+) -> ((usize, usize, u64, usize), VisibilityFingerprint, u64, bool) {
+    (
+        row_keys_ver,
+        visibility_fingerprint(s),
+        waiting_fingerprint,
+        s.history_detached,
+    )
 }
 
 pub(super) fn preview_estimates_version(
@@ -361,7 +368,8 @@ mod tests {
                 0,
                 &s.input_scope,
             );
-            estimates_version(s, row_keys_ver)
+            let groups = Groups::project(s);
+            estimates_version(s, row_keys_ver, groups.waiting_fingerprint)
         };
         let initial = version(&s);
         let initial_fp = visibility_fingerprint(&s);
@@ -441,6 +449,47 @@ mod tests {
 
         // Local group toggle invalidates estimates.
         Display::set_group_expanded(&mut s, &[String::from("group-1")], false);
-        assert_ne!(version(&s), after_filter);
+        let after_local_toggle = version(&s);
+        assert_ne!(after_local_toggle, after_filter);
+
+        // Arriving pending permission invalidates estimates without incrementing s.revision
+        // and turns a hidden tool row from empty estimate into visible (None).
+        s.messages = vec![decode(json!({
+            "id": "m-await",
+            "type": "assistant",
+            "time": {"created": 1, "completed": 2},
+            "content": [{"type": "tool", "id": "t-await", "name": "read", "state": {"status": "running", "input": {"filePath": "a.rs"}}}]
+        }))];
+        let before_perm = version(&s);
+        let revision_before = s.revision;
+        let groups_before = Groups::project(&s);
+        let mut memo = GroupExpansionMemo::default();
+        assert_eq!(
+            empty_row_estimate(&s, &s.messages[0], 0, &groups_before, &mut memo),
+            Some(EMPTY_ROW_ESTIMATE_PX)
+        );
+        let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("own"));
+        agent.apply_permissions(Some(vec![crate::agent_api::Permission {
+            id: "p1".into(),
+            session_id: "own".into(),
+            action: "read".into(),
+            resources: vec![],
+            message: String::new(),
+            tool: Some(crate::agent_api::ToolSource {
+                message: "m-await".into(),
+                call: "t-await".into(),
+            }),
+            diff: None,
+            can_save: true,
+            supported: true,
+        }]));
+        s.agent = Some(agent);
+        assert_eq!(s.revision, revision_before);
+        assert_ne!(version(&s), before_perm);
+        let groups_after = Groups::project(&s);
+        assert_eq!(
+            empty_row_estimate(&s, &s.messages[0], 0, &groups_after, &mut memo),
+            None
+        );
     }
 }
