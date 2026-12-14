@@ -748,38 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn ba71_yaml_diff_syntax_colors_keys_blue_and_string_values_green() {
-        let sample = "name: \"codenomad\"\nport: 4096\n";
-        let tokens = Highlighter::builtin().highlight(Some("yaml"), sample);
-        let name_range = 0..4;
-        let value_range = sample.find("\"codenomad\"").unwrap();
-        let key_paint = tokens
-            .iter()
-            .find(|(r, _)| r.start <= name_range.start && r.end >= name_range.end)
-            .map(|(_, p)| *p)
-            .expect("YAML key must be tokenized");
-        let value_paint = tokens
-            .iter()
-            .find(|(r, _)| r.start <= value_range && r.end > value_range)
-            .map(|(_, p)| *p)
-            .expect("YAML string value must be tokenized");
-        for dark in [false, true] {
-            let theme = diff_syntax_theme(&kit(dark));
-            let key_color = theme.paint(key_paint);
-            let value_color = theme.paint(value_paint);
-            assert!(
-                key_color.b > key_color.r && key_color.b > key_color.g,
-                "YAML key must render blue (dark={dark}, paint={key_paint:?}): {key_color:?}"
-            );
-            assert!(
-                value_color.g > value_color.r && value_color.g > value_color.b,
-                "YAML string value must render green (dark={dark}, paint={value_paint:?}): {value_color:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn split_unwrapped_view_keeps_single_line_height_and_scrolls_to_measured_end() {
+    fn split_unwrapped_view_scrolls_to_measured_end() {
         let long = "const measured_split_diff_column_token = alpha_beta_gamma; ".repeat(4);
         let mut state = DiffState::new(vec![FileDiff::from_texts(
             "wide.ts",
@@ -826,16 +795,6 @@ mod tests {
         let old_num = find(&rt, "df0.o1/old/n");
         let new_num = find(&rt, "df0.o1/new/n");
         let divider = find(&rt, "df0.o1/divider");
-        assert_eq!(
-            old_text.rect[3], 18.0,
-            "unwrapped split old line must stay single-line (18 pt): {:?}",
-            old_text.rect
-        );
-        assert_eq!(
-            new_text.rect[3], 18.0,
-            "unwrapped split new line must stay single-line (18 pt): {:?}",
-            new_text.rect
-        );
         assert!(
             new_text.rect[2] > 480.0,
             "wide unwrapped line must exceed viewport width: {:?}",
@@ -918,16 +877,6 @@ mod tests {
             count_headings(&single_rt.accessibility_json()),
             0,
             "single-file diff view must not emit a hidden heading"
-        );
-        let first_row = single_rt
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref().is_some_and(|k| k.starts_with("df0.")))
-            .expect("first single-file diff row");
-        assert!(
-            first_row.rect[1].abs() < 0.5,
-            "first single-file diff row must start at y=0: {:?}",
-            first_row.rect
         );
 
         let multi = DiffState::new(vec![

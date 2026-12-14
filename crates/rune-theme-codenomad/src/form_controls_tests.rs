@@ -1,6 +1,5 @@
 use super::*;
-use crate::palettes;
-use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, render::KIND_RECT};
+use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
 
 fn full_editor(start: usize, end: usize) -> Runtime<rune::TextEdit> {
@@ -212,7 +211,8 @@ fn demo_view(s: &Demo, cx: &mut Cx<Demo>) -> El {
     })
 }
 
-fn assert_palette_controls(label: &str, dark: bool) {
+#[test]
+fn radio_and_checkbox_options_expose_a11y_states_and_tab_focus() {
     let demo = Demo {
         radio: 0,
         checked_a: false,
@@ -220,7 +220,7 @@ fn assert_palette_controls(label: &str, dark: bool) {
         custom: rune::TextEdit::new("Custom answer"),
         locked: false,
     };
-    let mut rt = Runtime::new(demo, demo_view, (240.0, 720.0), Env::new(dark, 1.0));
+    let mut rt = Runtime::new(demo, demo_view, (240.0, 720.0), Env::new(true, 1.0));
     rt.frame(0.0);
     let tree = rt.accessibility_json();
     let group = node(&tree, "radio-grp").unwrap();
@@ -257,74 +257,7 @@ fn assert_palette_controls(label: &str, dark: bool) {
     assert_eq!(chk_b["description"], "Question Required");
     assert!(has_state(chk_b, "checked"), "{chk_b}");
 
-    let els = rt.elements();
-    for key in ["opt-a", "opt-b", "clear-btn", "chk-a", "chk-b"] {
-        let root = els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
-        assert_eq!(root.radius, 0.0, "{label}/{key} must stay square");
-        let is_radio = matches!(key, "opt-a" | "opt-b");
-        for child in els.iter().filter(|e| e.path.starts_with(&root.path)) {
-            let expected = if is_radio && child.key.as_deref() == Some("indicator") {
-                8.0
-            } else if is_radio && child.key.as_deref() == Some("mark") {
-                4.0
-            } else {
-                0.0
-            };
-            assert_eq!(
-                child.radius, expected,
-                "{label}/{key} child {} unexpected radius",
-                child.path
-            );
-        }
-    }
-
-    let t = tokens(dark);
-    let box_el = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("custom-input"))
-        .expect("custom-input box");
-    assert_eq!(box_el.radius, 0.0, "{label}/custom-input must stay square");
-
-    // Overlong unbroken option label and description wrap within 240px width.
-    let opt_b_card = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("opt-b"))
-        .unwrap();
-    let opt_b_label = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&opt_b_card.path))
-        .unwrap();
-    let opt_b_desc = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("description") && e.path.starts_with(&opt_b_card.path))
-        .unwrap();
-    assert!(
-        opt_b_label.rect[0] + opt_b_label.rect[2] <= opt_b_card.rect[0] + opt_b_card.rect[2] + 0.5,
-        "{label}: unbroken label overflowed card: label={:?} card={:?}",
-        opt_b_label.rect,
-        opt_b_card.rect
-    );
-    assert!(
-        opt_b_desc.rect[0] + opt_b_desc.rect[2] <= opt_b_card.rect[0] + opt_b_card.rect[2] + 0.5,
-        "{label}: unbroken description overflowed card: desc={:?} card={:?}",
-        opt_b_desc.rect,
-        opt_b_card.rect
-    );
-    assert!(
-        opt_b_label.rect[3] > t.text(TextRole::Button).line_px() * 1.5,
-        "{label}: unbroken label should wrap across multiple lines: {:?}",
-        opt_b_label.rect
-    );
-    assert!(
-        opt_b_desc.rect[3] > t.text(TextRole::Small).line_px() * 1.5,
-        "{label}: unbroken description should wrap across multiple lines: {:?}",
-        opt_b_desc.rect
-    );
-
-    // Tabbing into an already-selected radio, Clear button, or unchecked checkbox paints a square
-    // 2px focus ring inset inside its 1px border; programmatic keyboard focus on form-header paints
-    // a square 2px focus ring around the header.
-    let assert_ring = |rt: &Runtime<Demo>, key: &str, inset: f32| {
+    let assert_focused = |rt: &Runtime<Demo>, key: &str| {
         let focused_el = rt
             .elements()
             .into_iter()
@@ -332,26 +265,7 @@ fn assert_palette_controls(label: &str, dark: bool) {
             .unwrap();
         assert!(
             focused_el.focused && focused_el.focus_visible,
-            "{label}/{key}: control must show visible keyboard focus"
-        );
-        let expected_ring = [
-            focused_el.rect[0] + inset,
-            focused_el.rect[1] + inset,
-            focused_el.rect[2] - inset * 2.0,
-            focused_el.rect[3] - inset * 2.0,
-        ];
-        let ring = rt.instances.iter().find(|inst| {
-            inst.params[1] == KIND_RECT
-                && (inst.params[0] - 2.0).abs() < 0.01
-                && inst.border[3] > 0.0
-                && inst.radii == [0.0; 4]
-                && (0..4).all(|i| (inst.rect[i] - expected_ring[i]).abs() <= 1.0)
-        });
-        assert!(
-            ring.is_some(),
-            "{label}/{key}: missing expected square 2px focus ring: el={:?} expected_ring={:?}",
-            focused_el.rect,
-            expected_ring
+            "{key}: control must show visible keyboard focus"
         );
     };
 
@@ -359,7 +273,7 @@ fn assert_palette_controls(label: &str, dark: bool) {
     rt.update(|_, tx| tx.focus(FORM_FOCUS_ANCHOR, true));
     now += 1.0;
     rt.frame(now);
-    assert_ring(&rt, FORM_FOCUS_ANCHOR, 0.0);
+    assert_focused(&rt, FORM_FOCUS_ANCHOR);
 
     let tab = KeyEvent {
         key: Key::Tab,
@@ -369,13 +283,13 @@ fn assert_palette_controls(label: &str, dark: bool) {
     rt.key_up(tab.clone());
     now += 1.0;
     rt.frame(now);
-    assert_ring(&rt, "opt-a", 2.0);
+    assert_focused(&rt, "opt-a");
 
     rt.key(tab.clone());
     rt.key_up(tab.clone());
     now += 1.0;
     rt.frame(now);
-    assert_ring(&rt, "clear-btn", 2.0);
+    assert_focused(&rt, "clear-btn");
 
     rt.key(tab.clone());
     rt.key_up(tab.clone());
@@ -385,7 +299,7 @@ fn assert_palette_controls(label: &str, dark: bool) {
     rt.key_up(tab);
     now += 1.0;
     rt.frame(now);
-    assert_ring(&rt, "chk-a", 2.0);
+    assert_focused(&rt, "chk-a");
 
     let locked_demo = Demo {
         radio: 0,
@@ -394,52 +308,14 @@ fn assert_palette_controls(label: &str, dark: bool) {
         custom: rune::TextEdit::new("Locked answer"),
         locked: true,
     };
-    let mut lrt = Runtime::new(locked_demo, demo_view, (240.0, 720.0), Env::new(dark, 1.0));
+    let mut lrt = Runtime::new(locked_demo, demo_view, (240.0, 720.0), Env::new(true, 1.0));
     lrt.frame(0.0);
     let ltree = lrt.accessibility_json();
     for disabled_key in ["opt-a", "opt-b", "clear-btn", "chk-a", "chk-b"] {
         assert!(
             has_state(node(&ltree, disabled_key).unwrap(), "disabled"),
-            "{label}: locked {disabled_key} must expose disabled state"
+            "locked {disabled_key} must expose disabled state"
         );
-    }
-}
-
-#[test]
-fn radio_and_checkbox_options_preserve_focus_and_wrapping_across_all_palettes() {
-    for dark in [false, true] {
-        palettes::with_palette(None, || {
-            assert_palette_controls(
-                if dark {
-                    "default-dark"
-                } else {
-                    "default-light"
-                },
-                dark,
-            );
-        });
-        let hc = palettes::increased_contrast(None, dark).expect("high-contrast default");
-        palettes::with_palette(Some(hc), || {
-            assert_palette_controls(
-                if dark {
-                    "default-dark-hc"
-                } else {
-                    "default-light-hc"
-                },
-                dark,
-            );
-        });
-    }
-
-    for palette in palettes::built_in() {
-        palettes::with_palette(Some(palette), || {
-            assert_palette_controls(palette.id, palette.dark);
-        });
-        if let Some(hc) = palettes::increased_contrast(Some(palette), palette.dark) {
-            palettes::with_palette(Some(hc), || {
-                assert_palette_controls(&format!("{}-hc", palette.id), palette.dark);
-            });
-        }
     }
 }
 

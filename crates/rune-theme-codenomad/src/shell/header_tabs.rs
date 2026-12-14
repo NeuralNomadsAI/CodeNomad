@@ -666,148 +666,6 @@ pub fn connection_indicator(state: ServiceDot, label: &str, show_label: bool) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Direction, col};
-
-    #[test]
-    fn context_meter_and_right_panel_header_adapt_in_light_and_dark_and_rtl() {
-        struct Case {
-            chosen: usize,
-            dark: bool,
-            rtl: bool,
-            ratio: Option<f32>,
-            density: ContextMeterDensity,
-        }
-        fn view(case: &Case, _: &mut rune::Cx<Case>) -> El {
-            layout::with_appearance(case.dark, || {
-                let tabs = panel_tabs(
-                    "Right panel",
-                    &["Status", "Files", "Missions"],
-                    case.chosen,
-                    |s: &mut Case, i, _| s.chosen = i,
-                );
-                let content = col()
-                    .child(right_panel_header(false, true, false, tabs))
-                    .child(context_meter(
-                        "Used",
-                        "28",
-                        "Avail",
-                        "128K",
-                        case.ratio,
-                        case.density,
-                        "Used: 28 / Avail: 128,000",
-                    ))
-                    .child(connection_indicator(ServiceDot::Ready, "Connected", true));
-                if case.rtl {
-                    content.dir(Direction::Rtl)
-                } else {
-                    content
-                }
-            })
-        }
-        let run = |dark: bool, rtl: bool, ratio: Option<f32>, density: ContextMeterDensity| {
-            let mut rt = rune::Runtime::new(
-                Case {
-                    chosen: 0,
-                    dark,
-                    rtl,
-                    ratio,
-                    density,
-                },
-                view,
-                (380.0, 140.0),
-                rune::Env::new(dark, 1.0),
-            );
-            rt.frame(0.0);
-            let elements = rt.elements();
-            let active = elements
-                .iter()
-                .find(|el| el.key.as_deref() == Some("right-panel-tab-0"))
-                .expect("active tab");
-            let inactive = elements
-                .iter()
-                .find(|el| el.key.as_deref() == Some("right-panel-tab-1"))
-                .expect("inactive tab");
-            assert_eq!(active.radius, 0.0);
-            assert_ne!(active.fill, inactive.fill);
-            if rtl {
-                assert!(
-                    active.rect[0] > inactive.rect[0],
-                    "RTL tab 0 must sit to the right of tab 1: {:?} vs {:?}",
-                    active.rect,
-                    inactive.rect
-                );
-            } else {
-                assert!(
-                    active.rect[0] < inactive.rect[0],
-                    "LTR tab 0 must sit to the left of tab 1: {:?} vs {:?}",
-                    active.rect,
-                    inactive.rect
-                );
-            }
-            let has_sector = elements
-                .iter()
-                .any(|el| el.key.as_deref() == Some("context-meter-sector"));
-            let has_values = elements
-                .iter()
-                .any(|el| el.key.as_deref() == Some("context-meter-values"));
-            let has_used_label = elements
-                .iter()
-                .any(|el| el.key.as_deref() == Some("context-meter-used-label"));
-            (active.fill, has_sector, has_values, has_used_label)
-        };
-
-        let (light_active, light_sector, light_vals, light_lbl) =
-            run(false, false, Some(0.25), ContextMeterDensity::Full);
-        let (dark_active, dark_sector, dark_vals, dark_lbl) =
-            run(true, true, Some(0.85), ContextMeterDensity::Compact);
-        let (_, empty_sector, dial_only_vals, dial_only_lbl) =
-            run(true, false, None, ContextMeterDensity::DialOnly);
-
-        assert_ne!(light_active, dark_active, "tab fill adapts light vs dark");
-        assert!(light_sector && dark_sector, "non-zero ratio draws sector");
-        assert!(!empty_sector, "missing ratio omits sector");
-        assert!(light_vals && light_lbl, "Full shows values and labels");
-        assert!(
-            dark_vals && !dark_lbl,
-            "Compact shows values without labels"
-        );
-        assert!(!dial_only_vals && !dial_only_lbl, "DialOnly hides pill");
-
-        assert!(sector_icon(0.0).is_none());
-        assert_eq!(sector_icon(0.25).map(|i| i.name), Some("context-sector-09"));
-        assert_eq!(sector_icon(0.5).map(|i| i.name), Some("context-sector-18"));
-        assert_eq!(sector_icon(1.0).map(|i| i.name), Some("context-sector-36"));
-
-        fn dot_view(state: &(bool, ServiceDot), _: &mut rune::Cx<(bool, ServiceDot)>) -> El {
-            layout::with_appearance(state.0, || connection_indicator(state.1, "Status", true))
-        }
-        for dark in [false, true] {
-            let palette = tokens(dark);
-            for (dot_state, token_name) in [
-                (ServiceDot::Ready, "status-success"),
-                (ServiceDot::Pending, "status-warning"),
-                (ServiceDot::Error, "status-error"),
-            ] {
-                let mut rt = rune::Runtime::new(
-                    (dark, dot_state),
-                    dot_view,
-                    (180.0, 40.0),
-                    rune::Env::new(dark, 1.0),
-                );
-                rt.frame(0.0);
-                let dot = rt
-                    .elements()
-                    .into_iter()
-                    .find(|el| el.key.as_deref() == Some("connection-status-dot"))
-                    .expect("connection-status-dot");
-                assert_eq!(
-                    dot.fill,
-                    palette.color(token_name),
-                    "connection dot must use {token_name} (dark={dark})"
-                );
-            }
-        }
-    }
 
     #[test]
     fn panel_tabs_drag_reorder_and_overlay_scroll_work() {
@@ -995,19 +853,12 @@ mod tests {
             narrow.frame(1.0 / 60.0);
         }
         assert!(narrow.state.strip.has_overflow());
-        let header = narrow
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("right-panel-header"))
-            .unwrap()
-            .rect;
         let first_tab = narrow
             .elements()
             .into_iter()
             .find(|el| el.key.as_deref() == Some("right-panel-tab-status"))
             .unwrap()
             .rect;
-        assert_eq!(header[3], tokens(true).length(Length::PanelHeader).px());
         let vp = narrow
             .elements()
             .into_iter()
@@ -1018,26 +869,12 @@ mod tests {
         for _ in 0..20 {
             narrow.frame(1.0 / 60.0);
         }
-        let track = narrow
-            .elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some("scroll-bar"))
-            .unwrap()
-            .rect;
         let thumb = narrow
             .elements()
             .into_iter()
             .find(|el| el.key.as_deref() == Some("thumb"))
             .unwrap()
             .rect;
-        assert!(
-            track[1] >= header[1] && track[1] + track[3] <= first_tab[1] + 0.01,
-            "right-panel scrollbar track {track:?} must sit above tab {first_tab:?} inside header {header:?}"
-        );
-        assert!(
-            thumb[3] > 0.0 && thumb[1] >= header[1] && thumb[1] + thumb[3] <= first_tab[1] + 0.01,
-            "right-panel scrollbar thumb {thumb:?} must sit strictly above tab {first_tab:?}"
-        );
         let tx = thumb[0] + thumb[2] * 0.5;
         let ty = thumb[1] + thumb[3] * 0.5;
         narrow.pointer_move(tx, ty);

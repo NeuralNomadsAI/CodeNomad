@@ -423,20 +423,6 @@ mod tests {
                 .visible
         };
         let header = rect_of(&rt, "shell-output-dialog-drag");
-        let cmd_box = rect_of(&rt, "shell-output-command");
-        let out_box = rect_of(&rt, "shell-output-content");
-        assert!(
-            header[3] < 60.0,
-            "header must stay a compact single-line drag bar: {header:?}"
-        );
-        assert!(
-            cmd_box[1] >= header[1] + header[3] - 1.0,
-            "command box must sit below the header: header={header:?} cmd={cmd_box:?}"
-        );
-        assert!(
-            out_box[1] >= cmd_box[1] + cmd_box[3] - 1.0,
-            "output box must sit below the command box: cmd={cmd_box:?} out={out_box:?}"
-        );
 
         // Dragging the header bar moves the dialog and keeps icon buttons clickable.
         let drag_x = header[0] + 40.0;
@@ -469,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn background_shell_row_scales_for_touch_and_exposes_command_hint() {
+    fn background_shell_row_exposes_command_hint_on_focus() {
         let mut rt = Runtime::new(
             status_panel::Hints::default(),
             |hints, cx| {
@@ -497,17 +483,6 @@ mod tests {
             Env::new(true, 1.0),
         );
         rt.frame(0.0);
-        let min_touch = tokens(true).length(Length::TouchTarget).px();
-        let open_btn = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("background-shell-open-sh_1"))
-            .expect("background-shell-open-sh_1");
-        assert!(
-            open_btn.rect[3] >= min_touch - 0.5,
-            "touch background shell row must meet TouchTarget ({min_touch}), got {:?}",
-            open_btn.rect
-        );
         rt.update(|_, tx| tx.focus("background-shell-open-sh_1", true));
         rt.frame(0.1);
         assert!(

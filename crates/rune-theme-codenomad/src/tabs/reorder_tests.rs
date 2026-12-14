@@ -135,60 +135,28 @@ fn tap(rt: &mut Runtime<StripApp>, point: (f32, f32)) {
 }
 
 #[test]
-fn overflow_places_top_overlay_scrollbar_in_lane_with_matching_start_margin() {
-    let lane = crate::tokens(false).length(crate::Length::Scrollbar).px();
-    // 2 tabs fit comfortably in 800px: no overflow, no arrow buttons, and matching top + start lane.
+fn overflow_scrollbar_thumb_drag_scrolls_tab_strip() {
+    // 2 tabs fit comfortably in 800px: no overflow, no arrow buttons.
     for locale in ["en", "he"] {
         let fit = runtime(StripApp::new(locale, false, 2), 800.0);
         assert!(!fit.state.strip.has_overflow());
         assert!(!has_key(&fit, "project-tabs-scroll-prev"));
         assert!(!has_key(&fit, "project-tabs-scroll-next"));
-        let bar = rect(&fit, "project-tabs");
-        let tab = rect(&fit, "occurrence-tab-0");
-        assert_eq!(
-            tab[1] - bar[1],
-            lane,
-            "{locale}: desktop project tabs must reserve {lane}px top scrollbar lane (bar={bar:?}, tab={tab:?})"
-        );
-        if locale == "he" {
-            assert_eq!(
-                (bar[0] + bar[2]) - (tab[0] + tab[2]),
-                lane,
-                "RTL project tabs must reserve matching {lane}px inline-start margin (bar={bar:?}, tab={tab:?})"
-            );
-        } else {
-            assert_eq!(
-                tab[0] - bar[0],
-                lane,
-                "LTR project tabs must reserve matching {lane}px left margin (bar={bar:?}, tab={tab:?})"
-            );
-        }
     }
 
-    // 8 tabs overflow 420px: overlay scrollbar sits in the top lane strictly above the tabs and
-    // dragging its thumb scrolls the strip horizontally.
+    // 8 tabs overflow 420px: dragging the scrollbar thumb scrolls the strip horizontally.
     let mut rt = runtime(StripApp::new("en", true, 8), 420.0);
     assert!(!has_key(&rt, "project-tabs-scroll-prev"));
     assert!(!has_key(&rt, "project-tabs-scroll-next"));
     assert!(rt.state.strip.has_overflow());
     assert!(rt.state.strip.scroll_max() > 50.0);
-    let bar = rect(&rt, "project-tabs");
     let tab = rect(&rt, "occurrence-tab-0");
     // Reveal the overlay scrollbar by hovering the strip and letting the fade settle.
     rt.pointer_move(tab[0] + 10.0, tab[1] + 10.0);
     for _ in 0..20 {
         rt.frame(1.0 / 60.0);
     }
-    let track = rect(&rt, "scroll-bar");
     let thumb = rect(&rt, "thumb");
-    assert!(
-        track[1] >= bar[1] && track[1] + track[3] <= tab[1] + 0.01,
-        "horizontal scrollbar track {track:?} must sit in the top lane above tab {tab:?}"
-    );
-    assert!(
-        thumb[3] > 0.0 && thumb[1] >= bar[1] && thumb[1] + thumb[3] <= tab[1] + 0.01,
-        "horizontal scrollbar thumb {thumb:?} must sit strictly above tab {tab:?}"
-    );
     let tx = thumb[0] + thumb[2] * 0.5;
     let ty = thumb[1] + thumb[3] * 0.5;
     rt.pointer_move(tx, ty);

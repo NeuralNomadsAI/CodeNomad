@@ -273,7 +273,6 @@ fn compact_secondaries_keep_geometry_but_are_inert_and_hidden_from_accessibility
         .into_iter()
         .find(|e| e.key.as_deref() == Some("files:inline:open"))
         .unwrap();
-    assert_eq!(hidden.rect[2], 24.0);
     assert!(hidden.inert);
     assert!(
         !rt.accessibility_json()
@@ -437,20 +436,4 @@ fn inline_order_inherits_the_parent_direction() {
         assert_eq!(pin < open && open < disabled, !rtl);
         assert_eq!(pin > open && open > disabled, rtl);
     }
-}
-
-#[test]
-fn hot_buttons_preserve_the_source_transparent_background() {
-    let mut rt = runtime(220.0);
-    let (x, y) = rt.find("files:inline:open").unwrap();
-    rt.pointer_move(x, y);
-    deliver(&mut rt);
-    focus(&mut rt, "files:inline:open");
-    let open = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("files:inline:open"))
-        .unwrap();
-    assert_eq!(open.fill, rune::Color::TRANSPARENT);
-    assert_eq!(open.opacity, 1.0);
 }

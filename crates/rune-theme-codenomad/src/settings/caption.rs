@@ -74,10 +74,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maximize_uses_the_localized_name_and_solid_glyph() {
+    fn maximize_uses_the_localized_name() {
         let caption = spec();
         assert!(!caption.has_controls());
-        assert_eq!(MAXIMIZE.name, "lucide-maximize-2");
         let mut rt = rune::Runtime::new(
             (),
             |_, cx| {

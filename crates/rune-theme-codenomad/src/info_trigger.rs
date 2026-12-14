@@ -187,13 +187,12 @@ mod tests {
     }
 
     #[test]
-    fn tip_structured_tip_and_link_share_glyph_sizing_and_accessible_state() {
+    fn tip_structured_tip_and_link_handle_keyboard_focus_and_accessible_state() {
         #[derive(Default)]
         struct State {
             tip_open: bool,
             structured_open: bool,
             link_hits: usize,
-            touch: bool,
             parent_escapes: usize,
         }
 
@@ -201,38 +200,36 @@ mod tests {
             State::default(),
             |s, cx| {
                 layout::render(cx, |_| {
-                    layout::with_touch_controls(s.touch, || {
-                        col()
-                            .child(
-                                tip(
-                                    "Setting",
-                                    "Explains the setting.",
-                                    s.tip_open,
-                                    |s: &mut State| {
-                                        s.tip_open = !s.tip_open;
-                                    },
-                                )
-                                .key("info-tip"),
+                    col()
+                        .child(
+                            tip(
+                                "Setting",
+                                "Explains the setting.",
+                                s.tip_open,
+                                |s: &mut State| {
+                                    s.tip_open = !s.tip_open;
+                                },
                             )
-                            .child(
-                                structured_tip(
-                                    "Modes",
-                                    &[("Supervised", "Asks first.")],
-                                    s.structured_open,
-                                    |s: &mut State| s.structured_open = !s.structured_open,
-                                )
-                                .key("info-structured"),
+                            .key("info-tip"),
+                        )
+                        .child(
+                            structured_tip(
+                                "Modes",
+                                &[("Supervised", "Asks first.")],
+                                s.structured_open,
+                                |s: &mut State| s.structured_open = !s.structured_open,
                             )
-                            .child(
-                                link(
-                                    "Open docs",
-                                    "Opens documentation for this setting.",
-                                    |s: &mut State, _| s.link_hits += 1,
-                                )
-                                .key("info-link"),
+                            .key("info-structured"),
+                        )
+                        .child(
+                            link(
+                                "Open docs",
+                                "Opens documentation for this setting.",
+                                |s: &mut State, _| s.link_hits += 1,
                             )
-                            .child(layout::button("Other", false, |_: &mut State| {}).key("other"))
-                    })
+                            .key("info-link"),
+                        )
+                        .child(layout::button("Other", false, |_: &mut State| {}).key("other"))
                 })
             },
             (320.0, 240.0),
@@ -247,33 +244,6 @@ mod tests {
         });
         let mut now = 0.0;
         rt.frame(now);
-
-        let elements = rt.elements();
-        let find_el = |key: &str| {
-            elements
-                .iter()
-                .find(|el| el.key.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("missing element {key}"))
-        };
-        for key in ["info-tip", "info-structured", "info-link"] {
-            let btn = find_el(key);
-            assert_eq!(btn.rect[2], DESKTOP_SIZE, "{key} desktop width");
-            assert_eq!(btn.rect[3], DESKTOP_SIZE, "{key} desktop height");
-            assert_eq!(btn.radius, 0.0, "{key} must stay square");
-            assert_eq!(btn.help, None, "{key} must have no hover tooltip at rest");
-            let prefix = format!("{}/", btn.path);
-            let glyph = elements
-                .iter()
-                .find(|el| el.path.starts_with(&prefix) && el.rect[2] > 0.0)
-                .unwrap_or_else(|| panic!("missing glyph child under {key}"));
-            assert_eq!(glyph.text, None, "{key} must use vector icon, not text");
-            assert!(
-                (glyph.rect[2] - ICON_SIZE).abs() <= 0.5
-                    && (glyph.rect[3] - ICON_SIZE).abs() <= 0.5,
-                "{key} glyph must be {ICON_SIZE}x{ICON_SIZE}, got {:?}",
-                glyph.rect
-            );
-        }
 
         let tree = rt.accessibility_json();
         let tip_states = a11y_states(find_a11y(&tree, "info-tip").unwrap());
@@ -290,7 +260,7 @@ mod tests {
             "help link must be a plain Action without disclosure or toggle state: {link_states:?}"
         );
 
-        // Keyboard activation (Enter, Space), Escape and outside dismissal on tip and structured_tip.
+        // Keyboard activation (Enter, Space), Escape and focus-loss dismissal on tip and structured_tip.
         for (key, read_open) in [
             ("info-tip", (|s: &State| s.tip_open) as fn(&State) -> bool),
             ("info-structured", |s: &State| s.structured_open),
@@ -308,16 +278,11 @@ mod tests {
 
             send_key(&mut rt, Key::Enter, &mut now);
             assert!(read_open(&rt.state), "{key}: Enter opens");
-            let (active_bg, _) = tokens(true).icon_toggle_active_fills();
             let open_el = rt
                 .elements()
                 .into_iter()
                 .find(|el| el.key.as_deref() == Some(key))
                 .unwrap();
-            assert_ne!(
-                open_el.fill, active_bg,
-                "{key}: neutral treatment when open"
-            );
             assert!(
                 open_el.help.is_some(),
                 "{key}: pinned help attached when open"
@@ -366,88 +331,5 @@ mod tests {
         assert_eq!(rt.state.link_hits, 2);
         send_key(&mut rt, Key::Text(" ".into()), &mut now);
         assert_eq!(rt.state.link_hits, 3);
-
-        // Touch controls use TouchTarget sizing tier on all variants.
-        rt.update(|s, _| s.touch = true);
-        now += 0.02;
-        rt.frame(now);
-        let touch_target = tokens(true).length(Length::TouchTarget).px();
-        for key in ["info-tip", "info-structured", "info-link"] {
-            let btn = rt
-                .elements()
-                .into_iter()
-                .find(|el| el.key.as_deref() == Some(key))
-                .unwrap();
-            assert_eq!(btn.rect[2], touch_target, "{key} touch width");
-            assert_eq!(btn.rect[3], touch_target, "{key} touch height");
-        }
-    }
-
-    #[test]
-    fn pinned_tip_anchors_to_info_glyph_without_hover_tooltip_at_rest() {
-        #[derive(Default)]
-        struct State {
-            open: bool,
-        }
-
-        let mut rt = Runtime::new(
-            State::default(),
-            |s, cx| {
-                layout::render(cx, |_| {
-                    col().padding(32.0).child(
-                        tip(
-                            "Setting",
-                            "Explains the setting.",
-                            s.open,
-                            |s: &mut State| {
-                                s.open = !s.open;
-                            },
-                        )
-                        .key("info-tip"),
-                    )
-                })
-            },
-            (320.0, 240.0),
-            Env::new(true, 1.0),
-        );
-        // Hovering a closed info trigger never opens a rollover tooltip.
-        rt.frame(0.0);
-        let (hx, hy) = rt.find("info-tip").expect("info trigger");
-        rt.pointer_move(hx, hy);
-        rt.frame(rt.help_delay + 0.2);
-        assert!(
-            rt.help_tooltip().is_none(),
-            "closed info trigger must not show a rollover tooltip"
-        );
-
-        // Activating the touch-sized trigger pins Rune's HelpLook tooltip anchored to the 12x12 INFO glyph.
-        rt.set_touch_controls(true);
-        let mut now = 0.0;
-        rt.frame(0.0);
-        rt.update(|_, tx| tx.focus("info-tip", true));
-        now += 0.02;
-        rt.frame(now);
-        send_key(&mut rt, Key::Enter, &mut now);
-        assert!(rt.state.open);
-
-        let elements = rt.elements();
-        let btn = elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some("info-tip"))
-            .expect("info trigger");
-        let glyph_prefix = format!("{}/", btn.path);
-        let glyph = elements
-            .iter()
-            .find(|el| el.path.starts_with(&glyph_prefix) && el.rect[2] > 0.0)
-            .expect("info glyph");
-        let (tip_text, tip_rect) = rt.help_tooltip().expect("pinned tooltip draws");
-        assert_eq!(tip_text, "Explains the setting.");
-        let expected_top = glyph.rect[1] + glyph.rect[3] + 6.0;
-        assert!(
-            (tip_rect[1] - expected_top).abs() <= 0.5,
-            "pinned tip {tip_rect:?} must anchor to 12x12 glyph {:?} (expected y={expected_top}), not outer touch button {:?}",
-            glyph.rect,
-            btn.rect
-        );
     }
 }

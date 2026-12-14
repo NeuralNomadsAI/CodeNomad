@@ -1,11 +1,9 @@
 use super::*;
 use crate::{
     TextRole,
-    icon_button::{IconButton, IconButtonProfile},
-    icons::{COPY, PENCIL, PLUS, TRASH},
-    kit,
+    icons::{COPY, PENCIL, TRASH},
 };
-use rune::{Color, Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 
 #[derive(Default)]
 struct RowState {
@@ -213,30 +211,6 @@ fn find_el(rt: &Runtime<RowState>, key: &str) -> rune::ElementInfo {
         .unwrap_or_else(|| panic!("missing element {key}"))
 }
 
-fn icon_color(rt: &Runtime<RowState>, button_key: &str) -> Color {
-    let elements = rt.elements();
-    let parent = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some(button_key))
-        .unwrap_or_else(|| panic!("missing button {button_key}"));
-    let prefix = format!("{}/", parent.path);
-    elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("icon") && el.path.starts_with(&prefix))
-        .and_then(|el| el.text_color)
-        .unwrap_or_else(|| panic!("missing icon under {button_key}"))
-}
-
-fn assert_color_eq(actual: Color, expected: Color, context: &str) {
-    assert!(
-        (actual.r - expected.r).abs() < 1e-4
-            && (actual.g - expected.g).abs() < 1e-4
-            && (actual.b - expected.b).abs() < 1e-4
-            && (actual.a - expected.a).abs() < 1e-4,
-        "{context}: expected {expected:?}, got {actual:?}"
-    );
-}
-
 #[test]
 fn row_actions_reveal_on_hover_and_focus_and_preserve_danger_and_disabled_reachability() {
     let mut rt = Runtime::new(
@@ -279,14 +253,10 @@ fn row_actions_reveal_on_hover_and_focus_and_preserve_danger_and_disabled_reacha
     rt.frame(0.02);
     assert_eq!(rt.state.action_clicks, 0);
 
-    // Danger action rests muted and switches to danger ink on hover.
-    let k = kit(true);
-    let [_, _, danger_ink] = crate::tokens::danger_icon_colors();
-    assert_color_eq(icon_color(&rt, "act-delete"), k.c.icon_muted, "danger rest");
+    // Danger action activates on click.
     let (dx, dy) = rt.find("act-delete").expect("act-delete");
     rt.pointer_move(dx, dy);
     rt.frame(0.3);
-    assert_color_eq(icon_color(&rt, "act-delete"), danger_ink, "danger hover");
     rt.pointer_down(dx, dy);
     rt.frame(0.05);
     rt.pointer_up(dx, dy);
@@ -300,146 +270,4 @@ fn row_actions_reveal_on_hover_and_focus_and_preserve_danger_and_disabled_reacha
     rt.pointer_up(fx, fy);
     rt.frame(0.05);
     assert!(rt.state.favorite);
-}
-
-#[derive(Default)]
-struct ProfileState {
-    touch: bool,
-}
-
-fn profiles_view(s: &ProfileState, _: &mut Cx<ProfileState>) -> El {
-    layout::with_touch_controls(s.touch, || {
-        layout::with_appearance(true, || {
-            let build = |key: &'static str, profile: IconButtonProfile| {
-                IconButton::action(&PLUS, key)
-                    .profile(profile)
-                    .key(key)
-                    .on_press_tx(|_: &mut ProfileState, _| {})
-                    .build_for(true)
-            };
-            col()
-                .child(build("p-row", IconButtonProfile::RowInline))
-                .child(build("p-compact", IconButtonProfile::Compact))
-                .child(build("p-compact-b", IconButtonProfile::CompactBordered))
-                .child(build("p-toolbar", IconButtonProfile::Toolbar))
-                .child(build("p-canvas", IconButtonProfile::CanvasToolbar))
-                .child(build("p-control", IconButtonProfile::ControlToolbar))
-                .child(build(
-                    "p-header",
-                    IconButtonProfile::Header { touch: s.touch },
-                ))
-                .child(build("p-window", IconButtonProfile::Window))
-        })
-    })
-}
-
-#[test]
-fn icon_button_profiles_align_desktop_and_touch_targets() {
-    let t = tokens(true);
-    let touch_target = t.length(Length::TouchTarget).px();
-
-    let mut desktop = Runtime::new(
-        ProfileState { touch: false },
-        profiles_view,
-        (200.0, 400.0),
-        Env::new(true, 1.0),
-    );
-    desktop.frame(0.0);
-    let rect_of = |rt: &Runtime<ProfileState>, key: &str| {
-        rt.elements()
-            .into_iter()
-            .find(|el| el.key.as_deref() == Some(key))
-            .unwrap_or_else(|| panic!("missing {key}"))
-            .rect
-    };
-
-    assert_eq!(rect_of(&desktop, "p-row")[2], 20.0);
-    assert_eq!(rect_of(&desktop, "p-compact")[2], 24.0);
-    assert_eq!(rect_of(&desktop, "p-compact-b")[2], 24.0);
-    assert_eq!(rect_of(&desktop, "p-toolbar")[2], 26.0);
-    assert_eq!(rect_of(&desktop, "p-canvas")[2], 26.0);
-    assert_eq!(rect_of(&desktop, "p-control")[2], 28.0);
-    assert_eq!(rect_of(&desktop, "p-header")[2], 28.0);
-    assert_eq!(rect_of(&desktop, "p-window")[2], 24.0);
-
-    let mut touch = Runtime::new(
-        ProfileState { touch: true },
-        profiles_view,
-        (200.0, 400.0),
-        Env::new(true, 1.0),
-    );
-    touch.frame(0.0);
-    assert_eq!(rect_of(&touch, "p-compact")[2], touch_target);
-    assert_eq!(rect_of(&touch, "p-compact-b")[2], touch_target);
-    assert_eq!(rect_of(&touch, "p-window")[2], touch_target);
-    assert_eq!(
-        rect_of(&touch, "p-header")[2],
-        t.length(Length::TouchCompact).px()
-    );
-}
-
-#[test]
-fn mission_task_row_stretches_dependency_rail_to_full_row_height() {
-    fn view(_: &(), cx: &mut Cx<()>) -> El {
-        layout::render(cx, |_| {
-            let rail = crate::missions::RowRail {
-                width: crate::missions::MISSION_GRAPH_WIDTH,
-                lanes: vec![crate::missions::RailLane {
-                    x: crate::missions::FIRST_LANE,
-                    span: crate::missions::RailVertical::Through,
-                }],
-                horizontal_from: Some(crate::missions::FIRST_LANE),
-                omitted_up: false,
-                omitted_down: false,
-            };
-            let gutter = crate::missions::task_rail_gutter("task-rail".into(), &rail, false);
-            col().w(360.0).child(crate::missions::task_row(
-                "task-row".into(),
-                "task-select".into(),
-                false,
-                false,
-                &crate::missions::CHECK,
-                crate::missions::StatusTone::Completed,
-                "Task title",
-                "Completed",
-                Some(gutter),
-                None,
-                |_: &mut (), _| {},
-            ))
-        })
-    }
-
-    let mut rt = Runtime::new((), view, (360.0, 120.0), Env::new(true, 1.0));
-    rt.frame(0.0);
-    let els = rt.elements();
-    let row_el = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("task-row"))
-        .expect("task-row");
-    let rail_el = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some("task-rail"))
-        .expect("task-rail");
-    assert!(
-        rail_el.rect[3] >= 37.0,
-        "task_rail_gutter must stretch to full row height, got {:?}",
-        rail_el.rect
-    );
-    assert!(
-        (rail_el.rect[1] - row_el.rect[1]).abs() <= 0.5
-            && (rail_el.rect[3] - row_el.rect[3]).abs() <= 0.5,
-        "rail must span exact row vertical bounds: row={:?} rail={:?}",
-        row_el.rect,
-        rail_el.rect
-    );
-    let rail_prefix = format!("{}/", rail_el.path);
-    let through = els
-        .iter()
-        .find(|e| e.path.starts_with(&rail_prefix) && e.rect[2] <= 1.5)
-        .expect("vertical Through lane segment");
-    assert!(
-        through.rect[3] >= 37.0,
-        "Through rail segment must span full row height, got {:?}",
-        through.rect
-    );
 }

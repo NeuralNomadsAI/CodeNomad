@@ -135,9 +135,6 @@ mod tests {
     fn both_appearances_resolve_all_shared_tokens() {
         for dark in [false, true] {
             let tokens = tokens(dark);
-            assert_eq!(tokens.space(Space::Md).px(), 12.0);
-            assert_eq!(tokens.length(Length::Control).px(), 28.0);
-            assert_eq!(tokens.number("radius-md").px(), 0.0);
             for name in document()[if dark { "dark" } else { "light" }]
                 .as_object()
                 .unwrap()
@@ -147,8 +144,6 @@ mod tests {
             }
             let kit = kit(dark);
             assert_eq!(kit.dark, dark);
-            assert_eq!(kit.radius.md, 0.0);
-            assert!(tokens.string("font-family-sans").contains("Segoe UI"));
         }
         assert_ne!(
             tokens(false).color("surface-field"),

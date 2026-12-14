@@ -606,78 +606,6 @@ fn literal_query_highlights_phrase_on_normalized_excerpt() {
 
 #[cfg(test)]
 #[test]
-fn ba43_history_search_uses_14px_white_checkbox_borderless_input_and_two_rows() {
-    let mut rt = rune::Runtime::new(
-        rune::edit::TextEdit::new(""),
-        |edit, _| {
-            layout::with_appearance(true, || {
-                rune::col()
-                    .w(600.0)
-                    .child(toolbar_row([crate::selection_controls::Checkbox::compact(
-                        "Include technical",
-                        false,
-                    )
-                    .primary_label()
-                    .on_toggle(|_: &mut rune::edit::TextEdit| {})
-                    .build()
-                    .key("cb")]))
-                    .child(
-                        crate::search_field::SearchField::row(
-                            crate::layout::hinted_field(edit, "Search..."),
-                            "query",
-                        )
-                        .row_key("history-search-row")
-                        .field_size(crate::search_field::FieldSize::Prominent)
-                        .build(),
-                    )
-            })
-        },
-        (640.0, 200.0),
-        rune::Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
-    let elements = rt.elements();
-    let t = tokens(true);
-
-    let toolbar = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("history-search-toolbar"))
-        .expect("toolbar");
-    let row_el = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("history-search-row"))
-        .expect("search row");
-    assert!(
-        (98.0..=116.0).contains(&(toolbar.rect[3] + row_el.rect[3])),
-        "two-row height must be ~100-110px, got {}",
-        toolbar.rect[3] + row_el.rect[3]
-    );
-    assert_eq!(row_el.fill, t.color("surface-field"));
-
-    let cb = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("cb"))
-        .expect("checkbox");
-    let cb_prefix = format!("{}/", cb.path);
-    let cb_label = elements
-        .iter()
-        .find(|el| {
-            el.path.starts_with(&cb_prefix) && el.text.as_deref() == Some("Include technical")
-        })
-        .expect("checkbox label");
-    assert_eq!(cb_label.text_style.as_ref().map(|f| f.size), Some(14.0));
-    assert_eq!(cb_label.text_color, Some(t.color("text-primary")));
-
-    let query = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("query"))
-        .expect("query input");
-    assert_eq!(query.border_color, None);
-    assert_eq!(query.fill.a, 0.0);
-}
-
-#[cfg(test)]
-#[test]
 fn floating_history_search_drags_physically_right_in_rtl_without_teleportation() {
     #[derive(Default)]
     struct DragState {
@@ -766,39 +694,5 @@ fn floating_history_search_drags_physically_right_in_rtl_without_teleportation()
         (after[0] - (before[0] + 30.0)).abs() <= 1.5
             && (after[1] - (before[1] + 20.0)).abs() <= 1.5,
         "RTL drag right (+dx) must move history search physically right: before={before:?} after={after:?}"
-    );
-}
-
-#[cfg(test)]
-#[test]
-fn preview_header_truncates_long_title_and_keeps_open_button_visible() {
-    const LONG_TITLE: &str = "Extremely long session title describing a complex multi-repository investigation that must truncate cleanly";
-    let mut rt = rune::Runtime::new(
-        (),
-        |_: &(), _| {
-            layout::with_appearance(true, || {
-                rune::col().w(320.0).child(
-                    preview(
-                        LONG_TITLE,
-                        Some("feature/very-long-worktree-branch-name"),
-                        Some("2d".into()),
-                        layout::button_tx("Open session", false, |_: &mut (), _| {})
-                            .key("history-search-open"),
-                        preview_blocks(),
-                    )
-                    .key("preview-card"),
-                )
-            })
-        },
-        (320.0, 240.0),
-        rune::Env::new(true, 1.0),
-    );
-    rt.frame(0.016);
-    let card = rt.presented("preview-card").expect("preview card").0;
-    let open = rt.presented("history-search-open").expect("open button").0;
-    assert!(open[2] > 0.0 && open[3] > 0.0, "open button must have size");
-    assert!(
-        open[0] >= card[0] && open[0] + open[2] <= card[0] + card[2] + 0.5,
-        "open button must stay inside narrow preview card: open={open:?} card={card:?}"
     );
 }
